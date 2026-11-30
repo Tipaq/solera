@@ -1,9 +1,13 @@
+import { execFile } from 'node:child_process'
 import { relative, isAbsolute } from 'node:path'
+import { promisify } from 'node:util'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { appSettings, conversations, worktrees, type Db, type ProjectRow } from '@solera/db'
 import type { WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
 import type { WorktreeCleanup } from './cleanup.js'
 import type { WorktreeStatusService } from './status-service.js'
+
+const run = promisify(execFile)
 
 /**
  * Un arbre plus jeune que ce délai reste : celui qu'on vient d'ouvrir sur une branche
@@ -43,7 +47,8 @@ export function releaseSince(db: Db, now: number): number {
  *
  * Laissés : les arbres créés hors de Solera ou hors de son dossier, celui de la branche
  * par défaut, ceux où une session travaille (au prochain calcul), les plus jeunes que
- * `RELEASE_GRACE_MS`, et ceux d'avant la mise en route (`releaseSince`).
+ * `RELEASE_GRACE_MS`, ceux d'avant la mise en route (`releaseSince`), et ceux qui gardent
+ * un `.env` (`localSecrets`).
  */
 export function watchMergedWorktrees(
   db: Db,
@@ -64,6 +69,11 @@ export function watchMergedWorktrees(
 
 async function release(cleanup: Pick<WorktreeCleanup, 'run'>, project: ProjectRow, tree: WorktreeStatusDto): Promise<void> {
   try {
+    const secrets = await localSecrets(tree.path)
+    if (secrets.length > 0) {
+      console.info(`[worktrees] ${tree.name} fusionné, gardé : il contient ${secrets.join(', ')}.`)
+      return
+    }
     // `run` relit l'arbre à l'instant et refuse s'il travaille : la liste a pu vieillir.
     const result = await cleanup.run(project, {
       path: tree.path,
@@ -102,6 +112,32 @@ export function releasable(
       .where(and(inArray(conversations.id, ids), isNull(conversations.archivedAt), inArray(conversations.status, ['running', 'awaiting_input'])))
       .get()
   })
+}
+
+/** Un fichier d'environnement : `.env`, `.env.local`, `.envrc`… */
+const ENV_FILE = /(^|\/)\.env(rc|\.[^/]*)?$/
+
+/**
+ * Les fichiers d'environnement ignorés par git qu'un arbre garde (`.env`, `.env.local`,
+ * `.envrc`) : des secrets ou une configuration locale que rien ne recrée. `merged` ne
+ * les voit pas, git ne suivant pas ce qu'il ignore, et le retrait les emporterait. Un
+ * arbre qui en a un reste, à nettoyer à la main.
+ *
+ * `--directory` résume un dossier ignoré en une ligne : `node_modules` ou `target/` ne
+ * sont pas parcourus, et un `.env` d'un paquet installé n'y compte pas. Un arbre illisible
+ * est gardé lui aussi : dans le doute, on ne retire pas.
+ */
+export async function localSecrets(path: string): Promise<string[]> {
+  try {
+    const { stdout } = await run(
+      'git',
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+      { cwd: path, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
+    )
+    return stdout.split('\0').filter((file) => ENV_FILE.test(file))
+  } catch {
+    return ['?']
+  }
 }
 
 function inside(root: string, path: string): boolean {

@@ -22,7 +22,7 @@ import type { Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import type { SecretStore } from '../src/secrets/store.js'
 import { SessionManager } from '../src/sessions/session-manager.js'
-import { RELEASE_GRACE_MS, releasable, releaseSince } from '../src/worktrees/release-merged.js'
+import { RELEASE_GRACE_MS, localSecrets, releasable, releaseSince } from '../src/worktrees/release-merged.js'
 import { continuedBranchName, reviveWorktree } from '../src/worktrees/revive.js'
 
 /**
@@ -235,4 +235,17 @@ test('la date de mise en route est posée une fois, puis relue telle quelle', as
   const h = await harness(t)
   assert.equal(releaseSince(h.db, 1000), 1000)
   assert.equal(releaseSince(h.db, 5000), 1000)
+})
+
+test('un `.env` ignoré garde l\'arbre ; ceux des dossiers ignorés entiers ne comptent pas', async (t) => {
+  const h = await harness(t)
+  assert.deepEqual(await localSecrets(h.worktreePath), [])
+  await writeFile(join(h.worktreePath, '.gitignore'), '.env*\nnode_modules/\n')
+  await mkdir(join(h.worktreePath, 'node_modules', 'paquet'), { recursive: true })
+  await writeFile(join(h.worktreePath, 'node_modules', 'paquet', '.env'), 'X=1\n')
+  assert.deepEqual(await localSecrets(h.worktreePath), [])
+  await mkdir(join(h.worktreePath, 'apps', 'web'), { recursive: true })
+  await writeFile(join(h.worktreePath, 'apps', 'web', '.env.local'), 'SECRET=1\n')
+  assert.deepEqual(await localSecrets(h.worktreePath), ['apps/web/.env.local'])
+  assert.deepEqual(await localSecrets(join(h.dir, 'absent')), ['?'])
 })
