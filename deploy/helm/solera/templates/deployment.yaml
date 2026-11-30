@@ -35,14 +35,54 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       # Le serveur pilote des PTY et des CLI agents : à l'arrêt, il faut leur
       # laisser le temps de se terminer proprement plutôt que les tuer à 30 s.
       terminationGracePeriodSeconds: 60
+      {{- if .Values.storage.home.enabled }}
+      initContainers:
+        # Le volume se monte sur le HOME entier, qui masque ce que l'image y
+        # prépare : on l'y recopie à chaque démarrage, sans écraser ce que le
+        # volume a déjà, pour qu'une image plus récente puisse ajouter ses dossiers.
+        - name: home
+          image: {{ include "solera.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command:
+            - sh
+            - -ec
+            - |
+              home=/mnt/home
+              # Jusqu'au chart 0.3, le volume ne gardait qu'un dossier par CLI,
+              # monté en sous-chemin : on les remet à leur place dans le HOME.
+              for move in claude:.claude codex:.codex opencode:.local/share/opencode grok:.grok; do
+                from="$home/${move%%:*}" to="$home/${move#*:}"
+                if [ -d "$from" ] && [ ! -e "$to" ]; then
+                  mkdir -p "$(dirname "$to")"
+                  mv "$from" "$to"
+                  echo "$from -> $to"
+                fi
+              done
+              # Sans HOME persistant, CLAUDE_CONFIG_DIR plaçait le compte du CLI
+              # Claude dans ~/.claude : on le rend à ~/.claude.json, où le CLI le
+              # cherche sans cette variable.
+              if [ -f "$home/.claude/.claude.json" ] && [ ! -e "$home/.claude.json" ]; then
+                cp -p "$home/.claude/.claude.json" "$home/.claude.json"
+                echo "$home/.claude/.claude.json -> $home/.claude.json"
+              fi
+              # tar plutôt que cp -n : il ne touche ni aux fichiers ni aux dossiers
+              # déjà là, la racine du volume comprise, qui n'appartient pas à node.
+              tar -C /home/node -cf - . | tar -C "$home" -xf - --skip-old-files
+          volumeMounts:
+            - name: home
+              mountPath: /mnt/home
+      {{- end }}
       containers:
         - name: solera
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "solera.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
@@ -86,29 +126,15 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            # Le HOME d'abord : les volumes de données et des dépôts se montent
+            # dedans.
+            {{- if .Values.storage.home.enabled }}
+            - name: home
+              mountPath: /home/node
+            {{- end }}
             {{- if .Values.storage.data.enabled }}
             - name: data
               mountPath: /home/node/.local/share/solera
-            {{- end }}
-            {{- if .Values.storage.home.enabled }}
-            # Montés en sous-chemins d'un même volume plutôt que sur /home/node
-            # entier : un PVC posé sur le HOME masquerait les répertoires que
-            # l'image y prépare.
-            - name: home
-              mountPath: /home/node/.claude
-              subPath: claude
-            - name: home
-              mountPath: /home/node/.codex
-              subPath: codex
-            # Identifiants et sessions d'OpenCode : sans eux, une conversation ne
-            # se reprendrait pas après le remplacement du pod.
-            - name: home
-              mountPath: /home/node/.local/share/opencode
-              subPath: opencode
-            # Connexion, sessions et binaire de Grok Build.
-            - name: home
-              mountPath: /home/node/.grok
-              subPath: grok
             {{- end }}
             {{- if .Values.storage.workspace.enabled }}
             - name: workspace

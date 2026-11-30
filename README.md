@@ -333,8 +333,9 @@ options, HTTPS, and shared instructions for reachable agent preview links.
 ## Releases
 
 Releases are git tags (`vX.Y.Z`). Each tag builds Linux tarballs (x64 and arm64) and
-a macOS one (Apple Silicon), prebuilt native modules included, a multi-arch Docker
-image on `ghcr.io/tipaq/solera`, the desktop app (`.dmg` and `.zip` for macOS, an
+a macOS one (Apple Silicon), prebuilt native modules included, multi-arch Docker
+images on `ghcr.io/tipaq/solera` (`X.Y.Z`, and `X.Y.Z-workstation` with build tools,
+`pnpm`, `gh` and `mise` for host mode in a cluster), the desktop app (`.dmg` and `.zip` for macOS, an
 `.exe` installer for Windows, `.deb` and AppImage for Linux x64 and arm64), and a
 GitHub release with generated notes. The app
 shows the installed version, checks for newer releases, and on installer-based

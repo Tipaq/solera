@@ -49,9 +49,21 @@ explicitly.
 **The agent CLIs are not in the image.** They weigh several hundred MB each (OpenCode alone, 353 MB). Solera
 installs the ones you use from the UI, into the `data` volume, so they survive
 pod replacement. You then authenticate them from inside the pod
-(`kubectl exec -it ... -- bash`); the `home` volume keeps their credentials
-(`~/.claude`, `~/.codex`, `~/.local/share/opencode`, where OpenCode also keeps its
-sessions, and `~/.grok` for Grok Build) across restarts.
+(`kubectl exec -it ... -- bash`).
+
+**The whole HOME is a volume.** The `home` volume is mounted on `/home/node`. It
+keeps the CLI logins (`~/.claude.json`, `~/.claude`, `~/.codex`,
+`~/.local/share/opencode`, `~/.grok`), git's identity (`~/.gitconfig`), the `gh`
+login, `~/.ssh/known_hosts`, and whatever the agents install without root. An init
+container copies what the image prepares in the HOME into the volume, without
+overwriting anything already there.
+
+**The default image is the `workstation` variant** (`<version>-workstation`). In
+host mode the agents run inside Solera's container, so it adds what they need to
+work on a project: `build-essential`, `python3`, `pnpm` and `yarn` through
+corepack, `gh`, and [mise](https://mise.jdx.dev) to install a language runtime
+into the HOME (`mise use -g python@3.12`). `npm install -g` goes to `~/.local`.
+Set `image.variant=""` for the plain image, which only has Node, npm and git.
 
 **The pod needs egress** to the npm registry (installing the CLIs), the GitHub
 API (update check), the agent APIs and the browsers' Web Push endpoints. A strict
@@ -70,14 +82,17 @@ with an intact database. The PVCs the chart creates carry
 
 | Key | Default | Notes |
 |---|---|---|
-| `image.tag` | `""` (= `appVersion`) | prefer a pinned tag over `latest` |
+| `image.tag` | `""` (= `appVersion` + variant) | prefer a pinned tag over `latest` |
+| `image.variant` | `workstation` | `""` for the plain image |
 | `storage.data.storageClass` | `""` | **set this**, block storage |
 | `storage.data.size` | `20Gi` | the database grows with history |
-| `storage.home.enabled` | `true` | agent CLI credentials |
-| `storage.workspace.enabled` | `false` | your git repositories |
+| `storage.home.enabled` | `true` | the whole HOME |
+| `storage.home.size` | `10Gi` | runtimes installed by mise, caches |
+| `storage.workspace.enabled` | `true` | your git repositories |
+| `automountServiceAccountToken` | `false` | Solera does not call the Kubernetes API |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
-| `ingress.className` | `nginx` | set it to match your controller |
+| `ingress.className` | `""` | the cluster's default IngressClass |
 
 Behind an ingress, set `publicUrl` in `config`: without it, absolute links are
 derived from the `Host` header.
@@ -87,8 +102,27 @@ Every other value is commented in `values.yaml`.
 ## Upgrade
 
 ```bash
-helm upgrade solera ./deploy/helm/solera --reuse-values --set image.tag=0.14.0
+helm upgrade solera ./deploy/helm/solera --reuse-values --set image.tag=0.22.0-workstation
 ```
+
+### From chart 0.3
+
+Chart 0.3 mounted four subdirectories of the `home` volume (`claude`, `codex`,
+`opencode`, `grok`). Chart 0.4 mounts the volume on the whole HOME, and its init
+container moves them to `.claude`, `.codex`, `.local/share/opencode` and `.grok` on
+the first start, then copies `~/.claude/.claude.json` to `~/.claude.json`. Nothing
+else to do, but:
+
+- if you worked around the HOME with `CLAUDE_CONFIG_DIR=/home/node/.claude`, you
+  can drop it: the CLI finds `~/.claude.json` again;
+- if you pointed `GIT_CONFIG_GLOBAL` at a file in the data volume, copy that file
+  to `~/.gitconfig` before dropping the variable;
+- `storage.home.size` went from `2Gi` to `10Gi`. A bound PVC only grows if its
+  storage class allows expansion; otherwise the upgrade fails, so keep
+  `storage.home.size=2Gi` there;
+- the `workspace` volume is now enabled by default: set
+  `storage.workspace.enabled=false` explicitly if you do not want it;
+- rolling back to chart 0.3 needs the four directories moved back first.
 
 Schema migrations run at server startup, before the port opens, so no init Job is
 needed. On a large database they take a while, which the `startupProbe` tolerates

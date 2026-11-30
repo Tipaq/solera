@@ -30,7 +30,7 @@ RUN SOLERA_VERSION=$SOLERA_VERSION pnpm build \
  && rm -rf /out/node_modules/@anthropic-ai/claude-agent-sdk-*
 
 # ---- runtime ----
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim AS runtime
 
 # git est indispensable (worktrees, diffs) ; tini récolte les enfants des PTY.
 #
@@ -62,3 +62,40 @@ COPY --from=build --chown=node:node /out /app
 EXPOSE 7517
 ENTRYPOINT ["tini", "--"]
 CMD ["node", "--max-old-space-size=512", "/app/server/main.js"]
+
+# ---- workstation : le mode hôte comme poste de dev ----
+# `--target workstation`, publiée sous le tag `<version>-workstation`. Dans un
+# cluster, les agents du mode hôte tournent dans ce conteneur, sans root : ils y
+# trouvent de quoi compiler (node-gyp, extensions natives), pnpm, gh, et mise pour
+# installer eux-mêmes la pile d'un projet dans leur HOME. Une pile par projet reste
+# l'affaire des dev containers (ADR 0002) : rien de propre à un langage ici.
+FROM runtime AS workstation
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential python3 curl gnupg unzip xz-utils procps less jq \
+ && install -d -m 0755 /etc/apt/keyrings \
+ && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /etc/apt/keyrings/githubcli.gpg \
+ && curl -fsSL https://mise.jdx.dev/gpg-key.pub | gpg --dearmor -o /etc/apt/keyrings/mise.gpg \
+ && echo "deb [signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && echo "deb [signed-by=/etc/apt/keyrings/mise.gpg] https://mise.jdx.dev/deb stable main" \
+      > /etc/apt/sources.list.d/mise.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends gh mise \
+ && rm -rf /var/lib/apt/lists/* \
+# pnpm et yarn par corepack, à la version que fixe le `packageManager` du dépôt.
+ && corepack enable
+USER node
+
+# Tout ce que les agents installent va sous le HOME, que le chart rend persistant :
+# les outils de mise (shims), `npm install -g` (préfixe ~/.local) et `pip install
+# --user`. La version de pnpm téléchargée par corepack reste dans ~/.cache.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    NPM_CONFIG_PREFIX=/home/node/.local \
+    PATH=/home/node/.local/share/mise/shims:/home/node/.local/bin:$PATH
+
+# ---- image par défaut ----
+# `docker build .` sans `--target` construit la dernière étape : l'image sobre.
+FROM runtime
