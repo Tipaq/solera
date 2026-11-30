@@ -1,8 +1,9 @@
 name: Release
 
 # Publier = pousser un tag `vX.Y.Z`. Le workflow construit les archives Linux
-# (x64 et arm64) et macOS (arm64), node_modules natifs précompilés inclus, l'image
-# Docker multi-arch sur ghcr.io, puis crée la release GitHub avec ses notes générées.
+# (x64 et arm64) et macOS (arm64), node_modules natifs précompilés inclus, les images
+# Docker multi-arch sur ghcr.io (`X.Y.Z` et `X.Y.Z-workstation`), puis crée la
+# release GitHub avec ses notes générées.
 # L'application de bureau (desktop.yml) rejoint ensuite la release pour les mêmes
 # plateformes.
 
@@ -78,25 +79,41 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push by digest
-        id: build
+      # Deux images par architecture : l'image sobre (`runtime`) et `workstation`,
+      # qui la prolonge d'outils de développement pour le mode hôte en cluster. La
+      # seconde reprend les couches de la première dans le même builder.
+      - name: Build and push by digest (runtime)
+        id: runtime
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: runtime
           platforms: linux/${{ matrix.arch }}
           build-args: SOLERA_VERSION=${{ github.ref_name }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-      - name: Export digest
+      - name: Build and push by digest (workstation)
+        id: workstation
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: workstation
+          platforms: linux/${{ matrix.arch }}
+          build-args: SOLERA_VERSION=${{ github.ref_name }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - name: Export digests
         run: |
-          mkdir -p /tmp/digests
-          digest='${{ steps.build.outputs.digest }}'
-          touch "/tmp/digests/${digest#sha256:}"
+          mkdir -p /tmp/digests/runtime /tmp/digests/workstation
+          runtime='${{ steps.runtime.outputs.digest }}'
+          workstation='${{ steps.workstation.outputs.digest }}'
+          touch "/tmp/digests/runtime/${runtime#sha256:}" "/tmp/digests/workstation/${workstation#sha256:}"
       - uses: actions/upload-artifact@v4
         with:
           name: digest-${{ matrix.arch }}
-          path: /tmp/digests/*
+          path: /tmp/digests
           if-no-files-found: error
 
   docker-manifest:
@@ -118,10 +135,15 @@ jobs:
         run: |
           version='${{ github.ref_name }}'
           version="${version#v}"
-          cd /tmp/digests
+          cd /tmp/digests/runtime
           docker buildx imagetools create \
             -t "$IMAGE:$version" \
             -t "$IMAGE:latest" \
+            $(printf "$IMAGE@sha256:%s " *)
+          cd /tmp/digests/workstation
+          docker buildx imagetools create \
+            -t "$IMAGE:$version-workstation" \
+            -t "$IMAGE:workstation" \
             $(printf "$IMAGE@sha256:%s " *)
 
   release:
