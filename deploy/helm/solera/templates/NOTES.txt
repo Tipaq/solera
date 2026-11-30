@@ -23,7 +23,8 @@ Suivre le démarrage (les migrations tournent avant l'ouverture du port) :
    Les CLI (claude, codex) ne sont pas dans l'image : installe-les depuis
    l'interface, au premier écran de nouvelle conversation. Ils atterrissent dans
    le volume de données et survivent au remplacement du pod.
-   Il reste à les authentifier, dans le pod :
+   Il reste à les authentifier, dans le pod. Le HOME est un volume : les
+   connexions (CLI, gh) et ce que tu y installes survivent au remplacement :
 
      kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "solera.fullname" . }} -- bash
 

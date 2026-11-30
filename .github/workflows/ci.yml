@@ -37,6 +37,17 @@ jobs:
       # qu'au prochain `dev` de quelqu'un.
       - run: pnpm build:catalog
 
+  chart:
+    # Le chart n'est rendu qu'au déploiement, par Flux ou helm : sans ce job, un
+    # template cassé ne se verrait qu'une fois la version publiée. helm est déjà
+    # sur les runners Ubuntu.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: helm lint deploy/helm/solera
+      - run: helm template solera deploy/helm/solera > /dev/null
+      - run: helm template solera deploy/helm/solera --set image.variant= --set storage.home.enabled=false --set ingress.enabled=true > /dev/null
+
   ui-batch:
     # Les suites d'interface de bout en bout : vrai serveur, Vite et Chromium. Hors CI,
     # elles pourrissent en silence (#85, cartes #132 et #258) : `scripts/ui-suites.mjs`

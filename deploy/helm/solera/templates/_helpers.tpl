@@ -47,3 +47,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s-%s" (include "solera.fullname" $ctx) $vol -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Image du conteneur : le tag donné tel quel, sinon appVersion suivi de la
+     variante (`0.22.0-workstation`). */}}
+{{- define "solera.image" -}}
+{{- $tag := .Values.image.tag -}}
+{{- if not $tag -}}
+{{- $tag = .Chart.AppVersion -}}
+{{- with .Values.image.variant }}{{ $tag = printf "%s-%s" $tag . }}{{ end -}}
+{{- end -}}
+{{- printf "%s:%s" .Values.image.repository $tag -}}
+{{- end -}}
