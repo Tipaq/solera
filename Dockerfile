@@ -86,12 +86,16 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends gh mise \
  && rm -rf /var/lib/apt/lists/* \
 # pnpm et yarn par corepack, à la version que fixe le `packageManager` du dépôt.
- && corepack enable
+ && corepack enable \
+# Les shells de connexion (`sh -lc` de Solera, `bash -lc` de Codex) passent par
+# /etc/profile, qui réécrit le PATH sans les shims de mise : on les y remet.
+ && echo 'export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"' \
+      > /etc/profile.d/workstation.sh
 USER node
 
 # Tout ce que les agents installent va sous le HOME, que le chart rend persistant :
-# les outils de mise (shims), `npm install -g` (préfixe ~/.local) et `pip install
-# --user`. La version de pnpm téléchargée par corepack reste dans ~/.cache.
+# les outils de mise (shims, Python compris) et `npm install -g` (préfixe ~/.local).
+# La version de pnpm téléchargée par corepack reste dans ~/.cache.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     NPM_CONFIG_PREFIX=/home/node/.local \
     PATH=/home/node/.local/share/mise/shims:/home/node/.local/bin:$PATH

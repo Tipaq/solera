@@ -64,12 +64,16 @@ spec:
                   mkdir -p "$(dirname "$to")"
                   mv "$from" "$to"
                   echo "$from -> $to"
+                elif [ -d "$from" ]; then
+                  echo "attention : $from et $to coexistent, $from n'est plus monté" >&2
                 fi
               done
               # Sans HOME persistant, CLAUDE_CONFIG_DIR plaçait le compte du CLI
               # Claude dans ~/.claude : on le rend à ~/.claude.json, où le CLI le
-              # cherche sans cette variable.
-              if [ -f "$home/.claude/.claude.json" ] && [ ! -e "$home/.claude.json" ]; then
+              # cherche sans cette variable. Tant que la variable reste posée,
+              # c'est l'autre qui vit : la copie suit, pour qu'on puisse la retirer
+              # plus tard sans revenir en arrière.
+              if [ -f "$home/.claude/.claude.json" ] && { [ ! -e "$home/.claude.json" ] || [ "$home/.claude/.claude.json" -nt "$home/.claude.json" ]; }; then
                 cp -p "$home/.claude/.claude.json" "$home/.claude.json"
                 echo "$home/.claude/.claude.json -> $home/.claude.json"
               fi

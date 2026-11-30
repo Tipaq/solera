@@ -87,7 +87,7 @@ with an intact database. The PVCs the chart creates carry
 | `storage.data.storageClass` | `""` | **set this**, block storage |
 | `storage.data.size` | `20Gi` | the database grows with history |
 | `storage.home.enabled` | `true` | the whole HOME |
-| `storage.home.size` | `10Gi` | runtimes installed by mise, caches |
+| `storage.home.size` | `2Gi` | 10Gi or more if agents install runtimes with mise |
 | `storage.workspace.enabled` | `true` | your git repositories |
 | `automountServiceAccountToken` | `false` | Solera does not call the Kubernetes API |
 | `config` | `""` | contents of `config.toml` |
@@ -102,7 +102,7 @@ Every other value is commented in `values.yaml`.
 ## Upgrade
 
 ```bash
-helm upgrade solera ./deploy/helm/solera --reuse-values --set image.tag=0.22.0-workstation
+helm upgrade solera ./deploy/helm/solera --reset-then-reuse-values --set image.tag=0.22.0-workstation
 ```
 
 ### From chart 0.3
@@ -117,12 +117,12 @@ else to do, but:
   can drop it: the CLI finds `~/.claude.json` again;
 - if you pointed `GIT_CONFIG_GLOBAL` at a file in the data volume, copy that file
   to `~/.gitconfig` before dropping the variable;
-- `storage.home.size` went from `2Gi` to `10Gi`. A bound PVC only grows if its
-  storage class allows expansion; otherwise the upgrade fails, so keep
-  `storage.home.size=2Gi` there;
 - the `workspace` volume is now enabled by default: set
   `storage.workspace.enabled=false` explicitly if you do not want it;
-- rolling back to chart 0.3 needs the four directories moved back first.
+- rolling back to chart 0.3 needs the four directories moved back first;
+- with `helm upgrade --reuse-values`, the new defaults of chart 0.4
+  (`image.variant`, `automountServiceAccountToken`, `storage.workspace.enabled`)
+  are not picked up: use `--reset-then-reuse-values`.
 
 Schema migrations run at server startup, before the port opens, so no init Job is
 needed. On a large database they take a while, which the `startupProbe` tolerates

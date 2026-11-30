@@ -79,7 +79,10 @@ storage:
     enabled: true
     storageClass: ""
     accessMode: ReadWriteOnce
-    size: 10Gi
+    # 2Gi suffit aux connexions des CLI ; compte 10Gi et plus si les agents
+    # installent des piles par mise. Un PVC créé ne grandit que si sa
+    # StorageClass le permet (pas local-path, par exemple).
+    size: 2Gi
     existingClaim: ""
 
   # /home/node/workspace : tes dépôts git, sur lesquels pointent les projets
