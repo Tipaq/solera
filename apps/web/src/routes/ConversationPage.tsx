@@ -1491,10 +1491,11 @@ export function ConversationPage() {
             </div>
           ) : null}
 
-          {/* Un worktree disparu ne laisse rien à écrire : le bandeau prend la place du
-              composer, dans la même gouttière, et propose les deux issues. */}
+          {/* Un worktree disparu est recréé par le prochain message (#304) : le bandeau
+              le dit au-dessus du composer, dans la même gouttière, et garde les deux
+              autres issues, archiver ou continuer à la racine. */}
           {conversation.worktreeGone ? (
-            <div className="px-3 pb-3 @min-[40rem]:px-12">
+            <div className="px-3 pb-2 @min-[40rem]:px-12">
               <div className="mx-auto sg-conversation-width">
                 <WorktreeGoneIssues
                   key={conversationId}
@@ -1504,7 +1505,7 @@ export function ConversationPage() {
                 />
               </div>
             </div>
-          ) : (
+          ) : null}
           <Composer
             key={conversationId}
             initialText={draft}
@@ -1535,7 +1536,6 @@ export function ConversationPage() {
             worktreeId={conversation.worktreeId}
             footer={composerFooter}
           />
-          )}
         </div>
       </div>
 

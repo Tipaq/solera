@@ -51,6 +51,7 @@ import { backfillCommandPaths } from './worktrees/backfill.js'
 import { backfillConfigLayers } from './conversations/config-backfill.js'
 import { WorktreeCleanup } from './worktrees/cleanup.js'
 import { watchMergedCards } from './worktrees/merged-cards.js'
+import { watchMergedWorktrees } from './worktrees/release-merged.js'
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
 
@@ -153,6 +154,8 @@ async function main(): Promise<void> {
   decisions.retireWorktreeProposals()
   // Une fusion détectée passe en « Terminé » les cartes des sessions qui vivaient dans l'arbre.
   watchMergedCards(db, worktreeStatus)
+  // Et l'arbre fusionné est retiré, ses sessions gardées : leur prochain message le recrée (#304).
+  watchMergedWorktrees(db, worktreeStatus, worktreeCleanup, config.paths.worktrees)
   // Lancements, cartes, projets, rangements et décisions demandés par les agents, par le
   // serveur MCP.
   // Clore une carte finie (#69) : l'agent le propose, le clic archive ses sessions, retire

@@ -4,13 +4,14 @@ import { RESUMES_FROM_OTHER_DIRECTORY, type AgentKind } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
 
 /**
- * À la place du composer, quand le worktree de la conversation a disparu (carte #61).
+ * Au-dessus du composer, quand le worktree de la conversation a disparu (cartes #61 et
+ * #304).
  *
- * Le cas courant est un merge avec `--delete-branch` : le travail est livré, d'où
- * *Archiver* en geste principal. *Continuer à la racine* rattache le fil au dossier du
- * projet, et dit avant le clic si le CLI y garde sa session ou repart sur une neuve :
- * rien ne bascule sans qu'on l'ait choisi. Pas de « recréer le worktree » : après un
- * `--delete-branch`, la branche n'existe plus.
+ * Le cas courant est un arbre retiré après la fusion de sa branche, par Solera ou par
+ * un merge avec `--delete-branch`. Le prochain message le recrée au même chemin, sur
+ * une branche de suite : c'est ce que le bandeau dit d'abord. Les deux autres issues
+ * restent : *Archiver*, le travail étant livré, et *Continuer à la racine*, qui dit avant
+ * le clic si le CLI y garde sa session ou repart sur une neuve.
  */
 export function WorktreeGoneNotice({
   agent,

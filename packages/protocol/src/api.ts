@@ -582,9 +582,9 @@ export interface ConversationDto {
   worktreeId: string | null
   /**
    * Le worktree de la conversation a disparu : retiré par Solera, ou emporté par git
-   * (`--delete-branch`, `git worktree remove`). Rien ne peut plus y tourner ; le fil
-   * remplace son composer par un bandeau qui propose d'archiver ou de continuer à la
-   * racine du projet (carte #61).
+   * (`--delete-branch`, `git worktree remove`). Le prochain message le recrée au même
+   * chemin (carte #304) ; le fil le dit dans un bandeau au-dessus du composer, qui
+   * propose aussi d'archiver ou de continuer à la racine du projet (carte #61).
    */
   worktreeGone: boolean
   /**
