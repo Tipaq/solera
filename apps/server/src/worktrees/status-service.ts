@@ -1,6 +1,13 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import { conversationPaths, conversations, projects, worktrees, type Db, type ProjectRow } from '@solera/db'
-import type { LooseBranchDto, TreeCardFields, WorktreeLink, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
+import type {
+  LooseBranchDto,
+  TreeCardFields,
+  WorktreeKeepReason,
+  WorktreeLink,
+  WorktreeStatusDto,
+  WorktreeStatusListDto,
+} from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
 import {
   UNREADABLE,
@@ -75,6 +82,7 @@ export class WorktreeStatusService {
   private readonly listeners: ComputedListener[] = []
   private readonly refreshTimers = new Map<string, NodeJS.Timeout>()
   private readonly knownFacts = new Map<string, KnownFacts>()
+  private holds: { get(path: string): WorktreeKeepReason[] | undefined } | null = null
 
   constructor(
     private readonly db: Db,
@@ -222,6 +230,8 @@ export class WorktreeStatusService {
     }
     const rootSizeBytes = read(project.workspacePath)
     const trees = list.worktrees.map((tree) => {
+      const keptBecause = this.holds?.get(tree.path)
+      if (keptBecause) tree = { ...tree, keptBecause }
       if (tree.state !== 'missing') return { ...tree, sizeBytes: read(tree.path) }
       // Parti hors d'un nettoyage (une PR fusionnée avec sa branche, un `git worktree
       // remove`) : recréé au même chemin, il ne doit pas reprendre l'ancienne taille.
@@ -229,6 +239,11 @@ export class WorktreeStatusService {
       return tree
     })
     return { ...list, worktrees: trees, rootSizeBytes, sizesPending: pending }
+  }
+
+  /** Ce que le retrait automatique dit des arbres qu'il garde, servi avec la liste (#316). */
+  setHolds(holds: { get(path: string): WorktreeKeepReason[] | undefined }): void {
+    this.holds = holds
   }
 
   /** Oublie la taille d'un arbre retiré : recréé au même chemin, il se remesure. */

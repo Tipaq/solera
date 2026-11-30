@@ -4,6 +4,7 @@ import { cards, conversations, type Db, type ProjectRow } from '@solera/db'
 import type {
   WorktreeCleanupPlanDto,
   WorktreeCleanupResultDto,
+  WorktreeState,
   WorktreeStatusDto,
   WorktreeStatusListDto,
 } from '@solera/protocol'
@@ -162,11 +163,16 @@ export class WorktreeCleanup {
        */
       keepSessions?: boolean
       /**
-       * Refuse un arbre qui n'est plus `merged` au moment d'agir : le retrait automatique
-       * a jugé sur un calcul qui a pu vieillir, et une modification faite depuis, dans un
-       * terminal ou un éditeur, partirait avec le dossier.
+       * Refuse un arbre qui n'est plus dans l'un de ces états au moment d'agir : le
+       * retrait automatique a jugé sur un calcul qui a pu vieillir, et une modification
+       * faite depuis, dans un terminal ou un éditeur, partirait avec le dossier.
        */
-      requireMerged?: boolean
+      requireStates?: readonly WorktreeState[]
+      /**
+       * Refuse un arbre où tourne un service ou un terminal, au lieu de les arrêter : le
+       * retrait automatique ne coupe rien sans prévenir (#316).
+       */
+      requireVacant?: boolean
     },
   ): Promise<WorktreeCleanupResultDto | null> {
     const found = await this.locate(project, options.path)
@@ -174,8 +180,14 @@ export class WorktreeCleanup {
     const { tree, list } = found
     const base = list.base
     const result: WorktreeCleanupResultDto = { removed: false, branchDeleted: false, archived: 0, stopped: 0 }
-    if (options.requireMerged && tree.state !== 'merged') {
+    if (options.requireStates && !options.requireStates.includes(tree.state)) {
       throw new HttpError(409, 'worktree_not_merged', 'This worktree is no longer merged: it keeps work of its own.')
+    }
+    if (options.requireVacant) {
+      const { services, terminals } = await this.occupants(tree.path)
+      if (services.length > 0 || terminals > 0) {
+        throw new HttpError(409, 'worktree_occupied', 'A service or a terminal is running in this worktree.')
+      }
     }
 
     // Une session qui travaille dans l'arbre ne le perd pas sous elle : on attend la fin
@@ -249,6 +261,12 @@ export class WorktreeCleanup {
     this.status.forget(project.id)
     this.status.forgetSize(tree.path)
     return result
+  }
+
+  /** Ce qui tourne dans l'arbre : les services et processus suivis, et les terminaux ouverts. */
+  async occupants(path: string): Promise<{ services: string[]; terminals: number }> {
+    const services = await this.servicesUnder(path)
+    return { services: services.map((service) => service.label), terminals: this.terminals.underCwd(path).length }
   }
 
   /**

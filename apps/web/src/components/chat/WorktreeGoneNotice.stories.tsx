@@ -8,7 +8,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Ce qui s'affiche au-dessus du composer quand le worktree d'une conversation a disparu, le plus souvent retiré après la fusion de sa branche.\n\nLe prochain message le recrée au même endroit, sur une branche neuve : le bandeau le dit d'abord. **Archiver** reste le geste principal, le travail étant livré. **Continuer à la racine** rattache le fil au dossier du projet ; la ligne du dessous dit avant le clic si le CLI y garde sa session ou repart sur une neuve.",
+          "Ce qui s'affiche au-dessus du composer quand le worktree d'une conversation a disparu, le plus souvent libéré après la fusion de sa branche.\n\nRien n'est en panne : le prochain message le recrée au même endroit, sur une branche de suite. D'où une ligne neutre, sans encadré ni teinte. **Continuer à la racine** et **Archiver** restent, en gestes discrets. Quand le CLI ne reprend pas sa session depuis la racine (opencode, grok), une seconde ligne le dit avant le clic.",
       },
     },
   },
@@ -38,7 +38,7 @@ export const Lecteur: Story = {
   args: { canAct: false },
 }
 
-/** Le geste a échoué : la raison s'affiche au-dessus des boutons, qui restent là. */
+/** Le geste a échoué : la raison s'affiche sous la ligne, et les boutons restent là. */
 export const Erreur: Story = {
   args: { error: 'Cette conversation a encore son worktree.' },
 }
