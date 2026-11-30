@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access } from 'node:fs/promises'
+import { access, stat } from 'node:fs/promises'
 import { join, relative, isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
@@ -7,6 +7,7 @@ import { appSettings, conversations, permissionRequests, sessionMessages, worktr
 import type { WorktreeKeepReason, WorktreeState, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
 import { SOLERA_WORKTREE_LOCK, worktreeLock } from '../git.js'
 import { pendingRequests } from '../sessions/request-lifecycle.js'
+import { HttpError } from '../http/errors.js'
 import type { WorktreeCleanup } from './cleanup.js'
 import type { WorktreeStatusService } from './status-service.js'
 
@@ -131,14 +132,14 @@ async function release(
   holds: ReleaseHolds,
 ): Promise<void> {
   try {
-    const { reasons, details } = await localKeepReasons(project.workspacePath, tree, base, guards)
+    const { reasons, details } = await localKeepReasons(project.workspacePath, tree, base, guards, { now: Date.now() })
     if (reasons.length > 0) {
       hold(holds, tree, reasons, details.length > 0 ? ` (${details.join(' ; ')})` : '')
       return
     }
-    holds.set(tree.path, [])
     // `run` relit l'arbre à l'instant et refuse s'il travaille, a changé d'état, ou si
-    // quelque chose s'y est lancé : la liste a pu vieillir.
+    // quelque chose s'y est lancé : la liste a pu vieillir. Les lectures de git, elles,
+    // viennent de se faire, le fetch en premier (`localKeepReasons`).
     const result = await cleanup.run(project, {
       path: tree.path,
       deleteBranch: true,
@@ -147,12 +148,27 @@ async function release(
       requireStates: RELEASABLE_STATES,
       requireVacant: true,
     })
+    holds.set(tree.path, [])
     if (result?.removed) {
       console.info(`[worktrees] ${tree.name} retiré : ${tree.state === 'merged' ? 'branche fusionnée' : 'arbre recréé resté vide'}.`)
     }
   } catch (err) {
-    console.warn(`[worktrees] ${tree.name} non retiré :`, err instanceof Error ? err.message : err)
+    // Un refus de `run` dit une raison de garder l'arbre comme une autre : affichée, et
+    // dite une fois dans le log, pas à chaque calcul.
+    const code = err instanceof HttpError ? err.code : null
+    const refused = REFUSALS[code ?? '']
+    if (refused) return hold(holds, tree, [refused])
+    if (holds.set(tree.path, ['unreadable'])) {
+      console.warn(`[worktrees] ${tree.name} non retiré :`, err instanceof Error ? err.message : err)
+    }
   }
+}
+
+/** Les refus de `WorktreeCleanup.run` qui disent une raison de garder l'arbre. */
+const REFUSALS: Record<string, WorktreeKeepReason> = {
+  worktree_busy: 'recent',
+  worktree_occupied: 'services',
+  worktree_remove_refused: 'locked',
 }
 
 /** Un arbre que le retrait considère, et ce qui, dans la base, le retient déjà. */
@@ -273,18 +289,27 @@ export async function localKeepReasons(
   tree: WorktreeStatusDto,
   base: string,
   guards: ReleaseGuards,
+  { now }: { now: number },
 ): Promise<{ reasons: WorktreeKeepReason[]; details: string[] }> {
   const reasons: WorktreeKeepReason[] = []
   const details: string[] = []
   const branch = tree.branch!
 
-  const [operation, stashed, files, lock, occupants] = await Promise.all([
+  // Le fetch d'abord : il peut prendre des secondes, et ce qu'on lit de l'arbre doit être
+  // aussi frais que possible au moment du retrait.
+  if ((await remoteAhead(repo, branch, base)) > 0) reasons.push('remote-ahead')
+
+  const [lastGitActivity, operation, stashed, files, lock, occupants] = await Promise.all([
+    gitActivity(tree.path),
     gitOperation(tree.path),
     stashesOf(repo, branch),
     keptIgnoredFiles(tree.path),
     worktreeLock(repo, tree.path).catch(() => '?'),
     guards.occupants(tree.path),
   ])
+  // Un commit, un checkout, un reset ou un rebase récent dans l'arbre : quelqu'un y
+  // travaille, même si `git status` n'y voit plus rien.
+  if (now - Math.max(lastGitActivity, tree.lastCommitAt ?? 0) < RELEASE_GRACE_MS) reasons.unshift('recent')
   if (operation) {
     reasons.push('git-operation')
     details.push(operation)
@@ -304,9 +329,22 @@ export async function localKeepReasons(
     if (lock) details.push(`verrou : ${lock}`)
   }
   if (tree.conversations.some((entry) => guards.queued(entry.id) > 0)) reasons.push('queued')
-
-  if (reasons.length === 0 && (await remoteAhead(repo, branch, base)) > 0) reasons.push('remote-ahead')
   return { reasons, details }
+}
+
+/**
+ * La date du dernier mouvement de `HEAD` dans l'arbre : le reflog de son gitdir, que
+ * réécrivent un commit, un checkout, un reset ou un rebase, et que `git status` ne touche
+ * pas (l'index, lui, est rafraîchi par chaque calcul de la liste). Illisible, il vaut
+ * maintenant : on garde.
+ */
+export async function gitActivity(path: string): Promise<number> {
+  try {
+    const gitDir = (await run('git', ['rev-parse', '--absolute-git-dir'], { cwd: path, timeout: 15_000 })).stdout.trim()
+    return (await stat(join(gitDir, 'logs', 'HEAD')).catch(() => stat(join(gitDir, 'HEAD')))).mtimeMs
+  } catch {
+    return Date.now()
+  }
 }
 
 /** Les traces qu'une opération git en cours laisse dans le gitdir de l'arbre. */
@@ -354,31 +392,70 @@ export async function stashesOf(repo: string, branch: string): Promise<number> {
   }
 }
 
+/** Entre deux lectures d'une même branche distante, pour une même tête locale. */
+const REMOTE_TTL_MS = 10 * 60 * 1000
+
+const remoteMemo = new Map<string, { head: string; at: number; ahead: number }>()
+
 /**
- * Les commits de `origin/<branche>` que ni la branche locale ni la base n'ont : poussés
- * d'ailleurs, d'un autre poste ou par un agent distant. La branche distante est relue
- * d'abord ; sans réseau, la dernière lecture fait foi. Sans branche distante, rien.
+ * Les commits de `origin/<branche>` que ni la branche locale ni la base n'ont, ni par
+ * leur histoire ni par leur contenu : poussés d'ailleurs, d'un autre poste ou par un
+ * agent distant. Le contenu compte parce qu'une PR fusionnée en squash laisse sur la
+ * branche distante des commits que la base n'a pas en histoire (un « Update branch »,
+ * le correctif d'un relecteur) alors qu'elle les a en substance.
+ *
+ * La branche distante est relue d'abord. Partie de la forge (`--delete-branch`), elle
+ * ne compte plus, quoi que dise la référence locale restée derrière. Sans réseau, la
+ * dernière lecture fait foi. Le résultat est gardé dix minutes pour une même tête
+ * locale : la liste se recalcule après chaque tour, la forge n'a pas à l'être.
  */
 export async function remoteAhead(repo: string, branch: string, base: string): Promise<number> {
+  const local = await gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).catch(() => '')
+  const key = `${repo}\0${branch}`
+  const known = remoteMemo.get(key)
+  if (known && known.head === local && Date.now() - known.at < REMOTE_TTL_MS) return known.ahead
+  const ahead = await readRemoteAhead(repo, branch, base)
+  remoteMemo.set(key, { head: local, at: Date.now(), ahead })
+  return ahead
+}
+
+/** Pour les tests : oublie les lectures gardées. */
+export function forgetRemoteReads(): void {
+  remoteMemo.clear()
+}
+
+async function readRemoteAhead(repo: string, branch: string, base: string): Promise<number> {
   const remote = `refs/remotes/origin/${branch}`
-  await run('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:${remote}`], {
-    cwd: repo,
-    timeout: NETWORK_TIMEOUT_MS,
-  }).catch(() => undefined)
   try {
-    await run('git', ['rev-parse', '--verify', '--quiet', remote], { cwd: repo, timeout: 15_000 })
-  } catch {
-    return 0
-  }
-  try {
-    const { stdout } = await run('git', ['rev-list', '--count', remote, '--not', `refs/heads/${branch}`, base, '--'], {
+    await run('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:${remote}`], {
       cwd: repo,
-      timeout: 15_000,
+      timeout: NETWORK_TIMEOUT_MS,
     })
-    return Number(stdout.trim()) || 0
+  } catch (err) {
+    // La forge répond que la branche n'existe plus : rien n'y attend.
+    if (/couldn't find remote ref|could not find remote ref/i.test(String((err as { stderr?: string }).stderr ?? err))) return 0
+  }
+  if (!(await gitOut(repo, ['rev-parse', '--verify', '--quiet', remote]).catch(() => ''))) return 0
+  let count: number
+  try {
+    count = Number(await gitOut(repo, ['rev-list', '--count', '--no-merges', remote, '--not', `refs/heads/${branch}`, base, '--'])) || 0
   } catch {
     return 1
   }
+  if (count === 0) return 0
+  // Son contenu déjà dans la base : fusionner la branche distante ne la changerait pas.
+  try {
+    const merged = await gitOut(repo, ['merge-tree', '--write-tree', base, remote])
+    const baseTree = await gitOut(repo, ['rev-parse', `${base}^{tree}`])
+    if (merged.split('\n')[0] === baseTree) return 0
+  } catch {
+    // Un conflit, ou un git trop ancien pour `--write-tree` : les commits comptent.
+  }
+  return count
+}
+
+async function gitOut(cwd: string, args: string[]): Promise<string> {
+  return (await run('git', args, { cwd, timeout: 15_000 })).stdout.trim()
 }
 
 /**
@@ -406,9 +483,17 @@ const REGENERABLE_FILE = /(^|\/)(\.DS_Store|Thumbs\.db|\.eslintcache|\.stylelint
 /** Un dossier `*.egg-info` de Python : régénéré lui aussi. */
 const EGG_INFO = /\.egg-info$/
 
+/**
+ * Une entrée de `git status --ignored=matching` que rien ne regrette : un dossier ignoré
+ * en entier dont le nom est celui d'un dossier recréé, ou un fichier qu'un outil réécrit.
+ * Le nom du dossier ignoré lui-même, pas celui d'un parent : `packages/build/.env`, sous
+ * un dossier suivi qui s'appelle `build`, reste un `.env` à garder.
+ */
 function regenerable(entry: string): boolean {
-  const segments = entry.replace(/\/$/, '').split('/')
-  if (segments.some((segment) => REGENERABLE_DIRS.has(segment) || EGG_INFO.test(segment))) return true
+  if (entry.endsWith('/')) {
+    const name = entry.slice(0, -1).split('/').pop() ?? ''
+    return REGENERABLE_DIRS.has(name) || EGG_INFO.test(name)
+  }
   return REGENERABLE_FILE.test(entry)
 }
 

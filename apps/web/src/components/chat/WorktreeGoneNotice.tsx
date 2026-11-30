@@ -11,8 +11,9 @@ import { useTranslate } from '../../lib/i18n'
  * un merge avec `--delete-branch`. Rien n'est en panne : le prochain message le recrée
  * au même chemin, sur une branche de suite. D'où une ligne neutre, sans encadré ni
  * teinte, qui le dit. Les deux autres issues restent, en gestes discrets : *Continuer à
- * la racine*, et *Archiver*, le travail étant livré. Quand le CLI ne reprend pas sa
- * session depuis la racine, une seconde ligne le dit avant le clic.
+ * la racine*, et *Archiver*, le travail étant livré. Une seconde ligne, discrète, dit
+ * avant le clic si le CLI garde sa session à la racine : une infobulle n'existe pas au
+ * doigt.
  */
 export function WorktreeGoneNotice({
   agent,
@@ -42,13 +43,7 @@ export function WorktreeGoneNotice({
         </p>
         {canAct ? (
           <div className="flex shrink-0 gap-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={pending}
-              title={keepsSession ? t('conversation.worktreeGone.keepsSession') : undefined}
-              onClick={onContinue}
-            >
+            <Button size="sm" variant="ghost" disabled={pending} onClick={onContinue}>
               {t('conversation.worktreeGone.continue')}
             </Button>
             <Button size="sm" variant="ghost" disabled={pending} onClick={onArchive}>
@@ -57,8 +52,10 @@ export function WorktreeGoneNotice({
           </div>
         ) : null}
       </div>
-      {canAct && !keepsSession ? (
-        <p className="pl-6 text-xs text-ink-faint">{t('conversation.worktreeGone.newSession')}</p>
+      {canAct ? (
+        <p className="pl-6 text-xs text-ink-faint">
+          {keepsSession ? t('conversation.worktreeGone.keepsSession') : t('conversation.worktreeGone.newSession')}
+        </p>
       ) : null}
       {error ? <p className="pl-6 text-xs text-critical">{error}</p> : null}
     </div>

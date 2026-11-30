@@ -29,6 +29,8 @@ import {
   RELEASE_GRACE_MS,
   gitOperation,
   keptIgnoredFiles,
+  forgetRemoteReads,
+  gitActivity,
   localKeepReasons,
   releasable,
   releaseCandidates,
@@ -272,6 +274,14 @@ test('les fichiers ignorés gardent l\'arbre, sauf dans les dossiers qu\'un buil
   await mkdir(join(h.worktreePath, 'notes'))
   await writeFile(join(h.worktreePath, 'notes', 'idées.md'), '\n')
   assert.deepEqual((await keptIgnoredFiles(h.worktreePath)).sort(), ['apps/web/.env.local', 'local.sqlite', 'notes/'])
+
+  // Sous un dossier suivi qui porte le nom d'un dossier de build, un `.env` reste à garder.
+  await mkdir(join(h.worktreePath, 'packages', 'build'), { recursive: true })
+  await writeFile(join(h.worktreePath, 'packages', 'build', 'index.ts'), '\n')
+  git(h.worktreePath, 'add', 'packages/build/index.ts')
+  git(h.worktreePath, 'commit', '-q', '-m', 'build')
+  await writeFile(join(h.worktreePath, 'packages', 'build', '.env'), 'SECRET=1\n')
+  assert.ok((await keptIgnoredFiles(h.worktreePath)).includes('packages/build/.env'))
   assert.deepEqual(await keptIgnoredFiles(join(h.dir, 'absent')), ['?'])
 })
 
@@ -335,6 +345,8 @@ test('un travail de fond, un message à remettre ou une demande en attente garde
 })
 
 const idle: ReleaseGuards = { occupants: async () => ({ services: [], terminals: 0 }), queued: () => 0 }
+/** Assez tard pour que les commits du harnais ne comptent plus comme une activité récente. */
+const LATER = { now: Date.now() + 10 * RELEASE_GRACE_MS }
 
 test('une opération git en cours dans l\'arbre le garde', async (t) => {
   const h = await harness(t)
@@ -352,7 +364,7 @@ test('une opération git en cours dans l\'arbre le garde', async (t) => {
   git(h.workspace, 'checkout', '-q', 'main')
   assert.throws(() => git(h.worktreePath, 'cherry-pick', pick))
   assert.equal(await gitOperation(h.worktreePath), 'cherry-pick')
-  const { reasons } = await localKeepReasons(h.workspace, candidate(h), 'main', idle)
+  const { reasons } = await localKeepReasons(h.workspace, candidate(h), 'main', idle, LATER)
   assert.ok(reasons.includes('git-operation'))
   assert.equal(await gitOperation(join(h.dir, 'absent')), '?')
 })
@@ -370,7 +382,7 @@ test('un stash fait sur la branche de l\'arbre le garde, pas celui d\'une autre 
   assert.equal(await stashesOf(h.workspace, 'feat/familles'), 2)
   // `feat/familles-x` n'est pas `feat/familles`.
   assert.equal(await stashesOf(h.workspace, 'feat/famille'), 0)
-  const { reasons } = await localKeepReasons(h.workspace, candidate(h), 'main', idle)
+  const { reasons } = await localKeepReasons(h.workspace, candidate(h), 'main', idle, LATER)
   assert.deepEqual(reasons, ['stash'])
 })
 
@@ -380,6 +392,7 @@ test('une branche distante en avance, poussée d\'ailleurs, garde l\'arbre', asy
   git(h.dir, 'init', '-q', '--bare', origin)
   git(h.workspace, 'remote', 'add', 'origin', origin)
   git(h.workspace, 'push', '-q', 'origin', 'main', 'feat/familles')
+  forgetRemoteReads()
   assert.equal(await remoteAhead(h.workspace, 'feat/familles', 'main'), 0)
   // Sans branche distante, rien.
   assert.equal(await remoteAhead(h.workspace, 'feat/autre', 'main'), 0)
@@ -390,20 +403,64 @@ test('une branche distante en avance, poussée d\'ailleurs, garde l\'arbre', asy
   git(elsewhere, 'add', '.')
   git(elsewhere, 'commit', '-q', '-m', 'ailleurs')
   git(elsewhere, 'push', '-q', 'origin', 'feat/familles')
+  // La lecture est gardée dix minutes pour une même tête locale.
+  assert.equal(await remoteAhead(h.workspace, 'feat/familles', 'main'), 0)
+  forgetRemoteReads()
   // Lu au retrait par un fetch de la branche, sans attendre celui de quelqu'un.
   assert.equal(await remoteAhead(h.workspace, 'feat/familles', 'main'), 1)
-  const { reasons } = await localKeepReasons(h.workspace, candidate(h), 'main', idle)
+  forgetRemoteReads()
+  const { reasons } = await localKeepReasons(h.workspace, candidate(h), 'main', idle, LATER)
   assert.deepEqual(reasons, ['remote-ahead'])
+
+  // Ce contenu arrivé dans la base par un squash : la branche distante n'apporte plus rien.
+  git(h.workspace, 'fetch', '-q', 'origin')
+  git(h.workspace, 'merge', '-q', '--squash', 'origin/feat/familles')
+  git(h.workspace, 'commit', '-q', '-m', 'squash')
+  forgetRemoteReads()
+  assert.equal(await remoteAhead(h.workspace, 'feat/familles', 'main'), 0)
+})
+
+test('une branche distante supprimée ne compte plus, même si sa référence locale traîne', async (t) => {
+  const h = await harness(t)
+  const origin = join(h.dir, 'origin.git')
+  git(h.dir, 'init', '-q', '--bare', origin)
+  git(h.workspace, 'remote', 'add', 'origin', origin)
+  git(h.workspace, 'push', '-q', 'origin', 'main', 'feat/familles')
+  const elsewhere = join(h.dir, 'ailleurs')
+  git(h.dir, 'clone', '-q', '-b', 'feat/familles', origin, elsewhere)
+  await writeFile(join(elsewhere, 'relecture.txt'), 'correctif du relecteur\n')
+  git(elsewhere, 'add', '.')
+  git(elsewhere, 'commit', '-q', '-m', 'relecture')
+  git(elsewhere, 'push', '-q', 'origin', 'feat/familles')
+  git(h.workspace, 'fetch', '-q', 'origin')
+  // `gh pr merge --delete-branch` : la branche part de la forge, la référence locale reste.
+  git(origin, 'branch', '-D', 'feat/familles')
+  forgetRemoteReads()
+  assert.equal(await remoteAhead(h.workspace, 'feat/familles', 'main'), 0)
+})
+
+test('un commit ou un checkout récent dans l\'arbre compte comme une activité', async (t) => {
+  const h = await harness(t)
+  const activity = await gitActivity(h.worktreePath)
+  assert.ok(Date.now() - activity < 60_000)
+  const reasons = async (now: number) => (await localKeepReasons(h.workspace, candidate(h), 'main', idle, { now })).reasons
+  assert.deepEqual(await reasons(activity + 1000), ['recent'])
+  assert.deepEqual(await reasons(activity + 2 * RELEASE_GRACE_MS), [])
+  // La date du dernier commit compte aussi, même quand le reflog est plus vieux.
+  assert.deepEqual(
+    (await localKeepReasons(h.workspace, candidate(h, { lastCommitAt: activity + 2 * RELEASE_GRACE_MS }), 'main', idle, { now: activity + 2 * RELEASE_GRACE_MS + 1000 })).reasons,
+    ['recent'],
+  )
 })
 
 test('un verrou posé par quelqu\'un garde l\'arbre, pas celui de Solera', async (t) => {
   const h = await harness(t)
-  assert.deepEqual((await localKeepReasons(h.workspace, candidate(h), 'main', idle)).reasons, [])
+  assert.deepEqual((await localKeepReasons(h.workspace, candidate(h), 'main', idle, LATER)).reasons, [])
   git(h.workspace, 'worktree', 'lock', '--reason', SOLERA_WORKTREE_LOCK, h.worktreePath)
-  assert.deepEqual((await localKeepReasons(h.workspace, candidate(h), 'main', idle)).reasons, [])
+  assert.deepEqual((await localKeepReasons(h.workspace, candidate(h), 'main', idle, LATER)).reasons, [])
   git(h.workspace, 'worktree', 'unlock', h.worktreePath)
   git(h.workspace, 'worktree', 'lock', '--reason', 'sur clé USB', h.worktreePath)
-  const kept = await localKeepReasons(h.workspace, candidate(h), 'main', idle)
+  const kept = await localKeepReasons(h.workspace, candidate(h), 'main', idle, LATER)
   assert.deepEqual(kept.reasons, ['locked'])
   assert.match(kept.details.join(), /sur clé USB/)
 })
@@ -411,7 +468,7 @@ test('un verrou posé par quelqu\'un garde l\'arbre, pas celui de Solera', async
 test('un service, un terminal ou un message en file gardent l\'arbre au lieu d\'être coupés', async (t) => {
   const h = await harness(t)
   const reasons = async (guards: Partial<ReleaseGuards>) =>
-    (await localKeepReasons(h.workspace, candidate(h), 'main', { ...idle, ...guards })).reasons
+    (await localKeepReasons(h.workspace, candidate(h), 'main', { ...idle, ...guards }, LATER)).reasons
   assert.deepEqual(await reasons({ occupants: async () => ({ services: ['vite'], terminals: 0 }) }), ['services'])
   assert.deepEqual(await reasons({ occupants: async () => ({ services: [], terminals: 2 }) }), ['terminals'])
   assert.deepEqual(await reasons({ queued: (id) => (id === 'conv' ? 1 : 0) }), ['queued'])

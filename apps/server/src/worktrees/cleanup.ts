@@ -181,7 +181,7 @@ export class WorktreeCleanup {
     const base = list.base
     const result: WorktreeCleanupResultDto = { removed: false, branchDeleted: false, archived: 0, stopped: 0 }
     if (options.requireStates && !options.requireStates.includes(tree.state)) {
-      throw new HttpError(409, 'worktree_not_merged', 'This worktree is no longer merged: it keeps work of its own.')
+      throw new HttpError(409, 'worktree_not_merged', 'This worktree changed since it was judged releasable: it keeps work of its own.')
     }
     if (options.requireVacant) {
       const { services, terminals } = await this.occupants(tree.path)

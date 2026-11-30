@@ -826,6 +826,7 @@ export interface WorktreeStatusDto extends TreeCardFields {
  * `services`, `terminals` : ce qui tourne dedans. `locked` : un `git worktree lock` posé
  * par quelqu'un. `queued` : un message en file. `pending-requests` : une demande qui
  * attend un clic, ou une permission. `background` : un travail de fond ou une boucle.
+ * `unreadable` : une lecture a échoué, et dans le doute l'arbre reste.
  */
 export type WorktreeKeepReason =
   | 'recent'
@@ -839,6 +840,7 @@ export type WorktreeKeepReason =
   | 'queued'
   | 'pending-requests'
   | 'background'
+  | 'unreadable'
 
 export interface WorktreeStatusListDto {
   /** Branche de comparaison ; null hors dépôt ou sans aucune branche. */

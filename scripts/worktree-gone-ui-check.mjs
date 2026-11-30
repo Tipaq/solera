@@ -115,15 +115,14 @@ try {
   await goneNotice.waitFor()
   await page.locator('textarea').waitFor()
   // Une information, pas une panne : une ligne neutre, sans teinte d'alerte (#316).
-  assert.match(await goneNotice.innerText(), /Branche fusionnée, l'arbre a été libéré/)
+  assert.match(await goneNotice.innerText(), /Arbre libéré, son travail est dans la base/)
   assert.match(await goneNotice.innerText(), /ton prochain message le recrée/)
   assert.equal(await goneNotice.locator('[class*="caution"], [class*="critical"]').count(), 0, 'Pas de teinte d\'alerte')
   assert.doesNotMatch((await goneNotice.getAttribute('class')) ?? '', /caution|critical/)
   await page.screenshot({ path: join(shots, 'worktree-gone.png') })
   await goneNotice.screenshot({ path: join(shots, 'worktree-gone-notice.png') })
-  // Claude reprend sa session à la racine : le bouton le dit au survol, sans seconde ligne.
-  assert.match((await goneNotice.getByRole('button', { name: 'Continuer à la racine', exact: true }).getAttribute('title')) ?? '', /reprend la même session/)
-  assert.doesNotMatch(await goneNotice.innerText(), /session neuve/)
+  // Claude reprend sa session à la racine : la seconde ligne le dit, lisible au doigt.
+  assert.match(await goneNotice.innerText(), /reprend la même session/)
   await page.locator('[data-worktree-gone-marker]').first().waitFor()
   await page.getByRole('button', { name: 'Ouvrir le panneau', exact: true }).click()
   const gonePanel = page.getByLabel('Panneau du workspace', { exact: true })

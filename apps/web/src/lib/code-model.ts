@@ -112,7 +112,7 @@ export interface TreeFields {
   /** Null tant que le serveur ne l'a pas mesurée : la mesure se fait en fond (#166). */
   sizeBytes: number | null
   lastUsedAt: number | null
-  /** Ce qui retient le retrait automatique d'un arbre fusionné (#316) ; absent s'il n'y a rien. */
+  /** Ce qui retient le retrait automatique d'un arbre fusionné, ou recréé et resté vide (#316) ; absent s'il n'y a rien. */
   keptBecause?: WorktreeKeepReason[]
 }
 
