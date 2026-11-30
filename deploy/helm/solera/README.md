@@ -115,8 +115,9 @@ else to do, but:
 
 - if you worked around the HOME with `CLAUDE_CONFIG_DIR=/home/node/.claude`, you
   can drop it: the CLI finds `~/.claude.json` again;
-- if you pointed `GIT_CONFIG_GLOBAL` at a file in the data volume, copy that file
-  to `~/.gitconfig` before dropping the variable;
+- if you pointed `GIT_CONFIG_GLOBAL` at a file in the data volume, drop the
+  variable and, right after the upgrade, set `user.name` and `user.email` again
+  with `git config --global` in the pod: until then, agents' commits fail;
 - the `workspace` volume is now enabled by default: set
   `storage.workspace.enabled=false` explicitly if you do not want it;
 - rolling back to chart 0.3 needs the four directories moved back first;
