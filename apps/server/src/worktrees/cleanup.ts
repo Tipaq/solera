@@ -158,9 +158,15 @@ export class WorktreeCleanup {
       stopServices: boolean
       /**
        * Laisse les sessions de l'arbre dans leur fil, non archivées : le retrait d'un arbre
-       * fusionné (`releaseMergedWorktrees`), qu'un prochain message recrée (carte #304).
+       * fusionné (`watchMergedWorktrees`), qu'un prochain message recrée (carte #304).
        */
       keepSessions?: boolean
+      /**
+       * Refuse un arbre qui n'est plus `merged` au moment d'agir : le retrait automatique
+       * a jugé sur un calcul qui a pu vieillir, et une modification faite depuis, dans un
+       * terminal ou un éditeur, partirait avec le dossier.
+       */
+      requireMerged?: boolean
     },
   ): Promise<WorktreeCleanupResultDto | null> {
     const found = await this.locate(project, options.path)
@@ -168,6 +174,9 @@ export class WorktreeCleanup {
     const { tree, list } = found
     const base = list.base
     const result: WorktreeCleanupResultDto = { removed: false, branchDeleted: false, archived: 0, stopped: 0 }
+    if (options.requireMerged && tree.state !== 'merged') {
+      throw new HttpError(409, 'worktree_not_merged', 'This worktree is no longer merged: it keeps work of its own.')
+    }
 
     // Une session qui travaille dans l'arbre ne le perd pas sous elle : on attend la fin
     // de son tour plutôt que de l'interrompre. Relu ici, le plan a pu vieillir.

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { and, eq, isNull, ne } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { worktrees, type Db, type ProjectRow, type WorktreeRow } from '@solera/db'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { GitError, addWorktree, listBranches, removeWorktree } from '../git.js'
@@ -54,7 +54,7 @@ async function git(repo: string, args: string[], timeout = 15_000): Promise<bool
  * Recrée, au même chemin, le worktree d'une conversation dont le dossier est parti
  * (carte #304).
  *
- * Le cas visé est le retrait d'un arbre fusionné, par Solera (`releaseMergedWorktrees`)
+ * Le cas visé est le retrait d'un arbre fusionné, par Solera (`watchMergedWorktrees`)
  * ou par git (`gh pr merge --delete-branch`). La session qui y vivait n'est pas finie
  * pour autant : on lui pose une question, on lui demande une suite. Le même chemin
  * plutôt qu'un neuf, parce que les CLI rangent leurs sessions par dossier (Claude sous
@@ -89,12 +89,13 @@ export async function reviveWorktree(db: Db, project: ProjectRow, worktreeId: st
   let branch = previousBranch
   let base: string | null = null
   if (!branches.has(previousBranch)) {
-    // Les noms des autres arbres du projet comptent aussi : leur ligne en tient un, même
-    // si leur branche a disparu.
+    // Les noms des autres arbres du projet comptent aussi, retirés compris : leur ligne en
+    // tient un, même si leur branche a disparu, et des sessions gardées peuvent encore y
+    // tenir par `worktreeId`.
     const rows = db
       .select({ name: worktrees.name })
       .from(worktrees)
-      .where(and(eq(worktrees.projectId, project.id), ne(worktrees.id, row.id), isNull(worktrees.removedAt)))
+      .where(and(eq(worktrees.projectId, project.id), ne(worktrees.id, row.id)))
       .all()
     branch = continuedBranchName(previousBranch, new Set([...branches, ...rows.map((r) => r.name)]))
     base = await startPoint(db, project, row)
@@ -102,12 +103,6 @@ export async function reviveWorktree(db: Db, project: ProjectRow, worktreeId: st
 
   const { reusedBranch } = await addWorktree(repo, row.path, branch, base ?? branch)
 
-  // Une ligne retirée de même nom (une suite plus ancienne) bloquerait l'index unique.
-  if (branch !== row.name) {
-    db.delete(worktrees)
-      .where(and(eq(worktrees.projectId, project.id), eq(worktrees.name, branch), ne(worktrees.id, row.id)))
-      .run()
-  }
   // La même ligne, pour que les conversations qui y tiennent par `worktreeId` suivent.
   // `createdAt` aussi : un arbre recréé est neuf, et le délai de grâce du retrait le
   // protège comme tel (`RELEASE_GRACE_MS`).
@@ -134,6 +129,7 @@ async function startPoint(db: Db, project: ProjectRow, row: WorktreeRow): Promis
   const base = parent ?? (await defaultBase(repo)) ?? 'HEAD'
   const local = base.replace(/^origin\//, '')
   if (
+    local !== 'HEAD' &&
     (await git(repo, ['remote', 'get-url', 'origin'])) &&
     (await git(repo, ['fetch', '--quiet', 'origin', local], NETWORK_TIMEOUT_MS))
   ) {

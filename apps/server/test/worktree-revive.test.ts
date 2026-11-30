@@ -139,6 +139,19 @@ test('un dossier emporté par git, sans `removedAt`, est recréé aussi', async 
   assert.ok(existsSync(join(h.worktreePath, 'README.md')))
 })
 
+test('une ligne retirée qui porte déjà le nom de suite est gardée : la suite prend le suivant', async (t) => {
+  const h = await harness(t)
+  h.db.insert(worktrees).values({
+    id: 'old', projectId: 'project', name: 'feat/familles-continued', path: join(h.dir, 'worktrees', 'project', 'vieux'),
+    baseRef: 'main', createdBy: 'owner', createdAt: 1, removedAt: 3,
+  }).run()
+  h.release()
+
+  const revived = await reviveWorktree(h.db, h.project, 'wt')
+  assert.equal(revived?.branch, 'feat/familles-continued-2')
+  assert.ok(h.db.select().from(worktrees).where(eq(worktrees.id, 'old')).get(), 'la ligne retirée reste')
+})
+
 test('un arbre bien présent n\'est pas touché', async (t) => {
   const h = await harness(t)
   assert.equal(await reviveWorktree(h.db, h.project, 'wt'), null)
@@ -148,6 +161,8 @@ test('un arbre bien présent n\'est pas touché', async (t) => {
 test('le premier message d\'une session dont l\'arbre a été retiré le recrée, puis lance son CLI', async (t) => {
   const h = await harness(t)
   h.release()
+  const conv = h.db.select().from(conversations).where(eq(conversations.id, 'conv')).get()!
+  h.db.insert(conversations).values({ ...conv, id: 'neighbour', title: 'neighbour' }).run()
 
   const launched: string[] = []
   const registry = {
@@ -174,6 +189,10 @@ test('le premier message d\'une session dont l\'arbre a été retiré le recrée
     .filter((event) => event.type === 'error' && event.code === 'worktree_recreated')
   assert.equal(recreated.length, 1)
   assert.match((recreated[0] as { message: string }).message, /feat\/familles-continued/)
+  // La voisine du même arbre l'apprend aussi : elle trouvera le dossier présent.
+  const neighbour = log.read('neighbour', 0, 100).map((entry) => entry.event)
+    .filter((event) => event.type === 'error' && event.code === 'worktree_recreated')
+  assert.equal(neighbour.length, 1)
 })
 
 test('le retrait ne prend que les arbres fusionnés, créés par Solera dans son dossier, assez vieux et au repos', async (t) => {

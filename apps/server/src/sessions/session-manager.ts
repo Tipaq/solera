@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { isAbsolute } from 'node:path'
 import { processOrigins } from '../services/origins.js'
-import { and, eq, gt, or, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import {
   conversationHandoffs,
   conversations,
@@ -1895,7 +1895,11 @@ export class SessionManager {
    * de ses deux issues. La raison va dans les logs du daemon.
    *
    * Le CLI encore chaud est arrêté, file gardée : son cwd était le dossier retiré, et le
-   * suivant part dans l'arbre recréé, en reprise de la même session native.
+   * suivant part dans l'arbre recréé, en reprise de la même session native. Celui de
+   * chaque session qui vit dans l'arbre, pas seulement de celle qui écrit : une voisine
+   * qui écrirait après la recréation trouverait le dossier présent et ne repasserait
+   * pas ici, avec un CLI dont le cwd est l'inode supprimé, et sans savoir que sa branche
+   * a changé.
    */
   private async reviveIfGone(conversation: ConversationRow): Promise<ConversationRow> {
     const worktreeId = conversation.worktreeId
@@ -1918,19 +1922,27 @@ export class SessionManager {
     }
     if (!revived) return this.loadConversation(conversation.id)
 
-    await this.stopRunner(conversation.id, { keepQueue: true })
-    this.checkpoints.delete(conversation.id)
     const name = revived.path.split(/[\\/]/).pop() ?? revived.path
-    this.log.append(conversation.id, {
-      type: 'error',
-      code: 'worktree_recreated',
-      // La phrase entière, pour les lecteurs du journal sans catalogue ; l'interface n'en
-      // reprend que la branche.
-      message: `Worktree ${name} recreated on branch: ${revived.branch}.`,
-      recoverable: true,
-    })
-    this.revivedNotes.set(conversation.id, revivedNote(revived))
-    this.statusBus.emit('lists', { conversationId: conversation.id })
+    const residents = this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.worktreeId, worktreeId), isNull(conversations.archivedAt)))
+      .all()
+    for (const { id } of residents) {
+      // Un tour en cours ne se coupe pas : son CLI s'arrêtera au prochain envoi, au repos.
+      if (!this.isBusy(id)) await this.stopRunner(id, { keepQueue: true })
+      this.checkpoints.delete(id)
+      this.log.append(id, {
+        type: 'error',
+        code: 'worktree_recreated',
+        // La phrase entière, pour les lecteurs du journal sans catalogue ; l'interface
+        // n'en reprend que la branche.
+        message: `Worktree ${name} recreated on branch: ${revived.branch}.`,
+        recoverable: true,
+      })
+      this.revivedNotes.set(id, revivedNote(revived))
+      this.statusBus.emit('lists', { conversationId: id })
+    }
     return this.loadConversation(conversation.id)
   }
 

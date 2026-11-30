@@ -65,7 +65,13 @@ export function watchMergedWorktrees(
 async function release(cleanup: Pick<WorktreeCleanup, 'run'>, project: ProjectRow, tree: WorktreeStatusDto): Promise<void> {
   try {
     // `run` relit l'arbre à l'instant et refuse s'il travaille : la liste a pu vieillir.
-    const result = await cleanup.run(project, { path: tree.path, deleteBranch: true, stopServices: true, keepSessions: true })
+    const result = await cleanup.run(project, {
+      path: tree.path,
+      deleteBranch: true,
+      stopServices: true,
+      keepSessions: true,
+      requireMerged: true,
+    })
     if (result?.removed) console.info(`[worktrees] ${tree.name} retiré : branche fusionnée.`)
   } catch (err) {
     console.warn(`[worktrees] ${tree.name} fusionné, non retiré :`, err instanceof Error ? err.message : err)
