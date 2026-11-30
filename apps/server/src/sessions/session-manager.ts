@@ -72,6 +72,7 @@ import {
   isWorkingDirectoryMissing,
   workingDirectoryMissing,
 } from '../worktrees/gone.js'
+import { reviveWorktree, type RevivedWorktree } from '../worktrees/revive.js'
 import type { StorybookSupervisor } from '../design-system/storybooks.js'
 import {
   CheckpointError,
@@ -243,6 +244,10 @@ export class SessionManager {
    */
   private readonly queues = new Map<string, QueuedMessage[]>()
   private readonly checkpoints = new Map<string, ActiveCheckpoint>()
+  /** Les recréations d'arbre en cours, par worktree : deux envois n'en lancent qu'une. */
+  private readonly revivals = new Map<string, Promise<RevivedWorktree | null>>()
+  /** Ce que l'agent doit apprendre au prochain lancement d'un arbre recréé pour lui. */
+  private readonly revivedNotes = new Map<string, string>()
   /**
    * Renseigné après coup : l'aiguillage dépend du service de push, construit après le
    * gestionnaire. Sans lui, rien ne part.
@@ -849,7 +854,11 @@ export class SessionManager {
     // l'essai : `flushQueue` part en `void`, et une conversation supprimée avec un
     // message en file ne doit pas devenir un rejet que personne n'écoute.
     try {
-      if (this.worktreeGone(conversationId)) return
+      if (this.worktreeGone(conversationId)) {
+        // Recréé, l'arbre laisse partir la file ; sinon elle attend le bandeau.
+        await this.reviveIfGone(this.loadConversation(conversationId))
+        if (this.worktreeGone(conversationId)) return
+      }
     } catch (err) {
       console.warn(`[sessions] file de ${conversationId} abandonnée :`, err)
       this.queues.delete(conversationId)
@@ -1309,6 +1318,7 @@ export class SessionManager {
           .get()
         const parts = [
           handoff?.text ?? null,
+          this.takeRevivedNote(conversationId),
           instructionsAppendix(this.db, {
             projectId,
             // Un fil libre n'a pas de dépôt où un AGENTS.md pourrait vivre : ses
@@ -1877,6 +1887,61 @@ export class SessionManager {
   }
 
   /**
+   * Recrée au même chemin le worktree disparu d'une conversation (carte #304), et rend
+   * la conversation relue. Sans worktree disparu, la rend telle quelle.
+   *
+   * Un échec n'est pas une erreur d'envoi : le worktree reste disparu, et l'appelant
+   * oppose le refus de toujours (`refuseMissingCwd`), que le bandeau du fil accompagne
+   * de ses deux issues. La raison va dans les logs du daemon.
+   *
+   * Le CLI encore chaud est arrêté, file gardée : son cwd était le dossier retiré, et le
+   * suivant part dans l'arbre recréé, en reprise de la même session native.
+   */
+  private async reviveIfGone(conversation: ConversationRow): Promise<ConversationRow> {
+    const worktreeId = conversation.worktreeId
+    if (!worktreeId || !conversation.projectId) return conversation
+    if (!checkWorktree(this.db, worktreeId).gone) return conversation
+    const project = this.db.select().from(projects).where(eq(projects.id, conversation.projectId)).get()
+    if (!project) return conversation
+
+    let pending = this.revivals.get(worktreeId)
+    if (!pending) {
+      pending = reviveWorktree(this.db, project, worktreeId).finally(() => this.revivals.delete(worktreeId))
+      this.revivals.set(worktreeId, pending)
+    }
+    let revived: RevivedWorktree | null
+    try {
+      revived = await pending
+    } catch (err) {
+      console.warn(`[sessions] worktree de ${conversation.id} non recréé :`, err instanceof Error ? err.message : err)
+      return conversation
+    }
+    if (!revived) return this.loadConversation(conversation.id)
+
+    await this.stopRunner(conversation.id, { keepQueue: true })
+    this.checkpoints.delete(conversation.id)
+    const name = revived.path.split(/[\\/]/).pop() ?? revived.path
+    this.log.append(conversation.id, {
+      type: 'error',
+      code: 'worktree_recreated',
+      // La phrase entière, pour les lecteurs du journal sans catalogue ; l'interface n'en
+      // reprend que la branche.
+      message: `Worktree ${name} recreated on branch: ${revived.branch}.`,
+      recoverable: true,
+    })
+    this.revivedNotes.set(conversation.id, revivedNote(revived))
+    this.statusBus.emit('lists', { conversationId: conversation.id })
+    return this.loadConversation(conversation.id)
+  }
+
+  /** La note d'un arbre recréé, une fois : elle ne vaut que pour le lancement qui suit. */
+  private takeRevivedNote(conversationId: string): string | null {
+    const note = this.revivedNotes.get(conversationId) ?? null
+    this.revivedNotes.delete(conversationId)
+    return note
+  }
+
+  /**
    * Vrai si le worktree de la conversation a disparu. Sans autre effet que le marquage
    * d'un dossier constaté absent, qui fait relire les listes.
    */
@@ -2085,7 +2150,8 @@ export class SessionManager {
     mentions: string[],
     skills: string[],
   ): Promise<void> {
-    const conversation = this.loadConversation(conversationId)
+    // Un arbre retiré après sa fusion est recréé ici, au premier message qui en a besoin.
+    const conversation = await this.reviveIfGone(this.loadConversation(conversationId))
     // Avant `ensureRunner` : un runner déjà vivant ne repasse pas par `startRunner`, et
     // c'est lui qu'il faut arrêter quand son dossier a disparu sous ses pieds.
     const cwd = this.refuseMissingCwd(conversation)
@@ -2247,7 +2313,7 @@ export class SessionManager {
 
     // Comme `deliver` : pas de CLI relancé dans un dossier disparu, ni gardé avec un
     // worktree lié qui l'est.
-    const conversation = this.loadConversation(conversationId)
+    const conversation = await this.reviveIfGone(this.loadConversation(conversationId))
     this.refuseMissingCwd(conversation)
     await this.recycleIfTreesGone(conversationId)
     const runner = await this.ensureRunner(conversation)
@@ -2588,4 +2654,12 @@ function gitConfigValue(cwd: string, key: string): string | null {
   } catch {
     return null
   }
+}
+
+/** Ce que l'agent d'un arbre recréé doit savoir avant de reprendre (carte #304). */
+function revivedNote(revived: RevivedWorktree): string {
+  if (revived.reusedBranch) {
+    return `Ton worktree avait disparu : Solera l'a recréé au même chemin, sur sa branche \`${revived.branch}\`, qui existait encore. Les fichiers ignorés par git (dépendances, builds, \`.env\`) ne sont plus là : réinstalle ce dont tu as besoin.`
+  }
+  return `Ton worktree a été retiré après la fusion de sa branche \`${revived.previousBranch}\` : ce travail est livré. Solera l'a recréé au même chemin, sur une branche neuve, \`${revived.branch}\`, partie de \`${revived.base ?? 'la branche par défaut'}\`. Les dépendances et les builds (\`node_modules\`, \`target/\`…) ne sont pas installés : réinstalle ce dont tu as besoin. Une suite à livrer passe par une nouvelle PR depuis cette branche.`
 }

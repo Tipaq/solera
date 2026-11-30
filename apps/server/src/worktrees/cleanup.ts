@@ -152,7 +152,16 @@ export class WorktreeCleanup {
 
   async run(
     project: ProjectRow,
-    options: { path: string; deleteBranch: boolean; stopServices: boolean },
+    options: {
+      path: string
+      deleteBranch: boolean
+      stopServices: boolean
+      /**
+       * Laisse les sessions de l'arbre dans leur fil, non archivées : le retrait d'un arbre
+       * fusionné (`releaseMergedWorktrees`), qu'un prochain message recrée (carte #304).
+       */
+      keepSessions?: boolean
+    },
   ): Promise<WorktreeCleanupResultDto | null> {
     const found = await this.locate(project, options.path)
     if (!found) return null
@@ -181,12 +190,15 @@ export class WorktreeCleanup {
 
     // Archivée, la session est rangée avant que son cwd disparaisse : elle ne reprendra
     // pas à la racine en silence. Ses demandes en attente sont retirées au balayage.
+    // Gardée, elle recrée l'arbre au même chemin à son prochain message.
     if (ids.length > 0) {
-      result.archived = this.db
-        .update(conversations)
-        .set({ archivedAt: Date.now() })
-        .where(and(inArray(conversations.id, ids), isNull(conversations.archivedAt)))
-        .run().changes
+      if (!options.keepSessions) {
+        result.archived = this.db
+          .update(conversations)
+          .set({ archivedAt: Date.now() })
+          .where(and(inArray(conversations.id, ids), isNull(conversations.archivedAt)))
+          .run().changes
+      }
       // Les captures de tour vivent dans le dépôt de l'arbre : à retirer avant lui. Le
       // CLI resté chaud aussi, dont le cwd va disparaître : aucune ne travaille, le
       // refus plus haut l'a vérifié. Les sessions de la racine liées à l'arbre gardent

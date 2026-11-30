@@ -8,7 +8,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Ce qui remplace le composer quand le worktree d'une conversation a disparu, le plus souvent emporté avec sa branche par un merge.\n\n**Archiver** est le geste principal : après un merge, le travail est livré. **Continuer à la racine** rattache le fil au dossier du projet ; la ligne du dessous dit avant le clic si le CLI y garde sa session ou repart sur une neuve. Rien ne bascule en silence.",
+          "Ce qui s'affiche au-dessus du composer quand le worktree d'une conversation a disparu, le plus souvent retiré après la fusion de sa branche.\n\nLe prochain message le recrée au même endroit, sur une branche neuve : le bandeau le dit d'abord. **Archiver** reste le geste principal, le travail étant livré. **Continuer à la racine** rattache le fil au dossier du projet ; la ligne du dessous dit avant le clic si le CLI y garde sa session ou repart sur une neuve.",
       },
     },
   },

@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Le fil d'une conversation dont le worktree a disparu (carte #61) : le bandeau prend la
-// place du composer et porte ses deux issues, le panneau ne montre plus de fichiers, la
-// colonne marque le fil. Vraie API dans une base temporaire, aucun CLI activé ; l'état
+// Le fil d'une conversation dont le worktree a disparu (cartes #61 et #304) : le bandeau
+// s'affiche au-dessus du composer, annonce que le prochain message recrée l'arbre et porte
+// les deux autres issues, le panneau ne montre plus de fichiers, la colonne marque le fil. Vraie API dans une base temporaire, aucun CLI activé ; l'état
 // « disparu » est simulé sur les réponses, la base de démonstration n'ayant pas de
 // worktree à retirer.
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -113,8 +113,10 @@ try {
   await page.goto(base + heroPath)
   const goneNotice = page.locator('[data-worktree-gone]')
   await goneNotice.waitFor()
-  assert.equal(await page.locator('textarea').count(), 0, 'Le composer cède la place au bandeau')
-  assert.match(await goneNotice.innerText(), /Le worktree de cette conversation a disparu/)
+  await page.locator('textarea').waitFor()
+  assert.match(await goneNotice.innerText(), /Le worktree de cette conversation a été retiré/)
+  assert.match(await goneNotice.innerText(), /Ton prochain message le recrée/)
+  await page.screenshot({ path: join(shots, 'worktree-gone.png') })
   assert.match(await goneNotice.innerText(), /reprend la même session/)
   await page.locator('[data-worktree-gone-marker]').first().waitFor()
   await page.getByRole('button', { name: 'Ouvrir le panneau', exact: true }).click()
@@ -126,12 +128,12 @@ try {
   for (let i = 0; i < 50 && archived.length === 0; i++) await delay(50)
   assert.deepEqual(archived, [{ archived: true }])
   await goneNotice.getByRole('button', { name: 'Continuer à la racine', exact: true }).click()
+  await goneNotice.waitFor({ state: 'detached' })
   await page.locator('textarea').waitFor()
-  assert.equal(await goneNotice.count(), 0)
   await page.unroute(heroUrl)
   await page.unroute(`${heroUrl}/project-root`)
   await page.unroute('**/api/conversations')
-  console.log('OK : worktree disparu, bandeau à la place du composer, Archiver et Continuer à la racine.')
+  console.log('OK : worktree disparu, bandeau au-dessus du composer, Archiver et Continuer à la racine.')
 
   // Un arbre vivant : la session se ramène à la racine depuis les détails, et l'arbre
   // reste. La démo laisse ce fil au travail : le geste attend, et dit pourquoi.
