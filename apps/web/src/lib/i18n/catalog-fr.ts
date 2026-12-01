@@ -2062,6 +2062,12 @@ export const fr: Catalog = {
   'message.fork.title': "Créer une conversation qui reprend l'historique jusqu'ici, sans ce message",
   'message.attachment.alt': 'Pièce jointe',
   'artifact.save': 'Enregistrer',
+  'artifact.close': "Fermer l'artefact",
+  'artifact.loading': 'Lecture du fichier…',
+  'artifact.loadFailed': 'Lecture impossible.',
+  'artifact.noPreview': "Pas d'aperçu pour ce type de fichier : enregistrez-le pour l'ouvrir.",
+  'artifact.open': 'Ouvrir',
+  'panel.tab.artifact': 'Artefact',
   'artifact.saveFailed': 'Enregistrement impossible.',
   'message.thinking.label': 'Réflexion',
 
