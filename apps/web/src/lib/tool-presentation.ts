@@ -53,6 +53,7 @@ const SOLERA_LABELS: Record<string, MessageKey> = {
   list_models: 'soleraTool.list_models',
   rename_session: 'soleraTool.rename_session',
   set_project_image: 'soleraTool.set_project_image',
+  share_artifact: 'soleraTool.share_artifact',
   send_session_message: 'soleraTool.send_session_message',
   broadcast_session_message: 'soleraTool.broadcast_session_message',
   notify_when_done: 'soleraTool.notify_when_done',

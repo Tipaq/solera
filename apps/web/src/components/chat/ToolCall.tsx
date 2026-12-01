@@ -27,6 +27,7 @@ import { useEventBody, useToolOutput } from '../../lib/tool-output'
 import { readableView } from '../tools/registry'
 import { cx } from '@solera/ui'
 import { HighlightedCode } from './HighlightedCode'
+import { ArtifactBlock } from './ArtifactBlock'
 import { ScheduleApprovalStrip } from './ScheduleApprovalStrip'
 import { isSoleraTool } from '../../lib/solera-tools'
 import { toolSummary } from '../../lib/tool-summary'
@@ -337,6 +338,7 @@ export const ToolCall = memo(function ToolCall({
         </button>
       ) : null}
 
+      {tool.status === 'done' && isSoleraTool(tool.name, 'share_artifact') ? <ArtifactBlock tool={tool} /> : null}
       {tool.status === 'done' && isSoleraTool(tool.name, 'schedule_task') ? <ScheduleApprovalStrip tool={tool} /> : null}
     </div>
   )

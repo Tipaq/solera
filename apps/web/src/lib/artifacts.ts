@@ -1,0 +1,62 @@
+import type { ArtifactDto } from '@solera/protocol'
+import { outputText } from './tool-payload'
+
+/**
+ * L'artefact que `share_artifact` rend dans sa réponse, lu sans rien présumer : le
+ * journal le garde tel que l'outil l'a écrit, et un autre outil ou une version plus
+ * ancienne ne doit pas casser le fil.
+ */
+export function artifactOf(output: unknown): ArtifactDto | null {
+  const raw = outputText(output)
+  if (!raw) return null
+  try {
+    const artifact = (JSON.parse(raw) as { artifact?: Partial<ArtifactDto> }).artifact
+    if (!artifact || typeof artifact.url !== 'string' || typeof artifact.filename !== 'string') return null
+    return {
+      id: String(artifact.id ?? artifact.url),
+      filename: artifact.filename,
+      mimeType: String(artifact.mimeType ?? 'application/octet-stream'),
+      sizeBytes: Number(artifact.sizeBytes ?? 0),
+      caption: artifact.caption ?? null,
+      createdAt: Number(artifact.createdAt ?? 0),
+      url: artifact.url,
+    }
+  } catch {
+    return null
+  }
+}
+
+const INLINE_IMAGES = /^image\/(png|jpeg|gif|webp)$/
+
+export function isImageArtifact(artifact: Pick<ArtifactDto, 'mimeType'>): boolean {
+  return INLINE_IMAGES.test(artifact.mimeType)
+}
+
+/**
+ * Enregistre le fichier : la feuille de partage quand l'appareil sait partager des
+ * fichiers (téléphone), un téléchargement sinon. Rend faux si l'utilisateur a fermé la
+ * feuille, ce qui n'est pas un échec.
+ */
+export async function saveArtifact(artifact: ArtifactDto): Promise<void> {
+  const response = await fetch(artifact.url, { credentials: 'same-origin' })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const blob = await response.blob()
+  const file = new File([blob], artifact.filename, { type: artifact.mimeType })
+
+  if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: artifact.filename })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      throw error
+    }
+    return
+  }
+
+  const href = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = href
+  link.download = artifact.filename
+  link.click()
+  URL.revokeObjectURL(href)
+}
