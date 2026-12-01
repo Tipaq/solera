@@ -152,6 +152,9 @@ export function sessionScopeEnv(scope: McpSessionScope, databasePath: string): R
 /** Le chemin du pont, sous l'adresse de Solera que l'environnement de la session joint. */
 export const MCP_ENDPOINT_PATH = '/api/v1/mcp'
 
+/** Où le process MCP dépose les octets d'un artefact (`share_artifact`), au jeton de sa session. */
+export const MCP_ARTIFACT_PATH = '/api/v1/mcp/artifacts'
+
 /**
  * L'entrée que le CLI reçoit : une URL et un jeton de session, rien d'autre.
  *
