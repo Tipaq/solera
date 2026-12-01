@@ -1,15 +1,15 @@
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { eq } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { conversations, projects } from '@solera/db'
-import { MAX_ATTACHMENT_BYTES } from '@solera/protocol'
+import { artifacts, conversations, projects } from '@solera/db'
+import { MAX_ATTACHMENT_BYTES, type ArtifactListItemDto } from '@solera/protocol'
 import { MCP_ARTIFACT_PATH } from '../../agents/mcp-builtin.js'
-import type { ArtifactStore } from '../../artifacts/store.js'
+import { toArtifactDto, type ArtifactStore } from '../../artifacts/store.js'
 import type { AppContext } from '../context.js'
 import { badRequest, forbidden, notFound } from '../errors.js'
-import { requireUser } from '../require-user.js'
+import { requireAdmin, requireUser } from '../require-user.js'
 
 /** Types que le navigateur affiche tel quels ; le reste se télécharge. */
 const INLINE_DISPOSITION = /^image\/(png|jpeg|gif|webp)$|^application\/pdf$/
@@ -55,6 +55,70 @@ export function registerArtifactRoutes(app: FastifyInstance, store: ArtifactStor
       caption,
     })
     return reply.status(201).send(dto)
+  })
+
+  /**
+   * La liste de la page Artefacts : les siens, et ceux des projets partagés. Elle ne passe
+   * pas par les conversations, dont l'artefact survit : un fil supprimé n'en retire rien.
+   * `?projet=` filtre sur un projet, `none` sur les fils libres.
+   */
+  app.get('/api/artifacts', async (request) => {
+    const user = requireUser(request)
+    const { projet } = request.query as { projet?: string }
+
+    const shared = ctx.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.visibility, 'shared'))
+      .all()
+      .map((row) => row.id)
+    const visible = shared.length
+      ? or(eq(artifacts.userId, user.id), inArray(artifacts.projectId, shared))
+      : eq(artifacts.userId, user.id)
+    const scope = projet ? (projet === 'none' ? isNull(artifacts.projectId) : eq(artifacts.projectId, projet)) : undefined
+
+    const rows = ctx.db.select().from(artifacts).where(and(visible, scope)).orderBy(desc(artifacts.createdAt)).all()
+    const alive = new Set(
+      rows.length
+        ? ctx.db
+            .select({ id: conversations.id })
+            .from(conversations)
+            .where(inArray(conversations.id, [...new Set(rows.map((row) => row.conversationId))]))
+            .all()
+            .map((row) => row.id)
+        : [],
+    )
+    const items: ArtifactListItemDto[] = rows.map((row) => ({
+      ...toArtifactDto(row),
+      projectId: row.projectId,
+      conversationId: row.conversationId,
+      conversationExists: alive.has(row.conversationId),
+      canDelete: row.userId === user.id,
+    }))
+    return items
+  })
+
+  /** L'espace occupé et le ménage : à l'administrateur, le disque étant celui du serveur. */
+  app.get('/api/artifacts/usage', async (request) => {
+    requireAdmin(request)
+    return store.usage()
+  })
+
+  app.post('/api/artifacts/cleanup', async (request) => {
+    requireAdmin(request)
+    return store.sweepOrphans()
+  })
+
+  /** Supprime un artefact ; son contenu part avec lui seulement si aucun autre ne le lit. */
+  app.delete('/api/artifacts/:id', async (request, reply) => {
+    const user = requireUser(request)
+    const { id } = request.params as { id: string }
+    const row = store.get(id)
+    // Un artefact qu'on ne voit pas n'existe pas ; un artefact vu mais d'autrui se refuse.
+    if (!row) throw notFound('artifact_not_found', 'Artifact not found.')
+    if (row.userId !== user.id) throw forbidden('artifact_not_yours', 'Only the person who owns an artifact can delete it.')
+    await store.remove(id)
+    return reply.status(204).send()
   })
 
   /**

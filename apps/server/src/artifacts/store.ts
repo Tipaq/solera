@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { artifacts, type Db } from '@solera/db'
-import type { ArtifactDto } from '@solera/protocol'
+import type { ArtifactDto, ArtifactUsageDto } from '@solera/protocol'
 import { sniffMimeType } from '../attachments/store.js'
+
+const ORPHAN_GRACE_MS = 60_000
 
 export type ArtifactRow = typeof artifacts.$inferSelect
 
@@ -76,5 +78,81 @@ export class ArtifactStore {
 
   get(id: string): ArtifactRow | undefined {
     return this.db.select().from(artifacts).where(eq(artifacts.id, id)).get()
+  }
+
+  /**
+   * Retire un artefact, et son contenu seulement si plus aucun autre n'y pointe : le
+   * contenu est partagé par empreinte, donc supprimer une ligne ne libère rien tant
+   * qu'une autre le lit encore. Rend si le fichier a été libéré.
+   */
+  async remove(id: string): Promise<{ removed: boolean; freed: boolean }> {
+    const row = this.get(id)
+    if (!row) return { removed: false, freed: false }
+    this.db.delete(artifacts).where(eq(artifacts.id, id)).run()
+    const shared = this.db
+      .select({ id: artifacts.id })
+      .from(artifacts)
+      .where(eq(artifacts.sha256, row.sha256))
+      .get()
+    if (shared) return { removed: true, freed: false }
+    await rm(this.pathOf(row.sha256), { force: true })
+    return { removed: true, freed: true }
+  }
+
+  /** Les contenus du disque, avec leur taille : tout fichier de la racine, `.part` compris. */
+  private async filesOnDisk(): Promise<{ name: string; path: string; size: number; mtimeMs: number }[]> {
+    const found: { name: string; path: string; size: number; mtimeMs: number }[] = []
+    const shelves = await readdir(this.root).catch(() => [])
+    for (const shelf of shelves) {
+      const dir = join(this.root, shelf)
+      const names = await readdir(dir).catch(() => [])
+      for (const name of names) {
+        const info = await stat(join(dir, name)).catch(() => null)
+        if (info?.isFile()) found.push({ name, path: join(dir, name), size: info.size, mtimeMs: info.mtimeMs })
+      }
+    }
+    return found
+  }
+
+  async usage(): Promise<ArtifactUsageDto> {
+    const rows = this.db
+      .select({ count: sql<number>`count(*)`, logical: sql<number>`coalesce(sum(${artifacts.sizeBytes}), 0)` })
+      .from(artifacts)
+      .get()
+    const known = new Set(
+      this.db.selectDistinct({ sha256: artifacts.sha256 }).from(artifacts).all().map((row) => row.sha256),
+    )
+    let bytes = 0
+    let orphanFiles = 0
+    let orphanBytes = 0
+    for (const file of await this.filesOnDisk()) {
+      bytes += file.size
+      if (!known.has(file.name)) {
+        orphanFiles += 1
+        orphanBytes += file.size
+      }
+    }
+    return { count: rows?.count ?? 0, bytes, logicalBytes: rows?.logical ?? 0, orphanFiles, orphanBytes }
+  }
+
+  /**
+   * Le ménage : retire les fichiers auxquels plus aucune ligne ne pointe — un envoi
+   * interrompu, un contenu dont la ligne a été retirée à la main. Ne touche jamais un
+   * contenu qu'un artefact lit encore.
+   */
+  async sweepOrphans(): Promise<{ files: number; bytes: number }> {
+    const known = new Set(
+      this.db.selectDistinct({ sha256: artifacts.sha256 }).from(artifacts).all().map((row) => row.sha256),
+    )
+    let files = 0
+    let bytes = 0
+    for (const file of await this.filesOnDisk()) {
+      // Un envoi en cours a écrit son contenu avant d'insérer sa ligne : trop frais pour être orphelin.
+      if (known.has(file.name) || Date.now() - file.mtimeMs < ORPHAN_GRACE_MS) continue
+      await rm(file.path, { force: true })
+      files += 1
+      bytes += file.size
+    }
+    return { files, bytes }
   }
 }
