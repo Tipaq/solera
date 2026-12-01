@@ -296,6 +296,29 @@ export interface ArtifactDto {
   url: string
 }
 
+/** Un artefact tel que la page Artefacts le liste : le fichier, et d'où il vient. */
+export interface ArtifactListItemDto extends ArtifactDto {
+  projectId: string | null
+  conversationId: string
+  /** Faux quand le fil qui l'a livré a été supprimé : l'artefact, lui, reste. */
+  conversationExists: boolean
+  /** Vrai pour le propriétaire : seul à pouvoir le supprimer. */
+  canDelete: boolean
+}
+
+/** L'espace que les artefacts occupent sur le disque du serveur. */
+export interface ArtifactUsageDto {
+  /** Artefacts partagés, toutes personnes confondues. */
+  count: number
+  /** Octets sur le disque : chaque contenu une seule fois, même partagé par plusieurs artefacts. */
+  bytes: number
+  /** Octets comptés artefact par artefact, doublons compris : ce que la déduplication épargne se lit dans l'écart. */
+  logicalBytes: number
+  /** Fichiers du disque auxquels plus aucun artefact ne pointe, que le ménage retire. */
+  orphanFiles: number
+  orphanBytes: number
+}
+
 export interface AttachmentDto {
   id: string
   filename: string

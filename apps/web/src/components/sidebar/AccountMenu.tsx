@@ -1,4 +1,4 @@
-import { ChevronDown, GaugeCircle, Info, LogOut, Palette, Server, Settings } from 'lucide-react'
+import { ChevronDown, GaugeCircle, Info, LogOut, Package, Palette, Server, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslate } from '../../lib/i18n'
@@ -105,6 +105,9 @@ export function AccountMenu({ onNavigate }: { onNavigate: () => void }) {
             {t('services.title')}
           </MenuItem>
         ) : null}
+        <MenuItem icon={<Package size={14} />} onSelect={() => go('/artifacts')}>
+          {t('artifacts.title')}
+        </MenuItem>
         <MenuItem icon={<Settings size={14} />} onSelect={() => settings()}>
           {t('shell.settings.fallback')}
         </MenuItem>
