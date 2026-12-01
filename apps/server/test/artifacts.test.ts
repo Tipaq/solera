@@ -170,3 +170,20 @@ test('ménage : un fichier sans artefact est retiré, un contenu lu ou tout frai
   assert.equal(usage.orphanFiles, 0)
   assert.equal(usage.bytes, PDF.byteLength)
 })
+
+test('share_artifact : le même nom devient la version suivante, un autre nom un artefact distinct', async (t) => {
+  const { app, dir, url } = await harness(t)
+  const file = join(dir, 'rapport.pdf')
+  await writeFile(file, PDF)
+  const v1 = JSON.parse((await shareArtifact(url, { path: file })).text).artifact
+  await writeFile(file, Buffer.concat([PDF, Buffer.from(' corrigé')]))
+  const v2 = JSON.parse((await shareArtifact(url, { path: file })).text).artifact
+  const other = join(dir, 'autre.pdf')
+  await writeFile(other, PDF)
+  const autre = JSON.parse((await shareArtifact(url, { path: other })).text).artifact
+  assert.deepEqual([v1.version, v2.version, autre.version], [1, 2, 1])
+
+  const list = (await app.inject(`/api/artifacts/${v1.id}/versions`)).json() as { id: string; version: number }[]
+  assert.deepEqual(list.map((a) => [a.id, a.version]), [[v1.id, 1], [v2.id, 2]])
+  assert.equal((await app.inject({ url: `/api/artifacts/${v2.id}/versions`, headers: { 'x-user': 'other' } })).statusCode, 404)
+})

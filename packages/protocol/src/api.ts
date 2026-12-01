@@ -292,6 +292,8 @@ export interface ArtifactDto {
   sizeBytes: number
   caption: string | null
   createdAt: number
+  /** Rang parmi les livraisons du même nom dans le même fil : 1 la première. */
+  version: number
   /** Où le lire : en ligne pour une image ou un PDF, en téléchargement pour le reste. */
   url: string
 }

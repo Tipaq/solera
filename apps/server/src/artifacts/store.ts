@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { eq, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { artifacts, type Db } from '@solera/db'
 import type { ArtifactDto, ArtifactUsageDto } from '@solera/protocol'
 import { sniffMimeType } from '../attachments/store.js'
@@ -10,7 +10,7 @@ const ORPHAN_GRACE_MS = 60_000
 
 export type ArtifactRow = typeof artifacts.$inferSelect
 
-export function toArtifactDto(row: ArtifactRow): ArtifactDto {
+export function toArtifactDto(row: ArtifactRow, version = 1): ArtifactDto {
   return {
     id: row.id,
     filename: row.filename,
@@ -18,6 +18,7 @@ export function toArtifactDto(row: ArtifactRow): ArtifactDto {
     sizeBytes: row.sizeBytes,
     caption: row.caption,
     createdAt: row.createdAt,
+    version,
     url: `/api/artifacts/${row.id}`,
   }
 }
@@ -73,7 +74,21 @@ export class ArtifactStore {
       createdAt: Date.now(),
     }
     this.db.insert(artifacts).values(row).run()
-    return toArtifactDto(row)
+    return toArtifactDto(row, this.versionsOf(row).length)
+  }
+
+  /**
+   * Les versions d'un artefact : ce qui a été livré sous le même nom dans le même fil,
+   * de la plus ancienne à la plus récente. L'agent n'a aucun identifiant à gérer, le
+   * nom fait le regroupement.
+   */
+  versionsOf(row: ArtifactRow): ArtifactRow[] {
+    return this.db
+      .select()
+      .from(artifacts)
+      .where(and(eq(artifacts.conversationId, row.conversationId), eq(artifacts.filename, row.filename)))
+      .orderBy(asc(artifacts.createdAt), asc(artifacts.id))
+      .all()
   }
 
   get(id: string): ArtifactRow | undefined {

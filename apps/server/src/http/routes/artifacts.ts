@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify'
 import { artifacts, conversations, projects } from '@solera/db'
 import { MAX_ATTACHMENT_BYTES, type ArtifactListItemDto } from '@solera/protocol'
 import { MCP_ARTIFACT_PATH } from '../../agents/mcp-builtin.js'
-import { toArtifactDto, type ArtifactStore } from '../../artifacts/store.js'
+import { toArtifactDto, type ArtifactRow, type ArtifactStore } from '../../artifacts/store.js'
 import type { AppContext } from '../context.js'
 import { badRequest, forbidden, notFound } from '../errors.js'
 import { requireAdmin, requireUser } from '../require-user.js'
@@ -126,13 +126,10 @@ export function registerArtifactRoutes(app: FastifyInstance, store: ArtifactStor
    * quiconque voit le projet quand il est partagé. L'artefact survit à son fil, donc
    * le droit ne passe pas par la conversation, qui a pu disparaître.
    */
-  app.get('/api/artifacts/:id', async (request, reply) => {
-    const user = requireUser(request)
-    const { id } = request.params as { id: string }
-
+  function readable(id: string, userId: string): ArtifactRow {
     const row = store.get(id)
     if (!row) throw notFound('artifact_not_found', 'Artifact not found.')
-    if (row.userId !== user.id) {
+    if (row.userId !== userId) {
       const project = row.projectId
         ? ctx.db
             .select({ visibility: projects.visibility })
@@ -142,6 +139,21 @@ export function registerArtifactRoutes(app: FastifyInstance, store: ArtifactStor
         : undefined
       if (project?.visibility !== 'shared') throw notFound('artifact_not_found', 'Artifact not found.')
     }
+    return row
+  }
+
+  /** Les versions du même nom dans le même fil, la plus ancienne d'abord. */
+  app.get('/api/artifacts/:id/versions', async (request) => {
+    const user = requireUser(request)
+    const row = readable((request.params as { id: string }).id, user.id)
+    return store.versionsOf(row).map((version, index) => toArtifactDto(version, index + 1))
+  })
+
+  app.get('/api/artifacts/:id', async (request, reply) => {
+    const user = requireUser(request)
+    const { id } = request.params as { id: string }
+
+    const row = readable(id, user.id)
 
     const path = store.pathOf(row.sha256)
     const info = await stat(path).catch(() => null)
