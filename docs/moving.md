@@ -144,6 +144,9 @@ kubectl -n solera scale deploy/solera --replicas=0
 kubectl -n solera wait --for=delete pod -l app.kubernetes.io/name=solera --timeout=120s
 ```
 
+Without the `flux` CLI, `kubectl -n solera patch helmrelease solera --type=merge -p
+'{"spec":{"suspend":true}}'` does the same (`false` to resume).
+
 Wait until no Solera pod is left. A `ReadWriteOnce` volume can still be mounted by two
 pods on the same node: nothing but this step keeps the server away from the copy.
 
