@@ -2065,6 +2065,7 @@ export const fr: Catalog = {
   'artifact.close': "Fermer l'artefact",
   'artifact.loading': 'Lecture du fichier…',
   'artifact.loadFailed': 'Lecture impossible.',
+  'artifact.mermaidFailed': 'Diagramme Mermaid invalide : le source est affiché tel quel.',
   'artifact.noPreview': "Pas d'aperçu pour ce type de fichier : enregistrez-le pour l'ouvrir.",
   'artifact.open': 'Ouvrir',
   'panel.tab.artifact': 'Artefact',

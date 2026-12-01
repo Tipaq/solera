@@ -4,11 +4,12 @@
  * que l'agent a choisie qui dit ce qu'il a voulu livrer.
  */
 
-export type ArtifactRender = 'markdown' | 'svg' | 'html' | 'text' | 'none'
+export type ArtifactRender = 'markdown' | 'mermaid' | 'svg' | 'html' | 'text' | 'none'
 
 export function renderKindOf(artifact: { filename: string; mimeType: string }): ArtifactRender {
   const name = artifact.filename.toLowerCase()
   if (/\.(md|markdown)$/.test(name) || artifact.mimeType === 'text/markdown') return 'markdown'
+  if (/\.(mmd|mermaid)$/.test(name)) return 'mermaid'
   if (/\.svg$/.test(name) || artifact.mimeType === 'image/svg+xml') return 'svg'
   if (/\.html?$/.test(name) || artifact.mimeType === 'text/html') return 'html'
   if (/^text\/|^application\/(json|xml|x-yaml|yaml)$|\+(json|xml)$/.test(artifact.mimeType)) return 'text'
