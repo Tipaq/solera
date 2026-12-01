@@ -33,33 +33,40 @@ export function isImageArtifact(artifact: Pick<ArtifactDto, 'mimeType'>): boolea
   return INLINE_IMAGES.test(artifact.mimeType)
 }
 
-/**
- * Enregistre le fichier : la feuille de partage quand l'appareil sait partager des
- * fichiers (téléphone), un téléchargement sinon. Rend faux si l'utilisateur a fermé la
- * feuille, ce qui n'est pas un échec.
- */
-export async function saveArtifact(artifact: ArtifactDto): Promise<void> {
+async function artifactBlob(artifact: ArtifactDto): Promise<Blob> {
   const response = await fetch(artifact.url, { credentials: 'same-origin' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const blob = await response.blob()
-  const file = new File([blob], artifact.filename, { type: artifact.mimeType })
+  return response.blob()
+}
 
-  if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: artifact.filename })
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
-      throw error
-    }
-    return
-  }
-
-  const href = URL.createObjectURL(blob)
+/** Enregistre le fichier : un téléchargement, sur téléphone comme sur ordinateur. */
+export async function downloadArtifact(artifact: ArtifactDto): Promise<void> {
+  const href = URL.createObjectURL(await artifactBlob(artifact))
   const link = document.createElement('a')
   link.href = href
   link.download = artifact.filename
   link.click()
   URL.revokeObjectURL(href)
+}
+
+/** Vrai quand le navigateur offre une feuille de partage pour des fichiers. */
+export function canShareFiles(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
+}
+
+/**
+ * Ouvre la feuille de partage de l'appareil avec le fichier. Fermer la feuille n'est
+ * pas un échec ; un appareil qui refuse ce type de fichier, si.
+ */
+export async function shareArtifact(artifact: ArtifactDto): Promise<void> {
+  const file = new File([await artifactBlob(artifact)], artifact.filename, { type: artifact.mimeType })
+  if (!navigator.canShare({ files: [file] })) throw new Error('share_unsupported')
+  try {
+    await navigator.share({ files: [file], title: artifact.filename })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return
+    throw error
+  }
 }
 
 /** Les versions livrées sous le même nom dans le même fil, la plus ancienne d'abord. */

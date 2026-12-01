@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
-import { isImageArtifact, saveArtifact } from '../../lib/artifacts'
+import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
 import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
@@ -24,7 +24,7 @@ const TEXT_LIMIT = 512 * 1024
 export function ArtifactPane({ scope }: { scope: string }) {
   const t = useTranslate()
   const artifact = useArtifactPane(scope)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<'save' | 'share' | null>(null)
   const kind = artifact ? renderKindOf(artifact) : 'none'
   const text = artifact !== null && (isTextArtifact(artifact) || kind !== 'none') && artifact.sizeBytes <= TEXT_LIMIT
   const content = useQuery({
@@ -40,7 +40,6 @@ export function ArtifactPane({ scope }: { scope: string }) {
   })
   if (!artifact) return null
 
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
   const image = isImageArtifact(artifact)
   const pdf = artifact.mimeType === 'application/pdf'
 
@@ -55,13 +54,26 @@ export function ArtifactPane({ scope }: { scope: string }) {
           size="sm"
           variant="secondary"
           onClick={() => {
-            setFailed(false)
-            saveArtifact(artifact).catch(() => setFailed(true))
+            setFailed(null)
+            downloadArtifact(artifact).catch(() => setFailed('save'))
           }}
         >
-          {canShare ? <Share2 size={14} /> : <Download size={14} />}
+          <Download size={14} />
           {t('artifact.save')}
         </Button>
+        {canShareFiles() ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setFailed(null)
+              shareArtifact(artifact).catch(() => setFailed('share'))
+            }}
+          >
+            <Share2 size={14} />
+            {t('artifact.share')}
+          </Button>
+        ) : null}
         <button
           type="button"
           onClick={() => closeArtifact(scope)}
@@ -73,7 +85,7 @@ export function ArtifactPane({ scope }: { scope: string }) {
         </button>
       </PanelToolbar>
 
-      {failed ? <Banner>{t('artifact.saveFailed')}</Banner> : null}
+      {failed ? <Banner>{t(failed === 'share' ? 'artifact.shareFailed' : 'artifact.saveFailed')}</Banner> : null}
       {artifact.caption ? <p className="shrink-0 border-b border-line px-3 py-2 text-xs text-ink-soft">{artifact.caption}</p> : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-auto pb-safe">

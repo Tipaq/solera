@@ -5,7 +5,7 @@ import type { ArtifactListItemDto } from '@solera/protocol'
 import { Banner, ConfirmDialog, EmptyState, IconButton } from '@solera/ui'
 import { PlaceBand } from '../components/places/PlaceShell'
 import { NO_PROJECT_FILTER, useArtifacts, useDeleteArtifact } from '../lib/artifact-list'
-import { saveArtifact } from '../lib/artifacts'
+import { downloadArtifact } from '../lib/artifacts'
 import { formatBytes } from '../lib/attachments'
 import { locale, useTranslate } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
@@ -40,7 +40,7 @@ export function ArtifactsPage() {
 
   const save = (artifact: ArtifactListItemDto) => {
     setFailed(false)
-    saveArtifact(artifact).catch(() => setFailed(true))
+    downloadArtifact(artifact).catch(() => setFailed(true))
   }
 
   return (

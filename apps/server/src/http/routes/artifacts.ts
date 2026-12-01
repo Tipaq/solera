@@ -160,7 +160,15 @@ export function registerArtifactRoutes(app: FastifyInstance, store: ArtifactStor
     if (!info) throw notFound('artifact_file_missing', 'The file is gone from disk.')
 
     const disposition = INLINE_DISPOSITION.test(row.mimeType) ? 'inline' : 'attachment'
+    // `frame-ancestors 'self'` : le panneau encadre lui-même un PDF, que le garde de
+    // `frame-guard.ts` refuserait sinon à tous. Le reste ne reçoit aucune ressource : un
+    // PDF y échappe, car la même politique priverait sa visionneuse de tout affichage.
+    const policy =
+      row.mimeType === 'application/pdf'
+        ? "frame-ancestors 'self'"
+        : "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
     return reply
+      .header('content-security-policy', policy)
       .type(row.mimeType)
       .header('content-length', info.size)
       .header('content-disposition', `${disposition}; filename*=UTF-8''${encodeURIComponent(row.filename)}`)

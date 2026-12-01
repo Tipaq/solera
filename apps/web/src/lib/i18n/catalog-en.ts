@@ -2066,6 +2066,8 @@ export const en = {
   'message.fork.title': 'Start a new conversation that continues the history up to here, without this message',
   'message.attachment.alt': 'Attachment',
   'artifact.save': 'Save',
+  'artifact.share': 'Share',
+  'artifact.shareFailed': 'Could not share the file.',
   'artifact.close': 'Close the artifact',
   'artifact.loading': 'Reading the file…',
   'artifact.loadFailed': 'Could not read the file.',

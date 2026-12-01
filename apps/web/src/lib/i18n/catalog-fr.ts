@@ -2062,6 +2062,8 @@ export const fr: Catalog = {
   'message.fork.title': "Créer une conversation qui reprend l'historique jusqu'ici, sans ce message",
   'message.attachment.alt': 'Pièce jointe',
   'artifact.save': 'Enregistrer',
+  'artifact.share': 'Partager',
+  'artifact.shareFailed': 'Partage impossible.',
   'artifact.close': "Fermer l'artefact",
   'artifact.loading': 'Lecture du fichier…',
   'artifact.loadFailed': 'Lecture impossible.',

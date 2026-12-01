@@ -5,7 +5,7 @@ import type { ArtifactDto, ContentBlock } from '@solera/protocol'
 import type { ToolItem } from '../../lib/chat-fold'
 import { FileLinkContext } from '../../lib/file-links'
 import { openArtifact } from '../../lib/artifact-pane'
-import { artifactOf, fetchArtifactVersions, isImageArtifact, saveArtifact } from '../../lib/artifacts'
+import { artifactOf, canShareFiles, downloadArtifact, fetchArtifactVersions, isImageArtifact, shareArtifact } from '../../lib/artifacts'
 import { useTranslate } from '../../lib/i18n'
 import { Attachments } from './MessageBubble'
 
@@ -14,12 +14,12 @@ import { Attachments } from './MessageBubble'
  *
  * Il réutilise les blocs `image` et `file` des pièces jointes : une image s'affiche en
  * ligne avec sa visionneuse, un PDF s'ouvre dans le navigateur, le reste devient une
- * carte nom, taille. « Enregistrer » ouvre la feuille de partage sur téléphone et
- * télécharge sur ordinateur.
+ * carte nom, taille. « Enregistrer » télécharge ; « Partager » ouvre la feuille de
+ * partage, là où l'appareil en a une.
  */
 export function ArtifactBlock({ tool }: { tool: ToolItem }) {
   const t = useTranslate()
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<'save' | 'share' | null>(null)
   const scope = useContext(FileLinkContext)
   const delivered = artifactOf(tool.output)
   const [versions, setVersions] = useState<ArtifactDto[]>([])
@@ -75,23 +75,32 @@ export function ArtifactBlock({ tool }: { tool: ToolItem }) {
           size="sm"
           variant="secondary"
           onClick={() => {
-            setFailed(false)
-            saveArtifact(artifact).catch(() => setFailed(true))
+            setFailed(null)
+            downloadArtifact(artifact).catch(() => setFailed('save'))
           }}
         >
-          {typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' ? (
-            <Share2 size={14} />
-          ) : (
-            <Download size={14} />
-          )}
+          <Download size={14} />
           {t('artifact.save')}
         </Button>
+        {canShareFiles() ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setFailed(null)
+              shareArtifact(artifact).catch(() => setFailed('share'))
+            }}
+          >
+            <Share2 size={14} />
+            {t('artifact.share')}
+          </Button>
+        ) : null}
         {scope ? (
           <Button size="sm" variant="secondary" onClick={() => openArtifact(scope, artifact)}>
             {t('artifact.open')}
           </Button>
         ) : null}
-        {failed ? <span className="text-xs text-critical">{t('artifact.saveFailed')}</span> : null}
+        {failed ? <span className="text-xs text-critical">{t(failed === 'share' ? 'artifact.shareFailed' : 'artifact.saveFailed')}</span> : null}
       </div>
     </div>
   )

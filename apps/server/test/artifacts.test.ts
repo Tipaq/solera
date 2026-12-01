@@ -90,6 +90,8 @@ test('share_artifact : les octets arrivent, une seule copie, lecture soumise aux
   assert.equal(read.statusCode, 200)
   assert.equal(read.headers['content-type'], 'application/pdf')
   assert.match(String(read.headers['content-disposition']), /^inline/)
+  // Le panneau encadre le PDF : sans cette directive, le garde de cadre le refuserait.
+  assert.equal(read.headers['content-security-policy'], "frame-ancestors 'self'")
   assert.deepEqual(read.rawPayload, PDF)
 
   assert.equal((await app.inject({ url: artifact.url, headers: { 'x-user': 'other' } })).statusCode, 404)
