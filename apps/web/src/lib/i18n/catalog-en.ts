@@ -2066,6 +2066,12 @@ export const en = {
   'message.fork.title': 'Start a new conversation that continues the history up to here, without this message',
   'message.attachment.alt': 'Attachment',
   'artifact.save': 'Save',
+  'artifact.close': 'Close the artifact',
+  'artifact.loading': 'Reading the file…',
+  'artifact.loadFailed': 'Could not read the file.',
+  'artifact.noPreview': 'No preview for this type of file: save it to open it.',
+  'artifact.open': 'Open',
+  'panel.tab.artifact': 'Artifact',
   'artifact.saveFailed': 'Could not save the file.',
   'message.thinking.label': 'Thinking',
 

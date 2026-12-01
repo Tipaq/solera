@@ -1,8 +1,10 @@
 import { Download, Share2 } from 'lucide-react'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Button } from '@solera/ui'
 import type { ContentBlock } from '@solera/protocol'
 import type { ToolItem } from '../../lib/chat-fold'
+import { FileLinkContext } from '../../lib/file-links'
+import { openArtifact } from '../../lib/artifact-pane'
 import { artifactOf, isImageArtifact, saveArtifact } from '../../lib/artifacts'
 import { useTranslate } from '../../lib/i18n'
 import { Attachments } from './MessageBubble'
@@ -18,6 +20,7 @@ import { Attachments } from './MessageBubble'
 export function ArtifactBlock({ tool }: { tool: ToolItem }) {
   const t = useTranslate()
   const [failed, setFailed] = useState(false)
+  const scope = useContext(FileLinkContext)
   const artifact = artifactOf(tool.output)
   if (!artifact) return null
 
@@ -49,6 +52,11 @@ export function ArtifactBlock({ tool }: { tool: ToolItem }) {
           )}
           {t('artifact.save')}
         </Button>
+        {scope ? (
+          <Button size="sm" variant="secondary" onClick={() => openArtifact(scope, artifact)}>
+            {t('artifact.open')}
+          </Button>
+        ) : null}
         {failed ? <span className="text-xs text-critical">{t('artifact.saveFailed')}</span> : null}
       </div>
     </div>
