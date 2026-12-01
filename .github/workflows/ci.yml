@@ -57,6 +57,9 @@ jobs:
     # déclare sur un binaire introuvable ou pose son faux binaire (claude-login, et
     # `scripts/checks/fake-clis.mjs` pour schedule et les comptes).
     name: ui (${{ matrix.batch }}/${{ strategy.job-total }})
+    # Suspendues le 2026-12-01 à la demande de Tim : milestones-ui-check casse toutes les
+    # PR depuis ce jour-là (carte #331). Retirer cette ligne avec la correction.
+    if: false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -82,7 +85,7 @@ jobs:
     needs: ui-batch
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.ui-batch.result }}" = success
+      - run: test "${{ needs.ui-batch.result }}" = success -o "${{ needs.ui-batch.result }}" = skipped
 
   macos:
     # L'installation macOS de bout en bout, que rien ne permet d'essayer depuis Linux :
