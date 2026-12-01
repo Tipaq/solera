@@ -19,6 +19,7 @@ export function artifactOf(output: unknown): ArtifactDto | null {
       sizeBytes: Number(artifact.sizeBytes ?? 0),
       caption: artifact.caption ?? null,
       createdAt: Number(artifact.createdAt ?? 0),
+      version: Number(artifact.version ?? 1),
       url: artifact.url,
     }
   } catch {
@@ -59,4 +60,11 @@ export async function saveArtifact(artifact: ArtifactDto): Promise<void> {
   link.download = artifact.filename
   link.click()
   URL.revokeObjectURL(href)
+}
+
+/** Les versions livrées sous le même nom dans le même fil, la plus ancienne d'abord. */
+export async function fetchArtifactVersions(id: string): Promise<ArtifactDto[]> {
+  const response = await fetch(`/api/artifacts/${encodeURIComponent(id)}/versions`, { credentials: 'same-origin' })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return (await response.json()) as ArtifactDto[]
 }

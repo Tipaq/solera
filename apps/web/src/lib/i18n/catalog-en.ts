@@ -2100,6 +2100,9 @@ export const en = {
   'artifactsSettings.cleanup': 'Remove orphan files',
   'artifactsSettings.cleanup.done': '{count} files removed, {size} freed.',
   'artifactsSettings.manage': 'Browse artifacts',
+  'artifact.version': 'Version',
+  'artifact.versionLatest': 'v{version} (latest)',
+  'artifact.versionN': 'v{version}',
   'message.thinking.label': 'Thinking',
 
   // Composer - réglages de la conversation
