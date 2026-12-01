@@ -2098,7 +2098,6 @@ export const fr: Catalog = {
   'artifactsSettings.cleanup': 'Retirer les fichiers orphelins',
   'artifactsSettings.cleanup.done': '{count} fichiers retirés, {size} libérés.',
   'artifactsSettings.manage': 'Parcourir les artefacts',
-  'artifact.version': 'Version',
   'artifact.versionLatest': 'v{version} (dernière)',
   'artifact.versionN': 'v{version}',
   'message.thinking.label': 'Réflexion',

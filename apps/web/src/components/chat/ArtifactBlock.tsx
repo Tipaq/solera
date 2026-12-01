@@ -1,25 +1,28 @@
-import { Download, Share2 } from 'lucide-react'
+import { Download, File, FileArchive, FileCode, FileImage, FileText, Share2, Workflow } from 'lucide-react'
 import { useContext, useEffect, useState } from 'react'
-import { Button } from '@solera/ui'
+import { Button, Card, IconButton, Select } from '@solera/ui'
 import type { ArtifactDto, ContentBlock } from '@solera/protocol'
 import type { ToolItem } from '../../lib/chat-fold'
 import { FileLinkContext } from '../../lib/file-links'
 import { openArtifact } from '../../lib/artifact-pane'
-import { artifactOf, canShareFiles, downloadArtifact, fetchArtifactVersions, isImageArtifact, shareArtifact } from '../../lib/artifacts'
+import { renderKindOf } from '../../lib/artifact-render'
+import { formatBytes } from '../../lib/attachments'
+import {
+  artifactOf,
+  canShareFiles,
+  downloadArtifact,
+  fetchArtifactVersions,
+  isImageArtifact,
+  shareArtifact,
+} from '../../lib/artifacts'
 import { useTranslate } from '../../lib/i18n'
 import { Attachments } from './MessageBubble'
 
 /**
- * Le fichier que l'agent vient de livrer, sous son appel `share_artifact`.
- *
- * Il réutilise les blocs `image` et `file` des pièces jointes : une image s'affiche en
- * ligne avec sa visionneuse, un PDF s'ouvre dans le navigateur, le reste devient une
- * carte nom, taille. « Enregistrer » télécharge ; « Partager » ouvre la feuille de
- * partage, là où l'appareil en a une.
+ * Le fichier que l'agent vient de livrer, sous son appel `share_artifact`, et sous
+ * l'en-tête du groupe d'outils quand celui-ci est replié.
  */
 export function ArtifactBlock({ tool }: { tool: ToolItem }) {
-  const t = useTranslate()
-  const [failed, setFailed] = useState<'save' | 'share' | null>(null)
   const scope = useContext(FileLinkContext)
   const delivered = artifactOf(tool.output)
   const [versions, setVersions] = useState<ArtifactDto[]>([])
@@ -42,66 +45,135 @@ export function ArtifactBlock({ tool }: { tool: ToolItem }) {
   const artifact = versions.find((version) => version.id === picked) ?? delivered
   if (!artifact) return null
 
+  return (
+    <div className="px-2.5 py-2">
+      <ArtifactCard
+        artifact={artifact}
+        versions={versions}
+        onPickVersion={setPicked}
+        onOpen={scope ? () => openArtifact(scope, artifact) : () => window.open(artifact.url, '_blank', 'noopener')}
+      />
+    </div>
+  )
+}
+
+/**
+ * La carte d'un artefact : ce qu'il est d'un coup d'œil, et les trois gestes qu'on en
+ * fait. Toute la carte ouvre l'aperçu ; enregistrer et partager restent à droite, en
+ * icônes, pour que le nom garde la place.
+ */
+export function ArtifactCard({
+  artifact,
+  versions = [],
+  onPickVersion,
+  onOpen,
+}: {
+  artifact: ArtifactDto
+  /** Les versions du même nom, la plus ancienne d'abord ; un sélecteur à partir de deux. */
+  versions?: ArtifactDto[]
+  onPickVersion?: (id: string) => void
+  onOpen: () => void
+}) {
+  const t = useTranslate()
+  const [failed, setFailed] = useState<'save' | 'share' | null>(null)
   const image = isImageArtifact(artifact)
   const images: Extract<ContentBlock, { type: 'image' }>[] = image
     ? [{ type: 'image', mimeType: artifact.mimeType, url: artifact.url }]
     : []
-  const files: Extract<ContentBlock, { type: 'file' }>[] = image
-    ? []
-    : [{ type: 'file', name: artifact.filename, mimeType: artifact.mimeType, sizeBytes: artifact.sizeBytes, url: artifact.url }]
+  const latest = versions[versions.length - 1]?.id
 
   return (
-    <div className="flex flex-col gap-2 border-t border-line px-2.5 py-2">
-      {artifact.caption ? <p className="text-xs text-ink-soft">{artifact.caption}</p> : null}
-      {versions.length > 1 ? (
-        <select
-          aria-label={t('artifact.version')}
-          className="w-fit rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
-          value={artifact.id}
-          onChange={(event) => setPicked(event.target.value)}
-        >
-          {[...versions].reverse().map((version, index) => (
-            <option key={version.id} value={version.id}>
-              {index === 0
-                ? t('artifact.versionLatest', { version: version.version })
-                : t('artifact.versionN', { version: version.version })}
-            </option>
-          ))}
-        </select>
+    <Card className="overflow-hidden">
+      {image ? (
+        <div className="border-b border-line p-2">
+          <Attachments images={images} files={[]} />
+        </div>
       ) : null}
-      <Attachments images={images} files={files} />
-      <div className="flex items-center gap-2">
-        <Button
+      <div className="flex min-w-0 items-center gap-2 p-2">
+        <button
+          type="button"
+          onClick={onOpen}
+          title={t('artifact.open')}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-1 text-left hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-accent-wash text-accent">
+            <ArtifactIcon artifact={artifact} />
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium text-ink">{artifact.filename}</span>
+            <span className="truncate text-xs text-ink-faint">
+              {extensionOf(artifact.filename)} · {formatBytes(artifact.sizeBytes)}
+            </span>
+          </span>
+        </button>
+        {versions.length > 1 && onPickVersion ? (
+          <Select
+            className="w-32 shrink-0"
+            value={artifact.id}
+            onChange={onPickVersion}
+            options={[...versions].reverse().map((version) => ({
+              value: version.id,
+              label:
+                version.id === latest
+                  ? t('artifact.versionLatest', { version: version.version })
+                  : t('artifact.versionN', { version: version.version }),
+            }))}
+          />
+        ) : null}
+        <IconButton
           size="sm"
-          variant="secondary"
+          label={t('artifact.save')}
           onClick={() => {
             setFailed(null)
             downloadArtifact(artifact).catch(() => setFailed('save'))
           }}
         >
-          <Download size={14} />
-          {t('artifact.save')}
-        </Button>
+          <Download size={16} />
+        </IconButton>
         {canShareFiles() ? (
-          <Button
+          <IconButton
             size="sm"
-            variant="secondary"
+            label={t('artifact.share')}
             onClick={() => {
               setFailed(null)
               shareArtifact(artifact).catch(() => setFailed('share'))
             }}
           >
-            <Share2 size={14} />
-            {t('artifact.share')}
-          </Button>
+            <Share2 size={16} />
+          </IconButton>
         ) : null}
-        {scope ? (
-          <Button size="sm" variant="secondary" onClick={() => openArtifact(scope, artifact)}>
-            {t('artifact.open')}
-          </Button>
-        ) : null}
-        {failed ? <span className="text-xs text-critical">{t(failed === 'share' ? 'artifact.shareFailed' : 'artifact.saveFailed')}</span> : null}
+        <Button size="sm" variant="secondary" onClick={onOpen} className="max-sm:hidden">
+          {t('artifact.open')}
+        </Button>
       </div>
-    </div>
+      {artifact.caption ? <p className="px-3 pb-2.5 text-xs text-ink-soft">{artifact.caption}</p> : null}
+      {failed ? (
+        <p className="px-3 pb-2.5 text-xs text-critical">
+          {t(failed === 'share' ? 'artifact.shareFailed' : 'artifact.saveFailed')}
+        </p>
+      ) : null}
+    </Card>
   )
+}
+
+function ArtifactIcon({ artifact }: { artifact: ArtifactDto }) {
+  if (artifact.mimeType.startsWith('image/')) return <FileImage size={20} />
+  if (/\.(zip|tar|gz|tgz|7z|rar)$/i.test(artifact.filename)) return <FileArchive size={20} />
+  switch (renderKindOf(artifact)) {
+    case 'mermaid':
+      return <Workflow size={20} />
+    case 'html':
+    case 'svg':
+      return <FileCode size={20} />
+    case 'markdown':
+    case 'text':
+      return <FileText size={20} />
+  }
+  return artifact.mimeType === 'application/pdf' ? <FileText size={20} /> : <File size={20} />
+}
+
+/** « PDF », « ZIP » : l'extension dit le type mieux qu'un type MIME. */
+function extensionOf(filename: string): string {
+  const match = /\.([a-z0-9]{1,8})$/i.exec(filename)
+  return match ? match[1]!.toUpperCase() : '—'
 }
