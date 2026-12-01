@@ -214,3 +214,68 @@ test('une instance déplacée se repointe et passe la vérification', async (t) 
     newWt,
   )
 })
+
+/**
+ * Vers un pod Kubernetes : le home devient `/home/node` et les projets quittent
+ * `~/projects` pour le volume `workspace`. Deux correspondances imbriquées, la plus
+ * précise doit l'emporter partout, noms de dossiers Claude compris.
+ */
+test('vers un pod, les projets suivent le volume workspace et le reste le home', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'solera-repoint-pod-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const oldHome = join(root, 'home/tim')
+  const newHome = join(root, 'home/node')
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe', encoding: 'utf8' }).trim()
+
+  const repo = join(oldHome, 'projects/p')
+  mkdirSync(repo, { recursive: true })
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init')
+  const dataDir = join(oldHome, '.local/share/solera')
+  const wt = join(dataDir, 'worktrees/p/feat__x')
+  git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt)
+  for (const cwd of [repo, wt]) {
+    const dir = join(oldHome, '.claude/projects', claudeSlug(cwd))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 's.jsonl'), JSON.stringify({ cwd }) + '\n')
+  }
+  {
+    const { db, sqlite } = openDatabase(join(dataDir, 'solera.db'))
+    runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+    db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
+    db.insert(projects).values({ id: 'p', name: 'p', workspacePath: repo, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
+    db.insert(worktrees).values({ id: 'w', projectId: 'p', name: 'feat/x', path: wt, baseRef: 'main', createdBy: 'owner', createdAt: 1 }).run()
+    sqlite.close()
+  }
+
+  // La copie dans les volumes du pod : `projects/` va dans `workspace/`.
+  mkdirSync(join(root, 'home'), { recursive: true })
+  renameSync(oldHome, newHome)
+  renameSync(join(newHome, 'projects'), join(newHome, 'workspace'))
+  const newRepo = join(newHome, 'workspace/p')
+  const newWt = join(newHome, '.local/share/solera/worktrees/p/feat__x')
+
+  const { sqlite } = openDatabase(join(newHome, '.local/share/solera/solera.db'))
+  t.after(() => sqlite.close())
+  const mappings = [
+    { from: oldHome, to: newHome },
+    { from: join(oldHome, 'projects'), to: join(newHome, 'workspace') },
+  ]
+  const report = relocateInstance(
+    { sqlite, dataDir: join(newHome, '.local/share/solera'), home: newHome, xdgDataHome: join(newHome, '.local/share') },
+    mappings,
+  )
+  assert.deepEqual(report.conflicts, [])
+  assert.deepEqual(checkRelocation(sqlite, mappings, { claudeDir: join(newHome, '.claude') }), {
+    leftovers: [], missing: [], brokenGit: [], staleClaudeDirs: [],
+  })
+
+  assert.equal(sqlite.prepare(`SELECT workspace_path FROM projects`).pluck().get(), newRepo)
+  assert.equal(git(newWt, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feat/x')
+  assert.match(git(newRepo, 'worktree', 'list', '--porcelain'), new RegExp(`worktree ${newWt}\\n`))
+  for (const cwd of [newRepo, newWt]) {
+    const file = join(newHome, '.claude/projects', claudeSlug(cwd), 's.jsonl')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).cwd, cwd)
+  }
+})

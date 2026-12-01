@@ -122,6 +122,11 @@ quota, network policy and admission rules that keep agents from reaching more.
 A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
 in CI and name it in `image`.
 
+## Move an existing instance in
+
+To bring sessions, cards, memory and repositories over from another machine, see
+[Move an instance to another machine](../../../docs/moving.md#into-a-kubernetes-pod).
+
 ## Upgrade
 
 ```bash
