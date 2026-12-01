@@ -4,8 +4,10 @@ import { useState } from 'react'
 import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
 import { isImageArtifact, saveArtifact } from '../../lib/artifacts'
+import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
 import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
+import { Markdown } from '../chat/Markdown'
 import { iconToolClass } from '../toolbar/OneLineToolbar'
 
 /** Au-delà, le texte ne se lit plus dans un panneau : on propose de l'enregistrer. */
@@ -14,14 +16,16 @@ const TEXT_LIMIT = 512 * 1024
 /**
  * La vue *Artefact* : le fichier livré par l'agent, ouvert depuis le fil.
  *
- * Image et PDF s'affichent tels quels, le texte se lit ; le reste montre sa carte et
- * « Enregistrer ». Le rendu vivant du HTML, du SVG et du Markdown est celui de #328.
+ * Image et PDF s'affichent tels quels, le texte se lit ; le Markdown se rend comme dans le
+ * fil, le SVG comme une image, le HTML dans un cadre isolé (voir `artifact-render`). Le reste
+ * montre sa carte et « Enregistrer ».
  */
 export function ArtifactPane({ scope }: { scope: string }) {
   const t = useTranslate()
   const artifact = useArtifactPane(scope)
   const [failed, setFailed] = useState(false)
-  const text = artifact !== null && isTextArtifact(artifact) && artifact.sizeBytes <= TEXT_LIMIT
+  const kind = artifact ? renderKindOf(artifact) : 'none'
+  const text = artifact !== null && (isTextArtifact(artifact) || kind !== 'none') && artifact.sizeBytes <= TEXT_LIMIT
   const content = useQuery({
     queryKey: ['artifact-text', artifact?.id],
     queryFn: async () => {
@@ -84,6 +88,18 @@ export function ArtifactPane({ scope }: { scope: string }) {
             </p>
           ) : content.error ? (
             <div className="p-3"><Banner>{t('artifact.loadFailed')}</Banner></div>
+          ) : kind === 'markdown' ? (
+            <div className="p-3"><Markdown text={content.data} /></div>
+          ) : kind === 'svg' ? (
+            <img src={svgDataUrl(content.data)} alt={artifact.filename} className="m-auto max-h-full max-w-full object-contain" />
+          ) : kind === 'html' ? (
+            <iframe
+              srcDoc={htmlArtifactDocument(content.data)}
+              sandbox={HTML_SANDBOX}
+              referrerPolicy="no-referrer"
+              title={artifact.filename}
+              className="min-h-0 w-full flex-1 border-0 bg-white"
+            />
           ) : (
             <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs text-ink">{content.data}</pre>
           )
