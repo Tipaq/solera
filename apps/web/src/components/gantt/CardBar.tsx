@@ -24,13 +24,21 @@ const LATE_HATCH =
   'repeating-linear-gradient(135deg, color-mix(in oklab, var(--color-critical) 55%, transparent) 0 3px, transparent 3px 6px)'
 
 let measureContext: CanvasRenderingContext2D | null = null
+let fontFamily = ''
 
-/** Largeur d'un libellé en `text-xs`, pour décider s'il tient dans sa barre ou à côté. */
+/**
+ * Largeur d'un libellé en `text-xs`, pour décider s'il tient dans sa barre ou à côté.
+ * Arrondie au pixel supérieur : le canvas ignore `tabular-nums`, et une fraction de pixel
+ * de trop suffit à faire défiler l'axe.
+ */
 export function textWidth(text: string, weight = 400): number {
-  if (!measureContext) measureContext = document.createElement('canvas').getContext('2d')
+  if (!measureContext) {
+    measureContext = document.createElement('canvas').getContext('2d')
+    fontFamily = getComputedStyle(document.body).fontFamily
+  }
   if (!measureContext) return text.length * 6.5
-  measureContext.font = `${weight} 12px ${getComputedStyle(document.body).fontFamily}`
-  return measureContext.measureText(text).width
+  measureContext.font = `${weight} 12px ${fontFamily}`
+  return Math.ceil(measureContext.measureText(text).width)
 }
 
 /**
