@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  attachments,
+  conversationPaths,
+  conversations,
+  events,
+  openDatabase,
+  openForeignDatabase,
+  projects,
+  runMigrations,
+  users,
+  worktrees,
+} from '@solera/db'
+import {
+  checkRelocation,
+  claudeSlug,
+  createRewriter,
+  relocateInstance,
+  rewriteDatabase,
+} from '../src/relocate/repoint.js'
+
+test('un préfixe ne se remplace que sur une frontière de chemin', () => {
+  const rewrite = createRewriter([{ from: '/home/tim-north', to: '/home/tim' }])
+  assert.equal(rewrite('/home/tim-north'), '/home/tim')
+  assert.equal(rewrite('/home/tim-north/projects/x'), '/home/tim/projects/x')
+  assert.equal(rewrite('{"cwd":"/home/tim-north/a","b":"/home/tim-north"}'), '{"cwd":"/home/tim/a","b":"/home/tim"}')
+  assert.equal(rewrite('cd /home/tim-north && ls'), 'cd /home/tim && ls')
+  // Un autre dossier qui commence pareil n'est pas le même.
+  assert.equal(rewrite('/home/tim-north2/x'), '/home/tim-north2/x')
+  assert.equal(rewrite('/home/tim-north.bak'), '/home/tim-north.bak')
+  assert.equal(rewrite('/srv/home/tim-northx'), '/srv/home/tim-northx')
+})
+
+test('plusieurs correspondances s’appliquent en une passe, la plus précise d’abord', () => {
+  const rewrite = createRewriter([
+    { from: '/home/a', to: '/home/b' },
+    { from: '/mnt/c/Users/A/Projects', to: '/home/b/projects' },
+    // Sans la passe unique, la sortie de la première serait reprise par celle-ci.
+    { from: '/home/b', to: '/home/c' },
+    { from: '/home/a/special', to: '/opt/special' },
+  ])
+  assert.equal(rewrite('/home/a/x'), '/home/b/x')
+  assert.equal(rewrite('/home/b/x'), '/home/c/x')
+  assert.equal(rewrite('/mnt/c/Users/A/Projects/vault'), '/home/b/projects/vault')
+  assert.equal(rewrite('/home/a/special/y'), '/opt/special/y')
+})
+
+test('les dossiers de transcripts Claude suivent, sous leur forme en tirets', () => {
+  const rewrite = createRewriter([{ from: '/home/tim-north', to: '/home/tim' }])
+  assert.equal(claudeSlug('/home/tim-north/projects/solera'), '-home-tim-north-projects-solera')
+  assert.equal(
+    rewrite('/home/tim-north/.claude/projects/-home-tim-north-projects-solera/abc.jsonl'),
+    '/home/tim/.claude/projects/-home-tim-projects-solera/abc.jsonl',
+  )
+  // Hors d'un chemin de transcripts, une suite de tirets n'est pas un chemin.
+  assert.equal(rewrite('id -home-tim-north-x'), 'id -home-tim-north-x')
+})
+
+test('des chemins relatifs ou la racine sont refusés', () => {
+  assert.throws(() => createRewriter([{ from: 'home/a', to: '/home/b' }]))
+  assert.throws(() => createRewriter([{ from: '/', to: '/home/b' }]))
+})
+
+async function database(t: TestContext, dir: string) {
+  const { db, sqlite } = openDatabase(join(dir, 'solera.db'))
+  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+  t.after(() => sqlite.close())
+  db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
+  return { db, sqlite }
+}
+
+test('la base est réécrite partout, recherche comprise, et une collision est signalée', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-repoint-db-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { db, sqlite } = await database(t, dir)
+  db.insert(projects).values({
+    id: 'p', name: 'p', workspacePath: '/home/old/projects/p', ownerId: 'owner', visibility: 'private', createdAt: 1,
+  }).run()
+  db.insert(conversations).values({
+    id: 'c', projectId: 'p', userId: 'owner', title: 't', agent: 'claude', config: '{}', status: 'idle',
+    createdAt: 1, updatedAt: 1,
+  }).run()
+  db.insert(events).values({
+    conversationId: 'c', seq: 1, ts: 1, type: 'tool_call',
+    payload: JSON.stringify({ input: { file_path: '/home/old/projects/p/src/a.ts' } }),
+  }).run()
+  db.insert(attachments).values({
+    id: 'a', conversationId: 'c', userId: 'owner', filename: 'x.png', mimeType: 'image/png', sizeBytes: 1,
+    storagePath: '/home/old/.local/share/solera/attachments/a', createdAt: 1,
+  }).run()
+  // Deux chemins qui n'en font plus qu'un : la clé primaire refuse le second.
+  db.insert(conversationPaths).values([
+    { conversationId: 'c', path: '/home/old/projects/p', lastTs: 1 },
+    { conversationId: 'c', path: '/home/new/projects/p', lastTs: 1 },
+  ]).run()
+  sqlite.prepare(`INSERT INTO search_messages (text, conversation_id, seq, role, ts) VALUES (?, 'c', 1, 'user', 1)`)
+    .run('regarde /home/old/projects/p/README.md')
+
+  const mappings = [{ from: '/home/old', to: '/home/new' }]
+  const dry = rewriteDatabase(sqlite, mappings, { dryRun: true })
+  assert.ok(dry.changes.some((c) => c.target === 'projects.workspace_path'))
+  assert.equal(sqlite.prepare(`SELECT workspace_path FROM projects`).pluck().get(), '/home/old/projects/p')
+
+  const report = rewriteDatabase(sqlite, mappings)
+  assert.equal(sqlite.prepare(`SELECT workspace_path FROM projects`).pluck().get(), '/home/new/projects/p')
+  assert.match(sqlite.prepare(`SELECT payload FROM events`).pluck().get() as string, /"\/home\/new\/projects\/p\/src\/a\.ts"/)
+  assert.equal(sqlite.prepare(`SELECT storage_path FROM attachments`).pluck().get(), '/home/new/.local/share/solera/attachments/a')
+  assert.equal(
+    sqlite.prepare(`SELECT count(*) FROM search_messages WHERE search_messages MATCH '"home/new"'`).pluck().get(),
+    1,
+  )
+  assert.equal(report.conflicts.length, 1)
+  assert.match(report.conflicts[0]!, /conversation_paths\.path/)
+})
+
+/**
+ * Un déménagement de bout en bout : une instance montée sous `old/`, copiée telle quelle
+ * sous `new/` comme le ferait rsync, puis repointée.
+ */
+test('une instance déplacée se repointe et passe la vérification', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'solera-repoint-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const oldHome = join(root, 'old')
+  const newHome = join(root, 'new')
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe', encoding: 'utf8' }).trim()
+
+  // L'ancienne machine : un dépôt, un worktree géré par Solera, les traces des CLI.
+  const repo = join(oldHome, 'projects/p')
+  mkdirSync(repo, { recursive: true })
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init')
+  git(repo, 'config', 'credential.helper', `!${oldHome}/.local/share/solera/bin/solera-git-credential`)
+  const dataDir = join(oldHome, '.local/share/solera')
+  const wt = join(dataDir, 'worktrees/p/feat__x')
+  git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt)
+
+  const slugDir = join(oldHome, '.claude/projects', claudeSlug(repo))
+  mkdirSync(slugDir, { recursive: true })
+  writeFileSync(join(slugDir, 's1.jsonl'), JSON.stringify({ cwd: repo, sessionId: 's1' }) + '\n')
+  writeFileSync(join(oldHome, '.claude.json'), JSON.stringify({ projects: { [repo]: { allowedTools: [] } } }))
+  mkdirSync(join(oldHome, '.codex'), { recursive: true })
+  writeFileSync(join(oldHome, '.codex/config.toml'), `[projects."${repo}"]\ntrust_level = "trusted"\n`)
+  mkdirSync(join(oldHome, '.local/share/opencode'), { recursive: true })
+  {
+    const { sqlite } = openDatabase(join(oldHome, '.local/share/opencode/opencode.db'))
+    sqlite.exec(`CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT)`)
+    sqlite.prepare(`INSERT INTO project VALUES ('x', ?)`).run(repo)
+    sqlite.close()
+  }
+  mkdirSync(join(dataDir, 'terminals'), { recursive: true })
+  writeFileSync(join(dataDir, 'terminals/t.json'), JSON.stringify({ cwd: wt }))
+  mkdirSync(join(dataDir, 'attachments'), { recursive: true })
+  writeFileSync(join(dataDir, 'attachments/a'), 'x')
+
+  {
+    const { db, sqlite } = openDatabase(join(dataDir, 'solera.db'))
+    runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+    db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
+    db.insert(projects).values({ id: 'p', name: 'p', workspacePath: repo, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
+    db.insert(worktrees).values({ id: 'w', projectId: 'p', name: 'feat/x', path: wt, baseRef: 'main', createdBy: 'owner', createdAt: 1 }).run()
+    db.insert(attachments).values({
+      id: 'a', userId: 'owner', filename: 'a', mimeType: 'text/plain', sizeBytes: 1,
+      storagePath: join(dataDir, 'attachments/a'), createdAt: 1,
+    }).run()
+    sqlite.close()
+  }
+
+  // La copie : mêmes fichiers, autre home. Rien ne pointe encore au bon endroit.
+  renameSync(oldHome, newHome)
+  const newRepo = join(newHome, 'projects/p')
+  const newWt = join(newHome, '.local/share/solera/worktrees/p/feat__x')
+  assert.throws(() => git(newWt, 'rev-parse', 'HEAD'))
+
+  const { sqlite } = openDatabase(join(newHome, '.local/share/solera/solera.db'))
+  t.after(() => sqlite.close())
+  const mappings = [{ from: oldHome, to: newHome }]
+  const before = checkRelocation(sqlite, mappings, { claudeDir: join(newHome, '.claude') })
+  assert.ok(before.leftovers.length > 0 && before.missing.length > 0 && before.staleClaudeDirs.length === 1)
+
+  const report = relocateInstance(
+    { sqlite, dataDir: join(newHome, '.local/share/solera'), home: newHome, xdgDataHome: join(newHome, '.local/share') },
+    mappings,
+  )
+  assert.deepEqual(report.conflicts, [])
+
+  const after = checkRelocation(sqlite, mappings, { claudeDir: join(newHome, '.claude') })
+  assert.deepEqual(after, { leftovers: [], missing: [], brokenGit: [], staleClaudeDirs: [] })
+
+  // Git se retrouve dans les deux sens, et le helper de credentials suit.
+  assert.equal(git(newWt, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feat/x')
+  assert.match(git(newRepo, 'worktree', 'list', '--porcelain'), new RegExp(`worktree ${newWt}\\n`))
+  assert.doesNotMatch(git(newRepo, 'worktree', 'list', '--porcelain'), /prunable/)
+  assert.equal(git(newRepo, 'config', 'credential.helper'), `!${newHome}/.local/share/solera/bin/solera-git-credential`)
+
+  // Les CLI : Claude retrouve sa session sous le nouveau slug, avec le bon cwd.
+  const newSlugDir = join(newHome, '.claude/projects', claudeSlug(newRepo))
+  assert.equal(JSON.parse(readFileSync(join(newSlugDir, 's1.jsonl'), 'utf8')).cwd, newRepo)
+  assert.ok(!existsSync(join(newHome, '.claude/projects', claudeSlug(repo))))
+  assert.ok(newRepo in JSON.parse(readFileSync(join(newHome, '.claude.json'), 'utf8')).projects)
+  assert.match(readFileSync(join(newHome, '.codex/config.toml'), 'utf8'), new RegExp(`\\[projects\\."${newRepo}"\\]`))
+  const oc = openForeignDatabase(join(newHome, '.local/share/opencode/opencode.db'))
+  t.after(() => oc.close())
+  assert.equal(oc.prepare(`SELECT worktree FROM project`).pluck().get(), newRepo)
+  assert.equal(
+    JSON.parse(readFileSync(join(newHome, '.local/share/solera/terminals/t.json'), 'utf8')).cwd,
+    newWt,
+  )
+})
