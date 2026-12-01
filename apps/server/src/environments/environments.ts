@@ -20,6 +20,7 @@ import { terminalScope } from './confined/scope.js'
 import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { hostEnvironment } from './host.js'
+import type { PodEnvironments } from './kubernetes/pods.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
 
 /** Les deux colonnes d'une ligne de `projects` ou de `conversations`. */
@@ -51,6 +52,11 @@ export class Environments {
     readonly devcontainers: Devcontainers | null = null,
     /** La sonde du confinement natif ; un test la remplace pour ne pas dépendre de bwrap. */
     private readonly confinement: () => NativeConfinement = nativeConfinement,
+    /**
+     * Dans un cluster Kubernetes, le moteur des dev containers : un pod par projet
+     * (ADR 0002). Il remplace alors Docker pour `devcontainer`, non confiné seulement.
+     */
+    readonly pods: PodEnvironments | null = null,
   ) {}
 
   /**
@@ -63,13 +69,16 @@ export class Environments {
    */
   choices(projectId: string | null): ExecutionEnvironment[] {
     const host = hasNativeConfinement() ? [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT] : [HOST_ENVIRONMENT]
-    return this.hasDevcontainer(projectId) ? [...host, DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT] : host
+    if (!this.hasDevcontainer(projectId)) return host
+    // Le pod éphémère d'une session confinée viendra avec #312.
+    return this.pods ? [...host, DEVCONTAINER_ENVIRONMENT] : [...host, DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT]
   }
 
   /** Le projet a-t-il un `devcontainer.json` que ce serveur saurait démarrer ? */
   hasDevcontainer(projectId: string | null): boolean {
     const workspacePath = projectId === null ? null : this.workspaceOf(projectId)
     if (projectId === null || workspacePath === null) return false
+    if (this.pods) return this.pods.available({ id: projectId, workspacePath })
     return this.devcontainers?.available({ id: projectId, workspacePath }) ?? false
   }
 
@@ -83,11 +92,12 @@ export class Environments {
   async prepare(environment: ExecutionEnvironment, projectId: string | null, need: ContainerNeed): Promise<void> {
     if (environment.where !== 'devcontainer') return
     const workspacePath = projectId === null ? null : this.workspaceOf(projectId)
-    if (!this.devcontainers || projectId === null || workspacePath === null) {
+    if ((!this.pods && !this.devcontainers) || projectId === null || workspacePath === null) {
       throw new EnvironmentUnavailableError(environment, 'Only a project session can run in a dev container.')
     }
     try {
-      await this.devcontainers.prepare({ id: projectId, workspacePath }, need, environment.confined)
+      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath }, need, environment.confined)
+      else await this.devcontainers!.prepare({ id: projectId, workspacePath }, need, environment.confined)
     } catch (err) {
       throw unavailable(environment, err)
     }
@@ -121,10 +131,11 @@ export class Environments {
   provider(environment: ExecutionEnvironment, scope?: ConfinementScope, projectId?: string | null): EnvironmentProvider {
     if (sameEnvironment(environment, HOST_ENVIRONMENT)) return hostEnvironment
     // Préparé d'abord par `prepare`, qui l'a démarré : ici, on ne fait que le désigner.
+    if (sameEnvironment(environment, DEVCONTAINER_ENVIRONMENT) && this.pods && projectId) return this.pods.provider(projectId)
     if (sameEnvironment(environment, DEVCONTAINER_ENVIRONMENT) && this.devcontainers && projectId) {
       return this.devcontainers.provider(projectId)
     }
-    if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && this.devcontainers && projectId && scope) {
+    if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && !this.pods && this.devcontainers && projectId && scope) {
       return this.devcontainers.ephemeral(projectId, scope, this.confinedServicesOf(projectId))
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope) {

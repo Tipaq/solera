@@ -30,10 +30,12 @@ export function registerServiceRoutes(
 ): void {
   const origins = processOrigins(ctx.config.paths.data)
   const devcontainers = sessions.environments.devcontainers
+  const pods = sessions.environments.pods
   const inventory = new EnvironmentInventory({
     sessions,
     terminals,
     devcontainers,
+    pods,
     projects: () => ctx.db.select({ id: projects.id, workspacePath: projects.workspacePath }).from(projects).all(),
     projectOf: (conversationId) =>
       ctx.db.select({ projectId: conversations.projectId }).from(conversations).where(eq(conversations.id, conversationId)).get()
@@ -164,6 +166,7 @@ export function registerServiceRoutes(
       // Un conteneur de session confinée se mesure par Docker, pas par ses processus.
       const usage = entry.kind === 'sandbox' && entry.engine !== 'docker' ? sandboxUsage(entry.pids, processes, (id) => cpuNow.get(id) ?? null) : null
       const devcontainer = entry.kind === 'devcontainer'
+      const pod = entry.engine === 'kubernetes'
       return [{
         id: entry.id, kind: entry.kind, engine: entry.engine, name: entry.name, state: entry.state, error: entry.error,
         projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null,
@@ -173,9 +176,12 @@ export function registerServiceRoutes(
         diskBytes: entry.diskBytes, imageBytes: entry.imageBytes,
         ports: usage?.ports ?? entry.ports, forwardedPorts: entry.forwardedPorts, startedAt: usage?.startedAt ?? entry.startedAt,
         companions: entry.companions,
-        canStop: manageable && (entry.state === 'running' || (entry.state === 'starting' && entry.containerIds.length > 0)),
+        // Un pod coincé (image introuvable) se supprime aussi : il tient sa place dans le quota.
+        canStop: manageable && (entry.state === 'running' || (entry.state === 'starting' && entry.containerIds.length > 0)
+          || (pod && entry.containerIds.length > 0)),
         canRestart: manageable && devcontainer && entry.containerIds.length > 0 && entry.state !== 'starting',
-        canRebuild: manageable && devcontainer && entry.state !== 'starting' && !!entry.projectId
+        // Le redémarrage d'un pod relit déjà son `devcontainer.json` : c'est sa reconstruction.
+        canRebuild: manageable && devcontainer && !pod && entry.state !== 'starting' && !!entry.projectId
           && sessions.environments.hasDevcontainer(entry.projectId),
         hasLog: devcontainer,
       }]
@@ -237,7 +243,11 @@ export function registerServiceRoutes(
     if (!allowed) throw new HttpError(409, 'service_environment_refused', 'This action is not available for this environment.')
     // Ce qui ferait échouer l'action se vérifie avant d'arrêter les sessions : elles ne
     // doivent pas tomber pour un environnement qu'on ne peut finalement pas toucher.
-    if (scanned.kind === 'devcontainer') {
+    if (scanned.kind === 'devcontainer' && scanned.engine === 'kubernetes') {
+      if (action !== 'stop' && pods?.status(scanned.projectId!).starting) {
+        throw new HttpError(409, 'service_environment_failed', 'This pod is already starting.', { message: 'This pod is already starting.' })
+      }
+    } else if (scanned.kind === 'devcontainer') {
       const refusal = action === 'rebuild'
         ? devcontainers?.status(scanned.projectId!).starting ? 'This dev container is already starting.' : null
         : inventory.dockerAvailable() ? null : 'Docker is not on the PATH of the Solera server.'
@@ -259,6 +269,16 @@ export function registerServiceRoutes(
     // Un bac à sable est celui de sa session ou de son terminal : les arrêter l'a arrêté.
     if (entry.kind === 'sandbox') return
     const projectId = entry.projectId!
+    if (entry.engine === 'kubernetes') {
+      if (!pods) throw new Error('This server does not run in Kubernetes.')
+      if (action === 'stop') return pods.stop(projectId)
+      // Redémarrer recrée le pod, `devcontainer.json` relu : c'est aussi le reconstruire.
+      const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
+        .where(eq(projects.id, projectId)).get()?.workspacePath
+      if (!workspacePath) throw new Error('This project is gone.')
+      void pods.restart({ id: projectId, workspacePath }).catch(() => undefined)
+      return
+    }
     if (action === 'rebuild') {
       const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
         .where(eq(projects.id, projectId)).get()?.workspacePath
@@ -276,6 +296,12 @@ export function registerServiceRoutes(
     const { id } = request.params as { id: string }
     const { visible, scanned } = await findEnvironment(request, id, false)
     if (!visible.hasLog || !scanned.projectId) throw new HttpError(404, 'not_found', 'This environment has no log.')
+    if (scanned.engine === 'kubernetes') {
+      return {
+        startup: pods?.startupLog(scanned.projectId) ?? [],
+        output: scanned.containerIds[0] && pods ? await pods.output(scanned.containerIds[0]) : '',
+      }
+    }
     return {
       startup: devcontainers?.startupLog(scanned.projectId) ?? [],
       output: scanned.containerIds[0] ? await inventory.output(scanned.containerIds[0]) : '',

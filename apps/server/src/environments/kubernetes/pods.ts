@@ -1,0 +1,497 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { mkdir, readdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { Config, Paths } from '../../config.js'
+import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
+import { containerHomes, managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
+import { binaryName } from '../devcontainer/environment.js'
+import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
+import { ContainerRefusal } from '../devcontainer/refusal.js'
+import { devcontainerConfigOf } from '../devcontainer/tools.js'
+import { KubeApi, KubeError } from './api.js'
+import { PodEnvironment, type RunningPod } from './environment.js'
+import {
+  INSTANCE_LABEL,
+  podDevcontainerOf,
+  podManifest,
+  podNameOf,
+  PROJECT_LABEL,
+  resolveContainerEnv,
+  subPathOf,
+  type PodDevcontainer,
+  type VolumeMount,
+} from './spec.js'
+
+interface Project {
+  id: string
+  workspacePath: string
+}
+
+/** Les réglages propres au cluster, lus de l'environnement du serveur, que le chart pose. */
+export interface PodSettings {
+  namespace: string
+  /** Solera vu d'un pod d'environnement : son Service. */
+  soleraUrl: string
+  /** Où le volume des projets est monté dans le pod de Solera. */
+  workspaceDir: string
+  workspaceClaim: string
+  dataClaim: string
+  memory: { request: string; limit: string }
+}
+
+/**
+ * Les réglages du fournisseur « pod » dans ce cluster, ou null hors d'un cluster (ou
+ * quand `SOLERA_ENVS=off` l'éteint). Hors cluster, rien ne change : Docker reste le
+ * moteur des dev containers.
+ */
+export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
+  if (env.SOLERA_ENVS === 'off' || !env.KUBERNETES_SERVICE_HOST) return null
+  return {
+    namespace: env.SOLERA_ENVS_NAMESPACE || 'solera-envs',
+    soleraUrl: (env.SOLERA_ENVS_SOLERA_URL || `http://solera.${KubeApi.ownNamespace() ?? 'solera'}.svc:${server.port}`).replace(/\/+$/, ''),
+    workspaceDir: env.SOLERA_ENVS_WORKSPACE_DIR || join(homedir(), 'workspace'),
+    workspaceClaim: 'solera-workspace',
+    dataClaim: 'solera-data',
+    memory: { request: env.SOLERA_ENVS_MEMORY_REQUEST || '512Mi', limit: env.SOLERA_ENVS_MEMORY_LIMIT || '4Gi' },
+  }
+}
+
+/** Ce que l'API dit d'un pod, réduit à ce qu'on lit. */
+export interface PodObject {
+  metadata: { name: string; labels?: Record<string, string>; deletionTimestamp?: string }
+  spec?: { containers?: { volumeMounts?: { subPath?: string }[] }[] }
+  status?: {
+    phase?: string
+    startTime?: string
+    containerStatuses?: {
+      ready?: boolean
+      state?: {
+        waiting?: { reason?: string; message?: string }
+        terminated?: { reason?: string; exitCode?: number; message?: string }
+      }
+    }[]
+  }
+}
+
+/** Le délai laissé au premier démarrage, tirage de l'image compris. */
+const START_TIMEOUT_MS = 10 * 60 * 1000
+/** Ce qu'on garde du journal d'un démarrage. */
+const JOURNAL_LINES = 400
+/** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
+const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPull', 'CreateContainerConfigError', 'CreateContainerError', 'CrashLoopBackOff'])
+
+/**
+ * Les pods d'environnement des projets (ADR 0002, #308) : un par projet, partagé par
+ * ses sessions non confinées et ses terminaux, dans le namespace verrouillé
+ * `solera-envs`. Le même « où » que le dev container Docker de l'ADR 0001, sur un autre
+ * moteur : le `devcontainer.json` reste la source de vérité.
+ *
+ * Solera démarre le pod à la première session ou au premier terminal qui en a besoin,
+ * et ne l'arrête jamais de lui-même. Un serveur redémarré retrouve le sien par son nom.
+ */
+export class PodEnvironments {
+  private readonly running = new Map<string, RunningPod>()
+  private readonly starting = new Map<string, Promise<RunningPod>>()
+  private readonly journals = new Map<string, string[]>()
+  private readonly failures = new Map<string, string>()
+  /** Les homes de CLI que le pod d'un projet monte, par utilisateur. */
+  private readonly homes = new Map<string, Set<string>>()
+  private readonly agents: ContainerAgents
+  private managedStore: ManagedDevcontainers | null = null
+
+  constructor(
+    private readonly api: KubeApi,
+    private readonly settings: PodSettings,
+    private readonly paths: Paths,
+  ) {
+    this.agents = new ContainerAgents(join(paths.data, 'container-agents'))
+  }
+
+  /** Les pods d'environnement de ce cluster, si ce serveur tourne dans un pod qui en a le droit. */
+  static inCluster(paths: Paths, server: Pick<Config['server'], 'port'>, env: NodeJS.ProcessEnv = process.env): PodEnvironments | null {
+    const settings = podSettingsOf(env, server)
+    const api = settings ? KubeApi.inCluster(env) : null
+    return settings && api ? new PodEnvironments(api, settings, paths) : null
+  }
+
+  get namespace(): string {
+    return this.settings.namespace
+  }
+
+  private get managed(): ManagedDevcontainers {
+    this.managedStore ??= managedDevcontainers(this.paths)
+    return this.managedStore
+  }
+
+  /** Ce qui distingue cette instance de Solera d'une autre dans le même namespace. */
+  private get instance(): string {
+    return createHash('sha256').update(this.paths.data).digest('hex').slice(0, 8)
+  }
+
+  podName(projectId: string): string {
+    return podNameOf(this.instance, projectId)
+  }
+
+  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui de Solera ? */
+  available(project: Project): boolean {
+    return this.configPathOf(project) !== null
+  }
+
+  private configPathOf(project: Project): string | null {
+    return devcontainerConfigOf(project.workspacePath) ?? this.managed.configOf(project.id)
+  }
+
+  /**
+   * Démarre le pod du projet s'il ne tourne pas, et y apporte le CLI de l'agent. Lève un
+   * `ContainerRefusal`, avec sa raison, quand il ne peut pas servir.
+   */
+  async prepare(project: Project, need: ContainerNeed, confined: boolean): Promise<void> {
+    if (confined) {
+      throw new ContainerRefusal('devcontainer_failed', 'Confined sessions do not run in Kubernetes pods yet: run this session unconfined.')
+    }
+    if (need.agent && need.agent.kind !== 'claude') {
+      throw new ContainerRefusal(
+        'devcontainer_failed',
+        `Only Claude sessions run in a Kubernetes pod for now: the ${need.agent.kind} CLI keeps its accounts in a folder the pod does not mount yet.`,
+      )
+    }
+    if (!this.available(project)) {
+      throw new ContainerRefusal(
+        'devcontainer_missing',
+        `${project.workspacePath} has no .devcontainer/devcontainer.json, and Solera keeps none for it: create one from the project settings to run it in a pod.`,
+      )
+    }
+    const pod = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
+    if (need.userId && !this.homes.get(project.id)?.has(need.userId)) {
+      throw new ContainerRefusal(
+        'devcontainer_failed',
+        'The pod of this project was started before your first session in it, and does not mount your Claude folder: restart it from Services.',
+      )
+    }
+    if (need.agent) {
+      const target = await this.target(pod)
+      try {
+        const inside = await this.agents.ensure(need.agent.kind, need.agent.version, target)
+        pod.agents.set(binaryName(need.agent.binary), inside)
+      } catch (err) {
+        throw new ContainerRefusal(
+          'devcontainer_failed',
+          `The Linux ${need.agent.kind} CLI ${need.agent.version} could not be fetched for the pod: ${(err as Error).message}`,
+        )
+      }
+    }
+  }
+
+  /** Le fournisseur d'un projet dont le pod a été préparé. */
+  provider(projectId: string): PodEnvironment {
+    const pod = this.running.get(projectId)
+    if (!pod) throw new Error(`The pod of project ${projectId} has not been started.`)
+    return new PodEnvironment(pod, this.api)
+  }
+
+  status(projectId: string): { starting: boolean; podName: string | null; failure: string | null } {
+    return {
+      starting: this.starting.has(projectId),
+      podName: this.running.get(projectId)?.name ?? null,
+      failure: this.failures.get(projectId) ?? null,
+    }
+  }
+
+  startupLog(projectId: string): string[] {
+    return this.journals.get(projectId) ?? []
+  }
+
+  /** Les pods de cette instance dans le namespace, tels que l'API les décrit. */
+  async list(): Promise<PodObject[]> {
+    const selector = encodeURIComponent(`${INSTANCE_LABEL}=${this.instance}`)
+    const list = await this.api.request<{ items: PodObject[] }>('GET', `/api/v1/namespaces/${this.namespace}/pods?labelSelector=${selector}`)
+    return list?.items ?? []
+  }
+
+  /** Arrête le pod d'un projet : il est supprimé, la prochaine session en recrée un. */
+  async stop(projectId: string): Promise<void> {
+    this.forget(projectId)
+    await this.delete(this.podName(projectId))
+  }
+
+  /**
+   * Recrée le pod d'un projet, `devcontainer.json` relu : c'est aussi ce qui prend une
+   * nouvelle image ou un nouvel utilisateur. Long, suivi dans Services.
+   */
+  restart(project: Project): Promise<RunningPod> {
+    if (this.starting.has(project.id)) throw new ContainerRefusal('devcontainer_failed', 'This pod is already starting.')
+    const pending = (async () => {
+      this.forget(project.id)
+      await this.delete(this.podName(project.id))
+      return this.start(project, () => undefined, undefined)
+    })().finally(() => this.starting.delete(project.id))
+    this.starting.set(project.id, pending)
+    return pending
+  }
+
+  forget(projectId: string): void {
+    this.running.delete(projectId)
+    this.failures.delete(projectId)
+  }
+
+  /** La fin de la sortie du conteneur. */
+  async output(podName: string): Promise<string> {
+    try {
+      return await this.api.text(`/api/v1/namespaces/${this.namespace}/pods/${podName}/log?tailLines=300`)
+    } catch (err) {
+      return (err as Error).message
+    }
+  }
+
+  /** La mémoire du conteneur (cgroup v2, sinon v1) et ses tables de sockets, pour Services. */
+  async usage(podName: string): Promise<{ memoryBytes: number | null; tcp: string }> {
+    const pod: RunningPod = { name: podName, namespace: this.namespace, workspace: '/', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: this.settings.soleraUrl }
+    const result = await new PodEnvironment(pod, this.api).exec({
+      command: '/bin/sh',
+      args: ['-c', 'cat /sys/fs/cgroup/memory.current 2>/dev/null || cat /sys/fs/cgroup/memory/memory.usage_in_bytes; echo ---; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null'],
+      cwd: '/',
+      timeoutMs: 10_000,
+    })
+    const [memory = '', tcp = ''] = result.stdout.split('---\n')
+    const bytes = Number(memory.trim())
+    return { memoryBytes: Number.isFinite(bytes) && memory.trim() ? bytes : null, tcp }
+  }
+
+  private async ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    const known = this.running.get(project.id)
+    if (known && podReady(await this.get(known.name))) return known
+    let pending = this.starting.get(project.id)
+    if (!pending) {
+      pending = this.start(project, onLog, userId).finally(() => this.starting.delete(project.id))
+      this.starting.set(project.id, pending)
+    }
+    return pending
+  }
+
+  private async start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    this.running.delete(project.id)
+    const journal: string[] = []
+    this.journals.set(project.id, journal)
+    const log = (line: string) => {
+      journal.push(line)
+      if (journal.length > JOURNAL_LINES) journal.shift()
+      onLog(line)
+    }
+    try {
+      const pod = await this.startPod(project, log, userId)
+      this.failures.delete(project.id)
+      this.running.set(project.id, pod)
+      return pod
+    } catch (err) {
+      const refusal = err instanceof ContainerRefusal ? err : new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+      this.failures.set(project.id, refusal.message)
+      log(refusal.message)
+      throw refusal
+    }
+  }
+
+  private async startPod(project: Project, log: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    const configPath = this.configPathOf(project)
+    if (!configPath) throw new ContainerRefusal('devcontainer_missing', `${project.workspacePath} has no devcontainer.json.`)
+    let configuration: unknown
+    try {
+      configuration = JSON.parse(stripJsonc(readFileSync(configPath, 'utf8')))
+    } catch (err) {
+      throw new ContainerRefusal('devcontainer_failed', `${configPath} cannot be read: ${(err as Error).message}`)
+    }
+    const devcontainer = podDevcontainerOf(configuration, project.workspacePath)
+    const name = this.podName(project.id)
+    let existing = await this.get(name)
+    if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
+      log(`Removing the previous pod ${name}`)
+      await this.delete(name)
+      existing = null
+    }
+    if (!existing) {
+      const homes = await this.homesFor(userId)
+      const manifest = podManifest({
+        name,
+        namespace: this.namespace,
+        projectId: project.id,
+        instance: this.instance,
+        devcontainer,
+        workspace: { claim: this.settings.workspaceClaim, mount: this.workspaceMount(project) },
+        data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
+        memory: this.settings.memory,
+      })
+      log(`Creating the pod ${name} from ${devcontainer.image} in ${this.namespace}`)
+      try {
+        await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
+      } catch (err) {
+        if (!(err instanceof KubeError && err.status === 409)) throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+      }
+    } else {
+      log(`Using the pod ${name}, already in ${this.namespace}`)
+    }
+    const ready = await this.waitReady(name, log)
+    this.homes.set(project.id, mountedHomes(ready))
+    const pod: RunningPod = {
+      name,
+      namespace: this.namespace,
+      workspace: project.workspacePath,
+      loginShell: '/bin/sh',
+      env: {},
+      agents: new Map(),
+      soleraUrl: this.settings.soleraUrl,
+    }
+    await this.probe(pod, devcontainer, log)
+    return pod
+  }
+
+  /** Attend que le conteneur soit prêt ; lève dès qu'il est coincé (image introuvable, configuration refusée). */
+  private async waitReady(name: string, log: (line: string) => void): Promise<PodObject> {
+    const deadline = Date.now() + START_TIMEOUT_MS
+    let said = ''
+    while (Date.now() < deadline) {
+      const pod = await this.get(name)
+      if (!pod) throw new ContainerRefusal('devcontainer_failed', `The pod ${name} disappeared while starting.`)
+      if (podReady(pod)) return pod
+      const state = pod.status?.containerStatuses?.[0]?.state
+      const waiting = state?.waiting
+      const line = waiting?.reason ? `${waiting.reason}${waiting.message ? `: ${waiting.message}` : ''}` : (pod.status?.phase ?? 'Pending')
+      if (line !== said) {
+        log(line)
+        said = line
+      }
+      if (waiting?.reason && STUCK.has(waiting.reason)) {
+        throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${line}`)
+      }
+      if (pod.status?.phase === 'Failed' || state?.terminated) {
+        const terminated = state?.terminated
+        throw new ContainerRefusal(
+          'devcontainer_failed',
+          `The pod stopped while starting${terminated ? ` (${terminated.reason ?? 'exit'} ${terminated.exitCode ?? ''}${terminated.message ? `: ${terminated.message}` : ''})` : ''}.`,
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
+    throw new ContainerRefusal('devcontainer_failed', `The pod ${name} was not ready after ${START_TIMEOUT_MS / 60_000} minutes.`)
+  }
+
+  /** Le shell de l'utilisateur, son environnement de connexion, et `remoteEnv` résolu dessus. */
+  private async probe(pod: RunningPod, devcontainer: PodDevcontainer, log: (line: string) => void): Promise<void> {
+    const bare = new PodEnvironment(pod, this.api)
+    const who = await bare.exec({
+      command: '/bin/sh',
+      args: ['-c', 'u=$(id -u); (getent passwd "$u" || grep "^[^:]*:[^:]*:$u:" /etc/passwd) | head -n 1'],
+      cwd: '/',
+      timeoutMs: 30_000,
+    })
+    const [user = '', , , , , home = '', shell = ''] = who.stdout.trim().split(':')
+    pod.loginShell = shell || '/bin/sh'
+    if (!user) log('The image has no user with uid 1000: commands run without a home folder.')
+    else if (devcontainer.user && devcontainer.user !== user && devcontainer.user !== 'root') {
+      log(`The devcontainer.json asks for ${devcontainer.user}; the pod runs as ${user} (uid 1000), the owner of Solera's files.`)
+    }
+    const env = await bare.exec({ command: pod.loginShell, args: ['-lc', 'env'], cwd: '/', timeoutMs: 30_000 }).catch(() => null)
+    const probed = parseEnv(env?.stdout ?? '')
+    if (home && !probed.HOME) probed.HOME = home
+    pod.env = { ...probed, ...resolveContainerEnv(devcontainer.remoteEnv, probed) }
+  }
+
+  private async target(pod: RunningPod) {
+    const out = await new PodEnvironment(pod, this.api)
+      .exec({ command: '/bin/sh', args: ['-c', 'uname -m; ls /lib/ld-musl-* 2>/dev/null | head -n 1'], cwd: '/', timeoutMs: 30_000 })
+      .catch((err: Error) => {
+        throw new ContainerRefusal('devcontainer_failed', `The pod does not answer: ${err.message}`)
+      })
+    const [machine = '', musl = ''] = out.stdout.split('\n').map((line) => line.trim())
+    const arch = targetArch(machine)
+    if (!arch) {
+      throw new ContainerRefusal('devcontainer_arch', `The pod runs on ${machine || 'an unknown architecture'}: the agent CLIs only exist for x86_64 and aarch64.`)
+    }
+    return { arch, musl: musl.length > 0 }
+  }
+
+  private workspaceMount(project: Project): VolumeMount {
+    const subPath = subPathOf(this.settings.workspaceDir, project.workspacePath)
+    if (!subPath) {
+      throw new ContainerRefusal(
+        'devcontainer_paths',
+        `${project.workspacePath} is not under ${this.settings.workspaceDir}, the projects volume the pods mount: move the project there.`,
+      )
+    }
+    return { subPath, mountPath: project.workspacePath, readOnly: false }
+  }
+
+  /**
+   * Ce que le pod monte du volume de données, chaque dossier au même chemin que dans
+   * Solera, et toujours le dossier final (ADR 0002, #307) : un parent où l'agent peut
+   * écrire lui permettrait d'y poser un lien vers la racine du volume, que le kubelet
+   * suivrait au pod suivant. Les dossiers sont créés ici : le kubelet créerait sinon un
+   * sous-chemin absent au nom de root.
+   */
+  private async dataMounts(project: Project, homes: string[]): Promise<VolumeMount[]> {
+    const data = this.paths.data
+    const writable = [
+      join(this.paths.worktrees, project.id),
+      join(this.paths.memory, 'projects', project.id),
+      ...homes.map((userId) => join(containerHomes(this.paths), userId)),
+    ]
+    const readOnly = [this.paths.attachments, this.paths.skillLibrary]
+    for (const dir of [...writable, ...readOnly, this.agents.root]) await mkdir(dir, { recursive: true })
+    const mount = (dir: string, mountPath: string, ro: boolean): VolumeMount => {
+      const subPath = subPathOf(data, dir)
+      if (!subPath) throw new ContainerRefusal('devcontainer_paths', `${dir} is not in Solera's data folder ${data}.`)
+      return { subPath, mountPath, readOnly: ro }
+    }
+    return [
+      ...writable.map((dir) => mount(dir, dir, false)),
+      ...readOnly.map((dir) => mount(dir, dir, true)),
+      mount(this.agents.root, AGENTS_MOUNT, true),
+    ]
+  }
+
+  /** Les utilisateurs dont le pod monte le home de CLI : ceux qui en ont un, et celui qui le démarre. */
+  private async homesFor(userId: string | undefined): Promise<string[]> {
+    const existing = await readdir(containerHomes(this.paths)).catch(() => [] as string[])
+    return [...new Set([...existing.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)), ...(userId ? [userId] : [])])]
+  }
+
+  private get(name: string): Promise<PodObject | null> {
+    return this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
+  }
+
+  /** Supprime un pod et attend qu'il ait disparu : son nom se réutilise tout de suite. */
+  private async delete(name: string): Promise<void> {
+    await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline && (await this.get(name))) await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+}
+
+/** Le pod tourne et son conteneur est prêt. */
+export function podReady(pod: PodObject | null): boolean {
+  return !!pod && !pod.metadata.deletionTimestamp && pod.status?.phase === 'Running' && pod.status.containerStatuses?.[0]?.ready === true
+}
+
+/** Les utilisateurs dont un pod monte le home de CLI, lus dans ses montages. */
+export function mountedHomes(pod: PodObject): Set<string> {
+  const homes = new Set<string>()
+  for (const mount of pod.spec?.containers?.[0]?.volumeMounts ?? []) {
+    const match = /^container-homes\/([^/]+)$/.exec(mount.subPath ?? '')
+    if (match) homes.add(match[1]!)
+  }
+  return homes
+}
+
+/** Le projet d'un pod, d'après son label. */
+export function projectOfPod(pod: PodObject): string | null {
+  return pod.metadata.labels?.[PROJECT_LABEL] ?? null
+}
+
+/** Une erreur de l'API, dite pour une personne : un refus des règles du namespace se reconnaît. */
+function kubeMessage(err: unknown): string {
+  if (err instanceof KubeError) {
+    if (err.status === 403) return `The cluster refused: ${err.message}`
+    return `Kubernetes answered ${err.status}${err.reason ? ` ${err.reason}` : ''}: ${err.message}`
+  }
+  return (err as Error).message
+}

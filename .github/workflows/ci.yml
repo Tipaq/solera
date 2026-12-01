@@ -47,6 +47,7 @@ jobs:
       - run: helm lint deploy/helm/solera
       - run: helm template solera deploy/helm/solera > /dev/null
       - run: helm template solera deploy/helm/solera --set image.variant= --set storage.home.enabled=false --set ingress.enabled=true > /dev/null
+      - run: helm template solera deploy/helm/solera --set environments.enabled=true --set serviceAccount.name=solera > /dev/null
 
   ui-batch:
     # Les suites d'interface de bout en bout : vrai serveur, Vite et Chromium. Hors CI,
