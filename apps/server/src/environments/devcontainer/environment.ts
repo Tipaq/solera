@@ -257,29 +257,16 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
 
   /** Une commande de l'hôte, dite dans les termes du conteneur. */
   private commandLine(request: SpawnRequest, tty: boolean): string[] {
-    const command = this.command(request.command)
-    const args = command === request.command ? request.args : shellArgs(request.command, request.args)
-    // Un terminal vide : le shell de connexion, qui charge le profil du conteneur.
-    if (command === this.container.loginShell && args.length === 0 && tty) return [command, '-l']
-    return [command, ...args]
+    return containerCommandLine(request, tty, this.container)
   }
 
   private command(command: string): string {
-    return SHELLS.has(binaryName(command)) && !this.container.agents.has(binaryName(command))
-      ? this.container.loginShell
-      : command
+    return containerCommand(command, this.container)
   }
 
   /** Ce que Solera ajoute à l'environnement du serveur, sans ce qui ne vaut que pour l'hôte. */
   private passedEnv(env: NodeJS.ProcessEnv | undefined): Record<string, string> {
-    if (!env) return {}
-    const passed: Record<string, string> = {}
-    for (const [key, value] of Object.entries(env)) {
-      if (value === undefined || HOST_ONLY.has(key) || key.startsWith('DOCKER_')) continue
-      if (this.host[key] === value) continue
-      passed[key] = value
-    }
-    return passed
+    return passedEnv(env, this.host)
   }
 
   /**
@@ -312,6 +299,40 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
       )
     })
   }
+}
+
+/**
+ * Ce que Solera ajoute à l'environnement du serveur pour un lancement, sans ce qui ne
+ * vaut que pour l'hôte : ce qui traverse vers un conteneur. Partagé avec le fournisseur
+ * « pod » (ADR 0002).
+ */
+export function passedEnv(env: NodeJS.ProcessEnv | undefined, host: NodeJS.ProcessEnv): Record<string, string> {
+  if (!env) return {}
+  const passed: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined || HOST_ONLY.has(key) || key.startsWith('DOCKER_')) continue
+    if (host[key] === value) continue
+    passed[key] = value
+  }
+  return passed
+}
+
+/** Un shell de l'hôte devient le shell de connexion du conteneur ; un CLI apporté par Solera reste lui-même. */
+export function containerCommand(command: string, container: Pick<RunningContainer, 'loginShell' | 'agents'>): string {
+  return SHELLS.has(binaryName(command)) && !container.agents.has(binaryName(command)) ? container.loginShell : command
+}
+
+/** Une commande de l'hôte, dite dans les termes du conteneur. */
+export function containerCommandLine(
+  request: Pick<SpawnRequest, 'command' | 'args'>,
+  tty: boolean,
+  container: Pick<RunningContainer, 'loginShell' | 'agents'>,
+): string[] {
+  const command = containerCommand(request.command, container)
+  const args = command === request.command ? request.args : shellArgs(request.command, request.args)
+  // Un terminal vide : le shell de connexion, qui charge le profil du conteneur.
+  if (command === container.loginShell && args.length === 0 && tty) return [command, '-l']
+  return [command, ...args]
 }
 
 /**

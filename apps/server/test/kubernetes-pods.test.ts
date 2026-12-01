@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import test from 'node:test'
+import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
+import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
+import { mountedHomes, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
+import { podDevcontainerOf, podManifest, podNameOf, resolveContainerEnv, subPathOf } from '../src/environments/kubernetes/spec.js'
+import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
+import { podState } from '../src/services/environments.js'
+
+const WORKSPACE = '/home/node/workspace/shop'
+
+test('un devcontainer.json à image toute faite donne son image, son utilisateur, ses variables et ses ports', () => {
+  const config = podDevcontainerOf(
+    {
+      image: 'mcr.microsoft.com/devcontainers/javascript-node:22',
+      remoteUser: 'node',
+      containerEnv: { APP: '${containerWorkspaceFolder}/app', TOKEN: '${localEnv:SECRET}', MODE: '${localEnv:MODE:dev}' },
+      remoteEnv: { PATH: '${containerEnv:PATH}:${containerWorkspaceFolder}/bin', NAME: '${localWorkspaceFolderBasename}' },
+      forwardPorts: [5173, 'db:5432', 70000],
+    },
+    WORKSPACE,
+  )
+  assert.equal(config.image, 'mcr.microsoft.com/devcontainers/javascript-node:22')
+  assert.equal(config.user, 'node')
+  // L'environnement de Solera ne passe pas dans un pod : `localEnv` ne prend que son défaut.
+  assert.deepEqual(config.containerEnv, { APP: `${WORKSPACE}/app`, TOKEN: '', MODE: 'dev' })
+  assert.deepEqual(config.forwardPorts, [5173])
+  assert.deepEqual(resolveContainerEnv(config.remoteEnv, { PATH: '/usr/bin' }), { PATH: `/usr/bin:${WORKSPACE}/bin`, NAME: 'shop' })
+})
+
+test("ce qui construit une image ou compose des services est refusé avec ce qu'il faut faire", () => {
+  for (const config of [
+    { build: { dockerfile: 'Dockerfile' } },
+    { image: 'node:22', features: { 'ghcr.io/devcontainers/features/python:1': {} } },
+    { dockerComposeFile: 'compose.yml', service: 'app' },
+    {},
+  ]) {
+    assert.throws(
+      () => podDevcontainerOf(config, WORKSPACE),
+      (err: unknown) => err instanceof ContainerRefusal && err.code === 'devcontainer_prebuild',
+      JSON.stringify(config),
+    )
+  }
+  // Des features vides ne construisent rien.
+  assert.equal(podDevcontainerOf({ image: 'node:22', features: {} }, WORKSPACE).image, 'node:22')
+})
+
+test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte les volumes que par sous-chemin', () => {
+  const manifest = podManifest({
+    name: podNameOf('abcd1234', 'p1'),
+    namespace: 'solera-envs',
+    projectId: 'p1',
+    instance: 'abcd1234',
+    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000] },
+    workspace: { claim: 'solera-workspace', mount: { subPath: 'shop', mountPath: WORKSPACE, readOnly: false } },
+    data: {
+      claim: 'solera-data',
+      mounts: [
+        { subPath: 'worktrees/p1', mountPath: '/data/worktrees/p1', readOnly: false },
+        { subPath: 'container-agents', mountPath: '/opt/solera/agents', readOnly: true },
+      ],
+    },
+    memory: { request: '512Mi', limit: '4Gi' },
+  }) as {
+    metadata: { name: string }
+    spec: {
+      automountServiceAccountToken: boolean
+      securityContext: Record<string, unknown>
+      containers: { securityContext: Record<string, unknown>; resources: Record<string, Record<string, string>>; volumeMounts: Record<string, unknown>[] }[]
+    }
+  }
+  assert.match(manifest.metadata.name, /^solera-env-[0-9a-f]{12}$/)
+  assert.equal(manifest.spec.automountServiceAccountToken, false)
+  assert.deepEqual(manifest.spec.securityContext, {
+    runAsNonRoot: true,
+    runAsUser: 1000,
+    runAsGroup: 1000,
+    seccompProfile: { type: 'RuntimeDefault' },
+  })
+  const [container] = manifest.spec.containers
+  assert.deepEqual(container!.securityContext, { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] } })
+  assert.deepEqual(container!.resources, { requests: { memory: '512Mi' }, limits: { memory: '4Gi' } })
+  assert.ok(container!.volumeMounts.every((mount) => typeof mount.subPath === 'string' && mount.subPath !== ''))
+  assert.deepEqual(container!.volumeMounts[2], { name: 'data', mountPath: '/opt/solera/agents', subPath: 'container-agents', readOnly: true })
+})
+
+test("un sous-chemin reste dans son volume et n'en est jamais la racine", () => {
+  assert.equal(subPathOf('/home/node/workspace', '/home/node/workspace/shop'), 'shop')
+  assert.equal(subPathOf('/data', '/data/worktrees/p1/'), 'worktrees/p1')
+  assert.equal(subPathOf('/data', '/data'), null)
+  assert.equal(subPathOf('/data', '/data/../etc'), null)
+  assert.equal(subPathOf('/home/node/workspace', '/srv/shop'), null)
+})
+
+test("le statut d'un exec rend le code de sortie, et une commande qui n'a pas tourné est une erreur", () => {
+  assert.deepEqual(execStatus('{"metadata":{},"status":"Success"}'), { code: 0, error: null })
+  assert.deepEqual(
+    execStatus(
+      '{"status":"Failure","message":"command terminated with non-zero exit code","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"3"}]}}',
+    ),
+    { code: 3, error: null },
+  )
+  const failed = execStatus('{"status":"Failure","message":"container not found (\\"dev\\")"}')
+  assert.equal(failed.code, null)
+  assert.match(failed.error!.message, /container not found/)
+})
+
+test("l'environnement d'un lancement se relit tel quel par un shell, apostrophes et retours à la ligne compris", () => {
+  const env = { A: "l'eau", B: 'deux\nlignes', C: '$HOME `id`', 'NOT-VALID': 'x' }
+  const out = execFileSync('/bin/sh', ['-c', `${envScript(env)}printf '%s|%s|%s' "$A" "$B" "$C"`], { encoding: 'utf8' })
+  assert.equal(out, "l'eau|deux\nlignes|$HOME `id`")
+  assert.doesNotMatch(envScript(env), /NOT-VALID/)
+})
+
+/** Un `exec` joué d'avance : ce qu'il reçoit est noté, il sort avec le code donné. */
+function fakeApi(answer: (options: ExecOptions, stdin: string) => { stdout?: string; code: number }) {
+  const calls: { options: ExecOptions; stdin: string }[] = []
+  const api = {
+    exec(options: ExecOptions): ExecStream {
+      const call = { options, stdin: '' }
+      calls.push(call)
+      const outs: ((data: Buffer) => void)[] = []
+      const exits: ((code: number | null, error: Error | null) => void)[] = []
+      let ended = false
+      const finish = () => {
+        if (ended) return
+        ended = true
+        setImmediate(() => {
+          const result = answer(options, call.stdin)
+          if (result.stdout) for (const listener of outs) listener(Buffer.from(result.stdout))
+          for (const listener of exits) listener(result.code, null)
+        })
+      }
+      return {
+        onStdout: (listener) => outs.push(listener),
+        onStderr: () => undefined,
+        onExit: (listener) => exits.push(listener),
+        write: (data) => {
+          call.stdin += String(data)
+        },
+        end: finish,
+        resize: () => undefined,
+        close: () => undefined,
+      }
+    },
+  } as unknown as KubeApi
+  return { api, calls }
+}
+
+const POD: RunningPod = {
+  name: 'solera-env-0123456789ab',
+  namespace: 'solera-envs',
+  workspace: WORKSPACE,
+  loginShell: '/bin/bash',
+  env: { PATH: '/usr/local/bin:/usr/bin', HOME: '/home/node' },
+  agents: new Map([['claude', '/opt/solera/agents/claude/2.1.0-linux-x64/package/claude']]),
+  soleraUrl: 'http://solera.solera.svc:7517',
+}
+
+test("un lancement dépose son environnement dans le pod, puis lance la commande dans son dossier, sans jeton sur la ligne", async () => {
+  const { api, calls } = fakeApi((options) => (options.command[2]?.startsWith('umask') ? { code: 0 } : { stdout: 'ok\n', code: 4 }))
+  const environment = new PodEnvironment(POD, api, { PATH: '/srv/bin', KEEP: 'same' })
+  const result = await environment.exec({
+    command: 'git',
+    args: ['status'],
+    cwd: `${WORKSPACE}/sub`,
+    env: { PATH: '/srv/bin', KEEP: 'same', CLAUDE_CODE_OAUTH_TOKEN: 'secret' },
+    timeoutMs: 5_000,
+  })
+  assert.deepEqual(result, { stdout: 'ok\n', stderr: '', code: 4 })
+  const [writer, launch] = calls
+  assert.equal(writer!.options.tty, false)
+  // L'environnement du pod, plus ce que Solera ajoute ; ni le PATH du serveur ni ce qu'il a déjà.
+  assert.match(writer!.stdin, /export CLAUDE_CODE_OAUTH_TOKEN='secret'/)
+  assert.match(writer!.stdin, /export PATH='\/usr\/local\/bin:\/usr\/bin'/)
+  assert.doesNotMatch(writer!.stdin, /KEEP/)
+  const envFile = writer!.options.command[3]!
+  assert.match(envFile, /^\/tmp\/solera-.*\.env$/)
+  assert.deepEqual(launch!.options.command.slice(3), [envFile, launch!.options.command[4], `${WORKSPACE}/sub`, 'git', 'status'])
+  assert.ok(calls.every((call) => !call.options.command.join(' ').includes('secret')))
+})
+
+test("un terminal vide devient le shell de connexion du pod, et Solera s'y joint par son Service", () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  const environment = new PodEnvironment(POD, api)
+  const pty = environment.spawnPty({ command: '/bin/zsh', args: [], name: 'xterm-256color', cols: 80, rows: 24 })
+  assert.equal(pty.cols, 80)
+  assert.equal(environment.urlOfHost('http://127.0.0.1:7517/mcp?x=1'), 'http://solera.solera.svc:7517/mcp?x=1')
+  assert.equal(environment.urlOfHost('https://example.com/a'), 'https://example.com/a')
+  assert.equal(environment.pathInside(WORKSPACE), WORKSPACE)
+  assert.equal(environment.resolveBinary('/usr/bin/claude'), POD.agents.get('claude'))
+  return new Promise<void>((resolve) => {
+    setImmediate(() => {
+      setImmediate(() => {
+        const launch = calls[1]
+        assert.equal(launch?.options.tty, true)
+        assert.deepEqual(launch?.options.command.slice(-2), ['/bin/bash', '-l'])
+        resolve()
+      })
+    })
+  })
+})
+
+const RUNNING: PodObject = {
+  metadata: { name: 'solera-env-x', labels: { 'solera.dev/project': 'p1' } },
+  spec: { containers: [{ volumeMounts: [{ subPath: 'container-homes/u1' }, { subPath: 'worktrees/p1' }, { subPath: 'container-homes/u2/claude' }] }] },
+  status: { phase: 'Running', startTime: '2026-12-01T10:00:00Z', containerStatuses: [{ ready: true, state: {} }] },
+}
+
+test("l'état d'un pod suit l'API, et ses homes montés se lisent dans ses montages", () => {
+  assert.equal(podReady(RUNNING), true)
+  assert.deepEqual([...mountedHomes(RUNNING)], ['u1'])
+  assert.deepEqual(podState(RUNNING, { starting: false, failure: null }), { state: 'running', error: null })
+  assert.deepEqual(podState(null, { starting: false, failure: null }), { state: 'stopped', error: null })
+  assert.deepEqual(podState(null, { starting: true, failure: null }), { state: 'starting', error: null })
+  const pulling: PodObject = {
+    metadata: { name: 'solera-env-x' },
+    status: { phase: 'Pending', containerStatuses: [{ ready: false, state: { waiting: { reason: 'ImagePullBackOff', message: 'not found' } } }] },
+  }
+  assert.deepEqual(podState(pulling, { starting: false, failure: null }), { state: 'failed', error: 'not found' })
+  const creating: PodObject = { metadata: { name: 'x' }, status: { phase: 'Pending', containerStatuses: [{ state: { waiting: { reason: 'ContainerCreating' } } }] } }
+  assert.equal(podState(creating, { starting: false, failure: null }).state, 'starting')
+})
+
+/** Laisse passer les `exec` du faux pod, qui répondent à `setImmediate`. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
+
+test("fermer un terminal tue le shell qui tourne vraiment dans le pod, pas celui que l'hôte demandait", async () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  const pty = new PodEnvironment(POD, api).spawnPty({ command: '/bin/zsh', args: [], name: 'xterm', cols: 80, rows: 24 })
+  await settle()
+  pty.kill()
+  const reap = calls.at(-1)!.options.command
+  // Le pid se vérifie contre `bash`, le shell de connexion du pod.
+  assert.equal(reap.at(-1), 'bash')
+  assert.match(reap[2]!, /kill -TERM/)
+})
+
+test("arrêté avant de partir, un lancement n'a pas lieu et son fichier d'environnement est effacé", async () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  const child = new PodEnvironment(POD, api).spawn({ command: 'sleep', args: ['300'], env: { TOKEN: 'secret' } })
+  const closed = new Promise<unknown[]>((resolve) => child.on('close', (...args: unknown[]) => resolve(args)))
+  child.on('error', () => undefined)
+  child.kill()
+  assert.deepEqual(await closed, [null, 'SIGTERM'])
+  await settle()
+  const scripts = calls.map((call) => call.options.command[2])
+  assert.ok(!scripts.some((script) => script?.includes('exec "$@"')), 'le lanceur ne doit pas partir')
+  const removal = calls.find((call) => call.options.command[2] === 'rm -f "$0"')
+  assert.equal(removal?.options.command[3], calls[0]!.options.command[3])
+})
+
+test('un exec dont le signal est déjà annulé ne lance rien', async () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  await assert.rejects(new PodEnvironment(POD, api).exec({ command: 'true', args: [], timeoutMs: 1_000, signal: AbortSignal.abort() }))
+  assert.equal(calls.length, 0)
+})

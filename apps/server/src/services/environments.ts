@@ -15,6 +15,8 @@ import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import type { Devcontainers } from '../environments/devcontainer/containers.js'
 import { DevcontainerEnvironment } from '../environments/devcontainer/environment.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
+import { PodEnvironment } from '../environments/kubernetes/environment.js'
+import { podReady, projectOfPod, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { listeningSockets } from './processes.js'
 
@@ -63,6 +65,8 @@ export interface EnvironmentSources {
   sessions: { liveEnvironments(): { conversationId: string; environment: EnvironmentProvider }[] }
   terminals: { live(): { id: string; projectId: string; title: string; pid: number; environment: EnvironmentProvider }[] }
   devcontainers: Devcontainers | null
+  /** Dans un cluster, les pods des projets, qui remplacent leurs dev containers Docker (ADR 0002). */
+  pods?: PodEnvironments | null
   /** Les projets, pour reconnaître un dev container à son dossier. */
   projects(): { id: string; workspacePath: string }[]
   /** Le projet d'une session, pour un bac à sable. */
@@ -180,6 +184,21 @@ export function containerState(
   }
 }
 
+/** L'état du pod d'un projet, d'après l'API et ce que Solera sait de son démarrage. */
+export function podState(
+  pod: PodObject | null,
+  solera: { starting: boolean; failure: string | null },
+): { state: ServiceEnvironmentState; error: string | null } {
+  if (solera.starting) return { state: 'starting', error: null }
+  if (!pod || pod.metadata.deletionTimestamp) return solera.failure ? { state: 'failed', error: solera.failure } : { state: 'stopped', error: null }
+  if (podReady(pod)) return { state: 'running', error: null }
+  const waiting = pod.status?.containerStatuses?.[0]?.state?.waiting
+  if (pod.status?.phase === 'Failed' || (waiting?.reason && /BackOff|Err|Invalid/.test(waiting.reason))) {
+    return { state: 'failed', error: solera.failure ?? waiting?.message ?? waiting?.reason ?? pod.status?.phase ?? null }
+  }
+  return { state: 'starting', error: null }
+}
+
 /** Les ports en écoute d'un espace réseau, d'après ses tables `/proc/net/tcp*` mises bout à bout. */
 export function listeningPorts(tables: string): number[] {
   return [...new Set(listeningSockets(tables).values())].sort((a, b) => a - b)
@@ -280,8 +299,66 @@ export class EnvironmentInventory {
   }
 
   private async scanNow(): Promise<ScannedEnvironment[]> {
-    const [containers, sandboxes] = await Promise.all([this.devcontainers(), this.sandboxes()])
-    return [...containers, ...sandboxes]
+    const [containers, pods, sandboxes] = await Promise.all([this.devcontainers(), this.pods(), this.sandboxes()])
+    return [...containers, ...pods, ...sandboxes]
+  }
+
+  /**
+   * Le pod de chaque projet dans le cluster (#308), et ceux que Solera démarre ou n'a pas
+   * su démarrer. La mémoire est celle du cgroup du conteneur, lue dans le pod : le
+   * compte de Solera n'a pas l'API des métriques.
+   */
+  private async pods(): Promise<ScannedEnvironment[]> {
+    const pods = this.sources.pods
+    if (!pods) return []
+    const listed = await pods.list().catch(() => [] as PodObject[])
+    const sessions = this.sources.sessions.liveEnvironments()
+    const terminals = this.sources.terminals.live()
+    const byProject = new Map(listed.flatMap((pod) => {
+      const projectId = projectOfPod(pod)
+      return projectId ? [[projectId, pod] as const] : []
+    }))
+    const entries: ScannedEnvironment[] = []
+    for (const project of this.sources.projects()) {
+      const solera = pods.status(project.id)
+      const pod = byProject.get(project.id) ?? null
+      if (!pod && !solera.starting && !solera.failure) continue
+      const name = pod?.metadata.name ?? pods.podName(project.id)
+      const matches = (environment: EnvironmentProvider) => environment instanceof PodEnvironment && environment.podName === name
+      const { state, error } = podState(pod, solera)
+      const entry: ScannedEnvironment = {
+        id: environmentServiceId({ kind: 'devcontainer', projectId: project.id }),
+        kind: 'devcontainer',
+        engine: 'kubernetes',
+        name,
+        state,
+        error,
+        projectId: project.id,
+        conversationIds: sessions.filter((session) => matches(session.environment)).map((session) => session.conversationId),
+        terminals: terminals
+          .filter((terminal) => terminal.projectId === project.id && matches(terminal.environment))
+          .map((terminal) => ({ id: terminal.id, title: terminal.title, pid: terminal.pid })),
+        vscodeAttached: false,
+        cpu: null,
+        memoryBytes: null,
+        diskBytes: null,
+        imageBytes: null,
+        ports: [],
+        forwardedPorts: [],
+        startedAt: pod?.status?.startTime ? Date.parse(pod.status.startTime) || null : null,
+        companions: [],
+        containerIds: pod ? [name] : [],
+        pids: [],
+        owner: null,
+      }
+      if (podReady(pod)) {
+        const usage = await pods.usage(name).catch(() => null)
+        entry.memoryBytes = usage?.memoryBytes ?? null
+        entry.ports = usage ? listeningPorts(usage.tcp) : []
+      }
+      entries.push(entry)
+    }
+    return entries
   }
 
   private async devcontainers(): Promise<ScannedEnvironment[]> {
