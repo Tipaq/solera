@@ -10,7 +10,9 @@ export class ContainerRefusal extends Error {
       | 'devcontainer_host_unreachable'
       | 'devcontainer_arch'
       | 'devcontainer_unconfined'
-      | 'devcontainer_paths',
+      | 'devcontainer_paths'
+      /** Fournisseur « pod » : une image à construire, que le cluster ne construit pas (ADR 0002). */
+      | 'devcontainer_prebuild',
     message: string,
   ) {
     super(message)

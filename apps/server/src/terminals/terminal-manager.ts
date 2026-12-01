@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { IPty } from 'node-pty'
 import { MAX_TERMINALS_PER_PROJECT, type TerminalDto } from '@solera/protocol'
 import { withManagedPath } from '../agents/cli-binary.js'
+import { agentProcessEnv } from '../agents/process-env.js'
 import type { Config } from '../config.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { commandShell, interactiveShell } from '../platform/shells.js'
@@ -261,7 +262,7 @@ export class TerminalManager {
       cwd,
       env: withManagedPath(
         {
-          ...(process.env as Record<string, string>),
+          ...(agentProcessEnv() as Record<string, string>),
           ...processOrigins(this.config.paths.data).environment(projectId, null),
           ...run?.env,
           TERM: 'xterm-256color',

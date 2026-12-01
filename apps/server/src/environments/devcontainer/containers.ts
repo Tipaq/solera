@@ -38,6 +38,8 @@ export interface ContainerNeed {
   cwd: string
   /** Chaque ligne du journal de `devcontainer up`, pendant qu'il démarre. */
   onLog?: (line: string) => void
+  /** L'utilisateur de la session : un pod d'environnement monte son home de CLI (ADR 0002). */
+  userId?: string
 }
 
 interface Project {

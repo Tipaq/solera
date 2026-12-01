@@ -127,9 +127,29 @@ resources:
   limits:
     memory: 3Gi
 
-# Solera n'appelle pas l'API Kubernetes, et les agents du mode hôte tournent dans
-# son conteneur : ils n'ont pas à trouver un jeton de compte de service monté.
+# Sans les environnements « pod », Solera n'appelle pas l'API Kubernetes, et les
+# agents du mode hôte tournent dans son conteneur : ils n'ont pas à trouver un
+# jeton de compte de service monté. `environments.enabled` le monte quand même.
 automountServiceAccountToken: false
+
+# Le compte de service du pod de Solera. Vide : celui du namespace (`default`).
+# Le chart ne le crée pas : ses droits sur le namespace des environnements
+# (pods, pods/exec, pods/log, services) se donnent à part, avec ce namespace.
+serviceAccount:
+  name: ""
+
+# Les environnements « pod » (ADR 0002) : le dev container d'un projet tourne dans
+# un pod à lui, dans un namespace verrouillé, au lieu de Docker, absent du
+# cluster. Il faut le namespace, ses deux PVC `solera-workspace` et `solera-data`
+# sur les mêmes dossiers que ceux de Solera, et le compte de service ci-dessus
+# avec ses droits. Désactivé : le dev container n'est pas proposé dans le cluster.
+environments:
+  enabled: false
+  namespace: solera-envs
+  # Réservation et limite de chaque pod de projet. La réservation se pose
+  # toujours : sans elle, l'API reprend la limite et le quota s'épuise vite.
+  memoryRequest: 512Mi
+  memoryLimit: 4Gi
 
 # L'image tourne en tant qu'utilisateur `node` (uid 1000), déjà pourvu d'un HOME
 # inscriptible. fsGroup aligne la propriété des volumes montés sur ce compte.
