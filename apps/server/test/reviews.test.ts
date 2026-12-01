@@ -14,12 +14,14 @@ import {
   cardNotes,
   cardReviews,
   cards,
+  conversationPaths,
   conversations,
   openDatabase,
   projects,
   runMigrations,
   sessionMessages,
   users,
+  worktrees,
 } from '@solera/db'
 import { DEFAULT_CLAUDE_CONFIG, type AgentConfig } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
@@ -234,6 +236,37 @@ test('revue : refusée hors carte, sur une autre branche, ou avant la poussée',
   assert.match(unpushed.result ?? '', /Pousse/)
 
   assert.equal(db.select().from(cardReviews).all().length, 0, 'Aucune revue ouverte par un refus')
+})
+
+test('revue : une session lancée à la racine fait relire le worktree créé par create_worktree (#323)', async (t) => {
+  const { db, repo, pr, call, review } = await harness(t)
+
+  // La racine reste sur une autre branche ; la PR vient du worktree rattaché à la session.
+  git(repo, 'checkout', '-q', 'main')
+  const tree = join(repo, '..', 'tree')
+  git(repo, 'worktree', 'add', '-q', tree, 'feat/7-monter-vite')
+  const now = Date.now()
+  db.insert(worktrees)
+    .values({ id: 'tree', projectId: 'project', name: 'feat/7-monter-vite', path: tree, baseRef: 'main', createdBy: 'owner', createdAt: now })
+    .run()
+
+  // Sans rattachement, l'arbre n'est pas le sien.
+  const stranger = await call(AUTHOR, 'request_review', { pr: '42' })
+  assert.equal(stranger.isError, true)
+  assert.match(stranger.result ?? '', /ton arbre est sur « main »/)
+
+  db.insert(conversationPaths).values({ conversationId: AUTHOR, path: tree, lastTs: now }).run()
+  await writeFile(join(tree, 'a.txt'), 'brouillon\n')
+  const dirty = await call(AUTHOR, 'request_review', { pr: '42' })
+  assert.equal(dirty.isError, true, 'L’état vérifié est celui du worktree, pas de la racine')
+  assert.match(dirty.result ?? '', /non commitées/)
+  git(tree, 'checkout', '-q', 'a.txt')
+
+  const asked = await call(AUTHOR, 'request_review', { pr: '42' })
+  assert.equal(asked.isError, false, asked.result ?? '')
+  assert.equal(pr.headSha, git(tree, 'rev-parse', 'HEAD'))
+  const reviewer = db.select().from(conversations).where(eq(conversations.id, review().reviewerConversationId!)).get()!
+  assert.equal(reviewer.worktreeId, 'tree', 'La revue est lancée dans le worktree de la PR')
 })
 
 test('revue : corrections, nouveau tour, puis vert qui range la carte « à vérifier »', async (t) => {
