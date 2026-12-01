@@ -25,13 +25,12 @@ const LATE_HATCH =
 
 let measureContext: CanvasRenderingContext2D | null = null
 
-/** Largeur d'un libellé en `text-xs`, pour décider s'il tient dans sa barre. */
-function textWidth(text: string): number {
-  if (!measureContext) {
-    measureContext = document.createElement('canvas').getContext('2d')
-    if (measureContext) measureContext.font = `12px ${getComputedStyle(document.body).fontFamily}`
-  }
-  return measureContext ? measureContext.measureText(text).width : text.length * 6.5
+/** Largeur d'un libellé en `text-xs`, pour décider s'il tient dans sa barre ou à côté. */
+export function textWidth(text: string, weight = 400): number {
+  if (!measureContext) measureContext = document.createElement('canvas').getContext('2d')
+  if (!measureContext) return text.length * 6.5
+  measureContext.font = `${weight} 12px ${getComputedStyle(document.body).fontFamily}`
+  return measureContext.measureText(text).width
 }
 
 /**

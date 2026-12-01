@@ -22,12 +22,12 @@ import {
 import { milestoneBar, type MilestoneBarGeometry } from '../../lib/milestone-horizon'
 import type { MilestoneEntry } from '../../lib/milestone-model'
 import { CardInfoButton } from '../cards/CardInfoButton'
-import { BAR_H, CardBar } from '../gantt/CardBar'
+import { BAR_H, CardBar, textWidth } from '../gantt/CardBar'
 import { GanttArrows } from '../gantt/GanttArrows'
 import { AXIS_H, GanttAxis } from '../gantt/GanttAxis'
 import { GanttGrid, TodayLine } from '../gantt/GanttGrid'
 import { useAxisWidth, useScrollToNow } from '../gantt/hooks'
-import { anchorsOf, chainOf, scaleOf, type Scale, type Zoom } from '../gantt/scale'
+import { LABEL_GAP, anchorsOf, besideSide, chainOf, scaleOf, type Scale, type Zoom } from '../gantt/scale'
 import { STATE_DOT } from '../gantt/tones'
 import { STATE_MIX } from './tones'
 
@@ -385,6 +385,11 @@ function MilestoneGauge({
   const width = Math.max(scale.x(span.end) - left, 12)
   const top = (GANTT_HEAD - GAUGE_H) / 2
   const diamond = GAUGE_H + 2
+  const share = bar.total === 0 ? '—' : t('gantt.percent', { value: Math.round(bar.share * 100) })
+  // Après le losange ; à gauche de la jauge quand il sortirait de l'axe (BAR-8).
+  const shareWidth = textWidth(share, 500)
+  const after = left + width + (due !== null ? diamond / 2 : 0) + LABEL_GAP
+  const shareLeft = besideSide(after, shareWidth, scale.width) === 'right' ? after : left - LABEL_GAP - shareWidth
 
   return (
     <>
@@ -417,9 +422,9 @@ function MilestoneGauge({
       ) : null}
       <span
         className="pointer-events-none absolute text-xs font-medium whitespace-nowrap text-ink-faint tabular-nums"
-        style={{ left: left + width + (due !== null ? diamond / 2 + 6 : 6), top, lineHeight: `${GAUGE_H}px` }}
+        style={{ left: shareLeft, top, lineHeight: `${GAUGE_H}px` }}
       >
-        {bar.total === 0 ? '—' : t('gantt.percent', { value: Math.round(bar.share * 100) })}
+        {share}
       </span>
     </>
   )
