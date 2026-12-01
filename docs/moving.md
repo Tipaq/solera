@@ -150,7 +150,9 @@ pods on the same node: nothing but this step keeps the server away from the copy
 ### 3. Start a utility pod on the volumes
 
 Same image, same user, same mounts as the Deployment, and a command that does nothing.
-Repointing a large database takes a few hundred megabytes of memory.
+Repointing a large database takes a few hundred megabytes of memory. The volumes must be
+those of an instance that has started at least once: the chart's init container is what
+gives `node` the folders of the `home` volume (`.local/share`, `.config`).
 
 ```bash
 IMAGE=$(kubectl -n solera get deploy/solera -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -224,8 +226,9 @@ pack ~/.local/share/solera ! -name app ! -name node ! -name build ! -name 'soler
 pack ~/projects | $POD tar -C /home/node/workspace -xf -
 
 # L'historique et la connexion des CLI, l'identité git.
+# Les dossiers déjà là gardent leurs droits : certains appartiennent à root.
 tar -C ~ -cf - .claude .claude.json .codex .grok .local/share/opencode .gitconfig .config/gh \
-  | $POD tar -C /home/node -xf -
+  | $POD tar -C /home/node --no-overwrite-dir -xf -
 ```
 
 `~/.config/solera` stays behind: in the cluster, the configuration comes from the chart's
