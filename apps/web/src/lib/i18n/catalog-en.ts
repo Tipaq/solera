@@ -1617,6 +1617,7 @@ export const en = {
   'soleraTool.list_models': "List models",
   'soleraTool.rename_session': "Rename the session",
   'soleraTool.set_project_image': "Set the project image",
+  'soleraTool.share_artifact': "Deliver a file",
   'soleraTool.send_session_message': "Message a session",
   'soleraTool.broadcast_session_message': "Message all sessions",
   'soleraTool.notify_when_done': "Get notified when done",
@@ -2064,6 +2065,8 @@ export const en = {
   'message.fork.action': 'Fork',
   'message.fork.title': 'Start a new conversation that continues the history up to here, without this message',
   'message.attachment.alt': 'Attachment',
+  'artifact.save': 'Save',
+  'artifact.saveFailed': 'Could not save the file.',
   'message.thinking.label': 'Thinking',
 
   // Composer - réglages de la conversation

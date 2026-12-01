@@ -1613,6 +1613,7 @@ export const fr: Catalog = {
   'soleraTool.list_models': "Lister les modèles",
   'soleraTool.rename_session': "Renommer la session",
   'soleraTool.set_project_image': "Changer l’image du projet",
+  'soleraTool.share_artifact': "Livrer un fichier",
   'soleraTool.send_session_message': "Écrire à une session",
   'soleraTool.broadcast_session_message': "Écrire à toutes les sessions",
   'soleraTool.notify_when_done': "Être prévenu d’une fin",
@@ -2060,6 +2061,8 @@ export const fr: Catalog = {
   'message.fork.action': 'Forker',
   'message.fork.title': "Créer une conversation qui reprend l'historique jusqu'ici, sans ce message",
   'message.attachment.alt': 'Pièce jointe',
+  'artifact.save': 'Enregistrer',
+  'artifact.saveFailed': 'Enregistrement impossible.',
   'message.thinking.label': 'Réflexion',
 
   // Composer - réglages de la conversation

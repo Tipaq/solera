@@ -284,6 +284,18 @@ export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
  */
 export const INLINE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
+/** Un fichier que l'agent a livré par `share_artifact` : figé, il survit à son fil. */
+export interface ArtifactDto {
+  id: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  caption: string | null
+  createdAt: number
+  /** Où le lire : en ligne pour une image ou un PDF, en téléchargement pour le reste. */
+  url: string
+}
+
 export interface AttachmentDto {
   id: string
   filename: string
