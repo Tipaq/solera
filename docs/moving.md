@@ -15,8 +15,12 @@ Helm chart. Both end with the same repointing, and the old instance stays as it 
 can [take over again](#moving-back) if the new one fails.
 
 **Only one instance may run at a time.** Two instances sharing the same repositories,
-schedules and agent accounts would commit, push and answer in each other's place. Keep
-the old one stopped once the new one has started.
+schedules and agent accounts would commit, push and answer in each other's place. That is
+why the old service is disabled, not just stopped: it would otherwise come back with the
+next reboot.
+
+Paths are POSIX paths. An instance of the Windows desktop app, whose paths start with a
+drive letter, cannot be repointed this way.
 
 ## To another machine
 
@@ -26,7 +30,7 @@ Install Solera with `install.sh` under the account that will run it, then stop t
 service so the copy does not race against it, and remove the database it created:
 
 ```bash
-systemctl --user stop solera
+systemctl --user stop solera        # macOS : launchctl bootout gui/$(id -u)/io.github.tipaq.solera
 # Un WAL laissé là serait rejoué sur la base copiée, et la corromprait.
 rm -f ~/.local/share/solera/solera.db ~/.local/share/solera/solera.db-wal ~/.local/share/solera/solera.db-shm
 ```
@@ -34,9 +38,13 @@ rm -f ~/.local/share/solera/solera.db ~/.local/share/solera/solera.db-wal ~/.loc
 ### 2. Stop the old instance
 
 ```bash
-# Sur l'ancienne machine : plus aucun agent ne doit écrire pendant la copie.
-systemctl --user stop solera
+# Sur l'ancienne machine : plus aucun agent ne doit écrire pendant la copie, ni après.
+systemctl --user disable --now solera
+# macOS : launchctl bootout gui/$(id -u)/io.github.tipaq.solera
+#         launchctl disable gui/$(id -u)/io.github.tipaq.solera
 ```
+
+With the desktop app, quit it and turn off its launch at login.
 
 ### 3. Copy
 
@@ -49,13 +57,13 @@ NEW=user@server
 EXCLUDES=(--exclude node_modules/ --exclude target/)
 
 # Les données de Solera, sans l'application ni Node, que install.sh a déjà posés.
-rsync -aH --info=progress2 "${EXCLUDES[@]}" \
+rsync -aH "${EXCLUDES[@]}" \
   --exclude /app/ --exclude /node/ --exclude /build/ --exclude '/solera.db.avant-*' \
   ~/.local/share/solera/ "$NEW":.local/share/solera/
 rsync -aH ~/.config/solera/ "$NEW":.config/solera/
 
 # Les projets, travail non commité compris.
-rsync -aH --info=progress2 "${EXCLUDES[@]}" ~/projects/ "$NEW":projects/
+rsync -aH "${EXCLUDES[@]}" ~/projects/ "$NEW":projects/
 
 # L'historique et la connexion des CLI.
 rsync -aH ~/.claude ~/.claude.json ~/.codex ~/.grok "$NEW":
@@ -114,12 +122,15 @@ repointing always applies the longest match.
 The examples use the release `solera` in the namespace `solera`, as in the
 [chart's README](../deploy/helm/solera/README.md). The image must ship
 `server/cli/repoint.js` (`kubectl -n solera exec deploy/solera -- ls /app/server/cli`).
-Whatever the instance already holds is replaced by the copy.
+The copy is laid over what the volumes already hold: Solera's database is replaced, the
+files of the previous instance that the copy does not overwrite stay where they are.
 
 ### 1. Stop the old instance
 
+As [above](#2-stop-the-old-instance):
+
 ```bash
-systemctl --user stop solera
+systemctl --user disable --now solera
 ```
 
 ### 2. Stop the pod
@@ -171,13 +182,16 @@ kubectl -n solera wait --for=condition=Ready pod/solera-move --timeout=300s
 
 ### 4. Set the old contents aside
 
-Keep what the volumes held, in case you need it back, and remove the database files so
-that no stale WAL is replayed on the copied database:
+Keep the `home` and `data` volumes as they were, in case you need them back, and remove
+the database files so that no stale WAL is replayed on the copied database. The archive
+lands in the `home` volume: check with `du` that the disk under the volumes has room for
+it.
 
 ```bash
 kubectl -n solera exec solera-move -- sh -ec '
   cd /home/node
-  tar -czf workspace/avant-demenagement.tgz --exclude=./workspace .
+  du -sh . .local/share/solera
+  tar -czf avant-demenagement.tgz --exclude=./workspace --exclude=./avant-demenagement.tgz .
   rm -f .local/share/solera/solera.db .local/share/solera/solera.db-wal .local/share/solera/solera.db-shm
 '
 ```
@@ -195,18 +209,22 @@ EXCLUDES=(--exclude=node_modules --exclude=target)
 # Les données de Solera, sans l'application, Node ni les sauvegardes de la base.
 tar -C ~/.local/share/solera -cf - "${EXCLUDES[@]}" \
   --exclude=./app --exclude=./node --exclude=./build --exclude='./solera.db.avant-*' . \
-  | $POD tar -C /home/node/.local/share/solera -xf -
+  | $POD tar -C /home/node/.local/share/solera --no-overwrite-dir -xf -
 
 # Les projets vont dans le volume workspace.
-tar -C ~/projects -cf - "${EXCLUDES[@]}" . | $POD tar -C /home/node/workspace -xf -
+tar -C ~/projects -cf - "${EXCLUDES[@]}" . | $POD tar -C /home/node/workspace --no-overwrite-dir -xf -
 
 # L'historique et la connexion des CLI, l'identité git.
 tar -C ~ -cf - .claude .claude.json .codex .grok .local/share/opencode .gitconfig .config/gh \
-  | $POD tar -C /home/node -xf -
+  | $POD tar -C /home/node --no-overwrite-dir -xf -
 ```
 
 `~/.config/solera` stays behind: in the cluster, the configuration comes from the chart's
 `config` value.
+
+`--no-overwrite-dir` leaves the volumes' roots alone: they do not belong to `node`, and
+GNU tar, not running as root, would fail on them with `Cannot utime` and exit with
+status 2 while extracting every file.
 
 ### 6. Repoint
 
@@ -225,9 +243,13 @@ kubectl -n solera exec solera-move -- gh auth setup-git
 
 ### 7. Start
 
+Resuming the HelmRelease does not bring the replica back by itself: unless drift
+detection is on, Flux upgrades only when the values change. Scale it, then resume.
+
 ```bash
 kubectl -n solera delete pod solera-move
-flux -n solera resume helmrelease solera   # sans Flux : kubectl -n solera scale deploy/solera --replicas=1
+kubectl -n solera scale deploy/solera --replicas=1
+flux -n solera resume helmrelease solera
 ```
 
 Sign in again, then check one resumed session, a card, the memory and a `git push` from
@@ -235,10 +257,13 @@ a project.
 
 ## What repointing does
 
-- backs up the database next to it (`solera.db.avant-repointage-<date>`);
-- rewrites the prefix in every text column of Solera's database, history included, and in
-  the CLIs' own stores (Claude transcripts and folder names, `~/.claude.json`, Codex and
-  Grok configs and databases, opencode's database);
+- backs up the database next to it (`solera.db.avant-repointage-<date>`), then brings
+  its schema up to the installed version;
+- rewrites the prefix in every text column of Solera's database, history included, and
+  in the files where a session's resumption depends on it: Claude's transcripts, their
+  folder names (for every Claude account), `~/.claude.json` and `settings.json`, the text
+  files and databases under `~/.codex` and `~/.grok`, opencode's database. Other
+  history files (`~/.claude/history.jsonl`, say) keep the old paths;
 - rewrites each repository's `.git/config` and worktree links, then runs
   `git worktree repair`;
 - checks the result: no old prefix left, every project present, git working in each
@@ -256,8 +281,35 @@ The rewrite is literal: a card or a note that quotes the old path is rewritten t
 The old instance was only stopped, its data untouched. If the new one fails before
 anyone worked on it, stop the new one and start the old one again.
 
-Once work happened on the new instance, moving back is a move in the other direction:
-the same steps with the roles swapped, and the maps reversed
-(`--map /home/node/workspace=/home/olduser/projects --map /home/node=/home/olduser`).
-Copying only part of it back (one repository, say) is safe for the repository and
-nothing else: the database and the CLIs' stores travel together or not at all.
+```bash
+# Sur le cluster : le serveur s'arrête.
+flux -n solera suspend helmrelease solera
+kubectl -n solera scale deploy/solera --replicas=0
+# Sur l'ancienne machine : le service revient.
+systemctl --user enable --now solera
+```
+
+Once work happened on the new instance, moving back is a move in the other direction.
+From a pod, with the server stopped and the utility pod of step 3 running, the archives
+come out the way they went in, and the maps are reversed:
+
+```bash
+POD="kubectl -n solera exec solera-move --"
+EXCLUDES=(--exclude=node_modules --exclude=target)
+systemctl --user stop solera
+rm -f ~/.local/share/solera/solera.db ~/.local/share/solera/solera.db-wal ~/.local/share/solera/solera.db-shm
+
+$POD tar -C /home/node/.local/share/solera -cf - "${EXCLUDES[@]}" --exclude='./solera.db.avant-*' . \
+  | tar -C ~/.local/share/solera -xf -
+$POD tar -C /home/node/workspace -cf - "${EXCLUDES[@]}" . | tar -C ~/projects -xf -
+$POD tar -C /home/node -cf - .claude .claude.json .codex .grok .local/share/opencode .config/gh \
+  | tar -C ~ -xf -
+
+~/.local/share/solera/node/current/bin/node ~/.local/share/solera/app/current/server/cli/repoint.js \
+  --map /home/node/workspace=/home/olduser/projects --map /home/node=/home/olduser
+systemctl --user enable --now solera
+```
+
+`.gitconfig` stays behind: the old machine's own still names its own `gh`. Copying only
+part of the work back (one repository, say) is safe for that repository and nothing
+else: the database and the CLIs' stores travel together or not at all.

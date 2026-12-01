@@ -15,15 +15,18 @@ import {
   openForeignDatabase,
   projects,
   runMigrations,
+  type SqliteHandle,
   users,
   worktrees,
 } from '@solera/db'
+import { transcriptFolderName } from '../src/agents/claude/transcript.js'
 import {
   checkRelocation,
-  claudeSlug,
   createRewriter,
   relocateInstance,
+  renameClaudeProjectDirs,
   rewriteDatabase,
+  type RelocationTargets,
 } from '../src/relocate/repoint.js'
 
 test('un préfixe ne se remplace que sur une frontière de chemin', () => {
@@ -54,7 +57,7 @@ test('plusieurs correspondances s’appliquent en une passe, la plus précise d�
 
 test('les dossiers de transcripts Claude suivent, sous leur forme en tirets', () => {
   const rewrite = createRewriter([{ from: '/home/tim-north', to: '/home/tim' }])
-  assert.equal(claudeSlug('/home/tim-north/projects/solera'), '-home-tim-north-projects-solera')
+  assert.equal(transcriptFolderName('/home/tim-north/projects/solera'), '-home-tim-north-projects-solera')
   assert.equal(
     rewrite('/home/tim-north/.claude/projects/-home-tim-north-projects-solera/abc.jsonl'),
     '/home/tim/.claude/projects/-home-tim-projects-solera/abc.jsonl',
@@ -67,6 +70,23 @@ test('des chemins relatifs ou la racine sont refusés', () => {
   assert.throws(() => createRewriter([{ from: 'home/a', to: '/home/b' }]))
   assert.throws(() => createRewriter([{ from: '/', to: '/home/b' }]))
 })
+
+/** Les cibles d'un repointage pour un home de test, dossiers de Solera à leur place par défaut. */
+function targetsOf(sqlite: SqliteHandle, home: string): RelocationTargets {
+  const data = join(home, '.local/share/solera')
+  return {
+    sqlite,
+    home,
+    xdgDataHome: join(home, '.local/share'),
+    paths: {
+      data,
+      memory: join(data, 'memory'),
+      claudeAccounts: join(data, 'claude-accounts'),
+      codexAccounts: join(data, 'codex-accounts'),
+      grokAccounts: join(data, 'grok-accounts'),
+    },
+  }
+}
 
 async function database(t: TestContext, dir: string) {
   const { db, sqlite } = openDatabase(join(dir, 'solera.db'))
@@ -142,7 +162,7 @@ test('une instance déplacée se repointe et passe la vérification', async (t) 
   const wt = join(dataDir, 'worktrees/p/feat__x')
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt)
 
-  const slugDir = join(oldHome, '.claude/projects', claudeSlug(repo))
+  const slugDir = join(oldHome, '.claude/projects', transcriptFolderName(repo))
   mkdirSync(slugDir, { recursive: true })
   writeFileSync(join(slugDir, 's1.jsonl'), JSON.stringify({ cwd: repo, sessionId: 's1' }) + '\n')
   writeFileSync(join(oldHome, '.claude.json'), JSON.stringify({ projects: { [repo]: { allowedTools: [] } } }))
@@ -182,16 +202,16 @@ test('une instance déplacée se repointe et passe la vérification', async (t) 
   const { sqlite } = openDatabase(join(newHome, '.local/share/solera/solera.db'))
   t.after(() => sqlite.close())
   const mappings = [{ from: oldHome, to: newHome }]
-  const before = checkRelocation(sqlite, mappings, { claudeDir: join(newHome, '.claude') })
+  const before = checkRelocation(sqlite, mappings, { claudeHomes: [join(newHome, '.claude')] })
   assert.ok(before.leftovers.length > 0 && before.missing.length > 0 && before.staleClaudeDirs.length === 1)
 
   const report = relocateInstance(
-    { sqlite, dataDir: join(newHome, '.local/share/solera'), home: newHome, xdgDataHome: join(newHome, '.local/share') },
+    targetsOf(sqlite, newHome),
     mappings,
   )
   assert.deepEqual(report.conflicts, [])
 
-  const after = checkRelocation(sqlite, mappings, { claudeDir: join(newHome, '.claude') })
+  const after = checkRelocation(sqlite, mappings, { claudeHomes: [join(newHome, '.claude')] })
   assert.deepEqual(after, { leftovers: [], missing: [], brokenGit: [], staleClaudeDirs: [] })
 
   // Git se retrouve dans les deux sens, et le helper de credentials suit.
@@ -201,9 +221,9 @@ test('une instance déplacée se repointe et passe la vérification', async (t) 
   assert.equal(git(newRepo, 'config', 'credential.helper'), `!${newHome}/.local/share/solera/bin/solera-git-credential`)
 
   // Les CLI : Claude retrouve sa session sous le nouveau slug, avec le bon cwd.
-  const newSlugDir = join(newHome, '.claude/projects', claudeSlug(newRepo))
+  const newSlugDir = join(newHome, '.claude/projects', transcriptFolderName(newRepo))
   assert.equal(JSON.parse(readFileSync(join(newSlugDir, 's1.jsonl'), 'utf8')).cwd, newRepo)
-  assert.ok(!existsSync(join(newHome, '.claude/projects', claudeSlug(repo))))
+  assert.ok(!existsSync(join(newHome, '.claude/projects', transcriptFolderName(repo))))
   assert.ok(newRepo in JSON.parse(readFileSync(join(newHome, '.claude.json'), 'utf8')).projects)
   assert.match(readFileSync(join(newHome, '.codex/config.toml'), 'utf8'), new RegExp(`\\[projects\\."${newRepo}"\\]`))
   const oc = openForeignDatabase(join(newHome, '.local/share/opencode/opencode.db'))
@@ -236,7 +256,7 @@ test('vers un pod, les projets suivent le volume workspace et le reste le home',
   const wt = join(dataDir, 'worktrees/p/feat__x')
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt)
   for (const cwd of [repo, wt]) {
-    const dir = join(oldHome, '.claude/projects', claudeSlug(cwd))
+    const dir = join(oldHome, '.claude/projects', transcriptFolderName(cwd))
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 's.jsonl'), JSON.stringify({ cwd }) + '\n')
   }
@@ -263,11 +283,11 @@ test('vers un pod, les projets suivent le volume workspace et le reste le home',
     { from: join(oldHome, 'projects'), to: join(newHome, 'workspace') },
   ]
   const report = relocateInstance(
-    { sqlite, dataDir: join(newHome, '.local/share/solera'), home: newHome, xdgDataHome: join(newHome, '.local/share') },
+    targetsOf(sqlite, newHome),
     mappings,
   )
   assert.deepEqual(report.conflicts, [])
-  assert.deepEqual(checkRelocation(sqlite, mappings, { claudeDir: join(newHome, '.claude') }), {
+  assert.deepEqual(checkRelocation(sqlite, mappings, { claudeHomes: [join(newHome, '.claude')] }), {
     leftovers: [], missing: [], brokenGit: [], staleClaudeDirs: [],
   })
 
@@ -275,7 +295,34 @@ test('vers un pod, les projets suivent le volume workspace et le reste le home',
   assert.equal(git(newWt, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feat/x')
   assert.match(git(newRepo, 'worktree', 'list', '--porcelain'), new RegExp(`worktree ${newWt}\\n`))
   for (const cwd of [newRepo, newWt]) {
-    const file = join(newHome, '.claude/projects', claudeSlug(cwd), 's.jsonl')
+    const file = join(newHome, '.claude/projects', transcriptFolderName(cwd), 's.jsonl')
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).cwd, cwd)
   }
+})
+
+test('un dossier de transcripts se renomme d’après son cwd, pas d’après un nom ambigu', async (t) => {
+  const claudeHome = await mkdtemp(join(tmpdir(), 'solera-repoint-slug-'))
+  t.after(() => rm(claudeHome, { recursive: true, force: true }))
+  const transcripts = (cwd: string | null, name = transcriptFolderName(cwd!)) => {
+    const dir = join(claudeHome, 'projects', name)
+    mkdirSync(dir, { recursive: true })
+    if (cwd) writeFileSync(join(dir, 's.jsonl'), JSON.stringify({ type: 'user', cwd }) + '\n')
+    return name
+  }
+  // `-home-tim` est aussi le début du nom tiré de `/home/tim-north` : seul le cwd tranche.
+  const own = transcripts('/home/tim/p')
+  const other = transcripts('/home/tim-north/p')
+  const unread = transcripts(null, '-home-tim-q')
+
+  const mappings = [{ from: '/home/tim', to: '/home/node' }]
+  const dry = renameClaudeProjectDirs(claudeHome, mappings, { dryRun: true })
+  assert.deepEqual(dry.changes.map((c) => c.target.split(' → ')[1]).sort(), ['-home-node-p', '-home-node-q'])
+  const report = renameClaudeProjectDirs(claudeHome, mappings)
+  assert.deepEqual(report.conflicts, [])
+  assert.ok(existsSync(join(claudeHome, 'projects', '-home-node-p')))
+  assert.ok(existsSync(join(claudeHome, 'projects', other)))
+  assert.ok(!existsSync(join(claudeHome, 'projects', own)))
+  // Sans transcript lisible, le préfixe du nom fait foi.
+  assert.ok(existsSync(join(claudeHome, 'projects', '-home-node-q')))
+  assert.ok(!existsSync(join(claudeHome, 'projects', unread)))
 })

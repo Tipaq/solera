@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openForeignDatabase, type SqliteHandle } from '@solera/db'
+import { transcriptFolderName } from '../agents/claude/transcript.js'
+import type { Paths } from '../config.js'
 
 /**
  * Repointage : réécrire les chemins absolus d'une instance déplacée sur une autre machine.
@@ -33,14 +35,6 @@ export interface RewriteReport {
 
 export function emptyReport(): RewriteReport {
   return { changes: [], conflicts: [] }
-}
-
-/**
- * Le nom du dossier où Claude range les transcripts d'un cwd : chaque caractère non
- * alphanumérique devient un tiret. Même règle que `transcriptPath`.
- */
-export function claudeSlug(path: string): string {
-  return path.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
 function escapeRegExp(text: string): string {
@@ -76,7 +70,7 @@ export function createRewriter(mappings: PathMapping[]): (text: string) => strin
     `(${normalized.map((m) => escapeRegExp(m.from)).join('|')})(?![A-Za-z0-9._-])`,
     'g',
   )
-  const bySlug = new Map(normalized.map((m) => [claudeSlug(m.from), claudeSlug(m.to)]))
+  const bySlug = new Map(normalized.map((m) => [transcriptFolderName(m.from), transcriptFolderName(m.to)]))
   // Le slug n'a plus de séparateur : un tiret peut être un `/` comme un `-` d'origine.
   // On ne le réécrit donc que derrière `projects/`, là où Claude le pose.
   const slugPattern = new RegExp(
@@ -96,7 +90,7 @@ function likeNeedles(mappings: PathMapping[]): string[] {
   const needles = new Set<string>()
   for (const m of normalizeMappings(mappings)) {
     needles.add(m.from)
-    needles.add(claudeSlug(m.from))
+    needles.add(transcriptFolderName(m.from))
   }
   return [...needles]
 }
@@ -231,6 +225,48 @@ export function rewriteTree(
 }
 
 /**
+ * Le nouveau nom d'un dossier de transcripts Claude, ou `undefined` s'il ne bouge pas.
+ *
+ * Le nom seul est ambigu : un tiret y remplace aussi bien un `/` qu'un `-`, si bien que
+ * `-home-tim` est le début de `-home-tim-north-…`. Le cwd que Claude écrit dans ses
+ * transcripts lève l'ambiguïté ; on ne retombe sur le préfixe du nom que lorsqu'aucun
+ * transcript lisible ne le donne.
+ */
+function claudeDirRelocator(mappings: PathMapping[]): (projectsDir: string, name: string) => string | undefined {
+  const rewrite = createRewriter(mappings)
+  const slugs = normalizeMappings(mappings).map((m) => ({ from: transcriptFolderName(m.from), to: transcriptFolderName(m.to) }))
+  return (projectsDir, name) => {
+    const cwd = transcriptCwd(join(projectsDir, name))
+    const target =
+      cwd !== undefined && transcriptFolderName(cwd) === name
+        ? transcriptFolderName(rewrite(cwd))
+        : slugs
+            .filter((s) => name === s.from || name.startsWith(`${s.from}-`))
+            .map((s) => s.to + name.slice(s.from.length))[0]
+    return target === name ? undefined : target
+  }
+}
+
+/** Le cwd d'un dossier de transcripts, lu au début du premier transcript qui le porte. */
+function transcriptCwd(dir: string): string | undefined {
+  if (!statSync(dir).isDirectory()) return undefined
+  const head = Buffer.alloc(64 * 1024)
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith('.jsonl')) continue
+    const fd = openSync(join(dir, file), 'r')
+    let read: number
+    try {
+      read = readSync(fd, head, 0, head.length, 0)
+    } finally {
+      closeSync(fd)
+    }
+    const match = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head.toString('utf8', 0, read))
+    if (match) return JSON.parse(match[1]!) as string
+  }
+  return undefined
+}
+
+/**
  * Renomme les dossiers de transcripts Claude (`<claudeDir>/projects/<slug du cwd>`) vers
  * le slug du nouveau cwd. Claude retrouve une session par ce dossier : sans ce renommage,
  * aucune session d'avant le déménagement ne se reprend.
@@ -245,12 +281,10 @@ export function renameClaudeProjectDirs(
   const report = emptyReport()
   const projects = join(claudeDir, 'projects')
   if (!existsSync(projects)) return report
-  const slugs = normalizeMappings(mappings).map((m) => ({ from: claudeSlug(m.from), to: claudeSlug(m.to) }))
+  const relocated = claudeDirRelocator(mappings)
   for (const name of readdirSync(projects)) {
-    const match = slugs.find((s) => name === s.from || name.startsWith(`${s.from}-`))
-    if (!match) continue
-    const target = match.to + name.slice(match.from.length)
-    if (target === name) continue
+    const target = relocated(projects, name)
+    if (!target) continue
     report.changes.push({ kind: 'dossier', target: `${join(projects, name)} → ${target}`, count: 1 })
     if (options.dryRun) continue
     const from = join(projects, name)
@@ -304,7 +338,7 @@ export interface RelocationCheck {
   missing: { kind: 'projet' | 'worktree' | 'pièce jointe'; path: string }[]
   /** Dépôts ou worktrees que git ne reconnaît pas. */
   brokenGit: string[]
-  /** Dossiers de transcripts Claude encore nommés d'après l'ancien chemin. */
+  /** Dossiers de transcripts Claude encore nommés d'après l'ancien chemin, tous comptes confondus. */
   staleClaudeDirs: string[]
 }
 
@@ -318,7 +352,7 @@ export interface RelocationCheck {
 export function checkRelocation(
   sqlite: SqliteHandle,
   mappings: PathMapping[],
-  options: { claudeDir?: string } = {},
+  options: { claudeHomes?: string[] } = {},
 ): RelocationCheck {
   const leftovers = rewriteDatabase(sqlite, mappings, { dryRun: true }).changes
   const missing: RelocationCheck['missing'] = []
@@ -342,10 +376,12 @@ export function checkRelocation(
   }
 
   const staleClaudeDirs: string[] = []
-  if (options.claudeDir && existsSync(join(options.claudeDir, 'projects'))) {
-    const slugs = normalizeMappings(mappings).map((m) => claudeSlug(m.from))
-    for (const name of readdirSync(join(options.claudeDir, 'projects'))) {
-      if (slugs.some((s) => name === s || name.startsWith(`${s}-`))) staleClaudeDirs.push(name)
+  const relocated = claudeDirRelocator(mappings)
+  for (const claudeHome of options.claudeHomes ?? []) {
+    const projectsDir = join(claudeHome, 'projects')
+    if (!existsSync(projectsDir)) continue
+    for (const name of readdirSync(projectsDir)) {
+      if (relocated(projectsDir, name)) staleClaudeDirs.push(join(projectsDir, name))
     }
   }
   return { leftovers, missing, brokenGit, staleClaudeDirs }
@@ -366,8 +402,8 @@ function gitOk(path: string): boolean {
 export interface RelocationTargets {
   /** La base de Solera, déjà ouverte. */
   sqlite: SqliteHandle
-  /** Le répertoire de données de Solera (`~/.local/share/solera`). */
-  dataDir: string
+  /** Les dossiers de Solera, tels que la config les donne. */
+  paths: Pick<Paths, 'data' | 'memory' | 'claudeAccounts' | 'codexAccounts' | 'grokAccounts'>
   /** Le home de l'utilisateur du service, où vivent `.claude`, `.codex` et `.grok`. */
   home: string
   /** `$XDG_DATA_HOME`, où opencode range sa base. */
@@ -377,6 +413,11 @@ export interface RelocationTargets {
 /** Fichiers texte où un chemin peut traîner : configs, transcripts, marqueurs. */
 const TEXT_FILE = /\.(json|jsonl|toml|md|txt|ya?ml)$/i
 const SQLITE_FILE = /\.(sqlite|db)$/i
+
+/** Les homes du CLI Claude : celui de l'utilisateur, et un par compte supplémentaire. */
+export function claudeHomes(targets: Pick<RelocationTargets, 'home' | 'paths'>): string[] {
+  return [join(targets.home, '.claude'), ...subdirs(targets.paths.claudeAccounts)]
+}
 
 /**
  * Repointe toute une instance : la base de Solera, ses fichiers, les données des CLI et
@@ -390,20 +431,21 @@ export function relocateInstance(
   mappings: PathMapping[],
   options: { dryRun?: boolean } = {},
 ): RewriteReport {
-  const { sqlite, dataDir, home, xdgDataHome } = targets
+  const { sqlite, paths, home, xdgDataHome } = targets
   const dry = { dryRun: options.dryRun }
   const reports: RewriteReport[] = [rewriteDatabase(sqlite, mappings, { ...dry, label: 'solera.db' })]
 
   // Fichiers de Solera : terminaux, mémoire, design systems, homes des comptes CLI.
-  for (const sub of ['terminals', 'memory', 'design-systems']) {
-    reports.push(rewriteTree(join(dataDir, sub), mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
+  // `terminals` et `design-systems` n'ont pas d'entrée dans la config : leurs
+  // propriétaires (terminal-manager, main) les posent sous `data`.
+  for (const dir of [join(paths.data, 'terminals'), paths.memory, join(paths.data, 'design-systems')]) {
+    reports.push(rewriteTree(dir, mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
   }
 
   // Les homes des CLI : celui par défaut, et un par compte supplémentaire.
-  const claudeHomes = [join(home, '.claude'), ...subdirs(join(dataDir, 'claude-accounts'))]
-  const codexHomes = [join(home, '.codex'), ...subdirs(join(dataDir, 'codex-accounts'))]
-  const grokHomes = [join(home, '.grok'), ...subdirs(join(dataDir, 'grok-accounts'))]
-  for (const dir of claudeHomes) {
+  const codexHomes = [join(home, '.codex'), ...subdirs(paths.codexAccounts)]
+  const grokHomes = [join(home, '.grok'), ...subdirs(paths.grokAccounts)]
+  for (const dir of claudeHomes(targets)) {
     reports.push(renameClaudeProjectDirs(dir, mappings, dry))
     reports.push(rewriteTree(join(dir, 'projects'), mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
     reports.push(rewriteTree(join(dir, 'settings.json'), mappings, dry))

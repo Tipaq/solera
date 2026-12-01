@@ -4,7 +4,15 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { openDatabase } from '@solera/db'
 import { loadConfig } from '../config.js'
-import { checkRelocation, relocateInstance, type PathMapping, type RelocationCheck } from '../relocate/repoint.js'
+import { migrationsFolder, runPendingMigrations } from '../migrations.js'
+import {
+  checkRelocation,
+  claudeHomes,
+  relocateInstance,
+  type PathMapping,
+  type RelocationCheck,
+  type RelocationTargets,
+} from '../relocate/repoint.js'
 
 /**
  * Repointe une instance copiée depuis une autre machine, voir `relocate/repoint.ts`.
@@ -14,63 +22,67 @@ import { checkRelocation, relocateInstance, type PathMapping, type RelocationChe
  *
  * Service arrêté : le serveur tient la base ouverte et réécrirait derrière nous.
  */
+async function main(): Promise<number> {
+  const { values } = parseArgs({
+    options: {
+      map: { type: 'string', multiple: true },
+      'dry-run': { type: 'boolean', default: false },
+      check: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
+    },
+  })
 
-const { values } = parseArgs({
-  options: {
-    map: { type: 'string', multiple: true },
-    'dry-run': { type: 'boolean', default: false },
-    check: { type: 'boolean', default: false },
-    force: { type: 'boolean', default: false },
-  },
-})
+  const mappings: PathMapping[] = (values.map ?? []).map((spec) => {
+    const at = spec.indexOf('=')
+    if (at <= 0) throw new Error(`--map attend ANCIEN=NOUVEAU, reçu « ${spec} »`)
+    return { from: spec.slice(0, at), to: spec.slice(at + 1) }
+  })
+  if (mappings.length === 0) throw new Error('Au moins un --map ANCIEN=NOUVEAU est nécessaire.')
 
-const mappings: PathMapping[] = (values.map ?? []).map((spec) => {
-  const at = spec.indexOf('=')
-  if (at <= 0) fail(`--map attend ANCIEN=NOUVEAU, reçu « ${spec} »`)
-  return { from: spec.slice(0, at), to: spec.slice(at + 1) }
-})
-if (mappings.length === 0) fail('Au moins un --map ANCIEN=NOUVEAU est nécessaire.')
-
-const config = loadConfig()
-if (!values.check && !values.force && (await listening(config.server.host, config.server.port))) {
-  fail(`Solera répond sur ${config.server.host}:${config.server.port} : arrête le service d'abord (--force pour passer outre).`)
-}
-
-const { sqlite } = openDatabase(config.paths.database)
-const home = homedir()
-const claudeDir = join(home, '.claude')
-
-if (!values.check) {
-  const dryRun = values['dry-run']
-  if (!dryRun) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const backup = `${config.paths.database}.avant-repointage-${stamp}`
-    await sqlite.backup(backup)
-    console.log(`Sauvegarde de la base : ${backup}`)
+  const config = loadConfig()
+  if (!values.check && !values.force && (await listening(config.server.host, config.server.port))) {
+    throw new Error(
+      `Solera répond sur ${config.server.host}:${config.server.port} : arrête le service d'abord (--force pour passer outre).`,
+    )
   }
-  const report = relocateInstance(
-    {
+
+  const { db, sqlite } = openDatabase(config.paths.database)
+  try {
+    const home = homedir()
+    const targets: RelocationTargets = {
       sqlite,
-      dataDir: config.paths.data,
+      paths: config.paths,
       home,
       xdgDataHome: process.env.XDG_DATA_HOME || join(home, '.local/share'),
-    },
-    mappings,
-    { dryRun },
-  )
-  console.log(dryRun ? '\nÀ blanc, rien n’est écrit. Serait réécrit :' : '\nRéécrit :')
-  const of = (kind: string) => report.changes.filter((c) => c.kind === kind)
-  for (const c of of('colonne')) console.log(`  ${c.target} : ${c.count}`)
-  console.log(`  fichiers texte : ${of('fichier').length}`)
-  console.log(`  dossiers de transcripts Claude renommés : ${of('dossier').length}`)
-  console.log(`  dépôts réparés (git worktree repair) : ${of('git').length}`)
-  for (const c of report.conflicts) console.log(`  ! ${c}`)
-  if (dryRun) process.exit(0)
-}
+    }
 
-const check = checkRelocation(sqlite, mappings, { claudeDir })
-sqlite.close()
-process.exit(printCheck(check) ? 0 : 1)
+    if (!values.check) {
+      const dryRun = values['dry-run']
+      if (!dryRun) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const backup = `${config.paths.database}.avant-repointage-${stamp}`
+        await sqlite.backup(backup)
+        console.log(`Sauvegarde de la base : ${backup}`)
+        // Une base venue d'une version plus ancienne prend d'abord le schéma de celle-ci.
+        runPendingMigrations(db, migrationsFolder())
+      }
+      const report = relocateInstance(targets, mappings, { dryRun })
+      console.log(dryRun ? '\nÀ blanc, rien n’est écrit. Serait réécrit :' : '\nRéécrit :')
+      const of = (kind: string) => report.changes.filter((c) => c.kind === kind)
+      for (const c of of('colonne')) console.log(`  ${c.target} : ${c.count}`)
+      console.log(`  fichiers texte : ${of('fichier').length}`)
+      console.log(`  dossiers de transcripts Claude renommés : ${of('dossier').length}`)
+      console.log(`  dépôts réparés (git worktree repair) : ${of('git').length}`)
+      for (const c of report.conflicts) console.log(`  ! ${c}`)
+      if (dryRun) return 0
+    }
+
+    const check = checkRelocation(sqlite, mappings, { claudeHomes: claudeHomes(targets) })
+    return printCheck(check) ? 0 : 1
+  } finally {
+    sqlite.close()
+  }
+}
 
 /** Affiche la vérification ; vrai quand rien de bloquant ne reste. */
 function printCheck(check: RelocationCheck): boolean {
@@ -102,7 +114,10 @@ function listening(host: string, port: number): Promise<boolean> {
   })
 }
 
-function fail(message: string): never {
-  console.error(message)
-  process.exit(2)
-}
+main().then(
+  (code) => process.exit(code),
+  (err: unknown) => {
+    console.error(err instanceof Error ? err.message : err)
+    process.exit(2)
+  },
+)
