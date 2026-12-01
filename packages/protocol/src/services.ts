@@ -121,8 +121,11 @@ export interface ServicesDto {
  */
 export type ServiceEnvironmentKind = 'devcontainer' | 'sandbox'
 
-/** Ce qui le fait tourner : Docker pour un conteneur, bwrap ou seatbelt pour un bac à sable. */
-export type ServiceEnvironmentEngine = 'docker' | 'bwrap' | 'seatbelt'
+/**
+ * Ce qui le fait tourner : Docker pour un conteneur, Kubernetes pour le pod d'un projet
+ * quand Solera tourne dans un cluster (ADR 0002), bwrap ou seatbelt pour un bac à sable.
+ */
+export type ServiceEnvironmentEngine = 'docker' | 'kubernetes' | 'bwrap' | 'seatbelt'
 
 export type ServiceEnvironmentState = 'starting' | 'running' | 'stopped' | 'failed'
 

@@ -35,7 +35,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
+      {{- with .Values.serviceAccount.name }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: {{ or .Values.automountServiceAccountToken .Values.environments.enabled }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       # Le serveur pilote des PTY et des CLI agents : à l'arrêt, il faut leur
@@ -103,6 +106,22 @@ spec:
             {{- if .Values.config }}
             - name: SOLERA_CONFIG
               value: /etc/solera/config.toml
+            {{- end }}
+            {{- if .Values.environments.enabled }}
+            # Les pods d'environnement joignent le MCP de Solera par son Service.
+            - name: SOLERA_ENVS_NAMESPACE
+              value: {{ .Values.environments.namespace | quote }}
+            - name: SOLERA_ENVS_SOLERA_URL
+              value: "http://{{ include "solera.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}"
+            - name: SOLERA_ENVS_WORKSPACE_DIR
+              value: /home/node/workspace
+            - name: SOLERA_ENVS_MEMORY_REQUEST
+              value: {{ .Values.environments.memoryRequest | quote }}
+            - name: SOLERA_ENVS_MEMORY_LIMIT
+              value: {{ .Values.environments.memoryLimit | quote }}
+            {{- else }}
+            - name: SOLERA_ENVS
+              value: "off"
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
