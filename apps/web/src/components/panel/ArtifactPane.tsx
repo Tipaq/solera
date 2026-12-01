@@ -8,6 +8,7 @@ import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '..
 import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
+import { MermaidDiagram } from '../chat/MermaidDiagram'
 import { iconToolClass } from '../toolbar/OneLineToolbar'
 
 /** Au-delà, le texte ne se lit plus dans un panneau : on propose de l'enregistrer. */
@@ -90,6 +91,8 @@ export function ArtifactPane({ scope }: { scope: string }) {
             <div className="p-3"><Banner>{t('artifact.loadFailed')}</Banner></div>
           ) : kind === 'markdown' ? (
             <div className="p-3"><Markdown text={content.data} /></div>
+          ) : kind === 'mermaid' ? (
+            <MermaidDiagram code={content.data} name={artifact.filename} />
           ) : kind === 'svg' ? (
             <img src={svgDataUrl(content.data)} alt={artifact.filename} className="m-auto max-h-full max-w-full object-contain" />
           ) : kind === 'html' ? (

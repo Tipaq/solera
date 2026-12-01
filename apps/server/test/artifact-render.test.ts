@@ -7,6 +7,7 @@ test('le rendu se choisit sur le nom du fichier', () => {
   const kind = (filename: string, mimeType = 'text/plain') => renderKindOf({ filename, mimeType })
   assert.equal(kind('notes.md'), 'markdown')
   assert.equal(kind('schema.SVG'), 'svg')
+  assert.equal(kind('flux.mmd'), 'mermaid')
   assert.equal(kind('page.html'), 'html')
   assert.equal(kind('data.json', 'application/json'), 'text')
   assert.equal(kind('cv.pdf', 'application/pdf'), 'none')

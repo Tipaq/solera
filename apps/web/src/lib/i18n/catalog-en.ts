@@ -2069,6 +2069,7 @@ export const en = {
   'artifact.close': 'Close the artifact',
   'artifact.loading': 'Reading the file…',
   'artifact.loadFailed': 'Could not read the file.',
+  'artifact.mermaidFailed': 'Invalid Mermaid diagram: showing the source as is.',
   'artifact.noPreview': 'No preview for this type of file: save it to open it.',
   'artifact.open': 'Open',
   'panel.tab.artifact': 'Artifact',
