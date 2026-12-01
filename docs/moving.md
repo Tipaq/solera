@@ -208,11 +208,12 @@ POD="kubectl -n solera exec -i solera-move --"
 
 # Ce que contient un dossier, sans le dossier lui-même : la racine d'un volume
 # n'appartient pas à node, et tar sortirait en erreur faute de pouvoir lui rendre ses
-# droits. Les arguments suivants filtrent le premier niveau (find).
+# droits. Les arguments suivants filtrent le premier niveau (find). Les --exclude de
+# tar sont positionnels : avant -T, sinon ils ne s'appliquent à rien.
 pack() {
   local dir=$1; shift
   (cd "$dir" && find . -mindepth 1 -maxdepth 1 "$@" -print0 \
-    | tar --null -T - -cf - --exclude=node_modules --exclude=target)
+    | tar --exclude=node_modules --exclude=target --null -T - -cf -)
 }
 
 # Les données de Solera, sans l'application, Node ni les sauvegardes de la base.
