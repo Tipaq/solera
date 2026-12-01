@@ -20,7 +20,8 @@ import { isSoleraTool } from './solera-tools'
 
 export type ChatRow =
   | { kind: 'item'; key: string; item: ChatItem }
-  | { kind: 'tool'; key: string; tool: ToolItem }
+  /** `delivered` : pour un appel de spawn, les fichiers que son sous-agent a livrés. */
+  | { kind: 'tool'; key: string; tool: ToolItem; delivered: ToolItem[] }
   /** `complete` : la suite est close (texte repris, tour fini) et aucun appel n'y tourne. */
   | { kind: 'tool-group'; key: string; tools: ToolItem[]; complete: boolean }
 
@@ -35,8 +36,18 @@ export type ChatRow =
  *
  * `turnRunning` dit si le tour est encore en cours : la dernière suite n'est close
  * qu'avec lui, ou quand du texte la suit.
+ *
+ * `deliveries` range les fichiers livrés sous l'appel de spawn de chaque sous-agent ;
+ * par défaut il se lit dans `items`. Le fil d'un sous-agent ne porte pas les éléments
+ * de ses propres sous-agents : celui qui l'affiche passe la table de toute la
+ * conversation.
  */
-export function buildRows(items: ChatItem[], thread: string | null = null, turnRunning = false): ChatRow[] {
+export function buildRows(
+  items: ChatItem[],
+  thread: string | null = null,
+  turnRunning = false,
+  deliveries: ReadonlyMap<string, ToolItem[]> = subAgentDeliveries(items),
+): ChatRow[] {
   const rows: ChatRow[] = []
   let run: ToolItem[] = []
 
@@ -67,7 +78,7 @@ export function buildRows(items: ChatItem[], thread: string | null = null, turnR
       // porte la validation que l'agent vient de demander, qu'un repli cacherait.
       if (isSpawnTool(item.name) || proposesCheck(item)) {
         flush()
-        rows.push({ kind: 'tool', key: item.id, tool: item })
+        rows.push({ kind: 'tool', key: item.id, tool: item, delivered: deliveries.get(item.id) ?? [] })
       } else {
         run.push(item)
       }
@@ -97,6 +108,34 @@ export function buildRows(items: ChatItem[], thread: string | null = null, turnR
     if (row.kind === 'tool-group' && spoken && row.tools.every((tool) => tool.status !== 'running')) row.complete = true
   }
   return rows
+}
+
+/**
+ * Les fichiers livrés par `share_artifact` dans le fil d'un sous-agent, rangés sous
+ * l'appel de spawn qui l'a lancé, et sous chacun de ses ancêtres.
+ *
+ * Une livraison est pour l'utilisateur, quel que soit l'agent qui l'a faite. Sans cette
+ * remontée, elle ne se voyait que dans le fil du sous-agent, que personne n'ouvre : le
+ * fil principal n'en gardait rien, et l'agent principal croyait le partage raté.
+ */
+export function subAgentDeliveries(items: ChatItem[]): Map<string, ToolItem[]> {
+  const parentOf = new Map<string, string | null>()
+  for (const item of items) {
+    if (item.kind === 'tool' && isSpawnTool(item.name)) parentOf.set(item.id, item.parentToolCallId)
+  }
+
+  const deliveries = new Map<string, ToolItem[]>()
+  for (const item of items) {
+    if (item.kind !== 'tool' || item.status !== 'done' || !isSoleraTool(item.name, 'share_artifact')) continue
+    const seen = new Set<string>()
+    for (let spawn = item.parentToolCallId; spawn && !seen.has(spawn); spawn = parentOf.get(spawn) ?? null) {
+      seen.add(spawn)
+      const list = deliveries.get(spawn)
+      if (list) list.push(item)
+      else deliveries.set(spawn, [item])
+    }
+  }
+  return deliveries
 }
 
 /** L'agent a repris la parole : un message qui porte du texte, en flux ou complet. */

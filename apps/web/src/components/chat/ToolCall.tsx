@@ -207,13 +207,18 @@ function McpMark() {
   return <span className="shrink-0 rounded-sm border border-line-strong px-1 text-micro font-semibold text-ink-soft">MCP</span>
 }
 
+const NOTHING_DELIVERED: ToolItem[] = []
+
 export const ToolCall = memo(function ToolCall({
   tool,
+  delivered = NOTHING_DELIVERED,
   conversationId,
   variant,
   onOpenChange,
 }: {
   tool: ToolItem
+  /** Pour un appel de spawn, les fichiers que son sous-agent a livrés. */
+  delivered?: ToolItem[]
   conversationId: string
   /** Impose une présentation, pour l'aperçu d'Apparence ; sinon celle du compte. */
   variant?: ToolStyle
@@ -337,6 +342,9 @@ export const ToolCall = memo(function ToolCall({
           {t('toolcall.subagent.view')}
         </button>
       ) : null}
+      {delivered.map((share) => (
+        <ArtifactBlock key={share.id} tool={share} />
+      ))}
 
       {tool.status === 'done' && isSoleraTool(tool.name, 'share_artifact') ? <ArtifactBlock tool={tool} /> : null}
       {tool.status === 'done' && isSoleraTool(tool.name, 'schedule_task') ? <ScheduleApprovalStrip tool={tool} /> : null}
