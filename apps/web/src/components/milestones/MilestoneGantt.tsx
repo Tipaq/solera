@@ -389,7 +389,7 @@ function MilestoneGauge({
   // Après le losange ; à gauche de la jauge quand il sortirait de l'axe (BAR-8).
   const shareWidth = textWidth(share, 500)
   const after = left + width + (due !== null ? diamond / 2 : 0) + LABEL_GAP
-  const shareLeft = besideSide(after, shareWidth, scale.width) === 'right' ? after : left - LABEL_GAP - shareWidth
+  const shareLeft = besideSide(after, shareWidth, scale.width) === 'right' ? after : Math.max(0, left - LABEL_GAP - shareWidth)
 
   return (
     <>

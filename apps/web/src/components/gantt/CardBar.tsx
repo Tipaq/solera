@@ -28,8 +28,9 @@ let fontFamily = ''
 
 /**
  * Largeur d'un libellé en `text-xs`, pour décider s'il tient dans sa barre ou à côté.
- * Arrondie au pixel supérieur : le canvas ignore `tabular-nums`, et une fraction de pixel
- * de trop suffit à faire défiler l'axe.
+ * Le canvas ignore `tabular-nums` : chaque chiffre est mesuré comme un « 0 », la chasse
+ * des chiffres tabulaires, même sous une police système à chiffres proportionnels. Arrondie
+ * au pixel supérieur : une fraction de pixel de trop suffit à faire défiler l'axe.
  */
 export function textWidth(text: string, weight = 400): number {
   if (!measureContext) {
@@ -38,7 +39,7 @@ export function textWidth(text: string, weight = 400): number {
   }
   if (!measureContext) return text.length * 6.5
   measureContext.font = `${weight} 12px ${fontFamily}`
-  return Math.ceil(measureContext.measureText(text).width)
+  return Math.ceil(measureContext.measureText(text.replace(/\d/g, '0')).width)
 }
 
 /**
