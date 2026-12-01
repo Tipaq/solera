@@ -28,6 +28,10 @@ export interface PodDevcontainer {
  * Ce que le fournisseur « pod » sait démarrer d'un `devcontainer.json` (ADR 0002) : une
  * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) ou compose
  * (`dockerComposeFile`) se préconstruit en CI ; le cluster ne fait que tirer l'image.
+ *
+ * `workspaceFolder` n'est pas lu : le projet se monte au même chemin que dans Solera,
+ * pour que les liens git de ses worktrees restent valides (ADR 0002). Un
+ * `devcontainer.json` qui écrit `/workspaces/<nom>` en dur ne le trouvera pas là.
  */
 export function podDevcontainerOf(configuration: unknown, workspacePath: string): PodDevcontainer {
   const config = (configuration ?? {}) as Record<string, unknown>

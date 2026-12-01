@@ -177,8 +177,9 @@ export function registerServiceRoutes(
         ports: usage?.ports ?? entry.ports, forwardedPorts: entry.forwardedPorts, startedAt: usage?.startedAt ?? entry.startedAt,
         companions: entry.companions,
         // Un pod coincé (image introuvable) se supprime aussi : il tient sa place dans le quota.
-        canStop: manageable && (entry.state === 'running' || (entry.state === 'starting' && entry.containerIds.length > 0)
-          || (pod && entry.containerIds.length > 0)),
+        canStop: manageable && (pod
+          ? entry.containerIds.length > 0 && !pods?.status(entry.projectId!).starting
+          : entry.state === 'running' || (entry.state === 'starting' && entry.containerIds.length > 0)),
         canRestart: manageable && devcontainer && entry.containerIds.length > 0 && entry.state !== 'starting',
         // Le redémarrage d'un pod relit déjà son `devcontainer.json` : c'est sa reconstruction.
         canRebuild: manageable && devcontainer && !pod && entry.state !== 'starting' && !!entry.projectId
@@ -244,8 +245,10 @@ export function registerServiceRoutes(
     // Ce qui ferait échouer l'action se vérifie avant d'arrêter les sessions : elles ne
     // doivent pas tomber pour un environnement qu'on ne peut finalement pas toucher.
     if (scanned.kind === 'devcontainer' && scanned.engine === 'kubernetes') {
-      if (action !== 'stop' && pods?.status(scanned.projectId!).starting) {
-        throw new HttpError(409, 'service_environment_failed', 'This pod is already starting.', { message: 'This pod is already starting.' })
+      // Pendant un démarrage, ni arrêt ni redémarrage : il recréerait le pod, ou en
+      // garderait pour prêt un supprimé sous lui.
+      if (pods?.status(scanned.projectId!).starting) {
+        throw new HttpError(409, 'service_environment_failed', 'This pod is starting.', { message: 'This pod is starting.' })
       }
     } else if (scanned.kind === 'devcontainer') {
       const refusal = action === 'rebuild'

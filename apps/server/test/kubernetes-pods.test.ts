@@ -222,3 +222,37 @@ test("l'état d'un pod suit l'API, et ses homes montés se lisent dans ses monta
   const creating: PodObject = { metadata: { name: 'x' }, status: { phase: 'Pending', containerStatuses: [{ state: { waiting: { reason: 'ContainerCreating' } } }] } }
   assert.equal(podState(creating, { starting: false, failure: null }).state, 'starting')
 })
+
+/** Laisse passer les `exec` du faux pod, qui répondent à `setImmediate`. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
+
+test("fermer un terminal tue le shell qui tourne vraiment dans le pod, pas celui que l'hôte demandait", async () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  const pty = new PodEnvironment(POD, api).spawnPty({ command: '/bin/zsh', args: [], name: 'xterm', cols: 80, rows: 24 })
+  await settle()
+  pty.kill()
+  const reap = calls.at(-1)!.options.command
+  // Le pid se vérifie contre `bash`, le shell de connexion du pod.
+  assert.equal(reap.at(-1), 'bash')
+  assert.match(reap[2]!, /kill -TERM/)
+})
+
+test("arrêté avant de partir, un lancement n'a pas lieu et son fichier d'environnement est effacé", async () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  const child = new PodEnvironment(POD, api).spawn({ command: 'sleep', args: ['300'], env: { TOKEN: 'secret' } })
+  const closed = new Promise<unknown[]>((resolve) => child.on('close', (...args: unknown[]) => resolve(args)))
+  child.on('error', () => undefined)
+  child.kill()
+  assert.deepEqual(await closed, [null, 'SIGTERM'])
+  await settle()
+  const scripts = calls.map((call) => call.options.command[2])
+  assert.ok(!scripts.some((script) => script?.includes('exec "$@"')), 'le lanceur ne doit pas partir')
+  const removal = calls.find((call) => call.options.command[2] === 'rm -f "$0"')
+  assert.equal(removal?.options.command[3], calls[0]!.options.command[3])
+})
+
+test('un exec dont le signal est déjà annulé ne lance rien', async () => {
+  const { api, calls } = fakeApi(() => ({ code: 0 }))
+  await assert.rejects(new PodEnvironment(POD, api).exec({ command: 'true', args: [], timeoutMs: 1_000, signal: AbortSignal.abort() }))
+  assert.equal(calls.length, 0)
+})

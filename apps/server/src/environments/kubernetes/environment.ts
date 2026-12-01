@@ -68,7 +68,7 @@ export class PodEnvironment implements EnvironmentProvider {
 
   spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
     const launch = this.launch(request, false)
-    const child = new PodProcess(() => this.reapLater(launch.pidFile, request.command))
+    const child = new PodProcess(launch.stop)
     launch.started.then(
       (stream) => child.attach(stream),
       (err: unknown) => child.fail(err instanceof Error ? err : new Error(String(err))),
@@ -83,7 +83,7 @@ export class PodEnvironment implements EnvironmentProvider {
 
   spawnPty(request: PtyRequest): IPty {
     const launch = this.launch(request, true)
-    const pty = new PodPty(request, () => this.reapLater(launch.pidFile, request.command))
+    const pty = new PodPty(request, launch.stop)
     launch.started.then(
       (stream) => pty.attach(stream),
       (err: unknown) => pty.fail(err instanceof Error ? err : new Error(String(err))),
@@ -98,6 +98,7 @@ export class PodEnvironment implements EnvironmentProvider {
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
+    if (request.signal?.aborted) return Promise.reject(abortReason(request.signal))
     const launch = this.launch(request, false)
     return new Promise((resolve, reject) => {
       const stdout: Buffer[] = []
@@ -105,14 +106,14 @@ export class PodEnvironment implements EnvironmentProvider {
       let stream: ExecStream | null = null
       const timer = setTimeout(() => {
         stream?.close()
-        this.reapLater(launch.pidFile, request.command)
+        launch.stop()
         reject(new Error(`${binaryName(request.command)} did not finish within ${request.timeoutMs} ms in the pod.`))
       }, request.timeoutMs)
       const abort = () => {
         clearTimeout(timer)
         stream?.close()
-        this.reapLater(launch.pidFile, request.command)
-        reject(request.signal?.reason instanceof Error ? request.signal.reason : new Error('Aborted.'))
+        launch.stop()
+        reject(abortReason(request.signal))
       }
       request.signal?.addEventListener('abort', abort, { once: true })
       launch.started.then(
@@ -177,7 +178,13 @@ export class PodEnvironment implements EnvironmentProvider {
     })
     local.stdout.on('data', (data: Buffer) => stream.write(data))
     local.stdout.on('end', () => stream.end())
-    await finished(stream, `copy ${hostPath} into the pod`)
+    const packed = new Promise<void>((resolve, reject) => {
+      local.once('error', reject)
+      local.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`tar exited with ${code} while copying ${hostPath} into the pod.`))))
+    })
+    // Un tar local en échec ferme la connexion : le tar du pod ne reste pas à attendre.
+    packed.catch(() => stream.close())
+    await Promise.all([packed, finished(stream, `copy ${hostPath} into the pod`)])
   }
 
   async copyOut(insidePath: string, hostPath: string): Promise<void> {
@@ -191,6 +198,12 @@ export class PodEnvironment implements EnvironmentProvider {
     const target = directory ? hostPath : dirname(hostPath)
     await new Promise<void>((resolve, reject) => {
       const local = spawnProcess('/bin/sh', ['-c', 'mkdir -p "$0" && tar -C "$0" -xf -', target], { stdio: ['pipe', 'ignore', 'pipe'] })
+      local.once('error', (err) => {
+        stream.close()
+        reject(err)
+      })
+      // Un tar local mort ferme son entrée : sans écouteur, l'EPIPE ferait tomber le serveur.
+      local.stdin.on('error', () => stream.close())
       stream.onStdout((data) => local.stdin.write(data))
       stream.onExit((code, error) => {
         local.stdin.end()
@@ -208,27 +221,49 @@ export class PodEnvironment implements EnvironmentProvider {
   }
 
   /**
-   * Dépose l'environnement d'un lancement, puis lance la commande. Rend ce qui permet de
-   * la tuer : son fichier de pid dans le pod.
+   * Dépose l'environnement d'un lancement, puis lance la commande. `stop` l'arrête à
+   * tout moment : avant le lancement, il n'a pas lieu et le fichier d'environnement
+   * est effacé ; après, le processus est tué par son pid.
    */
-  private launch(request: SpawnRequest, tty: boolean): { pidFile: string; started: Promise<ExecStream> } {
+  private launch(request: SpawnRequest, tty: boolean): { started: Promise<ExecStream>; stop: () => void } {
     const id = randomUUID()
     const envFile = `/tmp/solera-${id}.env`
     const pidFile = `/tmp/solera-${id}.pid`
     const env = { ...this.pod.env, ...passedEnv(request.env, this.host) }
     const cwd = request.cwd ?? this.pod.workspace
+    // La commande telle qu'elle tourne : un shell de l'hôte devient celui du pod.
+    const command = containerCommandLine(request, tty, this.pod)
+    let stopped = false
+    let launched = false
     const started = (async () => {
       const writer = this.api.exec({ ...this.target(), command: ['/bin/sh', '-c', 'umask 077 && cat >"$0"', envFile], tty: false })
       writer.write(envScript(env))
       writer.end()
       await finished(writer, 'prepare the environment of the command')
+      if (stopped) {
+        this.run(['/bin/sh', '-c', 'rm -f "$0"', envFile])
+        throw new Error(`${binaryName(request.command)} was stopped before it started in the pod.`)
+      }
+      launched = true
       return this.api.exec({
         ...this.target(),
-        command: ['/bin/sh', '-c', LAUNCHER, envFile, pidFile, cwd, ...containerCommandLine(request, tty, this.pod)],
+        command: ['/bin/sh', '-c', LAUNCHER, envFile, pidFile, cwd, ...command],
         tty,
       })
     })()
-    return { pidFile, started }
+    const stop = () => {
+      if (stopped) return
+      stopped = true
+      if (launched) this.reapLater(pidFile, command[0]!)
+    }
+    return { started, stop }
+  }
+
+  /** Une commande du pod dont on n'attend rien. */
+  private run(command: string[]): void {
+    const stream = this.api.exec({ ...this.target(), command, tty: false })
+    stream.end()
+    stream.onExit(() => undefined)
   }
 
   /**
@@ -237,20 +272,20 @@ export class PodEnvironment implements EnvironmentProvider {
    * après `KILL_AFTER_S`. Le pid est vérifié contre la commande lancée : il a pu être repris.
    */
   private reapLater(pidFile: string, command: string): void {
+    // Le lanceur vient peut-être de partir : son pid s'écrit dans l'instant.
     const script =
-      'f="$0"; c="$1"; [ -f "$f" ] || exit 0; p=$(cat "$f"); rm -f "$f"; ' +
+      'f="$0"; c="$1"; i=0; while [ ! -f "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; ' +
+      '[ -f "$f" ] || exit 0; p=$(cat "$f"); rm -f "$f"; ' +
       '[ -r "/proc/$p/cmdline" ] && tr "\\000" " " <"/proc/$p/cmdline" | grep -qF -- "$c" || exit 0; ' +
       'kill -HUP "-$p" 2>/dev/null; kill -TERM "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null; ' +
       `i=0; while [ $i -lt ${KILL_AFTER_S * 10} ] && kill -0 "$p" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; ` +
       'kill -KILL "-$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null; exit 0'
-    const stream = this.api.exec({
-      ...this.target(),
-      command: ['/bin/sh', '-c', script, pidFile, binaryName(command)],
-      tty: false,
-    })
-    stream.end()
-    stream.onExit(() => undefined)
+    this.run(['/bin/sh', '-c', script, pidFile, binaryName(command)])
   }
+}
+
+function abortReason(signal: AbortSignal | undefined): Error {
+  return signal?.reason instanceof Error ? signal.reason : new Error('Aborted.')
 }
 
 /** Attend la fin d'un `exec` qui doit réussir. */
@@ -291,7 +326,7 @@ class PodProcess extends EventEmitter {
   private pending: { data?: Buffer; end?: true }[] = []
   private done = false
 
-  constructor(private readonly reap: () => void) {
+  constructor(private readonly stop: () => void) {
     super()
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, callback) => {
@@ -325,16 +360,20 @@ class PodProcess extends EventEmitter {
     }
   }
 
+  /** Le lancement a échoué : comme Node pour un processus qui n'a pas démarré, `error` puis `close`, sans `exit`. */
   fail(error: Error): void {
     if (this.done) return
+    this.done = true
+    this.stdout.end()
+    this.stderr.end()
     this.emit('error', error)
-    this.exit(null, null)
+    this.emit('close', null, null)
   }
 
   kill(): boolean {
     if (this.done) return false
     this.killed = true
-    this.reap()
+    this.stop()
     // Sans `exec` ouvert, il n'y a pas encore de processus à attendre.
     if (!this.stream) this.exit(null, 'SIGTERM')
     return true
@@ -368,7 +407,7 @@ class PodPty implements IPty {
 
   constructor(
     request: PtyRequest,
-    private readonly reap: () => void,
+    private readonly stop: () => void,
   ) {
     this.process = binaryName(request.command)
     this.cols = request.cols
@@ -426,7 +465,7 @@ class PodPty implements IPty {
 
   kill(): void {
     if (this.exited) return
-    this.reap()
+    this.stop()
     if (!this.stream) this.exit(1, 15)
   }
 

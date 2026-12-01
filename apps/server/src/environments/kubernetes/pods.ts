@@ -17,6 +17,7 @@ import {
   podDevcontainerOf,
   podManifest,
   podNameOf,
+  POD_UID,
   PROJECT_LABEL,
   resolveContainerEnv,
   subPathOf,
@@ -210,8 +211,13 @@ export class PodEnvironments {
     return list?.items ?? []
   }
 
-  /** Arrête le pod d'un projet : il est supprimé, la prochaine session en recrée un. */
+  /**
+   * Arrête le pod d'un projet : il est supprimé, la prochaine session en recrée un.
+   * Refusé pendant un démarrage, qui le recréerait aussitôt, ou garderait pour prêt un
+   * pod supprimé sous lui.
+   */
   async stop(projectId: string): Promise<void> {
+    if (this.starting.has(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
     this.forget(projectId)
     await this.delete(this.podName(projectId))
   }
@@ -221,7 +227,7 @@ export class PodEnvironments {
    * nouvelle image ou un nouvel utilisateur. Long, suivi dans Services.
    */
   restart(project: Project): Promise<RunningPod> {
-    if (this.starting.has(project.id)) throw new ContainerRefusal('devcontainer_failed', 'This pod is already starting.')
+    if (this.starting.has(project.id)) return Promise.reject(new ContainerRefusal('devcontainer_failed', 'This pod is already starting.'))
     const pending = (async () => {
       this.forget(project.id)
       await this.delete(this.podName(project.id))
@@ -386,9 +392,9 @@ export class PodEnvironments {
     })
     const [user = '', , , , , home = '', shell = ''] = who.stdout.trim().split(':')
     pod.loginShell = shell || '/bin/sh'
-    if (!user) log('The image has no user with uid 1000: commands run without a home folder.')
+    if (!user) log(`The image has no user with uid ${POD_UID}: commands run without a home folder.`)
     else if (devcontainer.user && devcontainer.user !== user && devcontainer.user !== 'root') {
-      log(`The devcontainer.json asks for ${devcontainer.user}; the pod runs as ${user} (uid 1000), the owner of Solera's files.`)
+      log(`The devcontainer.json asks for ${devcontainer.user}; the pod runs as ${user} (uid ${POD_UID}), the owner of Solera's files.`)
     }
     const env = await bare.exec({ command: pod.loginShell, args: ['-lc', 'env'], cwd: '/', timeoutMs: 30_000 }).catch(() => null)
     const probed = parseEnv(env?.stdout ?? '')
