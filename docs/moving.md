@@ -200,31 +200,35 @@ kubectl -n solera exec solera-move -- sh -ec '
 
 Stream tar archives from the old machine into the pod. `kubectl exec -i` carries binary
 data unchanged; if `kubectl` only works on another host, put `ssh that-host` in front of
-it, the pipe goes through. The exclusions are the same as above.
+it, the pipe goes through. The exclusions are the same as above: build output is
+rebuilt on demand.
 
 ```bash
 POD="kubectl -n solera exec -i solera-move --"
-EXCLUDES=(--exclude=node_modules --exclude=target)
+
+# Ce que contient un dossier, sans le dossier lui-même : la racine d'un volume
+# n'appartient pas à node, et tar sortirait en erreur faute de pouvoir lui rendre ses
+# droits. Les arguments suivants filtrent le premier niveau (find).
+pack() {
+  local dir=$1; shift
+  (cd "$dir" && find . -mindepth 1 -maxdepth 1 "$@" -print0 \
+    | tar --null -T - -cf - --exclude=node_modules --exclude=target)
+}
 
 # Les données de Solera, sans l'application, Node ni les sauvegardes de la base.
-tar -C ~/.local/share/solera -cf - "${EXCLUDES[@]}" \
-  --exclude=./app --exclude=./node --exclude=./build --exclude='./solera.db.avant-*' . \
-  | $POD tar -C /home/node/.local/share/solera --no-overwrite-dir -xf -
+pack ~/.local/share/solera ! -name app ! -name node ! -name build ! -name 'solera.db.avant-*' \
+  | $POD tar -C /home/node/.local/share/solera -xf -
 
 # Les projets vont dans le volume workspace.
-tar -C ~/projects -cf - "${EXCLUDES[@]}" . | $POD tar -C /home/node/workspace --no-overwrite-dir -xf -
+pack ~/projects | $POD tar -C /home/node/workspace -xf -
 
 # L'historique et la connexion des CLI, l'identité git.
 tar -C ~ -cf - .claude .claude.json .codex .grok .local/share/opencode .gitconfig .config/gh \
-  | $POD tar -C /home/node --no-overwrite-dir -xf -
+  | $POD tar -C /home/node -xf -
 ```
 
 `~/.config/solera` stays behind: in the cluster, the configuration comes from the chart's
 `config` value.
-
-`--no-overwrite-dir` leaves the volumes' roots alone: they do not belong to `node`, and
-GNU tar, not running as root, would fail on them with `Cannot utime` and exit with
-status 2 while extracting every file.
 
 ### 6. Repoint
 
