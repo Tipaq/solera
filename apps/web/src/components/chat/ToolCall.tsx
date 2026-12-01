@@ -552,6 +552,9 @@ const ToolCallGroupInner = function ToolCallGroup({
   const row = (tool: ToolItem) => (
     <ToolCall key={tool.id} tool={tool} conversationId={conversationId} variant={style} onOpenChange={onOpenChange} />
   )
+  // Un fichier livré est pour le lecteur, pas un détail du travail : le repli des
+  // outils ne doit pas le cacher avec eux.
+  const delivered = folded ? tools.filter((tool) => tool.status === 'done' && isSoleraTool(tool.name, 'share_artifact')) : []
 
   return (
     <div
@@ -627,6 +630,9 @@ const ToolCallGroupInner = function ToolCallGroup({
             : tools.map(row)}
         </div>
       ) : null}
+      {delivered.map((tool) => (
+        <ArtifactBlock key={tool.id} tool={tool} />
+      ))}
     </div>
   )
 }
