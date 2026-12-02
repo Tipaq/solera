@@ -92,6 +92,7 @@ with an intact database. The PVCs the chart creates carry
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
 | `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
+| `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
@@ -121,6 +122,14 @@ through the `exec` API. The chart does not create that namespace; it needs:
 quota, network policy and admission rules that keep agents from reaching more.
 A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
 in CI and name it in `image`.
+
+With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
+each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine
+`<project>-dev`, raw TCP so that HMR WebSockets pass. Ports from `forwardPorts` and
+ports a dev server opens on all addresses are added as they appear and removed as they
+close. It needs the Tailscale operator, `services` (get, create, patch, delete) for
+the account, ingress to the pods from the operator's namespace, and the tag in the
+`tagOwners` of the tailnet ACL, owned by the operator's tag.
 
 ## Upgrade
 

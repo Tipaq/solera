@@ -3,15 +3,18 @@ import { readFileSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
 import { containerHomes, managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
+import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
 import { KubeApi, KubeError } from './api.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
+import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   INSTANCE_LABEL,
   podDevcontainerOf,
@@ -40,6 +43,11 @@ export interface PodSettings {
   workspaceClaim: string
   dataClaim: string
   memory: { request: string; limit: string }
+  /**
+   * Le tag Tailscale des aperçus (#309) ; null sans aperçu sur le tailnet. Il doit
+   * figurer dans les tagOwners de l'ACL, au nom de l'opérateur.
+   */
+  previewTag: string | null
 }
 
 /**
@@ -56,12 +64,13 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     workspaceClaim: 'solera-workspace',
     dataClaim: 'solera-data',
     memory: { request: env.SOLERA_ENVS_MEMORY_REQUEST || '512Mi', limit: env.SOLERA_ENVS_MEMORY_LIMIT || '4Gi' },
+    previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
   }
 }
 
 /** Ce que l'API dit d'un pod, réduit à ce qu'on lit. */
 export interface PodObject {
-  metadata: { name: string; labels?: Record<string, string>; deletionTimestamp?: string }
+  metadata: { name: string; uid?: string; labels?: Record<string, string>; deletionTimestamp?: string }
   spec?: { containers?: { volumeMounts?: { subPath?: string }[] }[] }
   status?: {
     phase?: string
@@ -100,6 +109,7 @@ export class PodEnvironments {
   /** Les homes de CLI que le pod d'un projet monte, par utilisateur. */
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
+  private readonly previews: PodPreviews | null
   private managedStore: ManagedDevcontainers | null = null
 
   constructor(
@@ -108,6 +118,7 @@ export class PodEnvironments {
     private readonly paths: Paths,
   ) {
     this.agents = new ContainerAgents(join(paths.data, 'container-agents'))
+    this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
   }
 
   /** Les pods d'environnement de ce cluster, si ce serveur tourne dans un pod qui en a le droit. */
@@ -237,7 +248,13 @@ export class PodEnvironments {
     return pending
   }
 
+  /** Les ports du pod d'un projet publiés sur le tailnet ; vide sans aperçu ou sans pod. */
+  forwardedPorts(projectId: string): ForwardedPortDto[] {
+    return this.previews?.list(projectId) ?? []
+  }
+
   forget(projectId: string): void {
+    this.previews?.unwatch(projectId)
     this.running.delete(projectId)
     this.failures.delete(projectId)
   }
@@ -253,8 +270,7 @@ export class PodEnvironments {
 
   /** La mémoire du conteneur (cgroup v2, sinon v1) et ses tables de sockets, pour Services. */
   async usage(podName: string): Promise<{ memoryBytes: number | null; tcp: string }> {
-    const pod: RunningPod = { name: podName, namespace: this.namespace, workspace: '/', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: this.settings.soleraUrl }
-    const result = await new PodEnvironment(pod, this.api).exec({
+    const result = await new PodEnvironment(this.bareRunning(podName), this.api).exec({
       command: '/bin/sh',
       args: ['-c', 'cat /sys/fs/cgroup/memory.current 2>/dev/null || cat /sys/fs/cgroup/memory/memory.usage_in_bytes; echo ---; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null'],
       cwd: '/',
@@ -338,6 +354,7 @@ export class PodEnvironments {
     }
     const ready = await this.waitReady(name, log)
     this.homes.set(project.id, mountedHomes(ready))
+    const uid = ready.metadata.uid
     const pod: RunningPod = {
       name,
       namespace: this.namespace,
@@ -348,7 +365,34 @@ export class PodEnvironments {
       soleraUrl: this.settings.soleraUrl,
     }
     await this.probe(pod, devcontainer, log)
+    if (this.previews && uid) {
+      // Vite refuse un nom d'hôte qu'il ne connaît pas : celui du tailnet en est un.
+      pod.env[VITE_ALLOWED_HOSTS] ??= '.ts.net'
+      this.previews.watch({
+        projectId: project.id,
+        workspacePath: project.workspacePath,
+        pod: { name, uid },
+        ports: portsConfigOf(configuration),
+        readSockets: () => this.sockets(name),
+      })
+    }
     return pod
+  }
+
+  /** Les tables de sockets d'un pod, pour l'aperçu. */
+  private async sockets(podName: string): Promise<string> {
+    const result = await new PodEnvironment(this.bareRunning(podName), this.api).exec({
+      command: '/bin/sh',
+      args: ['-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null'],
+      cwd: '/',
+      timeoutMs: 10_000,
+    })
+    return result.stdout
+  }
+
+  /** Un pod à qui l'on ne demande qu'une commande système : ni environnement, ni agent. */
+  private bareRunning(podName: string): RunningPod {
+    return { name: podName, namespace: this.namespace, workspace: '/', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: this.settings.soleraUrl }
   }
 
   /** Attend que le conteneur soit prêt ; lève dès qu'il est coincé (image introuvable, configuration refusée). */

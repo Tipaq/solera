@@ -582,6 +582,8 @@ export const fr: Catalog = {
   'web.port.error.port_taken': 'Le port {port} du dev container n’est pas servi sur cette machine : il y est déjà pris, et son requireLocalPort interdit un autre numéro.',
   'web.port.error.listen_failed': 'Le port {port} du dev container n’a pas pu être servi sur cette machine ({detail}).',
   'web.port.error.no_relay': 'Le port {port} du dev container ne peut pas être relayé : le conteneur n’a aucun de ces outils : {detail}.',
+  'web.port.error.loopback_only': 'Le port {port} du pod n’écoute que sur sa boucle locale, que l’aperçu du tailnet ne joint pas : lancez le serveur sur toutes les adresses (vite --host, next dev -H 0.0.0.0).',
+  'web.port.error.preview_failed': 'Le port {port} du pod n’est pas publié sur le tailnet : {detail}',
   'panel.noWorkspace': "Pas de répertoire de travail",
   'panel.tab.search': 'Recherche',
   'panel.search.placeholder': 'Chercher…',
