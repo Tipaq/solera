@@ -25,6 +25,9 @@ export type ChatRow =
   /** `complete` : la suite est close (texte repris, tour fini) et aucun appel n'y tourne. */
   | { kind: 'tool-group'; key: string; tools: ToolItem[]; complete: boolean }
 
+/** Partagé : une ligne de spawn sans livraison garde le même `delivered` d'un appel à l'autre. */
+const NOTHING_DELIVERED: ToolItem[] = []
+
 /**
  * Découpe un fil en lignes affichables.
  *
@@ -78,7 +81,7 @@ export function buildRows(
       // porte la validation que l'agent vient de demander, qu'un repli cacherait.
       if (isSpawnTool(item.name) || proposesCheck(item)) {
         flush()
-        rows.push({ kind: 'tool', key: item.id, tool: item, delivered: deliveries.get(item.id) ?? [] })
+        rows.push({ kind: 'tool', key: item.id, tool: item, delivered: deliveries.get(item.id) ?? NOTHING_DELIVERED })
       } else {
         run.push(item)
       }

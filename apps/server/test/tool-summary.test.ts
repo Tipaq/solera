@@ -278,6 +278,12 @@ test('outils : un fichier livré par un sous-agent remonte sous son appel, et so
   assert.deepEqual(spawn?.kind === 'tool' && spawn.delivered.map((entry) => entry.id), ['pdf', 'deep'])
   assert.ok(!main.some((row) => row.kind === 'tool-group' && row.tools.some((entry) => entry.id === 'pdf')), 'le partage lui-même reste dans le fil du sous-agent')
 
+  // Recalculé à chaque lot de deltas : sans livraison, la même référence, pour que ToolCall ne se redessine pas.
+  const bare = [call('solo', 'Agent', null)]
+  const [first] = buildRows(bare, null, false)
+  const [second] = buildRows(bare, null, false)
+  assert.ok(first?.kind === 'tool' && second?.kind === 'tool' && first.delivered === second.delivered)
+
   // Le fil d'un sous-agent ne porte que ses propres éléments : la table vient d'ailleurs.
   const own = buildRows([inner, pdf], 'outer', false, deliveries)
   const nested = own.find((row) => row.kind === 'tool' && row.tool.id === 'inner')
