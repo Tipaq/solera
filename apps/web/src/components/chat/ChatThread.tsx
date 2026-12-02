@@ -169,7 +169,7 @@ export const ChatThread = memo(function ChatThread({
           return <ToolCallGroup key={row.key} tools={row.tools} complete={row.complete} mayCollapse={mayCollapseTools} conversationId={conversationId} />
         }
         if (row.kind === 'tool') {
-          return <ToolCall key={row.key} tool={row.tool} conversationId={conversationId} />
+          return <ToolCall key={row.key} tool={row.tool} delivered={row.delivered} conversationId={conversationId} />
         }
 
         const item = row.item
