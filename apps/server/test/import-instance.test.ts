@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  cards,
   claudeAccounts,
   conversations,
   events,
@@ -68,7 +69,22 @@ test('une instance se verse dans une autre : projet commun fondu, utilisateur et
   write(join(source.dataDir, 'threads/c-cv/out/cv.pdf'), 'pdf')
   write(join(source.dataDir, 'memory/projects/p-srv/note.md'), 'du serveur')
   write(join(source.dataDir, 'memory/threads/user-serveur/MEMORY.md'), 'mémoire serveur')
-  write(join(target.dataDir, 'memory/threads/user-pc/MEMORY.md'), 'mémoire PC')
+  write(join(target.dataDir, 'memory/threads/user-pc/MEMORY.md'), '- mémoire PC\n')
+  write(join(source.dataDir, 'memory/projects/p-srv/MEMORY.md'), '- [Note](note.md) du serveur\n')
+  write(join(target.dataDir, 'memory/projects/p-pc/MEMORY.md'), '- [Autre](autre.md) du PC\n')
+
+  // Une carte #1 de chaque côté, dans le projet qui fond : celle de la source prend #2.
+  const card = (id: string, projectId: string, userId: string) => ({
+    id, projectId, number: 1, title: id, column: 'todo' as const, createdBy: userId, createdAt: 1, updatedAt: 1,
+  })
+  target.db.insert(cards).values(card('carte-pc', 'p-pc', 'user-pc')).run()
+  source.db.insert(cards).values(card('carte-srv', 'p-srv', 'user-serveur')).run()
+  source.sqlite
+    .prepare(
+      `INSERT INTO scheduled_tasks (id, project_id, user_id, name, agent, config, prompt, max_duration_minutes, created_at, updated_at)
+       VALUES ('tache', 'p-srv', 'user-serveur', 'tâche', 'claude', ?, 'go', 30, 1, 1)`,
+    )
+    .run(JSON.stringify({ agent: 'claude', account: 'acc-srv' }))
   const cwd = join(source.dataDir, 'threads/c-cv').replace(source.home, '/home/node')
   write(join(source.claudeHome, 'projects', transcriptFolderName(cwd), 's.jsonl'), '{}\n')
 
@@ -103,7 +119,21 @@ test('une instance se verse dans une autre : projet commun fondu, utilisateur et
   // Les fichiers suivent, rangés sous les identifiants de la cible, sans rien écraser.
   assert.equal(readFileSync(join(target.dataDir, 'threads/c-cv/out/cv.pdf'), 'utf8'), 'pdf')
   assert.equal(readFileSync(join(target.dataDir, 'memory/projects/p-pc/note.md'), 'utf8'), 'du serveur')
-  assert.equal(readFileSync(join(target.dataDir, 'memory/threads/user-pc/MEMORY.md'), 'utf8'), 'mémoire PC')
+  // Les index de mémoire se réunissent : l'agent voit les fiches des deux côtés.
+  assert.equal(readFileSync(join(target.dataDir, 'memory/threads/user-pc/MEMORY.md'), 'utf8'), '- mémoire PC\n\nmémoire serveur\n')
+  assert.equal(
+    readFileSync(join(target.dataDir, 'memory/projects/p-pc/MEMORY.md'), 'utf8'),
+    '- [Autre](autre.md) du PC\n\n- [Note](note.md) du serveur\n',
+  )
+  assert.deepEqual(
+    target.sqlite.prepare(`SELECT id, number FROM cards ORDER BY number`).all(),
+    [{ id: 'carte-pc', number: 1 }, { id: 'carte-srv', number: 2 }],
+  )
+  assert.match(report.notes.join('\n'), /#1 déjà pris, devient #2/)
+  assert.equal(
+    JSON.parse(target.sqlite.prepare(`SELECT config FROM scheduled_tasks`).pluck().get() as string).account,
+    'acc-pc',
+  )
   assert.ok(existsSync(join(target.claudeHome, 'projects', transcriptFolderName(cwd), 's.jsonl')))
 
   // Rejoué, l'import n'ajoute rien, index plein texte compris.
@@ -111,6 +141,7 @@ test('une instance se verse dans une autre : projet commun fondu, utilisateur et
   assert.deepEqual(again.errors, [])
   assert.ok(again.tables.every((t) => t.inserted === 0))
   assert.equal(again.files.copied, 0)
+  assert.equal(again.files.merged, 0)
   assert.equal(target.sqlite.prepare(`SELECT count(*) FROM search_messages`).pluck().get(), 1)
 })
 

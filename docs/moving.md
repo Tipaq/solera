@@ -296,8 +296,17 @@ skill library. Three things are matched rather than copied:
   CLI's own sign-in.
 
 A row whose key already exists here stays as it is, so running the import twice adds
-nothing. Conversation folders, attachments, artifacts, memory and Claude transcripts are
-copied next to this instance's, never over them.
+nothing. A card whose number is taken in a shared project takes the next free one (the
+command lists them); any other clash stops the import before anything is written.
+Configurations that name a Claude account (conversations, scheduled tasks, milestones)
+follow the account match.
+
+Conversation folders, attachments, artifacts, memory and Claude transcripts are copied
+next to this instance's, never over them. When both sides have a memory index
+(`MEMORY.md`), the other instance's lines are appended to this one's, so the agent sees
+both. In the Kubernetes move, step 5 already laid the old machine's `.claude` over the
+instance's: the instance's own transcripts are still there, and the import counts them
+as present. Worktrees are not imported: recreate them from their branch.
 
 The other instance must already use this instance's paths. One that comes from another
 machine is repointed first.

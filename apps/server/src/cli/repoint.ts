@@ -12,7 +12,7 @@ import {
   type RelocationCheck,
   type RelocationTargets,
 } from '../relocate/repoint.js'
-import { soleraAnswers } from '../relocate/service.js'
+import { soleraAnswers } from '../relocate/server-running.js'
 
 /**
  * Repointe une instance copiée depuis une autre machine, voir `relocate/repoint.ts`.

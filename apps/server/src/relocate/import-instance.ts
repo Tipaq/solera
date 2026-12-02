@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SqliteHandle } from '@solera/db'
 
 /**
@@ -17,8 +17,10 @@ import type { SqliteHandle } from '@solera/db'
  * - le compte Claude d'une conversation, retrouvé par son adresse. Les comptes, comme
  *   tous les secrets, sont chiffrés par la clé de chaque instance et ne voyagent pas.
  *
- * Une ligne dont la clé existe déjà dans la cible garde la version de la cible : l'import
- * se rejoue sans doubler. Les tables propres à l'instance (sessions de connexion,
+ * Une ligne dont la clé primaire existe déjà dans la cible garde la version de la cible :
+ * l'import se rejoue sans doubler. Une carte dont le numéro est déjà pris dans le projet
+ * prend le suivant ; tout autre conflit d'unicité arrête l'import plutôt que de perdre
+ * une ligne. Les tables propres à l'instance (sessions de connexion,
  * réglages, secrets, bibliothèque de skills) ne sont pas importées.
  *
  * La source doit déjà parler les chemins de la cible : une source venue d'une autre
@@ -52,14 +54,20 @@ const INSTANCE_TABLES = new Set([
 const PROJECT_SETTINGS_TABLES = new Set(['instructions', 'project_images', 'issue_sources'])
 
 /** Dossiers de données importés, rangés par identifiant de conversation, projet ou empreinte. */
-const DATA_DIRS = ['threads', 'attachments', 'artifacts', 'memory']
+const DATA_DIRS = ['threads', 'attachments', 'artifacts', 'memory', 'container-homes']
+
+/** L'index de la mémoire : quand les deux instances en ont un, il les réunit. */
+const MEMORY_INDEX = 'MEMORY.md'
 
 export interface ImportReport {
   /** Lignes ajoutées, et lignes laissées parce que leur clé existait déjà. */
   tables: { table: string; inserted: number; kept: number }[]
   /** Projets de la source et ce qu'ils deviennent. */
   projects: { name: string; source: string; target: string; merged: boolean }[]
-  files: { copied: number; kept: number }
+  /** Fichiers copiés, laissés parce que présents, ou réunis (index de mémoire). */
+  files: { copied: number; kept: number; merged: number }
+  /** Ce que l'import a dû changer pour faire entrer une ligne, à relire. */
+  notes: string[]
   /** Problèmes qui empêchent l'import (rien n'est écrit quand il y en a). */
   errors: string[]
 }
@@ -83,6 +91,15 @@ export interface ImportTargets {
 interface Column {
   name: string
   type: string
+  /** Position dans la clé primaire, 0 hors de la clé. */
+  pk: number
+}
+
+/** Ce qui, de la source, correspond à quelque chose de la cible : utilisateurs, projets, comptes. */
+interface Identities {
+  users: Map<string, string>
+  projects: Map<string, string>
+  accounts: Map<string, string>
 }
 
 function quote(name: string): string {
@@ -111,11 +128,15 @@ function columns(sqlite: SqliteHandle, table: string): Column[] {
   return sqlite.prepare(`PRAGMA table_info(${quote(table)})`).all() as Column[]
 }
 
-/** Colonnes qui désignent une ligne d'une autre table : clés étrangères, et les `*_id` sans contrainte. */
-function referencing(sqlite: SqliteHandle, table: string, target: 'users' | 'projects', names: string[]): Set<string> {
+/**
+ * Les colonnes d'une table qui désignent une ligne de `target` : ses clés étrangères, et
+ * celles qui en portent le nom habituel sans la contrainte (`artifacts.project_id`).
+ */
+function referencing(sqlite: SqliteHandle, table: string, target: 'users' | 'projects', usualNames: string[]): Set<string> {
   const fks = sqlite.prepare(`PRAGMA foreign_key_list(${quote(table)})`).all() as { table: string; from: string }[]
+  const cols = new Set(columns(sqlite, table).map((c) => c.name))
   const out = new Set(fks.filter((f) => f.table === target).map((f) => f.from))
-  for (const n of names) out.add(n)
+  for (const n of usualNames) if (cols.has(n)) out.add(n)
   return out
 }
 
@@ -128,7 +149,7 @@ function migrationCount(sqlite: SqliteHandle): number {
 }
 
 /** Fait correspondre utilisateurs, projets et comptes Claude de la source à ceux de la cible. */
-function matchIdentities(source: SqliteHandle, target: SqliteHandle, report: ImportReport) {
+function matchIdentities(source: SqliteHandle, target: SqliteHandle, report: ImportReport): Identities {
   const users = new Map<string, string>()
   const targetUsers = target.prepare(`SELECT id, username FROM users`).all() as { id: string; username: string }[]
   for (const u of source.prepare(`SELECT id, username FROM users`).all() as { id: string; username: string }[]) {
@@ -166,7 +187,8 @@ function matchIdentities(source: SqliteHandle, target: SqliteHandle, report: Imp
 }
 
 /**
- * Le compte Claude d'une conversation suit la correspondance par adresse. Sans
+ * Le compte Claude d'une configuration d'agent (conversation, tâche planifiée, jalon)
+ * suit la correspondance par adresse. Sans
  * correspondant, le champ part : la session prend la connexion du CLI, comme pour un
  * compte supprimé, sans le message d'erreur à chaque tour.
  */
@@ -189,13 +211,10 @@ function remapConfig(config: unknown, accounts: Map<string, string>): unknown {
  * Verse les lignes de la source dans la cible, en une transaction. À blanc, la
  * transaction est annulée après avoir compté, contraintes vérifiées.
  */
-function importRows(sources: ImportSources, targets: ImportTargets, report: ImportReport, dryRun: boolean): void {
-  const source = sources.sqlite
-  const target = targets.sqlite
-  const ids = matchIdentities(source, target, report)
-  if (report.errors.length > 0) return
+function importRows(source: SqliteHandle, target: SqliteHandle, ids: Identities, report: ImportReport, dryRun: boolean): void {
   const mapUser = (v: unknown) => (typeof v === 'string' ? (ids.users.get(v) ?? v) : v)
   const mapProject = (v: unknown) => (typeof v === 'string' ? (ids.projects.get(v) ?? v) : v)
+  const nextCardNumber = target.prepare(`SELECT coalesce(max(number), 0) + 1 FROM cards WHERE project_id = ?`).pluck()
 
   const sourceTables = new Set(tables(source).map((t) => t.name))
   const rollback = new Error('à blanc')
@@ -212,14 +231,18 @@ function importRows(sources: ImportSources, targets: ImportTargets, report: Impo
         if (INSTANCE_TABLES.has(table) || !sourceTables.has(table)) continue
         if (!virtual) violationsBefore.set(table, foreignKeyViolations(target, table))
         const sourceCols = new Set(columns(source, table).map((c) => c.name))
-        const cols = columns(target, table)
-          .map((c) => c.name)
-          .filter((c) => sourceCols.has(c))
+        const targetCols = columns(target, table).filter((c) => sourceCols.has(c.name))
+        const cols = targetCols.map((c) => c.name)
         if (cols.length === 0) continue
-        const userCols = referencing(target, table, 'users', cols.filter((c) => c === 'user_id' || c === 'owner_id'))
-        const projectCols = referencing(target, table, 'projects', cols.filter((c) => c === 'project_id'))
+        const userCols = referencing(target, table, 'users', ['user_id', 'owner_id'])
+        const projectCols = referencing(target, table, 'projects', ['project_id'])
+        const pk = targetCols.filter((c) => c.pk > 0).map((c) => c.name)
+        const exists =
+          pk.length > 0
+            ? target.prepare(`SELECT 1 FROM ${quote(table)} WHERE ${pk.map((c) => `${quote(c)} = ?`).join(' AND ')}`)
+            : null
         const insert = target.prepare(
-          `INSERT OR IGNORE INTO ${quote(table)} (${cols.map(quote).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+          `INSERT INTO ${quote(table)} (${cols.map(quote).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
         )
         let inserted = 0
         let kept = 0
@@ -234,16 +257,34 @@ function importRows(sources: ImportSources, targets: ImportTargets, report: Impo
             kept++
             continue
           }
-          const values = cols.map((c) => {
-            if (userCols.has(c)) return mapUser(row[c])
-            if (projectCols.has(c)) return mapProject(row[c])
-            if (table === 'conversations' && c === 'config') return remapConfig(row[c], ids.accounts)
-            return row[c]
-          })
-          if (insert.run(...values).changes > 0) {
-            inserted++
-            if (table === 'conversations') newConversations.add(row.id as string)
-          } else kept++
+          const value: Record<string, unknown> = {}
+          for (const c of cols) {
+            if (userCols.has(c)) value[c] = mapUser(row[c])
+            else if (projectCols.has(c)) value[c] = mapProject(row[c])
+            else if (c === 'config') value[c] = remapConfig(row[c], ids.accounts)
+            else value[c] = row[c]
+          }
+          if (exists?.get(...pk.map((c) => value[c]))) {
+            kept++
+            continue
+          }
+          try {
+            insert.run(...cols.map((c) => value[c]))
+          } catch (err) {
+            const code = (err as { code?: string }).code
+            if (table === 'cards' && code === 'SQLITE_CONSTRAINT_UNIQUE') {
+              // Le numéro est pris dans le projet de la cible : la carte prend le suivant.
+              const number = nextCardNumber.get(value.project_id) as number
+              report.notes.push(`carte « ${String(value.title)} » : #${String(value.number)} déjà pris, devient #${number}`)
+              value.number = number
+              insert.run(...cols.map((c) => value[c]))
+            } else if (code?.startsWith('SQLITE_CONSTRAINT')) {
+              report.errors.push(`${table} : ${(err as Error).message}`)
+              continue
+            } else throw err
+          }
+          inserted++
+          if (table === 'conversations') newConversations.add(row.id as string)
         }
         if (inserted > 0 || kept > 0) report.tables.push({ table, inserted, kept })
       }
@@ -257,6 +298,17 @@ function importRows(sources: ImportSources, targets: ImportTargets, report: Impo
   } catch (err) {
     if (err !== rollback) throw err
   }
+}
+
+/** Ajoute à l'index de la cible les lignes de celui de la source qu'il n'a pas. Vrai s'il change. */
+function mergeIndex(from: string, to: string, dryRun: boolean): boolean {
+  const present = new Set(readFileSync(to, 'utf8').split('\n'))
+  const missing = readFileSync(from, 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !present.has(line))
+  if (missing.length === 0) return false
+  if (!dryRun) appendFileSync(to, `\n${missing.join('\n')}\n`)
+  return true
 }
 
 /**
@@ -281,7 +333,8 @@ function copyTree(
       const rel = relative(from, path)
       const dest = join(to, options.rename ? options.rename(rel) : rel)
       if (existsSync(dest)) {
-        report.files.kept++
+        if (basename(dest) === MEMORY_INDEX && mergeIndex(path, dest, options.dryRun)) report.files.merged++
+        else report.files.kept++
         continue
       }
       report.files.copied++
@@ -303,7 +356,7 @@ export function importInstance(
   options: { dryRun?: boolean } = {},
 ): ImportReport {
   const dryRun = options.dryRun ?? false
-  const report: ImportReport = { tables: [], projects: [], files: { copied: 0, kept: 0 }, errors: [] }
+  const report: ImportReport = { tables: [], projects: [], files: { copied: 0, kept: 0, merged: 0 }, notes: [], errors: [] }
   const behind = migrationCount(targets.sqlite) - migrationCount(sources.sqlite)
   if (behind !== 0) {
     report.errors.push(
@@ -314,18 +367,14 @@ export function importInstance(
     return report
   }
 
-  importRows(sources, targets, report, dryRun)
+  const ids = matchIdentities(sources.sqlite, targets.sqlite, report)
+  if (report.errors.length > 0) return report
+  importRows(sources.sqlite, targets.sqlite, ids, report, dryRun)
   if (report.errors.length > 0) return report
 
   // Les dossiers rangés par identifiant suivent la correspondance : la mémoire d'un
   // projet fondu rejoint celle du projet de la cible, celle d'un utilisateur la sienne.
-  const renamed = new Map<string, string>()
-  for (const p of report.projects) if (p.merged) renamed.set(p.source, p.target)
-  const users = targets.sqlite.prepare(`SELECT id, username FROM users`).all() as { id: string; username: string }[]
-  for (const u of sources.sqlite.prepare(`SELECT id, username FROM users`).all() as { id: string; username: string }[]) {
-    const match = users.find((t) => t.username === u.username)
-    if (match && match.id !== u.id) renamed.set(u.id, match.id)
-  }
+  const renamed = new Map([...ids.projects, ...ids.users])
   const rename = (rel: string) =>
     rel
       .split(sep)
