@@ -1597,6 +1597,37 @@ export const attachments = sqliteTable(
 )
 
 /**
+ * Fichiers que l'agent livre à l'utilisateur par `share_artifact`.
+ *
+ * Distincts des pièces jointes, qui vont dans l'autre sens et suivent la suppression de
+ * leur fil : un artefact la **survit**. `conversation_id` n'a donc aucune clé étrangère,
+ * il ne sert qu'à retrouver le fil tant qu'il existe. Le contenu n'est pas ici : il vit
+ * sous `<data>/artifacts/`, une seule fois par empreinte, que partagent toutes les
+ * lignes de même contenu.
+ */
+export const artifacts = sqliteTable(
+  'artifacts',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id').notNull(),
+    /** Projet du fil au moment du partage, null pour un fil libre : il porte la visibilité. */
+    projectId: text('project_id'),
+    /** Propriétaire du fil : seul à voir l'artefact d'un fil libre ou d'un projet privé. */
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    filename: text('filename').notNull(),
+    /** Déterminé par le contenu, jamais par le nom. */
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    caption: text('caption'),
+    createdAt: timestamp('created_at').notNull(),
+  },
+  (t) => [index('idx_artifacts_conversation').on(t.conversationId), index('idx_artifacts_sha256').on(t.sha256)],
+)
+
+/**
  * Abonnements Web Push, un par appareil et par compte.
  *
  * L'`endpoint` fourni par le navigateur identifie l'abonnement de façon unique : c'est

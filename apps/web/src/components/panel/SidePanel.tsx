@@ -1,5 +1,5 @@
 import { TooltipButton } from '@solera/ui'
-import { Bot, ChevronLeft, FileCode, GitCompare, Globe, Search, SquareKanban, SquareTerminal, X, Zap } from 'lucide-react'
+import { Bot, ChevronLeft, FileCode, FileText, GitCompare, Globe, Search, SquareKanban, SquareTerminal, X, Zap } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
 import type { BackgroundWork } from '../../lib/background'
@@ -41,6 +41,8 @@ import { SearchPane } from './SearchPane'
 import { TerminalsPane } from './TerminalsPane'
 import { ProjectPane, type ProjectPaneSession } from './ProjectPane'
 import { WebPane } from './WebPane'
+import { ArtifactPane } from './ArtifactPane'
+import { useArtifactPane } from '../../lib/artifact-pane'
 import { useWebPane, type PortsSource } from '../../lib/web-pane'
 import { QuickOpen } from './QuickOpen'
 import { HeaderBand } from '../HeaderBand'
@@ -145,6 +147,7 @@ export const SidePanel = memo(function SidePanel({
   // La vue *Web* n'existe que tant qu'une page y est ouverte. Elle ne dépend d'aucun
   // dossier : un fil libre qui cherche sur le web en a autant besoin qu'un autre.
   const hasWeb = useWebPane(scope) !== null
+  const hasArtifact = useArtifactPane(scope) !== null
   const projectEnvironment = useProjectEnvironments(hasWeb && !environment ? (projectId ?? undefined) : undefined).data?.default
   // Une session confinée a son propre conteneur (#145), dont les ports ne sont pas ceux du projet.
   const sessionEnvironment = environment ?? projectEnvironment
@@ -164,6 +167,8 @@ export const SidePanel = memo(function SidePanel({
   const rootOnlyTab = worktreeView && (chosenTab === 'terminals' || chosenTab === 'actions')
   const tab: PanelTab = chosenTab === 'web'
     ? hasWeb ? 'web' : hasWorkspace ? 'files' : 'agents'
+    : chosenTab === 'artifact'
+    ? hasArtifact ? 'artifact' : hasWorkspace ? 'files' : 'agents'
     : !hasWorkspace
       ? 'agents'
       : rootOnlyTab
@@ -378,6 +383,7 @@ export const SidePanel = memo(function SidePanel({
         showRootViews={!worktreeView}
         hasConversation={Boolean(conversationId)}
         hasWeb={hasWeb}
+        hasArtifact={hasArtifact}
         agentBadge={subAgents.filter((entry) => entry.status === 'running').length + background.length}
         projectBadge={reviewCount}
         projectId={projectId}
@@ -499,6 +505,12 @@ export const SidePanel = memo(function SidePanel({
         </div>
       ) : null}
 
+      {hasArtifact ? (
+        <div className={cx('min-h-0 min-w-0 flex-1 overflow-hidden', tab === 'artifact' ? 'flex' : 'hidden')}>
+          <ArtifactPane scope={scope} />
+        </div>
+      ) : null}
+
       {/* Poignée de largeur sur le bord gauche, grand écran seulement : au doigt le
           panneau occupe tout l'écran, il n'y a rien à ajuster. */}
       <div
@@ -544,7 +556,7 @@ export const SidePanel = memo(function SidePanel({
  * *Agent* et *Projet*. Sur un fil libre il ne reste qu'*Agent* — sans board, *Projet*
  * n'a rien à montrer — et le trait n'a donc rien à séparer.
  */
-function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, hasConversation, hasWeb, agentBadge, projectBadge, projectId }: {
+function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, hasConversation, hasWeb, hasArtifact, agentBadge, projectBadge, projectId }: {
   /** Vrai quand cette rangée *est* le segment de bande du panneau, à sa hauteur. */
   band: boolean
   /** Le panneau recouvre le bouton du fil : il porte alors sa propre fermeture. */
@@ -559,6 +571,8 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
   hasConversation: boolean
   /** Une page est ouverte dans la vue *Web* : son onglet n'existe qu'alors. */
   hasWeb: boolean
+  /** Un artefact est ouvert dans la vue *Artefact*. */
+  hasArtifact: boolean
   agentBadge: number
   /** Cartes du projet en attente de relecture. */
   projectBadge: number
@@ -603,6 +617,13 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
           {hasWorkspace || hasConversation ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
           <Tab icon={<Globe size={15} />} label={t('panel.tab.web')} keepLabel={!band}
             active={tab === 'web'} onSelect={() => setPanelTab('web')} />
+        </>
+      ) : null}
+      {hasArtifact ? (
+        <>
+          {hasWorkspace || hasConversation || hasWeb ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
+          <Tab icon={<FileText size={15} />} label={t('panel.tab.artifact')} keepLabel={!band}
+            active={tab === 'artifact'} onSelect={() => setPanelTab('artifact')} />
         </>
       ) : null}
     </>
