@@ -176,33 +176,29 @@ export class PodPreviews {
   list(projectId: string): ForwardedPortDto[] {
     const watch = this.watches.get(projectId)
     if (!watch) return []
-    const published = watch.applied.map((port): ForwardedPortDto => {
+    const entry = (port: number, published: boolean): ForwardedPortDto => {
       const attributes = attributesFor(watch.target.ports, port)
       const protocol = attributes.protocol ?? 'http'
+      const host = published ? watch.host : null
       return {
         containerPort: port,
         host: null,
-        hostPort: watch.host ? port : null,
+        hostPort: host ? port : null,
         label: attributes.label ?? null,
         protocol,
-        source: watch.detected.has(port) ? 'detected' : 'config',
+        source: !published || watch.detected.has(port) ? 'detected' : 'config',
         remapped: false,
-        error: watch.failure ? { code: 'preview_failed', detail: watch.failure } : null,
-        url: watch.host ? `${protocol}://${watch.host}:${port}/` : null,
+        error: !published
+          ? { code: 'loopback_only', detail: '' }
+          : watch.failure && !host
+            ? { code: 'preview_failed', detail: watch.failure }
+            : null,
+        url: host ? `${protocol}://${host}:${port}/` : null,
       }
-    })
-    const local = watch.loopbackOnly.map((port): ForwardedPortDto => ({
-      containerPort: port,
-      host: null,
-      hostPort: null,
-      label: attributesFor(watch.target.ports, port).label ?? null,
-      protocol: attributesFor(watch.target.ports, port).protocol ?? 'http',
-      source: 'detected',
-      remapped: false,
-      error: { code: 'loopback_only', detail: '' },
-      url: null,
-    }))
-    return [...published, ...local].sort((a, b) => a.containerPort - b.containerPort)
+    }
+    return [...watch.applied.map((port) => entry(port, true)), ...watch.loopbackOnly.map((port) => entry(port, false))].sort(
+      (a, b) => a.containerPort - b.containerPort,
+    )
   }
 
   private async tick(watch: Watch): Promise<void> {
@@ -211,7 +207,10 @@ export class PodPreviews {
     } catch (err) {
       watch.failure = err instanceof KubeError ? `Kubernetes answered ${err.status}: ${err.message}` : (err as Error).message
     }
-    if (!watch.stopped) watch.timer = setTimeout(() => void this.tick(watch), this.pollMs)
+    if (!watch.stopped) {
+      watch.timer = setTimeout(() => void this.tick(watch), this.pollMs)
+      watch.timer.unref()
+    }
   }
 
   private async sync(watch: Watch): Promise<void> {
@@ -226,7 +225,12 @@ export class PodPreviews {
       if (published.length === 0) {
         await this.api.request('DELETE', path, undefined, { missingOk: true })
       } else {
-        const patched = await this.api.request('PATCH', path, { spec: { ports: servicePorts(published) } }, { missingOk: true, contentType: 'application/merge-patch+json' })
+        // Le propriétaire aussi : un Service resté d'un pod précédent passe au nouveau, au lieu d'être emporté avec l'ancien.
+        const patch = {
+          metadata: { ownerReferences: [{ apiVersion: 'v1', kind: 'Pod', name: target.pod.name, uid: target.pod.uid }] },
+          spec: { ports: servicePorts(published) },
+        }
+        const patched = await this.api.request('PATCH', path, patch, { missingOk: true, contentType: 'application/merge-patch+json' })
         if (!patched) {
           const manifest = previewServiceManifest({
             name,

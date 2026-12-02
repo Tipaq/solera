@@ -187,7 +187,12 @@ export function containerPortOf(
   if (!port) return null
   if (port.url) {
     // Publié ailleurs que sur cette machine (la machine d'un pod sur le tailnet, #309).
-    return { port, served: new URL(`${parsed.pathname}${parsed.search}${parsed.hash}`, port.url).href }
+    // Le chemin s'affecte : lu comme relatif, un `//hôte/…` changerait d'hôte.
+    const served = new URL(port.url)
+    served.pathname = parsed.pathname
+    served.search = parsed.search
+    served.hash = parsed.hash
+    return { port, served: served.href }
   }
   if (port.hostPort === null) return { port, served: null }
   const served = new URL(parsed.href)

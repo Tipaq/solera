@@ -293,6 +293,7 @@ export class PodEnvironments {
   }
 
   private async start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    this.previews?.unwatch(project.id)
     this.running.delete(project.id)
     const journal: string[] = []
     this.journals.set(project.id, journal)

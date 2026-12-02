@@ -129,7 +129,9 @@ each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, 
 ports a dev server opens on all addresses are added as they appear and removed as they
 close. It needs the Tailscale operator, `services` (get, create, patch, delete) for
 the account, ingress to the pods from the operator's namespace, and the tag in the
-`tagOwners` of the tailnet ACL, owned by the operator's tag.
+`tagOwners` of the tailnet ACL, owned by the operator's tag (`"tag:solera-dev":
+["tag:k8s-operator"]`), with an ACL rule that opens it to the devices that preview
+(their ports, or `*`). A device outside that rule is refused.
 
 ## Upgrade
 
