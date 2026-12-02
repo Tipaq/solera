@@ -150,6 +150,11 @@ environments:
   # toujours : sans elle, l'API reprend la limite et le quota s'épuise vite.
   memoryRequest: 512Mi
   memoryLimit: 4Gi
+  # L'aperçu des serveurs de dev sur le tailnet (#309) : un Service LoadBalancer de
+  # l'opérateur Tailscale par pod, `<projet>-dev` sur le tailnet, en TCP brut. Il
+  # faut l'opérateur dans le cluster, et le tag dans les tagOwners de l'ACL, possédé
+  # par le tag de l'opérateur. Vide : pas d'aperçu.
+  previewTag: ""
 
 # L'image tourne en tant qu'utilisateur `node` (uid 1000), déjà pourvu d'un HOME
 # inscriptible. fsGroup aligne la propriété des volumes montés sur ce compte.

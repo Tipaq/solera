@@ -344,7 +344,7 @@ export class EnvironmentInventory {
         diskBytes: null,
         imageBytes: null,
         ports: [],
-        forwardedPorts: [],
+        forwardedPorts: pods.forwardedPorts(project.id),
         startedAt: pod?.status?.startTime ? Date.parse(pod.status.startTime) || null : null,
         companions: [],
         containerIds: pod ? [name] : [],

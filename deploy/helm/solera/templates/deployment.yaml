@@ -119,6 +119,10 @@ spec:
               value: {{ .Values.environments.memoryRequest | quote }}
             - name: SOLERA_ENVS_MEMORY_LIMIT
               value: {{ .Values.environments.memoryLimit | quote }}
+            {{- with .Values.environments.previewTag }}
+            - name: SOLERA_ENVS_PREVIEW_TAG
+              value: {{ . | quote }}
+            {{- end }}
             {{- else }}
             - name: SOLERA_ENVS
               value: "off"

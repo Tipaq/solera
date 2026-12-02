@@ -706,6 +706,17 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
       </Badge>
     )
   }
+  if (port.url) {
+    // Publié sur le tailnet (#309) : le lien s'ouvre tel quel, du PC comme du téléphone.
+    const host = new URL(port.url).hostname
+    return (
+      <Badge tone="accent">
+        <a href={port.url} target="_blank" rel="noreferrer" title={port.label ?? port.url} className="inline-flex items-center gap-0.5 hover:underline">
+          {`${name} → ${host}`}<ArrowUpRight size={11} aria-hidden />
+        </a>
+      </Badge>
+    )
+  }
   if (port.hostPort === null) return <Badge>{name}</Badge>
   return (
     <Badge tone="accent">

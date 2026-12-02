@@ -4,7 +4,7 @@ description: Solera, plateforme de développement agentique (Fastify + SQLite + 
 type: application
 
 # Version du chart : à incrémenter à chaque changement des templates.
-version: 0.5.0
+version: 0.6.0
 # Version applicative par défaut, sert de tag d'image quand image.tag est vide.
 # À relever avec chaque version de Solera qui touche au chart.
 appVersion: "0.22.0"

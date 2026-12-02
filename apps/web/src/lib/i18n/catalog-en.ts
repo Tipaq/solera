@@ -592,6 +592,8 @@ export const en = {
   'web.port.error.port_taken': 'Port {port} of the dev container is not served on this machine: it is already taken here, and its requireLocalPort forbids another number.',
   'web.port.error.listen_failed': 'Port {port} of the dev container could not be served on this machine ({detail}).',
   'web.port.error.no_relay': 'Port {port} of the dev container cannot be relayed: the container has none of these tools: {detail}.',
+  'web.port.error.loopback_only': 'Port {port} of the pod only listens on its loopback address, which the tailnet preview cannot reach: start the server on all addresses (vite --host, next dev -H 0.0.0.0).',
+  'web.port.error.preview_failed': 'Port {port} of the pod is not published on the tailnet: {detail}',
   'panel.noWorkspace': 'No working directory',
   'panel.tab.search': 'Search',
   'panel.search.placeholder': 'Search…',

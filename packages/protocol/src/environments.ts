@@ -121,8 +121,17 @@ export interface ForwardedPortDto {
    * Pourquoi il n'est pas joignable : pris sur l'hôte alors que `requireLocalPort` le
    * veut à son numéro, aucune écoute possible, ou aucun outil de relais dans le
    * conteneur. `detail` est le message système, ou la liste des outils cherchés.
+   *
+   * Dans un pod (#309) : `loopback_only`, le serveur n'écoute que sur la boucle locale
+   * du pod, que le Service ne joint pas ; `preview_failed`, l'opérateur Tailscale n'a
+   * pas pu publier la machine, `detail` dit pourquoi.
    */
-  error: { code: 'port_taken' | 'listen_failed' | 'no_relay'; detail: string } | null
+  error: { code: 'port_taken' | 'listen_failed' | 'no_relay' | 'loopback_only' | 'preview_failed'; detail: string } | null
+  /**
+   * L'adresse où l'ouvrir quand ce n'est pas `localhost:hostPort` : la machine du
+   * tailnet qui publie les ports d'un pod (#309). Absente ou null ailleurs.
+   */
+  url?: string | null
 }
 
 /**
