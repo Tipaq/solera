@@ -48,8 +48,26 @@ cpSync(join(root, 'deploy/config.example.toml'), join(out, 'deploy/config.exampl
 cpSync(join(root, 'install.sh'), join(out, 'install.sh'))
 
 const serverPkg = JSON.parse(readFileSync(join(root, 'apps/server/package.json'), 'utf8'))
+
+/**
+ * La version que le lockfile a posée, et non la plage de package.json : `npm install`
+ * dans l'arbre distribué n'a pas de lockfile, et un `^0.3.301` y devient la dernière
+ * version publiée. C'est ainsi que la v0.24.0 a embarqué le SDK Claude 0.3.333, qui
+ * exige un Claude Code plus récent que celui que Solera installe (PREFERRED_CLI_RELEASES).
+ */
+function lockedVersion(name) {
+  const manifest = join(root, 'apps/server/node_modules', name, 'package.json')
+  if (!existsSync(manifest)) {
+    console.error(`dépendance non installée: ${name} (lancer \`pnpm install --frozen-lockfile\` d'abord)`)
+    process.exit(1)
+  }
+  return JSON.parse(readFileSync(manifest, 'utf8')).version
+}
+
 const dependencies = Object.fromEntries(
-  Object.entries(serverPkg.dependencies).filter(([, spec]) => !spec.startsWith('workspace:')),
+  Object.entries(serverPkg.dependencies)
+    .filter(([, spec]) => !spec.startsWith('workspace:'))
+    .map(([name]) => [name, lockedVersion(name)]),
 )
 
 const version = (process.env.SOLERA_VERSION ?? 'dev').replace(/^v/, '')

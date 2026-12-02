@@ -89,7 +89,9 @@ with an intact database. The PVCs the chart creates carry
 | `storage.home.enabled` | `true` | the whole HOME |
 | `storage.home.size` | `2Gi` | 10Gi or more if agents install runtimes with mise |
 | `storage.workspace.enabled` | `true` | your git repositories |
-| `automountServiceAccountToken` | `false` | Solera does not call the Kubernetes API |
+| `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
+| `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
+| `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
@@ -98,6 +100,32 @@ Behind an ingress, set `publicUrl` in `config`: without it, absolute links are
 derived from the `Host` header.
 
 Every other value is commented in `values.yaml`.
+
+## Dev containers as pods
+
+Docker is not in the cluster: with `environments.enabled`, a project's dev container
+runs as a pod of its own in `environments.namespace`, on the image its
+`devcontainer.json` names (ADR 0002). Agents, terminals and dev servers run there
+through the `exec` API. The chart does not create that namespace; it needs:
+
+- the namespace, with Pod Security `restricted`: pods run as uid 1000, the owner of
+  Solera's files;
+- two PVCs named `solera-workspace` and `solera-data` there, bound to the same storage
+  as Solera's `workspace` and `data` volumes: a pod mounts the project and its
+  worktrees at the same paths as in Solera, by `subPath` only;
+- `serviceAccount.name`, an account with `pods` (get, list, watch, create, delete),
+  `pods/exec` (create, get) and `pods/log` (get) in that namespace;
+- egress from those pods to Solera's Service, where agents reach its MCP server.
+
+`Tipaq/server-infra` (`kubernetes/apps/solera/envs/`) is a worked example, with the
+quota, network policy and admission rules that keep agents from reaching more.
+A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
+in CI and name it in `image`.
+
+## Move an existing instance in
+
+To bring sessions, cards, memory and repositories over from another machine, see
+[Move an instance to another machine](../../../docs/moving.md#into-a-kubernetes-pod).
 
 ## Upgrade
 

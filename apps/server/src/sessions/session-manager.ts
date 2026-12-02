@@ -93,6 +93,8 @@ import { sessionScope, type SessionScopeInput } from '../environments/confined/s
 import { Environments, environmentOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
 import { Devcontainers } from '../environments/devcontainer/containers.js'
+import { nativeConfinement } from '../environments/confined/native.js'
+import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
@@ -272,7 +274,12 @@ export class SessionManager {
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
     this.statusBus.setMaxListeners(200)
-    this.environments = new Environments(db, new Devcontainers(config.paths, config.server))
+    this.environments = new Environments(
+      db,
+      new Devcontainers(config.paths, config.server),
+      nativeConfinement,
+      PodEnvironments.inCluster(config.paths, config.server),
+    )
   }
 
   /**
@@ -1598,6 +1605,7 @@ export class SessionManager {
         agent: { kind: conversation.agent, binary: adapter.binary, version },
         cwd: this.resolveCwd(conversation),
         onLog: notices.onLog,
+        userId: conversation.userId,
       })
       notices.ready()
     } catch (err) {

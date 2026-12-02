@@ -233,7 +233,7 @@ function PeerMessage({
  * Pièces jointes d'un message. Les images sont montrées, le reste devient un lien de
  * téléchargement : le chemin transmis à l'agent n'a pas à apparaître dans le fil.
  */
-function Attachments({
+export function Attachments({
   images,
   files,
 }: {
