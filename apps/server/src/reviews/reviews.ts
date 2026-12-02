@@ -28,6 +28,7 @@ import type { AppContext } from '../http/context.js'
 import { Refusal } from '../sessions/refusal.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import { resolveConversationCwd } from '../workspace.js'
+import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
 
 const run = promisify(execFile)
@@ -101,11 +102,6 @@ export class Reviews {
 
     const cwd = resolveConversationCwd(this.ctx.db, requester)
     if (!cwd) throw new Refusal('Cette session n’a pas de répertoire de travail : il n’y a pas de branche à relire.')
-    const branch = await gitLine(cwd, ['symbolic-ref', '--short', '-q', 'HEAD'])
-    const localHead = await gitLine(cwd, ['rev-parse', 'HEAD'])
-    if (!branch || !localHead) {
-      throw new Refusal('Ton arbre n’est sur aucune branche (HEAD détachée, ou pas un dépôt) : la revue relit une branche.')
-    }
 
     let pr
     try {
@@ -117,14 +113,10 @@ export class Reviews {
     if (pr.state !== 'OPEN') {
       throw new Refusal(`La PR #${pr.number} est ${pr.state === 'MERGED' ? 'déjà fusionnée' : 'fermée'} : il n'y a rien à relire.`)
     }
-    if (pr.head !== branch) {
+    const tree = await this.authorTree(requester, project, cwd, pr.head, pr.number)
+    if (pr.headSha !== tree.head) {
       throw new Refusal(
-        `La PR #${pr.number} propose la branche « ${pr.head} », et ton arbre est sur « ${branch} » : la revue relirait autre chose que ton travail. Signale la PR de ta branche.`,
-      )
-    }
-    if (pr.headSha !== localHead) {
-      throw new Refusal(
-        `Ta branche n'est pas poussée jusqu'à ton dernier commit (la PR s'arrête à ${pr.headSha.slice(0, 8)}, ton arbre est à ${localHead.slice(0, 8)}). Pousse, puis rappelle request_review.`,
+        `Ta branche n'est pas poussée jusqu'à ton dernier commit (la PR s'arrête à ${pr.headSha.slice(0, 8)}, ton arbre est à ${tree.head.slice(0, 8)}). Pousse, puis rappelle request_review.`,
       )
     }
     // Une carte enfant se fusionne dans la branche de sa parente, jamais directement dans
@@ -140,7 +132,7 @@ export class Reviews {
         `La carte #${card.number} appartient à une carte parente : sa PR doit viser la branche \`${expected}\`, et la #${pr.number} vise \`${pr.base}\`. Change sa base (\`gh pr edit ${pr.number} --base ${expected}\`), rebase ta branche dessus si besoin, pousse, puis rappelle request_review.`,
       )
     }
-    const dirty = await gitLine(cwd, ['status', '--porcelain', '--untracked-files=no'])
+    const dirty = await gitLine(tree.path, ['status', '--porcelain', '--untracked-files=no'])
     if (dirty) {
       throw new Refusal(
         'Ton arbre a des modifications non commitées : la revue y lance les vérifications, et elle relirait autre chose que la PR. Commite et pousse, ou mets-les de côté, puis rappelle request_review.',
@@ -177,7 +169,7 @@ export class Reviews {
         .run()
       let reviewer: ConversationRow
       try {
-        reviewer = await this.launchReviewer(id, requester, project, card)
+        reviewer = await this.launchReviewer(id, requester, project, card, tree.worktreeId)
       } catch (err) {
         // Pas de ligne orpheline : un nouvel appel doit pouvoir relancer la revue.
         this.ctx.db.delete(cardReviews).where(eq(cardReviews.id, id)).run()
@@ -236,6 +228,40 @@ export class Reviews {
       `Revue relancée sur la PR #${pr.number}, tour ${round} sur ${existing.maxRounds}.`,
       "Termine ton tour ; le verdict t'arrivera en message. N'écris rien dans l'arbre tant qu'elle relit.",
     ].join('\n')
+  }
+
+  /**
+   * L'arbre de l'auteure où la branche de la PR est extraite : son répertoire de travail
+   * d'abord, puis les worktrees Solera qui lui sont rattachés (#323). Une session lancée à
+   * la racine qui crée son arbre par `create_worktree` y travaille sans y avoir son cwd,
+   * et c'est là que la revue doit relire.
+   */
+  private async authorTree(
+    requester: ConversationRow,
+    project: ProjectRow,
+    cwd: string,
+    head: string,
+    prNumber: number,
+  ): Promise<{ path: string; head: string; worktreeId: string | null }> {
+    const candidates = [
+      { path: cwd, worktreeId: requester.worktreeId },
+      ...linkedWorktrees(this.ctx.db, requester.id, project.id)
+        .filter((tree) => tree.path !== cwd)
+        .map((tree) => ({ path: tree.path, worktreeId: tree.id })),
+    ]
+    const seen: string[] = []
+    for (const candidate of candidates) {
+      const branch = await gitLine(candidate.path, ['symbolic-ref', '--short', '-q', 'HEAD'])
+      if (branch === head) {
+        const local = await gitLine(candidate.path, ['rev-parse', 'HEAD'])
+        if (local) return { ...candidate, head: local }
+      }
+      seen.push(branch ? `« ${branch} »` : 'aucune branche (HEAD détachée, ou pas un dépôt)')
+    }
+    const where = candidates.length === 1 ? `ton arbre est sur ${seen[0]}` : `tes arbres sont sur ${seen.join(', ')}`
+    throw new Refusal(
+      `La PR #${prNumber} propose la branche « ${head} », et ${where} : la revue relirait autre chose que ton travail. Signale la PR de ta branche, ou crée ton arbre par create_worktree.`,
+    )
   }
 
   // --- submit_review, par la revue -------------------------------------------------
@@ -460,6 +486,7 @@ export class Reviews {
     author: ConversationRow,
     project: ProjectRow,
     card: { id: string; number: number; title: string },
+    worktreeId: string | null,
   ): Promise<ConversationRow> {
     const review = this.ctx.db.select().from(cardReviews).where(eq(cardReviews.id, reviewId)).get()!
     const config = await this.reviewerConfig(author.agent, project, author.userId)
@@ -470,7 +497,7 @@ export class Reviews {
         userId: author.userId,
         agent: author.agent,
         config,
-        worktreeId: author.worktreeId,
+        worktreeId,
         cardId: card.id,
         title: `Revue de la PR #${review.prNumber} (#${card.number})`,
         origin: null,
