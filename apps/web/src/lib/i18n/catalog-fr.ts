@@ -2337,7 +2337,6 @@ export const fr: Catalog = {
   'terminal.empty.title': 'Aucun terminal ouvert',
   'terminal.empty.inWorktree': 'Il s’ouvre dans le worktree de cette conversation.',
   'terminal.empty.atRoot': 'Il s’ouvre à la racine du projet.',
-  'terminal.dir.workspace': 'workspace',
   'terminal.interrupted': 'Shell interrompu par un redémarrage du serveur. Son dernier écran est affiché.',
   'terminal.relaunch': 'Relancer ici',
 

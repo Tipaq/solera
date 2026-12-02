@@ -2341,7 +2341,6 @@ export const en = {
   'terminal.empty.title': 'No terminal open',
   'terminal.empty.inWorktree': 'It opens in this conversation’s worktree.',
   'terminal.empty.atRoot': 'It opens at the project root.',
-  'terminal.dir.workspace': 'workspace',
   'terminal.interrupted': 'Shell interrupted by a server restart. Its last screen is shown.',
   'terminal.relaunch': 'Relaunch here',
 

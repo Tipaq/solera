@@ -141,7 +141,7 @@ export const SidePanel = memo(function SidePanel({
   // clignoter ; un arbre, lui, est toujours dans un dépôt.
   const hasGit = worktreeView || project === undefined || project.git !== null
   const workspaceLabel = hasWorkspace
-    ? [projectName, (worktreeView ? worktree.name : workspaceName) ?? t('terminal.dir.workspace')].filter(Boolean).join(' · ')
+    ? [projectName, (worktreeView ? worktree.name : workspaceName) ?? t('worktree.root.label')].filter(Boolean).join(' · ')
     : t('panel.noWorkspace')
   const chosenTab = usePanelTab()
   // La vue *Web* n'existe que tant qu'une page y est ouverte. Elle ne dépend d'aucun
