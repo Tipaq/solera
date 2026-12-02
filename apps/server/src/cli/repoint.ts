@@ -1,4 +1,3 @@
-import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -13,6 +12,7 @@ import {
   type RelocationCheck,
   type RelocationTargets,
 } from '../relocate/repoint.js'
+import { soleraAnswers } from '../relocate/server-running.js'
 
 /**
  * Repointe une instance copiée depuis une autre machine, voir `relocate/repoint.ts`.
@@ -40,7 +40,7 @@ async function main(): Promise<number> {
   if (mappings.length === 0) throw new Error('Au moins un --map ANCIEN=NOUVEAU est nécessaire.')
 
   const config = loadConfig()
-  if (!values.check && !values.force && (await listening(config.server.host, config.server.port))) {
+  if (!values.check && !values.force && (await soleraAnswers(config.server.host, config.server.port))) {
     throw new Error(
       `Solera répond sur ${config.server.host}:${config.server.port} : arrête le service d'abord (--force pour passer outre).`,
     )
@@ -102,16 +102,6 @@ function printCheck(check: RelocationCheck): boolean {
     check.staleClaudeDirs.length === 0
   console.log(ok ? '  ✓ tout est en place' : '  Des points bloquent, voir ci-dessus.')
   return ok
-}
-
-function listening(host: string, port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect({ host, port })
-    socket.setTimeout(1000)
-    socket.once('connect', () => (socket.destroy(), resolve(true)))
-    socket.once('timeout', () => (socket.destroy(), resolve(false)))
-    socket.once('error', () => resolve(false))
-  })
 }
 
 main().then(

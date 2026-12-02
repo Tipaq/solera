@@ -121,9 +121,9 @@ repointing always applies the longest match.
 
 The examples use the release `solera` in the namespace `solera`, as in the
 [chart's README](../deploy/helm/solera/README.md). The image must ship
-`server/cli/repoint.js` (`kubectl -n solera exec deploy/solera -- ls /app/server/cli`).
-The copy is laid over what the volumes already hold: Solera's database is replaced, the
-files of the previous instance that the copy does not overwrite stay where they are.
+`server/cli/repoint.js` and `server/cli/import-instance.js` (`kubectl -n solera exec deploy/solera -- ls /app/server/cli`).
+The copy is laid over what the volumes already hold: Solera's database is replaced, and
+[step 7](#7-keep-what-the-instance-already-held) imports back what the instance held.
 
 ### 1. Stop the old instance
 
@@ -187,16 +187,17 @@ kubectl -n solera wait --for=condition=Ready pod/solera-move --timeout=300s
 
 ### 4. Set the old contents aside
 
-Keep the `home` and `data` volumes as they were, in case you need them back, and remove
-the database files so that no stale WAL is replayed on the copied database. The archive
-lands in the `home` volume: check with `du` that the disk under the volumes has room for
-it.
+Copy the `home` and `data` volumes as they were to `~/avant-demenagement`, and remove the
+database files so that no stale WAL is replayed on the copied database. The copy is both
+the way back and what [step 7](#7-keep-what-the-instance-already-held) imports. It lands
+in the `home` volume: check with `du` that the disk under the volumes has room for it.
 
 ```bash
 kubectl -n solera exec solera-move -- sh -ec '
   cd /home/node
   du -sh . .local/share/solera
-  tar -czf avant-demenagement.tgz --exclude=./workspace --exclude=./avant-demenagement.tgz .
+  mkdir avant-demenagement
+  tar -cf - --exclude=./workspace --exclude=./avant-demenagement . | tar -C avant-demenagement -xf -
   rm -f .local/share/solera/solera.db .local/share/solera/solera.db-wal .local/share/solera/solera.db-shm
 '
 ```
@@ -252,7 +253,21 @@ the `workstation` image, its `gh` sets it right:
 kubectl -n solera exec solera-move -- gh auth setup-git
 ```
 
-### 7. Start
+### 7. Keep what the instance already held
+
+The copy replaced the instance's database with the old machine's. To keep the
+conversations, projects and cards it held as well, import them back from step 4's copy:
+
+```bash
+FROM=(--from-home /home/node/avant-demenagement)
+kubectl -n solera exec solera-move -- node /app/server/cli/import-instance.js "${FROM[@]}" --dry-run
+kubectl -n solera exec solera-move -- node /app/server/cli/import-instance.js "${FROM[@]}"
+```
+
+See [what importing does](#what-importing-does). Skip this step when the instance held
+nothing worth keeping.
+
+### 8. Start
 
 Resuming the HelmRelease does not bring the replica back by itself: unless drift
 detection is on, Flux upgrades only when the values change. Scale it, then resume.
@@ -265,6 +280,36 @@ flux -n solera resume helmrelease solera
 
 Sign in again, then check one resumed session, a card, the memory and a `git push` from
 a project.
+
+## What importing does
+
+`import-instance` pours another instance into this one, nothing lost on either side. It
+backs up the database first, brings both schemas to the installed version, then copies
+every row of the other instance, except what belongs to the instance itself: sign-in
+sessions, settings, secrets and accounts (encrypted with each instance's own key), the
+skill library. Three things are matched rather than copied:
+
+- the user, by name: the import stops if the other instance's user does not exist here;
+- a project, by folder: two instances that follow the same repository at the same place
+  share the project, and this instance's settings for it win;
+- a conversation's Claude account, by email; without a match, the conversation uses the
+  CLI's own sign-in.
+
+A row whose key already exists here stays as it is, so running the import twice adds
+nothing. A card whose number is taken in a shared project takes the next free one (the
+command lists them); any other clash stops the import before anything is written.
+Configurations that name a Claude account (conversations, scheduled tasks, milestones)
+follow the account match.
+
+Conversation folders, attachments, artifacts, memory and Claude transcripts are copied
+next to this instance's, never over them. When both sides have a memory index
+(`MEMORY.md`), the other instance's lines are appended to this one's, so the agent sees
+both. In the Kubernetes move, step 5 already laid the old machine's `.claude` over the
+instance's: the instance's own transcripts are still there, and the import counts them
+as present. Worktrees are not imported: recreate them from their branch.
+
+The other instance must already use this instance's paths. One that comes from another
+machine is repointed first.
 
 ## What repointing does
 

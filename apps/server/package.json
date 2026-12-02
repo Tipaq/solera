@@ -12,6 +12,7 @@
     "demo:seed": "tsx src/cli/demo-seed.ts",
     "search:reindex": "tsx src/cli/search-reindex.ts",
     "repoint": "tsx src/cli/repoint.ts",
+    "import-instance": "tsx src/cli/import-instance.ts",
     "mcp:probe": "tsx src/cli/mcp-probe.ts",
     "steer:probe": "tsx src/cli/steer-probe.ts",
     "codex:probe": "tsx src/cli/codex-probe.ts",
