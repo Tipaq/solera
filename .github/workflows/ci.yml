@@ -92,6 +92,9 @@ jobs:
     # l'archive construite comme en release, puis install.sh et l'agent launchd sur un
     # Mac Apple Silicon. L'archive reste en artefact, pour un essai sur une vraie machine
     # avec SOLERA_ARCHIVE.
+    # Suspendu le 2026-12-02 à la demande de Tim : il occupe les runners et ralentit les
+    # PR. Retirer cette ligne quand il le demandera.
+    if: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
