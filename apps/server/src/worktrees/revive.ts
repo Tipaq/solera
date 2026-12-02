@@ -105,12 +105,15 @@ export async function reviveWorktree(db: Db, project: ProjectRow, worktreeId: st
 
   // La même ligne, pour que les conversations qui y tiennent par `worktreeId` suivent.
   // `createdAt` aussi : un arbre recréé est neuf, et le délai de grâce du retrait le
-  // protège comme tel (`RELEASE_GRACE_MS`).
+  // protège comme tel (`RELEASE_GRACE_MS`). `revivedAt` le dit recréé : resté vide, il
+  // repartira comme un arbre fusionné (#316).
+  const now = Date.now()
   const patch: Partial<WorktreeRow> = {
     name: branch,
     baseRef: reusedBranch ? branch : (base ?? branch),
-    createdAt: Date.now(),
+    createdAt: now,
     removedAt: null,
+    revivedAt: now,
   }
   db.update(worktrees).set(patch).where(eq(worktrees.id, row.id)).run()
 

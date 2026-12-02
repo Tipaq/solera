@@ -183,6 +183,13 @@ export const worktrees = sqliteTable(
      * `conversations.card_id` : une carte effacée ne compte plus, l'arbre reste.
      */
     cardId: text('card_id'),
+    /**
+     * Quand l'arbre a été recréé pour une session dont il avait été retiré
+     * (`reviveWorktree`, #304). Un tel arbre resté vide, une question posée à une
+     * vieille session, est retiré comme un arbre fusionné (#316) ; un arbre vide créé
+     * normalement ne l'est pas, on vient peut-être de l'ouvrir pour travailler.
+     */
+    revivedAt: timestamp('revived_at'),
   },
   (t) => [uniqueIndex('idx_worktrees_project_name').on(t.projectId, t.name)],
 )

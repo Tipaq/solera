@@ -846,7 +846,38 @@ export interface WorktreeStatusDto extends TreeCardFields {
    * pnpm) comptent en entier : nettoyer l'arbre peut libérer moins.
    */
   sizeBytes: number | null
+  /**
+   * Pourquoi le retrait automatique garde cet arbre alors qu'il le retirerait sinon
+   * (#316) : fusionné, ou recréé et resté vide, mais avec du travail qui partirait avec
+   * lui. Absent quand il n'y a rien à dire.
+   */
+  keptBecause?: WorktreeKeepReason[]
 }
+
+/**
+ * Ce qui retient le retrait automatique d'un arbre (#316). `recent` : une session ou un
+ * fichier y a bougé depuis moins d'une heure. `git-operation` : un rebase, un merge, un
+ * cherry-pick, un revert ou un bisect en cours. `stash` : une entrée faite sur sa
+ * branche. `remote-ahead` : `origin/<branche>` a des commits que ni l'arbre ni la base
+ * n'ont. `ignored-files` : des fichiers ignorés hors des dossiers qu'un build recrée.
+ * `services`, `terminals` : ce qui tourne dedans. `locked` : un `git worktree lock` posé
+ * par quelqu'un. `queued` : un message en file. `pending-requests` : une demande qui
+ * attend un clic, ou une permission. `background` : un travail de fond ou une boucle.
+ * `unreadable` : une lecture a échoué, et dans le doute l'arbre reste.
+ */
+export type WorktreeKeepReason =
+  | 'recent'
+  | 'git-operation'
+  | 'stash'
+  | 'remote-ahead'
+  | 'ignored-files'
+  | 'services'
+  | 'terminals'
+  | 'locked'
+  | 'queued'
+  | 'pending-requests'
+  | 'background'
+  | 'unreadable'
 
 export interface WorktreeStatusListDto {
   /** Branche de comparaison ; null hors dépôt ou sans aucune branche. */
