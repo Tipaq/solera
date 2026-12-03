@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -11,14 +12,18 @@ import {
   agentRequests,
   cardReviews,
   cards,
+  projectActions,
   conversations,
   openDatabase,
   projects,
   runMigrations,
+  scheduledTasks,
   users,
+  worktrees,
   type Db,
 } from '@solera/db'
 import type { AgentConfig, AgentModelDto } from '@solera/protocol'
+import { createAction, type ActionRunner } from '../src/actions/actions.js'
 import { sessionScopeEnv, type McpSessionScope } from '../src/agents/mcp-builtin.js'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
@@ -30,6 +35,7 @@ import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import { PORTED_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
+import { WorktreeStatusService } from '../src/worktrees/status-service.js'
 import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-support.js'
 
 /**
@@ -40,6 +46,10 @@ import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-
  */
 
 const ENTRY = fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
 // Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
 const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
 const ported = (mode: 'session' | 'global') =>
@@ -68,7 +78,16 @@ async function harness(t: TestContext) {
   t.after(() => sqlite.close())
 
   db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'Owner', passwordHash: '', createdAt: 1 }).run()
-  db.insert(projects).values({ id: 'project', name: 'Projet', workspacePath: dir, ownerId: 'owner', visibility: 'private', instructionsMode: 'solera', createdAt: 1 }).run()
+  // Un vrai dépôt, pour les worktrees.
+  const repo = join(dir, 'repo')
+  await mkdir(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'config', 'user.name', 'Test')
+  git(repo, 'config', 'user.email', 'test@example.test')
+  await writeFile(join(repo, 'README.md'), 'main\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'root')
+  db.insert(projects).values({ id: 'project', name: 'Projet', workspacePath: repo, ownerId: 'owner', visibility: 'private', instructionsMode: 'solera', createdAt: 1 }).run()
   const conversation = (id: string, values: Partial<typeof conversations.$inferInsert> = {}) =>
     db.insert(conversations).values({
       id, projectId: 'project', userId: 'owner', title: `Session ${id}`, agent: 'claude', config: '{}', status: 'idle',
@@ -90,6 +109,7 @@ async function harness(t: TestContext) {
     statusBus: new EventEmitter(),
     resolveDefaults: async (config: AgentConfig) => config,
     environments: new Environments(db),
+    runnerEnvironment: () => undefined,
   } as unknown as SessionManager
   const catalog: Record<string, AgentModelDto[]> = {
     claude: [model('default', ['low', 'high'], true), model('opus', ['low', 'high', 'max'])],
@@ -105,7 +125,18 @@ async function harness(t: TestContext) {
     }),
   } as unknown as AgentRegistry
   const config = { paths: { worktrees: join(dir, 'worktrees') }, mcp: { decisions: false } } as unknown as Config
-  const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
+  // Les lancements d'actions, sans terminal ni systemd : le service écrit sa réponse sur ce qu'ils rendent.
+  const actions = {
+    run: async () => {
+      gestures.push('run')
+      return { service: null, alreadyRunning: false, terminal: null }
+    },
+    forget: async () => {
+      gestures.push('forget')
+    },
+  } as unknown as ActionRunner
+  const log = new EventLog(db)
+  const requests = new AgentRequests({ db, config }, sessions, registry, log, undefined, new WorktreeStatusService(db, log), actions)
 
   const tokens = new McpSessionTokens()
   const { app } = await mcpApp(t, db, dbPath, tokens, PORTED_TOOLS, { agentRequests: requests })
@@ -169,7 +200,7 @@ async function harness(t: TestContext) {
     }
   }
 
-  return { db, conversation, session, global, gestures, requests }
+  return { db, dir, repo, conversation, session, global, gestures, requests }
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
@@ -201,6 +232,12 @@ async function sameCall(side: Side, name: string, args: object, reset?: () => vo
   return served
 }
 
+/** Ce que toute session d'un projet voit, hors revue. */
+const PROJECT_TOOLS = [
+  'create_worktree', 'list_models', 'list_worktrees', 'register_action', 'remove_action', 'rename_session', 'run_action',
+  'schedule_task', 'start_session',
+]
+
 function reviewer(db: Db) {
   db.insert(cards).values({ id: 'card', projectId: 'project', number: 1, title: 'Carte', column: 'in_progress', position: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1 } as typeof cards.$inferInsert).run()
   db.insert(cardReviews).values({
@@ -219,12 +256,15 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   const author = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author', projectFiling: true, decisions: true })))
   assert.deepEqual(
     [...author].sort(),
-    ['create_project', 'list_models', 'move_conversation', 'rename_session', 'request_decision', 'request_review', 'start_session'],
+    [
+      'create_project', 'create_worktree', 'list_models', 'list_worktrees', 'move_conversation', 'register_action', 'remove_action',
+      'rename_session', 'request_decision', 'request_review', 'run_action', 'schedule_task', 'start_session',
+    ],
   )
   const plain = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author' })))
-  assert.deepEqual([...plain].sort(), ['list_models', 'rename_session', 'request_review', 'start_session'])
+  assert.deepEqual([...plain].sort(), [...PROJECT_TOOLS, 'request_review'].sort())
   const review = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'reviewer' })))
-  assert.deepEqual([...review].sort(), ['list_models', 'rename_session', 'start_session', 'submit_review'])
+  assert.deepEqual([...review].sort(), [...PROJECT_TOOLS, 'submit_review'].sort())
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', projectFiling: true, decisions: true })))
   assert.deepEqual([...free].sort(), ['create_project', 'move_conversation', 'rename_session'])
   const global = await sameCatalog(h.global, 'global')
@@ -344,4 +384,82 @@ test('un appel déjà abandonné ne lance rien et rend la main tout de suite', a
   assert.equal(result.isError, true)
   assert.equal(performed, 0)
   assert.ok(Date.now() - started < 1000)
+})
+
+test('worktrees, actions et tâches planifiées : les mêmes réponses que par agent_requests', async (t) => {
+  const h = await harness(t)
+  h.conversation('author')
+  const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
+
+  // La boucle d'événements pendant les appels servis : le git et les attentes y sont
+  // asynchrones, aucun ne doit la tenir (ADR 0004). Et aucune ligne d'`agent_requests`,
+  // que seul l'ancien `.mjs` écrit pour ces genres.
+  const loop = monitorEventLoopDelay({ resolution: 10 })
+  let worst = { name: '', ms: 0 }
+  const rowCount = () => h.db.select().from(agentRequests).all().length
+  const served = author.served.call
+  author.served.call = async (name, args) => {
+    const before = rowCount()
+    loop.enable()
+    try {
+      return await served(name, args)
+    } finally {
+      loop.disable()
+      const ms = Math.round(loop.max / 1e6)
+      if (ms >= worst.ms) worst = { name, ms }
+      loop.reset()
+      assert.equal(rowCount(), before, `${name} a écrit dans agent_requests`)
+    }
+  }
+
+  // create_worktree : une branche neuve de chaque côté, puis un arbre qui existe déjà.
+  const path = join(h.dir, 'worktrees', 'project', 'feat__mcp')
+  const forget = () => {
+    git(h.repo, 'worktree', 'remove', '--force', path)
+    git(h.repo, 'branch', '-D', 'feat/mcp')
+    h.db.delete(worktrees).run()
+  }
+  assert.match((await sameCall(author, 'list_worktrees', {})).text, /Aucun worktree/)
+  assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' }, forget)).text, /Branche neuve, partie de main/)
+  assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /existait déjà/)
+  await sameCall(author, 'create_worktree', { branch: ' ' })
+  await sameCall(author, 'create_worktree', { branch: 'feat/autre', base: '--orphan' })
+  assert.match((await sameCall(author, 'list_worktrees', {})).text, /`feat\/mcp`/)
+
+  // register_action : une création de chaque côté, une modification, les refus du service.
+  const dropNew = () => h.db.delete(projectActions).where(eq(projectActions.label, 'Tests')).run()
+  const created = await sameCall(author, 'register_action', { label: 'Tests', kind: 'task', command: 'pnpm test' }, dropNew)
+  assert.match(created.text, /proposée/)
+  const action = createAction(h.db, 'project', { label: 'Serveur', kind: 'task', command: 'exit 0' }, null)
+  await sameCall(author, 'register_action', { id: action.id, label: 'Serveur de dev' })
+  await sameCall(author, 'register_action', { id: action.id, schedule: null })
+  await sameCall(author, 'register_action', { label: 'X', kind: 'task', command: 'ls', subdir: '../ailleurs' })
+  await sameCall(author, 'register_action', { label: 'X', kind: 'task', command: 'ls', schedule: { every_minutes: 1 } })
+  await sameCall(author, 'register_action', { id: 'fantome', label: 'X' })
+
+  // run_action : un lancement, l'argument refusé, une action inconnue.
+  await sameCall(author, 'run_action', { id: action.id })
+  await sameCall(author, 'run_action', { id: action.id, args: ['--only', 'x'] })
+  await sameCall(author, 'run_action', { id: 'fantome' })
+  await sameCall(author, 'run_action', { id: ' ' })
+
+  // remove_action : supprimée d'un côté, remise pour l'autre.
+  const current = h.db.select().from(projectActions).where(eq(projectActions.id, action.id)).get()!
+  const restore = () => h.db.insert(projectActions).values(current).run()
+  await sameCall(author, 'remove_action', { id: action.id }, restore)
+  await sameCall(author, 'remove_action', { id: ' ' })
+  assert.deepEqual(h.gestures, ['run', 'run', 'forget', 'forget'])
+
+  // schedule_task : une tâche de chaque côté, puis les refus.
+  const dropTasks = () => h.db.delete(scheduledTasks).run()
+  const task = { name: 'Veille', prompt: 'Vérifie les versions des CLI.', cron: '0 9 * * 1' }
+  assert.match((await sameCall(author, 'schedule_task', task, dropTasks)).text, /Veille/)
+  await sameCall(author, 'schedule_task', { ...task, cron: undefined, every_minutes: 5 })
+  await sameCall(author, 'schedule_task', { ...task, cron: undefined, on_demand: false })
+  await sameCall(author, 'schedule_task', { ...task, name: ' ' })
+  await sameCall(author, 'schedule_task', { ...task, prompt: 'x'.repeat(20001) })
+  await sameCall(author, 'schedule_task', { ...task, check_script: 'x'.repeat(20001) })
+
+  // Une mesure, pas une assertion : la machine des tests est partagée.
+  t.diagnostic(`plus long blocage de la boucle pendant un appel servi : ${worst.ms} ms (${worst.name})`)
 })
