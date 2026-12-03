@@ -3633,6 +3633,7 @@ export const fr: Catalog = {
   'code.card.deduced': 'Carte déduite du nom de la branche',
   'code.served.title': '« {label} » sert cet arbre',
   'code.served.titlePort': '« {label} » sert cet arbre sur :{port}',
+  'code.line.card': '#{number} {title}',
   'code.line.gestures': "Gestes de {branch}",
   'code.action.reply': "Répondre à la session",
   'code.action.openSession': "Ouvrir la session",

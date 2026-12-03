@@ -3638,6 +3638,7 @@ export const en = {
   'code.card.deduced': 'Card inferred from the branch name',
   'code.served.title': '“{label}” serves this tree',
   'code.served.titlePort': '“{label}” serves this tree on :{port}',
+  'code.line.card': '#{number} {title}',
   'code.line.gestures': "Actions for {branch}",
   'code.action.reply': "Reply to the session",
   'code.action.openSession': "Open the session",

@@ -5,7 +5,8 @@ import { BEHIND_ALERT, type BranchInfo, type TreeRow } from '../../lib/code-mode
 import { useTranslate } from '../../lib/i18n'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { BranchDot } from '../code/VerdictDot'
-import { DriftSigns, WorktreeLine } from '../code/WorktreeLine'
+import { DriftSigns } from '../code/DriftSigns'
+import { WorktreeLine } from '../code/WorktreeLine'
 import { PrBadge } from '../project/PrBadge'
 
 const ITEM = 'flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent'

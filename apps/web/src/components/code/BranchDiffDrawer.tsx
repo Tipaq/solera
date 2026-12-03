@@ -7,7 +7,7 @@ import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCompare } from '../../lib/worktrees'
 import { FileDiff, DiffSectionTitle } from '../panel/diff-parts'
 import { Drawer } from '../shell/Drawer'
-import { DriftSigns } from './WorktreeLine'
+import { DriftSigns } from './DriftSigns'
 
 /**
  * Le tiroir « Diff avec la base » d'une branche sans arbre (T-13.2, carte #169) : ce

@@ -182,6 +182,7 @@ function Branch({
       <WorktreeLine
         tree={line}
         density="compact"
+        projectId={projectId}
         open={{ onClick: onToggle, title: t('code.line.gestures', { branch: name }), expanded: open, controls: open ? gesturesId : undefined }}
         lead={
           <svg width={44} height={ROW_H} className="shrink-0 overflow-visible" aria-hidden>

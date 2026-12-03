@@ -1,15 +1,16 @@
-import { ArrowDown, ArrowUp, FolderGit2, GitBranch, TriangleAlert } from 'lucide-react'
+import { FolderGit2, GitBranch, TriangleAlert } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, cx } from '@solera/ui'
 import { BEHIND_ALERT, type TreeRow } from '../../lib/code-model'
 import { formatAge, formatBytes } from '../../lib/format'
-import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
+import { useLocale, useTranslate } from '../../lib/i18n'
 import { isHeavy } from '../../lib/tree-actions'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectPip, type PipProject } from '../places/ProjectPip'
 import { PrBadge } from '../project/PrBadge'
 import { CardRef } from './CardRef'
+import { DriftSigns } from './DriftSigns'
 import { MilestoneChip } from './MilestoneChip'
 import { SessionStack } from './SessionStack'
 import { REASON_TONE, VerdictDot, verdictReason } from './VerdictDot'
@@ -116,7 +117,10 @@ export function WorktreeLine({
   const name = tree.branch ?? tree.name
   const compact = density === 'compact'
   // Les liens de la ligne : seulement dans un projet, et quand la ligne n'en est pas un.
-  const linked = !compact && projectId !== undefined && 'onClick' in open
+  // La carte l'est aux deux densités ; sessions et PR en pleine seulement (le graphe les
+  // donne dans sa ligne dépliée).
+  const cardLinked = projectId !== undefined && 'onClick' in open
+  const linked = !compact && cardLinked
   const grid = !compact && layout === 'grid'
 
   const action = cx(
@@ -147,14 +151,12 @@ export function WorktreeLine({
 
   const reason = status ?? <span className={REASON_TONE[tree.verdict]}>{verdictReason(t, tree.reason)}</span>
   const card = tree.card ? (
-    linked && projectId ? (
+    cardLinked && projectId ? (
       <CardRef projectId={projectId} card={tree.card} />
     ) : (
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-faint">
-        <span className="min-w-0 truncate">
-          <span className="tabular-nums">#{tree.card.number}</span> {tree.card.title}
-        </span>
-        {tree.card.milestone ? <MilestoneChip milestone={tree.card.milestone} /> : null}
+        <span className="min-w-0 truncate">{t('code.line.card', { number: tree.card.number, title: tree.card.title })}</span>
+        {tree.card.milestone && !compact ? <MilestoneChip milestone={tree.card.milestone} /> : null}
       </span>
     )
   ) : null
@@ -170,20 +172,43 @@ export function WorktreeLine({
             <GitBranch size={13} aria-hidden className="shrink-0 text-ink-faint" />
           )}
           {opener}
-          {tree.external ? <Badge>{t('travail.table.external')}</Badge> : null}
+          {tree.external ? (
+            <span className="shrink-0">
+              <Badge>{t('travail.table.external')}</Badge>
+            </span>
+          ) : null}
           {tree.conflicts ? (
-            <Badge tone="critical" icon={<TriangleAlert size={11} />}>
-              {t('code.drift.conflict')}
-            </Badge>
+            <span className="shrink-0">
+              <Badge tone="critical" icon={<TriangleAlert size={11} />}>
+                {t('code.drift.conflict')}
+              </Badge>
+            </span>
           ) : null}
           {badges ? <span className={cx(ABOVE, 'shrink-0')}>{badges}</span> : null}
         </div>
-        <span id={reasonId} className="min-w-0 truncate text-xs">
-          {reason}
-          {/* En compact, la carte suit la raison sur la même ligne. */}
-          {compact && tree.card ? <span className="text-ink-faint"> · #{tree.card.number} {tree.card.title}</span> : null}
-        </span>
-        {card && !compact ? <span className={cx(linked && ABOVE, 'min-w-0')}>{card}</span> : null}
+        {compact ? (
+          // En compact, la carte suit la raison sur la même ligne.
+          <span className="flex min-w-0 items-center gap-1 text-xs">
+            <span id={reasonId} className="min-w-0 shrink truncate">
+              {reason}
+            </span>
+            {card ? (
+              <>
+                <span aria-hidden className="shrink-0 text-ink-faint">
+                  ·
+                </span>
+                <span className={cx(cardLinked && ABOVE, 'min-w-0 shrink-[2]')}>{card}</span>
+              </>
+            ) : null}
+          </span>
+        ) : (
+          <>
+            <span id={reasonId} className="min-w-0 truncate text-xs">
+              {reason}
+            </span>
+            {card ? <span className={cx(linked && ABOVE, 'min-w-0')}>{card}</span> : null}
+          </>
+        )}
       </div>
     </div>
   )
@@ -192,8 +217,20 @@ export function WorktreeLine({
     return (
       // `@container` : sous 20 rem (l'index de Travail), les faits se taisent, le nom et la raison gardent la place.
       <div className={cx('@container relative flex min-w-0 items-center gap-3', className)}>
-        {project ? <ProjectPip project={project} plain className="w-36 shrink-0" /> : null}
-        <div className="min-w-0 flex-1">{identity}</div>
+        {/* Le projet en colonne quand la ligne a la place (32 rem), au-dessus du nom sinon. */}
+        {project ? (
+          <span className="hidden w-36 shrink-0 @lg:block">
+            <ProjectPip project={project} plain />
+          </span>
+        ) : null}
+        <div className="min-w-0 flex-1">
+          {project ? (
+            <span className="mb-0.5 block @lg:hidden">
+              <ProjectPip project={project} plain />
+            </span>
+          ) : null}
+          {identity}
+        </div>
         <span className="hidden shrink-0 items-center gap-2 text-xs text-ink-faint @xs:flex">
           <Agents sessions={tree.sessions} />
           {/* Le numéro seul, sans lien : la ligne en est déjà un. */}
@@ -258,46 +295,4 @@ function TreeSize({ tree, className }: { tree: TreeRow; className?: string }) {
       {tree.sizeBytes !== null ? formatBytes(tree.sizeBytes, locale) : '—'}
     </span>
   )
-}
-
-/**
- * Où en est une branche face à la base, en signes : ↑ l'avance, ↓ le retard (ambre
- * au-delà de `alert`, `BEHIND_ALERT`), ● les fichiers non commités. `zeros` montre l'avance et le retard même
- * nuls, estompés, pour une colonne ; sinon seuls les signes non nuls, et rien quand tout
- * est à jour. Chaque signe porte sa phrase pour un lecteur d'écran : l'infobulle n'existe
- * pas au doigt.
- */
-export function DriftSigns({
-  ahead,
-  behind,
-  dirty = 0,
-  zeros = false,
-  alert = BEHIND_ALERT.tree,
-}: {
-  ahead: number
-  behind: number
-  dirty?: number
-  zeros?: boolean
-  alert?: number
-}) {
-  const t = useTranslate()
-  const sign = (key: string, icon: ReactNode, count: number, label: string, tone: string) => (
-    <span key={key} title={label} className={cx('inline-flex items-center', tone)}>
-      <span aria-hidden className="inline-flex items-center">
-        {icon}
-        {count}
-      </span>
-      <span className="sr-only">{label}</span>
-    </span>
-  )
-  const quiet = 'text-ink-faint/60'
-  const parts: ReactNode[] = []
-  if (ahead || zeros) parts.push(sign('a', <ArrowUp size={11} />, ahead, t(`code.drift.ahead.${pluralOf(ahead)}`, { count: ahead }), ahead ? 'text-ink-soft' : quiet))
-  if (behind || zeros) {
-    const tone = behind > alert ? 'text-caution' : behind ? 'text-ink-soft' : quiet
-    parts.push(sign('b', <ArrowDown size={11} />, behind, t(`code.drift.behind.${pluralOf(behind)}`, { count: behind }), tone))
-  }
-  if (dirty) parts.push(sign('d', '●', dirty, t(`code.drift.dirty.${pluralOf(dirty)}`, { count: dirty }), 'text-caution'))
-  if (parts.length === 0) return null
-  return <span className="inline-flex items-center gap-2 tabular-nums">{parts}</span>
 }

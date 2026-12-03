@@ -18,7 +18,8 @@ import { PrBadge } from '../project/PrBadge'
 import { ServiceMark } from './ServiceMark'
 import { SessionStack } from './SessionStack'
 import { TreeChip } from './TreeChip'
-import { DriftSigns, WorktreeLine, WorktreeLineHeader } from './WorktreeLine'
+import { DriftSigns } from './DriftSigns'
+import { WorktreeLine, WorktreeLineHeader } from './WorktreeLine'
 import { BranchDot, VerdictDot, verdictLabel, verdictReason } from './VerdictDot'
 
 const HOUR = 3_600_000

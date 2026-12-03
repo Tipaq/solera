@@ -34,7 +34,7 @@ const DAY = 86_400_000
 export const STALE_DAYS = 14
 
 /**
- * Au-delà de ce retard sur la base, ↓ passe à l'ambre : dès 3 commits sur une ligne
+ * Au-delà de ce retard sur la base, ↓ passe à l'ambre : au-delà de 2 commits sur une ligne
  * compacte de worktree (le graphe de l'Aperçu, A-4.4, l'index de Travail), qui dit le
  * travail en cours ; au-delà de 20 sur une ligne pleine et dans les faits d'un arbre
  * (T-4.3), où tout arbre finit par prendre du retard.
