@@ -96,7 +96,7 @@ import { nativeConfinement } from '../environments/confined/native.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
-import { hasRoom, memoryRefusal, type Room } from './admission.js'
+import { admit, type Room } from './admission.js'
 import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
@@ -1540,16 +1540,16 @@ export class SessionManager {
    */
   private async makeRoom(conversation: ConversationRow): Promise<void> {
     const pod = this.podOf(conversation)
-    for (;;) {
-      const room = await this.roomFor(pod)
-      if (room === null || hasRoom(room)) return
-      const oldest = [...this.runners.entries()]
-        .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
-        .filter(([, managed]) => (managed.environment instanceof PodEnvironment ? managed.environment.podName : null) === pod)
-        .sort((a, b) => a[1].lastActivity - b[1].lastActivity)[0]
-      if (!oldest) throw memoryRefusal(room)
-      await this.stopRunner(oldest[0])
-    }
+    await admit({
+      measure: () => this.roomFor(pod),
+      idle: () =>
+        [...this.runners.entries()]
+          .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
+          .filter(([, managed]) => (managed.environment instanceof PodEnvironment ? managed.environment.podName : null) === pod)
+          .sort((a, b) => a[1].lastActivity - b[1].lastActivity)
+          .map(([id]) => id),
+      stop: (id) => this.stopRunner(id),
+    })
   }
 
   /** Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Null sur l'hôte ou sous Docker. */

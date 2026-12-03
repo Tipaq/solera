@@ -5,7 +5,7 @@ import { bytesOfQuantity, devMemoryOf, memoryQuantity } from '../src/environment
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import { HttpError } from '../src/http/errors.js'
 import { budgetOf, cgroupMemoryOf, darwinAvailable, readMemoryBudget } from '../src/platform/memory.js'
-import { hasRoom, memoryRefusal, SESSION_BYTES } from '../src/sessions/admission.js'
+import { admit, hasRoom, memoryRefusal, SESSION_BYTES } from '../src/sessions/admission.js'
 
 const MiB = 1024 ** 2
 const GiB = 1024 ** 3
@@ -105,4 +105,44 @@ test('la mémoire des pods vient du chart, avec ses défauts, et la limite reste
   )
   // Une valeur illisible prend son défaut plutôt que d'éteindre le fournisseur.
   assert.equal(podSettingsOf({ ...cluster, SOLERA_ENVS_MEMORY_LIMIT: 'beaucoup' }, { port: 7517 })!.memory.limit, 4 * GiB)
+})
+
+/** Un endroit simulé : les arrêts ne rendent leur mémoire qu'après un délai, comme un vrai processus. */
+function place(available: number, idle: string[], lag = 20) {
+  const stopped: string[] = []
+  let current = available
+  return {
+    stopped,
+    measure: async () => ({ available: current, podLimit: null }),
+    idle: () => idle.filter((id) => !stopped.includes(id)),
+    stop: async (id: string) => {
+      stopped.push(id)
+      setTimeout(() => (current += SESSION_BYTES), lag)
+    },
+    settleMs: 50,
+  }
+}
+
+test("assez de place : aucune session au repos n'est arrêtée", async () => {
+  const p = place(SESSION_BYTES, ['a', 'b'])
+  await admit(p)
+  assert.deepEqual(p.stopped, [])
+})
+
+test("il manque une session : seule la plus ancienne au repos s'arrête, même si sa mémoire revient plus tard", async () => {
+  const p = place(100 * MiB, ['vieille', 'récente', 'autre'])
+  await admit(p)
+  assert.deepEqual(p.stopped, ['vieille'])
+})
+
+test("toutes arrêtées sans assez de place : on remesure après le délai, puis on refuse avec ce qu'il reste", async () => {
+  const short = place(-2 * SESSION_BYTES, ['a'])
+  await assert.rejects(admit(short), (err: unknown) => err instanceof HttpError && err.code === 'session_memory_full')
+  assert.deepEqual(short.stopped, ['a'])
+  // Rien à arrêter : refus tout de suite.
+  await assert.rejects(admit(place(0, [])), (err: unknown) => err instanceof HttpError && err.statusCode === 503)
+})
+
+test('une mesure impossible laisse passer la session', async () => {
+  await admit({ measure: async () => null, idle: () => ['a'], stop: async () => assert.fail('rien ne doit être arrêté') })
 })

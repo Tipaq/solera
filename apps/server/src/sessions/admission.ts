@@ -47,3 +47,40 @@ export function memoryRefusal(room: Room): HttpError {
     { ...params, limit: Math.floor(room.podLimit / MB) },
   )
 }
+
+/** Le temps laissé aux processus arrêtés pour rendre leur mémoire, avant de remesurer et de refuser. */
+const SETTLE_MS = 1_500
+
+/**
+ * Fait la place d'une session : mesure, puis arrête les sessions au repos de l'endroit,
+ * la plus ancienne d'abord, jusqu'à ce qu'il y ait de quoi la loger.
+ *
+ * Arrêter un runner ne fait que lui demander de sortir : sa mémoire revient un peu plus
+ * tard. On ne remesure donc pas après chaque arrêt, ce qui ferait arrêter toutes les
+ * sessions au repos pour une seule de plus ; chacune compte pour ce qu'elle coûte à vue,
+ * et on ne remesure, après un délai, qu'avant de refuser.
+ *
+ * Deux démarrages simultanés peuvent voir la même place et passer tous deux : la marge
+ * est d'une session, pas une réservation. Une mesure impossible (null) laisse passer.
+ */
+export async function admit(place: {
+  measure: () => Promise<Room | null>
+  /** Les sessions au repos de l'endroit, la plus ancienne d'abord. */
+  idle: () => string[]
+  stop: (id: string) => Promise<void>
+  settleMs?: number
+}): Promise<void> {
+  const room = await place.measure()
+  if (room === null || hasRoom(room)) return
+  let freed = 0
+  for (const id of place.idle()) {
+    await place.stop(id)
+    freed += SESSION_BYTES
+    if (hasRoom({ ...room, available: room.available + freed })) return
+  }
+  if (freed === 0) throw memoryRefusal(room)
+  await new Promise((resolve) => setTimeout(resolve, place.settleMs ?? SETTLE_MS))
+  const settled = await place.measure()
+  if (settled === null || hasRoom(settled)) return
+  throw memoryRefusal(settled)
+}
