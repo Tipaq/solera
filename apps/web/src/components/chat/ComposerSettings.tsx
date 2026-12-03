@@ -308,6 +308,9 @@ export function SettingsSurface({ label, trigger, children, inputRef, disabled, 
     }
   }
 
+  // La feuille du téléphone n'est pas celle de `Dialog` : elle suit le clavier virtuel
+  // (`--sg-app-height`, `--sg-viewport-top`) pour rester posée au-dessus de lui, n'a pas
+  // d'en-tête — ce sont des menus — et porte une poignée. D'où `Modal`, la dérogation.
   return sheet ? (
     <Modal
       open={open}

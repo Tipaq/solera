@@ -125,6 +125,7 @@ export function HandoffDialog({
       title={t('conversation.handoff.title')}
       description={t('conversation.handoff.description', { agent: AGENT_LABELS[source.agent] })}
       width="form"
+      dismissible={!busy}
     >
       <DialogBody className="gap-3">
         <ChoiceList

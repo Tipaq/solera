@@ -221,13 +221,13 @@ export function CheckApprovalDialog({
   const check = task.check
   if (!check) return null
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={t('schedule.check.reviewTitle', { name: task.name })} width="content" data-check-approval-dialog>
+    <Dialog open={open} onOpenChange={onOpenChange} title={t('schedule.check.reviewTitle', { name: task.name })} width="content" dismissible={!approve.isPending} data-check-approval-dialog>
       <DialogBody className="gap-3">
         <CheckReview projectId={task.projectId} taskId={task.id} script={check.script} timeoutSeconds={check.timeoutSeconds} />
         {approve.isError ? <Banner>{approve.error.message}</Banner> : null}
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+        <Button type="button" variant="ghost" disabled={approve.isPending} onClick={() => onOpenChange(false)}>
           {t('common.cancel')}
         </Button>
         <Button

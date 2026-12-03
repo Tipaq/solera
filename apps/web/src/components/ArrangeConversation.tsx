@@ -1,8 +1,8 @@
 import { FilePlus2, FileText, FolderPlus, Search, SquareLibrary } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { Button, cx, DialogClose, DialogDescription, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
+import { Button, cx, Dialog, DialogBody, DialogClose, DialogFooter, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ApiRequestError } from '../lib/api'
@@ -289,27 +289,29 @@ export function ArrangeRefusalDialog({
   const t = useTranslate()
   const labels = useUiLabels()
   const retryable = refusal && refusal.kind !== 'other' ? refusal : null
+  const bodyId = useId()
 
   return (
-    <Modal
+    <Dialog
       open={refusal !== null}
-      onOpenChange={(open) => !open && !stopping && onClose()}
+      onOpenChange={(open) => { if (!open) onClose() }}
       title={refusal?.kind === 'other' ? t('arrange.refused.title') : t('arrange.busy.title')}
-      titleClassName="text-heading font-semibold tracking-tight"
-      className={cx(
-        'surface fixed top-1/2 left-1/2 z-50 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2',
-        'flex flex-col gap-3 rounded-lg border border-line p-4 shadow-pop',
-      )}
+      // Le refus est le corps du dialogue et non une ligne sous son titre : il reste à
+      // sa taille de lecture, relié à la fenêtre par son identifiant.
+      aria-describedby={bodyId}
+      width="form"
+      dismissible={!stopping}
     >
-      <DialogDescription className="text-sm text-ink-soft">
-        {refusal?.kind === 'busy'
-          ? t('arrange.busy.body')
-          : refusal?.kind === 'stuck'
-            ? t('arrange.busy.stuck')
-            : refusal?.message}
-      </DialogDescription>
-
-      <div className="mt-1 flex flex-wrap justify-end gap-2">
+      <DialogBody>
+        <p id={bodyId} className="text-sm text-ink-soft">
+          {refusal?.kind === 'busy'
+            ? t('arrange.busy.body')
+            : refusal?.kind === 'stuck'
+              ? t('arrange.busy.stuck')
+              : refusal?.message}
+        </p>
+      </DialogBody>
+      <DialogFooter>
         <DialogClose asChild>
           <Button variant="ghost" disabled={stopping}>
             {retryable ? labels.cancel : t('arrange.refused.close')}
@@ -324,8 +326,8 @@ export function ArrangeRefusalDialog({
             {stopping ? t('arrange.busy.stopping') : t('arrange.busy.stop')}
           </Button>
         ) : null}
-      </div>
-    </Modal>
+      </DialogFooter>
+    </Dialog>
   )
 }
 
