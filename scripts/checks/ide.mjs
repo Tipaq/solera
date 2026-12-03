@@ -95,7 +95,8 @@ export async function checkIde({ page, context, base, project }) {
   const full = await panel.boundingBox()
   assert.equal(Math.round(full.x), 0)
   assert.equal(Math.round(full.height), 900)
-  await panel.getByText('Nimbus · workspace', { exact: true }).waitFor()
+  // Le dossier racine n'a plus qu'un nom, celui du sélecteur (#335).
+  await panel.getByText('Nimbus · Dossier du projet', { exact: true }).waitFor()
   assert.equal(await code.evaluate(node => node === window.ideCodeNode), true)
   await (await closePanelButton(page)).focus()
   for (let i = 0; i < 8; i++) {

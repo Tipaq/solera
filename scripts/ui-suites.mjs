@@ -36,6 +36,7 @@ const BATCHES = [
     'viewport', // 10
     'schedule-check', // ~90 en local, à mesurer
     'draft-account', // ~20 en local, à mesurer
+    'frontend', // ~260 en local, à mesurer
   ],
   [
     'milestones', // 108
@@ -53,6 +54,8 @@ const BATCHES = [
     'brief-field', // 12
     'onboarding', // ~10 en local, à mesurer
     'planned', // ~25, à mesurer
+    'decisions', // ~40 en local, à mesurer
+    'card-draft', // ~30 en local, à mesurer
   ],
   [
     'git', // 70
@@ -90,10 +93,6 @@ const BATCHES = [
 /** Hors CI, et pourquoi : la carte qui doit l'y ramener, ou le job qui l'éprouve ailleurs. */
 const OUTSIDE = {
   desktop: "l'app empaquetée, éprouvée par le job desktop sur main",
-  // Cassées pendant que ui-batch était coupé (#336), et sorties à sa remise en route (#387).
-  frontend: "#389 : l'en-tête plein écran de l'IDE (Nimbus · workspace) n'apparaît plus",
-  decisions: "#389 : sa demande écrite dans agent_requests n'est plus traitée depuis #365",
-  'card-draft': "#389 : sa demande écrite dans agent_requests n'est plus traitée depuis #365",
 }
 
 const onDisk = readdirSync(join(root, 'scripts'))

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { writeFakeClaude } from './checks/fake-clis.mjs'
+import { mcp } from './checks/mcp.mjs'
 import { viteDependency } from './checks/vite-deps.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
@@ -70,52 +70,6 @@ async function ready(url, child) {
     await delay(100)
   }
   throw new Error(`Server did not start: ${child.diagnostics}`)
-}
-
-/** Les jetons MCP des sessions déjà lancées, par conversation. */
-const sessionTokens = new Map()
-
-/**
- * Le jeton MCP d'une session : un message lui fait jouer un tour par le faux CLI Claude,
- * qui reçoit au lancement l'adresse du serveur MCP et ce jeton, et les consigne.
- */
-async function sessionToken(env, conversationId) {
-  const known = sessionTokens.get(conversationId)
-  if (known) return known
-  const api = `http://127.0.0.1:${env.SOLERA_PORT}`
-  const login = await fetch(`${api}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alex', password: 'solera-demo' }),
-  })
-  const cookie = login.headers.getSetCookie().map((entry) => entry.split(';')[0]).join('; ')
-  const before = await readFile(env.FAKE_CLAUDE_LOG, 'utf8').catch(() => '')
-  const sent = await fetch(`${api}/api/conversations/${conversationId}/messages`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', cookie },
-    body: JSON.stringify({ clientMessageId: randomUUID(), text: 'Bonjour.' }),
-  })
-  assert.ok(sent.ok, await sent.text())
-  for (let i = 0; i < 300; i++) {
-    const token = /solera_mcp_[\w-]+/.exec((await readFile(env.FAKE_CLAUDE_LOG, 'utf8').catch(() => '')).slice(before.length))?.[0]
-    if (token) {
-      sessionTokens.set(conversationId, token)
-      return token
-    }
-    await delay(100)
-  }
-  throw new Error(`La session ${conversationId} n'a pas reçu de jeton MCP.`)
-}
-
-/** Un appel d'outil sur le vrai serveur MCP, avec le jeton de la session, comme le ferait son CLI. */
-async function mcp(env, conversationId, name, args) {
-  const response = await fetch(`http://127.0.0.1:${env.SOLERA_PORT}/api/v1/mcp`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${await sessionToken(env, conversationId)}`, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-  })
-  assert.ok(response.ok, await response.clone().text())
-  return (await response.json()).result
 }
 
 /**

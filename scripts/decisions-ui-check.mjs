@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -11,14 +11,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
+import { writeFakeClaude } from './checks/fake-clis.mjs'
+import { mcp, sessionToken } from './checks/mcp.mjs'
 
 // Les décisions de bout en bout, avec les vrais composants et la vraie API, dans une base
-// temporaire : une session accordée dépose une décision par la même file que le serveur
-// MCP, le toast et la ligne de l'Activité apparaissent sans recharger, on répond dans
+// temporaire : une session accordée dépose une décision par le vrai serveur MCP, le toast et la ligne de l'Activité apparaissent sans recharger, on répond dans
 // le dialogue, la réponse part en message, l'historique et le fil la gardent. Un
 // rangement de cartes en attente rejoint l'Activité, une décision s'y tranche sur place
-// dans la modale (#121), et l'historique porte les deux. Aucun CLI
-// ne tourne : la remise de la réponse échoue sans conséquence.
+// dans la modale (#121), et l'historique porte les deux. Les
+// sessions tournent sur le faux CLI Claude : il leur donne leur jeton MCP, et la réponse
+// remise ne fait que jouer un tour.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -60,7 +62,8 @@ try {
   const apiPort = await freePort()
   const webPort = await freePort()
   const config = join(data, 'config.toml')
-  await writeFile(config, '[agents.claude]\nenabled = false\n[agents.codex]\nenabled = false\n[agents.opencode]\nenabled = false\n')
+  const fakeClaude = await writeFakeClaude(data)
+  await writeFile(config, `[agents.claude]\nbinary = "${fakeClaude}"\n[agents.codex]\nenabled = false\n[agents.opencode]\nenabled = false\n`)
   const env = {
     ...process.env,
     SOLERA_PORT: String(apiPort),
@@ -68,6 +71,7 @@ try {
     SOLERA_CONFIG: config,
     SOLERA_DATA_DIR: join(data, 'data'),
     SOLERA_WEB_ROOT: join(data, 'web'),
+    FAKE_CLAUDE_LOG: join(data, 'claude.jsonl'),
   }
   const server = run(['--import', 'tsx', 'src/main.ts'], serverDir, env)
   const vite = run([join(webDir, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], webDir, env)
@@ -85,24 +89,33 @@ try {
   const now = Date.now()
   const session = randomUUID()
   const sessionConfig = {
-    agent: 'codex', model: '', reasoningEffort: '', askForApproval: 'on-request', sandbox: 'workspace-write',
-    decisions: true, decisionMaxHours: 24,
+    ...JSON.parse(execFileSync(
+      process.execPath,
+      ['--import', 'tsx', '-e', "import('@solera/protocol').then((m) => process.stdout.write(JSON.stringify(m.DEFAULT_CLAUDE_CONFIG)))"],
+      { cwd: serverDir },
+    ).toString()),
+    decisions: 'ask', decisionMaxHours: 24,
   }
   db.prepare(
     `INSERT INTO conversations (id, project_id, user_id, title, agent, config, status, card_id, created_at, updated_at)
-     VALUES (?, ?, ?, 'Veille des dépendances', 'codex', ?, 'idle', ?, ?, ?)`,
+     VALUES (?, ?, ?, 'Veille des dépendances', 'claude', ?, 'idle', ?, ?, ?)`,
   ).run(session, project.id, project.ownerId, JSON.stringify(sessionConfig), card.id, now, now)
   // Une décision à la fois par session : la troisième vient d'un second fil.
   const writer = randomUUID()
   db.prepare(
     `INSERT INTO conversations (id, project_id, user_id, title, agent, config, status, created_at, updated_at)
-     VALUES (?, ?, ?, 'Rédiger la note de version', 'codex', ?, 'idle', ?, ?)`,
+     VALUES (?, ?, ?, 'Rédiger la note de version', 'claude', ?, 'idle', ?, ?)`,
   ).run(writer, project.id, project.ownerId, JSON.stringify(sessionConfig), now, now)
-  const ask = (payload, from = session) => {
-    const id = randomUUID()
-    db.prepare("INSERT INTO agent_requests (id, project_id, conversation_id, kind, payload, created_at) VALUES (?, ?, ?, 'request_decision', ?, ?)")
-      .run(id, project.id, from, JSON.stringify(payload), Date.now())
-    return id
+  // Par la route MCP, comme le CLI : depuis #365, une ligne écrite à la main dans
+  // `agent_requests` n'est plus traitée. Les jetons d'abord, pour que le tour qui les
+  // donne soit joué avant que la page s'ouvre.
+  await sessionToken(env, session)
+  await sessionToken(env, writer)
+  const ask = async (payload, from = session) => {
+    const result = await mcp(env, from, 'request_decision', payload)
+    assert.ok(!result.isError, result.content[0].text)
+    return db.prepare("SELECT id FROM agent_requests WHERE conversation_id = ? AND kind = 'request_decision' ORDER BY created_at DESC LIMIT 1")
+      .get(from).id
   }
 
   browser = await launchBrowser()
@@ -137,7 +150,7 @@ try {
   // La session demande : le toast et la section apparaissent, sans recharger.
   for (let i = 0; i < 100 && !declaredVisible; i++) await delay(100)
   assert.ok(declaredVisible, 'La page se déclare visible au serveur')
-  const first = ask({
+  const first = await ask({
     question: 'Monter vite en 7.0 maintenant ?',
     context: '**Vite 7.0** est sorti hier. Les tests passent sur la branche `chore/vite-7`, mais deux plugins affichent des avertissements de dépréciation.\n\n- Diff : 4 fichiers',
     options: ['Oui, fusionner', 'Attendre la 7.0.1', 'Non'],
@@ -183,8 +196,8 @@ try {
     `INSERT INTO agent_requests (id, project_id, conversation_id, kind, payload, created_at, settled_at, result, is_error)
      VALUES (?, ?, ?, 'request_card_change', ?, ?, ?, 'Demande déposée.', 0)`,
   ).run(randomUUID(), project.id, mover.id, JSON.stringify({ changes: [{ card: 1, column: 'done', reason: 'Livrée.' }] }), Date.now(), Date.now())
-  ask({ question: 'Fermer l’issue #18 comme doublon de #12 ?', options: ['Oui', 'Non'] })
-  const third = ask({ question: 'Publier la note de version ?', options: ['Oui', 'Plus tard'] }, writer)
+  await ask({ question: 'Fermer l’issue #18 comme doublon de #12 ?', options: ['Oui', 'Non'] })
+  const third = await ask({ question: 'Publier la note de version ?', options: ['Oui', 'Plus tard'] }, writer)
   await section.getByText('Fermer l’issue #18', { exact: false }).waitFor({ timeout: 15000 })
   await page.waitForTimeout(300)
   await section.screenshot({ path: join(shots, 'decisions-section-mixed.png') })
