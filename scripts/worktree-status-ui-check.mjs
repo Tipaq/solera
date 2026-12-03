@@ -21,6 +21,8 @@ const webDir = join(root, 'apps/web')
 const data = removeOnExit(await mkdtemp(join(tmpdir(), 'solera-worktree-check-')))
 // Les captures restent après la suite, à côté de la base temporaire et non dedans.
 const shots = join(tmpdir(), 'solera-worktrees-shots')
+// Les lignes de worktree, une capture par bloc et par densité (#384).
+const lineShots = join(root, 'docs/audits/2026-12-03-ligne-de-worktree')
 const processes = []
 let browser
 
@@ -168,6 +170,8 @@ try {
   assert.ok(await page.getByRole('menuitem', { name: 'Nettoyer l’arbre', exact: true }).isDisabled(), 'Un arbre externe ne se nettoie pas d’ici')
   await page.keyboard.press('Escape')
   await page.screenshot({ path: join(shots, 'travail-tableau-desktop.png') })
+  await mkdir(join(lineShots, 'ordinateur'), { recursive: true })
+  await table.screenshot({ path: join(lineShots, 'ordinateur/1-travail-tableau-pleine.png') })
 
   // « Nettoyer · N » : l'arbre fusionné de Solera et les branches fusionnées, ensemble.
   await page.getByRole('button', { name: `Nettoyer · ${total}`, exact: true }).click()
@@ -253,6 +257,8 @@ try {
   await delay(600)
   assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Pas de défilement horizontal au téléphone')
   await phone.page.screenshot({ path: join(shots, 'travail-tableau-phone.png') })
+  await mkdir(join(lineShots, 'telephone'), { recursive: true })
+  await phone.page.getByRole('region', { name: 'Les arbres et les branches du projet', exact: true }).screenshot({ path: join(lineShots, 'telephone/1-travail-tableau-pleine.png') })
   assert.deepEqual(phone.errors, [])
   console.log('OK : Tableau au téléphone.')
   console.log(`Captures : ${shots}`)
