@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { catalogFor, isCatalogLoaded, loadCatalog, LOCALES, type Locale } from './catalogs'
 import type { MessageKey } from './catalog-en'
 import { pluralIn } from './plural'
+import { storage } from '../storage'
 
 export { LOCALES, LOCALE_LABELS, type Locale } from './catalogs'
 export type { MessageKey } from './catalog-en'
@@ -34,7 +35,7 @@ function isLocale(value: string | null): value is Locale {
  * de langue, sans quoi aucun réglage régional ne correspondrait jamais.
  */
 function detect(): Locale {
-  const stored = localStorage.getItem(STORAGE_KEY)
+  const stored = storage.local.get(STORAGE_KEY)
   if (isLocale(stored)) return stored
   const language = navigator.language.split('-')[0] ?? ''
   return isLocale(language) ? language : FALLBACK
@@ -148,7 +149,7 @@ export async function setLocale(next: Locale): Promise<void> {
     if (requested !== next) return
   }
   pending = null
-  localStorage.setItem(STORAGE_KEY, next)
+  storage.local.set(STORAGE_KEY, next)
   apply(next)
   notify()
 }
