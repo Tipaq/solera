@@ -1,4 +1,5 @@
 import { ArrowUpRight, Bot, Radio, SquareTerminal, TriangleAlert, Waves } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 import { linkIsLocalOnly, type EditorSeed } from '../../../lib/action-editor'
@@ -100,16 +101,20 @@ export function OutboundMark({ href, size }: { href: string; size: number }) {
  * s'ouvre dans la vue *Web* du panneau, qui le relaie quand Solera est ouvert à distance.
  * Hors d'elle (⌘/Ctrl-clic, clic du milieu, onglet Actions du projet), `localhost`
  * désigne la machine du navigateur : le lien le dit, comme l'éditeur d'action (#278).
+ *
+ * `href` remplace `localhost:<port>` quand le service déclare sa propre adresse ; le
+ * titre la donne alors telle quelle.
  */
-export function PortLink({ port, className, label }: { port: number; className: string; label?: string }) {
+export function PortLink({ port, href: declared, className, label }: {
+  className?: string
+  label?: ReactNode
+} & ({ port: number; href?: string | null } | { port: number | null; href: string })) {
   const t = useTranslate()
-  const href = `http://localhost:${port}`
+  const href = declared ?? `http://localhost:${port}`
+  const title = declared
+    ?? t(isLocalOnly(href) ? 'sessionWorks.gesture.openRemoteTitle' : 'sessionWorks.gesture.openTitle', { port: port ?? '' })
   return (
-    <WebLink
-      href={href}
-      title={t(isLocalOnly(href) ? 'sessionWorks.gesture.openRemoteTitle' : 'sessionWorks.gesture.openTitle', { port })}
-      className={className}
-    >
+    <WebLink href={href} title={title} className={className}>
       {label ?? `:${port}`} <OutboundMark href={href} size={11} />
     </WebLink>
   )

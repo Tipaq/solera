@@ -1,14 +1,18 @@
-import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Container, FileText, Hammer, Play, RotateCw, Server, ShieldCheck, Square, SquareTerminal, Unplug, X } from 'lucide-react'
+import { ArrowUpRight, Bot, ChevronDown, CircleHelp, FileText, Hammer, Play, RotateCw, Server, Square, SquareTerminal, Unplug, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import type {
-  ServiceAppAction,
-  ServiceAppDto,
-  ServiceDto,
-  ServiceEnvironmentAction,
-  ServiceEnvironmentDto,
-  ForwardedPortDto,
+import {
+  DEVCONTAINER_ENVIRONMENT,
+  HOST_CONFINED_ENVIRONMENT,
+  type ServiceAppAction,
+  type ServiceAppDto,
+  type ServiceDto,
+  type ServiceEnvironmentAction,
+  type ServiceEnvironmentDto,
+  type ForwardedPortDto,
 } from '@solera/protocol'
+import { EnvironmentIcon } from '../components/Environment'
+import { PortLink } from '../components/automations/session-works/parts'
 import { HeaderBand } from '../components/HeaderBand'
 import { Badge, Banner, Button, ConfirmDialog, EmptyLine, EmptyState, IconButton, InlineLoading, cx } from '@solera/ui'
 import { formatBytes } from '../lib/attachments'
@@ -336,7 +340,7 @@ function Row({ dot, icon, name, fullName, ports, badges, meta, actions, details,
             {ports.length || badges ? (
               <span className="flex shrink-0 gap-1" aria-label={t('services.ports')}>
                 {badges}
-                {ports.map((port) => <Badge key={port} tone="accent">:{port}</Badge>)}
+                {ports.map((port) => <Badge key={port} tone="accent"><PortLink port={port} className="inline-flex items-center gap-0.5 hover:underline" /></Badge>)}
               </span>
             ) : null}
           </div>
@@ -584,7 +588,6 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
   const [log, setLog] = useState(false)
   const state = ENVIRONMENT_STATES[environment.state]
   const devcontainer = environment.kind === 'devcontainer'
-  const Icon = devcontainer ? Container : ShieldCheck
   const kind = t(devcontainer ? 'services.environment.kind.devcontainer' : 'services.environment.kind.sandbox')
   const shown = new Set(launchers.map((launcher) => launcher.pid))
   // Une session sans lanceur visible (le CLI d'un autre utilisateur) garde sa ligne, sans détail.
@@ -602,7 +605,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
         <ul>
           <Row
             dot={state.dot}
-            icon={<span className="relative flex shrink-0 text-ink-faint"><Icon size={14} aria-hidden /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
+            icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : HOST_CONFINED_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
             name={<span className="font-sans font-medium">{kind}{environment.name ? <span className="font-mono font-normal text-ink-soft"> · {environment.name}</span> : null}</span>}
             fullName={environment.name ?? kind}
             ports={environment.ports.filter((port) =>
@@ -699,7 +702,11 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
   if (port.hostPort === null) return <Badge>{name}</Badge>
   return (
     <Badge tone="accent">
-      <span title={port.label ?? undefined}>{port.remapped || port.host ? `${name} → localhost:${port.hostPort}` : name}</span>
+      <PortLink
+        port={port.hostPort}
+        label={<span title={port.label ?? undefined}>{port.remapped || port.host ? `${name} → localhost:${port.hostPort}` : name}</span>}
+        className="inline-flex items-center gap-0.5 hover:underline"
+      />
     </Badge>
   )
 }

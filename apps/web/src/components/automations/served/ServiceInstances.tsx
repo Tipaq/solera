@@ -1,8 +1,9 @@
-import { ArrowUpRight, ExternalLink } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Badge, EmptyLine, cx } from '@solera/ui'
 import { useTranslate } from '../../../lib/i18n'
 import type { ServedInstance, TreeRef } from '../../../lib/served'
+import { PortLink } from '../session-works/parts'
 import { ServedLine } from './ServedLine'
 import { travailTreePath } from './ServedBlock'
 
@@ -59,15 +60,12 @@ export function ServiceInstances<T extends NamedTree>({
               {instance.failed ? <Badge tone="critical">{t('served.instances.failed')}</Badge> : null}
               {!instance.running && !instance.failed ? <Badge>{t('served.instances.stopped')}</Badge> : null}
               {served?.href ? (
-                <a
+                <PortLink
+                  port={port}
                   href={served.href}
-                  target="_blank"
-                  rel="noreferrer"
+                  label={port !== null ? `:${port}` : t('served.instances.open')}
                   className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-xs text-accent hover:underline"
-                >
-                  {port !== null ? `:${port}` : t('served.instances.open')}
-                  <ExternalLink size={12} aria-hidden />
-                </a>
+                />
               ) : port !== null ? (
                 <code className="ml-auto shrink-0 font-mono text-xs text-ink-faint">:{port}</code>
               ) : null}
