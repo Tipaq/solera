@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { eq } from 'drizzle-orm'
+import {
+  agentRequests,
+  cardReviews,
+  cards,
+  conversations,
+  openDatabase,
+  projects,
+  runMigrations,
+  users,
+  type Db,
+} from '@solera/db'
+import type { AgentConfig, AgentModelDto } from '@solera/protocol'
+import { sessionScopeEnv, type McpSessionScope } from '../src/agents/mcp-builtin.js'
+import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
+import type { AgentRegistry } from '../src/agents/registry.js'
+import { ArtifactStore } from '../src/artifacts/store.js'
+import { createApiToken } from '../src/auth/api-tokens.js'
+import type { Config } from '../src/config.js'
+import { Environments } from '../src/environments/environments.js'
+import { EventLog } from '../src/events/event-log.js'
+import { PORTED_TOOLS } from '../src/mcp/catalog.js'
+import { AgentRequests } from '../src/sessions/agent-requests.js'
+import type { SessionManager } from '../src/sessions/session-manager.js'
+import { mcpApp, mcpClient, type ListedTool } from './session-mcp-support.js'
+
+/**
+ * Un outil porté dans le serveur (ADR 0004) rend ce que rendait l'ancien `.mjs` : même
+ * catalogue, mêmes réponses. Chaque appel part des deux côtés sur la même base et les
+ * mêmes services, et les textes se comparent une fois les identifiants neufs masqués.
+ */
+
+const ENTRY = fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))
+export const ported = (mode: 'session' | 'global') =>
+  new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode).map((tool) => tool.name))
+
+const model = (value: string, efforts: string[], isDefault = false): AgentModelDto => ({
+  value,
+  displayName: value.toUpperCase(),
+  description: '',
+  isDefault,
+  efforts: efforts.map((effort) => ({ value: effort, description: '' })),
+  defaultEffort: efforts[0] ?? null,
+}) as unknown as AgentModelDto
+
+export interface Result {
+  text: string
+  isError: boolean
+}
+
+export async function harness(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-mcp-session-tools-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dbPath = join(dir, 'test.sqlite')
+  const { db, sqlite } = openDatabase(dbPath)
+  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+  t.after(() => sqlite.close())
+
+  db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'Owner', passwordHash: '', createdAt: 1 }).run()
+  db.insert(projects).values({ id: 'project', name: 'Projet', workspacePath: dir, ownerId: 'owner', visibility: 'private', instructionsMode: 'solera', createdAt: 1 }).run()
+  const conversation = (id: string, values: Partial<typeof conversations.$inferInsert> = {}) =>
+    db.insert(conversations).values({
+      id, projectId: 'project', userId: 'owner', title: `Session ${id}`, agent: 'claude', config: '{}', status: 'idle',
+      createdAt: 1, updatedAt: Date.now(), ...values,
+    }).run()
+
+  const gestures: string[] = []
+  const sessions = {
+    async sendMessage(to: string, _id: string, text: string) {
+      gestures.push(`message ${to} ${text}`)
+    },
+    async steer(to: string, _id: string, text: string) {
+      gestures.push(`steer ${to} ${text}`)
+      return true
+    },
+    async interrupt(to: string) {
+      gestures.push(`interrupt ${to}`)
+    },
+    statusBus: new EventEmitter(),
+    resolveDefaults: async (config: AgentConfig) => config,
+    environments: new Environments(db),
+  } as unknown as SessionManager
+  const catalog: Record<string, AgentModelDto[]> = {
+    claude: [model('default', ['low', 'high'], true), model('opus', ['low', 'high', 'max'])],
+    codex: [model('gpt-5.5', ['low', 'medium'], true)],
+  }
+  const registry = {
+    adapter: (agent: string) => ({
+      models: async () => {
+        if (!catalog[agent]) throw new Error('absent')
+        return { models: catalog[agent] }
+      },
+      resolveDefaults: async (config: AgentConfig) => (config.model ? config : { ...config, model: catalog[agent]?.[0]?.value ?? '' }),
+    }),
+  } as unknown as AgentRegistry
+  const config = { paths: { worktrees: join(dir, 'worktrees') }, mcp: { decisions: false } } as unknown as Config
+  const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
+
+  const tokens = new McpSessionTokens()
+  const artifacts = new ArtifactStore(db, join(dir, 'artifacts'))
+  const { app } = await mcpApp(t, db, dbPath, tokens, PORTED_TOOLS, { agentRequests: requests, bus: sessions.statusBus, artifacts })
+
+  /** L'ancien chemin : le `.mjs` dépose la demande, le balayage la traite. */
+  const legacy = async (env: Record<string, string>, method: string, params?: object) => {
+    const child = spawn(process.execPath, [ENTRY], { env: { ...process.env, ...env } })
+    let stdout = ''
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString()
+    })
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) }) + '\n')
+    const deadline = Date.now() + 10000
+    while (!stdout.includes('\n') && Date.now() < deadline) {
+      await requests.sweep()
+      await new Promise((done) => setTimeout(done, 30))
+    }
+    child.kill()
+    return JSON.parse(stdout).result
+  }
+
+  /** Une session : son client sur le serveur, et l'ancien `.mjs` lancé avec la même portée. */
+  const session = (scope: McpSessionScope) => {
+    const token = tokens.issue(scope.conversationId, scope)
+    const env = {
+      ...sessionScopeEnv(scope, dbPath),
+      // Ce que le relais pose aussi : `share_artifact` n'est listé qu'avec.
+      SOLERA_MCP_URL: 'http://127.0.0.1:0',
+      SOLERA_MCP_TOKEN: token,
+    }
+    return side(mcpClient(app, token), env)
+  }
+
+  const { secret } = createApiToken(db, {
+    userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
+  })
+  const global = side(mcpClient(app, secret), {
+    SOLERA_MCP_GLOBAL: '1',
+    SOLERA_MCP_DB: dbPath,
+    SOLERA_MCP_USER: 'owner',
+    SOLERA_MCP_MEMORY: '',
+    SOLERA_MCP_PROJECTS: '',
+  })
+
+  function side(client: ReturnType<typeof mcpClient>, env: Record<string, string>) {
+    return {
+      served: {
+        tools: client.tools,
+        call: async (name: string, args: object): Promise<Result> => {
+          const result = await client.call(name, args)
+          return { text: result.text, isError: result.isError === true }
+        },
+      },
+      legacy: {
+        tools: async () => (await legacy(env, 'tools/list')).tools as ListedTool[],
+        call: async (name: string, args: object): Promise<Result> => {
+          const result = (await legacy(env, 'tools/call', { name, arguments: args })) as { content: { text: string }[]; isError?: boolean }
+          return { text: result.content[0]?.text ?? '', isError: result.isError === true }
+        },
+      },
+    }
+  }
+
+  return { db, dir, conversation, session, global, gestures, requests, bus: sessions.statusBus, artifacts }
+}
+
+export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+export const masked = (result: Result) => ({ ...result, text: result.text.replace(UUID, '<id>') })
+
+export type Side = ReturnType<Awaited<ReturnType<typeof harness>>['session']>
+
+/** Le même catalogue : les mêmes noms dans le même ordre, et les outils portés à l'identique. */
+export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'session') {
+  const PORTED = ported(mode)
+  const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
+  assert.deepEqual(served.map((tool) => tool.name), legacy.map((tool) => tool.name))
+  for (const tool of served.filter((tool) => PORTED.has(tool.name))) {
+    const old = legacy.find((entry) => entry.name === tool.name)!
+    assert.equal(tool.description, old.description, tool.name)
+    assert.deepEqual(tool.inputSchema, old.inputSchema, tool.name)
+  }
+  return served.map((tool) => tool.name).filter((name) => PORTED.has(name))
+}
+
+/** Le même résultat des deux côtés : l'ancien d'abord, puis le servi, sur le même état. */
+export async function sameCall(side: Side, name: string, args: object, reset?: () => void) {
+  const legacy = masked(await side.legacy.call(name, args))
+  reset?.()
+  const served = masked(await side.served.call(name, args))
+  assert.deepEqual(served, legacy, `${name} ${JSON.stringify(args)}`)
+  return served
+}
+
+export function reviewer(db: Db) {
+  db.insert(cards).values({ id: 'card', projectId: 'project', number: 1, title: 'Carte', column: 'in_progress', position: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1 } as typeof cards.$inferInsert).run()
+  db.insert(cardReviews).values({
+    id: 'review', projectId: 'project', cardId: 'card', authorConversationId: 'author', reviewerConversationId: 'reviewer',
+    prNumber: 12, prUrl: 'https://example.test/pr/12', branch: 'feat/x', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
+  }).run()
+}

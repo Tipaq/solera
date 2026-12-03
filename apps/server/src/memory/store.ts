@@ -13,8 +13,8 @@ import { MEMORY_INDEX_FILE, memoryFileSchema, type MemoryFileDto } from '@solera
  * défaut). Un dossier par projet et non par répertoire de travail, comme le fait Claude
  * seul : les worktrees d'un projet partagent ce qu'ils apprennent.
  *
- * Le serveur MCP y écrit aussi pour Codex (`write_memory` dans `mcp/solera-mcp.mjs`) :
- * les deux doivent rester d'accord sur la forme des noms et sur la tenue de l'index.
+ * Les outils MCP y écrivent aussi pour Codex (`memory/mcp-tools.ts`) ; le `.mjs` la lit
+ * encore pour `read_memory`, et doit rester d'accord sur la forme des noms.
  */
 
 /** Trace de l'import de la mémoire Claude d'avant, pour ne le faire qu'une fois. */
@@ -117,6 +117,29 @@ export async function listMemory(dir: string): Promise<MemoryFileDto[]> {
 export async function writeMemoryFile(dir: string, file: string, content: string): Promise<void> {
   memoryFileSchema.parse(file)
   await writeFile(join(dir, file), content, 'utf8')
+}
+
+/** Ce que l'en-tête d'une note dit d'elle, pour sa ligne d'index. */
+function frontmatterField(content: string, field: string): string | null {
+  const head = /^---\n([\s\S]*?)\n---/.exec(content)?.[1] ?? ''
+  const line = head.split('\n').find((candidate) => candidate.startsWith(`${field}:`))
+  return line ? line.slice(field.length + 1).trim().replace(/^["']|["']$/g, '') : null
+}
+
+/**
+ * Ajoute à l'index la ligne d'une note qu'il ne cite pas encore, et dit s'il l'a fait.
+ * Claude tient son index lui-même ; l'outil le fait pour que Codex n'ait pas à y penser,
+ * et une note absente de l'index est une note que personne ne lira.
+ */
+export async function indexMemoryNote(dir: string, file: string, content: string): Promise<boolean> {
+  const indexPath = join(dir, MEMORY_INDEX_FILE)
+  const index = (await readFile(indexPath, 'utf8').catch(() => null)) ?? ''
+  if (index.includes(`](${file})`)) return false
+  const name = frontmatterField(content, 'name') ?? file.replace(/\.md$/, '')
+  const description = frontmatterField(content, 'description')
+  const line = `- [${name}](${file})${description ? ` — ${description}` : ''}`
+  await writeFile(indexPath, index.trimEnd() ? `${index.trimEnd()}\n${line}\n` : `${line}\n`, 'utf8')
+  return true
 }
 
 /**
