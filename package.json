@@ -12,8 +12,9 @@
     "dev": "pnpm --parallel --filter \"./apps/*\" dev",
     "build": "pnpm --filter \"./packages/*\" build && pnpm --filter \"./apps/*\" --filter '!@solera/catalog' build",
     "build:catalog": "pnpm --filter @solera/catalog build",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @solera/server test",
+    "typecheck": "node scripts/heavy.mjs turbo run typecheck --concurrency=2",
+    "test": "node scripts/heavy.mjs turbo run test",
+    "check:affected": "node scripts/check-affected.mjs",
     "test:api-mcp-ui": "node scripts/api-mcp-ui-check.mjs",
     "test:codex-ui": "node scripts/codex-ui-check.mjs",
     "test:decisions-ui": "node scripts/decisions-ui-check.mjs",
@@ -80,6 +81,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "openapi-typescript": "^7.13.0",
     "playwright": "^1.62.1",
+    "turbo": "2.11.13",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.65.0"
   }

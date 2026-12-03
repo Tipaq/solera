@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "storybook dev -p 6417 --no-open",
     "build": "storybook build -o storybook-static",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
   },
   "dependencies": {
     "@solera/ui": "github:Tipaq/solera-ds#9c6423f464d0282b0a2b3459350c77be87c0ed9d",

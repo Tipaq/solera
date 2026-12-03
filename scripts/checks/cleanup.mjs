@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { constants } from 'node:os'
+import { holdHeavyLock } from './heavy-lock.mjs'
 
 /**
  * Ce qu'une suite d'interface laisse derrière elle quand on la tue (carte #266).
@@ -20,6 +21,10 @@ import { constants } from 'node:os'
  *
  * Sous Windows, qui n'a ni `ps` ni ces signaux, seuls les dossiers sont nettoyés.
  */
+
+// Toute suite importe ce module : c'est ici qu'elle prend la file des tâches lourdes
+// (heavy-lock.mjs), avant de lancer quoi que ce soit (#387).
+await holdHeavyLock()
 
 const scratch = new Set()
 let interrupted = null

@@ -13,7 +13,7 @@
   "desktopName": "solera.desktop",
   "scripts": {
     "build": "tsup",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
     "start": "tsup && electron .",
     "package": "electron-builder --publish never"
   },
