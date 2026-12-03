@@ -149,7 +149,7 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
     // Un enfant sous une carte close ne la rouvrirait pas, et resterait orphelin d'un
     // travail déclaré fini : c'est une personne qui rouvre.
     if (CARD_CLOSED_COLUMNS.includes(parent.column)) {
-      throw new Refusal(`Refusé : la carte #${parent.number} est close. Choisis une parente ouverte, ou propose de la rouvrir avec request_card_change.`)
+      throw new Refusal(`Refusé : la carte #${parent.number} est close. Choisis une parente ouverte, ou propose de la rouvrir avec update_cards.`)
     }
   }
   const dueAt = payload.due === undefined ? null : parseDueDay(payload.due, 'due')
@@ -374,7 +374,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
     throw new Refusal(`Refusé : la carte #${card.number} est arrivée de l'extérieur et personne ne l'a encore acceptée.`)
   }
   if (CARD_CLOSED_COLUMNS.includes(card.column)) {
-    throw new Refusal(`Refusé : la carte #${card.number} est close. Si le travail la rouvre, propose-le avec request_card_change.`)
+    throw new Refusal(`Refusé : la carte #${card.number} est close. Si le travail la rouvre, propose-le avec update_cards.`)
   }
 
   writeTransaction(db, (tx) => {
@@ -466,7 +466,7 @@ export function relateCardsFor(db: Db, requester: ConversationRow, projectId: st
   if (outcome.kind === 'unchanged') return `Rien à changer : #${card.number} est déjà ${words}.`
   const closing =
     relation === 'duplicate_of' && !CARD_CLOSED_COLUMNS.includes(card.column)
-      ? ` La fiche de #${card.number} propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande request_card_change.`
+      ? ` La fiche de #${card.number} propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande par update_cards.`
       : ''
   return `#${card.number} « ${card.title} » est désormais ${words} « ${target.title} ».${closing}`
 }

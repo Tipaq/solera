@@ -258,17 +258,17 @@ const CHANGES_LISTS = new Set<AgentRequestRow['kind']>([
 ])
 
 /**
- * Les colonnes où un agent range sa carte seul, par `move_card`, dans un sens comme dans
- * l'autre. L'outil `move_card` (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
+ * Les colonnes où un agent range sa carte seul, par `update_cards`, dans un sens comme
+ * dans l'autre. L'outil (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Elles disent où en est le travail, et se reprennent d'un geste. `done` et `abandoned`
  * n'y sont pas, ni à l'arrivée ni au départ : ce sont des verdicts, et une personne les
- * pose — par l'interface, ou en accordant un `request_card_change`.
+ * pose — par l'interface, ou en accordant la demande que `update_cards` dépose.
  */
 export const AGENT_CARD_COLUMNS: readonly CardColumn[] = ['todo', 'in_progress', 'review']
 
 /**
- * Ce que `move_card` accepte : ces colonnes, plus « à préciser », qui n'en est pas une
+ * Ce que `update_cards` applique seul sur sa carte : ces colonnes, plus « à préciser », qui n'en est pas une
  * mais un état de « à faire » (#83). La session y met sa carte quand elle attend des
  * réponses avant d'écrire du code (#67), et l'en sort en reprenant le travail.
  */
@@ -2239,7 +2239,7 @@ export class AgentRequests {
     const target = AGENT_CARD_TARGETS.find((value) => value === payload.column)
     if (!target) {
       throw new Refusal(
-        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec request_card_change.`,
+        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
       )
     }
     const card = requester.cardId
@@ -2257,12 +2257,12 @@ export class AgentRequests {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, request_card_change.",
+        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
       )
     }
     if (!AGENT_CARD_COLUMNS.includes(card.column)) {
       throw new Refusal(
-        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec request_card_change.`,
+        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec update_cards et une raison.`,
       )
     }
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''

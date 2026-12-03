@@ -348,7 +348,7 @@ test('MCP : les outils du design system lisent le manifeste du Storybook lancé'
     supervisor.statePath(ds),
     ['list_components', {}],
     ['read_component', { id: 'button' }],
-    ['read_ds_page', { id: 'principes--docs' }],
+    ['read_component', { id: 'principes--docs' }],
     ['read_component', { id: 'Card' }],
     ['read_component', { id: 'primitives-choicelist' }],
     ['read_component', { id: 'OtherCard' }],
@@ -367,7 +367,7 @@ test('MCP : les outils du design system lisent le manifeste du Storybook lancé'
   assert.doesNotMatch(list, /Ecran|OtherCard/)
   assert.match(list.split('## Candidats')[0]!, /^Design system : 2 composant\(s\)\./)
   assert.equal(linked.results[5]!.isError, true)
-  assert.match(foreign, /Aucun composant « OtherCard »/)
+  assert.match(foreign, /Aucun composant ni page « OtherCard »/)
 
   // Un DS sans la ligne : le Storybook tourne, mais l'agent apprend quoi demander.
   const unhooked = join(root, 'unhooked.json')
@@ -408,12 +408,12 @@ test('MCP : les outils du design system lisent le manifeste du Storybook lancé'
 
   assert.match(page, /# Principes\n\nSource : \.\/src\/Principes\.mdx/)
   assert.equal(linked.results[3]!.isError, true)
-  assert.match(missing, /Aucun composant « Card »/)
+  assert.match(missing, /Aucun composant ni page « Card »/)
 
   // Sans DS lié, les outils du design system ne sont pas annoncés du tout.
   const unlinked = await mcp('')
   assert.equal(
-    unlinked.tools.some((name) => ['list_components', 'read_component', 'read_ds_page', 'show_prototype'].includes(name)),
+    unlinked.tools.some((name) => ['list_components', 'read_component', 'show_prototype'].includes(name)),
     false,
   )
 })

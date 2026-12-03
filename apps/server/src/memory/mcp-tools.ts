@@ -8,7 +8,7 @@ import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mc
 import { deleteMemoryFile, indexMemoryNote, projectMemoryDir, writeMemoryFile } from './store.js'
 
 /**
- * `read_memory`, `write_memory` et `delete_memory`, servis par le serveur (ADR 0004). Le
+ * `read_memory` et `write_memory`, qui retire aussi une note (#366), servis par le serveur (ADR 0004). Le
  * dossier est celui que la portée du jeton désigne (`McpSessionScope.memoryDir`), lu et
  * écrit sur l'hôte.
  */
@@ -89,7 +89,7 @@ export const readMemoryTool = defineTool({
 })
 
 const WRITE_DESCRIPTION =
-  "Écrit une note dans la mémoire de ce projet, comme on écrit un fichier : le contenu remplace la note s'il y en a une. Sert à retenir ce qui servira aux sessions suivantes et que le dépôt ne dit pas : une préférence de l'utilisateur, une décision et sa raison, un piège rencontré, une ressource externe. Une note commence par un en-tête `---` avec `name`, `description` (une ligne, sert à juger de sa pertinence) et `type` (`user`, `feedback`, `project` ou `reference`), puis le fait. L'index `MEMORY.md` gagne seul une ligne pour une note nouvelle ; il s'écrit aussi directement. Mets à jour une note existante plutôt que d'en créer une seconde sur le même sujet. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md."
+  "Écrit une note dans la mémoire de ce projet, comme on écrit un fichier : le contenu remplace la note s'il y en a une. Sert à retenir ce qui servira aux sessions suivantes et que le dépôt ne dit pas : une préférence de l'utilisateur, une décision et sa raison, un piège rencontré, une ressource externe. Une note commence par un en-tête `---` avec `name`, `description` (une ligne, sert à juger de sa pertinence) et `type` (`user`, `feedback`, `project` ou `reference`), puis le fait. L'index `MEMORY.md` gagne seul une ligne pour une note nouvelle ; il s'écrit aussi directement. Mets à jour une note existante plutôt que d'en créer une seconde sur le même sujet. `delete: true` retire une note devenue fausse ou sans objet, et sa ligne de l'index. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md."
 
 export const writeMemoryTool = defineTool({
   name: 'write_memory',
@@ -98,51 +98,39 @@ export const writeMemoryTool = defineTool({
   listedFor: forFreeThread(WRITE_DESCRIPTION),
   schema: z.object({
     file: z.string().describe(FILE_DESCRIPTION),
-    content: z.string().describe('Contenu entier de la note, en markdown.'),
+    content: z.string().describe('Contenu entier de la note, en markdown. Requis, sauf avec `delete`.').optional(),
+    delete: z.boolean().describe('Vrai pour retirer la note au lieu de l’écrire.').optional(),
   }),
   handler: async (args, ctx) => {
     const dir = memoryDir(ctx)
     if (!dir) return toolText(UNAVAILABLE, true)
     const file = args.file.trim()
     if (!memoryFileSchema.safeParse(file).success) return toolText(BAD_FILE, true)
-    if (args.content.length > MAX_MEMORY_FILE_CHARS) {
-      return toolText(`Note trop longue (${args.content.length} caractères, ${MAX_MEMORY_FILE_CHARS} au plus).`, true)
+    if (args.delete === true) {
+      if (args.content !== undefined) return toolText('Donne soit `content` pour écrire la note, soit `delete: true` pour la retirer, pas les deux.', true)
+      if ((await readNote(dir, file)) === null) return toolText(`Aucune note « ${file} ».`, true)
+      await deleteMemoryFile(dir, file)
+      return toolText(`Note « ${file} » retirée de la mémoire.`)
+    }
+    const { content } = args
+    if (content === undefined) return toolText('Le paramètre `content` est requis : le contenu entier de la note.', true)
+    if (content.length > MAX_MEMORY_FILE_CHARS) {
+      return toolText(`Note trop longue (${content.length} caractères, ${MAX_MEMORY_FILE_CHARS} au plus).`, true)
     }
     await mkdir(dir, { recursive: true })
-    await writeMemoryFile(dir, file, args.content)
-    const indexed = file !== MEMORY_INDEX_FILE && (await indexMemoryNote(dir, file, args.content))
+    await writeMemoryFile(dir, file, content)
+    const indexed = file !== MEMORY_INDEX_FILE && (await indexMemoryNote(dir, file, content))
     return toolText(
       `Note « ${file} » écrite dans la mémoire ${memoryLabel(ctx)}${indexed ? `, et ajoutée à ${MEMORY_INDEX_FILE}` : ''}. Les sessions suivantes, quel que soit leur CLI, la verront.`,
     )
   },
 })
 
-const DELETE_DESCRIPTION =
-  "Retire une note de la mémoire de ce projet, et sa ligne de l'index. Pour une note devenue fausse ou sans objet."
-
-export const deleteMemoryTool = defineTool({
-  name: 'delete_memory',
-  description: DELETE_DESCRIPTION,
-  family: 'agentMemory',
-  listedFor: forFreeThread(DELETE_DESCRIPTION),
-  schema: z.object({ file: z.string().describe(FILE_DESCRIPTION) }),
-  handler: async (args, ctx) => {
-    const dir = memoryDir(ctx)
-    if (!dir) return toolText(UNAVAILABLE, true)
-    const file = args.file.trim()
-    if (!memoryFileSchema.safeParse(file).success) return toolText(BAD_FILE, true)
-    if ((await readNote(dir, file)) === null) return toolText(`Aucune note « ${file} ».`, true)
-    await deleteMemoryFile(dir, file)
-    return toolText(`Note « ${file} » retirée de la mémoire.`)
-  },
-})
-
-export const MEMORY_TOOLS = [readMemoryTool, writeMemoryTool, deleteMemoryTool]
+export const MEMORY_TOOLS = [readMemoryTool, writeMemoryTool]
 
 const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partagent tes fils libres.'
 
 export const MEMORY_GLOBAL_TOOLS = [
   globalVariant(readMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
   globalVariant(writeMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY, writes: true }),
-  globalVariant(deleteMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY, writes: true }),
 ]

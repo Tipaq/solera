@@ -7,7 +7,7 @@ import { createAction } from '../src/actions/actions.js'
 import type { Config } from '../src/config.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import type { AgentRequests } from '../src/sessions/agent-requests.js'
-import { harness, reviewer, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, harness, reviewer, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -17,9 +17,9 @@ import { sessionScope } from './session-mcp-support.js'
 
 /** Ce que toute session d'un projet voit, hors revue. */
 const PROJECT_TOOLS = [
-  'add_card_note', 'broadcast_session_message', 'create_worktree', 'edit_instructions', 'list_models', 'list_worktrees',
-  'notify_when_done', 'read_session_messages', 'register_action', 'remove_action', 'rename_session', 'run_action',
-  'schedule_task', 'send_session_message', 'set_project_image', 'share_artifact', 'start_session', 'write_instructions',
+  'add_card_note', 'create_worktree', 'list_models', 'list_worktrees', 'notify_when_done', 'read_session_messages',
+  'register_action', 'rename_session', 'run_action', 'schedule_task', 'send_session_message', 'set_project_image',
+  'share_artifact', 'start_session', 'update_instructions',
   // Les lectures (#363).
   'count_active_sessions', 'find_file_edits', 'list_actions', 'list_cards', 'list_sessions', 'read_card', 'read_conversation',
   'read_instructions', 'search_history',
@@ -43,14 +43,14 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   assert.deepEqual([...review].sort(), [...PROJECT_TOOLS, 'submit_review'].sort())
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', projectFiling: true, decisions: true })))
   assert.deepEqual([...free].sort(), [
-    'create_project', 'edit_instructions', 'move_conversation', 'read_instructions', 'rename_session', 'share_artifact', 'write_instructions',
+    'create_project', 'move_conversation', 'read_instructions', 'rename_session', 'share_artifact', 'update_instructions',
   ])
   // Tout le catalogue global est porté (#364), `create_card` comparé à part, la mémoire coupée ici.
   const global = await sameCatalog(h.global, 'global')
   assert.deepEqual([...global].sort(), [
-    'count_active_sessions', 'edit_instructions', 'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
+    'count_active_sessions', 'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
     'list_worktrees', 'read_card', 'read_conversation', 'read_instructions', 'reply_session', 'schedule_task', 'search_history',
-    'send_session_message', 'start_session', 'write_instructions', 'add_card_note',
+    'send_session_message', 'start_session', 'update_instructions', 'add_card_note',
   ].sort())
 })
 
@@ -211,9 +211,17 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   await sameCall(author, 'run_action', { id: 'fantome' })
   await sameCall(author, 'run_action', { id: ' ' })
 
-  // remove_action : supprimée, puis un identifiant vide.
-  await sameCall(author, 'remove_action', { id: action.id })
-  await sameCall(author, 'remove_action', { id: ' ' })
+  // register_action avec `remove` : supprimée, puis un identifiant vide, et rien d'autre avec.
+  await directCall(author, 'register_action', { id: action.id, label: 'Autre', remove: true }, {
+    isError: true,
+    text: 'Pour supprimer une action, donne seulement `id` et `remove: true`.',
+  })
+  await directCall(author, 'register_action', { id: action.id, remove: true }, { text: 'Action « Serveur de dev » supprimée.' })
+  await directCall(author, 'register_action', { id: ' ', remove: true }, {
+    isError: true,
+    text: 'Le paramètre `id` est requis pour supprimer une action (voir list_actions).',
+  })
+  await directCall(author, 'register_action', { remove: true }, { isError: true, text: /`id` est requis pour supprimer/ })
   assert.deepEqual(h.gestures, ['run', 'forget'])
 
   // schedule_task : une tâche, puis les refus.

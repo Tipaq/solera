@@ -8,8 +8,8 @@ import { isWorking, statusLabel } from './activity-text.js'
 import { holdReason, markSessionMessagesRead, MAX_HOPS, postSessionMessage, WAKES_PER_HOUR, watchSession } from './messages.js'
 
 /**
- * La messagerie entre sessions d'un projet, servie par le serveur (ADR 0004) : mêmes
- * noms, paramètres et textes que l'ancien serveur MCP. Chaque dépôt passe par
+ * La messagerie entre sessions d'un projet, servie par le serveur (ADR 0004). Le message
+ * à une session et l'annonce à toutes sont un seul outil (#366). Chaque dépôt passe par
  * `sessions/messages.ts`, qui prévient le relais.
  */
 
@@ -50,26 +50,32 @@ function peerConversation(db: Db, projectId: string, id: string) {
   )
 }
 
+/** Ce qui travaille : un tour, du travail de fond ou une boucle. */
+const WORKING = or(eq(conversations.status, 'running'), gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0))
+
+/** Le destinataire d'une annonce : toutes les sessions du projet qui travaillent. */
+const BROADCAST = 'all'
+
 const NOT_FOUND = (id: string) =>
   toolText(`Aucune conversation « ${id} » dans ce projet. Appeler list_sessions pour voir celles qui existent.`, true)
 
 export const sendSessionMessageTool = defineTool({
   name: 'send_session_message',
   description:
-    "Envoie un message à une autre conversation de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera.",
+    "Envoie un message à une autre conversation de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera. Avec `to: \"all\"`, une annonce à toutes les autres conversations de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées, et elles n'y répondent pas. Elle sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    to: z.string().describe('Identifiant de la conversation destinataire, tel que rendu par list_sessions.'),
+    to: z.string().describe('Identifiant de la conversation destinataire, tel que rendu par list_sessions, ou `all` pour une annonce.'),
     body: z
       .string()
       .describe(
-        `Texte du message, en markdown, ${MAX_PEER_MESSAGE_CHARS} caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ton fil ni ce que l'utilisateur t'a demandé.`,
+        `Texte du message, en markdown, ${MAX_PEER_MESSAGE_CHARS} caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ton fil ni ce que l'utilisateur t'a demandé. Une annonce dit ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là.`,
       ),
     reply_to: z
       .string()
       .describe(
-        "Identifiant du message auquel tu réponds, quand c'en est une. Il figure dans le message reçu. Permet à Solera de borner un échange qui tournerait en rond.",
+        "Identifiant du message auquel tu réponds, quand c'en est une. Il figure dans le message reçu. Permet à Solera de borner un échange qui tournerait en rond. Sans objet pour une annonce.",
       )
       .optional(),
   }),
@@ -79,6 +85,7 @@ export const sendSessionMessageTool = defineTool({
     const body = args.body.trim()
     const replyTo = args.reply_to?.trim() || null
     if (!to || !body) return toolText('Les paramètres `to` et `body` sont requis.', true)
+    if (to === BROADCAST) return broadcast(ctx.app.db, self, body)
     if (body.length > MAX_PEER_MESSAGE_CHARS) {
       return toolText(
         `Message trop long (${body.length} caractères, ${MAX_PEER_MESSAGE_CHARS} au plus). Résume, ou mets le détail dans un fichier et donne son chemin.`,
@@ -116,55 +123,36 @@ export const sendSessionMessageTool = defineTool({
   },
 })
 
-/** Ce qui travaille : un tour, du travail de fond ou une boucle. */
-const WORKING = or(eq(conversations.status, 'running'), gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0))
-
-export const broadcastSessionMessageTool = defineTool({
-  name: 'broadcast_session_message',
-  description:
-    "Annonce un message à toutes les autres conversations de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées. Sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent. Les destinataires n'y répondent pas. Pour une question à une session précise, utiliser send_session_message.",
-  family: 'soleraMcp',
-  offered: projectSession,
-  schema: z.object({
-    body: z
-      .string()
-      .describe(
-        `Texte de l'annonce, ${MAX_PEER_MESSAGE_CHARS} caractères au plus : ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là.`,
-      ),
-  }),
-  handler: (args, ctx) => {
-    const self = me(ctx.caller)
-    const body = args.body.trim()
-    if (!body) return toolText('Le paramètre `body` est requis.', true)
-    if (body.length > MAX_PEER_MESSAGE_CHARS) {
-      return toolText(`Annonce trop longue (${body.length} caractères, ${MAX_PEER_MESSAGE_CHARS} au plus).`, true)
+/** Annonce à toutes les autres conversations du projet qui travaillent. */
+function broadcast(db: Db, self: { id: string; projectId: string }, body: string) {
+  if (body.length > MAX_PEER_MESSAGE_CHARS) {
+    return toolText(`Annonce trop longue (${body.length} caractères, ${MAX_PEER_MESSAGE_CHARS} au plus).`, true)
+  }
+  const sent = writeTransaction(db, (tx) => {
+    const targets = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.projectId, self.projectId),
+          ne(conversations.id, self.id),
+          isNull(conversations.archivedAt),
+          WORKING,
+        ),
+      )
+      .all()
+    const at = Date.now()
+    for (const target of targets) {
+      postSessionMessage(tx, { projectId: self.projectId, from: self.id, to: target.id, body, kind: 'broadcast', at })
     }
-    const sent = writeTransaction(ctx.app.db, (tx) => {
-      const targets = tx
-        .select({ id: conversations.id })
-        .from(conversations)
-        .where(
-          and(
-            eq(conversations.projectId, self.projectId),
-            ne(conversations.id, self.id),
-            isNull(conversations.archivedAt),
-            WORKING,
-          ),
-        )
-        .all()
-      const at = Date.now()
-      for (const target of targets) {
-        postSessionMessage(tx, { projectId: self.projectId, from: self.id, to: target.id, body, kind: 'broadcast', at })
-      }
-      return targets.length
-    })
-    return toolText(
-      sent === 0
-        ? "Aucune autre session de ce projet ne travaille en ce moment : l'annonce n'a été envoyée à personne."
-        : `Annonce déposée pour ${sent} session(s) en train de travailler. Elle leur sera remise dans leur tour ; celles qui auront fini d'ici là ne la recevront pas.`,
-    )
-  },
-})
+    return targets.length
+  })
+  return toolText(
+    sent === 0
+      ? "Aucune autre session de ce projet ne travaille en ce moment : l'annonce n'a été envoyée à personne."
+      : `Annonce déposée pour ${sent} session(s) en train de travailler. Elle leur sera remise dans leur tour ; celles qui auront fini d'ici là ne la recevront pas.`,
+  )
+}
 
 export const notifyWhenDoneTool = defineTool({
   name: 'notify_when_done',
@@ -295,4 +283,4 @@ export const readSessionMessagesTool = defineTool({
   },
 })
 
-export const PEER_TOOLS = [sendSessionMessageTool, broadcastSessionMessageTool, notifyWhenDoneTool, readSessionMessagesTool]
+export const PEER_TOOLS = [sendSessionMessageTool, notifyWhenDoneTool, readSessionMessagesTool]

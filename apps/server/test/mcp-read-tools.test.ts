@@ -23,7 +23,7 @@ import {
 import { listComponentsTool } from '../src/design-system/mcp-tools.js'
 import type { McpToolContext } from '../src/mcp/tools.js'
 import { indexConversation } from '../src/search/search-index.js'
-import { git, harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, git, harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -77,7 +77,7 @@ test('lectures : le même catalogue, mémoire, design system et fil libre compri
   const full = await sameCatalog(
     h.session(sessionScope({ projectId: 'project', conversationId: 'author', memoryDir, designSystemState: join(h.dir, 'ds.json') })),
   )
-  for (const name of ['read_memory', 'list_components', 'read_component', 'read_ds_page', 'show_prototype']) assert.ok(full.includes(name), name)
+  for (const name of ['read_memory', 'list_components', 'read_component', 'show_prototype']) assert.ok(full.includes(name), name)
   // Un fil libre lit la mémoire de ses fils libres, et la partie globale de SOLERA.md sans `scope`.
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', memoryDir, designSystemState: join(h.dir, 'ds.json') })))
   assert.deepEqual(free.filter((name) => name.startsWith('read_')).sort(), ['read_instructions', 'read_memory'])
@@ -350,10 +350,13 @@ test('outils du design system : mêmes réponses, prototypes compris', async (t)
   assert.match(button.text, /## Types cités par les props\n```ts\n\/\*\* La variante\. \*\/\nexport type Variant/)
   assert.match(button.text, /export type Tone = 'a' \| 'b'/)
   await sameCall(author, 'read_component', { id: 'proto-card' })
-  await sameCall(author, 'read_component', { id: 'other-x' })
+  // `read_component` lit aussi les pages (#366) : l'absente n'est ni l'un ni l'autre. Le
+  // manifeste de pages servi ici n'a pas de clé `docs` : aucune page ne s'y trouve.
+  const unknown = (id: string) => `Aucun composant ni page « ${id} » dans le design system. list_components donne les identifiants.`
+  await directCall(author, 'read_component', { id: 'other-x' }, { isError: true, text: unknown('other-x') })
   await sameCall(author, 'read_component', { id: ' ' })
-  await sameCall(author, 'read_ds_page', { id: 'principes--docs' })
-  await sameCall(author, 'read_ds_page', { id: 'absente' })
+  await directCall(author, 'read_component', { id: 'principes--docs' }, { isError: true, text: unknown('principes--docs') })
+  await directCall(author, 'read_component', { id: 'absente' }, { isError: true, text: unknown('absente') })
 
   assert.match((await sameCall(author, 'show_prototype', { file: 'Card.stories.tsx' })).text, /URL: \/ds\/jeton\/iframe\.html\?id=proto-card--default&viewMode=story/)
   await sameCall(author, 'show_prototype', { file: join(h.dir, 'prototypes', 'project', 'Card.stories.tsx'), story: 'Autre' })
@@ -368,11 +371,19 @@ test('outils du design system : mêmes réponses, prototypes compris', async (t)
   assert.match(broken.text, /^Aucune story dans `.*Broken\.stories\.tsx`\. Storybook n'a pas su le lire :\n\nSyntaxError: fin inattendue\nligne 2\n\nLe journal du Storybook est /)
 
   // Les pages absentes du manifeste ne cassent pas la liste ; un Storybook en échec ou sans prototypes le dit.
+  // Sans manifeste de pages, un composant se lit encore, et l'identifiant inconnu le dit.
   sb.setDocsStatus(404)
   await sameCall(author, 'list_components', {})
-  await sameCall(author, 'read_ds_page', { id: 'principes--docs' })
+  await directCall(author, 'read_component', { id: 'principes--docs' }, {
+    isError: true,
+    text: "Aucun composant « principes--docs » dans le design system, et ses pages ne se lisent pas. Le Storybook du design system (<dir>/ds) ne publie pas de manifeste de pages. Il faut Storybook 10.3 ou plus et `features: { componentsManifest: true }` dans son `.storybook/main.ts`.",
+  })
+  assert.match((await directCall(author, 'read_component', { id: 'button' }, { text: /^# Button/ })).text, /## Props/)
   sb.setDocsStatus(500)
-  await sameCall(author, 'read_ds_page', { id: 'principes--docs' })
+  await directCall(author, 'read_component', { id: 'principes--docs' }, {
+    isError: true,
+    text: 'Aucun composant « principes--docs » dans le design system, et ses pages ne se lisent pas. Le Storybook du design system a répondu 500.',
+  })
   await sb.state({ hooked: false })
   await sameCall(author, 'show_prototype', { file: 'Card.stories.tsx' })
   await sb.state({ base: '' })
@@ -380,7 +391,10 @@ test('outils du design system : mêmes réponses, prototypes compris', async (t)
   await sb.state({ status: 'failed', error: 'EADDRINUSE' })
   await sameCall(author, 'list_components', {})
   await sb.state({ url: 'http://127.0.0.1:1' })
-  await sameCall(author, 'read_ds_page', { id: 'principes--docs' })
+  await directCall(author, 'read_component', { id: 'principes--docs' }, {
+    isError: true,
+    text: 'Le Storybook du design system (http://127.0.0.1:1) ne répond pas : fetch failed',
+  })
 })
 
 test("l'attente d'un Storybook qui démarre cède à l'annulation", async (t) => {

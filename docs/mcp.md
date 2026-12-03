@@ -51,9 +51,9 @@ sert jamais le catalogue global.
   `worktree` et `agent` sont omis.
 - Dans un projet partagé dont le compte n'est pas propriétaire, les droits sont ceux de
   l'interface : il lit tout, crée des cartes, y laisse des notes, lance des sessions et
-  planifie des tâches, mais SOLERA.md (`write_instructions`, `edit_instructions`) et la
-  mémoire (`write_memory`, `delete_memory`) n'y sont écrits que par le propriétaire.
-  Ces quatre outils refusent : « projet partagé : seul son propriétaire y écrit ».
+  planifie des tâches, mais SOLERA.md (`update_instructions`) et la mémoire
+  (`write_memory`) n'y sont écrits que par le propriétaire. Ces deux outils refusent :
+  « projet partagé : seul son propriétaire y écrit ».
 
 ### Dialoguer avec une session
 
@@ -74,11 +74,11 @@ lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne d
 
 ### Ce qui n'est pas proposé
 
-- La messagerie entre sessions (`broadcast_session_message`, `notify_when_done`,
+- La messagerie entre sessions (l'annonce à toutes, `notify_when_done`,
   `read_session_messages`) : un client hors session n'a pas de tour où être relancé ;
   `read_conversation` avec `wait_seconds` en tient lieu.
 - Les demandes qui attendent le clic d'une personne (`move_conversation`,
-  `request_card_change`, `propose_cards`, `request_decision`) et `create_project` : en mode global,
+  `update_cards`, `propose_cards`, `request_decision`) et `create_project` : en mode global,
   l'appelant est cette personne. Les familles d'autorisation, qui bornent ce qu'un agent
   fait sans l'utilisateur, ne s'y appliquent donc pas : la barrière est la portée `mcp`
   du jeton.

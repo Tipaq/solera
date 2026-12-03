@@ -58,8 +58,8 @@ Sondé le 2026-10-17 sur Grok Build 1.0.62.
 ## Les agents peuvent y écrire
 
 Le serveur MCP `solera` traite SOLERA.md comme un fichier : `read_instructions` le lit,
-`edit_instructions` remplace un passage exact (comme l'outil Edit, `old_text` vide pour
-ajouter à la fin), `write_instructions` le réécrit entièrement. Partie projet en mode
+`update_instructions` remplace un passage exact (comme l'outil Edit, `old_text` vide pour
+ajouter à la fin), ou le réécrit entièrement avec `content`. Partie projet en mode
 `solera` seulement, partie globale en écriture pour une conversation d'administrateur.
 Chaque écriture se fait dans une transaction sur la version courante, et l'interface
 affiche la dernière main (personne ou session). En mode `repo`, les outils renvoient
@@ -104,7 +104,7 @@ partagé par tous les CLI et par tous les worktrees du projet.
 - **Codex** n'a pas d'équivalent (sa fonction `memories` extrait des souvenirs des fils
   passés, en arrière-plan). Il reçoit l'index et le chemin du dossier dans ses
   instructions développeur, lit les notes par `cat`, et écrit par les outils MCP
-  `read_memory`, `write_memory` et `delete_memory`, son bac à sable ne pouvant écrire hors
+  `read_memory` et `write_memory` (`delete: true` pour retirer), son bac à sable ne pouvant écrire hors
   du workspace. `write_memory` ajoute seul la ligne d'index d'une note nouvelle.
 - **OpenCode** est traité comme Codex : l'index et le chemin du dossier arrivent avec
   chaque message, dans son prompt système, et il écrit par les mêmes outils MCP.

@@ -6,9 +6,9 @@ import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mc
 import { readInstructions, resolveInstructionsMode, rewriteInstructions } from './store.js'
 
 /**
- * `read_instructions`, `edit_instructions` et `write_instructions`, servis par le serveur
- * (ADR 0004). Mêmes noms, paramètres et textes que l'ancien serveur MCP ; l'écriture passe
- * par `rewriteInstructions`, dans une transaction.
+ * `read_instructions` et `update_instructions`, servis par le serveur (ADR 0004). La
+ * retouche et la réécriture sont un seul geste (#366) ; l'écriture passe par
+ * `rewriteInstructions`, dans une transaction.
  */
 
 const SCOPE_DESCRIPTION =
@@ -148,27 +148,41 @@ export const readInstructionsTool = defineTool({
   },
 })
 
-const EDIT_DESCRIPTION =
-  "Modifie SOLERA.md comme l'outil d'édition de fichiers : remplace un passage exact par un autre. `old_text` doit apparaître une seule fois, sauf avec `replace_all`. Lis d'abord avec read_instructions. Sert à ajouter, corriger ou retirer une consigne quand l'utilisateur le demande, ou à retenir une consigne durable qu'il te donne (« retiens que… », « à partir de maintenant… ») ; pas pour ce qui ne vaut que pour la tâche en cours. Prend effet aux sessions qui démarrent ensuite."
+const UPDATE_DESCRIPTION =
+  "Modifie SOLERA.md : remplace un passage exact par un autre (`old_text` et `new_text`), comme l'outil d'édition de fichiers, ou réécrit la partie entière (`content`). `old_text` doit apparaître une seule fois, sauf avec `replace_all`. Lis d'abord avec read_instructions. Sert à ajouter, corriger ou retirer une consigne quand l'utilisateur le demande, ou à retenir une consigne durable qu'il te donne (« retiens que… », « à partir de maintenant… ») ; pas pour ce qui ne vaut que pour la tâche en cours. Préfère la retouche à la réécriture, qui efface ce que tu n'as pas recopié. Prend effet aux sessions qui démarrent ensuite."
 
-const editSchema = z.object({
+const updateSchema = z.object({
   old_text: z
     .string()
-    .describe("Passage à remplacer, au caractère près, retours à la ligne compris. Vide pour ajouter `new_text` à la fin."),
-  new_text: z.string().describe('Texte de remplacement, vide pour supprimer le passage.'),
+    .describe("Passage à remplacer, au caractère près, retours à la ligne compris. Vide pour ajouter `new_text` à la fin.")
+    .optional(),
+  new_text: z.string().describe('Texte de remplacement, vide pour supprimer le passage.').optional(),
   replace_all: z.boolean().describe('Remplacer toutes les occurrences. Faux par défaut.').optional(),
+  content: z
+    .string()
+    .describe('À la place de `old_text` et `new_text` : le nouveau contenu entier, en markdown, qui remplace tout. Vide pour tout effacer.')
+    .optional(),
   scope,
 })
 
-export const editInstructionsTool = defineTool({
-  name: 'edit_instructions',
-  description: EDIT_DESCRIPTION,
+export const updateInstructionsTool = defineTool({
+  name: 'update_instructions',
+  description: UPDATE_DESCRIPTION,
   family: 'soleraMcp',
-  listedFor: forFreeThread(EDIT_DESCRIPTION, editSchema),
-  schema: editSchema,
-  handler: (args, ctx) =>
-    save(ctx, args.scope, (current) => {
-      const { old_text: oldText, new_text: newText } = args
+  listedFor: forFreeThread(UPDATE_DESCRIPTION, updateSchema),
+  schema: updateSchema,
+  handler: (args, ctx) => {
+    const { old_text: oldText, new_text: newText, content } = args
+    if (content !== undefined) {
+      if (oldText !== undefined || newText !== undefined) {
+        return toolText('Donne soit `content` pour tout réécrire, soit `old_text` et `new_text` pour une retouche, pas les deux.', true)
+      }
+      return save(ctx, args.scope, () => content)
+    }
+    if (oldText === undefined || newText === undefined) {
+      return toolText('Donne `old_text` et `new_text` pour une retouche, ou `content` pour tout réécrire.', true)
+    }
+    return save(ctx, args.scope, (current) => {
       if (oldText === '') {
         const before = current.trimEnd()
         return before ? `${before}\n${newText}` : newText
@@ -186,27 +200,11 @@ export const editInstructionsTool = defineTool({
         }
       }
       return args.replace_all === true ? current.split(oldText).join(newText) : current.replace(oldText, () => newText)
-    }),
+    })
+  },
 })
 
-const WRITE_DESCRIPTION =
-  "Réécrit entièrement une partie de SOLERA.md, comme on réécrit un fichier : le contenu donné remplace tout l'existant. Pour une retouche, préfère edit_instructions. Lis d'abord avec read_instructions, pour ne pas effacer ce qui y était."
-
-const writeSchema = z.object({
-  content: z.string().describe('Le nouveau contenu entier, en markdown. Vide pour tout effacer.'),
-  scope,
-})
-
-export const writeInstructionsTool = defineTool({
-  name: 'write_instructions',
-  description: WRITE_DESCRIPTION,
-  family: 'soleraMcp',
-  listedFor: forFreeThread(WRITE_DESCRIPTION, writeSchema),
-  schema: writeSchema,
-  handler: (args, ctx) => save(ctx, args.scope, () => args.content),
-})
-
-export const INSTRUCTIONS_TOOLS = [readInstructionsTool, editInstructionsTool, writeInstructionsTool]
+export const INSTRUCTIONS_TOOLS = [readInstructionsTool, updateInstructionsTool]
 
 const GLOBAL_PART = 'Omettre pour la partie globale, celle qui vaut dans tous les projets.'
 const GLOBAL_PART_WRITTEN = `${GLOBAL_PART} Écrire dans la partie globale est réservé aux comptes administrateurs.`
@@ -214,6 +212,5 @@ const GLOBAL_PART_WRITTEN = `${GLOBAL_PART} Écrire dans la partie globale est r
 /** En mode global, `project` dit la même chose que `scope`, qui disparaît. */
 export const INSTRUCTIONS_GLOBAL_TOOLS = [
   globalVariant(readInstructionsTool, { project: 'optional', omitted: GLOBAL_PART, drop: ['scope'] }),
-  globalVariant(editInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'], writes: true }),
-  globalVariant(writeInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'], writes: true }),
+  globalVariant(updateInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'], writes: true }),
 ]

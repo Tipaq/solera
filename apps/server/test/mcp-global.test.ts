@@ -35,7 +35,7 @@ import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import type { WebhookService } from '../src/webhooks/service.js'
-import { harness as sideBySide, sameCall } from './mcp-legacy-responses.js'
+import { directCall, harness as sideBySide, sameCall } from './mcp-legacy-responses.js'
 import { mcpApp, mcpClient } from './session-mcp-support.js'
 
 /**
@@ -140,8 +140,8 @@ test('le catalogue global : list_projects, un paramètre project, et rien de ce 
 
   assert.equal(names[0], 'list_projects')
   for (const absent of [
-    'broadcast_session_message', 'notify_when_done', 'read_session_messages', 'find_file_edits',
-    'create_worktree', 'set_project_image', 'share_artifact', 'create_project', 'move_conversation', 'request_card_change',
+    'broadcast_session_message', 'delete_memory', 'edit_instructions', 'write_instructions', 'notify_when_done', 'read_session_messages', 'find_file_edits',
+    'create_worktree', 'set_project_image', 'share_artifact', 'create_project', 'move_conversation', 'request_card_change', 'update_cards',
     'request_decision', 'show_prototype', 'rename_session',
   ]) {
     assert.ok(!names.includes(absent), absent)
@@ -156,7 +156,7 @@ test('le catalogue global : list_projects, un paramètre project, et rien de ce 
   assert.ok(byName.read_conversation!.inputSchema.properties.wait_seconds)
   assert.ok(!byName.read_conversation!.inputSchema.properties.project)
   // La portée des consignes devient le projet, celle d'une permission reste.
-  assert.ok(!byName.edit_instructions!.inputSchema.properties.scope)
+  assert.ok(!byName.update_instructions!.inputSchema.properties.scope)
   assert.ok(byName.reply_session!.inputSchema.properties.scope)
   assert.ok(!byName.send_session_message!.inputSchema.properties.reply_to)
   assert.match(byName.start_session!.inputSchema.properties.agent!.description!, /Omettre pour Claude/)
@@ -190,7 +190,7 @@ test('le projet se désigne par son id ou son nom, sans jamais deviner entre deu
   assert.doesNotMatch((await bounded.call('list_projects', {})).text, /Alpha/)
   assert.equal((await bounded.call('list_cards', { project: 'alpha' })).isError, true)
   assert.equal((await bounded.call('add_card_note', { project: 'alpha', card: 1, body: 'Intrus.' })).isError, true)
-  assert.equal((await bounded.call('write_instructions', { project: 'alpha', content: 'Intrus.' })).isError, true)
+  assert.equal((await bounded.call('update_instructions', { project: 'alpha', content: 'Intrus.' })).isError, true)
   assert.equal(db.select().from(cardNotes).all().length, 0)
   // Un projet archivé n'existe plus pour le jeton.
   db.update(projects).set({ archivedAt: 1 }).where(eq(projects.id, 'alpha')).run()
@@ -212,8 +212,8 @@ test('les écritures directes sont signées par le compte : note de carte, consi
   assert.match((await call('add_card_note', { project: 'alpha', body: 'x' })).text, /`card` est requis/)
 
   // Sans projet, la partie globale ; avec, celle du projet.
-  await call('write_instructions', { content: 'Répondre court.' })
-  await call('write_instructions', { project: 'alpha', content: 'Tests en français.' })
+  await call('update_instructions', { content: 'Répondre court.' })
+  await call('update_instructions', { project: 'alpha', content: 'Tests en français.' })
   assert.equal(db.select().from(instructions).where(eq(instructions.id, 'global')).get()!.content, 'Répondre court.')
   const alpha = db.select().from(instructions).where(eq(instructions.id, 'alpha')).get()!
   assert.equal(alpha.content, 'Tests en français.')
@@ -221,7 +221,7 @@ test('les écritures directes sont signées par le compte : note de carte, consi
 
   // Un compte non administrateur ne touche pas à la partie globale.
   db.insert(users).values({ id: 'guest', username: 'guest', displayName: 'Guest', passwordHash: '', createdAt: 2 }).run()
-  const refused = await client('guest').call('write_instructions', { content: 'Non.' })
+  const refused = await client('guest').call('update_instructions', { content: 'Non.' })
   assert.equal(refused.isError, true)
   assert.match(refused.text, /administrateur/)
 
@@ -239,7 +239,7 @@ test('dans un projet partagé, un membre lit et agit comme dans l’interface, m
   db.insert(users).values({ id: 'guest', username: 'guest', displayName: 'Guest', passwordHash: '', createdAt: 2 }).run()
   db.update(projects).set({ visibility: 'shared' }).where(eq(projects.id, 'alpha')).run()
   db.insert(cards).values({ id: 'card-1', projectId: 'alpha', number: 1, title: 'Première carte', column: 'todo', createdBy: 'owner', createdAt: 1, updatedAt: 1 }).run()
-  await call('write_instructions', { project: 'alpha', content: 'Tests en français.' })
+  await call('update_instructions', { project: 'alpha', content: 'Tests en français.' })
   await call('write_memory', { project: 'alpha', file: 'port.md', content: 'Port 4242.' })
   const guest = client('guest')
 
@@ -250,10 +250,10 @@ test('dans un projet partagé, un membre lit et agit comme dans l’interface, m
 
   // SOLERA.md et la mémoire : `assertOwner`, comme leurs routes.
   for (const [tool, args] of [
-    ['write_instructions', { content: 'Non.' }],
-    ['edit_instructions', { old_text: 'français', new_text: 'anglais' }],
+    ['update_instructions', { content: 'Non.' }],
+    ['update_instructions', { old_text: 'français', new_text: 'anglais' }],
     ['write_memory', { file: 'port.md', content: 'Port 1.' }],
-    ['delete_memory', { file: 'port.md' }],
+    ['write_memory', { file: 'port.md', delete: true }],
   ] as const) {
     const refused = await guest.call(tool, { project: 'alpha', ...args })
     assert.equal(refused.isError, true, tool)
@@ -450,6 +450,9 @@ test('mode global : les mêmes réponses que l’ancien serveur, outil par outil
   await sameCall(h.global, 'start_session', { project: 'projet', prompt: ' ' })
   await sameCall(h.global, 'create_card', { project: 'projet', title: ' ' })
   await sameCall(h.global, 'list_models', { project: 'projet' })
-  await sameCall(h.global, 'write_instructions', { content: 'Global.' })
+  await directCall(h.global, 'update_instructions', { content: 'Global.' }, {
+    isError: true,
+    text: "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et celui-ci ne l'est pas. Écris dans la partie d'un projet (paramètre `project`).",
+  })
   await sameCall(h.global, 'find_file_edits', { project: 'projet' })
 })

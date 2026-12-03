@@ -94,7 +94,7 @@ const configSchema = z.object({
       projectFiling: z.boolean().default(false),
       /**
        * Laisse les agents proposer de changer une carte du board — colonne, parente,
-       * échéance, blocages — (`request_card_change`), que l'utilisateur accorde d'un clic.
+       * échéance, blocages — (`update_cards`), que l'utilisateur accorde d'un clic.
        *
        * Vrai par défaut comme le réglage de conversation qu'il chapeaute (#66) : rien ne
        * change sans le clic. À faux, l'entrée disparaît aussi de l'interface, par le même

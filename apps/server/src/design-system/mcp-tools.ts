@@ -10,8 +10,7 @@ import { DESIGN_SYSTEM_LINE, type StorybookState } from './storybooks.js'
 
 /**
  * Les outils du design system lié, servis par le serveur (ADR 0004) : `list_components`,
- * `read_component`, `read_ds_page` et `show_prototype`, avec les noms, paramètres et
- * textes de l'ancien serveur MCP.
+ * `read_component`, qui lit aussi les pages de règles (#366), et `show_prototype`.
  *
  * Ils lisent le Storybook que le serveur tient lancé (`storybooks.ts`), par son fichier
  * d'état et ses manifestes : relus à chaque appel, le serveur de dev les recalculant
@@ -449,7 +448,7 @@ async function renderComponent(entry: ComponentEntry): Promise<string> {
 export const listComponentsTool = defineTool({
   name: 'list_components',
   description:
-    "Liste le design system lié à ce projet : ses composants, chacun avec la ligne d'import à recopier et une phrase sur son usage, puis ses pages de règles (principes, fondations, gabarits). Appelle cet outil avant de créer ou de styler un composant d'interface : ce que tu t'apprêtes à écrire existe peut-être déjà, ou s'assemble à partir de ce qui existe. Rend un résumé : read_component pour les props et les exemples d'un composant, read_ds_page pour une page.",
+    "Liste le design system lié à ce projet : ses composants, chacun avec la ligne d'import à recopier et une phrase sur son usage, puis ses pages de règles (principes, fondations, gabarits). Appelle cet outil avant de créer ou de styler un composant d'interface : ce que tu t'apprêtes à écrire existe peut-être déjà, ou s'assemble à partir de ce qui existe. Rend un résumé : read_component pour les props et les exemples d'un composant, ou pour une page.",
   family: 'soleraMcp',
   offered: withDesignSystem,
   schema: z.object({}),
@@ -465,39 +464,28 @@ export const listComponentsTool = defineTool({
 export const readComponentTool = defineTool({
   name: 'read_component',
   description:
-    "Lit la fiche d'un composant du design system lié : sa ligne d'import, ce qu'il est et quand s'en servir, ses props avec leurs types, leurs valeurs par défaut et celles qui sont exigées, et le code de chacune de ses stories, qui montrent ses variantes. Appelle cet outil avant d'utiliser un composant : les exemples disent comment il s'emploie ici, mieux qu'un composant du même nom ailleurs.",
+    "Lit une entrée du design system lié, par l'identifiant que list_components donne. Pour un composant : sa ligne d'import, ce qu'il est et quand s'en servir, ses props avec leurs types, leurs valeurs par défaut et celles qui sont exigées, et le code de chacune de ses stories, qui montrent ses variantes. Appelle-le avant d'utiliser un composant : les exemples disent comment il s'emploie ici, mieux qu'un composant du même nom ailleurs. Pour une page de règles, son MDX : ses principes, une fondation (couleur, espacement, typographie...) ou un gabarit d'écran. Lis-la quand tu composes un écran ou que tu hésites sur une valeur : la page dit laquelle choisir et pourquoi, là où une fiche de composant ne dit que ce qu'il accepte.",
   family: 'soleraMcp',
   offered: withDesignSystem,
   schema: z.object({
-    id: z.string().describe("Identifiant rendu par list_components (`primitives-button`), ou nom du composant (`Button`)."),
+    id: z
+      .string()
+      .describe("Identifiant rendu par list_components, d'un composant (`primitives-button`) ou d'une page (`principes--docs`), ou nom du composant (`Button`)."),
   }),
   handler: async (args, ctx) => {
     const id = args.id.trim()
     if (!id) return toolText('Le paramètre `id` est requis.', true)
-    const manifest = await designSystemManifest(ctx, sessionPaths(ctx.caller), 'components')
-    if ('error' in manifest) return toolText(manifest.error, true)
-    const { ds, candidates } = await splitComponents(manifest, projectScope(ctx).projectId, ctx.signal)
+    const paths = sessionPaths(ctx.caller)
+    const [components, docs] = await Promise.all([designSystemManifest(ctx, paths, 'components'), designSystemManifest(ctx, paths, 'docs')])
+    if ('error' in components) return toolText(components.error, true)
+    const { ds, candidates } = await splitComponents(components, projectScope(ctx).projectId, ctx.signal)
     const entries = [...ds, ...candidates]
     const found = entries.find((entry) => entry.id === id) ?? entries.find((entry) => entry.name?.toLowerCase() === id.toLowerCase())
-    if (!found) return toolText(`Aucun composant « ${id} » dans le design system. list_components donne les identifiants.`, true)
-    return toolText(await renderComponent(found))
-  },
-})
-
-export const readDsPageTool = defineTool({
-  name: 'read_ds_page',
-  description:
-    "Lit une page de règles du design system lié, en MDX : ses principes, une fondation (couleur, espacement, typographie...) ou un gabarit d'écran. Appelle cet outil quand tu composes un écran ou que tu hésites sur une valeur : la page dit laquelle choisir et pourquoi, là où une fiche de composant ne dit que ce qu'il accepte.",
-  family: 'soleraMcp',
-  offered: withDesignSystem,
-  schema: z.object({ id: z.string().describe('Identifiant rendu par list_components (`principes--docs`).') }),
-  handler: async (args, ctx) => {
-    const id = args.id.trim()
-    if (!id) return toolText('Le paramètre `id` est requis.', true)
-    const manifest = await designSystemManifest(ctx, sessionPaths(ctx.caller), 'docs')
-    if ('error' in manifest) return toolText(manifest.error, true)
-    const page = Object.values(manifest.data.docs ?? {}).find((entry) => entry.id === id)
-    if (!page) return toolText(`Aucune page « ${id} » dans le design system. list_components donne les identifiants.`, true)
+    if (found) return toolText(await renderComponent(found))
+    // Sans manifeste de pages, le dire : « aucune page » laisserait croire que l'identifiant est faux.
+    if ('error' in docs) return toolText(`Aucun composant « ${id} » dans le design system, et ses pages ne se lisent pas. ${docs.error}`, true)
+    const page = Object.values(docs.data.docs ?? {}).find((entry) => entry.id === id)
+    if (!page) return toolText(`Aucun composant ni page « ${id} » dans le design system. list_components donne les identifiants.`, true)
     return toolText(clipped(`# ${page.title}\n\nSource : ${page.path}\n\n${page.content ?? ''}`, MAX_THREAD_CHARS))
   },
 })
@@ -580,4 +568,4 @@ export const showPrototypeTool = defineTool({
   handler: showPrototype,
 })
 
-export const DESIGN_SYSTEM_TOOLS = [listComponentsTool, readComponentTool, readDsPageTool, showPrototypeTool]
+export const DESIGN_SYSTEM_TOOLS = [listComponentsTool, readComponentTool, showPrototypeTool]
