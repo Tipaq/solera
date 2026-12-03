@@ -173,6 +173,7 @@ export function registerServiceRoutes(
         sessions: entry.conversationIds.map((conversationId) => ({ conversationId, title: titles.get(conversationId) ?? null })),
         terminals: entry.terminals, vscodeAttached: entry.vscodeAttached,
         cpu: usage?.cpu ?? entry.cpu, memoryBytes: usage?.memoryBytes ?? entry.memoryBytes,
+        memoryLimitBytes: entry.memoryLimitBytes,
         diskBytes: entry.diskBytes, imageBytes: entry.imageBytes,
         ports: usage?.ports ?? entry.ports, forwardedPorts: entry.forwardedPorts, startedAt: usage?.startedAt ?? entry.startedAt,
         companions: entry.companions,
@@ -279,7 +280,7 @@ export function registerServiceRoutes(
       const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
         .where(eq(projects.id, projectId)).get()?.workspacePath
       if (!workspacePath) throw new Error('This project is gone.')
-      void pods.restart({ id: projectId, workspacePath }).catch(() => undefined)
+      void pods.restart({ id: projectId, workspacePath, memoryLimit: sessions.environments.podMemoryOf(projectId) }).catch(() => undefined)
       return
     }
     if (action === 'rebuild') {

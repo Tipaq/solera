@@ -92,6 +92,8 @@ with an intact database. The PVCs the chart creates carry
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
 | `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
+| `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
+| `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
 | `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
@@ -120,8 +122,9 @@ through the `exec` API. The chart does not create that namespace; it needs:
 
 `Tipaq/server-infra` (`kubernetes/apps/solera/envs/`) is a worked example, with the
 quota, network policy and admission rules that keep agents from reaching more.
-A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
-in CI and name it in `image`.
+A `devcontainer.json` that builds an image (`build`, `features`) is refused until it is
+prebuilt in CI and named in `customizations.solera.image`: see
+[Prebuild a dev container in CI](../../../docs/devcontainer-prebuild.md).
 
 A docker-compose dev container runs in one pod: the image of its `service`, and the
 other services (`runServices`, else all without a profile) as containers next to it,

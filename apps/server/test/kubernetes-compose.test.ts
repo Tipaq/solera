@@ -8,7 +8,7 @@ import { portsConfigOf } from '../src/environments/devcontainer/ports.js'
 import { previewPorts } from '../src/environments/kubernetes/preview.js'
 import { bytesOf, devcontainerComposeOf, dotenvOf, interpolate, parseCompose, selectServices, shellWords } from '../src/environments/kubernetes/compose.js'
 import { servicesOfPod, servicesTrouble, stuckService, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
-import { podDevcontainerOf, podManifest, podPortsConfig, podServicesOf } from '../src/environments/kubernetes/spec.js'
+import { devMemoryOf, podDevcontainerOf, podManifest, podPortsConfig, podServicesOf } from '../src/environments/kubernetes/spec.js'
 
 const WORKSPACE_ROOT = '/home/node/workspace'
 const PROJECT = '/home/node/workspace/syncwave'
@@ -134,7 +134,7 @@ test('Syncwave : le dev container prend l\'image et l\'environnement de son serv
   const postgres = compose.services[0]!
   assert.deepEqual(postgres.environment, { POSTGRES_USER: 'syncwave', POSTGRES_PASSWORD: 'from-dotenv' })
   assert.deepEqual(compose.services[2]!.command, ['server', '/data', '--console-address', ':9001'])
-  const devcontainer = podDevcontainerOf(configuration, PROJECT, compose.dev)
+  const devcontainer = podDevcontainerOf(configuration, PROJECT, undefined, compose.dev)
   assert.equal(devcontainer.image, 'mcr.microsoft.com/devcontainers/javascript-node:22')
   assert.deepEqual(devcontainer.containerEnv, { DB_HOST: 'postgres', NODE_ENV: 'development' })
 })
@@ -180,7 +180,7 @@ test('Syncwave : les services deviennent des conteneurs restricted du pod, joign
     namespace: 'solera-envs',
     projectId: 'p1',
     instance: 'abcd1234',
-    devcontainer: podDevcontainerOf(configuration, dir, compose.dev),
+    devcontainer: podDevcontainerOf(configuration, dir, undefined, compose.dev),
     workspace: { claim: 'solera-workspace', mount: { subPath: 'syncwave', mountPath: dir, readOnly: false } },
     data: { claim: 'solera-data', mounts: [] },
     memory: { request: '512Mi', limit: '4Gi' },
@@ -326,4 +326,16 @@ test("un service ponctuel se dit au journal et n'est pas en panne quand il sort 
   assert.equal(servicesTrouble(pod(0)), null)
   assert.equal(servicesTrouble(pod(1)), 'the docker-compose service init: CrashLoopBackOff')
   assert.equal(servicesTrouble(pod(0, 'svc-a')), 'the docker-compose service a: CrashLoopBackOff')
+})
+
+test('le dev container reçoit le budget du pod moins les limites des services (#310)', () => {
+  const compose = selectServices(
+    parseCompose([{ path: '/p/c.yml', content: 'services:\n  dev:\n    image: node:22\n  db:\n    image: postgres:16\n    mem_limit: 512m\n  cache:\n    image: redis:7\n' }], {}, '/p'),
+    'dev',
+    null,
+  )
+  const services = podServicesOf(compose, { mode: 'shared', devImage: 'node:22', workspace: { root: '/', project: '/p' }, exists: () => true, devPorts: [] })
+  assert.deepEqual(services.memoryLimits, [512 * 1024 ** 2, 1024 ** 3])
+  assert.deepEqual(devMemoryOf(4 * 1024 ** 3, services.memoryLimits, 512 * 1024 ** 2), { request: '512Mi', limit: '2560Mi' })
+  assert.throws(() => devMemoryOf(1.75 * 1024 ** 3, services.memoryLimits, 512 * 1024 ** 2), /services take 1536 MiB/)
 })

@@ -2030,7 +2030,6 @@ host = "127.0.0.1"
 port = 7517
 
 [limits]
-max_concurrent_sessions = 3
 session_idle_timeout_min = 30
 pty_idle_timeout_min = 60
 

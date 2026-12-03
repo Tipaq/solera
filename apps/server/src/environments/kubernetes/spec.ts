@@ -41,37 +41,54 @@ export interface PodDevcontainer {
   /** Peut citer `${containerEnv:NOM}`, résolu au premier lancement contre l'environnement du conteneur. */
   remoteEnv: Record<string, string>
   forwardPorts: number[]
+  /** L'image vient de `customizations.solera.image` : la CI la repousse sous le même nom. */
+  prebuilt: boolean
 }
+
+/** D'où vient le `devcontainer.json`, pour dire quoi faire quand il construit. */
+export interface DevcontainerSource {
+  /** Celui que Solera garde hors du dépôt : aucune CI ne le voit. */
+  managed: boolean
+  /** Le dépôt sur GitHub, `owner/repo`, pour nommer l'image à préconstruire ; null sinon. */
+  githubRepository: string | null
+}
+
+/** Le modèle de workflow qui préconstruit un dev container, et ce qu'il faut ajouter au dépôt. */
+const PREBUILD_GUIDE_URL = 'https://github.com/Tipaq/solera/blob/main/docs/devcontainer-prebuild.md'
 
 /**
  * Ce que le fournisseur « pod » sait démarrer d'un `devcontainer.json` (ADR 0002) : une
- * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) se
- * préconstruit en CI ; le cluster ne fait que tirer l'image. Sous docker-compose,
- * l'image et l'environnement sont ceux du service du dev container (`devService`, #311).
+ * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) se préconstruit
+ * en CI (#313), et l'image poussée se nomme dans `customizations.solera.image` : le même
+ * fichier garde sa construction, que le CLI `devcontainer` fait toujours hors du cluster,
+ * et le pod tire l'image. Sous docker-compose, l'image et l'environnement sont ceux du
+ * service du dev container (`devService`, #311).
  *
  * `workspaceFolder` n'est pas lu : le projet se monte au même chemin que dans Solera,
  * pour que les liens git de ses worktrees restent valides (ADR 0002). Un
  * `devcontainer.json` qui écrit `/workspaces/<nom>` en dur ne le trouvera pas là.
  */
-export function podDevcontainerOf(configuration: unknown, workspacePath: string, devService: ComposeService | null = null): PodDevcontainer {
+export function podDevcontainerOf(
+  configuration: unknown,
+  workspacePath: string,
+  source: DevcontainerSource = { managed: false, githubRepository: null },
+  devService: ComposeService | null = null,
+): PodDevcontainer {
   const config = (configuration ?? {}) as Record<string, unknown>
-  const prebuild = 'Build its image in CI (devcontainers/ci) and name it in "image": the cluster only pulls images, it does not build them.'
-  if (config.build !== undefined || config.dockerFile !== undefined) {
-    throw new ContainerRefusal('devcontainer_prebuild', `This devcontainer.json builds its image from a Dockerfile. ${prebuild}`)
-  }
-  if (isNonEmpty(config.features)) {
-    throw new ContainerRefusal('devcontainer_prebuild', `This devcontainer.json adds features to its image. ${prebuild}`)
-  }
   if (config.dockerComposeFile !== undefined && !devService) {
     throw new ContainerRefusal('devcontainer_failed', 'The docker-compose services of this devcontainer.json have not been read.')
   }
-  const image = devService ? devService.image : typeof config.image === 'string' ? config.image.trim() : ''
-  if (!image) {
+  const prebuilt = prebuiltImageOf(config)
+  const builds = config.build !== undefined || config.dockerFile !== undefined ? 'dockerfile' : isNonEmpty(config.features) ? 'features' : null
+  if (builds && !prebuilt) throw new ContainerRefusal('devcontainer_prebuild', prebuildAdvice(builds, source))
+  const image = prebuilt ?? (devService ? (devService.image ?? '') : typeof config.image === 'string' ? config.image.trim() : '')
+  if (image === '') {
     throw new ContainerRefusal('devcontainer_prebuild', 'This devcontainer.json names no "image" for the pod.')
   }
   const user = typeof config.remoteUser === 'string' ? config.remoteUser : typeof config.containerUser === 'string' ? config.containerUser : null
   return {
     image,
+    prebuilt: prebuilt !== null,
     user,
     containerEnv: { ...devService?.environment, ...substitutedEnv(config.containerEnv, workspacePath) },
     remoteEnv: substitutedEnv(config.remoteEnv, workspacePath),
@@ -79,6 +96,43 @@ export function podDevcontainerOf(configuration: unknown, workspacePath: string,
       (port): port is number => Number.isInteger(port) && (port as number) > 0 && (port as number) < 65536,
     ),
   }
+}
+
+/** L'image préconstruite, nommée dans `customizations.solera.image` ; null sans elle. */
+function prebuiltImageOf(config: Record<string, unknown>): string | null {
+  const customizations = config.customizations as { solera?: { image?: unknown } } | undefined
+  const image = customizations?.solera?.image
+  return typeof image === 'string' && image.trim() !== '' ? image.trim() : null
+}
+
+/** Le refus d'un `devcontainer.json` qui construit : ce qu'il faut ajouter, et où. */
+function prebuildAdvice(builds: 'dockerfile' | 'features', source: DevcontainerSource): string {
+  const what = builds === 'dockerfile' ? 'builds its image from a Dockerfile' : 'adds features to its image'
+  if (source.managed) {
+    return (
+      `The devcontainer.json Solera keeps for this project ${what}, and the cluster only pulls images. ` +
+      'Remove "build" and "features" and pick a ready-made image with the tools (mcr.microsoft.com/devcontainers/…), ' +
+      `or add a .devcontainer to the repository and prebuild it in CI: ${PREBUILD_GUIDE_URL}`
+    )
+  }
+  const image = source.githubRepository ? prebuiltImageNameOf(source.githubRepository) : 'ghcr.io/<owner>/<repo>-devcontainer'
+  return (
+    `This devcontainer.json ${what}, and the cluster only pulls images. Prebuild it in CI: ` +
+    `add the workflow of ${PREBUILD_GUIDE_URL} as .github/workflows/devcontainer.yml, ` +
+    `then name the image it pushes in the devcontainer.json: "customizations": { "solera": { "image": "${image}" } }. ` +
+    'Outside the cluster, Docker keeps building it locally.'
+  )
+}
+
+/** L'image que le workflow type pousse pour un dépôt GitHub : ghcr veut des minuscules. */
+export function prebuiltImageNameOf(githubRepository: string): string {
+  return `ghcr.io/${githubRepository.toLowerCase()}-devcontainer`
+}
+
+/** `owner/repo` d'une URL de dépôt GitHub (https ou ssh) ; null pour une autre forge. */
+export function githubRepositoryOf(remoteUrl: string): string | null {
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remoteUrl.trim())
+  return match ? `${match[1]}/${match[2]}` : null
 }
 
 function isNonEmpty(value: unknown): boolean {
@@ -202,7 +256,10 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
         {
           name: POD_CONTAINER,
           image: plan.devcontainer.image,
-          imagePullPolicy: 'IfNotPresent',
+          // Une image préconstruite prend la règle de Kubernetes : `latest`, ou pas de tag,
+          // se retire à chaque pod, pour qu'une image repoussée par la CI arrive. Les
+          // autres restent en cache, sans dépendre du registre à chaque démarrage.
+          ...(plan.devcontainer.prebuilt ? {} : { imagePullPolicy: 'IfNotPresent' }),
           command: ['/bin/sh', '-c', 'echo Container started; trap "exit 0" TERM INT; while :; do sleep 86400 & wait $!; done'],
           workingDir: plan.workspace.mount.mountPath,
           env: Object.entries(plan.devcontainer.containerEnv).map(([name, value]) => ({ name, value })),
@@ -253,6 +310,8 @@ export interface PodServices {
   hostAliases: string[]
   /** Le service de chaque conteneur, pour l'annotation du pod. */
   byContainer: Record<string, ServiceContainerInfo>
+  /** La limite de mémoire de chaque service, en octets : le dev container reçoit le reste du budget du pod (#310). */
+  memoryLimits: number[]
   /** Ce que le pod ne reprend pas du fichier compose, à dire dans le journal. */
   notes: string[]
 }
@@ -297,6 +356,7 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
   const usedNames = new Set([POD_CONTAINER])
   const containers: Record<string, unknown>[] = []
   const byContainer: Record<string, ServiceContainerInfo> = {}
+  const memoryLimits: number[] = []
   if (compose.dev.volumes.length > 0) {
     notes.push(`The volumes of the docker-compose service "${compose.dev.name}" are not mounted: the pod mounts the project itself, at the same path as in Solera.`)
   }
@@ -337,6 +397,7 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
       )
     }
     const limit = service.memoryBytes ?? SERVICE_MEMORY_LIMIT
+    memoryLimits.push(limit)
     const containerName = containerNameOf(service.name, usedNames)
     byContainer[containerName] = { service: service.name, oneShot: service.oneShot }
     containers.push({
@@ -348,8 +409,8 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
       ...(service.workingDir ? { workingDir: service.workingDir } : {}),
       env: Object.entries(service.environment).map(([name, value]) => ({ name, value })),
       resources: {
-        requests: { memory: quantityOf(Math.min(limit, SERVICE_MEMORY_REQUEST)) },
-        limits: { memory: quantityOf(limit) },
+        requests: { memory: memoryQuantity(Math.min(limit, SERVICE_MEMORY_REQUEST)) },
+        limits: { memory: memoryQuantity(limit) },
       },
       securityContext: RESTRICTED_CONTAINER,
       volumeMounts: mounts,
@@ -378,7 +439,7 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
     }
   }
   notes.push(...portClashes(compose.services, plan.devPorts))
-  return { names: compose.services.map((service) => service.name), containers, initContainers, volumes, hostAliases, byContainer, notes }
+  return { names: compose.services.map((service) => service.name), containers, initContainers, volumes, hostAliases, byContainer, memoryLimits, notes }
 }
 
 /**
@@ -406,11 +467,6 @@ function containerNameOf(service: string, used: Set<string>): string {
   return name
 }
 
-/** Des octets en quantité Kubernetes, en Mi quand ils tombent juste. */
-function quantityOf(bytes: number): string {
-  return bytes % 1024 ** 2 === 0 ? `${bytes / 1024 ** 2}Mi` : String(bytes)
-}
-
 /**
  * Les ports du dev container, ses services compris : un `forwardPorts` qui nomme un
  * service (`db:5432`) vise le pod, qui porte son réseau. Les ports que les services
@@ -427,4 +483,51 @@ export function podPortsConfig(config: PortsConfig, compose: DevcontainerCompose
     forward,
     attributes: [{ match: (port) => servicePorts.has(port), attributes: { onAutoForward: 'ignore' } }, ...config.attributes],
   }
+}
+
+const QUANTITY_UNITS: Record<string, number> = {
+  '': 1,
+  k: 1e3,
+  M: 1e6,
+  G: 1e9,
+  T: 1e12,
+  Ki: 1024,
+  Mi: 1024 ** 2,
+  Gi: 1024 ** 3,
+  Ti: 1024 ** 4,
+}
+
+/** Une quantité de mémoire Kubernetes (`512Mi`, `4Gi`, `1G`, des octets), en octets ; null si illisible. */
+export function bytesOfQuantity(quantity: string): number | null {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(k|M|G|T|Ki|Mi|Gi|Ti)?\s*$/.exec(quantity)
+  if (!match) return null
+  return Math.round(Number(match[1]) * QUANTITY_UNITS[match[2] ?? '']!)
+}
+
+/** Des octets en quantité Kubernetes, en Mio entiers : ce que l'API relit tel quel. */
+export function memoryQuantity(bytes: number): string {
+  return `${Math.floor(bytes / 1024 ** 2)}Mi`
+}
+
+/** Ce que le conteneur `dev` garde au moins de la mémoire du pod : de quoi loger une session et son shell. */
+export const DEV_MEMORY_FLOOR = 512 * 1024 ** 2
+
+/**
+ * La mémoire du conteneur `dev` d'un pod, tirée de celle du projet (#310) : le budget
+ * réglé couvre tous les conteneurs du pod, et Kubernetes ne borne que conteneur par
+ * conteneur. Le dev container reçoit donc ce que les services docker-compose (#311)
+ * laissent, et réserve au plus ce que le chart réserve. Refusé quand il resterait moins
+ * que le plancher : les services prendraient toute la place des sessions.
+ */
+export function devMemoryOf(budget: number, serviceLimits: readonly number[], request: number): { request: string; limit: string } {
+  const services = serviceLimits.reduce((sum, limit) => sum + limit, 0)
+  const limit = budget - services
+  if (limit < DEV_MEMORY_FLOOR) {
+    const mib = (bytes: number) => Math.floor(bytes / 1024 ** 2)
+    throw new ContainerRefusal(
+      'devcontainer_failed',
+      `The pod's memory (${mib(budget)} MiB) leaves ${mib(Math.max(0, limit))} MiB to the dev container once its services take ${mib(services)} MiB: it needs at least ${mib(DEV_MEMORY_FLOOR)} MiB. Raise the limit in the project settings, or lower the services' mem_limit.`,
+    )
+  }
+  return { request: memoryQuantity(Math.min(request, limit)), limit: memoryQuantity(limit) }
 }
