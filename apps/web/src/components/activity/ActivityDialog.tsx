@@ -318,6 +318,8 @@ function SessionRow({ entry, project, onNavigate }: {
         <span className={cx('min-w-0 flex-1 truncate text-sm text-ink', entry.unread && 'font-medium')}>
           {entry.conversation.title}
         </span>
+        {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
+        {entry.unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
         <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-soft sm:flex">
           <ProjectAvatar project={project} className="size-3" />
           <span className="truncate">
