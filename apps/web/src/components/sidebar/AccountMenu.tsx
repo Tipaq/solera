@@ -10,7 +10,7 @@ import { useUpdateNotice } from '../../lib/system'
 import { THEME_LABELS, useTheme, type Theme } from '../../lib/theme'
 import { UpdateDot } from '../UpdateDot'
 import { UsagePanel } from '../UsagePanel'
-import { cx, Menu, MenuItem, MenuSeparator } from '@solera/ui'
+import { Menu, MenuItem, MenuSeparator, SegmentedControl } from '@solera/ui'
 
 /**
  * Le compte, en une ligne, tout en bas de la colonne.
@@ -119,22 +119,12 @@ export function AccountMenu({ onNavigate }: { onNavigate: () => void }) {
         <div className="flex items-center gap-2.5 px-2.5 py-2 text-sm text-ink-soft">
           <Palette size={14} className="shrink-0" />
           <span className="flex-1">{t('shell.account.theme')}</span>
-          <span className="flex items-center gap-0.5 rounded-md bg-sunken p-0.5">
-            {MENU_THEMES.map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={theme === option}
-                onClick={() => setTheme(option)}
-                className={cx(
-                  'rounded px-1.5 py-0.5 text-micro transition-colors',
-                  theme === option ? 'bg-surface-high font-medium text-ink' : 'text-ink-faint hover:text-ink',
-                )}
-              >
-                {t(THEME_LABELS[option])}
-              </button>
-            ))}
-          </span>
+          <SegmentedControl
+            label={t('shell.account.theme')}
+            value={theme}
+            segments={MENU_THEMES.map((option) => ({ value: option, label: t(THEME_LABELS[option]) }))}
+            onChange={setTheme}
+          />
         </div>
         <MenuItem icon={<Info size={14} />} onSelect={() => settings('a-propos')}>
           {t('about.title')}

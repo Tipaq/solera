@@ -8,7 +8,7 @@ import { ToolStyleControls } from '../components/ToolStyleControls'
 import { useAppearance } from '../lib/appearance'
 import { LOCALES, LOCALE_LABELS, setLocale, useLocale, usePendingLocale, useTranslate } from '../lib/i18n'
 import { THEMES, THEME_LABELS, useTheme, type Theme } from '../lib/theme'
-import { Card, CardBody, CardHeader, cx } from '@solera/ui'
+import { Card, CardBody, CardHeader, SegmentedControl, cx } from '@solera/ui'
 import { SectionHeader } from '../components/settings/SectionHeader'
 
 const THEME_ICONS: Record<Theme, ReactNode> = {
@@ -77,25 +77,13 @@ export function AppearanceSection() {
           icon={<Palette size={16} />}
         />
         <CardBody className="flex flex-col gap-5">
-          <div className="grid grid-cols-3 gap-2">
-            {THEMES.map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setTheme(option)}
-                aria-pressed={theme === option}
-                className={cx(
-                  'flex flex-col items-center gap-2 rounded-md border px-3 py-3 transition-colors',
-                  theme === option
-                    ? 'border-accent bg-accent-wash text-ink'
-                    : 'border-line text-ink-soft hover:border-line-strong hover:text-ink',
-                )}
-              >
-                {THEME_ICONS[option]}
-                <span className="text-xs font-medium">{t(THEME_LABELS[option])}</span>
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            label={t('settings.theme.title')}
+            value={theme}
+            segments={THEMES.map((option) => ({ value: option, label: t(THEME_LABELS[option]), icon: THEME_ICONS[option] }))}
+            onChange={setTheme}
+            className="flex w-full"
+          />
 
           {/* Le thème contrasté est neutre par construction : teinte et intensité
               n'y produiraient rien, seule la luminosité a un effet. */}

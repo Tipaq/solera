@@ -561,9 +561,9 @@ try {
   assert.equal(await neutral.isChecked(), true)
   await page.getByRole('radio', { name: 'Discret', exact: true }).check()
   assert.equal(await page.evaluate(() => localStorage.getItem('solera.tint')), '0.25')
-  await page.getByRole('button', { name: 'Sombre contrasté', exact: true }).click()
+  await page.getByRole('radio', { name: 'Sombre contrasté', exact: true }).click()
   assert.equal(await page.getByRole('radio', { name: 'Discret', exact: true }).count(), 0)
-  await page.getByRole('button', { name: 'Clair', exact: true }).click()
+  await page.getByRole('radio', { name: 'Clair', exact: true }).click()
   assert.equal(await page.getByRole('radio', { name: 'Discret', exact: true }).isChecked(), true)
   console.log('OK : ambiances persistantes, teinte et lecture conservées, thème contrasté respecté.')
 
