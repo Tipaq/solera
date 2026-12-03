@@ -142,9 +142,7 @@ export function sessionScopeEnv(scope: McpSessionScope, databasePath: string): R
     SOLERA_MCP_CONVERSATION: scope.conversationId,
     SOLERA_MCP_MEMORY: scope.memoryDir,
     ...(scope.projectFiling ? { SOLERA_MCP_FILING: '1' } : {}),
-    ...(scope.cardFiling ? { SOLERA_MCP_CARD_FILING: '1' } : {}),
     ...(scope.decisions ? { SOLERA_MCP_DECISIONS: '1' } : {}),
-    ...(scope.proposeCards ? { SOLERA_MCP_PROPOSE_CARDS: '1' } : {}),
     SOLERA_MCP_DESIGN_SYSTEM: scope.designSystemState,
     ...(scope.mountedDrives ? { SOLERA_MCP_MOUNTED_DRIVES: '1' } : {}),
   }

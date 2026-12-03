@@ -1,4 +1,5 @@
 import { ACTION_TOOLS } from '../actions/mcp-tools.js'
+import { CARD_TOOLS } from '../cards/mcp-tools.js'
 import { FILING_TOOLS } from '../conversations/filing-mcp-tools.js'
 import { requestDecisionTool } from '../decisions/mcp-tools.js'
 import { REVIEW_TOOLS } from '../reviews/mcp-tools.js'
@@ -20,4 +21,5 @@ export const PORTED_TOOLS: readonly McpTool[] = [
   ...WORKTREE_TOOLS,
   ...ACTION_TOOLS,
   scheduleTaskTool,
+  ...CARD_TOOLS,
 ]
