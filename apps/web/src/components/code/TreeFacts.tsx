@@ -1,9 +1,10 @@
 import { ArrowDown, ArrowUp, HardDrive } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Badge, cx } from '@solera/ui'
+import { cx } from '@solera/ui'
 import { formatBytes } from '../../lib/format'
-import { BEHIND_ALERT, PR_TONE, type TreeRow } from '../../lib/code-model'
+import { BEHIND_ALERT, type TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
+import { PrBadge } from '../project/PrBadge'
 
 /** Un fait en signes, et sa phrase pour un lecteur d'écran : l'infobulle n'existe pas au doigt. */
 function SignFact({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
@@ -27,9 +28,7 @@ export function TreeFacts({ tree, className }: { tree: TreeRow; className?: stri
   return (
     <span className={cx('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-ink-faint', className)}>
       {tree.pr ? (
-        <Badge tone={PR_TONE[tree.pr.state]}>
-          #{tree.pr.number} {t(`code.pr.${tree.pr.state}`)}
-        </Badge>
+        <PrBadge pr={tree.pr} />
       ) : null}
       {tree.root ? null : (
         <span className="inline-flex items-center gap-1">

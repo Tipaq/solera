@@ -2,23 +2,20 @@ import { useMemo } from 'react'
 import type { ProjectDto } from '@solera/protocol'
 import { useLiveConversations, type LiveConversation } from './activity'
 import { useAllCards, useCards } from './cards'
-import { branchInfosOf, codeDataOf, type BranchInfo, type CodeData, type CodeSession, type SessionTone, type TreeRow } from './code-model'
+import { branchInfosOf, codeDataOf, type BranchInfo, type CodeData, type CodeSession, type TreeRow } from './code-model'
 import { useAllConversations } from './conversations'
 import { usePortfolioPullRequests, usePullRequests } from './pull-requests'
-import { threadState, type ThreadState } from './signals'
+import { liveState } from './session-state'
 import { usePortfolioWorktreeStatuses, useWorktreeStatuses } from './worktrees'
-
-const TONE: Partial<Record<ThreadState, SessionTone>> = { broken: 'broken', awaiting: 'awaiting', working: 'running' }
 
 /** Une session vivante, telle que l'assemblage des arbres en a besoin. */
 export function codeSessionOf(entry: LiveConversation): CodeSession & { projectId: string | null } {
-  const state = threadState({ status: entry.status, busy: entry.running, unread: false })
   return {
     id: entry.conversation.id,
     title: entry.conversation.title,
     agent: entry.conversation.agent,
     worktreeId: entry.conversation.worktreeId,
-    tone: state ? (TONE[state] ?? null) : null,
+    tone: liveState({ status: entry.status, busy: entry.running }),
     at: entry.since,
     projectId: entry.conversation.projectId,
   }

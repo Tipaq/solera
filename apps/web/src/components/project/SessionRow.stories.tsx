@@ -71,7 +71,7 @@ const ROWS: Row[] = [
     pr: pr(18, 'fix/worktree-disparu', 'checks'),
   }),
   row('e', 'Sessions inachevées et worktrees', 'unread', 60 * 5),
-  row('f', 'Réutilisation du design system', 'quiet', 60 * 24),
+  row('f', 'Réutilisation du design system', 'done', 60 * 24),
 ]
 
 function List({ rows }: { rows: Row[] }) {
@@ -116,7 +116,7 @@ export const BadgesDePr: Story = {
           ['merged', 'Fusionnée'],
         ] as const
       ).map(([state, title], index) =>
-        row(`pr-${state}`, title, state === 'ready' ? 'review' : state === 'merged' ? 'quiet' : 'working', 10 * (index + 1), {
+        row(`pr-${state}`, title, state === 'ready' ? 'review' : state === 'merged' ? 'done' : 'working', 10 * (index + 1), {
           place: { root: false, branch: 'fix/worktree-disparu', path: '/wt/fix/worktree-disparu' },
           pr: pr(18, 'fix/worktree-disparu', state, state === 'failing' ? ['ci', 'macos'] : []),
         }),

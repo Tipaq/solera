@@ -4,7 +4,7 @@ import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { CardInfoButton } from '../cards/CardInfoButton'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { chainOf } from '../gantt/scale'
 import { cardDestinationHref } from '../../lib/card-destination'
 import { awaitsMe, cardState, isLate, isOpen, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
@@ -140,7 +140,7 @@ function WaveHead({ index, wave, concurrency }: { index: number; wave: readonly 
       </div>
       <span aria-hidden className="flex gap-0.5">
         {wave.map((card) => (
-          <span key={card.id} className={cx('h-1 flex-1 rounded-full', STATE_DOT[cardState(card)])} />
+          <span key={card.id} className={cx('h-1 flex-1 rounded-full', CARD_DOT[cardState(card)])} />
         ))}
       </span>
     </div>
@@ -209,7 +209,7 @@ function WaveNode({
           aria-hidden
           className={cx(
             'mt-1.5 size-2 shrink-0 rounded-full',
-            asking ? 'bg-caution' : STATE_DOT[state],
+            asking ? 'bg-caution' : CARD_DOT[state],
             !asking && state === 'running' && 'animate-pulse',
           )}
         />

@@ -6,7 +6,8 @@ import type {
   ProjectPullRequestListDto,
   WorktreeStatusListDto,
 } from '@solera/protocol'
-import type { SessionMarker, SessionSummary } from '../components/project/SessionRow'
+import type { SessionSummary } from '../components/project/SessionRow'
+import type { SessionState } from './session-state'
 import { useLiveConversations, type LiveConversation } from './activity'
 import { activityGroupOf, sessionPlaceOf, type ActivityGroup, type SessionPlace } from './activity-groups'
 import { useCards } from './cards'
@@ -23,7 +24,7 @@ import { useWorktreeStatuses } from './worktrees'
 export interface ActivityRow {
   entry: LiveConversation
   group: ActivityGroup
-  marker: SessionMarker
+  marker: SessionState
   summary: SessionSummary | null
   place: SessionPlace
   /** La PR de la branche de la session (#115) ; jamais pour la racine. */
@@ -116,11 +117,11 @@ export function activityRowsOf(
     .sort((a, b) => b.entry.conversation.updatedAt - a.entry.conversation.updatedAt)
 }
 
-export function markerOf(group: ActivityGroup, state: ReturnType<typeof threadState>): SessionMarker {
+export function markerOf(group: ActivityGroup, state: ReturnType<typeof threadState>): SessionState {
   if (group === 'asking') return state === 'broken' ? 'broken' : 'awaiting'
   if (group === 'running') return 'working'
   if (group === 'review') return 'review'
-  return state === 'unread' ? 'unread' : 'quiet'
+  return state === 'unread' ? 'unread' : 'done'
 }
 
 /**

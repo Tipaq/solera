@@ -5,6 +5,7 @@ import { shortBranch, type BranchInfo, type TreeRow } from '../../lib/code-model
 import { locale, useTranslate } from '../../lib/i18n'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { BranchDot, REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
+import { PrBadge } from '../project/PrBadge'
 
 const ITEM = 'flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent'
 
@@ -101,7 +102,7 @@ function IndexBranch({ branch, className, current, onClick }: { branch: BranchIn
           <span className="min-w-0 truncate font-mono text-sm">{branch.name}</span>
         </span>
         <span className="min-w-0 truncate text-xs text-ink-soft">
-          {branch.pr && branch.kind === 'pr' ? t('travail.index.pr', { number: branch.pr.number, state: t(`code.pr.${branch.pr.state}`) }) : t(`code.branchKind.${branch.kind}`)}
+          {branch.pr && branch.kind === 'pr' ? <PrBadge pr={branch.pr} /> : t(`code.branchKind.${branch.kind}`)}
         </span>
         {branch.card ? (
           <span className="flex min-w-0 items-center gap-1.5 text-micro text-ink-faint">

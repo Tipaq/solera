@@ -45,12 +45,12 @@ import { useHasUnread } from '../../lib/reads'
 import { mostUrgent, threadState } from '../../lib/signals'
 import { useUpdateCollapsedProjects, useUserSettings } from '../../lib/user-settings'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
 import { AllSessionsLine } from './AllSessionsLine'
 import { ConversationLine } from './ConversationLine'
 import { useSessionBudget } from './fit-budget'
 import { RenameInput } from './RenameInput'
 import { useRowMenu } from './row-menu'
+import { SessionStateDot } from '../sessions/SessionState'
 import {
   cx,
   EmptyLine,
@@ -259,7 +259,7 @@ function FreeThreadsGroup({ conversations, onNavigate }: {
           <MessagesSquare size={16} className="shrink-0 text-ink-faint" />
           <span className="truncate">{t('destination.none')}</span>
           {!open && hasUnread ? (
-            <span title={t('shell.project.unread')}><StateDot state="unread" labelled={false} /></span>
+            <span title={t('shell.project.unread')}><SessionStateDot state="unread" labelled={false} /></span>
           ) : null}
         </button>
 
@@ -440,8 +440,8 @@ function ProjectGroup({
           data-project-state
           className="flex shrink-0 items-center gap-1 pr-1 group-hover:hidden group-focus-within:hidden group-has-[[data-state=open]]:hidden pointer-coarse:hidden"
         >
-          {running ? <StateDot state="working" labelled={false} /> : null}
-          {demanding ? <StateDot state={demanding} labelled={false} /> : null}
+          {running ? <SessionStateDot state="working" labelled={false} /> : null}
+          {demanding ? <SessionStateDot state={demanding} labelled={false} /> : null}
         </span>
 
         {/* Visibles tant que le menu est ouvert : le focus est parti dans le menu, et
@@ -769,7 +769,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
               <span className="relative">
                 <ChevronsUpDown size={14} />
                 {newElsewhere ? (
-                  <span aria-hidden className="absolute -top-1.5 -right-1.5"><StateDot state="unread" labelled={false} /></span>
+                  <span aria-hidden className="absolute -top-1.5 -right-1.5"><SessionStateDot state="unread" labelled={false} /></span>
                 ) : null}
               </span>
             </button>
@@ -819,7 +819,7 @@ function FocusChoice({ label, icon, current, conversations, onSelect }: {
     <MenuItem icon={icon} onSelect={onSelect}>
       <span className="flex min-w-0 items-center gap-2">
         <span className={cx('min-w-0 flex-1 truncate', current && 'font-semibold')}>{label}</span>
-        {fresh ? <span title={t('shell.project.unread')}><StateDot state="unread" labelled={false} /></span> : null}
+        {fresh ? <span title={t('shell.project.unread')}><SessionStateDot state="unread" labelled={false} /></span> : null}
       </span>
     </MenuItem>
   )

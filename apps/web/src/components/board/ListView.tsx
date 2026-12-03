@@ -17,7 +17,7 @@ import { isOpen } from '../../lib/card-state'
 import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { CardFlags, DueLabel, LiveAgents, SubtaskBar } from './BoardTile'
-import { COLUMN_DOTS, columnLabel } from './columns'
+import { columnDot, columnLabel } from './columns'
 import { tintDot } from './tints'
 
 export interface ListViewProps {
@@ -192,7 +192,7 @@ function Row({ entry, active, onOpen }: { entry: BoardCard; active: boolean; onO
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
-        <span aria-hidden className={cx('size-2 shrink-0 rounded-full', COLUMN_DOTS[card.column])} />
+        <span aria-hidden className={cx('size-2 shrink-0 rounded-full', columnDot(card.column))} />
         <span className="truncate">{columnLabel(card.column)}</span>
       </span>
       <span className="flex min-w-0 items-center gap-2">

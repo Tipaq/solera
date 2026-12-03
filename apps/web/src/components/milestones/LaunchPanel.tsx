@@ -11,7 +11,7 @@ import { Banner, Button, ChoiceCards, EmptyLine, Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { CardInfoButton } from '../cards/CardInfoButton'
 import { MilestoneCardLink } from './MilestoneCardLink'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { awaitsMe, cardState, isOpen, loadedStatus, type StatusOf } from '../../lib/card-state'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import {
@@ -156,7 +156,7 @@ function Launcher({
               const asking = awaitsMe(card, statusOf)
               return (
                 <li key={card.id} className={cx('flex min-w-0 items-center gap-2 px-2.5 py-2 text-sm', asking && 'bg-caution/10')}>
-                  <span aria-hidden className={cx('size-2 shrink-0 rounded-full', asking ? 'bg-caution' : STATE_DOT[cardState(card)])} />
+                  <span aria-hidden className={cx('size-2 shrink-0 rounded-full', asking ? 'bg-caution' : CARD_DOT[cardState(card)])} />
                   <MilestoneCardLink projectId={projectId} card={card} statusOf={statusOf} />
                   <CardInfoButton card={card} />
                   {row.kind === 'live' ? (

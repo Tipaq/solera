@@ -507,7 +507,7 @@ try {
   for (const label of ['Voir le diff', 'Fusionner la PR #42', `Rebaser sur main (↓${quietTree.behind})`, 'Nettoyer l’arbre']) {
     await radarGestures.getByRole('button', { name: new RegExp(`^${label.replace(/[()]/g, '\\$&')}`) }).waitFor()
   }
-  await radarGestures.getByText(/PR #42 · prête/).waitFor()
+  await radarGestures.locator('span', { hasText: '#42' }).getByText('prête', { exact: true }).waitFor()
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code-gestes.png') })
   const offlineToggle = lineOfCode('feat/offline-cache').getByRole('button', { name: 'feat/offline-cache', exact: true })
   await offlineToggle.focus()

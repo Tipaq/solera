@@ -29,7 +29,7 @@ import {
 import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { BoardTile, HeldTile } from './BoardTile'
-import { COLUMN_DOTS, columnLabel } from './columns'
+import { columnDot, columnLabel } from './columns'
 import { tintDot } from './tints'
 
 export interface KanbanViewProps {
@@ -118,7 +118,7 @@ function useColumnDrop(id: string, column: CardColumn) {
 function ColumnHeader({ column, count }: { column: CardColumn; count: number }) {
   return (
     <div className="flex h-8 items-center gap-2 px-1">
-      <span aria-hidden className={cx('size-2 rounded-full', COLUMN_DOTS[column])} />
+      <span aria-hidden className={cx('size-2 rounded-full', columnDot(column))} />
       <span className="text-sm font-medium text-ink">{columnLabel(column)}</span>
       <span className="text-xs tabular-nums text-ink-faint">{count}</span>
     </div>
@@ -160,7 +160,7 @@ function Column({
           title={t('board.column.unfold', { column: label })}
           className="flex flex-col items-center gap-2 rounded-md px-1 py-1 text-xs text-ink-faint hover:text-ink"
         >
-          <span aria-hidden className={cx('size-2 rounded-full', COLUMN_DOTS[column])} />
+          <span aria-hidden className={cx('size-2 rounded-full', columnDot(column))} />
           <span className="[writing-mode:vertical-rl]">{label} · {total}</span>
         </button>
       </section>
@@ -177,7 +177,7 @@ function Column({
           title={t('board.column.fold')}
           className="flex h-8 items-center gap-2 rounded-md px-1 text-left hover:bg-surface-high"
         >
-          <span aria-hidden className={cx('size-2 rounded-full', COLUMN_DOTS[column])} />
+          <span aria-hidden className={cx('size-2 rounded-full', columnDot(column))} />
           <span className="text-sm font-medium text-ink">{label}</span>
           <span className="text-xs tabular-nums text-ink-faint">· {total}</span>
           <ChevronRight size={14} aria-hidden className="ml-auto text-ink-faint" />

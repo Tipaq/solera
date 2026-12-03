@@ -7,7 +7,7 @@ import { SessionStack } from '../code/SessionStack'
 import { BranchDot, REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
 import type { ActivityRow } from '../../lib/activity-rows'
 import { formatAge, formatBytes } from '../../lib/format'
-import { BEHIND_ALERT, PR_TONE, type BranchInfo, type TreeRow } from '../../lib/code-model'
+import { BEHIND_ALERT, type BranchInfo, type TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { isHeavy } from '../../lib/tree-actions'
 import { laneAnchor, type LaneItem, type LaneLayout } from '../../lib/travail-lanes'
@@ -15,6 +15,7 @@ import { branchLabel, MergedBranches, useBranchActions } from './BranchLane'
 import { CleanupSection, GroupHeading, MERGED_KEY, groupTitle } from './CouloirsView'
 import { GestureMenu } from './GestureMenu'
 import { usePrimaryAction, useTreeActions } from './useTreeActions'
+import { PrBadge } from '../project/PrBadge'
 
 type Layout = LaneLayout<ActivityRow, JournalEntryDto>
 type Item = LaneItem<ActivityRow, JournalEntryDto>
@@ -142,7 +143,7 @@ export function TreeLine({ projectId, tree, onOpen }: { projectId: string; tree:
 
         {/* La racine n'a ni PR ni avance : ses cellules restent dans la grille, pas dans la carte. */}
         <div className={cx('min-w-0 items-center', tree.root && !tree.pr ? 'hidden md:flex' : 'flex')}>
-          {tree.pr ? <PrCell pr={tree.pr} /> : tree.root ? null : <span className="text-ink-faint">{t('code.pr.none')}</span>}
+          {tree.pr ? <PrBadge pr={tree.pr} linked className={ABOVE} /> : tree.root ? null : <span className="text-ink-faint">{t('code.pr.none')}</span>}
         </div>
 
         <div className={cx('items-center gap-2 tabular-nums md:justify-end', tree.root && tree.uncommitted === 0 ? 'hidden md:flex' : 'flex')}>
@@ -176,23 +177,6 @@ export function TreeLine({ projectId, tree, onOpen }: { projectId: string; tree:
         </div>
       </div>
     </li>
-  )
-}
-
-/** La PR d'un arbre : « #n » et son état, qui mènent à la forge quand on en a l'adresse. */
-function PrCell({ pr }: { pr: NonNullable<TreeRow['pr']> }) {
-  const t = useTranslate()
-  const body = (
-    <>
-      <span className="tabular-nums text-ink-faint">#{pr.number}</span>
-      <Badge tone={PR_TONE[pr.state]}>{t(`code.pr.${pr.state}`)}</Badge>
-    </>
-  )
-  if (!pr.url) return <span className="inline-flex items-center gap-1.5">{body}</span>
-  return (
-    <a href={pr.url} target="_blank" rel="noopener noreferrer" className={cx(ABOVE, 'inline-flex items-center gap-1.5 rounded underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent')}>
-      {body}
-    </a>
   )
 }
 
@@ -240,7 +224,7 @@ export function BranchRowLine({ projectId, branch }: { projectId: string; branch
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-[18px] text-xs md:contents">
         <span className="text-ink-faint">{t('travail.table.noTree')}</span>
-        <span className="min-w-0 truncate text-ink-soft">{branch.pr ? t('travail.table.prState', { number: branch.pr.number, state: t(`code.pr.${branch.pr.state}`) }) : '—'}</span>
+        <span className="min-w-0 truncate text-ink-soft">{branch.pr ? <PrBadge pr={branch.pr} linked className={ABOVE} /> : '—'}</span>
         <span className="flex items-center gap-2 tabular-nums md:justify-end">
           {branch.merged || branch.ahead === null ? null : <AheadBehind ahead={branch.ahead} behind={branch.behind ?? 0} />}
         </span>

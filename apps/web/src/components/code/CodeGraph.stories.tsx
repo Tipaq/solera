@@ -41,9 +41,9 @@ function tree(key: string, over: Partial<TreeFields>): TreeRow {
 
 /** Les arbres du jeu de démo du prototype : un par statut de ligne (A-4.3), plus deux à nettoyer. */
 const TREES: TreeRow[] = [
-  tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', ahead: 0, uncommitted: 3, sessions: [session('r', 'running')] }),
-  tree('feat/906-compat-format', { state: 'dirty', uncommitted: 6, ahead: 4, sessions: [session('906', 'awaiting'), session('906b', 'running', 'codex')], card: card(906, 'Format de compat des sessions') }),
-  tree('feat/907-vagues', { pr: pr(131, 'checks'), ahead: 7, uncommitted: 2, sessions: [session('907', 'running', 'codex')], card: card(907, 'Vagues du jalon') }),
+  tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', ahead: 0, uncommitted: 3, sessions: [session('r', 'working')] }),
+  tree('feat/906-compat-format', { state: 'dirty', uncommitted: 6, ahead: 4, sessions: [session('906', 'awaiting'), session('906b', 'working', 'codex')], card: card(906, 'Format de compat des sessions') }),
+  tree('feat/907-vagues', { pr: pr(131, 'checks'), ahead: 7, uncommitted: 2, sessions: [session('907', 'working', 'codex')], card: card(907, 'Vagues du jalon') }),
   tree('fix/911-gantt-largeur', { pr: pr(209, 'ready'), ahead: 1, behind: 3, card: card(911, 'Gantt pleine largeur'), lastUsedAt: NOW - 3 * HOUR }),
   tree('feat/912-erreur', { sessions: [session('912', 'broken')], ahead: 2, behind: 1 }),
   tree('spike/terminal-wasm', { ahead: 3, behind: 58, uncommitted: 1, conflicts: true, lastUsedAt: NOW - 4 * DAY }),

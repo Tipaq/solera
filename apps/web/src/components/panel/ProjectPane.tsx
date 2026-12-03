@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CARD_COLUMNS, type CardDto, type CardLinkDto, type ConversationStatus } from '@solera/protocol'
+import { CARD_COLUMNS, type CardDto, type CardLinkDto } from '@solera/protocol'
 import {
   Checkbox,
   Menu,
@@ -31,7 +31,6 @@ import {
   PanelStatusIcon,
   PanelToolbar,
   Spinner,
-  type StatusTone,
   cx,
   panelGestureClass,
   panelRowClass,
@@ -45,7 +44,6 @@ import type { ChatItem } from '../../lib/chat-fold'
 import { useAllConversations, useAttachCard } from '../../lib/conversations'
 import { formatAge } from '../../lib/format'
 import { relativeDate } from '../../lib/dates'
-import { PR_TONE } from '../../lib/code-model'
 import { conversationPath } from '../../lib/conversation-route'
 import { milestoneHref, newSessionHref } from '../../lib/hrefs'
 import { pluralOf, useTranslate } from '../../lib/i18n'
@@ -73,6 +71,9 @@ import { ColumnDot } from '../board/ColumnDot'
 import { columnLabel } from '../board/columns'
 import { CardSheet } from '../cards/CardSheet'
 import { AskInbox } from '../inbox/AskInbox'
+import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
+import { liveState } from '../../lib/session-state'
+import { PrStateWord, prTone } from '../project/PrBadge'
 
 /** Ce que la vue lit de la session, tenu par la page de la conversation. */
 export interface ProjectPaneSession {
@@ -186,13 +187,6 @@ function Live() {
       <span className="relative size-2 rounded-full bg-accent" />
     </span>
   )
-}
-
-/** L'état d'une session en mots et en point, dans une ligne. */
-const SESSION_DOT: Partial<Record<ConversationStatus, StatusTone>> = {
-  running: 'accent',
-  awaiting_input: 'caution',
-  error: 'critical',
 }
 
 /* -------------------------------------------------------------- la session ---- */
@@ -426,11 +420,11 @@ function BranchBlock({ projectId, conversationId }: { projectId: string; convers
       </button>
       {pr ? (
         <a href={pr.url} target="_blank" rel="noreferrer" className={panelRowClass}>
-          <PanelStatusIcon icon={<GitPullRequest size={14} aria-hidden />} dot={PR_TONE[pr.state]} />
+          <PanelStatusIcon icon={<GitPullRequest size={14} aria-hidden />} dot={prTone(pr.state)} />
           <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{pr.number}</span>
           <span className="min-w-0 flex-1 truncate text-sm text-ink">{pr.title}</span>
-          <span className={cx('shrink-0 text-xs', pr.state === 'failing' ? 'text-critical' : 'text-ink-faint')}>
-            {t(`code.pr.${pr.state}`)}
+          <span className="shrink-0 text-xs text-ink-faint">
+            <PrStateWord state={pr.state} />
             {checks ? ` · ${checks.passed}/${checks.total}` : ''}
           </span>
           <ArrowUpRight size={13} aria-hidden className="shrink-0 text-ink-faint opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
@@ -590,14 +584,13 @@ function CardSessions({ card, projectId, statusOf }: { card: CardDto; projectId:
       <ul>
         {sessions.map((entry) => {
           const status = statusOf(entry)
+          const state = liveState({ status }) ?? 'done'
           return (
             <li key={entry.id}>
               <button type="button" onClick={() => navigate(conversationPath({ id: entry.id, projectId }))} className={panelRowClass}>
-                <PanelStatusIcon icon={<AgentIcon agent={entry.agent} size={14} decorative />} dot={SESSION_DOT[status]} pulse={status === 'running'} />
+                <PanelStatusIcon icon={<AgentIcon agent={entry.agent} size={14} decorative />} dot={sessionTone(state)} pulse={sessionPulses(state)} />
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{entry.title}</span>
-                <span className={cx('shrink-0 text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                  {t(`panel.project.status.${status}`)}
-                </span>
+                <SessionStateWord state={state} status={status} className="shrink-0 text-xs" />
               </button>
             </li>
           )
@@ -745,12 +738,10 @@ function OtherSessions({ projectId, conversationId }: { projectId: string; conve
           {rows.slice(0, 6).map((row) => (
             <li key={row.id}>
               <button type="button" onClick={() => navigate(conversationPath({ id: row.id, projectId }))} className={panelRowClass}>
-                <PanelStatusIcon icon={<AgentIcon agent={row.agent} size={14} decorative />} dot={row.awaiting ? 'caution' : 'accent'} pulse={!row.awaiting} />
+                <PanelStatusIcon icon={<AgentIcon agent={row.agent} size={14} decorative />} dot={sessionTone(row.state)} pulse={sessionPulses(row.state)} />
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{row.title}</span>
                 {row.card !== null ? <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{row.card}</span> : null}
-                <span className={cx('shrink-0 text-xs', row.awaiting ? 'text-caution' : 'text-ink-faint')}>
-                  {t(row.awaiting ? 'panel.project.status.awaiting_input' : 'panel.project.status.running')}
-                </span>
+                <SessionStateWord state={row.state} className="shrink-0 text-xs" />
               </button>
             </li>
           ))}

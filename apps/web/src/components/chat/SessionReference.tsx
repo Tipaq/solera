@@ -1,4 +1,4 @@
-import { FolderX, GitBranch, Info, SquareKanban } from 'lucide-react'
+import { GitBranch, Info, SquareKanban } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -11,7 +11,8 @@ import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
 import { useWorktrees } from '../../lib/worktrees'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
-import { STATE_LABEL, StateDot } from './Signals'
+import { SessionStateDot, sessionWord } from '../sessions/SessionState'
+import { WorktreeGoneMark } from './WorktreeGoneNotice'
 
 /** Le temps de survol avant l'aperçu, comme pour les cartes : le pointeur qui passe n'en ouvre pas. */
 const HOVER_DELAY_MS = 250
@@ -42,8 +43,8 @@ function SessionDetails({ conversation }: { conversation: ConversationDto }) {
         <span>{AGENT_LABELS[conversation.agent]}</span>
         {state ? (
           <span className="flex items-center gap-1.5">
-            <StateDot state={state} labelled={false} />
-            {t(STATE_LABEL[state])}
+            <SessionStateDot state={state} labelled={false} />
+            {t(sessionWord(state, status))}
           </span>
         ) : null}
         {conversation.archivedAt !== null ? <span className="ml-auto">{t('sessionRef.archived')}</span> : null}
@@ -52,7 +53,7 @@ function SessionDetails({ conversation }: { conversation: ConversationDto }) {
       {place ? (
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
           {conversation.worktreeGone ? (
-            <FolderX size={12} className="shrink-0 text-caution" aria-label={t('conversation.worktreeGone.marker')} />
+            <WorktreeGoneMark />
           ) : (
             <GitBranch size={12} className="shrink-0 text-ink-faint" />
           )}

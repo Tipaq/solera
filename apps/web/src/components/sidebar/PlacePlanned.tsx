@@ -7,8 +7,8 @@ import { useDisplaySettings } from '../../lib/display-settings'
 import { projectActionsHref } from '../../lib/portfolio-actions'
 import { SCHEDULE_STATE_LABELS, scheduleState } from '../../lib/schedules'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
 import { EmptyLine, cx } from '@solera/ui'
+import { SessionStateDot } from '../sessions/SessionState'
 
 const DAY = 86_400_000
 
@@ -139,7 +139,7 @@ function TaskLine({ task, project, onNavigate }: {
         <span className="flex w-4 shrink-0 justify-center text-ink-faint"><CalendarClock size={14} /></span>
         <span className="min-w-0 flex-1 truncate">{task.name}</span>
         {project ? <ProjectAvatar project={project} className="size-3" /> : null}
-        {awaiting ? <StateDot state="awaiting" labelled={false} /> : null}
+        {awaiting ? <SessionStateDot state="awaiting" labelled={false} /> : null}
         <span className={cx('shrink-0 text-meta tabular-nums', awaiting ? 'text-caution' : 'text-ink-faint')}>{due}</span>
       </NavLink>
     </li>

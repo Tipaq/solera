@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { WorktreeGoneNotice } from './WorktreeGoneNotice'
+import { WorktreeGoneMark, WorktreeGoneNotice } from './WorktreeGoneNotice'
 
 const meta = {
   title: "Composants d'application/WorktreeGoneNotice",
@@ -41,4 +41,13 @@ export const Lecteur: Story = {
 /** Le geste a échoué : la raison s'affiche sous la ligne, et les boutons restent là. */
 export const Erreur: Story = {
   args: { error: 'Cette conversation a encore son worktree.' },
+}
+
+/** La marque seule, telle que la colonne et l'aperçu d'une session la posent après le titre. */
+export const Marque: Story = {
+  render: () => (
+    <span className="flex items-center gap-2 text-xs text-ink">
+      feat/12-export-pdf <WorktreeGoneMark />
+    </span>
+  ),
 }

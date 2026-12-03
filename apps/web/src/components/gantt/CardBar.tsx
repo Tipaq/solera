@@ -7,7 +7,8 @@ import { formatDay } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { FloatingTip } from './FloatingTip'
 import { BAR_PAD, LABEL_GAP, barOf, labelPlacement, type Scale } from './scale'
-import { STATE_BAR, STATE_DOT } from './tones'
+import { CARD_DOT } from '../board/columns'
+import { STATE_BAR } from './tones'
 
 export const BAR_H = 20
 /** Une barre plus courte ne se verrait plus. */
@@ -183,7 +184,7 @@ function CardTip({ card, now, statusOf }: { card: CardDto; now: number; statusOf
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ink-soft">
         <dt className="text-ink-faint">{t('gantt.tip.state')}</dt>
         <dd className="flex items-center gap-1.5">
-          <span className={cx('size-2 rounded-full', STATE_DOT[state])} />
+          <span className={cx('size-2 rounded-full', CARD_DOT[state])} />
           {t(`card.state.${state}`)}
         </dd>
         <dt className="text-ink-faint">{t('gantt.tip.created')}</dt>

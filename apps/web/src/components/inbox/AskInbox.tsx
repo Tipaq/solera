@@ -25,6 +25,7 @@ import {
   type LightInboxItem,
 } from '../../lib/inbox'
 import { requestSummary } from '../../lib/session-request-summary'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /** Lignes visibles avant « N de plus ». */
 const SHOWN = 3
@@ -186,13 +187,7 @@ function describe(
         icon: (
           <span className="relative shrink-0">
             <AgentIcon agent={item.agent} size={14} decorative />
-            <span
-              aria-hidden
-              className={cx(
-                'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2 ring-canvas',
-                item.tone === 'broken' ? 'bg-critical' : 'bg-caution',
-              )}
-            />
+            <SessionStateDot state={item.tone} labelled={false} className="absolute -right-0.5 -bottom-0.5 ring-2 ring-canvas" />
           </span>
         ),
         title: withProject(t, item.project, title),

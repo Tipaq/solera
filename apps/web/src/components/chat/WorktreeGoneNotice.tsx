@@ -1,7 +1,29 @@
-import { GitMerge } from 'lucide-react'
-import { Button } from '@solera/ui'
+import { FolderX } from 'lucide-react'
+import { Button, cx } from '@solera/ui'
 import { RESUMES_FROM_OTHER_DIRECTORY, type AgentKind } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
+
+/**
+ * La marque d'un fil dont le worktree a disparu, la seule (#342) : dans la colonne, dans
+ * l'aperçu d'une session et en tête du bandeau. Neutre, comme le bandeau : rien n'est en
+ * panne. `decorative` quand le texte d'à côté le dit déjà.
+ */
+export function WorktreeGoneMark({ size = 12, decorative = false, className }: { size?: number; decorative?: boolean; className?: string }) {
+  const t = useTranslate()
+  const label = t('conversation.worktreeGone.marker')
+  return (
+    <span
+      role={decorative ? undefined : 'img'}
+      aria-hidden={decorative ? true : undefined}
+      aria-label={decorative ? undefined : label}
+      title={decorative ? undefined : label}
+      className={cx('inline-flex shrink-0 text-ink-faint', className)}
+      data-worktree-gone-marker={decorative ? undefined : ''}
+    >
+      <FolderX size={size} />
+    </span>
+  )
+}
 
 /**
  * Au-dessus du composer, quand le worktree de la conversation a disparu (cartes #61,
@@ -38,7 +60,7 @@ export function WorktreeGoneNotice({
     <div role="status" data-worktree-gone className="flex flex-col gap-1 px-1 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <p className="flex min-w-0 flex-1 basis-64 items-start gap-2 text-ink-soft">
-          <GitMerge size={16} className="mt-0.5 shrink-0 text-ink-faint" aria-hidden />
+          <WorktreeGoneMark size={16} decorative className="mt-0.5" />
           <span>{t('conversation.worktreeGone.title')}</span>
         </p>
         {canAct ? (

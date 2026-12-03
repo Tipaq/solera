@@ -11,8 +11,9 @@ import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { rowDotState, StateDot } from '../chat/Signals'
+import { rowDotState } from '../chat/Signals'
 import { ForYouItem, ForYouSettled } from './ForYouItem'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /** Les quatre filtres de la modale, dans l'ordre de ce qu'ils réclament. */
 export type ActivityFilter = 'forYou' | 'unread' | 'running' | 'all'
@@ -319,7 +320,7 @@ function SessionRow({ entry, project, onNavigate }: {
           {entry.conversation.title}
         </span>
         {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
-        {entry.unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
+        {entry.unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
         <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-soft sm:flex">
           <ProjectAvatar project={project} className="size-3" />
           <span className="truncate">
@@ -334,7 +335,7 @@ function SessionRow({ entry, project, onNavigate }: {
         </span>
         {/* Le point dit l'état en couleur ; le texte, plus précis, reste ce qu'entend un
             lecteur d'écran. */}
-        {dot ? <StateDot state={dot} labelled={!label} /> : null}
+        {dot ? <SessionStateDot state={dot} labelled={!label} /> : null}
         {label ? <span className="sr-only">{label}</span> : null}
       </NavLink>
     </li>

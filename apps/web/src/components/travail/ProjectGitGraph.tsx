@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import { Banner, EmptyLine, InlineLoading, cx } from '@solera/ui'
 import { useParamWriter } from '../../lib/address'
 import { conversationPath } from '../../lib/conversation-route'
-import { PrTag } from '../code/PrTag'
 import { ServiceMark } from '../code/ServiceMark'
 import { SessionStack } from '../code/SessionStack'
 import { BranchDot, VerdictDot, verdictLabel } from '../code/VerdictDot'
@@ -21,6 +20,7 @@ import { useTranslate } from '../../lib/i18n'
 import type { ServedMark } from '../../lib/served'
 import { projectScope } from '../../lib/workspace-scope'
 import { CommitSessions, type CommitSessionSources } from './CommitSessions'
+import { PrBadge } from '../project/PrBadge'
 
 /** La colonne « Dans Solera », à partir de `lg`. */
 const SOLERA_COLUMN = 'hidden w-[24rem] shrink-0 border-l lg:flex'
@@ -241,7 +241,7 @@ function Annotation({ projectId, entry, served, active, onOpenTree, onSelect }: 
         </button>
         <SessionStack projectId={projectId} sessions={tree.sessions} />
         <CardMark card={tree.card} />
-        {tree.pr ? <PrTag pr={tree.pr} /> : null}
+        {tree.pr ? <PrBadge pr={tree.pr} linked /> : null}
         <ServiceMark projectId={projectId} marks={served.get(tree.key)} />
       </>
     )
@@ -260,7 +260,7 @@ function Annotation({ projectId, entry, served, active, onOpenTree, onSelect }: 
         {t('travail.graph.noTree')}
       </button>
       <CardMark card={branch.card} />
-      {branch.pr ? <PrTag pr={branch.pr} /> : null}
+      {branch.pr ? <PrBadge pr={branch.pr} linked /> : null}
     </>
   )
 }

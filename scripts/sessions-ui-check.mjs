@@ -156,7 +156,9 @@ try {
 
   // ─── SES-3 / SES-4 : l'état et la ligne ─────────────────────────────────
   assert.match(await line('Refactor settings storage').innerText(), /t’attend/)
-  assert.match(await line('Investigate slow first paint').innerText(), /en erreur/, 'Une interruption est une erreur')
+  // Une interruption se range avec les erreurs, en rouge, mais garde son mot (#342).
+  assert.match(await line('Investigate slow first paint').innerText(), /interrompue/, 'Une interruption garde son mot')
+  assert.equal(await line('Investigate slow first paint').locator('.text-critical').count(), 1, 'et le ton d’une erreur')
   assert.match(await line('Radar tile prefetching').innerText(), /à relire/, 'Sa carte est à vérifier')
   assert.doesNotMatch(await line('Add offline caching').innerText(), /à relire|t’attend/)
   assert.equal(await line('Release notes for v0.9').getByLabel('épinglée').count(), 1)

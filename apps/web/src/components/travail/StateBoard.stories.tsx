@@ -24,8 +24,8 @@ function tree(branch: string, over: Partial<TreeFields> = {}): TreeRow {
 }
 
 const TREES = {
-  travail: tree('feat/179-travail-par-etat', { sessions: [{ id: 'c1', title: 'Par état', agent: 'claude', tone: 'running' }] }),
-  graphe: tree('feat/178-travail-graphe', { sessions: [{ id: 'c2', title: 'Graphe', agent: 'codex', tone: 'running' }] }),
+  travail: tree('feat/179-travail-par-etat', { sessions: [{ id: 'c1', title: 'Par état', agent: 'claude', tone: 'working' }] }),
+  graphe: tree('feat/178-travail-graphe', { sessions: [{ id: 'c2', title: 'Graphe', agent: 'codex', tone: 'working' }] }),
   barre: tree('feat/162-barre-outils', { pr: { number: 140, url: null, state: 'ready' } }),
   root: tree('main', { root: true, id: null, state: 'root', key: 'root' }),
 }

@@ -14,6 +14,7 @@ const row = (fields: Partial<SessionRow>): SessionRow => ({
   agent: 'claude',
   project: nimbus,
   state: 'done',
+  status: 'idle',
   branch: null,
   cardNumber: null,
   pinned: false,
@@ -25,9 +26,9 @@ const row = (fields: Partial<SessionRow>): SessionRow => ({
 
 const ROWS: SessionRow[] = [
   row({ title: 'Refactor settings storage', state: 'awaiting', at: Date.now() - 0.2 * HOUR }),
-  row({ title: 'Corriger le build CSS', agent: 'grok', state: 'error', branch: 'fix/14-build-css', cardNumber: 14, at: Date.now() - 2 * HOUR }),
+  row({ title: 'Corriger le build CSS', agent: 'grok', state: 'broken', branch: 'fix/14-build-css', cardNumber: 14, at: Date.now() - 2 * HOUR }),
   row({ title: 'Radar tile prefetching', state: 'review', branch: 'feat/radar-prefetch', cardNumber: 4, at: Date.now() - 3 * HOUR }),
-  row({ title: 'Add offline caching for forecasts', state: 'running', branch: 'feat/2-offline-cache', cardNumber: 2, at: Date.now() - 0.1 * HOUR }),
+  row({ title: 'Add offline caching for forecasts', state: 'working', branch: 'feat/2-offline-cache', cardNumber: 2, at: Date.now() - 0.1 * HOUR }),
   row({ title: 'Idées de nom pour la newsletter', project: null, pinned: true, path: '/c/idees', at: Date.now() - 30 * HOUR }),
 ]
 
