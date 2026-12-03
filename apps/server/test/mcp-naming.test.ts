@@ -37,7 +37,7 @@ test('opencode attend les outils du serveur intégré plus longtemps que le rela
     config: { agent: 'opencode', permissions: {}, additionalDirectories: [] } as never,
     mcpServers: [builtin, thirdParty],
     skillRoots: [],
-    readableDirs: [],
+    extraDirs: [],
     inside: (path) => path,
   })
   const servers = config.mcp as Record<string, { timeout?: number }>

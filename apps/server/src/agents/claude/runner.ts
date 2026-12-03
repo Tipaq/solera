@@ -32,9 +32,11 @@ import { sdkExecutable } from '../launch.js'
 import { claudeSpawner, type ClaudeSpawner } from './spawn.js'
 import { AsyncQueue } from '../async-queue.js'
 import { agentProcessEnv } from '../process-env.js'
-import { PendingInteractions } from '../interactions.js'
+import type { PendingInteractions } from '../interactions.js'
+import { TurnGuard, toStopReason } from '../turn.js'
 import { describeOutgoingMessage } from '../outgoing.js'
-import { journalDeath } from '../session-close.js'
+import { allExtraDirectories, extraDirectories } from '../extra-directories.js'
+import { journalDeath, reportUnexpectedExit } from '../session-close.js'
 import { toWorkspacePath } from '../paths.js'
 import { ToolDurations } from '../tool-durations.js'
 import type {
@@ -83,12 +85,6 @@ const IGNORED_SUBTYPES = new Set(['session_state_changed'])
  * sur une réflexion soutenue, et n'écrit qu'une poignée de lignes sur une courte.
  */
 const THINKING_TOKENS_STEP = 100
-
-/**
- * Délai laissé au CLI pour refermer lui-même un tour dont on soupçonne qu'il ne
- * produira pas de `result`. Voir `armTurnWatchdog`.
- */
-const TURN_CLOSE_GRACE_MS = 15_000
 
 /**
  * Suites proposées à la validation d'un plan. Les identifiants sont des modes de
@@ -158,6 +154,8 @@ export class ClaudeRunner implements AgentRunner {
   readonly conversationId: string
 
   private readonly input = new AsyncQueue<SDKUserMessage>()
+  private readonly ctx: RunnerContext
+  private readonly turn: TurnGuard
   private readonly interactions: PendingInteractions
   private readonly durations = new ToolDurations()
   /**
@@ -189,8 +187,13 @@ export class ClaudeRunner implements AgentRunner {
    * `result` qui suit ne le dit pas, il porte seulement le texte du CLI.
    */
   private authRefused = false
-  /** Échéance de clôture d'office, armée quand aucun `result` n'est attendu. */
-  private turnWatchdog: ReturnType<typeof setTimeout> | null = null
+  /**
+   * Vrai quand le tour en cours a été interrompu : le CLI le clôt alors en
+   * `error_during_execution`, le même mot qu'une panne.
+   */
+  private interruptRequested = false
+  /** L'appel qui a lancé chaque tâche de fond encore en cours : il survit au tour. */
+  private readonly backgroundCalls = new Map<string, string>()
   /** Suit les changements appliqués à chaud, contrairement à `ctx.config` qui est figé. */
   private config: ClaudeConfig
   /**
@@ -218,11 +221,13 @@ export class ClaudeRunner implements AgentRunner {
     return this.config
   }
 
-  constructor(private readonly ctx: RunnerContext) {
+  constructor(ctx: RunnerContext) {
+    this.turn = new TurnGuard(ctx)
+    this.ctx = this.turn.context
+    this.interactions = this.turn.interactions
     this.conversationId = ctx.conversationId
     this.config = ctx.config as ClaudeConfig
     this.launchedWithBypass = this.config.permissionMode === 'bypassPermissions'
-    this.interactions = new PendingInteractions(ctx)
   }
 
   async start(): Promise<void> {
@@ -266,17 +271,12 @@ export class ClaudeRunner implements AgentRunner {
         // Le SDK exige cet opt-in en plus du mode : ne pas dépendre de la tolérance du
         // binaire installé, qui peut changer d'une mise à jour à l'autre.
         allowDangerouslySkipPermissions: config.permissionMode === 'bypassPermissions',
-        // Les pièces jointes sont stockées hors du workspace : sans ce dossier
-        // autorisé, l'agent se verrait refuser la lecture des fichiers qu'on lui joint.
-        // Même raison pour les fichiers annexes des skills de la bibliothèque.
-        // Les worktrees créés par la session hors de son cwd : lus au lancement, un arbre
-        // créé en cours de route ne compte qu'à la relance du CLI.
+        // Les dossiers communs aux CLI (`extraDirectories`), plus les fichiers annexes
+        // des skills de la bibliothèque. Lus au lancement : un worktree créé en cours de
+        // route ne compte qu'à la relance du CLI.
         additionalDirectories: [
-          ...config.additionalDirectories.map(inside),
-          inside(this.ctx.attachmentsRoot),
-          ...(this.ctx.prototypesDir ? [inside(this.ctx.prototypesDir)] : []),
+          ...allExtraDirectories(extraDirectories(this.ctx, config)).map(inside),
           ...library.additionalDirectories,
-          ...(this.ctx.workTrees?.() ?? []).map(inside),
         ],
         plugins: library.plugins,
         // Transmis en mémoire, à chaque lancement. Rien n'en est écrit dans
@@ -354,26 +354,24 @@ export class ClaudeRunner implements AgentRunner {
       this.ctx.emit({ type: 'session.ended', reason: this.stopped ? 'interrupted' : 'completed' })
       this.ctx.setStatus('idle')
     } catch (err) {
-      // Le statut avant le journal, contrairement au chemin nominal : ce qui vient de
-      // tuer le runner peut être l'écriture du journal elle-même, et une conversation
-      // laissée en `running` sans runner reste affichée « en cours » pour toujours.
-      this.ctx.setStatus(this.stopped ? 'idle' : 'error')
-      journalDeath(
-        this.ctx,
-        this.stopped
-          ? null
-          : {
-              type: 'error',
-              code: 'runner_failed',
-              // La fin du stderr avec : c'est elle qui dit pourquoi le CLI est mort.
-              message: this.spawner ? this.spawner.explain(err).message : errorMessage(err),
-              recoverable: false,
-            },
-      )
-    } finally {
-      this.clearTurnWatchdog()
       this.turnOpen = false
-      this.interactions.expireAll()
+      if (this.stopped) {
+        // Le statut avant le journal, contrairement au chemin nominal : ce qui vient de
+        // tuer le runner peut être l'écriture du journal elle-même, et une conversation
+        // laissée en `running` sans runner reste affichée « en cours » pour toujours.
+        this.ctx.setStatus('idle')
+        journalDeath(this.ctx, null)
+      } else {
+        // La fin du stderr avec : c'est elle qui dit pourquoi le CLI est mort.
+        reportUnexpectedExit(
+          this.ctx,
+          this.turn,
+          this.spawner ? this.spawner.explain(err).message : errorMessage(err),
+        )
+      }
+    } finally {
+      this.turnOpen = false
+      this.turn.stop()
     }
   }
 
@@ -407,6 +405,7 @@ export class ClaudeRunner implements AgentRunner {
     if (this.turnOpen) return
 
     this.turnOpen = true
+    this.interruptRequested = false
     this.ctx.emit({ type: 'turn.started' })
     this.ctx.setStatus('running')
   }
@@ -424,37 +423,21 @@ export class ClaudeRunner implements AgentRunner {
    * `turnRunning` ne retombe que sur `turn.completed`.
    *
    * L'échéance est désarmée par le premier message du CLI, quel qu'il soit : s'il parle,
-   * c'est qu'un tour vit et que son `result` viendra. Codex a le même filet sur son
-   * interruption, pour la même raison.
+   * c'est qu'un tour vit et que son `result` viendra.
    */
-  private armTurnWatchdog(stopReason: string): void {
-    this.clearTurnWatchdog()
-    this.turnWatchdog = setTimeout(() => {
-      this.turnWatchdog = null
-      if (!this.turnOpen) return
+  private closeTurnIfSilent(): void {
+    if (!this.turnOpen) return
 
-      this.turnOpen = false
-      this.ctx.emit({
-        type: 'turn.completed',
-        stopReason,
-        costUsd: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheCreationTokens: 0,
-        cacheReadTokens: 0,
-      })
-      this.ctx.setStatus('idle')
-    }, TURN_CLOSE_GRACE_MS)
-    this.turnWatchdog.unref()
-  }
-
-  private clearTurnWatchdog(): void {
-    if (this.turnWatchdog) clearTimeout(this.turnWatchdog)
-    this.turnWatchdog = null
+    this.turnOpen = false
+    this.turn.complete({
+      stopReason: this.interruptRequested ? 'interrupted' : 'completed',
+      background: this.backgroundCalls.values(),
+    })
+    this.ctx.setStatus('idle')
   }
 
   private translate(message: SDKMessage): void {
-    this.clearTurnWatchdog()
+    this.turn.disarm()
 
     // Tout ce que le CLI raconte de son travail vaut ouverture : ces trois types
     // portent le texte de l'agent, ses appels d'outil et leurs résultats.
@@ -528,6 +511,7 @@ export class ClaudeRunner implements AgentRunner {
           return
         }
         if (message.subtype === 'task_started') {
+          if (message.tool_use_id) this.backgroundCalls.set(message.task_id, message.tool_use_id)
           this.ctx.emit(
             {
               type: 'task.started',
@@ -559,6 +543,7 @@ export class ClaudeRunner implements AgentRunner {
           return
         }
         if (message.subtype === 'task_notification') {
+          this.backgroundCalls.delete(message.task_id)
           this.ctx.emit(
             {
               type: 'task.completed',
@@ -716,7 +701,7 @@ export class ClaudeRunner implements AgentRunner {
           // que le CLI se réinjecte, typiquement une boucle qui vient d'échoir, ou la
           // sortie d'une commande de barre oblique qu'il a traitée sans le modèle.
           this.ctx.emit({ type: 'prompt.injected', text: content }, message)
-          this.armTurnWatchdog('local_command')
+          this.turn.arm(() => this.closeTurnIfSilent())
           return
         }
 
@@ -779,10 +764,12 @@ export class ClaudeRunner implements AgentRunner {
             message,
           )
         }
-        this.ctx.emit(
-          {
-            type: 'turn.completed',
-            stopReason: message.subtype,
+        this.turn.complete({
+          stopReason:
+            this.interruptRequested && message.subtype === 'error_during_execution'
+              ? 'interrupted'
+              : toStopReason(message.subtype),
+          totals: {
             costUsd: message.total_cost_usd,
             inputTokens: message.usage.input_tokens,
             outputTokens: message.usage.output_tokens,
@@ -791,8 +778,9 @@ export class ClaudeRunner implements AgentRunner {
             cacheCreationTokens: message.usage.cache_creation_input_tokens,
             cacheReadTokens: message.usage.cache_read_input_tokens,
           },
-          message,
-        )
+          raw: message,
+          background: this.backgroundCalls.values(),
+        })
         this.turnOpen = false
         this.ctx.setStatus('idle')
         // Chaque `result` porte l'état du mode rapide, y compris la pause après une
@@ -1383,6 +1371,7 @@ export class ClaudeRunner implements AgentRunner {
   }
 
   async interrupt(): Promise<void> {
+    this.interruptRequested = true
     await this.session?.interrupt()
     this.ctx.setStatus('idle')
 
@@ -1392,14 +1381,13 @@ export class ClaudeRunner implements AgentRunner {
     // le sache, et le geste paraîtrait sans effet, activité et bouton Stop toujours à
     // l'écran. Quand aucun tour n'était réellement en cours, ce `result` ne vient pas :
     // c'est le filet qui referme.
-    this.armTurnWatchdog('interrupted')
+    this.turn.interrupted(() => this.closeTurnIfSilent())
   }
 
   async stop(): Promise<void> {
     this.stopped = true
-    this.clearTurnWatchdog()
     this.input.close()
     this.abort.abort()
-    this.interactions.expireAll()
+    this.turn.stop()
   }
 }

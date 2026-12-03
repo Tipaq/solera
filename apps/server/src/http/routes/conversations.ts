@@ -86,7 +86,6 @@ import {
   pendingRequests,
   tellOutcome,
 } from '../../sessions/request-lifecycle.js'
-import { EphemeralContainer } from '../../environments/devcontainer/ephemeral.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import { acceptCardFiling, acceptDraft, acceptFiling, type AcceptDeps } from '../../sessions/request-accept.js'
 import type { AppContext } from '../context.js'
@@ -787,7 +786,7 @@ export function registerConversationRoutes(
     const { id } = request.params as { id: string }
     await loadReadable(id, user.id)
     const environment = sessions.liveEnvironments().find((live) => live.conversationId === id)?.environment
-    return environment instanceof EphemeralContainer ? environment.forwardedPorts() : []
+    return environment?.forwardedPorts?.() ?? []
   })
 
   /**

@@ -5,6 +5,7 @@ import { posix, win32 } from 'node:path'
 import { spawn as spawnPty, type IPty } from 'node-pty'
 import type { ExecutionEnvironment } from '@solera/protocol'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import { reapScript } from '../reap.js'
 import { containerPathOf, hostPathOf } from './paths.js'
 import { findRelay, relaySocket } from './ports.js'
 
@@ -270,23 +271,14 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
   }
 
   /**
-   * Tue le processus d'un lancement s'il vit encore, avec tout son groupe : un shell
-   * interactif ignore SIGTERM, et une action `pnpm dev` a des enfants qui tiennent un
-   * port. HUP et TERM d'abord, KILL si le groupe vit encore après `KILL_AFTER_S`.
-   * Vérifie d'abord que ce pid porte toujours la commande lancée : un pid peut avoir
-   * été repris. `docker exec` fait de son processus le chef de sa session et de son
-   * groupe, avec ou sans terminal : le groupe porte donc son pid.
+   * Tue le processus d'un lancement s'il vit encore, avec tout son groupe (`reapScript`).
+   * `docker exec` fait de son processus le chef de sa session et de son groupe, avec ou
+   * sans terminal : le groupe porte donc son pid.
    */
   private reap(pidFile: string, command: string): void {
-    const script =
-      'f="$0"; c="$1"; [ -f "$f" ] || exit 0; p=$(cat "$f"); rm -f "$f"; ' +
-      '[ -r "/proc/$p/cmdline" ] && tr "\\000" " " <"/proc/$p/cmdline" | grep -qF -- "$c" || exit 0; ' +
-      'kill -HUP "-$p" 2>/dev/null; kill -TERM "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null; ' +
-      `i=0; while [ $i -lt ${KILL_AFTER_S * 10} ] && kill -0 "-$p" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; ` +
-      'kill -KILL "-$p" 2>/dev/null; exit 0'
     execFile(
       this.docker,
-      ['exec', '-u', 'root', this.container.id, '/bin/sh', '-c', script, pidFile, command],
+      ['exec', '-u', 'root', this.container.id, '/bin/sh', '-c', reapScript(KILL_AFTER_S), pidFile, command],
       { timeout: (KILL_AFTER_S + 15) * 1000, windowsHide: true },
       () => undefined,
     )

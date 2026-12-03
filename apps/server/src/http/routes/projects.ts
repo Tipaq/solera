@@ -421,7 +421,7 @@ export function registerProjectRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     await loadVisibleProject(id, user.id)
-    return environments.devcontainers?.forwardedPorts(id) ?? []
+    return environments.containers?.forwardedPorts?.(id) ?? []
   })
 
   app.delete('/api/projects/:id', { onResponse: listsChanged(bus) }, async (request, reply) => {

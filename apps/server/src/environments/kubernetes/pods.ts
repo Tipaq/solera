@@ -9,6 +9,7 @@ import { managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import { ProjectStartups, type ProjectContainers } from '../project-containers.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
 import { KubeApi, KubeError } from './api.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
@@ -78,8 +79,6 @@ export interface PodObject {
 
 /** Le délai laissé au premier démarrage, tirage de l'image compris. */
 const START_TIMEOUT_MS = 10 * 60 * 1000
-/** Ce qu'on garde du journal d'un démarrage. */
-const JOURNAL_LINES = 400
 /** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
 const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPull', 'CreateContainerConfigError', 'CreateContainerError', 'CrashLoopBackOff'])
 
@@ -92,11 +91,8 @@ const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPul
  * Solera démarre le pod à la première session ou au premier terminal qui en a besoin,
  * et ne l'arrête jamais de lui-même. Un serveur redémarré retrouve le sien par son nom.
  */
-export class PodEnvironments {
-  private readonly running = new Map<string, RunningPod>()
-  private readonly starting = new Map<string, Promise<RunningPod>>()
-  private readonly journals = new Map<string, string[]>()
-  private readonly failures = new Map<string, string>()
+export class PodEnvironments implements ProjectContainers {
+  private readonly startups = new ProjectStartups<RunningPod>()
   /** Les homes de CLI que le pod d'un projet monte, par utilisateur. */
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
@@ -187,21 +183,17 @@ export class PodEnvironments {
 
   /** Le fournisseur d'un projet dont le pod a été préparé. */
   provider(projectId: string): PodEnvironment {
-    const pod = this.running.get(projectId)
+    const pod = this.startups.get(projectId)
     if (!pod) throw new Error(`The pod of project ${projectId} has not been started.`)
     return new PodEnvironment(pod, this.api)
   }
 
   status(projectId: string): { starting: boolean; podName: string | null; failure: string | null } {
-    return {
-      starting: this.starting.has(projectId),
-      podName: this.running.get(projectId)?.name ?? null,
-      failure: this.failures.get(projectId) ?? null,
-    }
+    return { ...this.startups.status(projectId), podName: this.startups.get(projectId)?.name ?? null }
   }
 
   startupLog(projectId: string): string[] {
-    return this.journals.get(projectId) ?? []
+    return this.startups.startupLog(projectId)
   }
 
   /** Les pods de cette instance dans le namespace, tels que l'API les décrit. */
@@ -217,7 +209,7 @@ export class PodEnvironments {
    * pod supprimé sous lui.
    */
   async stop(projectId: string): Promise<void> {
-    if (this.starting.has(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
+    if (this.startups.isStarting(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
     this.forget(projectId)
     await this.delete(this.podName(projectId))
   }
@@ -227,19 +219,15 @@ export class PodEnvironments {
    * nouvelle image ou un nouvel utilisateur. Long, suivi dans Services.
    */
   restart(project: Project): Promise<RunningPod> {
-    if (this.starting.has(project.id)) return Promise.reject(new ContainerRefusal('devcontainer_failed', 'This pod is already starting.'))
-    const pending = (async () => {
+    return this.startups.replace(project.id, 'This pod is already starting.', async () => {
       this.forget(project.id)
       await this.delete(this.podName(project.id))
       return this.start(project, () => undefined, undefined)
-    })().finally(() => this.starting.delete(project.id))
-    this.starting.set(project.id, pending)
-    return pending
+    })
   }
 
   forget(projectId: string): void {
-    this.running.delete(projectId)
-    this.failures.delete(projectId)
+    this.startups.forget(projectId)
   }
 
   /** La fin de la sortie du conteneur. */
@@ -265,37 +253,21 @@ export class PodEnvironments {
     return { memoryBytes: Number.isFinite(bytes) && memory.trim() ? bytes : null, tcp }
   }
 
-  private async ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
-    const known = this.running.get(project.id)
-    if (known && podReady(await this.get(known.name))) return known
-    let pending = this.starting.get(project.id)
-    if (!pending) {
-      pending = this.start(project, onLog, userId).finally(() => this.starting.delete(project.id))
-      this.starting.set(project.id, pending)
-    }
-    return pending
+  private ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    return this.startups.ensure(
+      project.id,
+      async (known) => podReady(await this.get(known.name)),
+      () => this.start(project, onLog, userId),
+    )
   }
 
-  private async start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
-    this.running.delete(project.id)
-    const journal: string[] = []
-    this.journals.set(project.id, journal)
-    const log = (line: string) => {
-      journal.push(line)
-      if (journal.length > JOURNAL_LINES) journal.shift()
-      onLog(line)
-    }
-    try {
-      const pod = await this.startPod(project, log, userId)
-      this.failures.delete(project.id)
-      this.running.set(project.id, pod)
-      return pod
-    } catch (err) {
-      const refusal = err instanceof ContainerRefusal ? err : new ContainerRefusal('devcontainer_failed', kubeMessage(err))
-      this.failures.set(project.id, refusal.message)
-      log(refusal.message)
-      throw refusal
-    }
+  private start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    return this.startups.journaled(
+      project.id,
+      onLog,
+      (log) => this.startPod(project, log, userId),
+      (err) => (err instanceof ContainerRefusal ? err : new ContainerRefusal('devcontainer_failed', kubeMessage(err))),
+    )
   }
 
   private async startPod(project: Project, log: (line: string) => void, userId: string | undefined): Promise<RunningPod> {

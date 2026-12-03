@@ -54,14 +54,17 @@ Les permissions à chaud passent par la notification `_x.ai/yolo_mode_changed`
 - **Champ `systemPrompt` de l'ACP et option `--rules`** : ignorés par `grok agent`. Seul
   `_meta.rules` passe, et seulement à la création : une reprise garde le prompt système
   enregistré avec la session (`system_prompt.txt`).
-  Conséquence, propre à Grok parmi les quatre CLI : SOLERA.md, l'index de la mémoire et
-  le rappel des cartes restent ceux de la création de la session. Une relance, pour un
-  réglage ou au redémarrage du serveur, ne les met pas à jour ; seule une conversation
-  neuve le fait. Les outils du serveur `solera`, eux, suivent les réglages à la relance.
+  Pour que SOLERA.md, l'index de la mémoire et le rappel des cartes suivent une relance
+  comme chez les trois autres CLI, une reprise joint le texte à jour au premier message,
+  dans un bloc `<human_rules_update>` qui dit remplacer celui de la création. Si Grok
+  annonce un jour `sessionCapabilities.systemPrompt`, le runner le passe plutôt à
+  `session/resume`.
 - **Reprise** : `session/resume`, sans rejeu de l'historique. `session/load` rejouerait
-  tout en `session/update`. `session/resume` refuse `additionalDirectories`, et
-  `session/new` ne le lit pas : les fichiers hors du dossier de travail passent par une
-  permission.
+  tout en `session/update`.
+- **Dossiers hors du dossier de travail** : `session/resume` refuse `additionalDirectories`,
+  et `session/new` ne le lit pas ; Grok n'annonce pas `sessionCapabilities.additionalDirectories`.
+  Les fichiers hors du dossier passent donc par une permission. Le runner envoie les
+  dossiers communs (`extraDirectories`) dès que la capacité est annoncée.
 - **Notifications précoces** : les commandes en `/` et l'état des serveurs MCP arrivent
   avant la réponse à `session/new`. Le runner les garde et les rejoue.
 - **Texte et réflexion** : en morceaux, sans identifiant de message.

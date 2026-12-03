@@ -85,9 +85,7 @@ import {
 import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import type { ConfinementScope } from '../environments/confined/plan.js'
-import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
-import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { Environments, environmentOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
@@ -1117,7 +1115,7 @@ export class SessionManager {
     if (!environment || attachments.length === 0) return attachments
     const shared = imagesByPath ? attachments.map((attachment) => ({ ...attachment, inlineImage: false })) : attachments
     const visible =
-      environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer
+      environment.shareAttachments
         ? await environment.shareAttachments(shared)
         : shared.map((attachment) =>
             attachment.inlineImage ? attachment : { ...attachment, path: environment.pathInside(attachment.path) },
