@@ -9,6 +9,7 @@ import {
   type ClaudeSyncDto,
   HOST_ENVIRONMENT,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import { environmentColumns } from '../../environments/environments.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import type { TranslatedEvent } from '../../agents/claude/transcript.js'
@@ -116,7 +117,7 @@ export function registerClaudeSessionRoutes(
     }
   })
 
-  app.post('/api/projects/:id/claude-sessions/:sessionId/import', async (request, reply) => {
+  app.post('/api/projects/:id/claude-sessions/:sessionId/import', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const params = request.params as { id: string; sessionId: string }
     const sessionId = sessionIdSchema.parse(params.sessionId)

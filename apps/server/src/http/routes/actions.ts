@@ -12,6 +12,7 @@ import {
   type ActionSuggestion,
   type ProjectActionDto,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import {
   approveAction,
   createAction,
@@ -88,7 +89,7 @@ export function registerActionRoutes(
     return runner.toDtos(listActionRows(ctx.db, visible.map((project) => project.id)))
   })
 
-  app.post('/api/projects/:id/actions', async (request, reply) => {
+  app.post('/api/projects/:id/actions', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     requireVisibleProject(ctx.db, id, user.id)
@@ -115,7 +116,7 @@ export function registerActionRoutes(
     return reply.status(201).send(await runner.tryCommand(id, attempt, base, conversationId ?? null, user.id))
   })
 
-  app.patch('/api/actions/:id', async (request): Promise<ProjectActionDto> => {
+  app.patch('/api/actions/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ProjectActionDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { action } = guardAction(id, user.id)
@@ -128,7 +129,7 @@ export function registerActionRoutes(
     return runner.toDto(next)
   })
 
-  app.post('/api/actions/:id/approve', async (request): Promise<ProjectActionDto> => {
+  app.post('/api/actions/:id/approve', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ProjectActionDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { action } = guardAction(id, user.id)
@@ -163,7 +164,7 @@ export function registerActionRoutes(
     return runDetails(ctx.db, id)
   })
 
-  app.delete('/api/actions/:id', async (request, reply) => {
+  app.delete('/api/actions/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { action } = guardAction(id, user.id)

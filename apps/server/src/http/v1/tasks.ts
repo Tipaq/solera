@@ -20,6 +20,7 @@ import {
   taskSteerBodySchema,
   type TaskEventsPageDto,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import type { WebhookService } from '../../webhooks/service.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import { createConversation } from '../../conversations/create.js'
@@ -102,7 +103,7 @@ export function registerTaskRoutes(
    * Un prompt suffit : le CLI, le modèle et l'effort viennent du jeton, du projet ou
    * des défauts du CLI, dans cet ordre.
    */
-  app.post('/api/v1/projects/:id/tasks', async (request, reply) => {
+  app.post('/api/v1/projects/:id/tasks', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const { token, user } = requireScope(request, 'tasks:write')
     const { id } = request.params as { id: string }
     const body = createTaskBodySchema.parse(request.body)

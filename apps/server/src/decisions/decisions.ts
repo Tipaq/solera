@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { EventEmitter } from 'node:events'
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
@@ -30,6 +29,7 @@ import {
   type DecisionPayload,
   type DecisionWorktreeDto,
 } from '@solera/protocol'
+import type { ServerBus } from '../events/server-bus.js'
 import type { EventLog } from '../events/event-log.js'
 import type { AppContext } from '../http/context.js'
 import { HttpError } from '../http/errors.js'
@@ -119,7 +119,7 @@ export class Decisions {
     private readonly ctx: AppContext,
     private readonly log: EventLog,
     /** Le bus du gestionnaire de sessions, que le hub WebSocket écoute. */
-    private readonly bus: EventEmitter,
+    private readonly bus: Pick<ServerBus, 'emit'>,
     /** Absent dans les tests qui n'en parlent pas : rien ne part alors. */
     private readonly notifications?: DecisionNotifier,
   ) {}

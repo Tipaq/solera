@@ -40,6 +40,7 @@ import {
   type ForwardedPortDto,
   type ConversationPromptListDto,
 } from '@solera/protocol'
+import { awaitingSettled, listsChanged } from '../../events/server-bus.js'
 import { ForkError, type AgentRegistry } from '../../agents/registry.js'
 import type { OutgoingAttachment } from '../../agents/types.js'
 import { isInlineImage, type AttachmentStore } from '../../attachments/store.js'
@@ -404,7 +405,7 @@ export function registerConversationRoutes(
     return list
   })
 
-  app.post('/api/projects/:id/conversations', async (request, reply) => {
+  app.post('/api/projects/:id/conversations', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createConversationBodySchema.parse(request.body)
@@ -491,7 +492,7 @@ export function registerConversationRoutes(
    * déjà ce qui est visé, et la route du projet porte des contrôles — le worktree, la
    * carte, l'avancement du board — qui n'ont ici aucun objet.
    */
-  app.post('/api/conversations', async (request, reply) => {
+  app.post('/api/conversations', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const body = createFreeConversationBodySchema.parse(request.body)
 
@@ -534,7 +535,7 @@ export function registerConversationRoutes(
    * compte : la session est forkée d'abord, parce que c'est la seule étape qui peut
    * échouer pour une raison extérieure, et rien ne doit rester en base si elle échoue.
    */
-  app.post('/api/conversations/:id/fork', async (request, reply) => {
+  app.post('/api/conversations/:id/fork', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = forkConversationBodySchema.parse(request.body)
@@ -940,7 +941,7 @@ export function registerConversationRoutes(
     }
   })
 
-  app.patch('/api/conversations/:id', async (request) => {
+  app.patch('/api/conversations/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = updateConversationBodySchema.parse(request.body)
@@ -1013,7 +1014,7 @@ export function registerConversationRoutes(
    * qui applique les rangements qu'un agent a demandés. Ne reste ici que ce qui est
    * propre à un clic : quel projet cet utilisateur a le droit de voir.
    */
-  app.post('/api/conversations/:id/project', async (request) => {
+  app.post('/api/conversations/:id/project', { onResponse: listsChanged(sessions.statusBus) }, async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = moveConversationBodySchema.parse(request.body)
@@ -1075,7 +1076,7 @@ export function registerConversationRoutes(
     )
   })
 
-  app.delete('/api/conversations/:id', async (request, reply) => {
+  app.delete('/api/conversations/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     await loadWritable(id, user.id)
@@ -1217,7 +1218,7 @@ export function registerConversationRoutes(
    * pas se ranger elle-même pendant son tour, et relâcher son runner ici tuerait le
    * process CLI qui héberge l'appel en cours.
    */
-  app.post('/api/conversations/:id/filings/:requestId', async (request) => {
+  app.post('/api/conversations/:id/filings/:requestId', { onResponse: awaitingSettled(sessions.statusBus) }, async (request) => {
     const user = requireUser(request)
     const { id, requestId } = request.params as { id: string; requestId: string }
     const body = filingDecisionBodySchema.parse(request.body)
@@ -1267,7 +1268,7 @@ export function registerConversationRoutes(
    * `card_moves` portent l'`userId` de qui a cliqué — **le mouvement est attribué à la
    * personne**, et c'est le fond de la décision de la carte #54.
    */
-  app.post('/api/conversations/:id/card-filings/:requestId', async (request) => {
+  app.post('/api/conversations/:id/card-filings/:requestId', { onResponse: [awaitingSettled(sessions.statusBus), listsChanged(sessions.statusBus)] }, async (request) => {
     const user = requireUser(request)
     const { id, requestId } = request.params as { id: string; requestId: string }
     const body = filingDecisionBodySchema.parse(request.body)

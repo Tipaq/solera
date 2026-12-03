@@ -15,6 +15,7 @@ import {
   type ScheduleScope,
   type ScheduledTaskDto,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import { requireVisibleProject } from '../../projects/scope.js'
 import { checkStateDir, runCheck } from '../../scheduler/check.js'
@@ -138,7 +139,7 @@ export function registerScheduleRoutes(
     )
   })
 
-  app.post('/api/projects/:id/schedules', async (request, reply) => {
+  app.post('/api/projects/:id/schedules', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createScheduledTaskBodySchema.parse(request.body)
@@ -153,7 +154,7 @@ export function registerScheduleRoutes(
     return reply.status(201).send(await create(user, project, scope, body))
   })
 
-  app.patch('/api/schedules/:id', async (request): Promise<ScheduledTaskDto> => {
+  app.patch('/api/schedules/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ScheduledTaskDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = updateScheduledTaskBodySchema.parse(request.body)
@@ -166,7 +167,7 @@ export function registerScheduleRoutes(
     return one(updateScheduledTask(ctx.db, task, { ...body, config }))
   })
 
-  app.delete('/api/schedules/:id', async (request, reply) => {
+  app.delete('/api/schedules/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     loadWritable(id, user.id)
@@ -180,7 +181,7 @@ export function registerScheduleRoutes(
   })
 
   /** « Lancer maintenant » : un tir hors cadence, qui ne décale pas le suivant. */
-  app.post('/api/schedules/:id/run', async (request, reply) => {
+  app.post('/api/schedules/:id/run', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     loadWritable(id, user.id)
@@ -241,7 +242,7 @@ export function registerScheduleRoutes(
   })
 
   /** Valide le script qu'un agent a proposé, tel qu'il a été relu. */
-  app.post('/api/schedules/:id/check/approve', async (request): Promise<ScheduledTaskDto> => {
+  app.post('/api/schedules/:id/check/approve', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ScheduledTaskDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = approveScheduleCheckBodySchema.parse(request.body)

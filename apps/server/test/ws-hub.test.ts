@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,21 +12,9 @@ import type { Config } from '../src/config.js'
 import type { EventLog } from '../src/events/event-log.js'
 import { Notifications, type PushSender } from '../src/notifications/dispatcher.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
-import type { AgentRegistry } from '../src/agents/registry.js'
-import type { AttachmentStore } from '../src/attachments/store.js'
-import type { CloneJobs } from '../src/clone-jobs.js'
-import type { TerminalManager } from '../src/terminals/terminal-manager.js'
-import type { WebhookService } from '../src/webhooks/service.js'
-import { registerClaudeSessionRoutes } from '../src/http/routes/claude-sessions.js'
-import { registerConversationRoutes } from '../src/http/routes/conversations.js'
-import { registerProjectRoutes } from '../src/http/routes/projects.js'
-import { registerScheduleRoutes } from '../src/http/routes/schedules.js'
-import { registerActionRoutes } from '../src/http/routes/actions.js'
-import type { ActionRunner } from '../src/actions/actions.js'
-import type { TaskScheduler } from '../src/scheduler/task-scheduler.js'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
-import { registerV1Routes } from '../src/http/v1/index.js'
-import { LIST_ROUTES, registerWebSocketHub } from '../src/ws/hub.js'
+import { registerWebSocketHub } from '../src/ws/hub.js'
+import { listsChanged as announceLists, ServerBus } from '../src/events/server-bus.js'
 import { writeNotificationPrefs } from '../src/settings/user-settings.js'
 
 async function database(t: TestContext) {
@@ -60,7 +47,7 @@ function authenticate(app: FastifyInstance, db: Awaited<ReturnType<typeof databa
 function stubSessions(warm: string[] = []) {
   return {
     mcpTokens: new McpSessionTokens(),
-    statusBus: new EventEmitter(),
+    statusBus: new ServerBus(),
     setNotifier: () => {},
     warmConversationIds: () => warm,
     isWarm: (id: string) => warm.includes(id),
@@ -76,8 +63,8 @@ async function hub(t: TestContext, warm: string[] = []) {
   const app = Fastify()
   authenticate(app, db)
 
-  // Déclarées avant le hub, comme dans `buildApp` : le hook doit s'y appliquer quand même.
-  app.patch('/api/conversations/:id', async (request, reply) =>
+  // Une route qui change la liste le déclare elle-même ; le curseur de lecture, non.
+  app.patch('/api/conversations/:id', { onResponse: announceLists(sessions.statusBus) }, async (request, reply) =>
     (request.params as { id: string }).id === 'missing' ? reply.code(404).send({}) : { ok: true })
   app.post('/api/conversations/:id/read', async () => ({ lastReadSeq: 1 }))
 
@@ -176,26 +163,6 @@ test('un socket qui arrive reçoit le statut des sessions vivantes qu’il peut 
   assert.equal(status.conversationId, 'c1')
   assert.equal(status.background, 2)
   assert.equal(other.some((m) => m.t === 'status'), false)
-})
-
-test('chaque route de LIST_ROUTES existe', async (t) => {
-  const { ctx } = await database(t)
-  const app = Fastify()
-  // Les collaborateurs ne sont jamais appelés : seule la déclaration des routes compte.
-  const sessions = stubSessions()
-  registerProjectRoutes(app, ctx, {} as AttachmentStore, {} as CloneJobs, {} as TerminalManager)
-  registerConversationRoutes(app, ctx, {} as EventLog, sessions, {} as AgentRegistry, {} as AttachmentStore, {} as WebhookService)
-  registerClaudeSessionRoutes(app, ctx, {} as EventLog, sessions, {} as AgentRegistry)
-  registerV1Routes(app, ctx, {} as EventLog, sessions, {} as AgentRegistry, {} as WebhookService)
-  registerScheduleRoutes(app, ctx, sessions, {} as AgentRegistry, {} as TaskScheduler)
-  registerActionRoutes(app, ctx, sessions, {} as ActionRunner)
-  await app.ready()
-  t.after(() => app.close())
-
-  for (const key of LIST_ROUTES) {
-    const [method, url] = key.split(' ') as [string, string]
-    assert.ok(app.hasRoute({ method: method as 'GET', url }), `route absente : ${key}`)
-  }
 })
 
 // --- L'aiguillage des notifications ------------------------------------------------

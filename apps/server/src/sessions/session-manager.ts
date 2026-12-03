@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { EventEmitter } from 'node:events'
 import { isAbsolute } from 'node:path'
 import { processOrigins } from '../services/origins.js'
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
@@ -59,6 +58,7 @@ import type {
 } from '../agents/types.js'
 import type { Config } from '../config.js'
 import type { EventLog } from '../events/event-log.js'
+import { ServerBus } from '../events/server-bus.js'
 import { conversationMetrics } from '../conversations/metrics.js'
 import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
@@ -256,7 +256,7 @@ export class SessionManager {
    */
   private notifier: ConversationNotifier | null = null
   private storybooks: StorybookSupervisor | null = null
-  readonly statusBus = new EventEmitter()
+  readonly statusBus = new ServerBus()
   /**
    * Les jetons qui ouvrent le serveur MCP de Solera aux runners vivants : émis au
    * lancement, révoqués à l'arrêt. La route MCP les lit pour savoir qui lui parle.
@@ -273,7 +273,6 @@ export class SessionManager {
     private readonly codexAccounts: { store: CodexAccountStore; homes: CodexAccountHomes },
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
-    this.statusBus.setMaxListeners(200)
     this.environments = new Environments(
       db,
       new Devcontainers(config.paths, config.server),
