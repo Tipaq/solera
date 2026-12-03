@@ -14,7 +14,7 @@ import {
   installCredentialLauncher,
 } from '../src/git-credential/helper.js'
 import { splitQuotedWords, upgradeCredentialHelpers, upgradeHelperList } from '../src/git-credential/migrate.js'
-import { GitCredentialStore } from '../src/git-credentials/store.js'
+import { GitCredentialStore } from '../src/git-credential/store.js'
 import { setCredentialHelper } from '../src/git.js'
 import { loadOrCreateKey } from '../src/secrets/cipher.js'
 import { dataPaths } from '../src/config.js'

@@ -15,7 +15,7 @@ const PROVISIONAL_TITLE_MAX = 60
  * premier tour. Un extrait du message dit déjà de quoi il s'agit, contrairement à un
  * « Nouvelle conversation » identique pour toutes.
  */
-export function provisionalTitle(firstMessage: string | undefined): string {
+function provisionalTitle(firstMessage: string | undefined): string {
   const text = firstMessage?.trim().replace(/\s+/g, ' ')
   if (!text) return 'Nouvelle conversation'
   return text.length <= PROVISIONAL_TITLE_MAX

@@ -24,7 +24,7 @@ const REQUEST_TIMEOUT_MS = 30_000
 const MAX_STREAM_RETRIES = 5
 
 /** Conserve le statut HTTP : un refus d'opencode n'est pas une panne de transport. */
-export class OpencodeHttpError extends Error {
+class OpencodeHttpError extends Error {
   constructor(message: string, readonly status: number, readonly body: unknown) {
     super(message)
     this.name = 'OpencodeHttpError'

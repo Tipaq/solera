@@ -62,6 +62,7 @@ import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
 import { gitIdentityEnv } from '../git/exec.js'
+import { clip } from '../text.js'
 import { agentCwd, resolveMention } from '../workspace.js'
 import { conflict, describeHttpError, HttpError, notFound } from '../http/errors.js'
 import {
@@ -217,16 +218,15 @@ const REQUEST_KINDS: Partial<Record<SoleraEvent['type'], CliRequestKind>> = {
 
 /** Ce qu'un CLI attend, en une ligne : l'outil et sa cible, ou la question posée. */
 function requestDetail(event: SoleraEvent): string | null {
-  const clip = (text: string) => (text.length > 160 ? `${text.slice(0, 160)}…` : text)
   if (event.type === 'permission.requested') {
     const input = (event.input ?? {}) as Record<string, unknown>
     const target = [input.command, input.file_path, input.path, input.url, input.pattern].find(
       (value) => typeof value === 'string',
     )
-    return clip(target ? `${event.toolName} : ${String(target)}` : event.toolName)
+    return clip(target ? `${event.toolName} : ${String(target)}` : event.toolName, 160)
   }
-  if (event.type === 'question.requested') return event.questions[0] ? clip(event.questions[0].question) : null
-  if (event.type === 'elicitation.requested') return clip(`${event.serverName} : ${event.message}`)
+  if (event.type === 'question.requested') return event.questions[0] ? clip(event.questions[0].question, 160) : null
+  if (event.type === 'elicitation.requested') return clip(`${event.serverName} : ${event.message}`, 160)
   return null
 }
 

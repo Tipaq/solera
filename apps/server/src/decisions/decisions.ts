@@ -78,7 +78,7 @@ function stamp(ms: number): string {
 }
 
 /** La charge réécrite au dépôt ; une ligne d'avant la normalisation se relit vide. */
-export function readDecisionPayload(raw: string): DecisionPayload {
+function readDecisionPayload(raw: string): DecisionPayload {
   const value = JSON.parse(raw) as Partial<DecisionPayload>
   return {
     question: typeof value.question === 'string' ? value.question : '',

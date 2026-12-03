@@ -19,6 +19,7 @@ import {
   type JournalRunStatus,
 } from '@solera/protocol'
 import { git, gitLine } from './git/exec.js'
+import { clip } from './text.js'
 
 /**
  * Le Journal, assemblé à la lecture depuis les sept endroits où la matière vit déjà.
@@ -74,7 +75,7 @@ function firstLine(body: string): string {
     .map((raw) => raw.replace(/^[\s>#*-]*(?:\[[ x]\]\s*)?/, '').trim())
     .find((raw) => raw.length > 0)
   if (!line) return ''
-  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line
+  return clip(line, TITLE_MAX)
 }
 
 /**

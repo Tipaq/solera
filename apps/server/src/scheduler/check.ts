@@ -12,6 +12,10 @@ import { agentProcessEnv } from '../agents/process-env.js'
 import { gitBash } from '../platform/shells.js'
 import { killTree } from '../platform/process-tree.js'
 import { serviceAppsAvailable } from '../services/apps.js'
+import { clip } from '../text.js'
+
+/** Ce qui finit une sortie coupée, sur sa propre ligne pour ne pas se lire comme elle. */
+const TRUNCATED = '\n[… tronqué]'
 
 /**
  * La vérification d'une tâche planifiée : un script joué par le daemon avant le tour
@@ -158,8 +162,8 @@ function execute(
         verdict: verdictOf(exitCode, timedOut),
         exitCode: timedOut ? null : exitCode,
         timedOut,
-        stdout: clip(stdout, MAX_CHECK_OUTPUT_CHARS),
-        stderr: clip(errorText, MAX_STDERR_CHARS),
+        stdout: clip(stdout, MAX_CHECK_OUTPUT_CHARS, TRUNCATED),
+        stderr: clip(errorText, MAX_STDERR_CHARS, TRUNCATED),
         durationMs: Date.now() - started,
       })
     }
@@ -206,10 +210,6 @@ function checkCommand(script: string, file: string): string[] {
   const bash = gitBash()
   if (!bash) throw new Error('Git for Windows est introuvable : son bash exécute les scripts de vérification.')
   return shebang ? [bash, '-c', 'exec "$0"', file] : [bash, file]
-}
-
-function clip(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n[… tronqué]`
 }
 
 /** La première ligne non vide, pour la raison affichée dans l'historique. */

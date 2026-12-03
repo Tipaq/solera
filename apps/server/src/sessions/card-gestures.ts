@@ -23,6 +23,7 @@ import { createCard, syncCardReferences } from '../cards/create.js'
 import { promoteSubtask } from '../cards/promote.js'
 import { recordCardMove } from '../cards/moves.js'
 import { HttpError } from '../http/errors.js'
+import { clip } from '../text.js'
 import { Refusal } from './refusal.js'
 
 /**
@@ -49,7 +50,7 @@ export const MAX_PRECISION_CHARS = 4000
 export const MAX_SUBTASKS = 30
 const SUBTASK_LABEL_MAX = 300
 /** Liens « bloque » qu'une création peut poser d'un coup. */
-export const MAX_CARD_LINKS = 20
+const MAX_CARD_LINKS = 20
 
 type Requester = Pick<ConversationRow, 'id' | 'projectId' | 'userId' | 'title'>
 
@@ -240,7 +241,7 @@ export function appendOwnDescription(
   if (description.length > DESCRIPTION_MAX) {
     throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec add_card_note.')
   }
-  const excerpt = body.length > 200 ? `${body.slice(0, 200).trimEnd()}…` : body
+  const excerpt = clip(body, 200)
   rewriteDescription(db, card, description, `Description complétée, section « Précisions » :\n\n> ${excerpt.replace(/\n/g, '\n> ')}`, requester.id)
   syncCardReferences(db, card, description)
   return `Précision ajoutée en fin de description de #${card.number} « ${card.title} », section « Précisions ». Une note sur la carte le dit.`

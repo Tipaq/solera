@@ -48,7 +48,7 @@ class LoginThrottle {
   }
 }
 
-export function toCurrentUser(row: {
+function toCurrentUser(row: {
   id: string
   username: string
   displayName: string

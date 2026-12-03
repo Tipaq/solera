@@ -176,7 +176,7 @@ export function ephemeralPlan(scope: ConfinementScope): ConfinementPlan {
 }
 
 /** Un montage tel que `docker run --mount` le lit. */
-export function bindMount(source: string, target: string, readonly = false): string {
+function bindMount(source: string, target: string, readonly = false): string {
   return `type=bind,source=${source},target=${target}${readonly ? ',readonly' : ''}`
 }
 

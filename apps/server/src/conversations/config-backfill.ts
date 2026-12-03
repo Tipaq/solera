@@ -33,7 +33,7 @@ const RESOLVED_DEFAULT_MODEL: Partial<Record<AgentKind, string>> = { claude: 'de
  * modèle résolu à la création à partir d'un « défaut du CLI » : il redevient le défaut,
  * que la relance résout à l'identique.
  */
-export function legacyConversationOverrides(stored: AgentConfig, inherited: AgentConfig): ConfigOverrides {
+function legacyConversationOverrides(stored: AgentConfig, inherited: AgentConfig): ConfigOverrides {
   const overrides = diffAgentConfig(stored, inherited) as Record<string, unknown>
   const resolvedDefault = RESOLVED_DEFAULT_MODEL[stored.agent]
   if (resolvedDefault && inherited.model === CLI_DEFAULT && stored.model === resolvedDefault) {

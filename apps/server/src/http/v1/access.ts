@@ -35,7 +35,7 @@ export function loadProjectForToken(
 }
 
 /** Liste blanche du jeton ; vide signifie « tous ceux que son utilisateur voit ». */
-export function allowsProject(token: ApiTokenRow, projectId: string): boolean {
+function allowsProject(token: ApiTokenRow, projectId: string): boolean {
   const allowed = JSON.parse(token.projectIds) as string[]
   return allowed.length === 0 || allowed.includes(projectId)
 }

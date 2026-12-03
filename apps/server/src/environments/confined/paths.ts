@@ -6,7 +6,7 @@ export function isWithin(path: string, root: string): boolean {
   return root === '/' || path === root || path.startsWith(`${root}/`)
 }
 
-export function isWithinAny(path: string, roots: readonly string[]): boolean {
+function isWithinAny(path: string, roots: readonly string[]): boolean {
   return roots.some((root) => isWithin(path, root))
 }
 

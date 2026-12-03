@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { UNKNOWN_AUTH, type AgentAuth } from '../auth.js'
 
 /** Là où `opencode auth login` range ses identifiants (`opencode auth list` l'affiche). */
-export function opencodeAuthFile(env: NodeJS.ProcessEnv = process.env): string {
+function opencodeAuthFile(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'opencode/auth.json')
 }
 

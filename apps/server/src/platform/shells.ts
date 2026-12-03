@@ -2,6 +2,14 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { resolveBinary } from '../agents/cli-binary.js'
 
+/**
+ * Un argument cité pour un shell POSIX : passé tel quel, espaces, `$` et apostrophes
+ * compris. Pour ce qu'un shell relit : une commande d'action, un helper git préfixé de `!`.
+ */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
 /** Un shell, et les arguments qui le préparent avant ceux de l'appelant. */
 export interface Shell {
   command: string

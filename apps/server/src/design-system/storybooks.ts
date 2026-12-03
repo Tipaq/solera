@@ -391,7 +391,7 @@ function key(path: string): string {
  * dépendances sont à la racine. Le fichier JS et non `.bin/storybook` : ce dernier est un
  * script shell qui cherche `node` dans un PATH que systemd a vidé.
  */
-export function findStorybookEntry(path: string): string | null {
+function findStorybookEntry(path: string): string | null {
   let directory = path
   for (;;) {
     const manifest = join(directory, 'node_modules', 'storybook', 'package.json')

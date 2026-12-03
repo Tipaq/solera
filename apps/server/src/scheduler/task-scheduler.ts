@@ -21,6 +21,7 @@ import type { AppContext } from '../http/context.js'
 import { HttpError, conflict, describeHttpError } from '../http/errors.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import { vaultRoot } from '../settings/app-settings.js'
+import { clip } from '../text.js'
 import { placeDirectory } from '../workspace.js'
 import { directoryGone } from '../worktrees/gone.js'
 import { defaultBase } from '../worktrees/assess.js'
@@ -636,10 +637,6 @@ export class TaskScheduler {
   private projectPathOf(tree: WorktreeRow): string | null {
     return this.ctx.db.select({ path: projects.workspacePath }).from(projects).where(eq(projects.id, tree.projectId)).get()?.path ?? null
   }
-}
-
-function clip(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`
 }
 
 /** Date et heure locales du serveur, compactes : c'est ce qui titre un tir. */

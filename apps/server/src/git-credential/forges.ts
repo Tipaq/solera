@@ -15,7 +15,7 @@ export type ApiForge = Exclude<GitForge, 'other'>
 /** L'adresse de l'API, injectable pour que les tests parlent à un faux serveur local. */
 export type ApiBase = (forge: ApiForge, host: string) => string
 
-export const defaultApiBase: ApiBase = (forge, host) =>
+const defaultApiBase: ApiBase = (forge, host) =>
   forge === 'github' ? 'https://api.github.com' : `https://${host}/api/v4`
 
 /** Cent est le maximum accepté par les deux API ; en demander moins multiplierait les pages. */
@@ -29,14 +29,14 @@ export const PER_PAGE = 100
 const TIMEOUT_MS = 10_000
 
 /** Le code est ce que l'interface traduit ; le message anglais n'est qu'un repli. */
-export class ForgeError extends Error {
+export class ForgeTokenError extends Error {
   constructor(
     readonly code: string,
     message: string,
     readonly params?: Record<string, string | number>,
   ) {
     super(message)
-    this.name = 'ForgeError'
+    this.name = 'ForgeTokenError'
   }
 }
 
@@ -68,7 +68,7 @@ export class ForgeClient {
     this.timeoutMs = options.timeoutMs ?? TIMEOUT_MS
   }
 
-  /** Le login du titulaire du jeton ; lève une `ForgeError` si la forge le refuse. */
+  /** Le login du titulaire du jeton ; lève une `ForgeTokenError` si la forge le refuse. */
   async whoami(forge: ApiForge, host: string, token: string): Promise<string> {
     if (forge === 'github') {
       const user = (await this.request(forge, host, token, '/user')) as { login?: unknown }
@@ -137,18 +137,18 @@ export class ForgeClient {
     }
 
     if (response.status === 401) {
-      throw new ForgeError('git_forge_token_rejected', 'The forge rejected the token.')
+      throw new ForgeTokenError('git_forge_token_rejected', 'The forge rejected the token.')
     }
     if (response.status === 403) {
-      throw new ForgeError('git_forge_forbidden', 'The forge refused the request.')
+      throw new ForgeTokenError('git_forge_forbidden', 'The forge refused the request.')
     }
     // Une adresse qui répond mais pas comme une API de forge : une faute de frappe dans
     // l'hôte d'une GitLab, ou un serveur qui n'en est pas une.
     if (response.status === 404) {
-      throw new ForgeError('git_forge_api_missing', '{host} does not answer like this forge.', { host })
+      throw new ForgeTokenError('git_forge_api_missing', '{host} does not answer like this forge.', { host })
     }
     if (!response.ok) {
-      throw new ForgeError('git_forge_unreachable', 'The forge answered {status}.', {
+      throw new ForgeTokenError('git_forge_unreachable', 'The forge answered {status}.', {
         status: `${response.status} ${response.statusText}`,
       })
     }
@@ -156,13 +156,13 @@ export class ForgeClient {
     try {
       return await response.json()
     } catch {
-      throw new ForgeError('git_forge_api_missing', '{host} does not answer like this forge.', { host })
+      throw new ForgeTokenError('git_forge_api_missing', '{host} does not answer like this forge.', { host })
     }
   }
 
   private field(value: unknown, host: string): string {
     if (typeof value === 'string' && value) return value
-    throw new ForgeError('git_forge_api_missing', '{host} does not answer like this forge.', { host })
+    throw new ForgeTokenError('git_forge_api_missing', '{host} does not answer like this forge.', { host })
   }
 }
 
@@ -171,9 +171,9 @@ export class ForgeClient {
  * refus est tout l'intérêt, une GitLab d'entreprise joignable du poste mais pas du
  * serveur ressemblerait sinon à un jeton mal recopié.
  */
-function offline(host: string, err: unknown, timeoutMs: number): ForgeError {
+function offline(host: string, err: unknown, timeoutMs: number): ForgeTokenError {
   if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-    return new ForgeError('git_forge_timeout', '{host} did not answer within {seconds} s.', {
+    return new ForgeTokenError('git_forge_timeout', '{host} did not answer within {seconds} s.', {
       host,
       seconds: Math.round(timeoutMs / 1000),
     })
@@ -182,7 +182,7 @@ function offline(host: string, err: unknown, timeoutMs: number): ForgeError {
   // dans un `TypeError: fetch failed` qui ne dit rien.
   const cause = err instanceof Error ? (err.cause as { code?: string; message?: string } | undefined) : undefined
   const reason = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err))
-  return new ForgeError('git_forge_offline', 'Solera could not reach {host} ({reason}).', { host, reason })
+  return new ForgeTokenError('git_forge_offline', 'Solera could not reach {host} ({reason}).', { host, reason })
 }
 
 function fromGitHub(repo: GitHubRepo): GitRepoDto {

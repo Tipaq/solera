@@ -47,7 +47,7 @@ export interface PodSettings {
  * quand `SOLERA_ENVS=off` l'éteint). Hors cluster, rien ne change : Docker reste le
  * moteur des dev containers.
  */
-export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
+function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
   if (env.SOLERA_ENVS === 'off' || !env.KUBERNETES_SERVICE_HOST) return null
   return {
     namespace: env.SOLERA_ENVS_NAMESPACE || 'solera-envs',

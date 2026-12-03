@@ -25,8 +25,8 @@ import type { LibrarySkillScope } from '@solera/protocol'
  *   l'alias `/nom` rend le plus souvent invisible.
  */
 
-export const GLOBAL_PLUGIN_NAME = 'solera'
-export const PROJECT_PLUGIN_NAME = 'projet'
+const GLOBAL_PLUGIN_NAME = 'solera'
+const PROJECT_PLUGIN_NAME = 'projet'
 
 /**
  * Les identifiants de projet et de skill sont des UUID. Le contrôle ne coûte rien et

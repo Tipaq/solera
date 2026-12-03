@@ -174,7 +174,7 @@ const AWAITS_CLICK = new Set<AgentRequestRow['kind']>(AWAITING_KINDS)
  * en lance une, qui peut en lancer une dernière. Au-delà, chaque étage s'éloigne d'une
  * personne qui regarde, et c'est ainsi qu'un essaim se forme sans que personne l'ait voulu.
  */
-export const MAX_LAUNCH_DEPTH = 2
+const MAX_LAUNCH_DEPTH = 2
 
 /**
  * Lancements réussis par heure et par compte, pour ce qui vient hors session. Une session
@@ -196,7 +196,7 @@ const HOUR_MS = 60 * 60 * 1000
 export const MIN_AGENT_SCHEDULE_MINUTES = 15
 
 /** Tâches par projet au-delà desquelles un agent n'en ajoute plus. */
-export const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
+const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
 
 /**
  * Projets qu'une session peut déclarer en une heure.
@@ -206,7 +206,7 @@ export const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
  * d'erreur poserait cinquante projets avant que quiconque les voie. Le déplacement, lui,
  * est tenu par son invariant — une demande en attente à la fois.
  */
-export const PROJECTS_PER_HOUR = 1
+const PROJECTS_PER_HOUR = 1
 
 /**
  * Cartes qu'une seule demande de changement peut porter. Doit rester d'accord avec
@@ -219,7 +219,7 @@ export const PROJECTS_PER_HOUR = 1
 export const MAX_CARD_CHANGES = 20
 
 /** Au-delà, la raison n'est plus une phrase et la demande ne se lit plus d'un coup. */
-export const MAX_CARD_MOVE_REASON_CHARS = 500
+const MAX_CARD_MOVE_REASON_CHARS = 500
 
 /** Les colonnes en toutes lettres, pour le texte rendu à l'agent. */
 const COLUMN_WORDS: Record<CardColumn, string> = {

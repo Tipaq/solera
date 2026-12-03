@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Paths } from '../config.js'
+import { shellQuote } from '../platform/shells.js'
 
 /**
  * Déclaration du helper de credentials auprès de git.
@@ -33,10 +34,6 @@ function resolveEntry(): string {
   return found
 }
 
-/** Git exécute un helper préfixé de `!` via un shell, donc tout argument doit être cité. */
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
 
 /**
  * Le lanceur stable du helper, dans le répertoire de données.

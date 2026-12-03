@@ -26,6 +26,7 @@ import {
 } from '@solera/protocol'
 import type { Config } from '../config.js'
 import { HttpError, badRequest, conflict, notFound } from '../http/errors.js'
+import { shellQuote } from '../platform/shells.js'
 import { systemdUnits, type ServiceUnits, type ServiceUnitState } from '../services/apps.js'
 import { processOrigins } from '../services/origins.js'
 import type { TerminalCommand, TerminalManager } from '../terminals/terminal-manager.js'
@@ -982,7 +983,3 @@ function runningElsewhere(row: ProjectActionRow, current: ProjectActionServiceSt
   })
 }
 
-/** Un argument cité pour un shell POSIX : passé tel quel, espaces et `$` compris. */
-function shellQuote(arg: string): string {
-  return `'${arg.replaceAll("'", `'\\''`)}'`
-}

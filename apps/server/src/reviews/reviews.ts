@@ -31,13 +31,13 @@ import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
 
 /** Tours de revue avant qu'une personne tranche (#68, accordé par Tim le 2026-10-25). */
-export const DEFAULT_MAX_ROUNDS = 3
+const DEFAULT_MAX_ROUNDS = 3
 
 /** Au-delà, une fusion marquée en cours est réputée interrompue par un redémarrage. */
 const STALE_MERGE_MS = 5 * 60_000
 
 /** Un verdict tient dans un message entre sessions, comme `MAX_PEER_MESSAGE_CHARS`. */
-export const MAX_REVIEW_SUMMARY_CHARS = 4000
+const MAX_REVIEW_SUMMARY_CHARS = 4000
 
 /** Les réponses proposées au plafond, relues par `submit` quand la revue reprend. */
 export const ESCALATION_OPTIONS = {

@@ -391,7 +391,7 @@ export interface Stash {
   subject: string
 }
 
-export async function readStashes(cwd: string): Promise<Stash[]> {
+async function readStashes(cwd: string): Promise<Stash[]> {
   try {
     const raw = await git(cwd, ['stash', 'list', `--format=%H${LOG_FIELD}%gd${LOG_FIELD}%gs`])
     return raw
@@ -414,7 +414,7 @@ export async function readStashes(cwd: string): Promise<Stash[]> {
  * n'existent que chez nous et se posent après, sur la fenêtre chargée : git ne sait
  * pas les lire, et les simuler en `--grep` donnerait des faux sur les deux bords.
  */
-export function logArgs(query: GraphQuery, stashes: Stash[]): string[] {
+function logArgs(query: GraphQuery, stashes: Stash[]): string[] {
   const args = [
     'log',
     `--max-count=${query.limit + 1}`,
@@ -447,7 +447,7 @@ export function logArgs(query: GraphQuery, stashes: Stash[]): string[] {
  * exclusion emporte les ancêtres, et le parent du commit d'index est le commit sur
  * lequel la remise a été faite — l'histoire entière disparaissait avec lui.
  */
-export async function stashInternals(cwd: string, stashes: Stash[]): Promise<string[]> {
+async function stashInternals(cwd: string, stashes: Stash[]): Promise<string[]> {
   const internals: string[] = []
   for (const stash of stashes) {
     try {
@@ -819,7 +819,7 @@ export interface BlameRow {
  * régulière sur un fichier de mille lignes est exactement le genre de chose qui marche
  * jusqu'au premier nom d'auteur contenant une parenthèse.
  */
-export function parseBlame(raw: string): BlameRow[] {
+function parseBlame(raw: string): BlameRow[] {
   const rows: BlameRow[] = []
   const authors = new Map<string, { author: string; ts: number }>()
   let hash = ''

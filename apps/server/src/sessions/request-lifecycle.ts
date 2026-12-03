@@ -43,7 +43,7 @@ export type StaleReason =
   | 'background_running'
 
 /** Les mêmes, rédigés pour le modèle. */
-export const STALE_WORDS: Record<StaleReason, string> = {
+const STALE_WORDS: Record<StaleReason, string> = {
   conversation_archived: 'le fil a été archivé',
   conversation_deleted: "le fil n'existe plus",
   project_changed: 'le fil a changé de projet depuis la demande',
