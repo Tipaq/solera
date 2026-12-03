@@ -2,7 +2,8 @@ import { RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import type { AgentAuthDto, AgentKind, UsageLiveWindowDto } from '@solera/protocol'
 import { AGENT_LABELS, AgentIcon } from './AgentIcon'
-import { locale, useTranslate } from '../lib/i18n'
+import { formatTimestamp } from '../lib/format'
+import { useTranslate } from '../lib/i18n'
 import { useAgentAuth, useAgentAvailability } from '../lib/agents'
 import { openSettings } from '../lib/settings-dialog'
 import { liveLabel, peekOf, resetMoment, useUsagePeek } from '../lib/usage-peek'
@@ -298,7 +299,7 @@ function UsageDialog({ agent, account, onOpenChange }: { agent?: AgentKind; acco
       {fetchedAt === null ? null : (
         <footer
           className="shrink-0 border-t border-line px-3 py-2 text-meta text-ink-faint"
-          title={new Date(fetchedAt).toLocaleString(locale())}
+          title={formatTimestamp(fetchedAt)}
         >
           {t('usage.readAt', { age: readAge(fetchedAt) })}
         </footer>

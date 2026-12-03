@@ -1,5 +1,7 @@
 import type { EditorSeed } from './action-editor'
-import { formatDuration, type Translate } from './automations'
+import { pluralOf } from './i18n'
+import { formatDuration } from './format'
+import { type Translate } from './automations'
 import type { BackgroundWork } from './background'
 import type { ChatItem, EditTurn } from './chat-fold'
 import { familyOf, portIn, seedFromWork } from './session-works'
@@ -224,14 +226,14 @@ export function modelLabel(agent: Pick<SubAgent, 'model' | 'effort'>): string | 
 }
 
 export function toolCount(count: number, t: Translate): string {
-  return t(count > 1 ? 'panel.agent.tools.other' : 'panel.agent.tools.one', { count })
+  return t(`panel.agent.tools.${pluralOf(count)}`, { count })
 }
 
 /** La méta courte d'une ligne de sous-agent : « 2 min · 14 outils », ou « arrêté » s'il n'a pas abouti. */
 export function agentMeta(agent: SubAgent, now: number, t: Translate): string {
   if (agent.status === 'interrupted' || agent.status === 'failed') return t('panel.agent.state.stopped')
   const spent = agent.status === 'running' ? Math.max(0, now - agent.startedAt) : agent.durationMs
-  return [spent !== null ? formatDuration(spent, t) : null, agent.toolCount > 0 ? toolCount(agent.toolCount, t) : null]
+  return [spent !== null ? formatDuration(spent, 'minutes', t) : null, agent.toolCount > 0 ? toolCount(agent.toolCount, t) : null]
     .filter(Boolean)
     .join(' · ')
 }

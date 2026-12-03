@@ -25,7 +25,6 @@ const {
   treeOf,
   shortBranch,
   baseLineOf,
-  formatBytes,
   codeDataOf,
   branchInfosOf,
 } = await import('../../web/src/lib/code-model.js')
@@ -388,20 +387,6 @@ test('nom court, numéro de carte du nom', () => {
 test('pluriel : la règle de la langue, 0 au singulier en français (#270)', () => {
   assert.deepEqual([0, 1, 1.5, 2, 40].map((count) => pluralIn('fr', count)), ['one', 'one', 'one', 'other', 'other'])
   assert.deepEqual([0, 1, 2, 40].map((count) => pluralIn('en', count)), ['other', 'one', 'other', 'other'])
-})
-
-test('formatBytes en français et en anglais', () => {
-  const MB = 1024 * 1024
-  const nbsp = (text: string) => text.replace(/[  ]/g, ' ')
-  assert.equal(nbsp(formatBytes(512, 'fr')), '1 ko')
-  assert.equal(nbsp(formatBytes(300 * 1024, 'fr')), '300 ko')
-  assert.equal(nbsp(formatBytes(740 * MB, 'fr')), '740 Mo')
-  assert.equal(nbsp(formatBytes(1023.6 * MB, 'fr')), '1 024 Mo')
-  assert.equal(nbsp(formatBytes(1480 * MB, 'fr')), '1,4 Go')
-  assert.equal(nbsp(formatBytes(1024 * MB, 'fr')), '1 Go')
-  assert.equal(nbsp(formatBytes(740 * MB, 'en')), '740 MB')
-  assert.equal(nbsp(formatBytes(1480 * MB, 'en')), '1.4 GB')
-  assert.equal(nbsp(formatBytes(300 * 1024, 'en')), '300 kB')
 })
 
 /* ------------------------------------------------------------------ T-2 */

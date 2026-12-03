@@ -1,6 +1,7 @@
 import { actionRunStatusOf, type ProjectActionDto, type TerminalDto } from '@solera/protocol'
 import { actionRoot, type OutputSummary } from './command-output'
-import { pluralOf, type MessageKey, type MessageParams } from './i18n'
+import { formatDuration } from './format'
+import { pluralOf, type Translate } from './i18n'
 
 /**
  * **Les commandes lancées ici** : les terminaux qu'une action a ouverts depuis cette
@@ -8,8 +9,6 @@ import { pluralOf, type MessageKey, type MessageParams } from './i18n'
  * (`apps/server/test/command-runs.test.ts`) ; la lecture des terminaux et de leur sortie
  * vit dans `components/panel/CommandRuns.tsx`.
  */
-
-type Translate = (key: MessageKey, params?: MessageParams) => string
 
 /**
  * `stopped` : sortie en 128 + n d'un arrêt (Ctrl-C, fermeture, SIGTERM), qu'on lit
@@ -69,15 +68,6 @@ export function commandRunsOf(
     .sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running') || b.startedAt - a.startedAt)
 }
 
-/** « 38 s », « 1 min 05 », « 2 h 05 » : à la seconde, pour qu'une durée en cours avance. */
-export function runDuration(ms: number, t: Translate): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  if (seconds < 60) return t('panel.runs.duration.seconds', { count: seconds })
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return t('panel.runs.duration.minutes', { minutes, seconds: String(seconds % 60).padStart(2, '0') })
-  return t('panel.runs.duration.hours', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') })
-}
-
 /** Combien de temps elle a tourné ; null quand sa fin n'est pas connue. */
 function tookMs(run: CommandRun, now: number): number | null {
   if (run.status === 'running') return now - run.startedAt
@@ -99,7 +89,7 @@ function failureCount(summary: OutputSummary | null, t: Translate): string | nul
 /** La méta d'une ligne : la durée qui avance, ou le verdict, sa durée et ce qui a échoué. */
 export function runMeta(run: CommandRun, now: number, summary: OutputSummary | null, t: Translate): string {
   const took = tookMs(run, now)
-  const duration = took === null ? null : runDuration(took, t)
+  const duration = took === null ? null : formatDuration(took, 'seconds', t)
   if (run.status === 'running') return duration!
   const verdict =
     run.status === 'failed' && run.exitCode !== null
@@ -114,7 +104,7 @@ export function runSentence(run: CommandRun, now: number, summary: OutputSummary
   if (run.status === 'interrupted') return t('panel.runs.sentence.interrupted')
   const took = tookMs(run, now)
   if (took === null) return t(`panel.runs.status.${run.status}`)
-  const duration = runDuration(took, t)
+  const duration = formatDuration(took, 'seconds', t)
   switch (run.status) {
     case 'running':
       return t('panel.runs.sentence.running', { duration })

@@ -215,7 +215,7 @@ export function WorkingView({
             onClick={() => commit(false)}
             icon={<GitCommitHorizontal size={14} />}
           >
-            {t(pluralOf(staged.length) === 'one' ? 'git.commit.doOne' : 'git.commit.do', { count: staged.length })}
+            {t(`git.commit.do.${pluralOf(staged.length)}`, { count: staged.length })}
           </Button>
 
           <Button

@@ -11,8 +11,7 @@ import type {
   ScheduledTaskDto,
 } from '@solera/protocol'
 import { api } from './api'
-import { formatDateTime as dateTimeIn } from './automations'
-import { locale, type MessageKey } from './i18n'
+import type { MessageKey } from './i18n'
 import { useInstance } from './instance'
 import { queryKeys } from './query-keys'
 
@@ -56,7 +55,7 @@ export interface ScheduleInput {
 
 /**
  * Le fuseau où le serveur lit un motif cron : celui où l'aperçu d'une planification
- * calcule et affiche ses passages (`nextScheduleRun`, `formatDateTime`).
+ * calcule et affiche ses passages (`nextScheduleRun`, `formatDateTime` de `format.ts`).
  *
  * Celui du navigateur tant que l'instance n'est pas chargée, ou qu'un serveur plus
  * ancien que l'interface ne le donne pas : c'était l'aperçu d'avant.
@@ -190,8 +189,4 @@ export function scheduleState(task: ScheduledTaskDto): ScheduleState {
   return 'waiting'
 }
 
-/** Date et heure d'un tir ; `timeZone` les lit à l'heure du serveur plutôt qu'à celle du poste. */
-export function formatDateTime(ts: number, timeZone?: string): string {
-  return dateTimeIn(ts, locale(), timeZone)
-}
 

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { JournalEntryDto, ProjectDto } from '@solera/protocol'
 import { EmptyLine, cx } from '@solera/ui'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { JOURNAL_KIND_LABELS, useJournal } from '../../lib/journal'
 import { JOURNAL_KIND_ICONS, journalDestination, journalIconTone } from '../journal/journal-marks'
@@ -81,7 +81,7 @@ export function RecentEventsView({
                     <span className="hidden shrink-0 text-xs text-ink-faint sm:inline">{t(JOURNAL_KIND_LABELS[entry.kind])}</span>
                   )}
                 </span>
-                <span className="min-w-10 text-right text-xs text-ink-faint tabular-nums">{elapsed(entry.at)}</span>
+                <span className="min-w-10 text-right text-xs text-ink-faint tabular-nums">{formatAge(entry.at)}</span>
               </>
             )
             return (

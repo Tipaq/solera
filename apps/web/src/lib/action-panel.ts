@@ -1,6 +1,7 @@
 import type { RunTone, StripRun } from '@solera/ui'
 import type { EditorSeed } from './action-editor'
-import { RUN_VERDICTS, formatDateTime, type Automation, type Translate, type UnifiedRun, type VerdictTone } from './automations'
+import { formatDateTime } from './format'
+import { RUN_VERDICTS, type Automation, type Translate, type UnifiedRun, type VerdictTone } from './automations'
 
 /**
  * Le tiroir unifié d'une action (`actions.md` §1.C, §1.D) : ce qu'il montre, où l'on
@@ -167,7 +168,7 @@ export function stripOf(runs: readonly UnifiedRun[], t: Translate, locale: strin
     .map((run) => ({
       id: run.id,
       tone: STRIP_TONE[RUN_VERDICTS[run.status].tone],
-      title: [formatDateTime(run.startedAt, locale, timeZone), t(RUN_VERDICTS[run.status].label), run.exitCode != null ? t('actionDetail.run.code', { code: run.exitCode }) : null]
+      title: [formatDateTime(run.startedAt, { lang: locale, timeZone }), t(RUN_VERDICTS[run.status].label), run.exitCode != null ? t('actionDetail.run.code', { code: run.exitCode }) : null]
         .filter((part): part is string => part !== null)
         .join(' · '),
     }))

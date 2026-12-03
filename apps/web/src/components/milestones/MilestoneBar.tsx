@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { cx } from '@solera/ui'
 import type { StatusOf } from '../../lib/card-state'
-import { formatDay } from '../../lib/dates'
+import { formatDay } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { liveSessionCount, milestoneBar, type MilestoneBarGeometry } from '../../lib/milestone-horizon'
 import { maturityTooltip, type MilestoneEntry } from '../../lib/milestone-model'

@@ -1,7 +1,8 @@
 import { ChevronRight, Settings, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cx, IconButton, Modal } from '@solera/ui'
-import { locale, useTranslate } from '../../lib/i18n'
+import { formatTimestamp } from '../../lib/format'
+import { useTranslate } from '../../lib/i18n'
 import { useInstance } from '../../lib/instance'
 import { useCurrentUser } from '../../lib/session'
 import {
@@ -173,7 +174,7 @@ export function SettingsDialog() {
         <p className="px-4 pt-1 pb-4 text-meta text-ink-faint">
           {t('settings.buildInfo', { version: __APP_VERSION__ })}{' '}
           <time dateTime={__BUILD_TIME__}>
-            {new Date(__BUILD_TIME__).toLocaleString(locale())}
+            {formatTimestamp(__BUILD_TIME__)}
           </time>
         </p>
       </nav>

@@ -5,7 +5,7 @@ import type { CardDto } from '@solera/protocol'
 import { Badge, EmptyState, cx, useMediaQuery } from '@solera/ui'
 import { cardDestinationHref } from '../../lib/card-destination'
 import { awaitsMe, cardState, isLate, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
-import { formatDay } from '../../lib/dates'
+import { formatDay } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import {
   GANTT_HEAD,

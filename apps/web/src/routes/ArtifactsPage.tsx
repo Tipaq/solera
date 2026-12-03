@@ -6,8 +6,8 @@ import { Banner, ConfirmDialog, EmptyState, IconButton, Select } from '@solera/u
 import { PlaceBand } from '../components/places/PlaceShell'
 import { NO_PROJECT_FILTER, useArtifacts, useDeleteArtifact } from '../lib/artifact-list'
 import { downloadArtifact } from '../lib/artifacts'
-import { formatBytes } from '../lib/attachments'
-import { locale, useTranslate } from '../lib/i18n'
+import { formatBytes, formatDate } from '../lib/format'
+import { useTranslate } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
 
 /** Radix refuse la chaîne vide comme valeur d'option : « tous » a donc la sienne. */
@@ -81,7 +81,7 @@ export function ArtifactsPage() {
                 <p className="truncate text-xs text-ink-faint">
                   {[
                     formatBytes(artifact.sizeBytes),
-                    new Date(artifact.createdAt).toLocaleDateString(locale()),
+                    formatDate(artifact.createdAt),
                     nameOf(artifact.projectId),
                     artifact.caption,
                   ]

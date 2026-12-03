@@ -2,7 +2,8 @@ import { Pin } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 import type { ReactNode } from 'react'
-import { relativeDate, shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { SessionRow, SessionState } from '../../lib/sessions-view'
 import { AgentIcon } from '../AgentIcon'
@@ -107,10 +108,10 @@ function LineBody({ row, compact, hideProject }: { row: SessionRow; compact: boo
             au titre. */}
         <span className={cx('shrink-0 text-right text-xs whitespace-nowrap tabular-nums text-ink-faint', compact ? 'min-w-10' : 'min-w-10 sm:min-w-20')}>
           {compact ? (
-            shortAge(row.at)
+            formatAge(row.at)
           ) : (
             <>
-              <span className="sm:hidden">{shortAge(row.at)}</span>
+              <span className="sm:hidden">{formatAge(row.at)}</span>
               <span className="hidden sm:inline">{relativeDate(row.at)}</span>
             </>
           )}

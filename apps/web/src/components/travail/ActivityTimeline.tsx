@@ -5,7 +5,8 @@ import { AgentIcon } from '../AgentIcon'
 import { BranchDot, VerdictDot, verdictReason } from '../code/VerdictDot'
 import { positionOf, timelineTicks, type BarTone, type SessionBar, type Tick, type TimelineWindow } from '../../lib/activity-timeline'
 import { shortBranch, type BranchInfo, type TreeRow } from '../../lib/code-model'
-import { elapsed, formatDay, relativeDate } from '../../lib/dates'
+import { formatAge, formatDay } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useTranslate } from '../../lib/i18n'
 
 /** Une rangée d'arbre : ses sessions en barres, ses événements en points. */
@@ -137,7 +138,7 @@ export function ActivityTimeline({
                 {events.map((entry) => (
                   <span
                     key={entry.id}
-                    title={t('travail.timeline.event', { title: entry.title, age: elapsed(entry.at) })}
+                    title={t('travail.timeline.event', { title: entry.title, age: formatAge(entry.at) })}
                     className={cx('absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-canvas', EVENT_DOT[entry.kind])}
                     style={{ left: x(entry.at) }}
                   />
@@ -166,7 +167,7 @@ export function ActivityTimeline({
                 {commits.map((commit) => (
                   <span
                     key={commit.hash}
-                    title={t('travail.timeline.event', { title: commit.title, age: elapsed(commit.at) })}
+                    title={t('travail.timeline.event', { title: commit.title, age: formatAge(commit.at) })}
                     className={cx('absolute top-1/2 -translate-x-1/2 -translate-y-1/2', COMMIT_MARK)}
                     style={{ left: x(commit.at) }}
                   />

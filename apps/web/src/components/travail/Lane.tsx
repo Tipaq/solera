@@ -11,7 +11,7 @@ import { TreeFacts } from '../code/TreeFacts'
 import { REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
 import { SessionRow } from '../project/SessionRow'
 import type { ActivityRow } from '../../lib/activity-rows'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { JOURNAL_KIND_LABELS } from '../../lib/journal'
 import type { ServedMark } from '../../lib/served'
@@ -179,7 +179,7 @@ function LaneEntry({ entry, rail }: { entry: JournalEntryDto; rail: LaneRail }) 
   const to = rail.entryHref(entry)
   const body = (
     <>
-      <span className="w-12 shrink-0 text-right text-xs tabular-nums text-ink-faint">{shortAge(entry.at)}</span>
+      <span className="w-12 shrink-0 text-right text-xs tabular-nums text-ink-faint">{formatAge(entry.at)}</span>
       <Pip entry={entry} model={rail} size="sm" />
       <span className="min-w-0 flex-1 truncate text-sm">{entry.title}</span>
       <span className="hidden shrink-0 text-meta font-medium tracking-wide text-ink-faint uppercase sm:inline">{t(JOURNAL_KIND_LABELS[entry.kind])}</span>

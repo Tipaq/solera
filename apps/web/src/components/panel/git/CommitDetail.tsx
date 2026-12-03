@@ -2,7 +2,8 @@ import { ArrowLeft, Bot, MessagesSquare, MoreHorizontal, X } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { relativeDate } from '../../../lib/dates'
-import { pluralOf, locale, useTranslate } from '../../../lib/i18n'
+import { formatTimestamp } from '../../../lib/format'
+import { pluralOf, useTranslate } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
 import { Banner, IconButton, InlineLoading, cx } from '@solera/ui'
 import { FileDiff, DiffSectionTitle } from '../diff-parts'
@@ -99,7 +100,7 @@ export function CommitDetail({
               {data.agent ? <Bot size={11} /> : null}
               {data.agent ?? data.author}
             </span>
-            <span title={new Date(data.ts).toLocaleString(locale())}>{relativeDate(data.ts)}</span>
+            <span title={formatTimestamp(data.ts)}>{relativeDate(data.ts)}</span>
             <span className="font-mono">{data.shortHash}</span>
             {data.parents.map((parent) => (
               <span key={parent.hash}>
@@ -164,7 +165,7 @@ export function CommitDetail({
 
       {data ? (
         <DiffSectionTitle>
-          {t(pluralOf(data.files.length) === 'one' ? 'git.commit.filesOne' : 'git.commit.files', {
+          {t(`git.commit.files.${pluralOf(data.files.length)}`, {
             count: data.files.length,
             added,
             removed,

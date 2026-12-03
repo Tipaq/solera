@@ -256,7 +256,7 @@ try {
     console.log(width, 'PJ-5 : un fichier par le bouton, une image collée avec sa vignette')
     await frame.locator('input[type=file]').setInputFiles([{ name: 'notes-reunion.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(12 * 1024 + 100) }])
     await joined.getByText('notes-reunion.pdf').waitFor()
-    assert.equal(await joined.getByText('12 Ko').isVisible(), true)
+    assert.equal(await joined.getByText('12 ko').isVisible(), true)
     await paste(area, { files: [{ name: 'capture.png', type: 'image/png', base64: PIXEL }] })
     await joined.getByText('capture.png').waitFor()
     assert.equal(await joined.getByText('70 o').isVisible(), true)

@@ -6,8 +6,8 @@ import { CardRef } from '../code/CardRef'
 import { SessionStack } from '../code/SessionStack'
 import { BranchDot, REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
 import type { ActivityRow } from '../../lib/activity-rows'
-import { BEHIND_ALERT, PR_TONE, formatBytes, type BranchInfo, type TreeRow } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import { formatAge, formatBytes } from '../../lib/format'
+import { BEHIND_ALERT, PR_TONE, type BranchInfo, type TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { isHeavy } from '../../lib/tree-actions'
 import { laneAnchor, type LaneItem, type LaneLayout } from '../../lib/travail-lanes'
@@ -158,7 +158,7 @@ export function TreeLine({ projectId, tree, onOpen }: { projectId: string; tree:
           {tree.sizeBytes !== null ? formatBytes(tree.sizeBytes, locale) : '—'}
         </span>
 
-        <span className="tabular-nums text-ink-faint md:text-right">{tree.lastUsedAt ? shortAge(tree.lastUsedAt) : '—'}</span>
+        <span className="tabular-nums text-ink-faint md:text-right">{tree.lastUsedAt ? formatAge(tree.lastUsedAt) : '—'}</span>
 
         <div className={cx(ABOVE, 'ml-auto flex items-center justify-end gap-1 md:ml-0')}>
           {primary ? (
@@ -245,7 +245,7 @@ export function BranchRowLine({ projectId, branch }: { projectId: string; branch
           {branch.merged || branch.ahead === null ? null : <AheadBehind ahead={branch.ahead} behind={branch.behind ?? 0} />}
         </span>
         <span className="hidden text-ink-faint md:block md:text-right">—</span>
-        <span className="tabular-nums text-ink-faint md:text-right">{branch.lastCommitAt !== null ? shortAge(branch.lastCommitAt) : '—'}</span>
+        <span className="tabular-nums text-ink-faint md:text-right">{branch.lastCommitAt !== null ? formatAge(branch.lastCommitAt) : '—'}</span>
         <div className="ml-auto flex items-center justify-end md:ml-0">
           <GestureMenu label={t('travail.lane.gestures', { branch: label })} gestures={actions} align="end" />
         </div>

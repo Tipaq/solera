@@ -6,7 +6,7 @@ import { api } from '../lib/api'
 import { inTurn, type BulkFailure } from '../lib/bulk'
 import { conversationPath } from '../lib/conversation-route'
 import { useArchiveConversation } from '../lib/conversations'
-import { useTranslate, type MessageKey } from '../lib/i18n'
+import { pluralOf, useTranslate } from '../lib/i18n'
 
 /**
  * La fenêtre d'avant l'archivage, quand des demandes attendent (#119).
@@ -36,9 +36,9 @@ export function ArchiveRequestsDialog({
   const t = useTranslate()
   const total = sum(pending)
   const count = total.decision + total.cardChange + total.cardDraft + total.move
-  const details = (Object.keys(KIND_KEYS) as (keyof PendingRequestCounts)[])
+  const details = KINDS
     .filter((kind) => total[kind] > 0)
-    .map((kind) => t(KIND_KEYS[kind][total[kind] > 1 ? 1 : 0], { count: String(total[kind]) }))
+    .map((kind) => t(`archive.requests.${kind}.${pluralOf(total[kind])}`, { count: String(total[kind]) }))
     .join(', ')
 
   return (
@@ -56,7 +56,7 @@ export function ArchiveRequestsDialog({
       <p>
         {pending.length > 1
           ? t('archive.requests.batch', { threads: String(pending.length), count: String(count), details })
-          : t(count > 1 ? 'archive.requests.single.many' : 'archive.requests.single.one', { count: String(count), details })}
+          : t(`archive.requests.single.${pluralOf(count)}`, { count: String(count), details })}
       </p>
       <p>{t('archive.requests.note')}</p>
       <div>
@@ -68,12 +68,7 @@ export function ArchiveRequestsDialog({
   )
 }
 
-const KIND_KEYS: Record<keyof PendingRequestCounts, [MessageKey, MessageKey]> = {
-  decision: ['archive.requests.decision.one', 'archive.requests.decision.many'],
-  cardChange: ['archive.requests.cardChange.one', 'archive.requests.cardChange.many'],
-  cardDraft: ['archive.requests.cardDraft.one', 'archive.requests.cardDraft.many'],
-  move: ['archive.requests.move.one', 'archive.requests.move.many'],
-}
+const KINDS: (keyof PendingRequestCounts)[] = ['decision', 'cardChange', 'cardDraft', 'move']
 
 function sum(pending: PendingRequestsDto['conversations']): PendingRequestCounts {
   const total = { decision: 0, cardChange: 0, cardDraft: 0, move: 0 }

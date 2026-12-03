@@ -1,4 +1,4 @@
-import type { MessageKey } from './i18n'
+import { pluralOf, type MessageKey } from './i18n'
 
 /**
  * Ce que l'agent d'affinage « voit » dans ce qu'on écrit pour un jalon : une lecture
@@ -163,7 +163,7 @@ export interface SpottedChip {
 export function spottedChips(reading: BriefReading, joined: { cards: number; links: number; files: number }): SpottedChip[] {
   const chips: SpottedChip[] = []
   const plural = (prefix: 'steps' | 'constraints' | 'openPoints' | 'cards' | 'links' | 'files', count: number) => {
-    if (count > 0) chips.push({ key: `brief.chip.${prefix}.${count > 1 ? 'many' : 'one'}`, count })
+    if (count > 0) chips.push({ key: `brief.chip.${prefix}.${pluralOf(count)}`, count })
   }
   if (reading.objective) chips.push({ key: 'brief.chip.objective', count: 1 })
   plural('steps', reading.steps.length)

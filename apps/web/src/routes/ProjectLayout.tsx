@@ -60,11 +60,11 @@ export function ProjectLayout() {
     travail: {
       count: asking,
       tone: 'caution',
-      countTitle: t(pluralOf(asking) === 'one' ? 'place.count.asking.one' : 'place.count.asking.many', { count: asking }),
+      countTitle: t(`place.count.asking.${pluralOf(asking)}`, { count: asking }),
     },
     board: {
       count: open,
-      countTitle: t(pluralOf(open) === 'one' ? 'place.count.openCards.one' : 'place.count.openCards.many', { count: open }),
+      countTitle: t(`place.count.openCards.${pluralOf(open)}`, { count: open }),
     },
     ...(actions
       ? { actions: { count: actions.count, tone: actions.tone, countTitle: t(actions.countTitle, { count: actions.count }) } }

@@ -1,8 +1,9 @@
 import type { ConversationStatus } from '@solera/protocol'
 import type { BackgroundWork } from './background'
 import type { QueuedMessage } from './chat-fold'
-import { translate } from './i18n'
-import { describeSchedule, formatAgo, type ArmedLoop } from './loops'
+import { pluralOf, translate } from './i18n'
+import { formatDuration } from './format'
+import { describeSchedule, type ArmedLoop } from './loops'
 import { subAgentLabel, type SubAgent } from './subagents'
 
 /**
@@ -195,7 +196,7 @@ function sorted(found: Map<SignalKind, Signal>): Signal[] {
 /**
  * Le catalogue n'a pas de règle de pluriel : le choix se fait à l'appel, comme
  * partout ailleurs. Le préfixe est restreint aux clés qui existent en `.one` et
- * `.many`, ce qui fait vérifier la concaténation par le compilateur.
+ * `.other`, ce qui fait vérifier la concaténation par le compilateur.
  */
 type PluralPrefix =
   | 'signal.subagents'
@@ -205,7 +206,7 @@ type PluralPrefix =
   | 'conversation.loop.iterations'
 
 function plural(prefix: PluralPrefix, count: number): string {
-  return translate(`${prefix}.${count > 1 ? 'many' : 'one'}`, { count })
+  return translate(`${prefix}.${pluralOf(count)}`, { count })
 }
 
 /** Cadence, réveils comptés et ancienneté du dernier, une boucle par ligne. */
@@ -218,7 +219,7 @@ function describeLoops(loops: ArmedLoop[], now: number): string {
       const fired =
         loop.lastFiredAt === null
           ? translate('conversation.loop.pending')
-          : translate('conversation.loop.lastFired', { ago: formatAgo(now - loop.lastFiredAt) })
+          : translate('conversation.loop.lastFired', { ago: formatDuration(now - loop.lastFiredAt, 'coarse') })
       const runs = plural('conversation.loop.iterations', loop.iterations)
       return `${cadence} · ${runs} · ${fired}\n${loop.prompt}`
     })

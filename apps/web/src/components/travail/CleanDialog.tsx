@@ -1,7 +1,7 @@
 import { GitBranch, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Checkbox, ConfirmDialog, InlineLoading, cx } from '@solera/ui'
-import { formatBytes } from '../../lib/code-model'
+import { formatBytes } from '../../lib/format'
 import { useUpdateCard } from '../../lib/cards'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { cleanSummary, sizeOf, type CleanRequest } from '../../lib/travail-clean'

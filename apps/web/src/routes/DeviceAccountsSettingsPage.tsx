@@ -14,7 +14,8 @@ import {
 import { DeviceCodeSteps } from '../components/settings/LoginSteps'
 import { ListHeading, SectionHeader } from '../components/settings/SectionHeader'
 import { ApiRequestError } from '../lib/api'
-import { locale, useTranslate } from '../lib/i18n'
+import { formatTimestamp } from '../lib/format'
+import { useTranslate } from '../lib/i18n'
 import {
   useCreateDeviceAccount,
   useDeleteDeviceAccount,
@@ -207,7 +208,7 @@ function AccountCard({ agent, account }: { agent: DeviceAccountAgent; account: D
                 </p>
               ) : null}
               <p className="text-meta text-ink-faint">
-                {t(`${PREFIX[agent]}.updatedAt`, { date: new Date(account.updatedAt).toLocaleString(locale()) })}
+                {t(`${PREFIX[agent]}.updatedAt`, { date: formatTimestamp(account.updatedAt) })}
               </p>
             </div>
             <Button size="sm" variant="ghost" icon={<Pencil size={14} />} onClick={openEdit}>

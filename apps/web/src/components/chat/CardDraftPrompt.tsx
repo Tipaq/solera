@@ -9,8 +9,8 @@ import {
 } from '@solera/protocol'
 import type { CardDraftItem } from '../../lib/chat-fold'
 import { decideCardDraft } from '../../lib/conversations'
-import { formatDay } from '../../lib/dates'
-import { useTranslate } from '../../lib/i18n'
+import { formatDay } from '../../lib/format'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { staleReasonLabel } from '../../lib/request-reasons'
 import { Badge, Button, IconButton, cx } from '@solera/ui'
 
@@ -94,7 +94,7 @@ export function CardDraftPrompt({
         <ListTree size={16} className="mt-0.5 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">
-            {t(pending ? 'cardDraft.title.pending' : 'cardDraft.title.past', { count: String(shown.cards.length) })}
+            {t(`cardDraft.title.${pending ? 'pending' : 'past'}.${pluralOf(shown.cards.length)}`, { count: String(shown.cards.length) })}
           </p>
 
           <div className="mt-1.5 text-xs">
@@ -160,7 +160,7 @@ export function CardDraftPrompt({
                     )}
                     {card.subtasks.some((line) => line.trim()) ? (
                       <span className="shrink-0 text-meta text-ink-faint">
-                        {t('cardDraft.card.subtasks', { count: String(card.subtasks.filter((line) => line.trim()).length) })}
+                        {t(`cardDraft.card.subtasks.${pluralOf(card.subtasks.filter((line) => line.trim()).length)}`, { count: String(card.subtasks.filter((line) => line.trim()).length) })}
                       </span>
                     ) : null}
                     {editable && shown.cards.length > 1 ? (
@@ -255,7 +255,7 @@ export function CardDraftPrompt({
         <>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" disabled={busy || problems.length > 0 || blank} onClick={() => void decide('created')}>
-              {t(draft.parent?.kind === 'new' ? 'cardDraft.createWithParent' : 'cardDraft.create', { count: String(draft.cards.length) })}
+              {t(`${draft.parent?.kind === 'new' ? 'cardDraft.createWithParent' : 'cardDraft.create'}.${pluralOf(draft.cards.length)}`, { count: String(draft.cards.length) })}
             </Button>
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void decide('refused')}>
               {t('cardDraft.refuse')}

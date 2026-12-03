@@ -21,9 +21,10 @@ import {
 import { cardState, isLate, isOpen } from '../../lib/card-state'
 import { useCardNotes, useCardSubtasks, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
-import { elapsed, relativeDate } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { buildInbox } from '../../lib/inbox'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { useSessionRequests } from '../../lib/session-requests'
 
 const NO_PROJECTS = new Map()
@@ -304,7 +305,7 @@ function Notes({ cardId }: { cardId: string }) {
             <span className="flex min-w-0 items-center gap-2 text-xs text-ink-faint">
               {note.author.kind === 'agent' ? <AgentIcon agent={note.author.agent} size={12} decorative /> : null}
               <span className="min-w-0 truncate">{note.author.kind === 'agent' ? note.author.conversationTitle : note.author.name}</span>
-              <span className="shrink-0">· {elapsed(note.createdAt)}</span>
+              <span className="shrink-0">· {formatAge(note.createdAt)}</span>
             </span>
             <div className="line-clamp-6 text-sm">
               <Markdown text={note.body} />
@@ -329,7 +330,7 @@ function MilestoneFlag({ projectId, card }: { projectId: string; card: CardDto }
   const checked = asked ?? flag.checked
   const tip =
     flag.reason === 'children'
-      ? t(card.children.length > 1 ? 'cardSheet.milestone.forced.many' : 'cardSheet.milestone.forced.one', { count: card.children.length })
+      ? t(`cardSheet.milestone.forced.${pluralOf(card.children.length)}`, { count: card.children.length })
       : flag.reason === 'parent'
         ? t('cardSheet.milestone.child')
         : t('cardSheet.milestone.free')

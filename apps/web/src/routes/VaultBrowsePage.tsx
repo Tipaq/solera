@@ -4,7 +4,7 @@ import { NavLink, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, EmptyState, Menu, MenuCheckboxItem, cx } from '@solera/ui'
 import { vaultNoteFilterSchema, type VaultNoteDto, type VaultNoteFilter } from '@solera/protocol'
 import { HeaderBand } from '../components/HeaderBand'
-import { elapsed } from '../lib/dates'
+import { formatAge } from '../lib/format'
 import { useTranslate, type MessageKey, pluralOf } from '../lib/i18n'
 import { useCreateNote, useVaultNotes, useVaultState } from '../lib/vault'
 
@@ -193,7 +193,7 @@ export function VaultBrowsePage() {
                   <td className="hidden px-3 py-2 text-right tabular-nums text-ink-faint md:table-cell">
                     {note.words}
                   </td>
-                  <td className="px-3 py-2 text-right text-ink-faint">{elapsed(note.modifiedAt)}</td>
+                  <td className="px-3 py-2 text-right text-ink-faint">{formatAge(note.modifiedAt)}</td>
                 </tr>
               ))}
             </tbody>

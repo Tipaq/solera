@@ -14,7 +14,8 @@ import {
 } from '@solera/ui'
 import { SectionHeader } from '../components/settings/SectionHeader'
 import { ApiRequestError } from '../lib/api'
-import { locale, useTranslate } from '../lib/i18n'
+import { formatTimestamp } from '../lib/format'
+import { useTranslate } from '../lib/i18n'
 import { useDeleteSecret, usePutSecret, useSecrets } from '../lib/secrets'
 import { useCurrentUser } from '../lib/session'
 
@@ -146,7 +147,7 @@ function SecretCard({ secret }: { secret: Secret }) {
           </div>
           <p className="text-xs text-ink-faint">
             {t('secrets.updatedAt', {
-              date: new Date(secret.updatedAt).toLocaleString(locale()),
+              date: formatTimestamp(secret.updatedAt),
             })}
           </p>
         </div>

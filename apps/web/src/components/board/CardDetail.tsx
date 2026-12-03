@@ -5,7 +5,8 @@ import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, 
 import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useToggleSubtask, useTriageCard, useUpdateCard } from '../../lib/cards'
 import { useCardDraft } from '../../lib/card-drafts'
 import { useCurrentUser } from '../../lib/session'
-import { locale, translate, useTranslate } from '../../lib/i18n'
+import { formatDay } from '../../lib/format'
+import { translate, useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { Badge, Banner, Button, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, cx } from '@solera/ui'
 import { CardAttachments } from './CardAttachments'
@@ -274,7 +275,7 @@ export function CardDetail({
             <p className="text-meta text-ink-faint">
               {t('card.detail.author', {
                 name: card.createdByName,
-                date: new Date(card.createdAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }),
+                date: formatDay(card.createdAt),
               })}
             </p>
           </aside>

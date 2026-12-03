@@ -10,7 +10,8 @@ import { JOURNAL_KIND_ICONS } from '../journal/journal-marks'
 import { MilestoneBanner } from '../project/MilestoneBanner'
 import { SessionRow } from '../project/SessionRow'
 import type { ActivityRow } from '../../lib/activity-rows'
-import { locale, useTranslate } from '../../lib/i18n'
+import { formatDayLong, formatTime } from '../../lib/format'
+import { useTranslate } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import { JOURNAL_KIND_LABELS, type JournalDay } from '../../lib/journal'
 import { clustersOf, type Cluster, type MilestoneRef } from '../../lib/travail-model'
@@ -170,11 +171,7 @@ function dayLabel(at: number, t: Translate): string {
   const gap = Math.round((today.getTime() - at) / 86_400_000)
   if (gap === 0) return t('activityRail.today')
   if (gap === 1) return t('activityRail.yesterday')
-  return new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long' }).format(at)
-}
-
-function timeOf(at: number): string {
-  return new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(at)
+  return formatDayLong(at)
 }
 
 /** L'en-tête d'un tronçon du fil, collé en haut de la zone qui défile. */
@@ -244,7 +241,7 @@ function RailEntry({ entry, model, aside }: { entry: JournalEntryDto; model: Rai
   const to = model.entryHref(entry)
   return (
     <li className={cx(ROW, to && 'transition-colors hover:bg-sunken/60')}>
-      <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{timeOf(entry.at)}</span>
+      <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{formatTime(entry.at)}</span>
       <Pip entry={entry} model={model} />
       <EntryText entry={entry} model={model} to={to} aside={aside} />
     </li>
@@ -301,7 +298,7 @@ function RailCluster({ cluster, model, aside }: { cluster: Cluster; model: RailM
   return (
     <li>
       <div className={cx(ROW, 'transition-colors hover:bg-sunken/60')}>
-        <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{timeOf(head.at)}</span>
+        <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{formatTime(head.at)}</span>
         <span className="relative z-[1] flex size-5 shrink-0 items-center justify-center rounded-full bg-canvas text-micro font-semibold text-ink-soft tabular-nums ring-1 ring-line">
           {cluster.entries.length}
         </span>
@@ -311,7 +308,7 @@ function RailCluster({ cluster, model, aside }: { cluster: Cluster; model: RailM
           </button>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-faint">
             <span className="shrink-0 tabular-nums">{label}</span>
-            <span className="min-w-0 truncate">· {t('activityRail.cluster', { count: cluster.entries.length, time: timeOf(oldest.at) })}</span>
+            <span className="min-w-0 truncate">· {t('activityRail.cluster', { count: cluster.entries.length, time: formatTime(oldest.at) })}</span>
             <ChevronDown size={12} aria-hidden className={cx('shrink-0 transition-transform', !open && '-rotate-90')} />
             {aside ? <span className="relative z-[1] flex min-w-0 shrink">{aside}</span> : null}
           </span>
@@ -323,7 +320,7 @@ function RailCluster({ cluster, model, aside }: { cluster: Cluster; model: RailM
             const to = model.entryHref(entry)
             return (
               <li key={entry.id} className={cx('group relative flex items-center gap-3 rounded-md py-1 pr-2', to && 'transition-colors hover:bg-sunken/60')}>
-                <span className={cx(TIME_CELL, 'text-micro')}>{timeOf(entry.at)}</span>
+                <span className={cx(TIME_CELL, 'text-micro')}>{formatTime(entry.at)}</span>
                 <span className="flex w-5 shrink-0 justify-center">
                   <Pip entry={entry} model={model} size="sm" />
                 </span>

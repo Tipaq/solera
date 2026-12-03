@@ -71,7 +71,7 @@ export function ConflictsView({
       <div className="flex shrink-0 items-center gap-2 border-b border-caution/40 bg-caution/8 px-2.5 py-2">
         <AlertTriangle size={14} className="shrink-0 text-caution" />
         <p className="min-w-0 flex-1 truncate text-xs font-medium text-ink">
-          {t(pluralOf(files.length) === 'one' ? 'git.conflicts.headerOne' : 'git.conflicts.header', {
+          {t(`git.conflicts.header.${pluralOf(files.length)}`, {
             count: files.length,
             origin: t(originKey(data?.origin ?? null)),
             theirs: data?.theirsLabel ?? '',
@@ -226,7 +226,7 @@ function FileEditor({
           {file.path}
         </p>
         <span className="shrink-0 text-micro text-ink-faint">
-          {t(pluralOf(blocks.length) === 'one' ? 'git.conflicts.blocksOne' : 'git.conflicts.blocks', {
+          {t(`git.conflicts.blocks.${pluralOf(blocks.length)}`, {
             count: blocks.length,
           })}
         </span>

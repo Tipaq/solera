@@ -11,7 +11,7 @@ import { useLiveConversations, type LiveConversation } from './activity'
 import { activityGroupOf, sessionPlaceOf, type ActivityGroup, type SessionPlace } from './activity-groups'
 import { useCards } from './cards'
 import { useAllConversations } from './conversations'
-import { shortAge } from './dates'
+import { formatAge } from './format'
 import { useTranslate } from './i18n'
 import { isOpenPullRequest, pullRequestFor, usePullRequests } from './pull-requests'
 import { requestSummary, type SessionRequest } from './session-request-summary'
@@ -136,11 +136,11 @@ function summaryOf(
 ): SessionSummary | null {
   if (request) {
     return {
-      text: t('projectActivity.row.asking', { age: shortAge(request.requestedAt), request: requestSummary(request, t) }),
+      text: t('projectActivity.row.asking', { age: formatAge(request.requestedAt), request: requestSummary(request, t) }),
       tone: 'caution',
     }
   }
-  if (state === 'awaiting') return { text: t('projectActivity.row.waiting', { age: shortAge(entry.since) }), tone: 'caution' }
+  if (state === 'awaiting') return { text: t('projectActivity.row.waiting', { age: formatAge(entry.since) }), tone: 'caution' }
   if (state === 'broken') {
     return {
       text: t(entry.status === 'interrupted' ? 'projectActivity.row.interrupted' : 'projectActivity.row.error'),

@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowUp, HardDrive } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Badge, cx } from '@solera/ui'
-import { BEHIND_ALERT, PR_TONE, formatBytes, type TreeRow } from '../../lib/code-model'
+import { formatBytes } from '../../lib/format'
+import { BEHIND_ALERT, PR_TONE, type TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 
 /** Un fait en signes, et sa phrase pour un lecteur d'écran : l'infobulle n'existe pas au doigt. */

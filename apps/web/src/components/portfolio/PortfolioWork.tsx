@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto, ProjectDto } from '@solera/protocol'
 import { Button, EmptyLine, cx } from '@solera/ui'
-import { formatBytes } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import { formatAge, formatBytes, formatDayLong, formatTime } from '../../lib/format'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import type { JournalDay } from '../../lib/journal'
 import { foldedOffers, type WorkCleanOffer, type WorkTree } from '../../lib/portfolio-work'
@@ -124,7 +123,7 @@ function WorkTreeLine({ tree, withProject }: { tree: Tree; withProject: boolean 
             )}
           </span>
           <span title={t('code.size')}>{tree.sizeBytes !== null ? formatBytes(tree.sizeBytes, lang) : '—'}</span>
-          <span className="md:text-right">{tree.lastUsedAt ? shortAge(tree.lastUsedAt) : ''}</span>
+          <span className="md:text-right">{tree.lastUsedAt ? formatAge(tree.lastUsedAt) : ''}</span>
         </span>
       </Link>
     </li>
@@ -160,11 +159,6 @@ export function WorkFolded({ trees, offers }: { trees: Tree[]; offers: WorkClean
   )
 }
 
-/** Le jour d'un groupe, écrit en entier dans la langue de l'app : « lundi 10 novembre ». */
-function dayTitle(at: number, lang: string): string {
-  return new Intl.DateTimeFormat(lang, { weekday: 'long', day: 'numeric', month: 'long' }).format(at)
-}
-
 /**
  * Par moment (PF-19) : le fil de tous les projets, par jour. Une ligne : l'heure, la
  * nature, le titre, puis le projet (son nom à partir de `sm`) ; elle mène où l'événement
@@ -174,17 +168,16 @@ export function WorkMoments({ days, projects }: { days: JournalDay[]; projects: 
   const t = useTranslate()
   const lang = useLocale()
   if (days.length === 0) return <EmptyLine>{t('portfolio.work.emptyPeriod')}</EmptyLine>
-  const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' })
   return (
     <div className="flex flex-col gap-5">
       {days.map((day) => (
         <section key={day.at} data-work-day className="flex flex-col gap-1">
           <SectionTitle count={day.entries.length}>
-            <span className="inline-block first-letter:uppercase">{dayTitle(day.at, lang)}</span>
+            <span className="inline-block first-letter:uppercase">{formatDayLong(day.at, lang)}</span>
           </SectionTitle>
           <ul className="flex flex-col border-l border-line pl-3">
             {day.entries.map((entry) => (
-              <MomentLine key={entry.id} entry={entry} project={projects.get(entry.projectId)} time={time.format(entry.at)} />
+              <MomentLine key={entry.id} entry={entry} project={projects.get(entry.projectId)} time={formatTime(entry.at, lang)} />
             ))}
           </ul>
         </section>

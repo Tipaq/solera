@@ -2,7 +2,7 @@ import { CircleAlert } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { CardDto } from '@solera/protocol'
 import { Button, Field } from '@solera/ui'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import type { MilestoneEntry } from '../../lib/milestone-model'
 import { useSettleMilestone } from '../../lib/milestones'
@@ -97,7 +97,7 @@ function ClarifyLine({ card, clarify }: { card: CardDto; clarify: ReturnType<typ
     <Answerable
       icon={<CircleAlert size={14} aria-hidden className="text-caution" />}
       title={`#${card.number} ${card.title}`}
-      meta={card.toClarifySince === null ? '' : t('milestone.settle.toClarifySince', { duration: elapsed(card.toClarifySince) })}
+      meta={card.toClarifySince === null ? '' : t('milestone.settle.toClarifySince', { duration: formatAge(card.toClarifySince) })}
       placeholder={t('milestone.settle.clarifyPlaceholder')}
       cta={t('milestone.settle.clarify')}
       busy={busy}

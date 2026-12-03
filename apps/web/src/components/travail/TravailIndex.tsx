@@ -1,7 +1,7 @@
 import { Cloud, GitBranch, Layers } from 'lucide-react'
 import { cx } from '@solera/ui'
-import { formatBytes, shortBranch, type BranchInfo, type TreeRow } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import { formatAge, formatBytes } from '../../lib/format'
+import { shortBranch, type BranchInfo, type TreeRow } from '../../lib/code-model'
 import { locale, useTranslate } from '../../lib/i18n'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { BranchDot, REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
@@ -113,7 +113,7 @@ function IndexBranch({ branch, className, current, onClick }: { branch: BranchIn
         ) : null}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1 text-xs tabular-nums text-ink-faint">
-        {branch.lastCommitAt !== null ? <span>{shortAge(branch.lastCommitAt)}</span> : null}
+        {branch.lastCommitAt !== null ? <span>{formatAge(branch.lastCommitAt)}</span> : null}
         {branch.merged || branch.ahead === null ? null : (
           <span>
             ↑{branch.ahead} ↓{branch.behind ?? 0}

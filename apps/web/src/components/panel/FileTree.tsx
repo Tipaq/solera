@@ -35,7 +35,7 @@ import {
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { FileState, TreeEntryDto, TreeListingDto } from '@solera/protocol'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { copyText } from '../../lib/clipboard'
 import { referenceInComposer } from '../../lib/composer-ref'
 import { hasDraft, moveDocuments } from '../../lib/editor-documents'
@@ -287,7 +287,7 @@ export function FileTree({
             text:
               others.length === 0
                 ? first.message
-                : t(others.length > 1 ? 'filetree.failures.more.other' : 'filetree.failures.more.one', {
+                : t(`filetree.failures.more.${pluralOf(others.length)}`, {
                     message: first.message,
                     count: others.length,
                   }),
@@ -355,7 +355,7 @@ export function FileTree({
     onDelete: setPendingDelete,
     onClipboard: (mode, entries) => {
       setTreeClipboard(scope, mode, entries)
-      const plural = entries.length > 1 ? 'other' : 'one'
+      const plural = pluralOf(entries.length)
       setNotice({
         tone: 'info',
         text: t(`filetree.clipboard.${mode === 'cut' ? 'cut' : 'copied'}.${plural}`, {
@@ -379,7 +379,7 @@ export function FileTree({
           ok
             ? {
                 tone: 'info',
-                text: t(paths.length > 1 ? 'filetree.paths.copied.other' : 'filetree.paths.copied.one', {
+                text: t(`filetree.paths.copied.${pluralOf(paths.length)}`, {
                   count: paths.length,
                 }),
               }
@@ -830,7 +830,7 @@ function SelectionBar({ actions }: { actions: Actions }) {
       className="flex h-11 shrink-0 items-center gap-px border-b border-line bg-accent-wash pr-1 pl-3 md:h-9 pointer-coarse:h-11"
     >
       <span className="min-w-0 flex-1 truncate text-xs font-medium whitespace-nowrap text-ink">
-        {t(count > 1 ? 'filetree.selection.count.other' : 'filetree.selection.count.one', { count })}
+        {t(`filetree.selection.count.${pluralOf(count)}`, { count })}
       </span>
       <SelectionAction
         label={t('filetree.entry.cut')}

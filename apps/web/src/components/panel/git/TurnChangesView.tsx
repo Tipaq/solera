@@ -66,7 +66,7 @@ export function TurnChangesView({
       </div>
 
       <DiffSectionTitle>
-        {t(pluralOf(count) === 'one' ? 'git.commit.filesOne' : 'git.commit.files', { count, added, removed })}
+        {t(`git.commit.files.${pluralOf(count)}`, { count, added, removed })}
       </DiffSectionTitle>
 
       {checkpoint.excluded > 0 || checkpoint.truncated ? (

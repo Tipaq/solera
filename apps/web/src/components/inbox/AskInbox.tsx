@@ -15,7 +15,7 @@ import { Button, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { SessionRequestBody } from '../project/SessionRequestPreview'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import {
   inboxSummary,
@@ -91,7 +91,7 @@ export function AskInbox({ items, bare = false, className }: { items: InboxItem[
 
   const { requests, review } = inboxSummary(ordered)
   const summary = [
-    requests ? t(requests > 1 ? 'inbox.summary.requests.many' : 'inbox.summary.requests.one', { count: requests }) : null,
+    requests ? t(`inbox.summary.requests.${pluralOf(requests)}`, { count: requests }) : null,
     review ? t('inbox.summary.review', { count: review }) : null,
   ]
     .filter(Boolean)
@@ -167,7 +167,7 @@ const ROW = 'group -mx-2 flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg p
 
 function Age({ at }: { at: number | null }) {
   if (!at) return null
-  return <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums @sm:inline">{elapsed(at)}</span>
+  return <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums @sm:inline">{formatAge(at)}</span>
 }
 
 function withProject(t: ReturnType<typeof useTranslate>, project: string | null, title: string): string {
@@ -210,7 +210,7 @@ function describe(
     case 'refine':
       return {
         icon: <MessageCircleQuestion size={14} aria-hidden className="shrink-0 text-caution" />,
-        title: t(item.questions.length > 1 ? 'inbox.refine.title.many' : 'inbox.refine.title.one', {
+        title: t(`inbox.refine.title.${pluralOf(item.questions.length)}`, {
           count: item.questions.length,
         }),
         hint: item.error ? t('inbox.refine.failed', { error: item.error }) : (item.questions[0]?.text ?? ''),

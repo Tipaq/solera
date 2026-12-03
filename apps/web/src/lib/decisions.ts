@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AwaitingRequestEntryDto, AwaitingRequestListDto, DecisionDto } from '@solera/protocol'
 import { api } from './api'
-import { formatAgo } from './loops'
+import { formatDuration } from './format'
 import { translate } from './i18n'
 import { wsClient } from './ws-client'
 import { queryKeys } from './query-keys'
@@ -83,7 +83,7 @@ export function decisionDue(expiresAt: number | null, now = Date.now()): string 
   if (expiresAt === null) return translate('decision.noDeadline')
   const left = expiresAt - now
   return left > 0
-    ? translate('decision.expiresIn', { left: formatAgo(left) })
+    ? translate('decision.expiresIn', { left: formatDuration(left, 'coarse') })
     : translate('decision.expiring')
 }
 

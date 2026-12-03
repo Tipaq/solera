@@ -6,7 +6,7 @@ import { Button, cx } from '@solera/ui'
 import { HighlightedCode } from '../chat/HighlightedCode'
 import { answerQuestion, decidePermission } from '../../lib/conversations'
 import { openDecision } from '../../lib/decisions'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { permissionTarget, permissionTitle, type SessionRequest } from '../../lib/session-request-summary'
 
@@ -59,7 +59,7 @@ export function SessionRequestPreview({
         <span className="shrink-0 text-caution">{KIND_ICON[request.kind]}</span>
         <span className="text-caution">{t(KIND_LABEL[request.kind])}</span>
         <span className="text-ink-faint">
-          · {t('projectActivity.preview.since', { age: shortAge(request.requestedAt) })}
+          · {t('projectActivity.preview.since', { age: formatAge(request.requestedAt) })}
         </span>
         <Link
           to={conversationPath}

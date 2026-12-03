@@ -14,7 +14,7 @@ import {
   type ListSortKey,
 } from '../../lib/board-model'
 import { isOpen } from '../../lib/card-state'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { CardFlags, DueLabel, LiveAgents, SubtaskBar } from './BoardTile'
 import { COLUMN_DOTS, columnLabel } from './columns'
@@ -211,7 +211,7 @@ function Row({ entry, active, onOpen }: { entry: BoardCard; active: boolean; onO
       <span>
         <DueLabel entry={entry} />
       </span>
-      <span className="text-right text-xs tabular-nums text-ink-faint">{elapsed(card.updatedAt)}</span>
+      <span className="text-right text-xs tabular-nums text-ink-faint">{formatAge(card.updatedAt)}</span>
     </li>
   )
 }
