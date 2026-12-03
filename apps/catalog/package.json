@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@solera/ui": "github:Tipaq/solera-ds#efdcb50cc03a079831f284c11237f7a749d08992",
+    "@solera/ui": "github:Tipaq/solera-ds#50f3da5653827882944064f4885059908d42466f",
     "@solera/web": "workspace:*",
     "@tanstack/react-query": "^5.64.2",
     "lucide-react": "^1.26.0",

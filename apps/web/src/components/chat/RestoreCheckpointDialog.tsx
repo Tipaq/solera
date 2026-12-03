@@ -6,7 +6,7 @@ import { restoreCheckpoint } from '../../lib/checkpoints'
 import { conversationPath } from '../../lib/conversation-route'
 import { forkConversation } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
-import { Banner, ConfirmDialog } from '@solera/ui'
+import { Banner, Checkbox, ConfirmDialog } from '@solera/ui'
 import { queryKeys } from '../../lib/query-keys'
 
 /**
@@ -93,20 +93,9 @@ export function RestoreCheckpointDialog({
           : t('checkpoint.restore.confirm.body.one')}
       </p>
       <p>{t('checkpoint.restore.confirm.commits')}</p>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={fork}
-          disabled={busy}
-          onChange={(event) => setFork(event.target.checked)}
-        />
-        <span>
-          <span className="font-medium">{t('checkpoint.restore.fork.label')}</span>
-          <br />
-          <span className="text-ink-faint">{t('checkpoint.restore.fork.hint')}</span>
-        </span>
-      </label>
+      <Checkbox checked={fork} disabled={busy} onCheckedChange={setFork} description={t('checkpoint.restore.fork.hint')} className="text-sm">
+        <span className="font-medium">{t('checkpoint.restore.fork.label')}</span>
+      </Checkbox>
       {error ? <Banner>{error}</Banner> : null}
     </ConfirmDialog>
   )

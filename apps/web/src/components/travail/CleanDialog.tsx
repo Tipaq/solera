@@ -1,6 +1,6 @@
 import { GitBranch, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, ConfirmDialog, cx } from '@solera/ui'
+import { Button, Checkbox, ConfirmDialog, cx } from '@solera/ui'
 import { formatBytes } from '../../lib/code-model'
 import { useUpdateCard } from '../../lib/cards'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -193,10 +193,9 @@ export function CleanDialog({
               </ul>
             ) : null}
             {summary.cards.length > 0 ? (
-              <label className="flex cursor-pointer items-start gap-2 text-xs text-ink-soft">
-                <input type="checkbox" checked={closeCards} onChange={(event) => setCloseCards(event.target.checked)} className="mt-px size-4 shrink-0 accent-accent" />
-                <span className="min-w-0">{t('travail.clean.cards', { cards: names(summary.cards.map((card) => `#${card.number} ${card.title}`)) })}</span>
-              </label>
+              <Checkbox checked={closeCards} onCheckedChange={setCloseCards} className="text-xs text-ink-soft">
+                {t('travail.clean.cards', { cards: names(summary.cards.map((card) => `#${card.number} ${card.title}`)) })}
+              </Checkbox>
             ) : null}
           </>
         )}
@@ -233,11 +232,12 @@ function CleanSection({
   const rest = items.length - shown.length
   return (
     <section className="flex flex-col gap-1.5">
-      <label className="flex cursor-pointer items-center gap-2">
-        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="size-4 shrink-0 accent-accent" />
-        <span className="font-medium text-ink">{title}</span>
-        <span className="ml-auto text-xs tabular-nums text-ink-faint">{aside}</span>
-      </label>
+      <Checkbox checked={checked} onCheckedChange={onChange}>
+        <span className="flex items-baseline gap-2">
+          <span className="font-medium text-ink">{title}</span>
+          <span className="ml-auto text-xs tabular-nums text-ink-faint">{aside}</span>
+        </span>
+      </Checkbox>
       <ul className={cx('flex max-h-40 flex-col gap-0.5 overflow-y-auto pl-6', !checked && 'opacity-50')}>
         {shown.map((item) => (
           <li key={item.key} className="flex items-center gap-2 text-xs">

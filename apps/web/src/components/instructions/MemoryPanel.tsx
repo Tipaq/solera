@@ -1,7 +1,7 @@
 import { Check, ChevronRight, FilePlus2, Pencil, Trash2, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, type ProjectMemoryDto } from '@solera/protocol'
-import { Badge, Banner, Button, Field, cx } from '@solera/ui'
+import { Badge, Banner, Button, Checkbox, Field, cx } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { relativeDate, shortAge } from '../../lib/dates'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -342,10 +342,9 @@ function NoteActions({
       <div role="group" aria-label={t('memory.delete.title', { file: note.file })} className="flex flex-wrap items-center gap-3 rounded-md bg-critical/10 px-3 py-2 text-sm">
         <span className="text-critical">{t('memory.delete.title', { file: note.file })}</span>
         {indexed ? (
-          <label className="inline-flex items-center gap-1.5 text-xs text-ink-soft pointer-coarse:min-h-11">
-            <input type="checkbox" checked={alsoIndex} onChange={(event) => setAlsoIndex(event.target.checked)} className="accent-accent" />
+          <Checkbox checked={alsoIndex} onCheckedChange={setAlsoIndex} className="text-xs text-ink-soft pointer-coarse:py-3.5">
             {t('memory.delete.alsoIndex')}
-          </label>
+          </Checkbox>
         ) : null}
         <span className="ml-auto" />
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
@@ -444,10 +443,9 @@ function NoteEditor({
           {t('dialog.cancel')}
         </Button>
         {creating ? (
-          <label className="inline-flex items-center gap-1.5 text-xs text-ink-soft pointer-coarse:min-h-11">
-            <input type="checkbox" checked={addToIndex} onChange={(event) => setAddToIndex(event.target.checked)} className="accent-accent" />
+          <Checkbox checked={addToIndex} onCheckedChange={setAddToIndex} className="text-xs text-ink-soft pointer-coarse:py-3.5">
             {t('memory.editor.addToIndex')}
-          </label>
+          </Checkbox>
         ) : null}
       </div>
     </div>
