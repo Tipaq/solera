@@ -23,20 +23,22 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   assert.deepEqual(
     [...author].sort(),
     [
-      'create_project', 'edit_instructions', 'list_models', 'move_conversation', 'rename_session', 'request_decision',
-      'request_review', 'set_project_image', 'share_artifact', 'start_session', 'write_instructions',
+      'add_card_note', 'broadcast_session_message', 'create_project', 'edit_instructions', 'list_models', 'move_conversation',
+      'notify_when_done', 'read_session_messages', 'rename_session', 'request_decision', 'request_review',
+      'send_session_message', 'set_project_image', 'share_artifact', 'start_session', 'write_instructions',
     ],
   )
   const plain = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author' })))
+  const peers = ['add_card_note', 'broadcast_session_message', 'notify_when_done', 'read_session_messages', 'send_session_message']
   assert.deepEqual([...plain].sort(), [
-    'edit_instructions', 'list_models', 'rename_session', 'request_review', 'set_project_image', 'share_artifact', 'start_session',
-    'write_instructions',
-  ])
+    ...peers, 'edit_instructions', 'list_models', 'rename_session', 'request_review', 'set_project_image', 'share_artifact',
+    'start_session', 'write_instructions',
+  ].sort())
   const review = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'reviewer' })))
   assert.deepEqual([...review].sort(), [
-    'edit_instructions', 'list_models', 'rename_session', 'set_project_image', 'share_artifact', 'start_session', 'submit_review',
-    'write_instructions',
-  ])
+    ...peers, 'edit_instructions', 'list_models', 'rename_session', 'set_project_image', 'share_artifact', 'start_session',
+    'submit_review', 'write_instructions',
+  ].sort())
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', projectFiling: true, decisions: true })))
   assert.deepEqual([...free].sort(), [
     'create_project', 'edit_instructions', 'move_conversation', 'rename_session', 'share_artifact', 'write_instructions',

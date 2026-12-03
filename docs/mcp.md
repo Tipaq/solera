@@ -135,8 +135,8 @@ qui en a besoin, arrêté à la révocation du jeton ou après trente minutes sa
 Un jeton d'API en tient jusqu'à quatre : le mode global traite ses appels un par un, et
 deux clients du même jeton ne doivent pas s'attendre.
 `mcp/catalog.ts` liste les outils portés. Un outil se porte pour un appelant, session ou
-jeton d'API (`mode` de `defineTool`) : `send_session_message` est porté en mode global et
-encore relayé pour une session.
+jeton d'API (`mode` de `defineTool`) : `add_card_note` est porté pour une session et
+encore relayé en mode global.
 
 Les outils qui passaient par `agent_requests` appellent `AgentRequests.perform`, le même
 traitement que le balayage, sans attendre celui-ci (`mcp/requests.ts`). La ligne n'est
@@ -145,6 +145,17 @@ clic, les lancements (chaîne et cadence) et les projets déclarés (cadence). L
 la main au délai qu'avait l'ancien `.mjs` (90 s pour `start_session` et
 `request_review`) ou quand le client abandonne l'appel ; le traitement, lui, va à son
 terme.
+
+Les outils qui écrivaient en SQL brut appellent les services du serveur : SOLERA.md
+(`instructions/store.ts`), la mémoire (`memory/store.ts`), l'image du projet, les
+artefacts (`ArtifactStore`, sans repasser par la route d'envoi), les notes de carte et la
+messagerie entre sessions (`sessions/messages.ts`). Un fichier que l'agent désigne
+(`set_project_image`, `share_artifact`) se lit sur l'hôte dans le handler, avec la
+traduction des lecteurs montés d'une session en conteneur sous Windows (`mcp/paths.ts`).
+Un message déposé, lu ou une surveillance posée préviennent `session-relay.ts`, qui
+remet aussi sur chaque changement de statut d'une session : il ne relit plus la table
+toutes les 2 s, seulement chaque minute pour ce qui dépend de l'heure (expiration,
+relances par heure).
 
 L'adresse est celle par laquelle on ouvre Solera. Depuis un autre appareil, c'est
 l'adresse privée de l'instance, Tailscale d'ordinaire ([remote-access.md](remote-access.md)) :

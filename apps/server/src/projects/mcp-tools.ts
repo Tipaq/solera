@@ -3,6 +3,7 @@ import { z } from 'zod4'
 import { MAX_PROJECT_IMAGE_BYTES } from '@solera/protocol'
 import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, projectSession, toolText } from '../mcp/tools.js'
+import { errorMessage } from '../text.js'
 import { sniffProjectImage, writeProjectImage } from './image.js'
 
 /**
@@ -51,7 +52,7 @@ export const setProjectImageTool = defineTool({
       }
       data = await readFile(file)
     } catch (err) {
-      return toolText(`Lecture de ${paths.seen(file)} impossible : ${err instanceof Error ? err.message : String(err)}`, true)
+      return toolText(`Lecture de ${paths.seen(file)} impossible : ${errorMessage(err)}`, true)
     }
 
     const mimeType = sniffProjectImage(data)

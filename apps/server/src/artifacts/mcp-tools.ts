@@ -6,6 +6,7 @@ import { conversations } from '@solera/db'
 import { MAX_ATTACHMENT_BYTES } from '@solera/protocol'
 import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, listedAs, toolText } from '../mcp/tools.js'
+import { errorMessage } from '../text.js'
 
 const MAX_CAPTION_CHARS = 500
 
@@ -52,7 +53,7 @@ export const shareArtifactTool = defineTool({
       }
       content = await readFile(file)
     } catch (err) {
-      return toolText(`Lecture de ${paths.seen(file)} impossible : ${err instanceof Error ? err.message : String(err)}`, true)
+      return toolText(`Lecture de ${paths.seen(file)} impossible : ${errorMessage(err)}`, true)
     }
 
     const conversation = ctx.app.db

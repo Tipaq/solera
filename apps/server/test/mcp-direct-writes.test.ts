@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
-import { artifacts, instructions, projectImages, projects, users } from '@solera/db'
+import { artifacts, cardNotes, cards, conversations, instructions, projectImages, projects, sessionMessages, sessionWatches, users } from '@solera/db'
 import { harness, sameCall, sameCatalog } from './mcp-side-by-side.js'
 import { sessionScope } from './session-mcp-support.js'
 
@@ -193,4 +193,118 @@ test("chemins montés (#153) : le serveur lit sur l'hôte le fichier que la sess
   await writeFile(join(h.dir, 'C:\\Users\\me\\rapport.pdf'), '%PDF')
   const shared = await mounted.served.call('share_artifact', { path: '/mnt/c/Users/me/rapport.pdf' })
   assert.equal(shared.isError, false, shared.text)
+})
+
+test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) => {
+  const h = await harness(t)
+  h.conversation('author')
+  h.conversation('busy', { status: 'running' })
+  h.conversation('idle')
+  h.conversation('looping', { loopCount: 1 })
+  h.conversation('archived', { archivedAt: 1 })
+  h.conversation('elsewhere', { projectId: null })
+  const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
+  const rows = () => h.db.select().from(sessionMessages).orderBy(sessionMessages.createdAt).all()
+
+  // send_session_message : remis en travaillant, en relançant, et les refus.
+  assert.match((await sameCall(author, 'send_session_message', { to: 'busy', body: 'Je prends schema.ts.' })).text, /Elle travaille en ce moment/)
+  assert.match((await sameCall(author, 'send_session_message', { to: 'idle', body: 'Fini.' })).text, /Elle est au repos : Solera va la relancer/)
+  for (const args of [
+    { to: 'author', body: 'Moi.' },
+    { to: 'archived', body: 'Hé.' },
+    { to: 'elsewhere', body: 'Hé.' },
+    { to: 'fantome', body: 'Hé.' },
+    { to: ' ', body: 'Hé.' },
+    { to: 'idle', body: 'x'.repeat(4001) },
+  ]) {
+    await sameCall(author, 'send_session_message', args)
+  }
+  const sent = rows()
+  assert.equal(sent.length, 4)
+  assert.deepEqual(new Set(sent.map((row) => `${row.fromConversationId}>${row.toConversationId}:${row.kind}:${row.body}`)).size, 2)
+
+  // Retenu : six relances dans l'heure, puis une chaîne de réponses trop longue.
+  for (let i = 0; i < 6; i++) {
+    h.db.insert(sessionMessages).values({
+      id: `wake-${i}`, projectId: 'project', fromConversationId: 'busy', toConversationId: 'idle', kind: 'message', body: 'x',
+      createdAt: Date.now(), deliveredAt: Date.now(), deliveredVia: 'wake', replyTo: i === 0 ? null : `wake-${i - 1}`,
+    }).run()
+  }
+  assert.match((await sameCall(author, 'send_session_message', { to: 'idle', body: 'Encore.' })).text, /relancée 6 fois dans l'heure/)
+  h.db.delete(sessionMessages).where(eq(sessionMessages.deliveredVia, 'wake')).run()
+  for (let i = 0; i < 6; i++) {
+    h.db.insert(sessionMessages).values({
+      id: `chain-${i}`, projectId: 'project', fromConversationId: 'idle', toConversationId: 'author', kind: 'message', body: 'x',
+      createdAt: 1, replyTo: i === 0 ? null : `chain-${i - 1}`,
+    }).run()
+  }
+  assert.match((await sameCall(author, 'send_session_message', { to: 'idle', body: 'Merci.', reply_to: 'chain-5' })).text, /6 allers-retours/)
+
+  // broadcast_session_message : celles qui travaillent, et elles seules.
+  h.db.delete(sessionMessages).run()
+  assert.match((await sameCall(author, 'broadcast_session_message', { body: 'Je redémarre le service.' })).text, /pour 2 session/)
+  assert.deepEqual(
+    rows().map((row) => `${row.toConversationId}:${row.kind}`).sort(),
+    ['busy:broadcast', 'busy:broadcast', 'looping:broadcast', 'looping:broadcast'],
+  )
+  await sameCall(author, 'broadcast_session_message', { body: ' ' })
+  await sameCall(author, 'broadcast_session_message', { body: 'x'.repeat(4001) })
+
+  // notify_when_done : une seule surveillance ouverte par cible.
+  const clearWatches = () => h.db.delete(sessionWatches).run()
+  assert.match((await sameCall(author, 'notify_when_done', { session: 'busy' }, clearWatches)).text, /Surveillance posée/)
+  assert.match((await sameCall(author, 'notify_when_done', { session: 'busy' })).text, /déjà posée/)
+  await sameCall(author, 'notify_when_done', { session: 'idle' })
+  await sameCall(author, 'notify_when_done', { session: 'author' })
+  await sameCall(author, 'notify_when_done', { session: 'fantome' })
+  h.db.update(conversations).set({ status: 'awaiting_input' }).where(eq(conversations.id, 'idle')).run()
+  assert.match((await sameCall(author, 'notify_when_done', { session: 'idle' }, clearWatches)).text, /attend en ce moment une réponse/)
+  assert.deepEqual(
+    h.db.select().from(sessionWatches).all().map((watch) => `${watch.watcherConversationId}>${watch.targetConversationId}`),
+    ['author>idle'],
+  )
+
+  // read_session_messages : l'échange, et les reçus marqués lus des deux côtés.
+  h.db.delete(sessionMessages).run()
+  const inbox = () => {
+    h.db.delete(sessionMessages).run()
+    h.db.insert(sessionMessages).values([
+      { id: 'in', projectId: 'project', fromConversationId: 'busy', toConversationId: 'author', kind: 'message', body: 'Tu as fini ?', createdAt: Date.now() - 5 * 60_000 },
+      { id: 'out', projectId: 'project', fromConversationId: 'author', toConversationId: 'busy', kind: 'message', body: 'Oui.', replyTo: 'in', createdAt: Date.now() },
+      { id: 'note', projectId: 'project', fromConversationId: 'idle', toConversationId: 'author', kind: 'broadcast', body: 'Redémarrage.', createdAt: Date.now(), deliveredAt: Date.now(), deliveredVia: 'steer' },
+    ]).run()
+  }
+  inbox()
+  const read = await sameCall(author, 'read_session_messages', {}, inbox)
+  assert.match(read.text, /\[reçu de busy « Session busy », il y a 5 min, retenu, lu à l'instant\] id in/)
+  assert.equal(h.db.select().from(sessionMessages).where(eq(sessionMessages.id, 'in')).get()?.deliveredVia, 'read')
+  await sameCall(author, 'read_session_messages', { with: 'idle' }, inbox)
+  h.db.delete(sessionMessages).run()
+  await sameCall(author, 'read_session_messages', {})
+})
+
+test('add_card_note : mêmes réponses, la note signée de la session, et le board relu', async (t) => {
+  const h = await harness(t)
+  h.db.insert(cards).values([
+    { id: 'mine', projectId: 'project', number: 1, title: 'Ma carte', column: 'in_progress', createdBy: 'owner', createdAt: 1, updatedAt: 1 },
+    { id: 'other', projectId: 'project', number: 2, title: 'Une autre', column: 'todo', createdBy: 'owner', createdAt: 1, updatedAt: 1 },
+  ] as (typeof cards.$inferInsert)[]).run()
+  h.conversation('author', { cardId: 'mine' })
+  h.conversation('loose')
+  const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
+  const loose = h.session(sessionScope({ projectId: 'project', conversationId: 'loose' }))
+  const lists: unknown[] = []
+  h.bus.on('lists', (event) => lists.push(event))
+
+  assert.match((await sameCall(author, 'add_card_note', { body: 'Essayé X, sans succès.' })).text, /carte #1 « Ma carte »/)
+  assert.match((await sameCall(author, 'add_card_note', { card: 2, body: 'Contrainte : Y.' })).text, /carte #2 « Une autre »/)
+  await sameCall(author, 'add_card_note', { card: 9, body: 'Hé.' })
+  await sameCall(author, 'add_card_note', { card: 1.5, body: 'Hé.' })
+  await sameCall(author, 'add_card_note', { body: ' ' })
+  await sameCall(loose, 'add_card_note', { body: 'Hé.' })
+
+  const notes = h.db.select().from(cardNotes).all()
+  assert.equal(notes.length, 4)
+  assert.ok(notes.every((note) => note.conversationId === 'author' && note.userId === null))
+  assert.deepEqual(lists, [{ conversationId: 'author' }, { conversationId: 'author' }])
 })
