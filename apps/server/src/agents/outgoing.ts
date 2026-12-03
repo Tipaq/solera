@@ -8,7 +8,7 @@ import type { OutgoingAttachment } from './types.js'
  * liste des fichiers joints non affichables en ligne.
  *
  * Chaque runner traduit ensuite vers son protocole natif : images en base64 côté
- * Claude, chemins `localImage` et mentions à part côté Codex. Le journal, lui, doit
+ * Claude, en URL `data:` et mentions à part côté Codex. Le journal, lui, doit
  * rester identique quel que soit le CLI, et c'est cette fonction qui le garantit.
  *
  * `referenceContext` : ce que Solera dit des sessions que le message cite (voir

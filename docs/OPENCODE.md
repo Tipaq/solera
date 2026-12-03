@@ -95,8 +95,10 @@ Réglages › Consignes du projet le dit dans « Ce que lit chaque CLI »
   (une erreur) garde le précédent. Le `bash` d'OpenCode n'a pas d'argument `description` :
   c'est ce titre qui décrit la commande. Le `name` d'un `skill` devient `skill`, comme
   chez Claude.
-- **Images et fichiers mentionnés** : parts `file` avec une URL `file://`, qu'opencode
-  lit lui-même.
+- **Fichiers mentionnés** : parts `file` avec une URL `file://`, qu'opencode lit
+  lui-même.
+- **Images collées** : parts `file` avec une URL `data:`, lue sur l'hôte. Le dossier
+  des pièces jointes n'est pas visible du CLI en dev container (#338).
 
 ## Hors périmètre de la première version
 

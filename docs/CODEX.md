@@ -26,6 +26,12 @@ Les questions structurées sont activées aussi en mode Default par une surcharg
 indique au modèle comment utiliser les formulaires. Une liste de choix écrite
 uniquement en prose ne suffit pas à créer un formulaire.
 
+## Entrée
+
+Une image collée part en `{ type: 'image', url: 'data:…' }`, lue sur l'hôte, et non
+en `localImage` : confiné ou en conteneur, le CLI ne voit pas le dossier des pièces
+jointes (#338). Les mentions `@` restent des chemins, traduits par `pathInside`.
+
 ## Activités
 
 Les messages, plans proposés, étapes de travail, commandes, modifications de fichiers,
