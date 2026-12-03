@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
@@ -12,6 +12,7 @@ import { formatDay } from '../../lib/dates'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { layersOf, waveProgress, wavesOf } from '../../lib/milestone-model'
 import { STATE_NODE } from './tones'
+import { useElementSize } from '../../lib/element-size'
 
 /** Largeur minimale d'une colonne : en dessous, le titre ne tient plus sur deux lignes. */
 const MIN_COL = 160
@@ -50,17 +51,8 @@ export function WaveGraph({
 }) {
   const t = useTranslate()
   const box = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
+  const { width } = useElementSize(box)
   const [hovered, setHovered] = useState<string | null>(null)
-  useLayoutEffect(() => {
-    const element = box.current
-    if (!element) return
-    const measure = () => setWidth(element.clientWidth)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
 
   const waves = useMemo(() => wavesOf(cards), [cards])
   const shown = useMemo(() => waves.flat(), [waves])

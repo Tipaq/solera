@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 
 import type { TurnMarker } from '../../lib/turns'
 import { useTranslate } from '../../lib/i18n'
 import { cx } from '@solera/ui'
+import { useElementSize } from '../../lib/element-size'
 
 /**
  * Réglette des tours, à gauche du fil.
@@ -39,23 +40,10 @@ export function ConversationMinimap({
 }) {
   const t = useTranslate()
   const nav = useRef<HTMLElement>(null)
-  const [capacity, setCapacity] = useState(0)
-
   // La hauteur du `nav` est menée par le nombre de tours et le plafond CSS, jamais par
   // la capacité qu'on en déduit : la mesure ne peut pas se réalimenter.
-  useLayoutEffect(() => {
-    const node = nav.current
-    if (!node) return
-
-    const observer = new ResizeObserver(([entry]) => {
-      // Le tableau d'entrées est typé comme pouvant être vide : on n'observe qu'un
-      // noeud, mais rien dans le type ne le dit, et un accès nu ne compile pas.
-      if (!entry) return
-      setCapacity(Math.max(MIN_WINDOW, Math.floor(entry.contentRect.height / TICK_PITCH_PX)))
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
+  const { height } = useElementSize(nav)
+  const capacity = height > 0 ? Math.max(MIN_WINDOW, Math.floor(height / TICK_PITCH_PX)) : 0
 
   // Gardé d'un rendu à l'autre : entre deux synchronisations du défilement, aucun tour
   // n'est marqué visible et la fenêtre sauterait au début du fil.

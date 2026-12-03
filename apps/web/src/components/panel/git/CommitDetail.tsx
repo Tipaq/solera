@@ -5,7 +5,7 @@ import { relativeDate } from '../../../lib/dates'
 import { pluralOf, locale, useTranslate } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
 import { Banner, IconButton, cx } from '@solera/ui'
-import { FileDiff, SectionTitle } from '../diff-parts'
+import { FileDiff, DiffSectionTitle } from '../diff-parts'
 import { Ref } from './GraphRows'
 import { CommitMenu, type MenuContext } from './menus'
 import { useCommitDetail } from './queries'
@@ -170,13 +170,13 @@ export function CommitDetail({
       ) : null}
 
       {data ? (
-        <SectionTitle>
+        <DiffSectionTitle>
           {t(pluralOf(data.files.length) === 'one' ? 'git.commit.filesOne' : 'git.commit.files', {
             count: data.files.length,
             added,
             removed,
           })}
-        </SectionTitle>
+        </DiffSectionTitle>
       ) : null}
 
       {/* Sans `onOpenFile` : le fichier du disque n'est plus celui de ce commit, et

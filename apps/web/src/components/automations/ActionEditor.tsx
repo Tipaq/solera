@@ -14,7 +14,7 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   MAX_ACTION_COMMAND_CHARS,
   MAX_ACTION_DESCRIPTION_CHARS,
@@ -82,6 +82,7 @@ import { ScopeMark } from '../planned/ScopeMarks'
 import { NatureIcon } from './ActionMarks'
 import { ActionFooter, ActionHeader, Chip, useActionChrome, useActionPad } from './ActionSheet'
 import { ScheduleBuilder } from './ScheduleBuilder'
+import { useElementSize } from '../../lib/element-size'
 
 /*
  * L'éditeur unifié d'une action (`actions.md` §1.E) : **1 · Quoi** (une commande — tâche
@@ -193,14 +194,8 @@ export function ActionEditor({
 
   /* Dans le panneau, trop étroit pour éditer (EDI-21). */
   const root = useRef<HTMLDivElement>(null)
-  const [narrow, setNarrow] = useState(false)
-  useLayoutEffect(() => {
-    const element = root.current
-    if (!chrome.inline || !element) return
-    const observer = new ResizeObserver(([entry]) => setNarrow(Boolean(entry && entry.contentRect.width < NARROW_PX)))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [chrome.inline])
+  const { width } = useElementSize(root, Boolean(chrome.inline))
+  const narrow = Boolean(chrome.inline) && width > 0 && width < NARROW_PX
 
   const save = async () => {
     setTouched(new Set(ALL_FIELDS))
