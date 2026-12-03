@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Container, FileText, Hammer, Play, RotateCw, Server, ShieldCheck, Square, SquareTerminal, Unplug, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -8,37 +7,25 @@ import type {
   ServiceDto,
   ServiceEnvironmentAction,
   ServiceEnvironmentDto,
-  ServiceEnvironmentLogDto,
   ForwardedPortDto,
 } from '@solera/protocol'
 import { HeaderBand } from '../components/HeaderBand'
 import { Badge, Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
-import { api } from '../lib/api'
 import { formatBytes } from '../lib/attachments'
-import { useServices, useStopService } from '../lib/services'
+import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, useServices, useStopService } from '../lib/services'
 import { conversationPath } from '../lib/conversation-route'
 import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad'
 import { useTranslate, type MessageKey } from '../lib/i18n'
-import { queryKeys } from '../lib/query-keys'
 
 type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId' | 'conversationTitle' | 'origin'>
 
 export function ServicesPage() {
   const t = useTranslate()
-  const client = useQueryClient()
   const [chosen, setChosen] = useState('all')
   const query = useServices()
   const stop = useStopService()
-  const control = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: ServiceAppAction }) =>
-      api.post(`/api/services/apps/${encodeURIComponent(id)}/${action}`),
-    onSuccess: () => { void client.invalidateQueries({ queryKey: queryKeys.services.all }) },
-  })
-  const operate = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: ServiceEnvironmentAction }) =>
-      api.post(`/api/services/environments/${encodeURIComponent(id)}/${action}`),
-    onSuccess: () => { void client.invalidateQueries({ queryKey: queryKeys.services.all }) },
-  })
+  const control = useServiceAppControl()
+  const operate = useServiceEnvironmentAction()
   const [confirming, setConfirming] = useState<{ environment: ServiceEnvironmentDto; action: ServiceEnvironmentAction } | null>(null)
   const scannedAt = query.data?.scannedAt ?? Date.now()
   const services = query.data?.services ?? []
@@ -718,11 +705,7 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
 /** Le journal d'un dev container : son dernier démarrage par Solera, puis sa sortie. Suivi en direct pendant un démarrage. */
 function EnvironmentLog({ id, live }: { id: string; live: boolean }) {
   const t = useTranslate()
-  const query = useQuery({
-    queryKey: queryKeys.services.environmentLog(id),
-    queryFn: () => api.get<ServiceEnvironmentLogDto>(`/api/services/environments/${encodeURIComponent(id)}/log`),
-    refetchInterval: live ? 2000 : false,
-  })
+  const query = useEnvironmentLog(id, live)
   const parts: [MessageKey, string][] = query.data
     ? [
         ['services.environment.log.startup', query.data.startup.join('\n')],

@@ -1,3 +1,4 @@
+import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { TranscriptionDto } from '@solera/protocol'
 import { api } from './api'
@@ -39,9 +40,13 @@ async function requestTranscription(audio: Blob, projectId?: string): Promise<st
  * échantillon sonore. Il est synthétisé par WebAudio plutôt qu'enregistré : le test ne
  * doit pas demander l'accès au micro, ni dépendre de ce qu'il capte.
  */
-export async function testDictation(): Promise<{ cleanupTested: boolean }> {
+async function testDictation(): Promise<{ cleanupTested: boolean }> {
   const audio = await recordTestTone()
   return (await postAudio('/api/stt/test', audio)) as { cleanupTested: boolean }
+}
+
+export function useTestDictation() {
+  return useMutation({ mutationFn: testDictation })
 }
 
 async function recordTestTone(): Promise<Blob> {

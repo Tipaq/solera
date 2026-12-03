@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AwaitingRequestListDto, DecisionDto } from '@solera/protocol'
+import type { AwaitingRequestEntryDto, AwaitingRequestListDto, DecisionDto } from '@solera/protocol'
 import { api } from './api'
 import { formatAgo } from './loops'
 import { translate } from './i18n'
@@ -107,4 +107,17 @@ export function useOpenDecision(): string | null {
     () => openId,
     () => openId,
   )
+}
+
+/**
+ * L'événement du fil qui a ouvert une demande en attente, pour la rejouer hors du fil.
+ * Il ne change plus : lu une fois, et une demande partie entre-temps ne se relit pas.
+ */
+export function useAwaitingRequest(id: string) {
+  return useQuery({
+    queryKey: queryKeys.awaitingRequest(id),
+    queryFn: () => api.get<AwaitingRequestEntryDto>(`/api/awaiting/${id}/request`),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
 }

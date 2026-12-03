@@ -1,5 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
 import type { ArtifactDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 import { outputText } from './tool-payload'
 
 /**
@@ -76,4 +78,15 @@ export async function shareArtifact(artifact: ArtifactDto): Promise<void> {
 /** Les versions livrées sous le même nom dans le même fil, la plus ancienne d'abord. */
 export function fetchArtifactVersions(id: string): Promise<ArtifactDto[]> {
   return api.get<ArtifactDto[]>(`/api/artifacts/${encodeURIComponent(id)}/versions`)
+}
+
+/** Le texte d'un artefact, lu une fois quand `enabled` le permet. */
+export function useArtifactText(artifact: ArtifactDto | null, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.artifactText(artifact?.id),
+    queryFn: () => artifactText(artifact!),
+    enabled: enabled && artifact !== null,
+    staleTime: Infinity,
+    retry: false,
+  })
 }
