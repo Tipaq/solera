@@ -16,6 +16,7 @@ export function codeSessionOf(entry: LiveConversation): CodeSession & { projectI
     agent: entry.conversation.agent,
     worktreeId: entry.conversation.worktreeId,
     tone: liveState({ status: entry.status, busy: entry.running }),
+    status: entry.status,
     at: entry.since,
     projectId: entry.conversation.projectId,
   }

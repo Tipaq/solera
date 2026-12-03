@@ -49,7 +49,7 @@ export const SIGNAL_FAMILY: Record<SignalKind, SignalFamily> = {
   loop: 'scheduled',
   awaiting: 'awaiting',
   queued: 'awaiting',
-  interrupted: 'awaiting',
+  interrupted: 'broken',
   offline: 'awaiting',
   pending: 'awaiting',
   error: 'broken',

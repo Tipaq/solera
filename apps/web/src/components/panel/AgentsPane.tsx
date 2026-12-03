@@ -43,7 +43,7 @@ import { useNow } from '../../lib/now'
 import { clearSubAgent, requestActionEdit, setPanelOpen, setPanelTab, showSubAgent } from '../../lib/panel'
 import { familyOf, familyWord } from '../../lib/session-works'
 import { subAgentLabel, type SubAgent } from '../../lib/subagents'
-import { liveState } from '../../lib/session-state'
+import { statusState } from '../../lib/session-state'
 import { type Teammate } from '../../lib/teammates'
 import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
 import { buildRows, subAgentDeliveries } from '../../lib/tool-rows'
@@ -325,7 +325,7 @@ function AgentLine({
 /** Une session lancée par celle-ci : son état en direct, sa carte, son worktree. Un clic l'ouvre. */
 function TeammateLine({ teammate }: { teammate: Teammate }) {
   const status = useLiveStatus(teammate.id) ?? teammate.status
-  const state = liveState({ status }) ?? 'done'
+  const state = statusState(status)
   return (
     <li>
       <Link

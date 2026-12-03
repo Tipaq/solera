@@ -30,3 +30,8 @@ export function liveState(input: { status: ConversationStatus; busy?: boolean })
   if (input.status === 'running' || input.busy) return 'working'
   return null
 }
+
+/** L'état d'une session d'après son seul statut : vivant, sinon au repos. */
+export function statusState(status: ConversationStatus): LiveState | 'done' {
+  return liveState({ status }) ?? 'done'
+}

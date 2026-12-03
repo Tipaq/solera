@@ -13,7 +13,7 @@ import type { SessionState } from '../../lib/session-state'
  * une erreur, mais garde son mot.
  */
 const LOOK: Record<SessionState, { word: MessageKey; tone: StatusTone; dot: string; text: string }> = {
-  working: { word: 'sessionState.working', tone: 'accent', dot: 'bg-accent motion-safe:animate-pulse', text: 'text-accent' },
+  working: { word: 'sessionState.working', tone: 'accent', dot: 'bg-accent', text: 'text-accent' },
   awaiting: { word: 'sessionState.awaiting', tone: 'caution', dot: 'bg-caution', text: 'text-caution' },
   broken: { word: 'sessionState.broken', tone: 'critical', dot: 'bg-critical', text: 'text-critical' },
   // Le non-lu n'est pas un ton d'alerte : il prend l'encre, et `PanelStatusIcon` le tait.
@@ -46,6 +46,7 @@ export function SessionStateDot({
   status,
   labelled = true,
   size = 'sm',
+  still = false,
   className,
 }: {
   state: SessionState
@@ -53,6 +54,8 @@ export function SessionStateDot({
   labelled?: boolean
   /** `md` posé en exposant sur une icône d'agent. */
   size?: 'sm' | 'md'
+  /** Ne bat pas, même en travail : un en-tête de colonne nomme l'état, il ne le vit pas. */
+  still?: boolean
   className?: string
 }) {
   const t = useTranslate()
@@ -63,7 +66,7 @@ export function SessionStateDot({
       aria-label={labelled ? label : undefined}
       role={labelled ? 'img' : undefined}
       title={label}
-      className={cx('block shrink-0 rounded-full', size === 'sm' ? 'size-1.5' : 'size-2', LOOK[state].dot, className)}
+      className={cx('block shrink-0 rounded-full', size === 'sm' ? 'size-1.5' : 'size-2', LOOK[state].dot, !still && sessionPulses(state) && 'motion-safe:animate-pulse', className)}
     />
   )
 }

@@ -17,11 +17,6 @@ const LOOK: Record<PullRequestBadgeState, { word: MessageKey; tone: StatusTone; 
   merged: { word: 'code.pr.merged', tone: 'neutral', pill: 'bg-loop/12 text-loop', text: 'text-loop' },
 }
 
-/** Le mot d'un état de PR. */
-export function prWord(state: PullRequestBadgeState): MessageKey {
-  return LOOK[state].word
-}
-
 /** Le ton d'un état de PR, pour le point d'un `PanelStatusIcon`. */
 export function prTone(state: PullRequestBadgeState): StatusTone {
   return LOOK[state].tone

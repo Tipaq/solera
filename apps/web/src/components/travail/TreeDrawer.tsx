@@ -184,7 +184,7 @@ function TreeBody({
                         <AgentIcon agent={session.agent} size={13} decorative />
                         <span className="min-w-0 flex-1 truncate">{session.title}</span>
                         {alive ? (
-                          <SessionStateWord state={alive.tone} className="shrink-0 text-xs" />
+                          <SessionStateWord state={alive.tone} status={alive.status} className="shrink-0 text-xs" />
                         ) : (
                           <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(session.updatedAt)}</span>
                         )}

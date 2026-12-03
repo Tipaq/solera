@@ -13,7 +13,7 @@ import { withSheet } from '../../lib/card-sheet'
 import type { TreeScope } from '../../lib/code-model'
 import { relativeDate } from '../../lib/dates'
 import { commitHome, knownCard, knownName, knownPr, linkedSessions, type GraphKnown, type LinkedSession } from '../../lib/graph-model'
-import { liveState } from '../../lib/session-state'
+import { statusState } from '../../lib/session-state'
 import { SessionStateWord } from '../sessions/SessionState'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
@@ -186,7 +186,7 @@ function SessionLine({
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm text-ink">{title}</span>
           <span className="truncate text-xs text-ink-faint">
-            {status ? <SessionStateWord state={liveState({ status }) ?? 'done'} status={status} /> : t('travail.commit.stateUnknown')}{' '}
+            {status ? <SessionStateWord state={statusState(status)} status={status} /> : t('travail.commit.stateUnknown')}{' '}
             {at ? t('travail.commit.meta', { provenance, age: relativeDate(at) }) : t('travail.commit.metaNoDate', { provenance })}
           </span>
           {session.turn?.message ? <span className="truncate text-xs text-ink-soft">{t('travail.commit.message', { message: session.turn.message })}</span> : null}

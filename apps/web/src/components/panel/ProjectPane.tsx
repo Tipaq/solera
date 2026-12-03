@@ -72,7 +72,7 @@ import { columnLabel } from '../board/columns'
 import { CardSheet } from '../cards/CardSheet'
 import { AskInbox } from '../inbox/AskInbox'
 import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
-import { liveState } from '../../lib/session-state'
+import { statusState } from '../../lib/session-state'
 import { PrStateWord, prTone } from '../project/PrBadge'
 
 /** Ce que la vue lit de la session, tenu par la page de la conversation. */
@@ -584,7 +584,7 @@ function CardSessions({ card, projectId, statusOf }: { card: CardDto; projectId:
       <ul>
         {sessions.map((entry) => {
           const status = statusOf(entry)
-          const state = liveState({ status }) ?? 'done'
+          const state = statusState(status)
           return (
             <li key={entry.id}>
               <button type="button" onClick={() => navigate(conversationPath({ id: entry.id, projectId }))} className={panelRowClass}>

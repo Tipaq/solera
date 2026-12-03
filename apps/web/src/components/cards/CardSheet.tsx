@@ -30,7 +30,7 @@ import { buildInbox } from '../../lib/inbox'
 import { pluralOf, useTranslate } from '../../lib/i18n'
 import { useSessionRequests } from '../../lib/session-requests'
 import { SessionStateWord } from '../sessions/SessionState'
-import { liveState } from '../../lib/session-state'
+import { statusState } from '../../lib/session-state'
 
 const NO_PROJECTS = new Map()
 
@@ -142,7 +142,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
                       {session.worktreeName ? (
                         <span className="hidden max-w-[12rem] truncate font-mono text-xs text-ink-faint sm:block">{session.worktreeName}</span>
                       ) : null}
-                      <SessionStateWord state={liveState({ status }) ?? 'done'} status={status} className="shrink-0 text-xs" />
+                      <SessionStateWord state={statusState(status)} status={status} className="shrink-0 text-xs" />
                       <ArrowRight size={13} aria-hidden className="shrink-0 text-ink-faint" />
                     </Link>
                   </li>

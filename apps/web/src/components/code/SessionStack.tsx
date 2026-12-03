@@ -15,7 +15,7 @@ export function SessionStack({ projectId, sessions, max = 3 }: { projectId: stri
         <Link
           key={session.id}
           to={conversationPath({ id: session.id, projectId })}
-          title={t('code.session.title', { title: session.title, state: t(sessionWord(session.tone)) })}
+          title={t('code.session.title', { title: session.title, state: t(sessionWord(session.tone, session.status)) })}
           onClick={(event) => event.stopPropagation()}
           className="relative inline-flex size-6 items-center justify-center rounded-full bg-surface-high hover:bg-line"
         >

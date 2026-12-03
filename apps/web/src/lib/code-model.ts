@@ -1,5 +1,6 @@
 import type {
   AgentKind,
+  ConversationStatus,
   CardDto,
   GitSummaryDto,
   ProjectPullRequestListDto,
@@ -63,6 +64,8 @@ export interface TreeSession {
   title: string
   agent: AgentKind
   tone: LiveState
+  /** Son statut, pour le mot d'une session interrompue. */
+  status?: ConversationStatus
 }
 
 /**
@@ -452,6 +455,7 @@ export interface CodeSession {
   worktreeId: string | null
   /** Null : au repos. */
   tone: LiveState | null
+  status?: ConversationStatus
   /** Sa dernière écriture. */
   at: number
 }
@@ -510,7 +514,7 @@ export function codeDataOf({ project, statuses, pullRequests, cards, sessions, n
   const sessionsOf = (worktreeId: string | null) => {
     const mine = sessions.filter((entry) => entry.worktreeId === worktreeId).sort((a, b) => b.at - a.at)
     return {
-      live: mine.flatMap((entry) => (entry.tone ? [{ id: entry.id, title: entry.title, agent: entry.agent, tone: entry.tone }] : [])),
+      live: mine.flatMap((entry) => (entry.tone ? [{ id: entry.id, title: entry.title, agent: entry.agent, tone: entry.tone, status: entry.status }] : [])),
       latestId: mine[0]?.id ?? null,
       lastAt: mine[0]?.at ?? null,
     }
