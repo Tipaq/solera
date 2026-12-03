@@ -9,7 +9,7 @@ Ce qui a bougé depuis le 2026-12-02 dans le périmètre :
 - `b8c6aeecb` (#335) : un libellé.
 - Lot #353 : la colonne, la case unique de la ligne de fil, `rowDotState`, la suppression de `TurnNav`, le bloc de saisie collé au fil, l'entrée *Rechercher* optionnelle.
 
-Attention : le `ConversationPage.tsx` du lot part d'avant #349. Il garde `useTicker` (l.111-121) et les clés littérales que le jalon a déjà retirées. Au rebase, garder la version de #349. Les lignes de ce fichier sont celles du lot.
+Le lot est rebasé sur le jalon (23f1d46cd) : son `ConversationPage.tsx` passe par `useNow` et les clés de #349. Les lignes citées pour ce fichier sont celles de la branche rebasée.
 
 Aucun constat de la première passe n'est résolu. Le lot en résout un qui n'était pas relevé : deux façons de sauter d'un tour à l'autre (flèches `TurnNav` et réglette). Il reste la réglette.
 
@@ -102,7 +102,7 @@ Aucun constat de la première passe n'est résolu. Le lot en résout un qui n'é
   - `automations/ActionGestures.tsx:31,39` (`quietGestureClass`, `outlineGestureClass`), utilisés dans 5 fichiers.
   - `toolbar/OneLineToolbar.tsx:130` (`IconTool`).
   - Les boutons du panneau git.
-  - Le lot retire les deux boutons maison de `TurnNav`. Il reste le bouton rond « en bas » (`ConversationPage.tsx:1413`), jumeau de celui de `PullToRefresh.tsx:136`.
+  - Le lot retire les deux boutons maison de `TurnNav`. Il reste le bouton rond « en bas » (`ConversationPage.tsx:1402`), jumeau de celui de `PullToRefresh.tsx:136`.
 - **3.4 Contrôles segmentés et choix du CLI (moyenne). [aggravé : plus large que relevé] → #345 (`SegmentedControl`), #346 (deux sélecteurs).**
   - Segmenté à la main : `panel/ProjectPane.tsx:143-150`.
   - Thème, deux fois, en boutons `aria-pressed` : `sidebar/AccountMenu.tsx:121-135`, `routes/AppearanceSection.tsx:80-95`.
@@ -113,7 +113,7 @@ Aucun constat de la première passe n'est résolu. Le lot en résout un qui n'é
   - `type="checkbox"` dans 11 fichiers (`ProjectPane`, `RunPanel`, `CardSheet`, `MemoryPanel`, `CleanDialog`, `UpdateDialog`, `SkillUpdates`, `CatalogDialog`, `ElicitationPrompt`, `RestoreCheckpointDialog`, `ApiTokensSettingsPage`).
   - Trois `<select>` natifs, pas un, alors que le DS a `Select` : `routes/ArtifactsPage.tsx:52`, `chat/ElicitationPrompt.tsx:264`, `settings-page/SettingsPage.tsx:162`.
 - **3.7 Deux stratégies de clic droit (faible). [toujours vrai] → aucune carte.** `ContextMenu` du DS contre `sidebar/row-menu.ts` par faux keydown (utilisé par `ConversationLine` et `PlaceProjects`).
-- **3.8 Taille d'élément observée à la main ×10 (faible). [nouveau, le lot en ajoute un] → aucune carte.** `new ResizeObserver` dans `ConversationPage.tsx:723` (nouveau), `SidebarActivity.tsx:236`, `EditorPane.tsx:80`, `GitPane.tsx:395`, `TerminalView.tsx:210`, `ImageView.tsx:194`, `ActionsPane.tsx:372`, `ActionEditor.tsx:200`, `WaveGraph.tsx:60`, `ConversationMinimap.tsx:50`. Piste : `useElementSize(ref)`.
+- **3.8 Taille d'élément observée à la main ×10 (faible). [nouveau, le lot en ajoute un] → aucune carte.** `new ResizeObserver` dans `ConversationPage.tsx:712` (nouveau), `SidebarActivity.tsx:236`, `EditorPane.tsx:80`, `GitPane.tsx:395`, `TerminalView.tsx:210`, `ImageView.tsx:194`, `ActionsPane.tsx:372`, `ActionEditor.tsx:200`, `WaveGraph.tsx:60`, `ConversationMinimap.tsx:50`. Piste : `useElementSize(ref)`.
 
 ## 4. Code mort et commentaires faux
 

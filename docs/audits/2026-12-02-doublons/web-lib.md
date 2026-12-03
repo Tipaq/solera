@@ -1,8 +1,8 @@
 # Audit du front : lib, hooks, état et réseau (2026-12-02, seconde passe du 2026-12-03)
 
-Périmètre : `apps/web/src/lib`, hooks, état local, persistance, adresse et accès réseau, sur la branche du jalon #337 après la fusion de #349 (9283fb61e). Pour `lib/display-settings.ts` et `routes/ConversationPage.tsx`, la lecture porte sur la branche `feat/353-allegement-ui-lot-1` (148cc9b69). Depuis le 2026-12-02, `apps/web` a reçu quatre commits : #349, #333 (livraisons de sous-agents), #316 (worktrees retirés) et #335 (pastille du terminal). Seul #349 touche au socle. Les trois autres n'ajoutent pas de dette dans ce périmètre : #333 passe bien par `isSoleraTool` et `isSpawnTool`.
+Périmètre : `apps/web/src/lib`, hooks, état local, persistance, adresse et accès réseau, sur la branche du jalon #337 après la fusion de #349 (9283fb61e). Pour `lib/display-settings.ts` et `routes/ConversationPage.tsx`, la lecture porte sur la branche `feat/353-allegement-ui-lot-1`, rebasée sur le jalon (23f1d46cd). Depuis le 2026-12-02, `apps/web` a reçu quatre commits : #349, #333 (livraisons de sous-agents), #316 (worktrees retirés) et #335 (pastille du terminal). Seul #349 touche au socle. Les trois autres n'ajoutent pas de dette dans ce périmètre : #333 passe bien par `isSoleraTool` et `isSpawnTool`.
 
-Bilan : #349 a réglé le client réseau, les clés de cache, le stockage et les largeurs. Les formats, l'adresse, les correspondances et les écrans en double restent entiers. Le lot #353 réintroduit `localStorage` en direct et **entre en conflit** avec #349 dans `display-settings.ts`.
+Bilan : #349 a réglé le client réseau, les clés de cache, le stockage et les largeurs. Les formats, l'adresse, les correspondances et les écrans en double restent entiers. Le lot #353, rebasé sur #349, passe par `storage.local`, `flag` et `createStoredStore` : il n'accède plus au `localStorage` en direct.
 
 ## 1. Accès réseau
 
@@ -45,15 +45,15 @@ Bilan : #349 a réglé le client réseau, les clés de cache, le stockage et les
 ## 4. État local et persistance
 
 - **Store maison réécrit ~30 fois (moyenne)** — [en grande partie résolu, #349]. `createStoredStore` (`lib/storage.ts:72`) sert `vault-panel`, `panel`, `tool-style`, `markdown-view`, `theme`, `syntax-theme`, `sidebar` et deux magasins de `display-settings`. Trois stores restent faits à la main :
-  - `lib/display-settings.ts:43-75` : les sept interrupteurs, avec leur propre `listeners` et leur propre `useSyncExternalStore` ;
+  - `lib/display-settings.ts:66-88` (lot rebasé) : les huit interrupteurs, `searchEntry` compris, avec leur propre `listeners` et leur propre `useSyncExternalStore` ;
   - `lib/appearance.ts:95-139` ;
   - `lib/i18n/index.ts:54-160`, défendable à cause du chargement asynchrone.
   - S'y ajoute `useStoredPref` (`lib/use-view.ts:37+`), une troisième forme fondée sur un état React, utilisée par quatre pages (`SchedulesPage.tsx:101`, `PortfolioTravailPage.tsx:61-62`, `ProjectTravailPage.tsx:149,151`, `PortfolioTableauPage.tsx:57`).
   - Piste : un `createStoredStore` par interrupteur avec `flag.read(défaut)` (déjà dans `storage.ts:115-118`), et documenter pourquoi `useStoredPref` reste à part. Carte : #349 (reliquat).
-- **localStorage protégé ou non selon le fichier (moyenne)** — [résolu côté jalon, **réintroduit par #353**].
+- **localStorage protégé ou non selon le fichier (moyenne)** — [résolu, #349].
   - Côté jalon : plus aucun accès direct hors de `lib/storage.ts`. `lib/editor-documents.ts:31,46-47,123,152` reste sur `sessionStorage`, sous `try`, par choix assumé : il doit savoir que l'écriture a échoué.
-  - Côté #353 : `display-settings.ts:56,79-80` (lignes de la branche) remet `localStorage.getItem`, `setItem` et `removeItem` en direct. La branche est partie avant #349 : elle garde aussi les anciens stores écrits à la main de `projectFocus` et `sessionLimit`.
-  - Carte : #349 (fusionnée), à reprendre dans la résolution de #353.
+  - Le lot #353, rebasé, lit et écrit `searchEntry` par `storage.local` et `flag`, et garde `createStoredStore` pour `projectFocus` et `sessionLimit`.
+  - Carte : #349 (fusionnée).
 - **Largeur redimensionnable ×5** — [résolu, #349]. `persistedWidth` (`lib/storage.ts:127`) est utilisé dans `sidebar.ts:14`, `panel.ts:19-21` et `board-panel.ts:12`.
 
 ## 5. Adresse
@@ -131,10 +131,7 @@ Le recomptage sur `catalog-fr.ts` donne 37 clés `.many` (et non 54) et 102 `.ot
 
 ## 11. Constats nouveaux
 
-- **Conflit #353 contre #349 sur `lib/display-settings.ts` (forte, immédiat)** — [nouveau]. `git merge-tree` entre la tête du jalon et 148cc9b69 donne un `CONFLICT (content)` sur ce fichier. `ConversationPage.tsx` fusionne seul : #349 n'y touche que les imports, `useTicker` → `useNow` et les clés, et #353 le bloc de saisie et `TurnNav`.
-  - Causes : #353 réécrit `read()` et `setDisplay()` et garde les stores écrits à la main de `projectFocus` et `sessionLimit`, que #349 a remplacés par `createStoredStore`.
-  - Résolution conseillée : garder la version du jalon, ajouter `searchEntry` et `OFF_BY_DEFAULT`. Lire par `storage.local.get(KEYS[name])`, comparé à `'1'` ou `'0'` selon le défaut, ce qui revient à `flag.read(!OFF_BY_DEFAULT.has(name))`. Écrire par `storage.local.set(KEY, value === défaut ? null : flag.write(value))`. Garder `createStoredStore` pour `focus` et `sessionLimit`.
-  - Carte : #353. **Réglé le 2026-12-03** : le lot est rebasé sur le jalon, `display-settings.ts` reprend la version de #349 avec `searchEntry`, `flag.read` et `flag.write`.
+- **Conflit #353 contre #349 sur `lib/display-settings.ts`** — [résolu au rebase du lot, 2026-12-03]. Le lot, parti de `main` avant #349, réécrivait `read()` et `setDisplay()` en `localStorage` direct. Rebasé sur le jalon, il reprend la version de #349 et n'y ajoute que `searchEntry` et `OFF_BY_DEFAULT` : `read()` passe par `flag.read(défaut)`, `setDisplay()` par `storage.local.set(clé, valeur === défaut ? null : flag.write(valeur))`. `ConversationPage.tsx` a fusionné sans conflit. Carte : #353.
 - **Clés de ports rangées sous des racines métier (faible)** — [nouveau relevé]. Voir §2 (`lib/web-pane.ts:160`). Carte : aucune.
 - **`storage.keys()` jamais appelé (faible)** — [nouveau, #349]. `lib/storage.ts:30-36` : code mort, à retirer ou à faire servir à `editor-documents.ts:123`. Carte : aucune.
 - **Une quatrième façon d'écrire l'adresse (moyenne)** — [nouveau relevé]. `VaultBrowsePage.tsx:98` écrase tous les paramètres (§5). Carte : #348.
