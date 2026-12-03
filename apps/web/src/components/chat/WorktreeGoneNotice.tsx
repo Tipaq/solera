@@ -4,9 +4,11 @@ import { RESUMES_FROM_OTHER_DIRECTORY, type AgentKind } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
 
 /**
- * La marque d'un fil dont le worktree a disparu, la seule (#342) : dans la colonne, dans
- * l'aperçu d'une session et en tête du bandeau. Neutre, comme le bandeau : rien n'est en
- * panne. `decorative` quand le texte d'à côté le dit déjà.
+ * La marque d'un fil dont le worktree a disparu, la seule (#342) : dans l'aperçu d'une
+ * session et en tête du bandeau ; la colonne, qui a des pastilles, en fait un anneau du
+ * même ton. Caution partout (tranché par Tim le 2026-12-03) : rien n'est en panne, mais le
+ * fil ne travaille plus là où il travaillait. `decorative` quand le texte d'à côté le dit
+ * déjà.
  */
 export function WorktreeGoneMark({ size = 12, decorative = false, className }: { size?: number; decorative?: boolean; className?: string }) {
   const t = useTranslate()
@@ -17,7 +19,7 @@ export function WorktreeGoneMark({ size = 12, decorative = false, className }: {
       aria-hidden={decorative ? true : undefined}
       aria-label={decorative ? undefined : label}
       title={decorative ? undefined : label}
-      className={cx('inline-flex shrink-0 text-ink-faint', className)}
+      className={cx('inline-flex shrink-0 text-caution', className)}
       data-worktree-gone-marker={decorative ? undefined : ''}
     >
       <FolderX size={size} />
@@ -31,8 +33,8 @@ export function WorktreeGoneMark({ size = 12, decorative = false, className }: {
  *
  * Le cas courant est un arbre libéré après la fusion de sa branche, par Solera ou par
  * un merge avec `--delete-branch`. Rien n'est en panne : le prochain message le recrée
- * au même chemin, sur une branche de suite. D'où une ligne neutre, sans encadré ni
- * teinte, qui le dit. Les deux autres issues restent, en gestes discrets : *Continuer à
+ * au même chemin, sur une branche de suite. D'où une ligne sans encadré ni teinte, qui
+ * le dit ; seule sa marque est caution, comme partout où un worktree a disparu. Les deux autres issues restent, en gestes discrets : *Continuer à
  * la racine*, et *Archiver*, le travail étant livré. Une seconde ligne, discrète, dit
  * avant le clic si le CLI garde sa session à la racine : une infobulle n'existe pas au
  * doigt.

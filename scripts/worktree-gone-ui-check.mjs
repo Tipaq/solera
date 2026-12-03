@@ -126,7 +126,9 @@ try {
   // Une information, pas une panne : une ligne neutre, sans teinte d'alerte (#316).
   assert.match(await goneNotice.innerText(), /Arbre libéré, son travail est dans la base/)
   assert.match(await goneNotice.innerText(), /ton prochain message le recrée/)
-  assert.equal(await goneNotice.locator('[class*="caution"], [class*="critical"]').count(), 0, 'Pas de teinte d\'alerte')
+  // La marque seule est caution, comme partout ailleurs (#342) ; la ligne reste sans teinte.
+  assert.equal(await goneNotice.locator('[class*="critical"]').count(), 0, 'Pas de teinte d\'erreur')
+  assert.equal(await goneNotice.locator('[class*="caution"]').count(), 1, 'La marque caution, et elle seule')
   assert.doesNotMatch((await goneNotice.getAttribute('class')) ?? '', /caution|critical/)
   await page.screenshot({ path: join(shots, 'worktree-gone.png') })
   await goneNotice.screenshot({ path: join(shots, 'worktree-gone-notice.png') })

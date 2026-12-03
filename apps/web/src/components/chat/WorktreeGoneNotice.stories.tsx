@@ -8,7 +8,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Ce qui s'affiche au-dessus du composer quand le worktree d'une conversation a disparu, le plus souvent libéré après la fusion de sa branche.\n\nRien n'est en panne : le prochain message le recrée au même endroit, sur une branche de suite. D'où une ligne neutre, sans encadré ni teinte. **Continuer à la racine** et **Archiver** restent, en gestes discrets. Une seconde ligne, discrète, dit avant le clic si le CLI garde sa session à la racine (Claude, Codex) ou repart sur une neuve (opencode, grok).",
+          "Ce qui s'affiche au-dessus du composer quand le worktree d'une conversation a disparu, le plus souvent libéré après la fusion de sa branche.\n\nRien n'est en panne : le prochain message le recrée au même endroit, sur une branche de suite. D'où une ligne sans encadré ni teinte ; seule sa marque est caution, comme partout où un worktree a disparu. **Continuer à la racine** et **Archiver** restent, en gestes discrets. Une seconde ligne, discrète, dit avant le clic si le CLI garde sa session à la racine (Claude, Codex) ou repart sur une neuve (opencode, grok).",
       },
     },
   },
