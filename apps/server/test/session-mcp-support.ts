@@ -50,7 +50,7 @@ export async function mcpApp(
   } as unknown as Config
   registerAuthHooks(app, { db, config }, tokens)
   registerErrorHandler(app)
-  const mcp = registerMcpRoutes(app, { db, config }, tokens, tools, services)
+  const mcp = registerMcpRoutes(app, { db, config }, tools, services)
   t.after(() => app.close())
   return { app, tokens, mcp }
 }

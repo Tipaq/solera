@@ -92,18 +92,18 @@ async function harness(t: TestContext) {
   registerConversationRoutes(app, ctx, log, sessions, {} as AgentRegistry, {} as AttachmentStore, {} as WebhookService)
   t.after(() => app.close())
 
-  /** Dépose une demande comme le serveur MCP, datée de `createdAt`, et balaie. */
+  /**
+   * Dépose une demande comme l'outil MCP, traitée à l'appel. Ces genres attendent un
+   * clic : leur ligne reste dans la table, et c'est la nouvelle qu'on relit.
+   */
   const deposit = async (
     kind: 'request_card_change' | 'move_conversation' | 'propose_cards' | 'request_decision',
     payload: Record<string, unknown>,
-    createdAt = Date.now(),
   ) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId: 'project', conversationId: 'session', kind, payload: JSON.stringify(payload), createdAt })
-      .run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
+    const rows = () => db.select().from(agentRequests).where(eq(agentRequests.kind, kind)).all()
+    const before = new Set(rows().map((request) => request.id))
+    await requests.perform({ conversationId: 'session', projectId: 'project', userId: null }, kind, payload)
+    return rows().find((request) => !before.has(request.id))!
   }
 
   const row = (id: string) => db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
@@ -129,23 +129,33 @@ async function harness(t: TestContext) {
   return { db, log, app, requests, card, deposit, row, thread, outcomes, lastEvent, decideFiling, decideCards }
 }
 
-test('une demande de rangement traitée après 5 minutes ne bloque plus les suivantes', async (t) => {
-  const { card, deposit } = await harness(t)
+test('une demande laissée en cours par un arrêt est close au démarrage, et ne bloque plus les suivantes', async (t) => {
+  const { db, app, card, deposit, requests, row } = await harness(t)
   const one = card('Une carte')
   const change = { changes: [{ card: one.number, column: 'done', reason: 'Finie.' }] }
 
-  // Le daemon ne l'a vue qu'au-delà de `STALE_MS` : redémarrage, balayage bloqué.
-  const late = await deposit('request_card_change', change, Date.now() - 6 * 60 * 1000)
-  assert.equal(late.isError, true)
-  // Close, et pas seulement répondue : sans `resolved_at`, elle tenait pour toujours la
-  // place de l'unique demande en attente, sans apparaître nulle part.
-  assert.notEqual(late.resolvedAt, null)
+  // Le serveur s'est arrêté pendant le traitement : la ligne est écrite, jamais réglée.
+  for (const [id, kind, payload] of [
+    ['cut-change', 'request_card_change', change],
+    ['cut-move', 'move_conversation', { project: 'elsewhere' }],
+  ] as const) {
+    db.insert(agentRequests)
+      .values({ id, projectId: 'project', conversationId: 'session', kind, payload: JSON.stringify(payload), createdAt: Date.now() })
+      .run()
+  }
+  requests.start(app.log)
+  t.after(() => requests.stop())
+
+  for (const id of ['cut-change', 'cut-move']) {
+    assert.equal(row(id).isError, true)
+    assert.match(row(id).result ?? '', /interrompue par un redémarrage/)
+    // Close, et pas seulement répondue : sans `resolved_at`, elle tiendrait pour toujours
+    // la place de l'unique demande en attente, sans apparaître nulle part.
+    assert.notEqual(row(id).resolvedAt, null)
+  }
 
   const fresh = await deposit('request_card_change', change)
   assert.equal(fresh.isError, false, fresh.result ?? '')
-
-  const move = await deposit('move_conversation', { project: 'elsewhere' }, Date.now() - 6 * 60 * 1000)
-  assert.notEqual(move.resolvedAt, null)
   const again = await deposit('move_conversation', { project: 'elsewhere' })
   assert.equal(again.isError, false, again.result ?? '')
 })

@@ -79,13 +79,13 @@ async function harness(t: TestContext, policies: Policies, owner = 'owner') {
   const decisions = new Decisions(ctx, log, statusBus)
   const requests = new AgentRequests(ctx, sessions, {} as AgentRegistry, log, decisions)
 
+  // L'outil traite la demande à l'appel ; ces genres attendent une personne, leur ligne
+  // reste donc dans la table, et c'est elle qu'on relit (la nouvelle, pas les précédentes).
   const deposit = async (kind: string, payload: Record<string, unknown>) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId: 'project', conversationId: 'session', kind: kind as never, payload: JSON.stringify(payload), createdAt: Date.now() })
-      .run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
+    const rows = () => db.select().from(agentRequests).where(eq(agentRequests.kind, kind as never)).all()
+    const before = new Set(rows().map((row) => row.id))
+    await requests.perform({ conversationId: 'session', projectId: 'project', userId: null }, kind as never, payload)
+    return rows().find((row) => !before.has(row.id))!
   }
   const journal = () => log.read('session', 0, 1000).map((entry) => entry.event)
 

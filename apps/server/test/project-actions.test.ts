@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +27,7 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerActionRoutes } from '../src/http/routes/actions.js'
 import { probeBwrap } from '../src/environments/confined/bwrap.js'
 import { Environments } from '../src/environments/environments.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 async function harness(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-actions-'))
@@ -68,21 +68,9 @@ async function harness(t: TestContext) {
   registerActionRoutes(app, { db, config } as never, sessions, runner)
   t.after(() => app.close())
 
-  const mcp = async (name: string, args: object) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'agent' },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
-    const deadline = Date.now() + 10000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 50))
-    }
-    child.kill()
-    return JSON.parse(stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
+  const served = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
+  const client = mcpClient(served.app, served.tokens.issue('agent', sessionScope({ conversationId: 'agent', projectId: 'project' })))
+  const mcp = (name: string, args: object) => client.call(name, args)
 
   return { db, dir, config, terminals, runner, app, mcp }
 }

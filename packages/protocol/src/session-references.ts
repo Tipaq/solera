@@ -4,8 +4,7 @@
  * L'identifiant plutôt que le titre ou l'adresse : il survit à un renommage, à
  * l'archivage, et ne dépend ni du nom d'hôte du serveur ni du port du bureau. Le fil
  * l'affiche avec le titre courant ; l'agent qui le reçoit le passe à
- * `read_conversation`. Doit rester d'accord avec `sessionReference` de
- * `apps/server/src/mcp/solera-mcp.mjs`.
+ * `read_conversation`, dont les listes rendent la même forme.
  */
 export function sessionReference(id: string): string {
   return `session:${id}`

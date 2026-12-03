@@ -28,7 +28,7 @@ export function toolOrigin(name: string, presentation?: ToolPresentation): ToolO
   return { kind: match[1] === 'solera' ? 'solera' : 'mcp', server: match[1]!, name: match[2]! }
 }
 
-/** Les outils du serveur `solera`, sous un nom qui se lit (voir `solera-mcp.mjs`). */
+/** Les outils du serveur `solera`, sous un nom qui se lit (voir `apps/server/src/mcp/catalog.ts`). */
 const SOLERA_LABELS: Record<string, MessageKey> = {
   search_history: 'soleraTool.search_history',
   read_conversation: 'soleraTool.read_conversation',

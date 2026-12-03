@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
@@ -46,16 +45,16 @@ test('edit_instructions et write_instructions : mêmes réponses, même ligne é
   const row = () => h.db.select().from(instructions).where(eq(instructions.id, 'project')).get()
 
   set('')()
-  assert.match((await sameCall(author, 'edit_instructions', { old_text: '', new_text: '- Répondre court.' }, set(''))).text, /partie de ce projet, 17 caractères/)
+  assert.match((await sameCall(author, 'edit_instructions', { old_text: '', new_text: '- Répondre court.' })).text, /partie de ce projet, 17 caractères/)
   assert.equal(row()?.content, '- Répondre court.')
   assert.equal(row()?.updatedByConversationId, 'author')
 
   set('a b a')()
-  await sameCall(author, 'edit_instructions', { old_text: 'a', new_text: 'c' }, set('a b a'))
-  await sameCall(author, 'edit_instructions', { old_text: 'a', new_text: 'c', replace_all: true }, set('a b a'))
+  await sameCall(author, 'edit_instructions', { old_text: 'a', new_text: 'c' })
+  await sameCall(author, 'edit_instructions', { old_text: 'a', new_text: 'c', replace_all: true })
   assert.equal(row()?.content, 'c b c')
-  await sameCall(author, 'edit_instructions', { old_text: 'z', new_text: 'c' }, set('a b a'))
-  await sameCall(author, 'write_instructions', { content: 'Tout neuf.' }, set('a b a'))
+  await sameCall(author, 'edit_instructions', { old_text: 'z', new_text: 'c' })
+  await sameCall(author, 'write_instructions', { content: 'Tout neuf.' })
   assert.equal(row()?.content, 'Tout neuf.')
   await sameCall(author, 'write_instructions', { content: 'x'.repeat(40001) })
 
@@ -72,7 +71,7 @@ test('edit_instructions et write_instructions : mêmes réponses, même ligne é
   await sameCall(author, 'write_instructions', { content: 'Non.' })
   const unset = () => h.db.update(projects).set({ instructionsMode: null }).run()
   unset()
-  await sameCall(author, 'write_instructions', { content: 'Oui.' }, unset)
+  await sameCall(author, 'write_instructions', { content: 'Oui.' })
   assert.equal(h.db.select().from(projects).get()?.instructionsMode, 'solera')
 })
 
@@ -88,35 +87,19 @@ test('write_memory et delete_memory : mêmes réponses, mêmes fichiers', async 
     Object.fromEntries(await Promise.all((await readdir(memoryDir)).sort().map(async (file) => [file, await readFile(join(memoryDir, file), 'utf8')])))
 
   const note = '---\nname: port-du-dev\ndescription: "Le serveur de dev écoute sur 5174"\ntype: project\n---\n\n5174.'
-  // `reset` est synchrone : on vide avant chaque côté, à la main.
   await empty()
-  const legacy = await author.legacy.call('write_memory', { file: 'port.md', content: note })
-  const legacyFiles = await files()
-  await empty()
-  const served = await author.served.call('write_memory', { file: 'port.md', content: note })
-  assert.deepEqual(served, legacy)
-  assert.match(served.text, /mémoire du projet, et ajoutée à MEMORY\.md/)
-  assert.deepEqual(await files(), legacyFiles)
-  assert.equal(legacyFiles['MEMORY.md'], '- [port-du-dev](port.md) — Le serveur de dev écoute sur 5174\n')
+  assert.match((await sameCall(author, 'write_memory', { file: 'port.md', content: note })).text, /mémoire du projet, et ajoutée à MEMORY\.md/)
+  assert.deepEqual(await files(), { 'MEMORY.md': '- [port-du-dev](port.md) — Le serveur de dev écoute sur 5174\n', 'port.md': note })
 
   // Réécrite, elle n'est pas réindexée ; un fil libre parle de ses fils libres.
   await sameCall(author, 'write_memory', { file: 'port.md', content: 'Autre.' })
-  const dropOther = () => {
-    rmSync(join(memoryDir, 'autre.md'))
-    writeFileSync(join(memoryDir, 'MEMORY.md'), readFileSync(join(memoryDir, 'MEMORY.md'), 'utf8').replace(/.*\(autre\.md\).*\n/, ''))
-  }
-  assert.match((await sameCall(free, 'write_memory', { file: 'autre.md', content: 'x' }, dropOther)).text, /de tes fils libres, et ajoutée/)
+  assert.match((await sameCall(free, 'write_memory', { file: 'autre.md', content: 'x' })).text, /de tes fils libres, et ajoutée/)
   await sameCall(author, 'write_memory', { file: '../evasion.md', content: 'x' })
   await sameCall(author, 'write_memory', { file: 'long.md', content: 'x'.repeat(100001) })
 
-  const before = await files()
-  const legacyDelete = await author.legacy.call('delete_memory', { file: 'port.md' })
+  await sameCall(author, 'delete_memory', { file: 'port.md' })
   const afterDelete = await files()
-  await empty()
-  await mkdir(memoryDir)
-  for (const [file, content] of Object.entries(before)) await writeFile(join(memoryDir, file), content as string)
-  assert.deepEqual(await author.served.call('delete_memory', { file: 'port.md' }), legacyDelete)
-  assert.deepEqual(await files(), afterDelete)
+  assert.ok(!('port.md' in afterDelete))
   assert.ok(!String(afterDelete['MEMORY.md']).includes('port.md'))
   await sameCall(author, 'delete_memory', { file: 'port.md' })
   await sameCall(author, 'delete_memory', { file: 'a/b.md' })
@@ -131,8 +114,7 @@ test("set_project_image : mêmes réponses, même image, et les listes du web re
 
   const logo = join(h.dir, 'logo.png')
   await writeFile(logo, PNG)
-  const clear = () => h.db.delete(projectImages).run()
-  assert.match((await sameCall(author, 'set_project_image', { path: logo, provisional: true }, clear)).text, /marquée provisoire/)
+  assert.match((await sameCall(author, 'set_project_image', { path: logo, provisional: true })).text, /marquée provisoire/)
   const image = h.db.select().from(projectImages).get()
   assert.equal(image?.mimeType, 'image/png')
   assert.equal(image?.provisional, true)
@@ -220,8 +202,10 @@ test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) 
     await sameCall(author, 'send_session_message', args)
   }
   const sent = rows()
-  assert.equal(sent.length, 4)
-  assert.deepEqual(new Set(sent.map((row) => `${row.fromConversationId}>${row.toConversationId}:${row.kind}:${row.body}`)).size, 2)
+  assert.deepEqual(sent.map((row) => `${row.fromConversationId}>${row.toConversationId}:${row.kind}:${row.body}`), [
+    'author>busy:message:Je prends schema.ts.',
+    'author>idle:message:Fini.',
+  ])
 
   // Retenu : six relances dans l'heure, puis une chaîne de réponses trop longue.
   for (let i = 0; i < 6; i++) {
@@ -245,40 +229,35 @@ test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) 
   assert.match((await sameCall(author, 'broadcast_session_message', { body: 'Je redémarre le service.' })).text, /pour 2 session/)
   assert.deepEqual(
     rows().map((row) => `${row.toConversationId}:${row.kind}`).sort(),
-    ['busy:broadcast', 'busy:broadcast', 'looping:broadcast', 'looping:broadcast'],
+    ['busy:broadcast', 'looping:broadcast'],
   )
   await sameCall(author, 'broadcast_session_message', { body: ' ' })
   await sameCall(author, 'broadcast_session_message', { body: 'x'.repeat(4001) })
 
   // notify_when_done : une seule surveillance ouverte par cible.
-  const clearWatches = () => h.db.delete(sessionWatches).run()
-  assert.match((await sameCall(author, 'notify_when_done', { session: 'busy' }, clearWatches)).text, /Surveillance posée/)
+  assert.match((await sameCall(author, 'notify_when_done', { session: 'busy' })).text, /Surveillance posée/)
   assert.match((await sameCall(author, 'notify_when_done', { session: 'busy' })).text, /déjà posée/)
   await sameCall(author, 'notify_when_done', { session: 'idle' })
   await sameCall(author, 'notify_when_done', { session: 'author' })
   await sameCall(author, 'notify_when_done', { session: 'fantome' })
   h.db.update(conversations).set({ status: 'awaiting_input' }).where(eq(conversations.id, 'idle')).run()
-  assert.match((await sameCall(author, 'notify_when_done', { session: 'idle' }, clearWatches)).text, /attend en ce moment une réponse/)
+  assert.match((await sameCall(author, 'notify_when_done', { session: 'idle' })).text, /attend en ce moment une réponse/)
   assert.deepEqual(
     h.db.select().from(sessionWatches).all().map((watch) => `${watch.watcherConversationId}>${watch.targetConversationId}`),
-    ['author>idle'],
+    ['author>busy', 'author>idle'],
   )
 
   // read_session_messages : l'échange, et les reçus marqués lus des deux côtés.
   h.db.delete(sessionMessages).run()
-  const inbox = () => {
-    h.db.delete(sessionMessages).run()
-    h.db.insert(sessionMessages).values([
-      { id: 'in', projectId: 'project', fromConversationId: 'busy', toConversationId: 'author', kind: 'message', body: 'Tu as fini ?', createdAt: Date.now() - 5 * 60_000 },
-      { id: 'out', projectId: 'project', fromConversationId: 'author', toConversationId: 'busy', kind: 'message', body: 'Oui.', replyTo: 'in', createdAt: Date.now() },
-      { id: 'note', projectId: 'project', fromConversationId: 'idle', toConversationId: 'author', kind: 'broadcast', body: 'Redémarrage.', createdAt: Date.now(), deliveredAt: Date.now(), deliveredVia: 'steer' },
-    ]).run()
-  }
-  inbox()
-  const read = await sameCall(author, 'read_session_messages', {}, inbox)
+  h.db.insert(sessionMessages).values([
+    { id: 'in', projectId: 'project', fromConversationId: 'busy', toConversationId: 'author', kind: 'message', body: 'Tu as fini ?', createdAt: Date.now() - 5 * 60_000 },
+    { id: 'out', projectId: 'project', fromConversationId: 'author', toConversationId: 'busy', kind: 'message', body: 'Oui.', replyTo: 'in', createdAt: Date.now() },
+    { id: 'note', projectId: 'project', fromConversationId: 'idle', toConversationId: 'author', kind: 'broadcast', body: 'Redémarrage.', createdAt: Date.now(), deliveredAt: Date.now(), deliveredVia: 'steer' },
+  ]).run()
+  const read = await sameCall(author, 'read_session_messages', {})
   assert.match(read.text, /\[reçu de busy « Session busy », il y a 5 min, retenu, lu à l'instant\] id in/)
   assert.equal(h.db.select().from(sessionMessages).where(eq(sessionMessages.id, 'in')).get()?.deliveredVia, 'read')
-  await sameCall(author, 'read_session_messages', { with: 'idle' }, inbox)
+  await sameCall(author, 'read_session_messages', { with: 'idle' })
   h.db.delete(sessionMessages).run()
   await sameCall(author, 'read_session_messages', {})
 })
@@ -304,7 +283,7 @@ test('add_card_note : mêmes réponses, la note signée de la session, et le boa
   await sameCall(loose, 'add_card_note', { body: 'Hé.' })
 
   const notes = h.db.select().from(cardNotes).all()
-  assert.equal(notes.length, 4)
+  assert.equal(notes.length, 2)
   assert.ok(notes.every((note) => note.conversationId === 'author' && note.userId === null))
   assert.deepEqual(lists, [{ conversationId: 'author' }, { conversationId: 'author' }])
 })

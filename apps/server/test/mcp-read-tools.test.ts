@@ -154,7 +154,8 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
   // Les éditions : celles du même arbre seulement, par chemin, par nom, ou toutes.
   edit(h, 'busy', 1, 'src/a.ts', 10 * MINUTE)
   edit(h, 'busy', 2, 'src/a.ts', 5 * MINUTE)
-  for (let i = 0; i < 10; i++) edit(h, 'old', 1 + i, `src/f${i}.ts`, 20 * MINUTE, i ? 'modified' : 'created')
+  // Une seconde d'écart : à la même milliseconde, l'ordre de la liste serait celui de SQLite.
+  for (let i = 0; i < 10; i++) edit(h, 'old', 1 + i, `src/f${i}.ts`, 20 * MINUTE + i * 1000, i ? 'modified' : 'created')
   edit(h, 'recent', 1, 'src/a.ts', MINUTE)
   edit(h, 'looping', 1, 'docs/ancien.md', 5 * 60 * MINUTE, 'deleted')
   await sameCall(author, 'find_file_edits', {})
@@ -166,7 +167,7 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
   h.db.update(conversations).set({ status: 'idle' }).run()
   await sameCall(author, 'find_file_edits', { within_minutes: 30 })
   for (let i = 0; i < 45; i++) h.conversation(`many-${i}`)
-  for (let i = 0; i < 45; i++) edit(h, `many-${i}`, 1, 'src/a.ts', MINUTE)
+  for (let i = 0; i < 45; i++) edit(h, `many-${i}`, 1, 'src/a.ts', MINUTE + (i + 1) * 1000)
   assert.match((await sameCall(author, 'find_file_edits', { path: 'src/a.ts' })).text, /Liste plafonnée à 40/)
   // Une session inconnue n'a pas d'arbre : elle voit tous ceux du projet.
   await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'stranger' })), 'find_file_edits', { path: 'src/a.ts' })
@@ -388,7 +389,7 @@ test("l'attente d'un Storybook qui démarre cède à l'annulation", async (t) =>
   await sb.state({ status: 'starting' })
   const controller = new AbortController()
   const ctx = {
-    caller: { kind: 'session', grant: { id: 'g', conversationId: 'author', scope: sessionScope({ projectId: 'project', conversationId: 'author', designSystemState: sb.file }) }, secret: '' },
+    caller: { kind: 'session', grant: { id: 'g', conversationId: 'author', scope: sessionScope({ projectId: 'project', conversationId: 'author', designSystemState: sb.file }) } },
     app: { db: h.db },
     services: {},
     signal: controller.signal,

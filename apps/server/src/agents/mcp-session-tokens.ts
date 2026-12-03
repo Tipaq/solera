@@ -19,19 +19,16 @@ import type { McpSessionScope } from './mcp-builtin.js'
 export const MCP_SESSION_TOKEN_PREFIX = 'solera_mcp_'
 
 export interface McpSessionGrant {
-  /** Identifiant non secret, qui sert de propriétaire au process du relais. */
+  /** Identifiant non secret, que le SDK MCP reçoit comme `clientId`. */
   id: string
   conversationId: string
   scope: McpSessionScope
 }
 
-type RevokeListener = (grantIds: string[]) => void
-
 export class McpSessionTokens {
   private readonly bySecret = new Map<string, McpSessionGrant>()
   /** Par conversation, le secret de chaque portée émise : la clé est la portée sérialisée. */
   private readonly byConversation = new Map<string, Map<string, string>>()
-  private readonly listeners: RevokeListener[] = []
 
   /**
    * Le jeton d'une portée, le même tant qu'elle ne change pas.
@@ -80,19 +77,7 @@ export class McpSessionTokens {
     this.byConversation.delete(conversationId)
     const secrets = [...(issued?.values() ?? [])]
     return () => {
-      const grantIds: string[] = []
-      for (const secret of secrets) {
-        const grant = this.bySecret.get(secret)
-        if (!grant) continue
-        grantIds.push(grant.id)
-        this.bySecret.delete(secret)
-      }
-      if (grantIds.length === 0) return
-      for (const listener of this.listeners) listener(grantIds)
+      for (const secret of secrets) this.bySecret.delete(secret)
     }
-  }
-
-  onRevoke(listener: RevokeListener): void {
-    this.listeners.push(listener)
   }
 }

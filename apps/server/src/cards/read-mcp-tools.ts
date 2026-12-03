@@ -9,7 +9,7 @@ import { ago } from '../text.js'
 
 /**
  * `list_cards` et `read_card`, servis par le serveur (ADR 0004) : mêmes noms, paramètres
- * et textes que l'ancien `.mjs`, sur des requêtes bornées.
+ * et textes que l'ancien serveur MCP, sur des requêtes bornées.
  */
 
 /**
@@ -142,7 +142,7 @@ export const listCardsTool = defineTool({
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    // Annoncée comme le `.mjs` ; une valeur inconnue rend tout le board, comme lui.
+    // Annoncée fermée ; une valeur inconnue rend tout le board, comme avant le portage.
     column: listedAs(
       z.string().describe("Ne rendre que cette colonne. Omettre pour tout le board, terminé et abandonné compris."),
       { type: 'string', enum: ['todo', 'in_progress', 'review', 'done', 'abandoned'] },

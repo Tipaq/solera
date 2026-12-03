@@ -13,8 +13,8 @@ import { defineTool, toolText } from '../src/mcp/tools.js'
 import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 /**
- * Le socle de l'ADR 0004 : le serveur répond lui-même au MCP avec le SDK v2, sert les
- * outils portés et relaie les autres à l'ancien `.mjs`.
+ * Le socle de l'ADR 0004 : le serveur répond lui-même au MCP avec le SDK v2, et ne sert
+ * que les outils de son catalogue.
  */
 
 async function database(t: TestContext) {
@@ -38,15 +38,6 @@ const echo = defineTool({
     toolText(`${prefix} ${caller.kind === 'session' ? caller.grant.conversationId : caller.user.username}`),
 })
 
-/** Porté, et pris à l'ancien : `list_sessions` vient de la famille du socle. */
-const listSessions = defineTool({
-  name: 'list_sessions',
-  description: 'Version portée.',
-  family: 'soleraMcp',
-  schema: z.object({}),
-  handler: () => toolText('servi par le serveur'),
-})
-
 const decide = defineTool({
   name: 'request_decision',
   description: 'Réservé à la famille decisions.',
@@ -58,20 +49,18 @@ const decide = defineTool({
 async function harness(t: TestContext, scope: Partial<Parameters<typeof sessionScope>[0]> = {}) {
   const { db, dbPath } = await database(t)
   const tokens = new McpSessionTokens()
-  const { app, mcp } = await mcpApp(t, db, dbPath, tokens, [echo, listSessions, decide])
+  const { app } = await mcpApp(t, db, dbPath, tokens, [echo, decide])
   const token = tokens.issue('conv', sessionScope({ projectId: 'project', conversationId: 'conv', ...scope }))
-  const owner = `session:${tokens.resolve(token)!.id}`
-  return { app, mcp, token, owner, ...mcpClient(app, token) }
+  return { app, token, ...mcpClient(app, token) }
 }
 
 const MODERN = '2026-07-28'
 const modernMeta = { 'io.modelcontextprotocol/protocolVersion': MODERN, 'io.modelcontextprotocol/clientCapabilities': {} }
 
-test('serveur MCP : un outil porté est servi sans lancer l ancien serveur', async (t) => {
+test('serveur MCP : un outil est servi avec la portée du jeton', async (t) => {
   const h = await harness(t)
   const result = await h.call('echo_conversation', { prefix: 'conversation' })
   assert.equal(result.text, 'conversation conv')
-  assert.equal(h.mcp.relay.running(h.owner), 0)
 
   // Le schéma zod 4 est vérifié avant le handler, et l'erreur revient au modèle.
   const refused = await h.call('echo_conversation', {})
@@ -79,19 +68,20 @@ test('serveur MCP : un outil porté est servi sans lancer l ancien serveur', asy
   assert.match(refused.text, /prefix/)
 })
 
-test('serveur MCP : le catalogue garde l ordre du .mjs et filtre par famille', async (t) => {
+test('serveur MCP : le catalogue filtre par famille, et rien d autre n existe', async (t) => {
   const h = await harness(t)
   const tools = await h.tools()
   const names = tools.map((tool) => tool.name)
-  // Le porté prend la place de l'ancien, une seule fois.
-  assert.equal(names.filter((name) => name === 'list_sessions').length, 1)
-  assert.equal(tools.find((tool) => tool.name === 'list_sessions')?.description, 'Version portée.')
-  assert.equal((await h.call('list_sessions')).text, 'servi par le serveur')
-  // Le nouveau, en fin de liste, avec son schéma JSON tiré de zod.
+  assert.deepEqual(names, ['echo_conversation'])
+  // Un outil hors du catalogue est inconnu : plus rien ne le relaie.
+  const unknown = await h.call('list_sessions')
+  assert.equal(unknown.isError, true)
+  assert.match(unknown.text, /Outil inconnu : list_sessions/)
+  // Le schéma JSON tiré de zod.
   const listed = tools.find((tool) => tool.name === 'echo_conversation')!
   assert.equal(listed.inputSchema.properties.prefix?.description, 'Devant la réponse.')
   assert.deepEqual(listed.inputSchema.required, ['prefix'])
-  // Famille fermée : ni listé, ni servi, ni relayé.
+  // Famille fermée : ni listé, ni servi.
   assert.ok(!names.includes('request_decision'))
   assert.equal((await h.call('request_decision')).isError, true)
 
@@ -128,13 +118,6 @@ test('serveur MCP : un client 2026-07-28 est servi sans initialize', async (t) =
   assert.equal(called.statusCode, 200, called.body)
   assert.equal(called.json().result.content[0].text, 'moderne conv')
 
-  const relayed = await post(
-    { id: 3, method: 'tools/call', params: { name: 'list_cards', arguments: {}, _meta: modernMeta } },
-    'tools/call',
-    'list_cards',
-  )
-  assert.equal(relayed.statusCode, 200, relayed.body)
-  assert.equal(relayed.json().result.isError, undefined, relayed.body)
 })
 
 test('serveur MCP : un client 2025 qui accepte le flux le reçoit en SSE', async (t) => {

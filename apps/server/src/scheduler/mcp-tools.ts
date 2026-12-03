@@ -14,7 +14,7 @@ import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 /**
  * `schedule_task`, servi par le serveur (ADR 0004) : la tâche planifiée qu'une session
  * crée comme le ferait le formulaire de l'interface. Nom, paramètres et textes sont ceux
- * de l'ancien `solera-mcp.mjs`, mode global compris, avec son paramètre `project`.
+ * de l'ancien serveur MCP, mode global compris, avec son paramètre `project`.
  */
 
 export const scheduleTaskTool = defineTool({

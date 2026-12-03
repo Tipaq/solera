@@ -128,43 +128,37 @@ import {
 import type { SessionManager } from './session-manager.js'
 
 /**
- * Traite les demandes que les sessions adressent au daemon par le serveur MCP :
+ * Traite les demandes que les sessions adressent au daemon par leurs outils MCP :
  * lancer une autre session, créer une carte, planifier une tâche, lire le catalogue des
  * modèles, déclarer un projet, demander le rangement d'une conversation ou celui de
  * cartes du board, demander une décision.
  *
- * Le serveur MCP n'a que la base. Il dépose la demande et attend que ce balayage y
- * écrive le résultat ; plus court que celui du relais, parce qu'ici un agent est
- * suspendu à la réponse.
+ * L'outil MCP appelle `perform`, qui traite la demande tout de suite (ADR 0004). La
+ * table ne garde que ce qui doit survivre à l'appel : les lancements, les projets
+ * déclarés, et les demandes qui attendent une personne.
  *
- * Les deux rangements font exception à ce rythme : l'agent apprend tout de suite que sa
- * demande est déposée, et c'est un clic, plus tard, qui l'accorde.
+ * Les rangements sont de celles-là : l'agent apprend tout de suite que sa demande est
+ * déposée, et c'est un clic, plus tard, qui l'accorde.
  *
  * Pour une **conversation**, la promesse vit alors dans la ligne (`accepted_at`) et non
- * en mémoire, pour survivre à un redémarrage du serveur, et c'est ce même balayage qui
+ * en mémoire, pour survivre à un redémarrage du serveur, et c'est le balayage qui
  * l'applique — il tente, et le refus de `releaseRunner` devient la condition de réessai :
  * le déplacement a lieu dès que la conversation se tait.
  *
- * Une **décision** suit le même rythme : déposée tout de suite, tranchée plus tard par la
- * route, et c'est ce balayage qui la fait échoir ou la retire d'une session archivée
+ * Une **décision** aussi : déposée tout de suite, tranchée plus tard par la route, et
+ * c'est le balayage qui la fait échoir ou la retire d'une session archivée
  * (`decisions/decisions.ts`).
  *
  * Pour des **cartes**, rien à attendre ni à relâcher : le clic applique lui-même, dans
- * une transaction, et ce balayage ne revoit jamais la demande. C'est le seul écart de
+ * une transaction, et le balayage ne revoit jamais la demande. C'est le seul écart de
  * fond entre les deux, et il vient de ce qu'une carte n'héberge aucun process.
  *
  * Toutes les réponses sont du texte rédigé pour le modèle, en français comme le reste
  * des outils : c'est lui qui les lit, et une erreur doit lui dire quoi corriger.
  */
 
-const POLL_MS = 500
-
-/**
- * Au-delà, une demande n'est plus traitée : le serveur MCP qui l'attendait a rendu la
- * main depuis longtemps, et lancer une session dont personne n'a l'identifiant serait
- * pire que ne rien lancer.
- */
-const STALE_MS = 5 * 60 * 1000
+/** Le rythme du balayage : les rangements accordés, les décisions échues, les PR à fusionner. */
+const SWEEP_MS = 500
 
 /** Les genres qui, une fois déposés, attendent le clic d'une personne. */
 const AWAITS_CLICK = new Set<AgentRequestRow['kind']>(AWAITING_KINDS)
@@ -285,7 +279,7 @@ export const AGENT_CARD_TARGETS = [...AGENT_CARD_COLUMNS, 'to_clarify'] as const
 /**
  * Qui demande : une session, ou un compte sans session.
  *
- * Le second cas est celui du serveur MCP en mode global, branché de l'extérieur sur
+ * Le second cas est celui du MCP en mode global, un client branché de l'extérieur sur
  * toute l'instance (`docs/mcp.md`) : la demande porte un `user_id` et une conversation
  * vide. Il a l'`id` vide, pas de worktree ni de tâche d'origine, et tout ce qui tient à
  * une session (chaîne de lancements, note de provenance) ne s'y applique pas. Un `Pick`
@@ -414,7 +408,8 @@ export class AgentRequests {
     this.logger = logger
     this.decisions?.setLogger(logger)
     this.parentPullRequests?.setLogger(logger)
-    this.timer = setInterval(() => void this.sweep(), POLL_MS)
+    this.closeInterrupted()
+    this.timer = setInterval(() => void this.sweep(), SWEEP_MS)
     this.timer.unref()
   }
 
@@ -427,27 +422,6 @@ export class AgentRequests {
     if (this.busy) return
     this.busy = true
     try {
-      const pending = this.ctx.db
-        .select()
-        .from(agentRequests)
-        .where(isNull(agentRequests.settledAt))
-        .orderBy(asc(agentRequests.createdAt))
-        .limit(20)
-        .all()
-
-      for (const request of pending) {
-        if (this.performing.has(request.id)) continue
-        if (request.createdAt < Date.now() - STALE_MS) {
-          // Une demande qui attend un clic se ferme aussi : sans `resolved_at`, elle
-          // tiendrait pour toujours la place de l'unique demande en attente de la
-          // conversation, sans jamais apparaître nulle part (#119).
-          if (AWAITS_CLICK.has(request.kind)) this.closeFiling(request.id)
-          this.settle(request, "Demande expirée : Solera ne l'a pas traitée à temps.", true)
-          continue
-        }
-        await this.run(request)
-      }
-
       this.withdrawOrphans()
       await this.applyFilings()
       // Les échéances des décisions, sur le même balayage que les rangements accordés :
@@ -465,11 +439,10 @@ export class AgentRequests {
   }
 
   /**
-   * Traite tout de suite la demande d'un outil MCP que le serveur sert lui-même (ADR 0004),
-   * sans passer par le balayage : même traitement, même texte rendu.
+   * Traite la demande d'un outil MCP, et rend le texte que l'agent lira.
    *
    * La ligne n'est écrite que pour les genres dont la base garde la trace après coup
-   * (`RECORDED_KINDS`) ; elle reste hors du balayage tant que l'appel court.
+   * (`RECORDED_KINDS`).
    */
   async perform(
     origin: AgentRequestOrigin,
@@ -494,18 +467,23 @@ export class AgentRequests {
       answer: null,
       worktreePath: null,
     }
-    if (!RECORDED_KINDS.has(kind)) return this.run(request)
-    this.ctx.db.insert(agentRequests).values(request).run()
-    this.performing.add(request.id)
-    try {
-      return await this.run(request)
-    } finally {
-      this.performing.delete(request.id)
-    }
+    if (RECORDED_KINDS.has(kind)) this.ctx.db.insert(agentRequests).values(request).run()
+    return this.run(request)
   }
 
-  /** Les demandes que `perform` traite en ce moment : le balayage ne les reprend pas. */
-  private readonly performing = new Set<string>()
+  /**
+   * Ferme les demandes qu'un arrêt du serveur a laissées en cours de traitement. Une
+   * demande qui attend un clic se ferme aussi : sans `resolved_at`, elle tiendrait pour
+   * toujours la place de l'unique demande en attente de la conversation, sans jamais
+   * apparaître nulle part (#119).
+   */
+  private closeInterrupted(): void {
+    const interrupted = this.ctx.db.select().from(agentRequests).where(isNull(agentRequests.settledAt)).all()
+    for (const request of interrupted) {
+      if (AWAITS_CLICK.has(request.kind)) this.closeFiling(request.id)
+      this.settle(request, 'Demande interrompue par un redémarrage de Solera.', true)
+    }
+  }
 
   /** Traite la demande et y écrit le résultat ; une erreur devient le texte rendu à l'agent. */
   private async run(request: AgentRequestRow): Promise<AgentRequestOutcome> {
@@ -612,10 +590,10 @@ export class AgentRequests {
   }
 
   /**
-   * Une demande du serveur MCP en mode global : un compte, pas de session.
+   * Une demande du mode global : un compte, pas de session.
    *
-   * Le serveur MCP a déjà borné le compte à ses projets ; le daemon revérifie ce que la
-   * base seule peut garantir, à savoir que le compte voit le projet visé, comme le fait
+   * L'outil a déjà borné le compte aux projets du jeton (`globalVariant`) ; le service
+   * revérifie ce que la base seule peut garantir, à savoir que le compte voit le projet visé, comme le fait
    * `loadProjectForToken` pour l'API. Voir suffit, comme dans l'interface : un membre
    * d'un projet partagé y crée des cartes, y lance des sessions et y planifie des tâches
    * sans en être propriétaire. Les rangements et les décisions sont refusés : ce
@@ -1843,8 +1821,8 @@ export class AgentRequests {
   /**
    * Les deux outils de rangement sont une portée accordée, pas une capacité par défaut.
    *
-   * Vérifié ici et pas seulement à la liste des outils du serveur MCP : c'est la base qui
-   * tranche, et le serveur, lui, n'est qu'un process lancé par le CLI.
+   * Vérifié ici et pas seulement à la liste des outils (`McpSessionScope`) : la portée du
+   * jeton date du lancement du CLI, et c'est la base qui tranche.
    */
   private assertFilingAllowed(requester: ConversationRow): AgentRequestPolicy {
     if (!this.ctx.config.mcp.projectFiling) {
@@ -2197,8 +2175,8 @@ export class AgentRequests {
   /**
    * `request_card_change` est une portée accordée, pas une capacité par défaut.
    *
-   * Vérifié ici et pas seulement à la liste des outils du serveur MCP : c'est la base qui
-   * tranche, et le serveur, lui, n'est qu'un process lancé par le CLI.
+   * Vérifié ici et pas seulement à la liste des outils (`McpSessionScope`) : la portée du
+   * jeton date du lancement du CLI, et c'est la base qui tranche.
    */
   private assertCardFilingAllowed(requester: ConversationRow): AgentRequestPolicy {
     if (!this.ctx.config.mcp.cardFiling) {

@@ -11,7 +11,10 @@ import type { McpCaller } from './tools.js'
  * drapeau, rien ne se traduit.
  */
 export interface SessionPaths {
-  /** Le fichier de l'hôte que la session désigne, résolu. Tel quel hors de `/mnt/<lecteur>`. */
+  /**
+   * Le fichier de l'hôte que la session désigne : `/mnt/c/…` devient `C:\…`, déjà absolu
+   * sur l'hôte Windows ; tout autre chemin est résolu.
+   */
   onHost(seen: string): string
   /** Un chemin de l'hôte tel que la session le voit : `C:\…` devient `/mnt/c/…`. */
   seen(onHost: string): string
@@ -20,7 +23,9 @@ export interface SessionPaths {
 export function sessionPaths(caller: McpCaller): SessionPaths {
   const mounted = caller.kind === 'session' && caller.grant.scope.mountedDrives
   return {
-    onHost: (seen) => resolve(mounted ? (hostPathOf(seen, 'win32') ?? seen) : seen),
+    // Résoudre `C:\…` hors de Windows le collerait au dossier courant : le journal, qui
+    // garde les chemins de l'hôte, ne le reconnaîtrait plus.
+    onHost: (seen) => (mounted ? hostPathOf(seen, 'win32') : null) ?? resolve(seen),
     // Seul un chemin à lettre de lecteur se traduit : `containerPathOf` résoudrait un
     // chemin relatif ou POSIX contre le lecteur courant.
     seen: (onHost) => (mounted && /^[A-Za-z]:(?:[\\/]|$)/.test(onHost) ? (containerPathOf(onHost, 'win32') ?? onHost) : onHost),

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +14,7 @@ import type { Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerCardRoutes } from '../src/http/routes/cards.js'
 import { registerAttachmentRoutes } from '../src/http/routes/attachments.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 
 async function harness(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-card-files-'))
@@ -69,13 +69,11 @@ test('ticket files: upload, project permissions, agent read, orphan protection a
 
   db.update(attachments).set({ createdAt: 1 }).where(eq(attachments.id, file.id)).run()
   assert.equal(await store.purgeOrphans(), 0, 'An old ticket attachment is not an abandoned upload')
-  const mcp = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-    env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project' }, encoding: 'utf8',
-    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_card', arguments: { number: card.number } } }) + '\n', timeout: 10000,
-  })
-  assert.equal(mcp.status, 0, mcp.stderr)
-  assert.ok(mcp.stdout.includes(row.storagePath), mcp.stdout)
-  assert.ok(mcp.stdout.includes('brief.md'))
+  const mcp = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'c' }))
+  const read = await mcp.call('read_card', { number: card.number })
+  assert.equal(read.isError, undefined, read.text)
+  assert.ok(read.text.includes(row.storagePath), read.text)
+  assert.ok(read.text.includes('brief.md'))
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/cards/not-this-card/attachments/${file.id}` })).statusCode, 404)
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/cards/${card.id}/attachments/${file.id}`, headers: { 'x-user': 'other' } })).statusCode, 204)
   assert.equal(store.get(file.id), undefined)

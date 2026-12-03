@@ -28,8 +28,7 @@ import type { McpTool } from './tools.js'
 
 /**
  * Ce que sert un jeton d'API de portée `mcp` (`docs/mcp.md`), dans l'ordre de sa liste :
- * `list_projects` d'abord, les gestes sur une session à la fin. Le mode global ne passe
- * jamais par le relais.
+ * `list_projects` d'abord, les gestes sur une session à la fin.
  */
 export const GLOBAL_TOOLS: readonly McpTool[] = [
   listProjectsTool,
@@ -53,11 +52,10 @@ export const GLOBAL_TOOLS: readonly McpTool[] = [
 ]
 
 /**
- * Les outils que le serveur sert lui-même. Chacun est déclaré dans son domaine avec
- * `defineTool` et ajouté ici ; pour une session, tout autre nom part à l'ancien `.mjs`
- * par le relais. Ordre de portage : ADR 0004.
+ * Les outils MCP de Solera. Chacun est déclaré dans son domaine avec `defineTool` et
+ * ajouté ici, dans l'ordre où `tools/list` les annonce.
  */
-export const PORTED_TOOLS: readonly McpTool[] = [
+export const MCP_TOOLS: readonly McpTool[] = [
   ...SESSION_TOOLS,
   ...REVIEW_TOOLS,
   requestDecisionTool,

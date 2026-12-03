@@ -11,7 +11,7 @@ import { DESIGN_SYSTEM_LINE, type StorybookState } from './storybooks.js'
 /**
  * Les outils du design system lié, servis par le serveur (ADR 0004) : `list_components`,
  * `read_component`, `read_ds_page` et `show_prototype`, avec les noms, paramètres et
- * textes de l'ancien `.mjs`.
+ * textes de l'ancien serveur MCP.
  *
  * Ils lisent le Storybook que le serveur tient lancé (`storybooks.ts`), par son fichier
  * d'état et ses manifestes : relus à chaque appel, le serveur de dev les recalculant
@@ -46,7 +46,7 @@ interface DocPage {
   content?: string
 }
 
-/** Les deux manifestes de Storybook, lus sans schéma comme le faisait le `.mjs`. */
+/** Les deux manifestes de Storybook, lus sans schéma. */
 interface Manifest {
   data: { components?: Record<string, ComponentEntry>; docs?: Record<string, DocPage> }
   state: StorybookState

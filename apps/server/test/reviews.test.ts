@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -34,6 +33,7 @@ import { ESCALATION_OPTIONS } from '../src/reviews/reviews.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { Environments } from '../src/environments/environments.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 
 /**
  * La revue d'une PR de carte (#68), de `request_review` au verdict et au plafond.
@@ -156,26 +156,15 @@ async function harness(t: TestContext, { parent = false }: { parent?: boolean } 
   const decisions = new Decisions(ctx, log, bus, { dispatch: async () => {} })
   const requests = new AgentRequests(ctx, sessions, registry, log, decisions, undefined, undefined, { forge })
 
-  const call = async (conversationId: string, kind: 'request_review' | 'submit_review', payload: object) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId: 'project', conversationId, kind, payload: JSON.stringify(payload), createdAt: Date.now() })
-      .run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
-  }
+  /** L'appel de l'outil, traité sur-le-champ : ce qu'il rend est ce que l'agent lit. */
+  const call = (conversationId: string, kind: 'request_review' | 'submit_review', payload: Record<string, unknown>) =>
+    requests.perform({ conversationId, projectId: 'project', userId: null }, kind, payload)
   const review = () => db.select().from(cardReviews).get()!
   const inbox = (to: string) =>
     db.select().from(sessionMessages).where(eq(sessionMessages.toConversationId, to)).orderBy(asc(sessionMessages.createdAt)).all()
-  const tools = (conversationId: string) => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: conversationId, SOLERA_MCP_MEMORY: '' },
-      encoding: 'utf8', timeout: 10000,
-      input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`,
-    })
-    assert.equal(run.status, 0, run.stderr)
-    return (JSON.parse(run.stdout).result as { tools: { name: string }[] }).tools.map((tool) => tool.name)
-  }
+  // Le catalogue tel que le liste la route MCP, pour la portée d'une session de ce projet.
+  const tools = async (conversationId: string) =>
+    (await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId }))).toolNames()
 
   return { db, repo, origin, pr, commit, sent, call, review, inbox, tools, decisions, requests, merged, failMerge, opened, failOpen }
 }
@@ -184,8 +173,8 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
   const { db, sent, call, review, tools } = await harness(t)
 
   const asked = await call(AUTHOR, 'request_review', { pr: '42' })
-  assert.equal(asked.isError, false, asked.result ?? '')
-  assert.match(asked.result ?? '', /tour 1 sur 3/)
+  assert.equal(asked.isError, false, asked.text)
+  assert.match(asked.text, /tour 1 sur 3/)
 
   const row = review()
   assert.equal(row.state, 'reviewing')
@@ -200,10 +189,10 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
   assert.match(sent[0]!.text, /submit_review/)
 
   // Chacune ne voit que son bout de la boucle.
-  const forAuthor = tools(AUTHOR)
+  const forAuthor = await tools(AUTHOR)
   assert.ok(forAuthor.includes('request_review'))
   assert.ok(!forAuthor.includes('submit_review'))
-  const forReviewer = tools(reviewer.id)
+  const forReviewer = await tools(reviewer.id)
   assert.ok(forReviewer.includes('submit_review'))
   assert.ok(!forReviewer.includes('request_review'))
 
@@ -214,7 +203,7 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
 
   const again = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(again.isError, true)
-  assert.match(again.result ?? '', /déjà en cours/)
+  assert.match(again.text, /déjà en cours/)
 })
 
 test('revue : refusée hors carte, sur une autre branche, ou avant la poussée', async (t) => {
@@ -222,18 +211,18 @@ test('revue : refusée hors carte, sur une autre branche, ou avant la poussée',
 
   const loose = await call(LOOSE, 'request_review', { pr: '42' })
   assert.equal(loose.isError, true)
-  assert.match(loose.result ?? '', /aucune carte/)
+  assert.match(loose.text, /aucune carte/)
 
   pr.head = 'feat/autre'
   const elsewhere = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(elsewhere.isError, true)
-  assert.match(elsewhere.result ?? '', /feat\/autre/)
+  assert.match(elsewhere.text, /feat\/autre/)
 
   pr.head = 'feat/7-monter-vite'
   await commit('trois\n')
   const unpushed = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(unpushed.isError, true)
-  assert.match(unpushed.result ?? '', /Pousse/)
+  assert.match(unpushed.text, /Pousse/)
 
   assert.equal(db.select().from(cardReviews).all().length, 0, 'Aucune revue ouverte par un refus')
 })
@@ -253,17 +242,17 @@ test('revue : une session lancée à la racine fait relire le worktree créé pa
   // Sans rattachement, l'arbre n'est pas le sien.
   const stranger = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(stranger.isError, true)
-  assert.match(stranger.result ?? '', /ton arbre est sur « main »/)
+  assert.match(stranger.text, /ton arbre est sur « main »/)
 
   db.insert(conversationPaths).values({ conversationId: AUTHOR, path: tree, lastTs: now }).run()
   await writeFile(join(tree, 'a.txt'), 'brouillon\n')
   const dirty = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(dirty.isError, true, 'L’état vérifié est celui du worktree, pas de la racine')
-  assert.match(dirty.result ?? '', /non commitées/)
+  assert.match(dirty.text, /non commitées/)
   git(tree, 'checkout', '-q', 'a.txt')
 
   const asked = await call(AUTHOR, 'request_review', { pr: '42' })
-  assert.equal(asked.isError, false, asked.result ?? '')
+  assert.equal(asked.isError, false, asked.text)
   assert.equal(pr.headSha, git(tree, 'rev-parse', 'HEAD'))
   const reviewer = db.select().from(conversations).where(eq(conversations.id, review().reviewerConversationId!)).get()!
   assert.equal(reviewer.worktreeId, 'tree', 'La revue est lancée dans le worktree de la PR')
@@ -278,23 +267,23 @@ test('revue : corrections, nouveau tour, puis vert qui range la carte « à vér
   assert.equal(intruder.isError, true, "L'auteure ne rend pas son propre verdict")
 
   const changes = await call(reviewer, 'submit_review', { verdict: 'changes', summary: 'Le cas vide plante.' })
-  assert.equal(changes.isError, false, changes.result ?? '')
+  assert.equal(changes.isError, false, changes.text)
   assert.equal(review().state, 'changes')
   assert.match(inbox(AUTHOR).at(-1)!.body, /Le cas vide plante/)
 
   const same = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(same.isError, true)
-  assert.match(same.result ?? '', /déjà été relu/)
+  assert.match(same.text, /déjà été relu/)
 
   pr.headSha = await commit('corrigé\n')
   const round2 = await call(AUTHOR, 'request_review', { pr: '42' })
-  assert.equal(round2.isError, false, round2.result ?? '')
+  assert.equal(round2.isError, false, round2.text)
   assert.equal(review().round, 2)
   assert.equal(review().state, 'reviewing')
   assert.match(inbox(reviewer).at(-1)!.body, /tour 2 sur 3/)
 
   const approve = await call(reviewer, 'submit_review', { verdict: 'approve', summary: 'Tout est traité.' })
-  assert.equal(approve.isError, false, approve.result ?? '')
+  assert.equal(approve.isError, false, approve.text)
   assert.equal(review().state, 'approved')
   assert.equal(review().reviewedSha, pr.headSha)
   assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'review')
@@ -313,10 +302,10 @@ test('revue : au plafond, une décision part, et « un tour de plus » relève l
     if (round > 1) {
       pr.headSha = await commit(`tour ${round}\n`)
       const asked = await call(AUTHOR, 'request_review', { pr: '42' })
-      assert.equal(asked.isError, false, asked.result ?? '')
+      assert.equal(asked.isError, false, asked.text)
     }
     const verdict = await call(reviewer, 'submit_review', { verdict: 'changes', summary: `Encore faux au tour ${round}.` })
-    assert.equal(verdict.isError, false, verdict.result ?? '')
+    assert.equal(verdict.isError, false, verdict.text)
   }
 
   const escalated = review()
@@ -334,11 +323,11 @@ test('revue : au plafond, une décision part, et « un tour de plus » relève l
   assert.equal(blocked.isError, true)
   const early = await call(reviewer, 'submit_review', { verdict: 'approve', summary: 'ok' })
   assert.equal(early.isError, true)
-  assert.match(early.result ?? '', /pas encore tranché/)
+  assert.match(early.text, /pas encore tranché/)
 
   await decisions.answer('owner', escalated.decisionId!, { option: ESCALATION_OPTIONS.again, text: '' })
   const extra = await call(reviewer, 'submit_review', { verdict: 'changes', summary: 'Dernière chose.' })
-  assert.equal(extra.isError, false, extra.result ?? '')
+  assert.equal(extra.isError, false, extra.text)
   assert.equal(review().state, 'changes')
   assert.equal(review().maxRounds, 4)
 })
@@ -350,13 +339,13 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
 
   const wrong = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(wrong.isError, true)
-  assert.match(wrong.result ?? '', /gh pr edit 42 --base jalon\/6-jalon-vite/)
+  assert.match(wrong.text, /gh pr edit 42 --base jalon\/6-jalon-vite/)
   assert.equal(db.select().from(cards).where(eq(cards.id, 'parent')).get()!.branch, PARENT_BRANCH)
   assert.equal(git(origin, 'rev-parse', PARENT_BRANCH), git(repo, 'rev-parse', 'main'), 'Poussée depuis la branche par défaut')
 
   pr.base = PARENT_BRANCH
   const asked = await call(AUTHOR, 'request_review', { pr: '42' })
-  assert.equal(asked.isError, false, asked.result ?? '')
+  assert.equal(asked.isError, false, asked.text)
   assert.equal(review().base, PARENT_BRANCH)
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
@@ -371,7 +360,7 @@ test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tai
 
   db.update(conversations).set({ status: 'running' }).where(eq(conversations.id, AUTHOR)).run()
   const approve = await call(reviewer, 'submit_review', { verdict: 'approve', summary: 'Rien à redire.' })
-  assert.equal(approve.isError, false, approve.result ?? '')
+  assert.equal(approve.isError, false, approve.text)
   assert.equal(review().state, 'to_merge')
   assert.equal(merged.length, 0, 'Pas de fusion sous une session qui travaille')
   assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'in_progress')
@@ -404,7 +393,7 @@ test('revue : une fusion refusée par la forge le dit, et un nouveau commit repa
 
   pr.headSha = await commit('rebasé\n')
   const again = await call(AUTHOR, 'request_review', { pr: '42' })
-  assert.equal(again.isError, false, again.result ?? '')
+  assert.equal(again.isError, false, again.text)
   assert.equal(review().state, 'reviewing')
   assert.equal(review().round, 2)
 })
@@ -420,6 +409,8 @@ test('jalon : les enfants closes, Solera ouvre la PR de la parente vers la branc
   pr.base = PARENT_BRANCH
   await call(AUTHOR, 'request_review', { pr: '42' })
   await call(review().reviewerConversationId!, 'submit_review', { verdict: 'approve', summary: 'ok' })
+  // Le verdict est rendu à l'appel ; la fusion, elle, attend le balayage.
+  await requests.sweep()
   assert.equal(merged.length, 1)
   assert.equal(opened.length, 0, 'Une sœur travaille encore : rien à proposer')
 
@@ -442,6 +433,8 @@ test('jalon : la PR de la parente part une fois, et liste les PR de ses enfants'
   pr.base = PARENT_BRANCH
   await call(AUTHOR, 'request_review', { pr: '42' })
   await call(review().reviewerConversationId!, 'submit_review', { verdict: 'approve', summary: 'ok' })
+  // Le verdict est rendu à l'appel ; la fusion, elle, attend le balayage.
+  await requests.sweep()
   assert.equal(merged.length, 1)
   // Le balayage qui a fusionné l'enfant a déjà vu la parente prête.
   assert.equal(opened.length, 1)

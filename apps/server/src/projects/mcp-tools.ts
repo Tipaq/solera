@@ -11,8 +11,7 @@ import { sniffProjectImage, writeProjectImage } from './image.js'
 
 /**
  * `set_project_image`, servi par le serveur (ADR 0004). Le fichier se lit sur l'hôte,
- * dans le handler, comme le faisait le `.mjs` lancé sur l'hôte avec le même compte :
- * aucune route ne sert ce chemin, la lecture reste celle d'un appel d'outil.
+ * dans le handler : aucune route ne sert ce chemin, la lecture reste celle d'un appel d'outil.
  */
 export const setProjectImageTool = defineTool({
   name: 'set_project_image',

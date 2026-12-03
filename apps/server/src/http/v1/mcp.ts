@@ -3,11 +3,9 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { localhostOriginValidation } from '@modelcontextprotocol/fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { MCP_ENDPOINT_PATH } from '../../agents/mcp-builtin.js'
-import type { McpSessionTokens } from '../../agents/mcp-session-tokens.js'
-import { bearerSecret } from '../../auth/api-tokens.js'
-import { PORTED_TOOLS } from '../../mcp/catalog.js'
+import { MCP_TOOLS } from '../../mcp/catalog.js'
 import { SoleraMcp } from '../../mcp/server.js'
-import { sessionOwner, type McpCaller, type McpServices, type McpTool } from '../../mcp/tools.js'
+import { type McpCaller, type McpServices, type McpTool } from '../../mcp/tools.js'
 import type { AppContext } from '../context.js'
 import { badRequest } from '../errors.js'
 import { requireScope } from '../require-user.js'
@@ -36,7 +34,7 @@ import { requireScope } from '../require-user.js'
 /** Qui parle : le jeton de session passe avant, le hook d'authentification n'ayant pas cherché de jeton d'API derrière lui. */
 function callerOf(request: FastifyRequest): McpCaller {
   const grant = request.mcpGrant
-  if (grant) return { kind: 'session', grant, secret: bearerSecret(request.headers.authorization) ?? '' }
+  if (grant) return { kind: 'session', grant }
   const { token, user } = requireScope(request, 'mcp')
   return { kind: 'global', token, user }
 }
@@ -113,16 +111,12 @@ async function serve(mcp: SoleraMcp, request: FastifyRequest, reply: FastifyRepl
 export function registerMcpRoutes(
   app: FastifyInstance,
   ctx: AppContext,
-  tokens: McpSessionTokens,
-  tools: readonly McpTool[] = PORTED_TOOLS,
+  tools: readonly McpTool[] = MCP_TOOLS,
   services: McpServices = {},
 ): SoleraMcp {
   const mcp = new SoleraMcp(ctx, app.log, tools, services)
   mcp.start()
   app.addHook('onClose', async () => mcp.stop())
-  tokens.onRevoke((grantIds) => {
-    for (const id of grantIds) mcp.relay.closeOwner(sessionOwner(id))
-  })
 
   // La spec demande de valider `Origin` : un CLI n'en envoie pas, une page web en
   // envoie un, et seule une page de la machine passe.

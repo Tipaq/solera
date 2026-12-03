@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import cookie from '@fastify/cookie'
 import { eq } from 'drizzle-orm'
+import Fastify from 'fastify'
 import {
   agentRequests,
-  apiTokens,
   cardNotes,
   cards,
   conversations,
@@ -18,6 +19,7 @@ import {
   projects,
   runMigrations,
   users,
+  type AgentRequestRow,
 } from '@solera/db'
 import type { AgentConfig } from '@solera/protocol'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
@@ -26,16 +28,14 @@ import { createApiToken } from '../src/auth/api-tokens.js'
 import type { Config } from '../src/config.js'
 import { Environments } from '../src/environments/environments.js'
 import { EventLog } from '../src/events/event-log.js'
-import { PORTED_TOOLS } from '../src/mcp/catalog.js'
-import { AgentRequests } from '../src/sessions/agent-requests.js'
-import type { SessionManager } from '../src/sessions/session-manager.js'
-import { harness as sideBySide, sameCall } from './mcp-side-by-side.js'
-import cookie from '@fastify/cookie'
-import Fastify from 'fastify'
-import type { WebhookService } from '../src/webhooks/service.js'
 import { registerAuthHooks } from '../src/http/auth-hooks.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerV1Routes } from '../src/http/v1/index.js'
+import { MCP_TOOLS } from '../src/mcp/catalog.js'
+import { AgentRequests } from '../src/sessions/agent-requests.js'
+import type { SessionManager } from '../src/sessions/session-manager.js'
+import type { WebhookService } from '../src/webhooks/service.js'
+import { harness as sideBySide, sameCall } from './mcp-side-by-side.js'
 import { mcpApp, mcpClient } from './session-mcp-support.js'
 
 /**
@@ -96,7 +96,7 @@ async function harness(t: TestContext, memory = true) {
   const log = new EventLog(db)
   const requests = new AgentRequests({ db, config: { paths: { worktrees: join(dir, 'worktrees') } } as unknown as Config }, sessions, registry, log)
   const services = { agentRequests: requests, bus: sessions.statusBus, log }
-  const { app, mcp } = await mcpApp(t, db, dbPath, new McpSessionTokens(), PORTED_TOOLS, services, memory ? join(dir, 'memory') : '')
+  const { app, mcp } = await mcpApp(t, db, dbPath, new McpSessionTokens(), MCP_TOOLS, services, memory ? join(dir, 'memory') : '')
 
   /** Un client global, au nom de ce compte et borné à ces projets. */
   const client = (userId = 'owner', projectIds: string[] = []) => {
@@ -111,7 +111,7 @@ async function harness(t: TestContext, memory = true) {
 }
 
 test('le mode global sert le compte du jeton, sans process ni état entre deux appels', async (t) => {
-  const { db, mcp, client, call } = await harness(t)
+  const { db, client, call } = await harness(t)
   db.insert(cards).values({ id: 'card-a', projectId: 'alpha', number: 1, title: 'Carte alpha', column: 'todo', createdBy: 'owner', createdAt: 1, updatedAt: 1 }).run()
   db.insert(cards).values({ id: 'card-g', projectId: 'gamma', number: 1, title: 'Carte gamma', column: 'todo', createdBy: 'owner', createdAt: 1, updatedAt: 1 }).run()
 
@@ -122,7 +122,6 @@ test('le mode global sert le compte du jeton, sans process ni état entre deux a
   assert.match(gamma.text, /Carte gamma/)
   // Un appel sans projet ne retombe pas sur celui du précédent.
   assert.equal((await call('list_cards', {})).isError, true)
-  for (const token of db.select().from(apiTokens).all()) assert.equal(mcp.relay.running(token.id), 0)
 
   // Un autre compte ne voit que ses projets, et ce qu'on partage avec lui.
   db.insert(users).values({ id: 'other', username: 'other', displayName: 'Other', passwordHash: '', createdAt: 2 }).run()
@@ -412,27 +411,19 @@ test('le service refuse à un compte ce qui ne vaut que pour une session, et ce 
 
   const sessions = { statusBus: new EventEmitter() } as unknown as SessionManager
   const requests = new AgentRequests({ db, config: {} as Config }, sessions, {} as AgentRegistry, new EventLog(db))
-  const deposit = (kind: typeof agentRequests.$inferInsert.kind, projectId: string | null, payload: object) => {
-    const id = `${kind}-${projectId}`
-    db.insert(agentRequests).values({ id, projectId, conversationId: '', userId: 'owner', kind, payload: JSON.stringify(payload), createdAt: Date.now() }).run()
-    return id
-  }
-  const decision = deposit('request_decision', 'alpha', { question: 'Oui ?' })
-  const secret = deposit('create_card', 'secret', { title: 'Intrus' })
-  const theirs = deposit('interrupt_session', null, { session: 'theirs' })
+  const perform = (kind: AgentRequestRow['kind'], projectId: string | null, payload: Record<string, unknown>) =>
+    requests.perform({ conversationId: '', projectId, userId: 'owner' }, kind, payload)
+  const decision = await perform('request_decision', 'alpha', { question: 'Oui ?' })
+  assert.equal(decision.isError, true)
+  assert.match(decision.text, /n'existe que dans une session/)
+  assert.equal((await perform('create_card', 'secret', { title: 'Intrus' })).isError, true)
   // Partagé, le projet d'un autre s'ouvre à une carte, comme `POST /api/projects/:id/cards`.
   db.insert(projects).values({ id: 'shared', name: 'Partagé', workspacePath: '/x', ownerId: 'other', visibility: 'shared', createdAt: 1 }).run()
-  const shared = deposit('create_card', 'shared', { title: 'Bienvenue' })
-  await requests.sweep()
-
-  const result = (id: string) => db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
-  assert.equal(result(decision).isError, true)
-  assert.match(result(decision).result!, /n'existe que dans une session/)
-  assert.equal(result(secret).isError, true)
-  assert.equal(result(shared).isError, false)
+  assert.equal((await perform('create_card', 'shared', { title: 'Bienvenue' })).isError, false)
   assert.deepEqual(db.select({ projectId: cards.projectId }).from(cards).all(), [{ projectId: 'shared' }])
-  assert.equal(result(theirs).isError, true)
-  assert.match(result(theirs).result!, /à toi/)
+  const theirs = await perform('interrupt_session', null, { session: 'theirs' })
+  assert.equal(theirs.isError, true)
+  assert.match(theirs.text, /à toi/)
 })
 
 test('mode global : les mêmes réponses que l’ancien serveur, outil par outil', async (t) => {

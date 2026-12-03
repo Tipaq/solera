@@ -9,7 +9,7 @@ import { holdReason, markSessionMessagesRead, MAX_HOPS, postSessionMessage, WAKE
 
 /**
  * La messagerie entre sessions d'un projet, servie par le serveur (ADR 0004) : mêmes
- * noms, paramètres et textes que l'ancien `.mjs`. Chaque dépôt passe par
+ * noms, paramètres et textes que l'ancien serveur MCP. Chaque dépôt passe par
  * `sessions/messages.ts`, qui prévient le relais.
  */
 

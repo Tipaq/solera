@@ -1293,8 +1293,8 @@ export class SessionManager {
         const token = this.mcpTokens.issue(conversationId, {
           projectId,
           conversationId,
-          // Vide et non absent : c'est la portée que le `.mjs` lit pour retirer les
-          // trois outils `*_memory` de son catalogue.
+          // Vide et non absent : c'est la portée que le serveur lit pour retirer les
+          // trois outils `*_memory` de son catalogue (`mcp/tools.ts`).
           memoryDir: memoryDir(current) ?? '',
           // Trois états depuis #120 : l'outil existe dès que la demande n'est pas
           // interdite, qu'elle attende un clic ou s'applique d'elle-même.

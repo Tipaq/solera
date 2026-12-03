@@ -8,7 +8,6 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import {
-  agentRequests,
   cardMoves,
   cardNotes,
   cards,
@@ -67,18 +66,9 @@ async function harness(t: TestContext, column: CardColumn | null) {
   const sessions = { statusBus: new EventEmitter() } as unknown as SessionManager
   const requests = new AgentRequests(ctx, sessions, {} as AgentRegistry, new EventLog(db))
 
-  /** Dépose l'appel comme le serveur MCP le fait, et laisse le daemon le traiter. */
-  const move = async (payload: Record<string, unknown>) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({
-        id, projectId: 'project', conversationId: 'session', kind: 'move_card',
-        payload: JSON.stringify(payload), createdAt: Date.now(),
-      })
-      .run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
-  }
+  /** L'appel de l'outil, tel que le serveur le traite : tout de suite, sans ligne déposée. */
+  const move = (payload: Record<string, unknown>) =>
+    requests.perform({ conversationId: 'session', projectId: 'project', userId: null }, 'move_card', payload)
   const columnOf = (id: string) => db.select({ column: cards.column }).from(cards).where(eq(cards.id, id)).get()?.column
 
   return { db, own, other, move, columnOf }
@@ -88,7 +78,7 @@ test('la carte de la conversation passe en revue sans clic, tracée au nom de la
   const { db, own, move, columnOf } = await harness(t, 'in_progress')
 
   const row = await move({ column: 'review', reason: 'PR #34 ouverte.' })
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(row.isError, false, row.text)
   assert.equal(columnOf(own!), 'review')
 
   // Le propriétaire pour qui le geste est fait, et la session qui l'a fait : c'est ce que
@@ -114,7 +104,7 @@ test('terminé et abandonné restent des verdicts : ni vers eux, ni hors d’eux
     const { db, own, move, columnOf } = await harness(t, 'review')
     const row = await move({ column: target })
     assert.equal(row.isError, true)
-    assert.match(row.result ?? '', /request_card_change/)
+    assert.match(row.text, /request_card_change/)
     assert.equal(columnOf(own!), 'review')
     assert.deepEqual(db.select().from(cardMoves).all(), [])
   }
@@ -141,7 +131,7 @@ test('une carte déjà dans la colonne ne laisse ni mouvement ni note', async (t
   const { db, move } = await harness(t, 'review')
   const row = await move({ column: 'review' })
   assert.equal(row.isError, false)
-  assert.match(row.result ?? '', /déjà/)
+  assert.match(row.text, /déjà/)
   assert.deepEqual(db.select().from(cardMoves).all(), [])
   assert.deepEqual(db.select().from(cardNotes).all(), [])
 })

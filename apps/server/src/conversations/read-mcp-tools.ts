@@ -7,7 +7,7 @@ import { defineTool, listedAs, projectScope, projectSession, toolText } from '..
 
 /**
  * `search_history` et `read_conversation`, servis par le serveur (ADR 0004) : mêmes noms,
- * paramètres et textes que l'ancien `.mjs`, sur des requêtes bornées.
+ * paramètres et textes que l'ancien serveur MCP, sur des requêtes bornées.
  */
 
 /** Au-delà, le fil ne tient plus dans un contexte sans en chasser le travail en cours. */
@@ -26,7 +26,7 @@ const MAX_MESSAGE_CHARS = Math.floor(MAX_THREAD_CHARS / 4)
  */
 const TAIL_ROWS = 500
 
-/** Un entier tel que le `.mjs` l'annonçait, qui retombe sur son défaut s'il n'en est pas un. */
+/** Un entier tel que l'ancien serveur MCP l'annonçait, qui retombe sur son défaut s'il n'en est pas un. */
 const integer = (description: string) => listedAs(z.number().describe(description), { type: 'integer' }).optional()
 
 /** Coupé à `max`, la coupure dite : un extrait de fil, pas un titre. */

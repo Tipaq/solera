@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +15,7 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerInstructionRoutes } from '../src/http/routes/instructions.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import { claudeMdExcludes, instructionsAppendix } from '../src/instructions/store.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 
 async function harness(t: TestContext, { admin = true } = {}) {
@@ -46,15 +46,8 @@ async function harness(t: TestContext, { admin = true } = {}) {
   registerInstructionRoutes(app, ctx)
   t.after(() => app.close())
 
-  const mcp = (name: string, args: object = {}) => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'c' },
-      encoding: 'utf8', timeout: 10000,
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n',
-    })
-    assert.equal(run.status, 0, run.stderr)
-    return JSON.parse(run.stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
+  const session = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'c' }))
+  const mcp = (name: string, args: object = {}) => session.call(name, args)
   const project = async () =>
     (await app.inject({ url: '/api/projects/project/instructions' })).json<ProjectInstructionsDto>()
   const appendix = (mode: 'solera' | 'repo', soleraMcp = true) =>
@@ -150,31 +143,31 @@ test('outils MCP : lire, éditer, réécrire, comme un fichier', async (t) => {
   const { app, mcp, project, workspace } = await harness(t)
   const out = (result: { content: { text: string }[] }) => result.content[0]!.text
 
-  assert.match(out(mcp('read_instructions')), /vide/)
+  assert.match(out(await mcp('read_instructions')), /vide/)
 
   // old_text vide : ajout à la fin.
-  assert.equal(mcp('edit_instructions', { old_text: '', new_text: '- Répondre en français.' }).isError, undefined)
-  assert.equal(mcp('edit_instructions', { old_text: '', new_text: '- Pas de `--no-sandbox`.' }).isError, undefined)
+  assert.equal((await mcp('edit_instructions', { old_text: '', new_text: '- Répondre en français.' })).isError, undefined)
+  assert.equal((await mcp('edit_instructions', { old_text: '', new_text: '- Pas de `--no-sandbox`.' })).isError, undefined)
   assert.equal((await project()).content, '- Répondre en français.\n- Pas de `--no-sandbox`.')
 
   // Remplacement exact, unique.
-  assert.equal(mcp('edit_instructions', { old_text: 'français', new_text: 'anglais' }).isError, undefined)
+  assert.equal((await mcp('edit_instructions', { old_text: 'français', new_text: 'anglais' })).isError, undefined)
   assert.match((await project()).content, /anglais/)
-  const missing = mcp('edit_instructions', { old_text: 'absent', new_text: 'x' })
+  const missing = await mcp('edit_instructions', { old_text: 'absent', new_text: 'x' })
   assert.equal(missing.isError, true)
   assert.match(out(missing), /read_instructions/)
-  mcp('edit_instructions', { old_text: '', new_text: '- Pas de `--no-sandbox`.' })
-  assert.equal(mcp('edit_instructions', { old_text: '- Pas de `--no-sandbox`.', new_text: '' }).isError, true)
+  await mcp('edit_instructions', { old_text: '', new_text: '- Pas de `--no-sandbox`.' })
+  assert.equal((await mcp('edit_instructions', { old_text: '- Pas de `--no-sandbox`.', new_text: '' })).isError, true)
   assert.equal(
-    mcp('edit_instructions', { old_text: '\n- Pas de `--no-sandbox`.', new_text: '', replace_all: true }).isError,
+    (await mcp('edit_instructions', { old_text: '\n- Pas de `--no-sandbox`.', new_text: '', replace_all: true })).isError,
     undefined,
   )
   assert.equal((await project()).content, '- Répondre en anglais.')
 
   // Réécriture entière, puis lecture.
-  assert.equal(mcp('write_instructions', { content: '# Projet\n\n- Tout nouveau.' }).isError, undefined)
-  assert.match(out(mcp('read_instructions')), /# Projet\n\n- Tout nouveau\./)
-  assert.equal(mcp('write_instructions', { content: 'x'.repeat(40001) }).isError, true)
+  assert.equal((await mcp('write_instructions', { content: '# Projet\n\n- Tout nouveau.' })).isError, undefined)
+  assert.match(out(await mcp('read_instructions')), /# Projet\n\n- Tout nouveau\./)
+  assert.equal((await mcp('write_instructions', { content: 'x'.repeat(40001) })).isError, true)
 
   const after = await project()
   assert.deepEqual(after.author, { kind: 'session', conversationId: 'c', projectId: 'project', title: 'Session qui retient' })
@@ -184,13 +177,13 @@ test('outils MCP : lire, éditer, réécrire, comme un fichier', async (t) => {
   assert.equal((await project()).mode, 'solera')
 
   // Global, pour un administrateur.
-  assert.equal(mcp('write_instructions', { content: '- Tutoyer.', scope: 'global' }).isError, undefined)
+  assert.equal((await mcp('write_instructions', { content: '- Tutoyer.', scope: 'global' })).isError, undefined)
   assert.equal((await app.inject({ url: '/api/instructions' })).json<InstructionsDto>().content, '- Tutoyer.')
 
   // En mode dépôt, la partie projet renvoie au fichier.
   await app.inject({ method: 'PATCH', url: '/api/projects/project/instructions', payload: { mode: 'repo' } })
   for (const [name, args] of [['read_instructions', {}], ['write_instructions', { content: 'x' }]] as const) {
-    const refused = mcp(name, args)
+    const refused = await mcp(name, args)
     assert.equal(refused.isError, true)
     assert.match(out(refused), /AGENTS\.md/)
   }
@@ -198,11 +191,11 @@ test('outils MCP : lire, éditer, réécrire, comme un fichier', async (t) => {
 
 test('outils MCP : la partie globale se lit par tous, ne s\'écrit que par un administrateur', async (t) => {
   const { mcp } = await harness(t, { admin: false })
-  assert.equal(mcp('read_instructions', { scope: 'global' }).isError, undefined)
-  const refused = mcp('write_instructions', { content: '- Tutoyer.', scope: 'global' })
+  assert.equal((await mcp('read_instructions', { scope: 'global' })).isError, undefined)
+  const refused = await mcp('write_instructions', { content: '- Tutoyer.', scope: 'global' })
   assert.equal(refused.isError, true)
   assert.match(refused.content[0]!.text, /administrateur/)
-  assert.equal(mcp('edit_instructions', { old_text: '', new_text: 'x', scope: 'global' }).isError, true)
+  assert.equal((await mcp('edit_instructions', { old_text: '', new_text: 'x', scope: 'global' })).isError, true)
 })
 
 test('masque Claude : borné aux dossiers du projet, chemins échappés', () => {

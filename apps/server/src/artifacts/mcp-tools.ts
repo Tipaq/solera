@@ -12,8 +12,8 @@ const MAX_CAPTION_CHARS = 500
 
 /**
  * `share_artifact`, servi par le serveur (ADR 0004). Le handler lit le fichier sur
- * l'hôte, comme le `.mjs` le faisait avant d'en envoyer les octets à la route
- * d'artefacts : ADR 0003 tient, aucune route ne lit un chemin que l'agent désigne.
+ * l'hôte et le range lui-même, sans passer par la route d'artefacts : ADR 0003 tient,
+ * aucune route ne lit un chemin que l'agent désigne.
  */
 export const shareArtifactTool = defineTool({
   name: 'share_artifact',
@@ -23,7 +23,7 @@ export const shareArtifactTool = defineTool({
   offered: (caller) => caller.kind === 'session',
   schema: z.object({
     path: z.string().describe(`Chemin absolu du fichier à livrer, ${MAX_ATTACHMENT_BYTES / 1024 / 1024} Mo au plus.`),
-    // Annoncé borné comme dans le `.mjs`, et coupé plutôt que refusé.
+    // Annoncé borné, et coupé plutôt que refusé.
     caption: listedAs(z.string().describe("Une phrase qui dit à l'utilisateur ce qu'est ce fichier. Facultatif."), {
       maxLength: MAX_CAPTION_CHARS,
     }).optional(),

@@ -8,7 +8,7 @@ import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 
 /**
  * Les outils MCP qui créent, retirent et lancent les actions d'un projet, servis par le
- * serveur (ADR 0004). Noms, paramètres et textes sont ceux de l'ancien `solera-mcp.mjs` ;
+ * serveur (ADR 0004). Noms, paramètres et textes sont ceux de l'ancien serveur MCP ;
  * c'est le service qui valide, avec les mêmes règles que les routes (`actions.ts`).
  */
 
@@ -49,15 +49,18 @@ export const registerActionTool = defineTool({
         "Pour un `service` : l'adresse où l'ouvrir, affichée en lien quand il tourne. `{port}` y est remplacé par le port sur lequel il écoute (ex. `http://mon-hote:{port}`). Elle doit être joignable depuis le navigateur de l'utilisateur : pas `localhost` si Solera tourne sur une autre machine que la sienne ; reprends l'adresse que donnent tes consignes s'il y en a une.",
       )
       .optional(),
-    placement: z
-      .enum(['follow', 'root', 'branch', 'per-worktree'])
-      .describe(
-        "Pour un `service` seulement : où il tourne. `follow` (défaut) : là où on le lance, une seule instance qu'on bascule d'un worktree à l'autre. `root` : toujours à la racine du projet. `branch` : toujours sur la branche `branch`. `per-worktree` : une instance par worktree, chacune sur un port libre reçu dans `PORT` ; son `url` doit alors contenir `{port}`. Une `task` tourne toujours là où on la lance.",
-      )
-      .optional(),
+    // Annoncé fermé, et refusé par le service avec ses propres mots.
+    placement: listedAs(
+      z
+        .string()
+        .describe(
+          "Pour un `service` seulement : où il tourne. `follow` (défaut) : là où on le lance, une seule instance qu'on bascule d'un worktree à l'autre. `root` : toujours à la racine du projet. `branch` : toujours sur la branche `branch`. `per-worktree` : une instance par worktree, chacune sur un port libre reçu dans `PORT` ; son `url` doit alors contenir `{port}`. Une `task` tourne toujours là où on la lance.",
+        ),
+      { type: 'string', enum: ['follow', 'root', 'branch', 'per-worktree'] },
+    ).optional(),
     branch: z.string().describe('Avec `placement: "branch"` : la branche sur laquelle le service tourne toujours.').optional(),
     // `null` retire la planification, et le service valide la cadence avec ses propres
-    // mots : le schéma annonce l'objet de l'ancien `.mjs`, le zod laisse tout passer.
+    // mots : le schéma annonce l'objet, le zod laisse tout passer.
     schedule: listedAs(z.unknown(), {
       type: 'object',
       description: `La planifier. Exactement une cadence, comme schedule_task : \`every_minutes\` (${MIN_AGENT_SCHEDULE_MINUTES} au moins), \`cron\` (cinq champs, heure du serveur) ou \`at\` (date ISO 8601). En plus, au besoin : \`max_duration_minutes\` (coupée au-delà, ${DEFAULT_SCHEDULE_DURATION_MINUTES} par défaut) et \`enabled\` (false met en pause ; seul, en modification, garde la cadence). Pour un \`service\`, \`stop\` : l'heure où l'arrêter, une cadence de la même forme (\`{ cron: '0 20 * * 1-5' }\`), null pour la retirer ; sans elle, il tourne jusqu'à ce qu'on l'arrête. \`null\` retire la planification.`,

@@ -8,7 +8,6 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import {
-  agentRequests,
   cardBlocks,
   cardMoves,
   cardNotes,
@@ -72,14 +71,8 @@ async function harness(t: TestContext, options: { linked?: boolean; description?
   const sessions = { statusBus: new EventEmitter() } as unknown as SessionManager
   const requests = new AgentRequests(ctx, sessions, {} as AgentRegistry, new EventLog(db))
 
-  const call = async (kind: 'create_card' | 'append_card_description' | 'edit_subtasks' | 'promote_subtask' | 'link_card' | 'move_card' | 'relate_cards', payload: Record<string, unknown>) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId: 'project', conversationId: 'session', kind, payload: JSON.stringify(payload), createdAt: Date.now() })
-      .run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
-  }
+  const call = (kind: 'create_card' | 'append_card_description' | 'edit_subtasks' | 'promote_subtask' | 'link_card' | 'move_card' | 'relate_cards', payload: Record<string, unknown>) =>
+    requests.perform({ conversationId: 'session', projectId: 'project', userId: null }, kind, payload)
   const read = (id: string) => db.select().from(cards).where(eq(cards.id, id)).get()!
   const notes = (id: string) => db.select().from(cardNotes).where(eq(cardNotes.cardId, id)).all()
 
@@ -114,8 +107,8 @@ test('create_card pose d’un coup la parente, l’échéance, les sous-tâches 
     title: 'Une étape', description: 'Voir #1.', parent: own.number, due: '2026-11-15',
     subtasks: ['Lire', 'Écrire'], blocks: [later.number], blocked_by: [before.number],
   })
-  assert.equal(row.isError, false, row.result ?? '')
-  assert.match(row.result ?? '', /#4 « Une étape » créée dans « à faire » \(enfant de #1, échéance le 2026-11-15, 2 sous-tâche\(s\), bloque #2, bloquée par #3\)/)
+  assert.equal(row.isError, false, row.text)
+  assert.match(row.text, /#4 « Une étape » créée dans « à faire » \(enfant de #1, échéance le 2026-11-15, 2 sous-tâche\(s\), bloque #2, bloquée par #3\)/)
 
   const created = db.select().from(cards).where(eq(cards.number, 4)).get()!
   assert.equal(created.parentId, own.id)
@@ -139,7 +132,7 @@ test('create_card refuse avant d’écrire : une parente close, une date mal for
   ] as const) {
     const row = await call('create_card', payload)
     assert.equal(row.isError, true)
-    assert.match(row.result ?? '', message)
+    assert.match(row.text, message)
   }
   assert.equal(db.select().from(cards).all().length, 2)
 })
@@ -148,7 +141,7 @@ test('append_card_description complète la carte de la session en fin, et le dit
   const { own, call, read, notes } = await harness(t, { description: 'La consigne de Tim, voir #2.' })
 
   const row = await call('append_card_description', { text: 'Tim a tranché : la section va en fin.' })
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(row.isError, false, row.text)
   const today = new Date()
   const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
   assert.equal(
@@ -164,25 +157,25 @@ test('append_card_description refuse sans carte, et dit comment s’en donner un
   const unlinked = await harness(t, { linked: false })
   const none = await unlinked.call('append_card_description', { text: 'Rien.' })
   assert.equal(none.isError, true)
-  assert.match(none.result ?? '', /link_card/)
+  assert.match(none.text, /link_card/)
 })
 
 test('edit_subtasks coche par libellé, ajoute sous la dernière case, et refuse un libellé inconnu', async (t) => {
   const { own, call, read, notes } = await harness(t, { description: 'Plan :\n- [ ] Lire\n- [ ] Écrire\n\nFin.' })
 
   const row = await call('edit_subtasks', { check: ['Lire'], add: ['Relire'] })
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(row.isError, false, row.text)
   assert.equal(read(own.id).description, 'Plan :\n- [x] Lire\n- [ ] Écrire\n- [ ] Relire\n\nFin.')
   assert.match(notes(own.id)[0]?.body ?? '', /Sous-tâches ajoutées : « Relire »/)
 
   // Cocher seul ne laisse pas de note : la barre d'avancement le montre.
   assert.equal((await call('edit_subtasks', { check: ['Écrire'] })).isError, false)
   assert.equal(notes(own.id).length, 1)
-  assert.match((await call('edit_subtasks', { check: ['Écrire'] })).result ?? '', /déjà dans cet état/)
+  assert.match((await call('edit_subtasks', { check: ['Écrire'] })).text, /déjà dans cet état/)
 
   const unknown = await call('edit_subtasks', { uncheck: ['Publier'] })
   assert.equal(unknown.isError, true)
-  assert.match(unknown.result ?? '', /Aucune sous-tâche « Publier ».*« Lire », « Écrire », « Relire »/)
+  assert.match(unknown.text, /Aucune sous-tâche « Publier ».*« Lire », « Écrire », « Relire »/)
 })
 
 test('promote_subtask crée une sœur sous la même parente, réécrit la ligne en #N, et la case suit #N', async (t) => {
@@ -191,7 +184,7 @@ test('promote_subtask crée une sœur sous la même parente, réécrit la ligne 
   db.update(cards).set({ parentId: parent.id }).where(eq(cards.id, own.id)).run()
 
   const row = await call('promote_subtask', { subtask: 'Écrire le moteur' })
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(row.isError, false, row.text)
   const created = db.select().from(cards).where(eq(cards.title, 'Écrire le moteur')).get()!
   assert.equal(created.parentId, parent.id, 'une sœur, pas une enfant')
   assert.equal(created.column, 'todo')
@@ -209,14 +202,14 @@ test('promote_subtask crée une sœur sous la même parente, réécrit la ligne 
   // La case suit #N : elle ne se coche pas à la main.
   const manual = await call('edit_subtasks', { check: [`#${created.number} Écrire le moteur`] })
   assert.equal(manual.isError, true)
-  assert.match(manual.result ?? '', /suit la carte/)
+  assert.match(manual.text, /suit la carte/)
 
-  assert.match((await call('promote_subtask', { subtask: `#${created.number} Écrire le moteur` })).result ?? '', /déjà la carte/)
-  assert.match((await call('promote_subtask', { subtask: 'Fait' })).result ?? '', /est cochée/)
-  assert.match((await call('promote_subtask', { subtask: 'Publier' })).result ?? '', /Aucune sous-tâche « Publier »/)
+  assert.match((await call('promote_subtask', { subtask: `#${created.number} Écrire le moteur` })).text, /déjà la carte/)
+  assert.match((await call('promote_subtask', { subtask: 'Fait' })).text, /est cochée/)
+  assert.match((await call('promote_subtask', { subtask: 'Publier' })).text, /Aucune sous-tâche « Publier »/)
 
   const unblocked = await call('promote_subtask', { subtask: 'Lire', blocks: false, title: 'Lire le code' })
-  assert.equal(unblocked.isError, false, unblocked.result ?? '')
+  assert.equal(unblocked.isError, false, unblocked.text)
   assert.equal(db.select().from(cardBlocks).all().length, 1)
   assert.ok(db.select().from(cards).where(eq(cards.title, 'Lire le code')).get())
 })
@@ -226,7 +219,7 @@ test('link_card rattache une conversation lancée sans carte, et la carte démar
   const target = card('todo')
 
   const row = await call('link_card', { card: target.number })
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(row.isError, false, row.text)
   assert.equal(db.select().from(conversations).where(eq(conversations.id, 'session')).get()?.cardId, target.id)
   assert.equal(read(target.id).column, 'in_progress')
   const [moved] = db.select().from(cardMoves).all()
@@ -237,27 +230,27 @@ test('link_card rattache une conversation lancée sans carte, et la carte démar
   const other = card('todo')
   const again = await call('link_card', { card: other.number })
   assert.equal(again.isError, true)
-  assert.match(again.result ?? '', /déjà rattachée à #2/)
+  assert.match(again.text, /déjà rattachée à #2/)
 })
 
 test('link_card refuse une carte close ou pas encore acceptée', async (t) => {
   const { card, call } = await harness(t, { linked: false })
   const closed = card('done')
   const incoming = card('todo', { acceptedAt: null })
-  assert.match((await call('link_card', { card: closed.number })).result ?? '', /est close/)
-  assert.match((await call('link_card', { card: incoming.number })).result ?? '', /personne ne l'a encore acceptée/)
+  assert.match((await call('link_card', { card: closed.number })).text, /est close/)
+  assert.match((await call('link_card', { card: incoming.number })).text, /personne ne l'a encore acceptée/)
 })
 
 test('move_card met sa carte « à préciser », dans « à faire », et l’en sort en reprenant', async (t) => {
   const { db, own, call, read } = await harness(t)
 
   const row = await call('move_card', { column: 'to_clarify', reason: 'Trois questions posées.' })
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(row.isError, false, row.text)
   assert.equal(read(own.id).column, 'todo')
   assert.notEqual(read(own.id).toClarifySince, null)
   assert.equal(db.select().from(cardMoves).all()[0]?.conversationId, 'session')
 
-  assert.match((await call('move_card', { column: 'to_clarify' })).result ?? '', /déjà « à préciser »/)
+  assert.match((await call('move_card', { column: 'to_clarify' })).text, /déjà « à préciser »/)
 
   // Reprendre le travail lève l'état, par le mouvement ordinaire.
   assert.equal((await call('move_card', { column: 'in_progress' })).isError, false)
@@ -273,26 +266,26 @@ test('relate_cards relie n’importe quelles cartes, signe d’une note, et ne r
 
   // Par défaut, depuis la carte de la conversation.
   const related = await call('relate_cards', { kind: 'related', target: other.number })
-  assert.equal(related.isError, false, related.result ?? '')
+  assert.equal(related.isError, false, related.text)
   assert.equal(db.select().from(cardRelations).all().length, 1)
   assert.match(notes(own.id).at(-1)!.body, new RegExp(`liée à #${other.number}`))
-  assert.match((await call('relate_cards', { kind: 'related', target: other.number })).result ?? '', /Rien à changer/)
+  assert.match((await call('relate_cards', { kind: 'related', target: other.number })).text, /Rien à changer/)
 
   // Sur deux cartes qui ne sont pas la sienne : le lien ne défait rien.
   const duplicate = await call('relate_cards', { kind: 'duplicate_of', card: other.number, target: original.number })
-  assert.equal(duplicate.isError, false, duplicate.result ?? '')
-  assert.match(duplicate.result ?? '', /propose de l'abandonner/)
+  assert.equal(duplicate.isError, false, duplicate.text)
+  assert.match(duplicate.text, /propose de l'abandonner/)
   assert.equal(read(other.id).column, 'todo', 'un doublon n’est pas clos par le lien')
 
   const replace = await call('relate_cards', { kind: 'duplicate_of', card: other.number, target: elsewhere.number })
   assert.equal(replace.isError, true)
-  assert.match(replace.result ?? '', new RegExp(`déjà doublon de #${original.number}`))
+  assert.match(replace.text, new RegExp(`déjà doublon de #${original.number}`))
 
   const cycle = await call('relate_cards', { kind: 'duplicate_of', card: original.number, target: other.number })
   assert.equal(cycle.isError, true)
 
   const removed = await call('relate_cards', { kind: 'duplicate_of', card: other.number, target: original.number, remove: true })
-  assert.match(removed.result ?? '', /n'est plus doublon/)
+  assert.match(removed.text, /n'est plus doublon/)
   assert.equal(db.select().from(cardRelations).all().length, 1)
 
   assert.equal((await call('relate_cards', { kind: 'blocks', target: other.number })).isError, true)

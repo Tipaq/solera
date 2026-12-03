@@ -8,7 +8,7 @@ import { MAX_PRECISION_CHARS, MAX_SUBTASKS, SUBTASK_LABEL_MAX } from '../session
 
 /**
  * Les outils MCP qui écrivent sur le board, servis par le serveur (ADR 0004). Noms,
- * paramètres et textes sont ceux de l'ancien `solera-mcp.mjs`, et les bornes dites à
+ * paramètres et textes sont ceux de l'ancien serveur MCP, et les bornes dites à
  * l'agent sont celles que le service applique.
  *
  * `request_card_change` et `propose_cards` attendent un clic : leur demande reste une
