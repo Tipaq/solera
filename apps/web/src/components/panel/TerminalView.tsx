@@ -5,8 +5,9 @@ import type { TerminalClientMessage, TerminalServerMessage } from '@solera/proto
 import { cx } from '@solera/ui'
 import '@xterm/xterm/css/xterm.css'
 import { translate, useTranslate } from '../../lib/i18n'
-import { terminalSocketUrl } from '../../lib/terminal-output'
+import { useTerminalSockets } from '../../lib/terminal-output'
 import { useTerminalsReload } from '../../lib/terminals'
+import { copyText } from '../../lib/clipboard'
 
 /**
  * Un terminal, relié à son pty par la socket dédiée.
@@ -33,29 +34,6 @@ const RESIZE_DEBOUNCE_MS = 120
  * échoue alors en silence, `FitAddon` refuse de proposer des dimensions, et le
  * terminal reste figé à sa taille de départ quelle que soit la largeur disponible.
  */
-/**
- * Écrit dans le presse-papiers, y compris hors contexte sécurisé.
- *
- * Le repli passe par un textarea hors écran et `execCommand('copy')`, qui reste le
- * seul chemin en HTTP et fonctionne tant qu'on est dans un geste utilisateur. Il vole
- * le focus le temps de la copie : l'appelant doit le rendre au terminal.
- */
-function copyText(text: string) {
-  if (navigator.clipboard) {
-    void navigator.clipboard.writeText(text)
-    return
-  }
-  const scratch = document.createElement('textarea')
-  scratch.value = text
-  scratch.setAttribute('readonly', '')
-  scratch.style.position = 'fixed'
-  scratch.style.opacity = '0'
-  document.body.append(scratch)
-  scratch.select()
-  document.execCommand('copy')
-  scratch.remove()
-}
-
 function readTokens(root: HTMLElement) {
   const styles = getComputedStyle(root)
   const token = (name: string) => styles.getPropertyValue(name).trim()
@@ -99,6 +77,7 @@ export function TerminalView({
   const reloadList = useTerminalsReload(projectId)
   const reload = useRef(reloadList)
   reload.current = reloadList
+  const openSocket = useTerminalSockets()
   const [status, setStatus] = useState<'connecting' | 'ready' | 'exited' | 'error'>('connecting')
   const [message, setMessage] = useState<string | null>(null)
 
@@ -123,7 +102,7 @@ export function TerminalView({
 
     fit.current = fitAddon
 
-    const socket = new WebSocket(terminalSocketUrl(projectId, terminalId))
+    const socket = openSocket(projectId, terminalId)
 
     const send = (payload: TerminalClientMessage) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload))
@@ -155,7 +134,7 @@ export function TerminalView({
 
     socket.onerror = () => {
       setStatus('error')
-      setMessage('Connexion au terminal impossible.')
+      setMessage(translate('terminal.shell.unreachable'))
     }
 
     const typed = terminal.onData((data) => send({ t: 'input', data }))
@@ -168,8 +147,9 @@ export function TerminalView({
       if (event.shiftKey && key === 'c') {
         const selection = terminal.getSelection()
         if (selection) {
-          copyText(selection)
-          terminal.focus()
+          // Le repli de `copyText` vole le focus le temps de la copie : le rendre au terminal
+          // une fois la copie faite, le repli pouvant venir après un refus de `writeText`.
+          void copyText(selection).then(() => terminal.focus())
         }
         return false
       }
@@ -188,8 +168,7 @@ export function TerminalView({
     const onMouseUp = () => {
       const selection = terminal.getSelection()
       if (selection) {
-        copyText(selection)
-        terminal.focus()
+        void copyText(selection).then(() => terminal.focus())
       }
     }
     parent.addEventListener('mouseup', onMouseUp)
@@ -231,7 +210,7 @@ export function TerminalView({
     // `visible` est délibérément hors des dépendances : le mettre reconstruirait le
     // terminal à chaque bascule d'onglet, et le shell repartirait d'un écran vide.
     // C'est `shown` qui en porte la valeur courante.
-  }, [projectId, terminalId])
+  }, [projectId, terminalId, openSocket])
 
   /**
    * Devenir visible est le seul moment où la taille peut enfin être mesurée : dans un

@@ -1,5 +1,4 @@
-import { useSyncExternalStore } from 'react'
-import { storage } from './storage'
+import { createStoredRecord } from './storage'
 
 /**
  * Réglages fins du thème, appliqués sur `<html>` pour que toute l'application suive.
@@ -91,53 +90,34 @@ export const APPEARANCE_SETTINGS = {
 
 export type AppearanceKey = keyof typeof APPEARANCE_SETTINGS
 
-function read({ key, fallback }: AppearanceSetting): number {
-  const raw = storage.local.get(key)
-  if (raw === null) return fallback
-  const parsed = Number(raw)
-  // `lift` accepte le zéro et les valeurs négatives : ne filtrer que sur la finitude.
-  return Number.isFinite(parsed) ? parsed : fallback
-}
+const NAMES = Object.keys(APPEARANCE_SETTINGS) as AppearanceKey[]
 
 /*
  * Hors de React : la synchronisation avec le compte réécrit ces valeurs au chargement,
- * et chaque écran qui les affiche doit suivre sans être remonté.
+ * et chaque écran qui les affiche doit suivre sans être remonté. Un réglage jamais
+ * touché, ou revenu au défaut, ne laisse rien dans `localStorage` ni sur `<html>`.
  */
-let values = Object.fromEntries(
-  Object.entries(APPEARANCE_SETTINGS).map(([name, setting]) => [name, read(setting)]),
-) as Record<AppearanceKey, number>
-const listeners = new Set<() => void>()
+const appearance = createStoredRecord<AppearanceKey, number>({
+  keys: Object.fromEntries(NAMES.map((name) => [name, APPEARANCE_SETTINGS[name].key])) as Record<AppearanceKey, string>,
+  read: (raw, name) => {
+    const { fallback } = APPEARANCE_SETTINGS[name]
+    if (raw === null) return fallback
+    const parsed = Number(raw)
+    // `lift` accepte le zéro et les valeurs négatives : ne filtrer que sur la finitude.
+    return Number.isFinite(parsed) ? parsed : fallback
+  },
+  write: (value, name) => (value === APPEARANCE_SETTINGS[name].fallback ? null : String(value)),
+  apply: (name, value) => {
+    const { property, fallback } = APPEARANCE_SETTINGS[name]
+    const root = document.documentElement
+    if (value === fallback) root.style.removeProperty(property)
+    else root.style.setProperty(property, String(value))
+  },
+})
 
-export function currentAppearance(): Record<AppearanceKey, number> {
-  return values
-}
-
-export function subscribeAppearance(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-/**
- * Pose des valeurs, et retire celles qui reviennent au défaut : un réglage jamais
- * touché ne doit rien laisser dans `localStorage` ni sur `<html>`.
- */
-export function applyAppearance(next: Partial<Record<AppearanceKey, number>>): void {
-  const root = document.documentElement
-  const merged = { ...values }
-  for (const [name, value] of Object.entries(next) as [AppearanceKey, number][]) {
-    const setting = APPEARANCE_SETTINGS[name]
-    merged[name] = value
-    if (value === setting.fallback) {
-      root.style.removeProperty(setting.property)
-      storage.local.set(setting.key, null)
-    } else {
-      root.style.setProperty(setting.property, String(value))
-      storage.local.set(setting.key, String(value))
-    }
-  }
-  values = merged
-  for (const listener of listeners) listener()
-}
+export const currentAppearance = appearance.get
+export const subscribeAppearance = appearance.subscribe
+export const applyAppearance = appearance.set
 
 const setAppearance = (name: AppearanceKey, value: number) => applyAppearance({ [name]: value })
 
@@ -146,22 +126,11 @@ const setAppearance = (name: AppearanceKey, value: number) => applyAppearance({ 
  * curseurs de typographie ne doit pas emporter la teinte choisie ailleurs.
  */
 function resetAppearance(names?: AppearanceKey[]): void {
-  const targets = names ?? (Object.keys(APPEARANCE_SETTINGS) as AppearanceKey[])
+  const targets = names ?? NAMES
   applyAppearance(Object.fromEntries(targets.map((name) => [name, APPEARANCE_SETTINGS[name].fallback])))
 }
 
 export function useAppearance() {
-  const current = useSyncExternalStore(subscribeAppearance, currentAppearance)
-  return { values: current, set: setAppearance, reset: resetAppearance }
+  return { values: appearance.use(), set: setAppearance, reset: resetAppearance }
 }
 
-/** Couleur résolue d'un token, pour afficher les valeurs réelles à l'écran. */
-export function resolveToken(token: string): string {
-  const probe = document.createElement('span')
-  probe.style.color = `var(${token})`
-  probe.style.display = 'none'
-  document.body.appendChild(probe)
-  const value = getComputedStyle(probe).color
-  probe.remove()
-  return value
-}

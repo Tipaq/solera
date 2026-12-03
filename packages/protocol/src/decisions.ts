@@ -152,6 +152,11 @@ export type AwaitingRequestDto =
       createdAt: number
     }
 
+/** `GET /api/awaiting`. */
+export interface AwaitingRequestListDto {
+  requests: AwaitingRequestDto[]
+}
+
 /**
  * Ce qu'un fil a de demandes en attente d'un clic, par genre (#119) : ce que la fenêtre
  * d'avant l'archivage récapitule, puisqu'archiver les retire.

@@ -6,6 +6,7 @@ import { useGrokAccounts } from '../../lib/grok-accounts'
 import { useTranslate } from '../../lib/i18n'
 import { openSettings } from '../../lib/settings-dialog'
 import { peekOf, peekSummary } from '../../lib/usage-peek'
+import { ACCOUNT_LABELS } from '../AgentIcon'
 import { useAgentSettings } from './agent-settings'
 
 /**
@@ -26,9 +27,6 @@ import { useAgentSettings } from './agent-settings'
  * compte connecté non plus, connexion du terminal ou pas : leurs sessions ne tournent
  * que sur un compte de Solera (#147).
  */
-
-/** Le nom du compte à connecter, tel que l'abonnement le porte. */
-const ACCOUNT_NAMES = { claude: 'Claude', codex: 'Codex', grok: 'Grok' } as const
 
 /** Valeur de l'option « connexion du CLI » dans les réglages du composer. */
 const CLI_CHOICE = 'cli-default'
@@ -65,7 +63,7 @@ export function DraftAccount({
     ? !soleraAccounts.data?.accounts.some((account) => account.status === 'ready')
     : !group && auth?.status === 'logged_out'
   if (withoutAccount) {
-    const label = ACCOUNT_NAMES[config.agent]
+    const label = ACCOUNT_LABELS[config.agent]
     return (
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-ink-soft">{t('draft.account.legend')}</span>

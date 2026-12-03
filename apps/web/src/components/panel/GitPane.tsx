@@ -28,6 +28,7 @@ import {
   useStashes,
   type GraphFilters,
 } from './git/queries'
+import { useElementSize } from '../../lib/element-size'
 
 /**
  * La vue Git du panneau : une ligne d'outils (`GitLine`) qui choisit la destination et
@@ -387,16 +388,7 @@ const BESIDE_REM = 56
 
 /** Vrai quand l'élément est plus large que `rem` : le panneau se redimensionne à la main. */
 function useWiderThan(target: RefObject<HTMLElement | null>, rem: number): boolean {
-  const [wider, setWider] = useState(false)
-  useEffect(() => {
-    const node = target.current
-    if (!node) return
-    const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-    const observer = new ResizeObserver(([entry]) => {
-      setWider((entry?.contentRect.width ?? 0) >= rem * unit)
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [target, rem])
-  return wider
+  const { width } = useElementSize(target)
+  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  return width >= rem * unit
 }

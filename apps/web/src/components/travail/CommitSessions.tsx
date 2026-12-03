@@ -10,7 +10,7 @@ import type { LiveConversation } from '../../lib/activity'
 import { withSheet } from '../../lib/card-sheet'
 import type { TreeScope } from '../../lib/code-model'
 import { relativeDate } from '../../lib/dates'
-import { commitHome, knownCard, knownName, knownPr, linkedSessions, sessionStateOf, type GraphKnown, type LinkedSession, type SessionState } from '../../lib/graph-model'
+import { commitHome, knownCard, knownName, knownPr, linkedSessions, sessionStateOf, type GraphKnown, type LinkedSession, type GraphSessionState } from '../../lib/graph-model'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { WorkspaceScope } from '../../lib/workspace-scope'
@@ -27,7 +27,7 @@ export interface CommitSessionSources {
   inbox: InboxItem[]
 }
 
-const STATE_TONE: Record<SessionState, string> = {
+const STATE_TONE: Record<GraphSessionState, string> = {
   waiting: 'text-caution',
   error: 'text-critical',
   working: 'text-ink-soft',

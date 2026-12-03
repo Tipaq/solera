@@ -18,6 +18,8 @@ import { toolPresentationSchema } from './tools.js'
 
 export const agentKindSchema = z.enum(['claude', 'codex', 'opencode', 'grok'])
 export type AgentKind = z.infer<typeof agentKindSchema>
+/** Les CLI qui se connectent à un compte d'abonnement ; OpenCode règle ses fournisseurs lui-même. */
+export type AccountAgentKind = Exclude<AgentKind, 'opencode'>
 
 export const planStatusSchema = z.enum(['pending', 'in_progress', 'completed'])
 

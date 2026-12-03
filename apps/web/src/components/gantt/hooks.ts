@@ -1,22 +1,14 @@
-import { useLayoutEffect, useState, type RefObject } from 'react'
+import { useLayoutEffect, type RefObject } from 'react'
 import type { Scale } from './scale'
+import { useElementSize } from '../../lib/element-size'
 
 /**
  * La largeur que l'axe peut occuper dans `ref` (sa largeur moins la liste collée à
  * gauche), suivie au redimensionnement. 0 tant que le conteneur n'est pas monté.
  */
 export function useAxisWidth(ref: RefObject<HTMLElement | null>, listWidth: number): number {
-  const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
-    const measure = () => setWidth(Math.max(0, Math.floor(element.clientWidth - listWidth)))
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [ref, listWidth])
-  return width
+  const { width } = useElementSize(ref)
+  return Math.max(0, Math.floor(width - listWidth))
 }
 
 /**

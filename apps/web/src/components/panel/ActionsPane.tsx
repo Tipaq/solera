@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, CalendarDays, LayoutGrid, List, Loader, Maximize2, Plus } from 'lucide-react'
@@ -35,6 +35,7 @@ import { useActionGestures, type ActionHandlers } from '../automations/useAction
 import { ToolbarSearch } from '../toolbar/OneLineToolbar'
 import { DisplayMenu, MenuHeading, MenuSegment, type ViewOption } from '../toolbar/ToolbarMenus'
 import { CommandRunDetail, CommandRunsGroup, useCommandRuns } from './CommandRuns'
+import { useElementSize } from '../../lib/element-size'
 
 const GROUP_TITLE: Record<LauncherGroup, MessageKey> = {
   services: 'actionsTab.group.services',
@@ -89,7 +90,7 @@ export const ActionsPane = memo(function ActionsPane({
   const [runError, setRunError] = useState<string | null>(null)
   const gestures = useActionGestures(projectId, setPanel, { conversationId })
   const root = useRef<HTMLDivElement>(null)
-  const width = useWidth(root)
+  const { width } = useElementSize(root)
   const where: LineWhere = conversationId ? 'here' : 'root'
 
   // « En faire une action » venu de l'onglet Agent : l'éditeur pré-rempli, en pile.
@@ -361,17 +362,4 @@ function EmptyPane({ projectId, onSeed }: { projectId: string; onSeed: (seed: Ed
       ) : null}
     </section>
   )
-}
-
-/** La largeur du panneau, pour proposer de l'agrandir quand l'éditeur y est à l'étroit. */
-function useWidth(root: RefObject<HTMLElement | null>): number {
-  const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
-    const element = root.current
-    if (!element) return
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry?.contentRect.width ?? 0)))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [root])
-  return width
 }

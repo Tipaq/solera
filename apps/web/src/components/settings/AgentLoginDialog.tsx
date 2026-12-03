@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { AgentAvailabilityDto, ClaudeLoginStatusDto } from '@solera/protocol'
+import type { AccountAgentKind, AgentAvailabilityDto, ClaudeLoginStatusDto } from '@solera/protocol'
 import { Banner, Button, IconButton } from '@solera/ui'
 import {
   useAgentDeviceLogin,
@@ -34,7 +34,7 @@ export function AgentLoginDialog({
   onDone,
   started: given,
 }: {
-  agent: 'claude' | 'codex' | 'grok'
+  agent: AccountAgentKind
   /** Où vit le CLI, pour la commande de secours. */
   entry?: AgentAvailabilityDto
   open: boolean

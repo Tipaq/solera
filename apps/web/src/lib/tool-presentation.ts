@@ -2,6 +2,7 @@ import type { ToolPresentation } from '@solera/protocol'
 import type { ToolItem } from './chat-fold'
 import { translate, type MessageKey } from './i18n'
 import { outputText } from './tool-payload'
+import { isWebTool, isWriteTool, toolKind } from './tool-kinds'
 
 /**
  * D'où vient un outil : du CLI lui-même, du serveur MCP de Solera, ou d'un autre
@@ -110,11 +111,12 @@ export const INTENT_LABELS: Record<ToolIntent, MessageKey> = {
 export function toolIntent(tool: ToolItem): ToolIntent {
   const origin = toolOrigin(tool.name, tool.presentation)
   if (origin.kind === 'solera') return /^(read|list|search|find|count)_/.test(origin.name) ? 'context' : 'change'
-  if (['Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'ViewImage'].includes(tool.name)) return 'inspect'
-  if (['Edit', 'Write', 'ApplyPatch', 'NotebookEdit'].includes(tool.name)) return 'change'
+  const kind = toolKind(tool.name)
+  if (kind === 'read' || kind === 'search' || isWebTool(tool.name)) return 'inspect'
+  if (isWriteTool(tool.name)) return 'change'
   // Une commande quelconque n'est pas une vérification : seuls les mots qui la disent.
   const command = (tool.input as { command?: unknown } | null)?.command
-  if (tool.name === 'Bash' && /(?:^|[\s:])(?:test|typecheck|lint|check)(?:$|[\s:])/.test(String(command ?? ''))) return 'verify'
+  if (kind === 'shell' && /(?:^|[\s:])(?:test|typecheck|lint|check)(?:$|[\s:])/.test(String(command ?? ''))) return 'verify'
   return 'other'
 }
 

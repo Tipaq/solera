@@ -157,7 +157,10 @@ export function useForwardedPorts(source: PortsSource | null, enabled: boolean) 
       ? `/api/projects/${source.projectId}/ports`
       : `/api/conversations/${source.conversationId}/ports`
   return useQuery({
-    queryKey: source && 'projectId' in source ? ['projects', source.projectId, 'ports'] : ['conversations', source?.conversationId, 'ports'],
+    queryKey:
+      source && 'projectId' in source
+        ? queryKeys.ports('project', source.projectId)
+        : queryKeys.ports('conversation', source?.conversationId),
     queryFn: () => api.get<ForwardedPortDto[]>(path!),
     enabled: enabled && path !== null,
     refetchInterval: 3000,

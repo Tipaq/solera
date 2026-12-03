@@ -46,15 +46,6 @@ export function useCloseTerminal(projectId: string) {
   })
 }
 
-export function useRenameTerminal(projectId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ id, title }: { id: string; title: string }) =>
-      api.patch<TerminalDto>(`/api/projects/${projectId}/terminals/${id}`, { title }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key(projectId) }),
-  })
-}
-
 /**
  * Arrêter la commande d'un terminal : Ctrl-C côté serveur. Le terminal reste, avec son
  * écran. Le serveur répond avant que le process sorte : recharger la liste ici la

@@ -15,13 +15,11 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import type { AwaitingRequestEntryDto, DecisionDto, ProjectDto } from '@solera/protocol'
+import type { DecisionDto, ProjectDto } from '@solera/protocol'
 import { Button, cx } from '@solera/ui'
-import { api } from '../../lib/api'
 import { applyEvent, emptyChatState } from '../../lib/chat-fold'
 import { shortAge } from '../../lib/dates'
-import { decisionDue, useAnswerDecision, useDecision } from '../../lib/decisions'
+import { decisionDue, useAnswerDecision, useAwaitingRequest, useDecision } from '../../lib/decisions'
 import type { ForYouRequest } from '../../lib/for-you'
 import { formatAgo } from '../../lib/loops'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
@@ -32,7 +30,6 @@ import { FilingPrompt } from '../chat/FilingPrompt'
 import { decisionOption, decisionQuestion } from '../decisions/decision-text'
 import { SessionRequestBody } from '../project/SessionRequestPreview'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { queryKeys } from '../../lib/query-keys'
 
 type Translate = ReturnType<typeof useTranslate>
 
@@ -318,12 +315,7 @@ function DecisionChoices({ decision, onVerdict }: { decision: DecisionDto; onVer
  */
 function AccordAnswer({ id, onVerdict }: { id: string; onVerdict?: (verdict: string) => void }) {
   const t = useTranslate()
-  const { data, isError } = useQuery({
-    queryKey: queryKeys.awaitingRequest(id),
-    queryFn: () => api.get<AwaitingRequestEntryDto>(`/api/awaiting/${id}/request`),
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  })
+  const { data, isError } = useAwaitingRequest(id)
   if (isError) return <p className="text-xs text-ink-faint">{t('forYou.gone')}</p>
   if (!data) return <p className="text-xs text-ink-faint">{t('forYou.loading')}</p>
 

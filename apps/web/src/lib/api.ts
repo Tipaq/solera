@@ -25,16 +25,26 @@ export class ApiRequestError extends Error {
 /**
  * L'erreur que porte une réponse en échec, traduite. Une réponse sans corps exploitable
  * (proxy, coupure) n'a ni code ni message : le statut HTTP est alors tout ce qu'on peut
- * dire honnêtement. Exportée pour l'envoi par XHR, qui lit sa réponse lui-même.
+ * dire honnêtement, à moins que l'appelant n'en sache plus (`fallback` : le geste qui a
+ * échoué, le fichier qu'il portait). Exportée pour l'envoi par XHR, qui lit sa réponse
+ * lui-même.
  */
-export function apiErrorFrom(status: number, parsed: unknown): ApiRequestError {
+export function apiErrorFrom(status: number, parsed: unknown, fallback: ErrorFallback = {}): ApiRequestError {
   const error = (parsed as ApiError | null)?.error
   return new ApiRequestError(
     status,
-    error?.code ?? 'unknown',
-    error ? translateError(error.code, error.message, error.params) : translate('error.http', { status }),
+    error?.code ?? fallback.code ?? 'unknown',
+    error
+      ? translateError(error.code, error.message, error.params)
+      : (fallback.message ?? translate('error.http', { status })),
     error?.params,
   )
+}
+
+/** Ce qu'une réponse en échec sans corps exploitable dira à la place de son seul statut. */
+export interface ErrorFallback {
+  code?: string
+  message?: string
 }
 
 /** Le corps JSON d'une réponse, `null` s'il est vide ou illisible. */
@@ -47,7 +57,13 @@ export function parseBody(text: string): unknown {
   }
 }
 
-async function send<T>(method: string, path: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
+async function send<T>(
+  method: string,
+  path: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+  fallback?: ErrorFallback,
+): Promise<T> {
   const response = await fetch(path, {
     ...init,
     method,
@@ -60,7 +76,7 @@ async function send<T>(method: string, path: string, init: RequestInit, signal?:
 
   const text = await response.text()
   signal?.throwIfAborted()
-  if (!response.ok) throw apiErrorFrom(response.status, parseBody(text))
+  if (!response.ok) throw apiErrorFrom(response.status, parseBody(text), fallback)
   return (text.length > 0 ? JSON.parse(text) : null) as T
 }
 
@@ -100,8 +116,8 @@ export const api = {
    * comprise : le poser à la main casserait le découpage. Avec @fastify/multipart, le
    * fichier vient après les champs qu'il doit lire.
    */
-  upload: <T>(path: string, body: FormData, method: 'POST' | 'PUT' = 'POST') =>
-    send<T>(method, path, { body }),
+  upload: <T>(path: string, body: FormData, options: { method?: 'POST' | 'PUT'; fallback?: ErrorFallback } = {}) =>
+    send<T>(options.method ?? 'POST', path, { body }, undefined, options.fallback),
   /** Le texte brut d'une réponse, pour un contenu qui n'est pas du JSON. */
   text: async (path: string, signal?: AbortSignal) => (await fetchRaw(path, signal)).text(),
   /** Les octets d'une réponse : un fichier à enregistrer ou à partager. */

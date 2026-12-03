@@ -5,7 +5,7 @@ import { Banner } from '@solera/ui'
 import { parseUnifiedDiff } from '../../lib/diff'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCompare } from '../../lib/worktrees'
-import { FileDiff, SectionTitle } from '../panel/diff-parts'
+import { FileDiff, DiffSectionTitle } from '../panel/diff-parts'
 import { Drawer } from '../shell/Drawer'
 import { Drift } from './Drift'
 
@@ -92,9 +92,9 @@ function BranchDiffBody({
       ) : null}
 
       {data && data.files.length > 0 ? (
-        <SectionTitle>
+        <DiffSectionTitle>
           {t(`code.compare.files.${pluralOf(data.files.length)}`, { count: data.files.length, added, removed })}
-        </SectionTitle>
+        </DiffSectionTitle>
       ) : null}
 
       {/* Sans `onOpenFile` : le fichier du disque n'est pas celui de la branche. */}

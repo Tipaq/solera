@@ -46,6 +46,7 @@ import { projectScope } from '../lib/workspace-scope'
 import { visibleSections } from './settings/sections'
 import { AgentIcon } from './AgentIcon'
 import { IconButton, cx } from '@solera/ui'
+import { splitPath } from '../lib/paths'
 
 /**
  * La palette : chercher, et lancer ce qui ne tient nulle part ailleurs.
@@ -465,12 +466,12 @@ export function CommandPalette({
         (file) => fileFields(file.path, file.name),
         (file) => (file.projectId === projectId ? 0.5 : 0),
       ).map((file) => {
-        const slash = file.path.lastIndexOf('/')
+        const { dir, name } = splitPath(file.path)
         return {
           key: `f-${file.projectId}-${file.path}`,
           icon: <File size={14} />,
-          label: file.path.slice(slash + 1),
-          meta: slash > 0 ? `${file.name} · ${file.path.slice(0, slash)}` : file.name,
+          label: name,
+          meta: dir ? `${file.name} · ${dir}` : file.name,
           run: () => openFile(file.projectId, file.path),
         }
       })

@@ -18,7 +18,9 @@ export async function uploadAttachment(file: File, endpoint = '/api/attachments'
 
   const body = new FormData()
   body.append('file', file, file.name)
-  return api.upload<AttachmentDto>(endpoint, body)
+  return api.upload<AttachmentDto>(endpoint, body, {
+    fallback: { code: 'upload_failed', message: translate('composer.attachments.uploadFailed', { name: file.name }) },
+  })
 }
 
 /** Retire une pièce jointe qui n'a pas encore été envoyée. */
