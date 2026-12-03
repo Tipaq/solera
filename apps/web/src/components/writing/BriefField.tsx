@@ -30,6 +30,7 @@ import {
   type Edit,
 } from '../../lib/writing'
 import { columnLabel } from '../board/columns'
+import { SuggestList } from '../SuggestList'
 import type { BriefAttachments } from './use-brief-attachments'
 
 /** Hauteur d'une ligne (`leading-6`) et marges verticales de la zone (`pt-3 pb-2`) :
@@ -295,7 +296,7 @@ export function BriefField({
           aria-autocomplete="list"
           aria-expanded={suggesting}
           aria-controls={suggesting ? listId : undefined}
-          aria-activedescendant={suggesting ? `${listId}-${matches[active]!.number}` : undefined}
+          aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
           className={cx(shared, 'relative block resize-none bg-transparent text-transparent caret-ink outline-none selection:bg-accent/25 placeholder:text-ink-faint')}
         />
         {dragging ? (
@@ -308,45 +309,25 @@ export function BriefField({
       <WriteToolbar attachments={attachments} onCard={() => apply(startMention(value, textRef.current?.selectionStart ?? value.length))} aside={aside} />
 
       {suggesting ? (
-        <ul
+        <SuggestList
           id={listId}
-          role="listbox"
-          aria-label={t('writing.suggestAria')}
-          className={cx(
-            'surface absolute inset-x-0 z-20 overflow-hidden rounded-lg border border-line py-1 shadow-float',
-            above ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
-          )}
+          items={matches}
+          active={active}
+          itemKey={(card) => card.id}
+          label={t('writing.suggestAria')}
+          footer={t('writing.suggestHint')}
+          className={cx('absolute inset-x-0 z-20', above ? 'bottom-full mb-1.5' : 'top-full mt-1.5')}
+          onPick={choose}
+          onHover={setActiveOption}
         >
-          {matches.map((card, index) => (
-            <li key={card.id}>
-              <button
-                type="button"
-                id={`${listId}-${card.number}`}
-                role="option"
-                aria-selected={index === active}
-                tabIndex={-1}
-                // `onMouseDown` : un `onClick` laisserait d'abord la zone perdre le focus,
-                // ce qui referme la liste avant que le choix soit pris.
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  choose(card)
-                }}
-                onMouseEnter={() => setActiveOption(index)}
-                className={cx(
-                  'grid h-8 w-full grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-2 px-3 text-left text-sm',
-                  index === active ? 'bg-surface-high' : '',
-                )}
-              >
-                <span className="text-xs text-ink-faint tabular-nums">#{card.number}</span>
-                <span className="min-w-0 truncate text-ink">{card.title}</span>
-                <span className="text-right text-xs text-ink-faint">{columnLabel(card.column)}</span>
-              </button>
-            </li>
-          ))}
-          <li role="presentation" className="mt-1 border-t border-line px-3 pt-1.5 pb-0.5 text-meta text-ink-faint">
-            {t('writing.suggestHint')}
-          </li>
-        </ul>
+          {(card) => (
+            <>
+              <span className="w-10 shrink-0 text-xs text-ink-faint tabular-nums">#{card.number}</span>
+              <span className="min-w-0 flex-1 truncate text-ink">{card.title}</span>
+              <span className="shrink-0 text-xs text-ink-faint">{columnLabel(card.column)}</span>
+            </>
+          )}
+        </SuggestList>
       ) : null}
     </div>
   )

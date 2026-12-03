@@ -3741,6 +3741,7 @@ export const en = {
   'common.failed': 'Failed',
   'markdown.table.downloadCsv': 'Download as CSV',
   'mention.picker.aria': 'Files to mention',
+  'mention.picker.empty': 'No file matches.',
   'command.picker.aria': 'Commands',
   'command.picker.empty': 'No matching command.',
   'skill.picker.aria': 'Skills',

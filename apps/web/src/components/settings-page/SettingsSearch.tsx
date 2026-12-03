@@ -1,7 +1,8 @@
 import { Search, X } from 'lucide-react'
 import { useState } from 'react'
-import { cx, DialogClose, IconButton, Modal } from '@solera/ui'
+import { DialogClose, IconButton, Modal } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
+import { SuggestList } from '../SuggestList'
 import { searchSettings } from './search'
 import type { SettingItem } from './SettingRow'
 
@@ -87,24 +88,25 @@ export function SettingsSearch({
       ) : results.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-ink-faint">{t('settingsPage.search.empty', { query: query.trim() })}</p>
       ) : (
-        <ul role="listbox" aria-label={t('settingsPage.search.results')} className="max-h-80 overflow-y-auto py-1">
-          {results.map((item, position) => (
-            <li key={item.id} role="option" aria-selected={position === cursor}>
-              <button
-                type="button"
-                tabIndex={-1}
-                onMouseEnter={() => setCursor(position)}
-                onClick={() => pick(item)}
-                className={cx('flex w-full items-baseline gap-2 px-4 py-2 text-left', position === cursor && 'bg-surface-high')}
-              >
-                <span className="shrink-0 text-sm text-ink">{item.label}</span>
-                <span className="min-w-0 truncate text-xs text-ink-faint">
-                  {categoryLabel(item.category)} › {item.group}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <SuggestList
+          variant="inline"
+          items={results}
+          active={cursor}
+          itemKey={(item) => item.id}
+          label={t('settingsPage.search.results')}
+          className="max-h-80"
+          onPick={pick}
+          onHover={setCursor}
+        >
+          {(item) => (
+            <>
+              <span className="shrink-0 text-ink">{item.label}</span>
+              <span className="min-w-0 truncate text-xs text-ink-faint">
+                {categoryLabel(item.category)} › {item.group}
+              </span>
+            </>
+          )}
+        </SuggestList>
       )}
     </Modal>
   )

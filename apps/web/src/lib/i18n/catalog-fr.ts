@@ -3736,6 +3736,7 @@ export const fr: Catalog = {
   'common.failed': 'Échec',
   'markdown.table.downloadCsv': 'Télécharger en CSV',
   'mention.picker.aria': 'Fichiers à mentionner',
+  'mention.picker.empty': 'Aucun fichier ne correspond.',
   'command.picker.aria': 'Commandes',
   'command.picker.empty': 'Aucune commande ne correspond.',
   'skill.picker.aria': 'Compétences',
