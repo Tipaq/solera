@@ -3,7 +3,6 @@ import { and, desc, eq, inArray, isNull, lt, ne } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
   cardBlocks,
-  cardNotes,
   cardReviews,
   cards,
   conversations,
@@ -37,6 +36,7 @@ import {
 } from '@solera/protocol'
 import type { AgentRegistry } from '../agents/registry.js'
 import { advanceCardOnLaunch } from '../cards/create.js'
+import { addCardNote } from '../cards/notes.js'
 import { ensureParentBranch, parentBranchOf } from '../cards/parent-branch.js'
 import { createConversation } from '../conversations/create.js'
 import { readGitStatus } from '../git.js'
@@ -788,7 +788,7 @@ export class MilestoneRuns {
   }
 
   private note(cardId: string, userId: string | null, body: string): void {
-    this.ctx.db.insert(cardNotes).values({ id: randomUUID(), cardId, conversationId: null, userId, body, createdAt: Date.now() }).run()
+    addCardNote(this.ctx.db, { cardId, userId, body })
   }
 }
 

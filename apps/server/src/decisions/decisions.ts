@@ -1,13 +1,10 @@
-import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
-  cardNotes,
   cards,
   conversations,
   projects,
-  sessionMessages,
   users,
   type AgentRequestRow,
   type ConversationRow,
@@ -29,11 +26,13 @@ import {
   type DecisionPayload,
   type DecisionWorktreeDto,
 } from '@solera/protocol'
+import { addCardNote } from '../cards/notes.js'
 import type { ServerBus } from '../events/server-bus.js'
 import type { EventLog } from '../events/event-log.js'
 import type { AppContext } from '../http/context.js'
 import { HttpError } from '../http/errors.js'
 import type { Notifications } from '../notifications/dispatcher.js'
+import { postSessionMessage } from '../sessions/messages.js'
 import { tellOutcome } from '../sessions/request-lifecycle.js'
 
 /**
@@ -675,19 +674,15 @@ export class Decisions {
         ].join('\n'),
       )
     } else if (requester && requester.projectId) {
-      this.ctx.db
-        .insert(sessionMessages)
-        .values({
-          id: randomUUID(),
-          projectId: requester.projectId,
-          fromConversationId: requester.id,
-          toConversationId: requester.id,
-          kind: 'decision',
-          body: this.message(payload, answer),
-          replyTo: row.id,
-          createdAt: now,
-        })
-        .run()
+      postSessionMessage(this.ctx.db, {
+        projectId: requester.projectId,
+        from: requester.id,
+        to: requester.id,
+        kind: 'decision',
+        body: this.message(payload, answer),
+        replyTo: row.id,
+        at: now,
+      })
       this.noteOnCard(requester, `Décision : ${payload.question}\n→ ${describeOutcome(payload, answer)}`, answer.userId ?? null)
     }
 
@@ -730,17 +725,7 @@ export class Decisions {
     if (!requester.cardId) return
     const card = this.ctx.db.select({ id: cards.id }).from(cards).where(eq(cards.id, requester.cardId)).get()
     if (!card) return
-    this.ctx.db
-      .insert(cardNotes)
-      .values({
-        id: randomUUID(),
-        cardId: card.id,
-        conversationId: requester.id,
-        userId,
-        body,
-        createdAt: Date.now(),
-      })
-      .run()
+    addCardNote(this.ctx.db, { cardId: card.id, conversationId: requester.id, userId, body })
   }
 
   /** Notification et toast : une décision attend, c'est tout l'intérêt de la prévenir. */

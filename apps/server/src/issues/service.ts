@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNotNull, isNull, max } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
@@ -7,7 +6,6 @@ import {
   conversations,
   issueSources,
   projects,
-  sessionMessages,
   writeTransaction,
   type CardIssueRow,
   type Db,
@@ -17,6 +15,7 @@ import { CARD_CLOSED_COLUMNS, qualifyIssueReferences, type IssueProvider } from 
 import { createCard } from '../cards/create.js'
 import { recordCardMove } from '../cards/moves.js'
 import { setCardParent } from '../cards/tree.js'
+import { postSessionMessage } from '../sessions/messages.js'
 import type { ExternalComment, ExternalIssue, IssueAdapter } from './adapter.js'
 import { repositoryOf } from './links.js'
 
@@ -276,21 +275,17 @@ export class IssueSources {
       comment.body,
     ].join('\n')
     const now = Date.now()
-    this.db
-      .insert(sessionMessages)
-      .values(
-        recipients.map((recipient) => ({
-          id: randomUUID(),
-          projectId: source.projectId,
-          // Solera parle, comme pour une décision : expéditrice et destinataire sont la même.
-          fromConversationId: recipient.id,
-          toConversationId: recipient.id,
-          kind: 'issue_comment' as const,
-          body,
-          createdAt: now,
-        })),
-      )
-      .run()
+    for (const recipient of recipients) {
+      // Solera parle, comme pour une décision : expéditrice et destinataire sont la même.
+      postSessionMessage(this.db, {
+        projectId: source.projectId,
+        from: recipient.id,
+        to: recipient.id,
+        kind: 'issue_comment',
+        body,
+        at: now,
+      })
+    }
   }
 
   /** Écrit dans l'outil ce que les mouvements de cartes ont laissé en attente. */

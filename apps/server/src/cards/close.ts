@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, notInArray } from 'drizzle-orm'
-import { cardNotes, cardReviews, cards, conversations, writeTransaction, type CardRow, type Db, type ProjectRow } from '@solera/db'
+import { cardReviews, cards, conversations, writeTransaction, type CardRow, type Db, type ProjectRow } from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   type CardCloseKeptReason,
@@ -16,6 +15,7 @@ import { Refusal } from '../sessions/refusal.js'
 import type { WorktreeCleanup } from '../worktrees/cleanup.js'
 import type { WorktreeStatusService } from '../worktrees/status-service.js'
 import { recordCardMove } from './moves.js'
+import { addCardNote } from './notes.js'
 
 /** `ls-remote` et `push --delete` parlent au réseau. */
 const NETWORK_TIMEOUT_MS = 60_000
@@ -316,7 +316,7 @@ export class CardClosure {
   }
 
   private note(cardId: string, body: string): void {
-    this.db.insert(cardNotes).values({ id: randomUUID(), cardId, conversationId: null, userId: null, body, createdAt: Date.now() }).run()
+    addCardNote(this.db, { cardId, body })
   }
 }
 

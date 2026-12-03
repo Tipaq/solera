@@ -2,12 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, isNotNull, lt } from 'drizzle-orm'
 import {
   agentRequests,
-  cardNotes,
   cardReviews,
   cards,
   conversations,
   projects,
-  sessionMessages,
   writeTransaction,
   type AgentRequestRow,
   type CardReviewRow,
@@ -17,6 +15,7 @@ import {
 } from '@solera/db'
 import { formatSessionMessage, type AgentConfig, type AgentKind } from '@solera/protocol'
 import { recordCardMove } from '../cards/moves.js'
+import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { createConversation } from '../conversations/create.js'
 import { environmentOf } from '../environments/environments.js'
@@ -24,6 +23,7 @@ import { gitLine } from '../git/exec.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
+import { postSessionMessage } from '../sessions/messages.js'
 import { Refusal } from '../sessions/refusal.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import { resolveConversationCwd } from '../workspace.js'
@@ -588,25 +588,11 @@ export class Reviews {
   }
 
   private send(projectId: string, from: ConversationRow, to: string, body: string): void {
-    this.ctx.db
-      .insert(sessionMessages)
-      .values({
-        id: randomUUID(),
-        projectId,
-        fromConversationId: from.id,
-        toConversationId: to,
-        kind: 'message',
-        body,
-        createdAt: Date.now(),
-      })
-      .run()
+    postSessionMessage(this.ctx.db, { projectId, from: from.id, to, body })
   }
 
   private note(cardId: string, conversationId: string, body: string): void {
-    this.ctx.db
-      .insert(cardNotes)
-      .values({ id: randomUUID(), cardId, conversationId, userId: null, body, createdAt: Date.now() })
-      .run()
+    addCardNote(this.ctx.db, { cardId, conversationId, body })
   }
 }
 

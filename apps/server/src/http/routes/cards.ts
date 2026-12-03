@@ -1,6 +1,5 @@
 import { basename } from 'node:path'
 import { toAttachmentDto, type AttachmentStore } from '../../attachments/store.js'
-import { randomUUID } from 'node:crypto'
 import { and, asc, count, desc, eq, inArray, isNull, max, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import type { FastifyInstance } from 'fastify'
@@ -43,6 +42,7 @@ import {
 } from '@solera/protocol'
 import { createCard, syncCardReferences } from '../../cards/create.js'
 import { addCardBlock, removeCardBlock } from '../../cards/blocks.js'
+import { addCardNote } from '../../cards/notes.js'
 import { addCardRelation, removeCardRelation } from '../../cards/relations.js'
 import { promoteSubtask } from '../../cards/promote.js'
 import { recordCardMove } from '../../cards/moves.js'
@@ -663,17 +663,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     const body = createCardNoteBodySchema.parse(request.body)
     loadCard(id, user.id)
 
-    ctx.db
-      .insert(cardNotes)
-      .values({
-        id: randomUUID(),
-        cardId: id,
-        conversationId: null,
-        userId: user.id,
-        body: body.body,
-        createdAt: Date.now(),
-      })
-      .run()
+    addCardNote(ctx.db, { cardId: id, userId: user.id, body: body.body })
 
     return reply.status(201).send(readNotes(ctx, id))
   })

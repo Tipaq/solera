@@ -6,7 +6,6 @@ import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
   cardBlocks,
-  cardNotes,
   conversationPaths,
   cards,
   conversations,
@@ -74,6 +73,7 @@ import type { AgentRegistry } from '../agents/registry.js'
 import { isCloseTarget, type CardClosure } from '../cards/close.js'
 import { readAgentDraft } from '../cards/drafts.js'
 import { advanceCardOnLaunch } from '../cards/create.js'
+import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { recordCardMove } from '../cards/moves.js'
 import { resolveParent, setToClarify } from '../cards/tree.js'
@@ -878,10 +878,11 @@ export class AgentRequests {
     } catch (err) {
       // Le refus se lit aussi sur la carte, pas seulement dans la réponse à l'agent.
       if (card && err instanceof EnvironmentUnavailableError) {
-        this.ctx.db
-          .insert(cardNotes)
-          .values({ id: randomUUID(), cardId: card.id, conversationId: requester.id, userId: null, body: `Session non lancée : ${err.message}`, createdAt: Date.now() })
-          .run()
+        addCardNote(this.ctx.db, {
+          cardId: card.id,
+          conversationId: requester.id,
+          body: `Session non lancée : ${err.message}`,
+        })
       }
       throw err
     }
@@ -2296,17 +2297,11 @@ export class AgentRequests {
       if (target === 'to_clarify' && clarifying) return `La carte #${card.number} « ${card.title} » est déjà « à préciser ».`
       const on = target === 'to_clarify'
       setToClarify(this.ctx.db, card.id, on, { userId: requester.userId, conversationId: requester.id })
-      this.ctx.db
-        .insert(cardNotes)
-        .values({
-          id: randomUUID(),
-          cardId: card.id,
-          conversationId: requester.id,
-          userId: null,
-          body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
-          createdAt: Date.now(),
-        })
-        .run()
+      addCardNote(this.ctx.db, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
+      })
       return on
         ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec add_card_note ; ramène-la en in_progress quand tu reprends.`
         : `Carte #${card.number} « ${card.title} » : plus rien à préciser, elle reste « à faire ».`
@@ -2334,16 +2329,12 @@ export class AgentRequests {
         conversationId: requester.id,
         at: now,
       })
-      tx.insert(cardNotes)
-        .values({
-          id: randomUUID(),
-          cardId: card.id,
-          conversationId: requester.id,
-          userId: null,
-          body: `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} ».${reason ? ` ${reason}` : ''}`,
-          createdAt: now,
-        })
-        .run()
+      addCardNote(tx, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} ».${reason ? ` ${reason}` : ''}`,
+        at: now,
+      })
     })
 
     return `Carte #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ». Une note sur la carte le dit.`

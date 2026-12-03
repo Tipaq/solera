@@ -1,6 +1,13 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
-import { cardNotes, cards, conversations, writeTransaction, type CardRow, type ConversationRow, type Db, type Tx } from '@solera/db'
+import {
+  cards,
+  conversations,
+  writeTransaction,
+  type CardRow,
+  type ConversationRow,
+  type Db,
+  type Tx,
+} from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   CARD_RELATION_KINDS,
@@ -10,6 +17,7 @@ import {
   toggleSubtask,
 } from '@solera/protocol'
 import { addCardBlock } from '../cards/blocks.js'
+import { addCardNote } from '../cards/notes.js'
 import { addCardRelation, duplicateOf, removeCardRelation } from '../cards/relations.js'
 import { createCard, syncCardReferences } from '../cards/create.js'
 import { promoteSubtask } from '../cards/promote.js'
@@ -81,7 +89,7 @@ export function cardByNumber(db: Db | Tx, projectId: string, number: number): Ca
 
 /** Une note sur la carte, signée de la session. */
 function noteFrom(db: Db | Tx, cardId: string, conversationId: string, body: string, at = Date.now()): void {
-  db.insert(cardNotes).values({ id: randomUUID(), cardId, conversationId, userId: null, body, createdAt: at }).run()
+  addCardNote(db, { cardId, conversationId, body, at })
 }
 
 /** La note qu'un ajout de sous-tâches laisse sur la carte, par un agent ou par un clic. */
