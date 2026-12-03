@@ -95,3 +95,8 @@ export interface UsagePeekDto {
   probed: AgentUsage | null
   live: UsageLiveWindowDto[]
 }
+
+/** `GET /api/agents/usage/peek`. */
+export interface UsagePeekListDto {
+  entries: UsagePeekDto[]
+}

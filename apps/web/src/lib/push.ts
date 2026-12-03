@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { PushDeviceDto, PushStatusDto, PushTestDto } from '@solera/protocol'
+import type { PushDeviceListDto, PushStatusDto, PushTestDto } from '@solera/protocol'
 import { api } from './api'
 import { translate } from './i18n'
 import { wsClient } from './ws-client'
@@ -117,7 +117,7 @@ export function usePushDevices(enabled: boolean) {
   return useQuery({
     queryKey: PUSH_DEVICES_KEY,
     queryFn: async () => {
-      const { devices } = await api.get<{ devices: PushDeviceDto[] }>('/api/push/devices')
+      const { devices } = await api.get<PushDeviceListDto>('/api/push/devices')
       return { devices, current: await currentEndpoint() }
     },
     enabled,

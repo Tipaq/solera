@@ -53,12 +53,11 @@ export function RestoreCheckpointDialog({
     try {
       await restoreCheckpoint(conversationId, checkpoint.key)
       // Le disque a changé sous la vue Git et l'onglet Fichiers : tout ce qu'ils lisent se relit.
-      void queryClient.invalidateQueries({
-        predicate: (query) => {
-          const head = query.queryKey[0]
-          return typeof head === 'string' && (head.startsWith('git-') || head === 'tree')
-        },
-      })
+      // Toutes portées confondues : le worktree de la session se lit aussi par son projet.
+      // Les commits lus par leur hash ne changent pas, et la tête des autres fils non plus.
+      for (const queryKey of [...queryKeys.git.allReads, queryKeys.gitHead(conversationId), queryKeys.tree.all]) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
       if (fork) {
         // Coupe avant la capture d'avant, qui précède le message du tour : gardée, elle
         // attendrait dans la branche un message d'ouverture et prendrait le suivant.

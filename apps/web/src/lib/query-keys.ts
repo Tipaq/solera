@@ -3,6 +3,10 @@ import type { AgentKind } from '@solera/protocol'
 /** Un segment de clé : un identifiant, ou rien tant qu'il n'est pas connu. */
 type Part = string | null | undefined
 
+/** Les familles que la vue Git lit pour une portée ; les clés de `queryKeys.git` en partent. */
+const GIT_OVERVIEW = ['git-graph', 'git-refs', 'git-state', 'git-stashes']
+const GIT_READS = [...GIT_OVERVIEW, 'git-conflicts', 'git-rebase-plan', 'git-file-history', 'git-blame']
+
 /**
  * Les clés du cache de react-query, en un seul endroit.
  *
@@ -60,6 +64,7 @@ export const queryKeys = {
     ofProject: (projectId: Part) => ['cards', projectId],
   },
   cardNotes: (cardId: Part) => ['card-notes', cardId],
+  cardAttachments: (cardId: Part) => ['card-attachments', cardId],
   cardRefinement: (cardId: Part) => ['card-refinement', cardId],
   cardIssueComments: (cardId: Part) => ['card-issue-comments', cardId],
   cardMentions: (projectId: Part, query: Part) => ['card-mentions', projectId, query],
@@ -112,11 +117,11 @@ export const queryKeys = {
     fileHistory: (scope: Part, path: Part) => ['git-file-history', scope, path],
     blame: (scope: Part, path: Part) => ['git-blame', scope, path],
     /** Ce que l'en-tête de la vue lit dès l'ouverture : graphe, références, état, remises. */
-    overview: (scope: Part) => ['git-graph', 'git-refs', 'git-state', 'git-stashes'].map((family) => [family, scope]),
+    overview: (scope: Part) => GIT_OVERVIEW.map((family) => [family, scope]),
     /** Toutes les lectures de la vue : un geste les périme ensemble. */
-    reads: (scope: Part) =>
-      ['git-graph', 'git-refs', 'git-state', 'git-stashes', 'git-conflicts', 'git-rebase-plan', 'git-file-history', 'git-blame']
-        .map((family) => [family, scope]),
+    reads: (scope: Part) => GIT_READS.map((family) => [family, scope]),
+    /** Les mêmes, pour toutes les portées : un geste qui touche le disque sans dire lequel. */
+    allReads: GIT_READS.map((family) => [family]),
   },
   gitRepos: {
     all: ['git-repos'],
@@ -134,6 +139,8 @@ export const queryKeys = {
     suggestions: (projectId: Part) => ['actions', 'suggestions', projectId],
   },
   terminals: (projectId: Part) => ['terminals', projectId],
+  /** Sous leur propre racine : une invalidation des fils ne doit pas relancer leur relevé. */
+  ports: (owner: 'project' | 'conversation', id: Part) => ['ports', owner, id],
 
   awaiting: ['awaiting'],
   decisions: ['decisions'],
@@ -162,7 +169,7 @@ export const queryKeys = {
     files: (query: Part, conversationId: Part) => ['palette', 'files', query, conversationId],
   },
   webPage: {
-    all: (url: Part) => ['web-page', url],
+    ofUrl: (url: Part) => ['web-page', url],
     view: (url: Part, frame: boolean) => ['web-page', url, frame ? 'frame' : 'reader'],
   },
   artifactText: (id: Part) => ['artifact-text', id],

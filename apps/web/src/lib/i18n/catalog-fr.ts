@@ -3748,6 +3748,7 @@ export const fr: Catalog = {
   'queued.waiting.many': '{count} messages en attente de la fin du tour',
   'queued.steer': "Infléchir maintenant, sans attendre la fin du tour",
   'queued.steer.failed': "Ce message n'a pas pu être injecté, il reste en file.",
+  'terminal.shell.unreachable': 'Connexion au terminal impossible.',
   'terminal.shell.exited': "Le shell s'est terminé (code {code}).",
   'attachments.tooLarge': '« {name} » dépasse {max} Mo.',
   'project.color.themeAccent': 'Aucune couleur',

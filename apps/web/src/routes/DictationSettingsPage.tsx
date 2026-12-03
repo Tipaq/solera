@@ -1,4 +1,3 @@
-import { useMutation } from '@tanstack/react-query'
 import { showSettingsSection } from '../lib/settings-dialog'
 import { KeyRound, Mic, RadioTower, ShieldCheck, Sparkles } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -9,7 +8,7 @@ import { useAppSettings, useUpdateAppSettings } from '../lib/app-settings'
 import { useTranslate } from '../lib/i18n'
 import { useSecrets } from '../lib/secrets'
 import { useCurrentUser } from '../lib/session'
-import { testDictation } from '../lib/stt'
+import { useTestDictation } from '../lib/stt'
 
 /**
  * Dictée vocale, branchée sur n'importe quelle API au format OpenAI.
@@ -54,7 +53,7 @@ export function DictationSettingsPage() {
   const { data: settings } = useAppSettings()
   const { data: secretList } = useSecrets(isAdmin)
   const update = useUpdateAppSettings()
-  const test = useMutation({ mutationFn: testDictation })
+  const test = useTestDictation()
 
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')

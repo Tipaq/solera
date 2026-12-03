@@ -3,7 +3,7 @@ import {
   pushSubscribeBodySchema,
   pushTestBodySchema,
   pushUnsubscribeBodySchema,
-  type PushDeviceDto,
+  type PushDeviceListDto,
   type PushStatusDto,
   type PushTestDto,
 } from '@solera/protocol'
@@ -43,7 +43,7 @@ export function registerPushRoutes(app: FastifyInstance, push: PushService): voi
   })
 
   /** Les appareils abonnés du compte : l'écran y repère le sien par son endpoint. */
-  app.get('/api/push/devices', async (request): Promise<{ devices: PushDeviceDto[] }> => {
+  app.get('/api/push/devices', async (request): Promise<PushDeviceListDto> => {
     const user = requireUser(request)
     return { devices: push.devices(user.id) }
   })

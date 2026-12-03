@@ -80,6 +80,11 @@ export interface PushDeviceDto {
   createdAt: number
 }
 
+/** `GET /api/push/devices`. */
+export interface PushDeviceListDto {
+  devices: PushDeviceDto[]
+}
+
 /** Un délai pour avoir le temps de fermer l'application avant que la notification parte. */
 export const MAX_PUSH_TEST_DELAY_SECONDS = 60
 export const pushTestBodySchema = z.object({

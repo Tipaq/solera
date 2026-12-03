@@ -21,6 +21,7 @@ import { useGitActions } from './actions'
 import { Notice } from './banners'
 import { LineStage } from './LineStage'
 import { useGitState } from './queries'
+import { splitPath } from '../../../lib/paths'
 
 /**
  * La destination *En cours* : ce qui n'est pas commité, et ce qu'on en fait.
@@ -354,8 +355,7 @@ function Section({
       />
 
       {files.map((file) => {
-        const name = file.path.slice(file.path.lastIndexOf('/') + 1)
-        const folder = file.path.slice(0, file.path.lastIndexOf('/') + 1)
+        const { dir, name } = splitPath(file.path)
         const diff = diffs.find((entry) => entry.path === file.path || entry.path.endsWith(file.path))
 
         return (
@@ -386,7 +386,7 @@ function Section({
               >
                 <span className="truncate text-sm text-ink">{name}</span>
                 <span className="hidden truncate text-xs text-ink-faint @min-[28rem]:inline">
-                  {folder}
+                  {dir && `${dir}/`}
                 </span>
               </button>
 

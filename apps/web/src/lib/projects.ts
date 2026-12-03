@@ -219,7 +219,7 @@ export function useSetProjectImage() {
 
       const body = new FormData()
       body.append('file', image, file.name)
-      await api.upload<void>(`/api/projects/${id}/image`, body, 'PUT')
+      await api.upload<void>(`/api/projects/${id}/image`, body, { method: 'PUT' })
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.all }),
   })

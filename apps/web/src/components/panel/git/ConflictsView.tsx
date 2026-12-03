@@ -7,6 +7,7 @@ import type { WorkspaceScope } from '../../../lib/workspace-scope'
 import { Banner, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 import { useConflicts } from './queries'
+import { baseName } from '../../../lib/paths'
 
 /**
  * L'éditeur de conflits (planche T10) : trois versions empilées, et le bouton qui
@@ -108,7 +109,7 @@ export function ConflictsView({
                 entry.path === file?.path ? 'bg-accent-wash text-accent' : 'text-ink-faint hover:text-ink',
               )}
             >
-              {entry.path.slice(entry.path.lastIndexOf('/') + 1)}
+              {baseName(entry.path)}
             </button>
           ))}
         </div>

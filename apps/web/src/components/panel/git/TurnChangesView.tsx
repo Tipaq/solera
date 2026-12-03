@@ -6,7 +6,7 @@ import { openerLabel, sumLines, useCheckpointFileDiff } from '../../../lib/check
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { pluralOf, useTranslate } from '../../../lib/i18n'
 import { Banner, Button, IconButton } from '@solera/ui'
-import { FileDiffBody, FileRow, SectionTitle } from '../diff-parts'
+import { FileDiffBody, FileRow, DiffSectionTitle } from '../diff-parts'
 
 /**
  * Les changements d'un seul tour, dans la vue Git.
@@ -65,9 +65,9 @@ export function TurnChangesView({
         ) : null}
       </div>
 
-      <SectionTitle>
+      <DiffSectionTitle>
         {t(pluralOf(count) === 'one' ? 'git.commit.filesOne' : 'git.commit.files', { count, added, removed })}
-      </SectionTitle>
+      </DiffSectionTitle>
 
       {checkpoint.excluded > 0 || checkpoint.truncated ? (
         <p className="border-b border-line/60 px-2.5 py-1.5 text-meta text-ink-faint">

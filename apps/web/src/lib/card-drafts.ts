@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import { readJson, storage } from './storage'
 
-export interface CardDraft {
+export interface ComposerCardDraft {
   title: string
   description: string
 }
@@ -47,7 +47,7 @@ function createDraftStore<T>(prefix: string, valid: (value: unknown) => value is
   }
 }
 
-export const useCardDraft = createDraftStore<CardDraft>('solera.cardDraft', (value): value is CardDraft =>
+export const useCardDraft = createDraftStore<ComposerCardDraft>('solera.cardDraft', (value): value is ComposerCardDraft =>
   typeof value === 'object' && value !== null && 'title' in value && 'description' in value &&
   typeof value.title === 'string' && typeof value.description === 'string',
 )

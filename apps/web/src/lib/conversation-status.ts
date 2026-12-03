@@ -130,20 +130,6 @@ export function useLiveSeq(conversationId: string): number {
   )
 }
 
-/**
- * Derniers relevés poussés, `undefined` tant que rien n'est arrivé pour ce fil.
- *
- * L'appelant garde alors ceux de la liste REST : le socket ne pousse que ce qui change,
- * il n'a pas de valeur de départ à donner.
- */
-export function useLiveMetrics(conversationId: string): ConversationMetrics | undefined {
-  return useSyncExternalStore(
-    subscribeStatus,
-    () => metrics.get(conversationId),
-    () => undefined,
-  )
-}
-
 /** Lecture directe, pour les instantanés composés par les abonnés de `subscribeStatus`. */
 export function liveSeq(conversationId: string): number {
   return seqs.get(conversationId) ?? 0

@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
+import { queryKeys } from './query-keys'
+
 /**
  * Rendu d'un diagramme Mermaid en SVG.
  *
@@ -20,4 +23,14 @@ export async function renderMermaid(source: string): Promise<string> {
   const mermaid = await load()
   const { svg } = await mermaid.render(`sg-mermaid-${counter++}`, source)
   return svg
+}
+
+/** Le SVG d'un diagramme, rendu une fois par source ; une erreur dit que le source est invalide. */
+export function useMermaidSvg(code: string) {
+  return useQuery({
+    queryKey: queryKeys.mermaid(code),
+    queryFn: () => renderMermaid(code),
+    staleTime: Infinity,
+    retry: false,
+  })
 }

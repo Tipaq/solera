@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import type { AgentKind } from '@solera/protocol'
+import type { AccountAgentKind, AgentKind } from '@solera/protocol'
 import { translate } from '../lib/i18n'
 
 /** Couleurs de marque, appliquées partout où le logo apparaît. */
@@ -128,6 +128,9 @@ export const AGENT_META: Record<AgentKind, AgentMeta> = {
 export const AGENT_LABELS: Record<AgentKind, string> = Object.fromEntries(
   Object.entries(AGENT_META).map(([kind, meta]) => [kind, meta.label]),
 ) as Record<AgentKind, string>
+
+/** Le nom du compte à connecter, tel que l'abonnement le porte : « Claude », pas « Claude Code ». */
+export const ACCOUNT_LABELS: Record<AccountAgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }
 
 /** Repère visuel du CLI d'une conversation. */
 export function AgentIcon({ agent, size = 14, decorative = false }: {

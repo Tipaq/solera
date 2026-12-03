@@ -9,6 +9,7 @@ import {
   resolveAgentConfig,
   sanitizeOverrides,
   sameSettingValue,
+  type AccountAgentKind,
   type AgentConfig,
   type AgentKind,
   type ConfigLayer,
@@ -65,7 +66,7 @@ export function accountLayer(db: Db, userId: string): ConfigLayer {
 }
 
 /** Les comptes de Solera de l'utilisateur pour ce CLI, dans l'ordre de leur liste. */
-function soleraAccounts(db: Db, userId: string, agent: 'claude' | 'codex' | 'grok'): string[] {
+function soleraAccounts(db: Db, userId: string, agent: AccountAgentKind): string[] {
   if (agent === 'claude') {
     return db
       .select({ id: claudeAccounts.id })

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import type { AgentKind, UsagePeekDto, UsageLiveWindowDto } from '@solera/protocol'
+import type { AgentKind, UsagePeekDto, UsagePeekListDto, UsageLiveWindowDto } from '@solera/protocol'
 import { api } from './api'
 import { locale, translate, type MessageKey } from './i18n'
 import { queryKeys } from './query-keys'
@@ -15,7 +15,7 @@ import { queryKeys } from './query-keys'
 export function useUsagePeek(enabled = true) {
   return useQuery({
     queryKey: queryKeys.usage.peek,
-    queryFn: async () => (await api.get<{ entries: UsagePeekDto[] }>('/api/agents/usage/peek')).entries,
+    queryFn: async () => (await api.get<UsagePeekListDto>('/api/agents/usage/peek')).entries,
     staleTime: 30_000,
     enabled,
   })

@@ -1,3 +1,4 @@
+import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { TranscriptionDto } from '@solera/protocol'
 import { api } from './api'
@@ -16,10 +17,6 @@ export function useSttEnabled(): boolean {
   return Boolean(settings?.sttBaseUrl && settings.sttModel && settings.sttSecret)
 }
 
-/**
- * L'envoi passe par `fetch` directement, comme les pièces jointes : un multipart
- * laisse le navigateur composer son en-tête `content-type`, frontière comprise.
- */
 async function postAudio(path: string, audio: Blob, projectId?: string): Promise<unknown> {
   const extension = audio.type.includes('mp4') ? 'mp4' : 'webm'
   const body = new FormData()
@@ -30,7 +27,7 @@ async function postAudio(path: string, audio: Blob, projectId?: string): Promise
   // Le fichier en dernier : @fastify/multipart ne lit que les champs qui précèdent.
   body.append('file', audio, `dictation.${extension}`)
 
-  return api.upload<unknown>(path, body)
+  return api.upload<unknown>(path, body, { fallback: { code: 'stt_failed' } })
 }
 
 async function requestTranscription(audio: Blob, projectId?: string): Promise<string> {
@@ -43,9 +40,13 @@ async function requestTranscription(audio: Blob, projectId?: string): Promise<st
  * échantillon sonore. Il est synthétisé par WebAudio plutôt qu'enregistré : le test ne
  * doit pas demander l'accès au micro, ni dépendre de ce qu'il capte.
  */
-export async function testDictation(): Promise<{ cleanupTested: boolean }> {
+async function testDictation(): Promise<{ cleanupTested: boolean }> {
   const audio = await recordTestTone()
   return (await postAudio('/api/stt/test', audio)) as { cleanupTested: boolean }
+}
+
+export function useTestDictation() {
+  return useMutation({ mutationFn: testDictation })
 }
 
 async function recordTestTone(): Promise<Blob> {
