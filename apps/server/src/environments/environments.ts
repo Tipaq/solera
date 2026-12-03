@@ -21,6 +21,7 @@ import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { hostEnvironment } from './host.js'
 import type { PodEnvironments } from './kubernetes/pods.js'
+import type { PodProject } from './kubernetes/confined.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
 
 /** Les deux colonnes d'une ligne de `projects` ou de `conversations`. */
@@ -120,7 +121,7 @@ export class Environments {
       throw new EnvironmentUnavailableError(environment, 'Only a project session can run in a dev container.')
     }
     try {
-      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) }, need, environment.confined)
+      if (this.pods) await this.pods.prepare(this.podProjectOf(projectId, workspacePath), need, environment.confined)
       else await this.devcontainers!.prepare({ id: projectId, workspacePath }, need, environment.confined)
     } catch (err) {
       throw unavailable(environment, err)
@@ -167,14 +168,14 @@ export class Environments {
     }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && this.pods && projectId && scope) {
       const workspacePath = this.workspaceOf(projectId)
-      if (workspacePath !== null) return this.pods.ephemeral(environment, { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) }, scope, agent)
+      if (workspacePath !== null) return this.pods.ephemeral(environment, this.podProjectOf(projectId, workspacePath), scope, agent)
     }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && !this.pods && this.devcontainers && projectId && scope) {
       return this.devcontainers.ephemeral(projectId, scope, this.confinedServicesOf(projectId))
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope && this.confinesHostInPod()) {
       const workspacePath = projectId ? this.workspaceOf(projectId) : null
-      const project = projectId && workspacePath !== null ? { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) } : null
+      const project = projectId && workspacePath !== null ? this.podProjectOf(projectId, workspacePath) : null
       return this.pods!.ephemeral(environment, project, scope, agent)
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope) {
@@ -252,6 +253,11 @@ export class Environments {
     } catch (err) {
       throw unavailable(provider.environment, err)
     }
+  }
+
+  /** Ce que le fournisseur « pod » lit d'un projet : sa mémoire (#310), ses services en confiné (#380). */
+  private podProjectOf(projectId: string, workspacePath: string): PodProject {
+    return { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId), confinedServices: this.confinedServicesOf(projectId) }
   }
 
   /** Les services docker-compose que voit le conteneur d'une session confinée du projet. */
