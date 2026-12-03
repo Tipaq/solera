@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import type { CardDto } from '@solera/protocol'
-import { Tooltip, cx } from '@solera/ui'
+import { Checkbox, Tooltip, cx } from '@solera/ui'
 import { milestoneFlag } from '../../lib/card-sheet'
 import { useUpdateCard } from '../../lib/cards'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 
 /**
  * La case « C'est un jalon » (FLG-1) : cochée et grisée d'office quand la carte a des
@@ -18,31 +18,24 @@ export function CardMilestoneFlag({ projectId, card }: { projectId: string; card
   const checked = asked ?? flag.checked
   const tip =
     flag.reason === 'children'
-      ? t(card.children.length > 1 ? 'cardSheet.milestone.forced.many' : 'cardSheet.milestone.forced.one', { count: card.children.length })
+      ? t(`cardSheet.milestone.forced.${pluralOf(card.children.length)}`, { count: card.children.length })
       : flag.reason === 'parent'
         ? t('cardSheet.milestone.child')
         : t('cardSheet.milestone.free')
   return (
     <div className="flex flex-col gap-1">
       <Tooltip label={tip}>
-        <label
-          className={cx(
-            'inline-flex min-h-9 items-center gap-2 text-sm pointer-coarse:min-h-11',
-            flag.disabled ? 'text-ink-faint' : 'cursor-pointer text-ink-soft hover:text-ink',
-          )}
+        <Checkbox
+          checked={checked}
+          disabled={flag.disabled || update.isPending}
+          onCheckedChange={(next) => {
+            setAsked(next)
+            update.mutate({ id: card.id, milestone: next }, { onSettled: () => setAsked(null) })
+          }}
+          className={cx('py-2 text-sm pointer-coarse:py-3', !flag.disabled && 'text-ink-soft hover:text-ink')}
         >
-          <input
-            type="checkbox"
-            className="size-4 accent-[var(--color-accent)]"
-            checked={checked}
-            disabled={flag.disabled || update.isPending}
-            onChange={(event) => {
-              setAsked(event.target.checked)
-              update.mutate({ id: card.id, milestone: event.target.checked }, { onSettled: () => setAsked(null) })
-            }}
-          />
           {t('cardSheet.milestone')}
-        </label>
+        </Checkbox>
       </Tooltip>
       {/* Au doigt, pas d'infobulle : la raison d'une case grisée s'écrit dessous. */}
       {flag.disabled ? <p className="hidden text-meta text-ink-faint pointer-coarse:block">{tip}</p> : null}
