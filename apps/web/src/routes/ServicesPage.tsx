@@ -2,14 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Container, FileText, Hammer, Play, RotateCw, Server, ShieldCheck, Square, SquareTerminal, Unplug, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import type {
-  ServiceAppAction,
-  ServiceAppDto,
-  ServiceDto,
-  ServiceEnvironmentAction,
-  ServiceEnvironmentDto,
-  ServiceEnvironmentLogDto,
-  ForwardedPortDto,
+import {
+  nearMemoryLimit,
+  type ServiceAppAction,
+  type ServiceAppDto,
+  type ServiceDto,
+  type ServiceEnvironmentAction,
+  type ServiceEnvironmentDto,
+  type ServiceEnvironmentLogDto,
+  type ForwardedPortDto,
 } from '@solera/protocol'
 import { HeaderBand } from '../components/HeaderBand'
 import { Badge, Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
@@ -119,7 +120,8 @@ export function ServicesPage() {
    */
   const consumers: LoadConsumer[] = [
     // Un bac à sable compte déjà dans ses processus, un conteneur non : Docker le tient.
-    ...environments.filter((environment) => environment.kind === 'devcontainer').map((environment) => ({
+    // Un pod de projet (Kubernetes) tourne hors du conteneur de Solera : il n'y pèse pas.
+    ...environments.filter((environment) => environment.kind === 'devcontainer' && environment.engine !== 'kubernetes').map((environment) => ({
       id: environment.id,
       label: environment.name ?? t('services.environment.kind.devcontainer'),
       memoryBytes: environment.memoryBytes ?? 0,
@@ -628,7 +630,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               environment.startedAt !== null && environment.state === 'running'
                 ? <span title={new Date(environment.startedAt).toLocaleString()}>{duration(environment.startedAt)}</span> : null,
               cpuText(environment.cpu, cores),
-              environment.memoryBytes !== null ? formatBytes(environment.memoryBytes) : null,
+              environmentMemory(environment, t),
               environment.diskBytes !== null ? t('services.environment.disk', { size: formatBytes(environment.diskBytes) }) : null,
               environment.vscodeAttached ? t('services.environment.vscode') : null,
             ]}
@@ -653,6 +655,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               ['services.environment.detail.engine', environment.engine],
               ['services.environment.detail.container', environment.name],
               ['services.environment.detail.companions', environment.companions.join(', ')],
+              ['services.environment.detail.memoryLimit', environment.memoryLimitBytes !== null ? formatBytes(environment.memoryLimitBytes) : null],
               ['services.environment.detail.disk', environment.diskBytes !== null ? formatBytes(environment.diskBytes) : null],
               ['services.environment.detail.image', environment.imageBytes !== null ? formatBytes(environment.imageBytes) : null],
             ]}
@@ -689,6 +692,25 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
         )}
       </section>
     </li>
+  )
+}
+
+/**
+ * Sa mémoire, rapportée à sa limite quand il en a une (le conteneur `dev` d'un pod,
+ * #310) : en couleur d'alerte près de la limite, où une session de plus sera refusée
+ * et où le prochain pic fera tomber ses sessions.
+ */
+function environmentMemory(environment: ServiceEnvironmentDto, t: ReturnType<typeof useTranslate>): ReactNode {
+  const used = environment.memoryBytes
+  const limit = environment.memoryLimitBytes
+  if (used === null) return null
+  if (limit === null) return formatBytes(used)
+  const near = nearMemoryLimit(used, limit)
+  return (
+    <span className={cx('tabular-nums', near && 'font-medium text-critical')} title={near ? t('services.environment.memoryNearHint') : undefined}>
+      {t('services.environment.memoryOfLimit', { used: formatBytes(used), limit: formatBytes(limit) })}
+      {near ? ` · ${t('services.environment.memoryNear')}` : null}
+    </span>
   )
 }
 

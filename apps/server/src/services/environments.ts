@@ -46,6 +46,8 @@ export interface ScannedEnvironment {
   vscodeAttached: boolean
   cpu: number | null
   memoryBytes: number | null
+  /** La limite qui fait tomber l'environnement : celle du conteneur `dev` d'un pod (#310). */
+  memoryLimitBytes: number | null
   diskBytes: number | null
   imageBytes: number | null
   ports: number[]
@@ -341,6 +343,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: null,
         imageBytes: null,
         ports: [],
@@ -354,6 +357,7 @@ export class EnvironmentInventory {
       if (podReady(pod)) {
         const usage = await pods.usage(name).catch(() => null)
         entry.memoryBytes = usage?.memoryBytes ?? null
+        entry.memoryLimitBytes = usage?.memoryLimitBytes ?? null
         entry.ports = usage ? listeningPorts(usage.tcp) : []
       }
       entries.push(entry)
@@ -405,6 +409,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: main ? sum([main, ...companions].map((container) => container.writableBytes)) : null,
         imageBytes: main?.imageBytes ?? null,
         ports: [],
@@ -467,6 +472,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: main ? sum([main, ...companions].map((container) => container.writableBytes)) : null,
         imageBytes: main?.imageBytes ?? null,
         ports: [],
@@ -577,6 +583,7 @@ export class EnvironmentInventory {
                 vscodeAttached: false,
                 cpu: null,
                 memoryBytes: null,
+                memoryLimitBytes: null,
                 diskBytes: environment.privateRoot ? await this.directorySize(environment.privateRoot) : null,
                 imageBytes: null,
                 ports: [],

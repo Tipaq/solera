@@ -61,7 +61,6 @@ import type {
 import type { Config } from '../config.js'
 import type { EventLog } from '../events/event-log.js'
 import { conversationMetrics } from '../conversations/metrics.js'
-import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
 import { agentCwd, resolveMention } from '../workspace.js'
@@ -94,7 +93,10 @@ import { Environments, environmentOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
 import { Devcontainers } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
+import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
+import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
+import { admit, type Room } from './admission.js'
 import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
@@ -1529,36 +1531,51 @@ export class SessionManager {
   }
 
   /**
-   * Libère une place quand le plafond de sessions est atteint. On arrête le runner
-   * inactif le plus ancien : il repartira en reprise au prochain message, sans que
-   * l'utilisateur perde quoi que ce soit. Si tout tourne, on refuse explicitement
-   * plutôt que de dépasser le budget mémoire de la machine.
+   * Fait la place d'une session de plus, selon la mémoire et non selon un nombre (#310,
+   * voir `admission.ts`) : celle du pod du projet pour une session dans Kubernetes,
+   * celle de la machine ou du conteneur du serveur sinon. Les runners au repos du même
+   * endroit s'arrêtent d'abord, le plus ancien en premier : ils repartiront en reprise au
+   * prochain message, sans que l'utilisateur perde quoi que ce soit. Si tout tourne, on
+   * refuse en disant ce qu'il reste, plutôt que de risquer l'OOMKill de tout le conteneur.
    */
-  private async makeRoom(): Promise<void> {
-    // Relu à chaque démarrage plutôt que gardé : le plafond se change depuis l'écran
-    // des réglages, et une valeur capturée à la construction attendrait un redémarrage.
-    const limit = readAppSettings(this.db, this.config).maxConcurrentSessions
+  private async makeRoom(conversation: ConversationRow): Promise<void> {
+    const pod = this.podOf(conversation)
+    await admit({
+      measure: () => this.roomFor(pod),
+      idle: () =>
+        [...this.runners.entries()]
+          .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
+          .filter(([, managed]) => (managed.environment instanceof PodEnvironment ? managed.environment.podName : null) === pod)
+          .sort((a, b) => a[1].lastActivity - b[1].lastActivity)
+          .map(([id]) => id),
+      stop: (id) => this.stopRunner(id),
+    })
+  }
 
-    // Une boucle et non un seul arrêt : le plafond se baisse depuis l'interface, et
-    // les runners déjà vivants peuvent alors être plus nombreux que la place restante.
-    while (this.runners.size >= limit) {
-      const idle = [...this.runners.entries()]
-        .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
-        .sort((a, b) => a[1].lastActivity - b[1].lastActivity)
+  /** Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Null sur l'hôte ou sous Docker. */
+  private podOf(conversation: ConversationRow): string | null {
+    const pods = this.environments.pods
+    if (!pods || conversation.projectId === null || environmentOf(conversation).where !== 'devcontainer') return null
+    return pods.status(conversation.projectId).podName
+  }
 
-      const oldest = idle[0]
-      if (!oldest) {
-        throw new HttpError(
-          503,
-          'session_limit_reached',
-          'All {limit} concurrent sessions are busy. Wait for a conversation to finish.',
-          { limit },
-        )
-      }
-
-      await this.stopRunner(oldest[0])
+  /**
+   * Ce qu'il reste là où la session tournerait. Null quand on ne sait pas le mesurer : la
+   * session passe, une mesure en échec ne doit pas bloquer le travail.
+   */
+  private async roomFor(pod: string | null): Promise<Room | null> {
+    try {
+      if (pod === null) return { available: (await this.readMemory()).available, podLimit: null }
+      const usage = await this.environments.pods!.usage(pod)
+      if (usage.memoryBytes === null || usage.memoryLimitBytes === null) return null
+      return { available: Math.max(0, usage.memoryLimitBytes - usage.memoryBytes), podLimit: usage.memoryLimitBytes }
+    } catch {
+      return null
     }
   }
+
+  /** La mémoire du serveur ; un test la remplace pour ne pas dépendre de la machine. */
+  readMemory: () => Promise<MemoryBudget> = readMemoryBudget
 
   private async ensureRunner(conversation: ConversationRow): Promise<AgentRunner> {
     const existing = this.runners.get(conversation.id)
@@ -1704,7 +1721,7 @@ export class SessionManager {
     if (environmentOf(fresh).where === 'host') this.requireCli(fresh, hostEnvironment)
     this.refuseWithoutAccount(fresh)
     await this.prepareEnvironment(fresh)
-    await this.makeRoom()
+    await this.makeRoom(fresh)
 
     const context = this.buildContext(fresh)
     let binary: string

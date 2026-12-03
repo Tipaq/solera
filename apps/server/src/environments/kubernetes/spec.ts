@@ -257,3 +257,50 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
     },
   }
 }
+
+const QUANTITY_UNITS: Record<string, number> = {
+  '': 1,
+  k: 1e3,
+  M: 1e6,
+  G: 1e9,
+  T: 1e12,
+  Ki: 1024,
+  Mi: 1024 ** 2,
+  Gi: 1024 ** 3,
+  Ti: 1024 ** 4,
+}
+
+/** Une quantité de mémoire Kubernetes (`512Mi`, `4Gi`, `1G`, des octets), en octets ; null si illisible. */
+export function bytesOfQuantity(quantity: string): number | null {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(k|M|G|T|Ki|Mi|Gi|Ti)?\s*$/.exec(quantity)
+  if (!match) return null
+  return Math.round(Number(match[1]) * QUANTITY_UNITS[match[2] ?? '']!)
+}
+
+/** Des octets en quantité Kubernetes, en Mio entiers : ce que l'API relit tel quel. */
+export function memoryQuantity(bytes: number): string {
+  return `${Math.floor(bytes / 1024 ** 2)}Mi`
+}
+
+/** Ce que le conteneur `dev` garde au moins de la mémoire du pod : de quoi loger une session et son shell. */
+export const DEV_MEMORY_FLOOR = 512 * 1024 ** 2
+
+/**
+ * La mémoire du conteneur `dev` d'un pod, tirée de celle du projet (#310) : le budget
+ * réglé couvre tous les conteneurs du pod, et Kubernetes ne borne que conteneur par
+ * conteneur. Le dev container reçoit donc ce que les services docker-compose (#311)
+ * laissent, et réserve au plus ce que le chart réserve. Refusé quand il resterait moins
+ * que le plancher : les services prendraient toute la place des sessions.
+ */
+export function devMemoryOf(budget: number, serviceLimits: readonly number[], request: number): { request: string; limit: string } {
+  const services = serviceLimits.reduce((sum, limit) => sum + limit, 0)
+  const limit = budget - services
+  if (limit < DEV_MEMORY_FLOOR) {
+    const mib = (bytes: number) => Math.floor(bytes / 1024 ** 2)
+    throw new ContainerRefusal(
+      'devcontainer_failed',
+      `The pod's memory (${mib(budget)} MiB) leaves ${mib(Math.max(0, limit))} MiB to the dev container once its services take ${mib(services)} MiB: it needs at least ${mib(DEV_MEMORY_FLOOR)} MiB. Raise the limit in the project settings, or lower the services' mem_limit.`,
+    )
+  }
+  return { request: memoryQuantity(Math.min(request, limit)), limit: memoryQuantity(limit) }
+}

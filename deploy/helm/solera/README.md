@@ -92,6 +92,8 @@ with an intact database. The PVCs the chart creates carry
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
 | `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
+| `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
+| `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
 | `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |

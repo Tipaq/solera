@@ -37,7 +37,7 @@ import { credentialEnv, credentialHelperCommand } from '../../git-credential/hel
 import { listBranches, readGitStatus } from '../../git.js'
 import { dropConversation } from '../../search/search-index.js'
 import type { AppContext } from '../context.js'
-import { badRequest, forbidden, notFound } from '../errors.js'
+import { badRequest, forbidden, HttpError, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 import { projectCwd } from '../../workspace.js'
 import { readUserSettings, writeProjectsDir } from '../../settings/user-settings.js'
@@ -325,6 +325,16 @@ export function registerProjectRoutes(
       }
       patch.autonomousConfined = body.autonomousConfined
     }
+    if (body.podMemoryLimit !== undefined) {
+      const pods = environments.pods
+      if (!pods) throw new HttpError(409, 'pod_memory_outside_cluster', 'This server does not run in Kubernetes: a project has no pod memory to set.')
+      if (body.podMemoryLimit !== null && body.podMemoryLimit > pods.memory.max) {
+        throw new HttpError(400, 'pod_memory_too_high', 'A project pod can have at most {max} MiB of memory.', { max: Math.floor(pods.memory.max / 1024 ** 2) })
+      }
+      // Le pod qui tourne garde sa limite : la nouvelle vaut au prochain démarrage, que
+      // Services propose (redémarrer le pod).
+      patch.podMemoryLimit = body.podMemoryLimit
+    }
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.update(projects).set(patch).where(eq(projects.id, id))
@@ -346,7 +356,14 @@ export function registerProjectRoutes(
     const current = environmentOf(project)
     const suggested =
       sameEnvironment(current, HOST_ENVIRONMENT) && environments.hasDevcontainer(id) ? DEVCONTAINER_ENVIRONMENT : null
-    return { default: current, choices: environments.choices(id), suggested, autonomousConfined: project.autonomousConfined }
+    const pods = environments.pods
+    return {
+      default: current,
+      choices: environments.choices(id),
+      suggested,
+      autonomousConfined: project.autonomousConfined,
+      podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
+    }
   })
 
   /**

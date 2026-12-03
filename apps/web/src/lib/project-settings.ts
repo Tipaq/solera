@@ -7,6 +7,7 @@ import {
   type ProjectDto,
   type ProjectEnvironmentsDto,
   type ProjectVisibility,
+  POD_MEMORY_MIN,
 } from '@solera/protocol'
 
 /**
@@ -29,6 +30,8 @@ export interface ProjectSettingsFields {
   environment: ExecutionEnvironment
   autonomousConfined: boolean
   confinedServices: ConfinedServices
+  /** La mémoire du pod dans Kubernetes, en octets (#310) ; null : le défaut. Absente hors cluster. */
+  podMemoryLimit: number | null
 }
 
 export type SettingsField = keyof ProjectSettingsFields
@@ -54,6 +57,7 @@ export function settingsBaseOf(
     cap: project.cap ?? '',
     turnCheckpoints: project.turnCheckpoints,
     ...(environments ? { environment: environments.default, autonomousConfined: environments.autonomousConfined } : {}),
+    ...(environments?.podMemory ? { podMemoryLimit: environments.podMemory.limit } : {}),
     ...(devcontainer?.compose ? { confinedServices: devcontainer.confinedServices } : {}),
   }
 }
@@ -111,4 +115,16 @@ export function draftProblem(draft: SettingsBase): DraftProblem | null {
   if (draft.workspacePath !== undefined && !draft.workspacePath.trim()) return 'pathEmpty'
   if (draft.cap !== undefined && draft.cap.trim().length > PROJECT_CAP_MAX) return 'capTooLong'
   return null
+}
+
+const GIB = 1024 ** 3
+
+/**
+ * Les mémoires qu'on propose pour le pod d'un projet (#310) : des paliers ronds entre le
+ * minimum et le plafond du namespace, et celle déjà réglée si elle n'en est pas un.
+ */
+export function podMemoryChoices(podMemory: { limit: number | null; max: number }): number[] {
+  const steps = [0.5, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32].map((gib) => gib * GIB).filter((bytes) => bytes >= POD_MEMORY_MIN && bytes <= podMemory.max)
+  if (podMemory.limit !== null && !steps.includes(podMemory.limit)) steps.push(podMemory.limit)
+  return steps.sort((a, b) => a - b)
 }
