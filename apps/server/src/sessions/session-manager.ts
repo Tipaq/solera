@@ -61,7 +61,6 @@ import type {
 import type { Config } from '../config.js'
 import type { EventLog } from '../events/event-log.js'
 import { conversationMetrics } from '../conversations/metrics.js'
-import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
 import { agentCwd, resolveMention } from '../workspace.js'
@@ -87,14 +86,18 @@ import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import type { ConfinementScope } from '../environments/confined/plan.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { Environments, environmentOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
-import { Devcontainers } from '../environments/devcontainer/containers.js'
+import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
+import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
+import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
+import { admit, type Room } from './admission.js'
 import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
@@ -274,11 +277,12 @@ export class SessionManager {
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
     this.statusBus.setMaxListeners(200)
-    this.environments = new Environments(
-      db,
-      new Devcontainers(config.paths, config.server),
-      nativeConfinement,
-      PodEnvironments.inCluster(config.paths, config.server),
+    const pods = PodEnvironments.inCluster(config.paths, config.server)
+    this.environments = new Environments(db, new Devcontainers(config.paths, config.server), nativeConfinement, pods)
+    // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
+    pods?.sweepEphemeral().then(
+      (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
+      (err: unknown) => console.warn('[environments] ménage des pods confinés impossible :', err),
     )
   }
 
@@ -287,6 +291,9 @@ export class SessionManager {
    * d'environnement, partagée avec les routes et les actions.
    */
   readonly environments: Environments
+
+  /** Le CLI préparé pour chaque conversation, que son pod confiné apporte à l'ouverture (#312). */
+  private readonly preparedAgents = new Map<string, NonNullable<ContainerNeed['agent']>>()
 
   /**
    * Au démarrage, aucune conversation ne peut légitimement être en cours : les
@@ -1098,7 +1105,9 @@ export class SessionManager {
     conversation: ConversationRow,
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
-    return conversation.environmentConfined ? sessionScope({ agent: conversation.agent, ...input }) : undefined
+    return conversation.environmentConfined
+      ? sessionScope({ agent: conversation.agent, transcripts: claudeTranscripts(this.config.paths, conversation), ...input })
+      : undefined
   }
 
   /**
@@ -1110,7 +1119,9 @@ export class SessionManager {
   private visibleAttachments(conversationId: string, attachments: OutgoingAttachment[]): Promise<OutgoingAttachment[]> {
     const environment = this.runners.get(conversationId)?.environment
     if (!environment || attachments.length === 0) return Promise.resolve(attachments)
-    if (environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer) return environment.shareAttachments(attachments)
+    if (environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer || environment instanceof EphemeralPod) {
+      return environment.shareAttachments(attachments)
+    }
     return Promise.resolve(
       attachments.map((attachment) =>
         attachment.inlineImage ? attachment : { ...attachment, path: environment.pathInside(attachment.path) },
@@ -1126,7 +1137,9 @@ export class SessionManager {
    */
   private sessionCli(conversation: ConversationRow, scope?: ConfinementScope): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
-    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId)
+    // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
+    // `prepareEnvironment` pour cette conversation seulement.
+    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId, this.preparedAgents.get(conversation.id))
     // Résolu ici, une seule fois, plutôt que dans chaque runner : Codex passe cette
     // valeur à `spawn`, qui consulte le PATH mais ignore le préfixe où Solera installe
     // les CLI qu'il gère. Un runner qui recevrait le nom nu manquerait donc les
@@ -1529,36 +1542,51 @@ export class SessionManager {
   }
 
   /**
-   * Libère une place quand le plafond de sessions est atteint. On arrête le runner
-   * inactif le plus ancien : il repartira en reprise au prochain message, sans que
-   * l'utilisateur perde quoi que ce soit. Si tout tourne, on refuse explicitement
-   * plutôt que de dépasser le budget mémoire de la machine.
+   * Fait la place d'une session de plus, selon la mémoire et non selon un nombre (#310,
+   * voir `admission.ts`) : celle du pod du projet pour une session dans Kubernetes,
+   * celle de la machine ou du conteneur du serveur sinon. Les runners au repos du même
+   * endroit s'arrêtent d'abord, le plus ancien en premier : ils repartiront en reprise au
+   * prochain message, sans que l'utilisateur perde quoi que ce soit. Si tout tourne, on
+   * refuse en disant ce qu'il reste, plutôt que de risquer l'OOMKill de tout le conteneur.
    */
-  private async makeRoom(): Promise<void> {
-    // Relu à chaque démarrage plutôt que gardé : le plafond se change depuis l'écran
-    // des réglages, et une valeur capturée à la construction attendrait un redémarrage.
-    const limit = readAppSettings(this.db, this.config).maxConcurrentSessions
+  private async makeRoom(conversation: ConversationRow): Promise<void> {
+    const pod = this.podOf(conversation)
+    await admit({
+      measure: () => this.roomFor(pod),
+      idle: () =>
+        [...this.runners.entries()]
+          .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
+          .filter(([, managed]) => (managed.environment instanceof PodEnvironment ? managed.environment.podName : null) === pod)
+          .sort((a, b) => a[1].lastActivity - b[1].lastActivity)
+          .map(([id]) => id),
+      stop: (id) => this.stopRunner(id),
+    })
+  }
 
-    // Une boucle et non un seul arrêt : le plafond se baisse depuis l'interface, et
-    // les runners déjà vivants peuvent alors être plus nombreux que la place restante.
-    while (this.runners.size >= limit) {
-      const idle = [...this.runners.entries()]
-        .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
-        .sort((a, b) => a[1].lastActivity - b[1].lastActivity)
+  /** Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Null sur l'hôte ou sous Docker. */
+  private podOf(conversation: ConversationRow): string | null {
+    const pods = this.environments.pods
+    if (!pods || conversation.projectId === null || environmentOf(conversation).where !== 'devcontainer') return null
+    return pods.status(conversation.projectId).podName
+  }
 
-      const oldest = idle[0]
-      if (!oldest) {
-        throw new HttpError(
-          503,
-          'session_limit_reached',
-          'All {limit} concurrent sessions are busy. Wait for a conversation to finish.',
-          { limit },
-        )
-      }
-
-      await this.stopRunner(oldest[0])
+  /**
+   * Ce qu'il reste là où la session tournerait. Null quand on ne sait pas le mesurer : la
+   * session passe, une mesure en échec ne doit pas bloquer le travail.
+   */
+  private async roomFor(pod: string | null): Promise<Room | null> {
+    try {
+      if (pod === null) return { available: (await this.readMemory()).available, podLimit: null }
+      const usage = await this.environments.pods!.usage(pod)
+      if (usage.memoryBytes === null || usage.memoryLimitBytes === null) return null
+      return { available: Math.max(0, usage.memoryLimitBytes - usage.memoryBytes), podLimit: usage.memoryLimitBytes }
+    } catch {
+      return null
     }
   }
+
+  /** La mémoire du serveur ; un test la remplace pour ne pas dépendre de la machine. */
+  readMemory: () => Promise<MemoryBudget> = readMemoryBudget
 
   private async ensureRunner(conversation: ConversationRow): Promise<AgentRunner> {
     const existing = this.runners.get(conversation.id)
@@ -1584,11 +1612,12 @@ export class SessionManager {
    */
   private async prepareEnvironment(conversation: ConversationRow): Promise<void> {
     const environment = environmentOf(conversation)
-    if (environment.where !== 'devcontainer') return
+    // Le dev container, et dans le cluster l'hôte confiné, qui tourne dans un pod (#312).
+    if (!this.environments.needsPreparation(environment)) return
     const config = parseAgentConfig(conversation.config)
     // Le conteneur n'a pas la connexion du terminal de l'hôte : seul le jeton d'un
-    // compte de Solera y traverse.
-    if (config.agent === 'claude' && !config.account) {
+    // compte de Solera y traverse. Confinée sur l'hôte, la portée le dit elle-même.
+    if (environment.where === 'devcontainer' && config.agent === 'claude' && !config.account) {
       throw new HttpError(
         409,
         'devcontainer_claude_account',
@@ -1600,9 +1629,11 @@ export class SessionManager {
     const version =
       (status.found && status.version) || PREFERRED_CLI_RELEASES[conversation.agent].version
     const notices = this.startupNotices(conversation.id, 'devcontainer_starting')
+    const agent = { kind: conversation.agent, binary: adapter.binary, version }
+    this.preparedAgents.set(conversation.id, agent)
     try {
       await this.environments.prepare(environment, conversation.projectId, {
-        agent: { kind: conversation.agent, binary: adapter.binary, version },
+        agent,
         cwd: this.resolveCwd(conversation),
         onLog: notices.onLog,
         userId: conversation.userId,
@@ -1704,7 +1735,7 @@ export class SessionManager {
     if (environmentOf(fresh).where === 'host') this.requireCli(fresh, hostEnvironment)
     this.refuseWithoutAccount(fresh)
     await this.prepareEnvironment(fresh)
-    await this.makeRoom()
+    await this.makeRoom(fresh)
 
     const context = this.buildContext(fresh)
     let binary: string

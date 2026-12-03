@@ -116,6 +116,7 @@ export async function insertProject(
     turnCheckpoints: true,
     confinedServices: 'shared',
     autonomousConfined: false,
+    podMemoryLimit: null,
     // L'hôte non confiné, comme avant la notion : changer d'environnement est un choix.
     ...environmentColumns(HOST_ENVIRONMENT),
     position: (highest?.max ?? 0) + 1,

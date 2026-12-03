@@ -8,9 +8,8 @@ host = "127.0.0.1"
 port = 7517
 
 [limits]
-# Une session Claude coûte 400 à 500 Mo de RSS. C'est le plafond qui compte vraiment.
-# Valeur de départ : une fois réglée depuis l'écran Sessions, c'est la base qui décide.
-max_concurrent_sessions = 10
+# Pas de nombre de sessions à régler : Solera en accepte une de plus tant que la
+# mémoire disponible (la machine, ou la limite de son conteneur) peut la loger.
 # Un runner inactif est arrêté puis relancé en reprise au message suivant.
 session_idle_timeout_min = 30
 pty_idle_timeout_min = 60

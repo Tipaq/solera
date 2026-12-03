@@ -92,6 +92,9 @@ with an intact database. The PVCs the chart creates carry
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
 | `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
+| `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
+| `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
+| `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
@@ -119,8 +122,42 @@ through the `exec` API. The chart does not create that namespace; it needs:
 
 `Tipaq/server-infra` (`kubernetes/apps/solera/envs/`) is a worked example, with the
 quota, network policy and admission rules that keep agents from reaching more.
-A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
-in CI and name it in `image`.
+A `devcontainer.json` that builds an image (`build`, `features`) is refused until it is
+prebuilt in CI and named in `customizations.solera.image`: see
+[Prebuild a dev container in CI](../../../docs/devcontainer-prebuild.md).
+
+A docker-compose dev container runs in one pod: the image of its `service`, and the
+other services (`runServices`, else all without a profile) as containers next to it,
+each reachable by its service name on the loopback. Solera reads the compose files
+itself, with the `.env` beside the first one. A service that builds its image is
+refused. Services run as uid 1000 like the rest of the pod. Their named volumes live
+in the data volume, under `service-data/<project>/<volume>`, and survive the pod like
+Docker volumes: the admission rules of `solera-envs` must allow the `service-data`
+prefix. Services resets them (« Reset data »), and they go with the project. Anonymous
+volumes are `emptyDir`, kept as long as the pod; a folder of the project can be
+bind-mounted, one outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
+1Gi by default: count them in the namespace quota. They share the pod's network, so
+two of them on the same port clash: the start log says so. Every container of the pod
+restarts when it exits, so a one-shot service (`restart: "no"`) runs again and again;
+Services does not count it as failing while it exits cleanly. A change to the compose
+files, like one to the image, is picked up when the pod is restarted from Services.
+
+A confined session gets a pod of its own, deleted when it ends (and on the next start
+of Solera if Solera stopped first): on the project's dev container image, or on
+Solera's own image when it is confined on the host, where bwrap has no unprivileged
+user namespaces. Only its worktree is mounted, with git's control files read-only;
+its home and tmp are the container's, private. Codex, Grok and OpenCode do not run in
+pods yet.
+
+With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
+each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine
+`<project>-dev`, raw TCP so that HMR WebSockets pass. Ports from `forwardPorts` and
+ports a dev server opens on all addresses are added as they appear and removed as they
+close. It needs the Tailscale operator, `services` (get, create, patch, delete) for
+the account, ingress to the pods from the operator's namespace, and the tag in the
+`tagOwners` of the tailnet ACL, owned by the operator's tag (`"tag:solera-dev":
+["tag:k8s-operator"]`), with an ACL rule that opens it to the devices that preview
+(their ports, or `*`). A device outside that rule is refused.
 
 ## Move an existing instance in
 

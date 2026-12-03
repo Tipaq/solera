@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { mountedHomes, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
-import { podDevcontainerOf, podManifest, podNameOf, resolveContainerEnv, subPathOf } from '../src/environments/kubernetes/spec.js'
+import { mountedHomes, PodEnvironments, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
+import type { Paths } from '../src/config.js'
+import {
+  githubRepositoryOf,
+  podDevcontainerOf,
+  podManifest,
+  podNameOf,
+  resolveContainerEnv,
+  subPathOf,
+} from '../src/environments/kubernetes/spec.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import { podState } from '../src/services/environments.js'
 
@@ -29,11 +40,10 @@ test('un devcontainer.json à image toute faite donne son image, son utilisateur
   assert.deepEqual(resolveContainerEnv(config.remoteEnv, { PATH: '/usr/bin' }), { PATH: `/usr/bin:${WORKSPACE}/bin`, NAME: 'shop' })
 })
 
-test("ce qui construit une image ou compose des services est refusé avec ce qu'il faut faire", () => {
+test("ce qui construit une image est refusé avec ce qu'il faut faire", () => {
   for (const config of [
     { build: { dockerfile: 'Dockerfile' } },
     { image: 'node:22', features: { 'ghcr.io/devcontainers/features/python:1': {} } },
-    { dockerComposeFile: 'compose.yml', service: 'app' },
     {},
   ]) {
     assert.throws(
@@ -46,14 +56,52 @@ test("ce qui construit une image ou compose des services est refusé avec ce qu'
   assert.equal(podDevcontainerOf({ image: 'node:22', features: {} }, WORKSPACE).image, 'node:22')
 })
 
+test("une image préconstruite se lit dans customizations.solera.image, et le refus dit quoi ajouter au dépôt", () => {
+  const builds = { build: { dockerfile: 'Dockerfile' }, features: { 'ghcr.io/devcontainers/features/python:1': {} }, remoteUser: 'vscode' }
+  const prebuilt = podDevcontainerOf({ ...builds, customizations: { solera: { image: ' ghcr.io/tipaq/shop-devcontainer ' } } }, WORKSPACE)
+  assert.equal(prebuilt.image, 'ghcr.io/tipaq/shop-devcontainer')
+  assert.equal(prebuilt.prebuilt, true)
+  assert.equal(prebuilt.user, 'vscode')
+  // Elle prévaut sur `image`, que Docker garde pour lui.
+  assert.equal(podDevcontainerOf({ image: 'node:22', customizations: { solera: { image: 'ghcr.io/a/b' } } }, WORKSPACE).image, 'ghcr.io/a/b')
+
+  const refusal = (config: unknown, source: Parameters<typeof podDevcontainerOf>[2]) => {
+    try {
+      podDevcontainerOf(config, WORKSPACE, source)
+    } catch (err) {
+      assert.ok(err instanceof ContainerRefusal && err.code === 'devcontainer_prebuild')
+      return err.message
+    }
+    assert.fail('pas de refus')
+  }
+  const fromRepo = refusal(builds, { managed: false, githubRepository: 'Tipaq/Shop' })
+  assert.match(fromRepo, /\.github\/workflows\/devcontainer\.yml/)
+  assert.match(fromRepo, /docs\/devcontainer-prebuild\.md/)
+  assert.ok(fromRepo.includes('"customizations": { "solera": { "image": "ghcr.io/tipaq/shop-devcontainer" } }'), fromRepo)
+  assert.match(refusal(builds, { managed: false, githubRepository: null }), /ghcr\.io\/<owner>\/<repo>-devcontainer/)
+  // Celui que Solera garde n'est vu d'aucune CI : on propose une image toute faite.
+  const managed = refusal({ image: 'node:22', features: { x: {} } }, { managed: true, githubRepository: 'Tipaq/Shop' })
+  assert.match(managed, /adds features/)
+  assert.match(managed, /mcr\.microsoft\.com\/devcontainers/)
+  assert.doesNotMatch(managed, /\.github\/workflows/)
+})
+
+test('le dépôt GitHub se lit dans l’URL du remote, en https comme en ssh', () => {
+  assert.equal(githubRepositoryOf('https://github.com/Tipaq/solera.git\n'), 'Tipaq/solera')
+  assert.equal(githubRepositoryOf('https://x-access-token:abc@github.com/Tipaq/solera'), 'Tipaq/solera')
+  assert.equal(githubRepositoryOf('git@github.com:Tipaq/my.repo.git'), 'Tipaq/my.repo')
+  assert.equal(githubRepositoryOf('ssh://git@github.com/Tipaq/solera.git'), 'Tipaq/solera')
+  assert.equal(githubRepositoryOf('https://gitlab.com/Tipaq/solera.git'), null)
+})
+
 test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte les volumes que par sous-chemin', () => {
   const manifest = podManifest({
     name: podNameOf('abcd1234', 'p1'),
     namespace: 'solera-envs',
     projectId: 'p1',
     instance: 'abcd1234',
-    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000] },
-    workspace: { claim: 'solera-workspace', mount: { subPath: 'shop', mountPath: WORKSPACE, readOnly: false } },
+    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000], prebuilt: false },
+    workspace: { claim: 'solera-workspace', mounts: [{ subPath: 'shop', mountPath: WORKSPACE, readOnly: false }] },
     data: {
       claim: 'solera-data',
       mounts: [
@@ -255,4 +303,84 @@ test('un exec dont le signal est déjà annulé ne lance rien', async () => {
   const { api, calls } = fakeApi(() => ({ code: 0 }))
   await assert.rejects(new PodEnvironment(POD, api).exec({ command: 'true', args: [], timeoutMs: 1_000, signal: AbortSignal.abort() }))
   assert.equal(calls.length, 0)
+})
+
+/** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
+function servicePods(data: string, pod: () => PodObject | null = () => null) {
+  const calls: string[] = []
+  const api = {
+    request: async (method: string, path: string) => {
+      calls.push(`${method} ${path}`)
+      return method === 'GET' ? pod() : null
+    },
+  } as unknown as KubeApi
+  const pods = new PodEnvironments(
+    api,
+    {
+      namespace: 'solera-envs',
+      soleraUrl: 'http://solera.solera.svc:7517',
+      workspaceDir: '/home/node/workspace',
+      workspaceClaim: 'solera-workspace',
+      dataClaim: 'solera-data',
+      memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
+      previewTag: null,
+      hostImage: null,
+    },
+    { data } as Paths,
+  )
+  pods.deleteTimeoutMs = 0
+  const volume = join(data, 'service-data', 'p1', 'pgdata')
+  mkdirSync(volume, { recursive: true })
+  return { pods, calls, volume }
+}
+
+test('un projet supprimé emporte son pod et les volumes de ses services (#386)', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-service-data-'))
+  try {
+    const { pods, calls, volume } = servicePods(data)
+    assert.equal(pods.serviceDataDir('p1'), join(data, 'service-data', 'p1'))
+    assert.throws(() => pods.serviceDataDir('../p1'), ContainerRefusal)
+    // Des dossiers de volumes encore vides ne sont pas des données à effacer.
+    assert.equal(pods.hasServiceData('p1'), false)
+    writeFileSync(join(volume, 'PG_VERSION'), '16')
+    assert.equal(pods.hasServiceData('p1'), true)
+    await pods.removeProject('p1')
+    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])
+    assert.equal(existsSync(join(data, 'service-data', 'p1')), false)
+    assert.equal(existsSync(join(data, 'service-data')), true)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("réinitialiser supprime le pod, efface ses volumes puis le recrée ; refusé pendant un démarrage (#386)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-service-data-'))
+  try {
+    const { pods, calls, volume } = servicePods(data)
+    writeFileSync(join(volume, 'PG_VERSION'), '16')
+    const project = { id: 'p1', workspacePath: join(data, 'shop') }
+    const pending = pods.resetServiceData(project)
+    // Un second clic pendant que le premier tourne est refusé.
+    await assert.rejects(pods.resetServiceData(project), /starting/)
+    // La recréation échoue ici faute de devcontainer.json : les données sont effacées avant.
+    await assert.rejects(pending, ContainerRefusal)
+    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])
+    assert.equal(existsSync(join(data, 'service-data', 'p1')), false)
+    assert.equal(pods.status('p1').starting, false)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("un pod qui ne disparaît pas garde ses données : rien n'est effacé sous ses services (#386)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-service-data-'))
+  try {
+    const { pods, volume } = servicePods(data, () => ({ metadata: { name: 'still-here' } }))
+    writeFileSync(join(volume, 'PG_VERSION'), '16')
+    await assert.rejects(pods.resetServiceData({ id: 'p1', workspacePath: join(data, 'shop') }), /still being removed/)
+    await assert.rejects(pods.removeProject('p1'), /still being removed/)
+    assert.equal(existsSync(join(volume, 'PG_VERSION')), true)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
 })

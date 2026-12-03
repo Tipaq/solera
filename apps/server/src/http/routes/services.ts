@@ -173,6 +173,7 @@ export function registerServiceRoutes(
         sessions: entry.conversationIds.map((conversationId) => ({ conversationId, title: titles.get(conversationId) ?? null })),
         terminals: entry.terminals, vscodeAttached: entry.vscodeAttached,
         cpu: usage?.cpu ?? entry.cpu, memoryBytes: usage?.memoryBytes ?? entry.memoryBytes,
+        memoryLimitBytes: entry.memoryLimitBytes,
         diskBytes: entry.diskBytes, imageBytes: entry.imageBytes,
         ports: usage?.ports ?? entry.ports, forwardedPorts: entry.forwardedPorts, startedAt: usage?.startedAt ?? entry.startedAt,
         companions: entry.companions,
@@ -184,6 +185,8 @@ export function registerServiceRoutes(
         // Le redémarrage d'un pod relit déjà son `devcontainer.json` : c'est sa reconstruction.
         canRebuild: manageable && devcontainer && !pod && entry.state !== 'starting' && !!entry.projectId
           && sessions.environments.hasDevcontainer(entry.projectId),
+        canResetData: manageable && devcontainer && pod && entry.state !== 'starting' && !!entry.projectId
+          && !pods?.status(entry.projectId).starting && !!pods?.hasServiceData(entry.projectId),
         hasLog: devcontainer,
       }]
     })
@@ -238,9 +241,10 @@ export function registerServiceRoutes(
 
   app.post('/api/services/environments/:id/:action', async (request, reply) => {
     const { id, action } = request.params as { id: string; action: string }
-    if (!['stop', 'restart', 'rebuild'].includes(action)) throw new HttpError(404, 'not_found', 'Unknown action.')
+    if (!['stop', 'restart', 'rebuild', 'reset-data'].includes(action)) throw new HttpError(404, 'not_found', 'Unknown action.')
     const { visible, scanned } = await findEnvironment(request, id, true)
-    const allowed = action === 'stop' ? visible.canStop : action === 'restart' ? visible.canRestart : visible.canRebuild
+    const allowed = action === 'stop' ? visible.canStop : action === 'restart' ? visible.canRestart
+      : action === 'reset-data' ? visible.canResetData : visible.canRebuild
     if (!allowed) throw new HttpError(409, 'service_environment_refused', 'This action is not available for this environment.')
     // Ce qui ferait échouer l'action se vérifie avant d'arrêter les sessions : elles ne
     // doivent pas tomber pour un environnement qu'on ne peut finalement pas toucher.
@@ -279,7 +283,9 @@ export function registerServiceRoutes(
       const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
         .where(eq(projects.id, projectId)).get()?.workspacePath
       if (!workspacePath) throw new Error('This project is gone.')
-      void pods.restart({ id: projectId, workspacePath }).catch(() => undefined)
+      const project = { id: projectId, workspacePath, memoryLimit: sessions.environments.podMemoryOf(projectId) }
+      // Réinitialiser recrée aussi le pod, ses volumes effacés entre les deux.
+      void (action === 'reset-data' ? pods.resetServiceData(project) : pods.restart(project)).catch(() => undefined)
       return
     }
     if (action === 'rebuild') {
@@ -290,6 +296,8 @@ export function registerServiceRoutes(
       void devcontainers.rebuild({ id: projectId, workspacePath }).catch(() => undefined)
       return
     }
+    // Hors cluster, les volumes sont ceux de Docker : Services ne les efface pas.
+    if (action === 'reset-data') throw new Error('Only the pod of a project keeps its services\' data in Solera.')
     await inventory.control(entry.containerIds, action)
     // La prochaine session repasse par `devcontainer up`, qui le relance et relit son environnement.
     devcontainers?.forget(projectId)

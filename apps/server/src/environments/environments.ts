@@ -21,6 +21,7 @@ import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { hostEnvironment } from './host.js'
 import type { PodEnvironments } from './kubernetes/pods.js'
+import type { PodProject } from './kubernetes/confined.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
 
 /** Les deux colonnes d'une ligne de `projects` ou de `conversations`. */
@@ -43,7 +44,7 @@ export function environmentColumns(environment: ExecutionEnvironment): Environme
  *
  * L'hôte, et l'hôte confiné là où la plateforme a un confinement natif (#144) ; le dev
  * container du projet (#140), et pour une session confinée un conteneur à elle sur son
- * image (#145).
+ * image (#145). Dans le cluster, des pods à la place des conteneurs et de bwrap (#312).
  */
 export class Environments {
   constructor(
@@ -54,7 +55,8 @@ export class Environments {
     private readonly confinement: () => NativeConfinement = nativeConfinement,
     /**
      * Dans un cluster Kubernetes, le moteur des dev containers : un pod par projet
-     * (ADR 0002). Il remplace alors Docker pour `devcontainer`, non confiné seulement.
+     * (ADR 0002), et un pod éphémère par session confinée (#312), dev container ou hôte.
+     * Il remplace alors Docker, et bwrap quand Solera connaît sa propre image.
      */
     readonly pods: PodEnvironments | null = null,
   ) {}
@@ -68,10 +70,25 @@ export class Environments {
    * dira quoi installer.
    */
   choices(projectId: string | null): ExecutionEnvironment[] {
-    const host = hasNativeConfinement() ? [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT] : [HOST_ENVIRONMENT]
+    const host = this.confinesHostInPod() || hasNativeConfinement() ? [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT] : [HOST_ENVIRONMENT]
     if (!this.hasDevcontainer(projectId)) return host
-    // Le pod éphémère d'une session confinée viendra avec #312.
-    return this.pods ? [...host, DEVCONTAINER_ENVIRONMENT] : [...host, DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT]
+    return [...host, DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT]
+  }
+
+  /**
+   * Dans le cluster, l'hôte confiné est un pod éphémère sur l'image de Solera (#312) :
+   * bwrap n'y a pas d'espaces de noms utilisateur. Ailleurs, c'est toujours bwrap.
+   */
+  private confinesHostInPod(): boolean {
+    return this.pods?.confinesHost ?? false
+  }
+
+  /**
+   * Un environnement qui demande `prepare` avant d'y lancer quoi que ce soit : le dev
+   * container, et l'hôte confiné quand c'est un pod, qui doit apporter le CLI de l'agent.
+   */
+  needsPreparation(environment: ExecutionEnvironment): boolean {
+    return environment.where === 'devcontainer' || (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && this.confinesHostInPod())
   }
 
   /** Le projet a-t-il un `devcontainer.json` que ce serveur saurait démarrer ? */
@@ -90,13 +107,21 @@ export class Environments {
    * raison, quand il ne peut pas servir.
    */
   async prepare(environment: ExecutionEnvironment, projectId: string | null, need: ContainerNeed): Promise<void> {
-    if (environment.where !== 'devcontainer') return
+    if (!this.needsPreparation(environment)) return
+    if (environment.where === 'host') {
+      try {
+        this.pods!.prepareHostConfined(need)
+      } catch (err) {
+        throw unavailable(environment, err)
+      }
+      return
+    }
     const workspacePath = projectId === null ? null : this.workspaceOf(projectId)
     if ((!this.pods && !this.devcontainers) || projectId === null || workspacePath === null) {
       throw new EnvironmentUnavailableError(environment, 'Only a project session can run in a dev container.')
     }
     try {
-      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath }, need, environment.confined)
+      if (this.pods) await this.pods.prepare(this.podProjectOf(projectId, workspacePath), need, environment.confined)
       else await this.devcontainers!.prepare({ id: projectId, workspacePath }, need, environment.confined)
     } catch (err) {
       throw unavailable(environment, err)
@@ -115,7 +140,7 @@ export class Environments {
         `The ${environmentKey(environment)} environment is not available on this server yet.`,
       )
     }
-    if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT)) {
+    if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && !this.confinesHostInPod()) {
       const native = this.confinement()
       if ('unavailable' in native) refuseConfinement(native.unavailable)
     }
@@ -128,15 +153,30 @@ export class Environments {
    * terminal doit voir de l'hôte. Son fournisseur est à lui seul, et le propriétaire le
    * ferme à sa fin : c'est ce qui tue ses processus et efface son home privé.
    */
-  provider(environment: ExecutionEnvironment, scope?: ConfinementScope, projectId?: string | null): EnvironmentProvider {
+  provider(
+    environment: ExecutionEnvironment,
+    scope?: ConfinementScope,
+    projectId?: string | null,
+    /** Le CLI qu'un pod confiné apporte à son ouverture (#312) ; absent pour un terminal. */
+    agent?: ContainerNeed['agent'],
+  ): EnvironmentProvider {
     if (sameEnvironment(environment, HOST_ENVIRONMENT)) return hostEnvironment
     // Préparé d'abord par `prepare`, qui l'a démarré : ici, on ne fait que le désigner.
     if (sameEnvironment(environment, DEVCONTAINER_ENVIRONMENT) && this.pods && projectId) return this.pods.provider(projectId)
     if (sameEnvironment(environment, DEVCONTAINER_ENVIRONMENT) && this.devcontainers && projectId) {
       return this.devcontainers.provider(projectId)
     }
+    if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && this.pods && projectId && scope) {
+      const workspacePath = this.workspaceOf(projectId)
+      if (workspacePath !== null) return this.pods.ephemeral(environment, this.podProjectOf(projectId, workspacePath), scope, agent)
+    }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && !this.pods && this.devcontainers && projectId && scope) {
       return this.devcontainers.ephemeral(projectId, scope, this.confinedServicesOf(projectId))
+    }
+    if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope && this.confinesHostInPod()) {
+      const workspacePath = projectId ? this.workspaceOf(projectId) : null
+      const project = projectId && workspacePath !== null ? this.podProjectOf(projectId, workspacePath) : null
+      return this.pods!.ephemeral(environment, project, scope, agent)
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope) {
       const native = this.confinement()
@@ -215,6 +255,11 @@ export class Environments {
     }
   }
 
+  /** Ce que le fournisseur « pod » lit d'un projet : sa mémoire (#310), ses services en confiné (#380). */
+  private podProjectOf(projectId: string, workspacePath: string): PodProject {
+    return { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId), confinedServices: this.confinedServicesOf(projectId) }
+  }
+
   /** Les services docker-compose que voit le conteneur d'une session confinée du projet. */
   private confinedServicesOf(projectId: string): ConfinedServices {
     return (
@@ -226,6 +271,11 @@ export class Environments {
   /** L'environnement d'un terminal, à préparer avant `forTerminal`. */
   terminalEnvironment(projectId: string, conversationId: string | null): ExecutionEnvironment {
     return conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+  }
+
+  /** La mémoire du pod réglée dans le projet (#310) ; null : le défaut du chart. */
+  podMemoryOf(projectId: string): number | null {
+    return this.db.select({ limit: projects.podMemoryLimit }).from(projects).where(eq(projects.id, projectId)).get()?.limit ?? null
   }
 
   private workspaceOf(projectId: string): string | null {

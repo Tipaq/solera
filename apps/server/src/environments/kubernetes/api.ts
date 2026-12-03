@@ -96,15 +96,18 @@ export class KubeApi {
     }
   }
 
-  /** Une requête REST ; rend le JSON de la réponse, ou null pour un 404 quand `missingOk`. */
-  async request<T>(method: string, path: string, body?: unknown, options: { missingOk?: boolean } = {}): Promise<T | null> {
+  /**
+   * Une requête REST ; rend le JSON de la réponse, ou null pour un 404 quand `missingOk`.
+   * `contentType` : celui d'un PATCH (`application/merge-patch+json`).
+   */
+  async request<T>(method: string, path: string, body?: unknown, options: { missingOk?: boolean; contentType?: string } = {}): Promise<T | null> {
     const response = await fetch(`${this.server}${path}`, {
       method,
       dispatcher: this.dispatcher,
       headers: {
         authorization: `Bearer ${this.token()}`,
         accept: 'application/json',
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(body === undefined ? {} : { 'content-type': options.contentType ?? 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
