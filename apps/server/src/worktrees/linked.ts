@@ -22,6 +22,16 @@ export function linkedWorktreePaths(
   projectId: string,
   onMarked?: () => void,
 ): string[] {
+  return linkedWorktrees(db, conversationId, projectId, onMarked).map((tree) => tree.path)
+}
+
+/** Les mêmes, avec leur id : `request_review` y lance la revue (#323). */
+export function linkedWorktrees(
+  db: Db,
+  conversationId: string,
+  projectId: string,
+  onMarked?: () => void,
+): Array<{ id: string; path: string }> {
   const trees = db
     .select({ id: worktrees.id, path: worktrees.path })
     .from(worktrees)
@@ -46,7 +56,7 @@ export function linkedWorktreePaths(
     return false
   })
   if (marked) onMarked?.()
-  return alive.map((tree) => tree.path)
+  return alive
 }
 
 /**

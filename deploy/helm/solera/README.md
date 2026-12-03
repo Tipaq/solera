@@ -133,6 +133,11 @@ the account, ingress to the pods from the operator's namespace, and the tag in t
 ["tag:k8s-operator"]`), with an ACL rule that opens it to the devices that preview
 (their ports, or `*`). A device outside that rule is refused.
 
+## Move an existing instance in
+
+To bring sessions, cards, memory and repositories over from another machine, see
+[Move an instance to another machine](../../../docs/moving.md#into-a-kubernetes-pod).
+
 ## Upgrade
 
 ```bash

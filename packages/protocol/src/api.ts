@@ -284,6 +284,43 @@ export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
  */
 export const INLINE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
+/** Un fichier que l'agent a livré par `share_artifact` : figé, il survit à son fil. */
+export interface ArtifactDto {
+  id: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  caption: string | null
+  createdAt: number
+  /** Rang parmi les livraisons du même nom dans le même fil : 1 la première. */
+  version: number
+  /** Où le lire : en ligne pour une image ou un PDF, en téléchargement pour le reste. */
+  url: string
+}
+
+/** Un artefact tel que la page Artefacts le liste : le fichier, et d'où il vient. */
+export interface ArtifactListItemDto extends ArtifactDto {
+  projectId: string | null
+  conversationId: string
+  /** Faux quand le fil qui l'a livré a été supprimé : l'artefact, lui, reste. */
+  conversationExists: boolean
+  /** Vrai pour le propriétaire : seul à pouvoir le supprimer. */
+  canDelete: boolean
+}
+
+/** L'espace que les artefacts occupent sur le disque du serveur. */
+export interface ArtifactUsageDto {
+  /** Artefacts partagés, toutes personnes confondues. */
+  count: number
+  /** Octets sur le disque : chaque contenu une seule fois, même partagé par plusieurs artefacts. */
+  bytes: number
+  /** Octets comptés artefact par artefact, doublons compris : ce que la déduplication épargne se lit dans l'écart. */
+  logicalBytes: number
+  /** Fichiers du disque auxquels plus aucun artefact ne pointe, que le ménage retire. */
+  orphanFiles: number
+  orphanBytes: number
+}
+
 export interface AttachmentDto {
   id: string
   filename: string
@@ -809,7 +846,38 @@ export interface WorktreeStatusDto extends TreeCardFields {
    * pnpm) comptent en entier : nettoyer l'arbre peut libérer moins.
    */
   sizeBytes: number | null
+  /**
+   * Pourquoi le retrait automatique garde cet arbre alors qu'il le retirerait sinon
+   * (#316) : fusionné, ou recréé et resté vide, mais avec du travail qui partirait avec
+   * lui. Absent quand il n'y a rien à dire.
+   */
+  keptBecause?: WorktreeKeepReason[]
 }
+
+/**
+ * Ce qui retient le retrait automatique d'un arbre (#316). `recent` : une session ou un
+ * fichier y a bougé depuis moins d'une heure. `git-operation` : un rebase, un merge, un
+ * cherry-pick, un revert ou un bisect en cours. `stash` : une entrée faite sur sa
+ * branche. `remote-ahead` : `origin/<branche>` a des commits que ni l'arbre ni la base
+ * n'ont. `ignored-files` : des fichiers ignorés hors des dossiers qu'un build recrée.
+ * `services`, `terminals` : ce qui tourne dedans. `locked` : un `git worktree lock` posé
+ * par quelqu'un. `queued` : un message en file. `pending-requests` : une demande qui
+ * attend un clic, ou une permission. `background` : un travail de fond ou une boucle.
+ * `unreadable` : une lecture a échoué, et dans le doute l'arbre reste.
+ */
+export type WorktreeKeepReason =
+  | 'recent'
+  | 'git-operation'
+  | 'stash'
+  | 'remote-ahead'
+  | 'ignored-files'
+  | 'services'
+  | 'terminals'
+  | 'locked'
+  | 'queued'
+  | 'pending-requests'
+  | 'background'
+  | 'unreadable'
 
 export interface WorktreeStatusListDto {
   /** Branche de comparaison ; null hors dépôt ou sans aucune branche. */

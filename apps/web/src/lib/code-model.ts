@@ -6,6 +6,7 @@ import type {
   PullRequestBadgeState,
   TreeCardFields,
   TreeCardSource,
+  WorktreeKeepReason,
   WorktreeState,
   WorktreeStatusListDto,
 } from '@solera/protocol'
@@ -111,6 +112,8 @@ export interface TreeFields {
   /** Null tant que le serveur ne l'a pas mesurée : la mesure se fait en fond (#166). */
   sizeBytes: number | null
   lastUsedAt: number | null
+  /** Ce qui retient le retrait automatique d'un arbre fusionné, ou recréé et resté vide (#316) ; absent s'il n'y a rien. */
+  keptBecause?: WorktreeKeepReason[]
 }
 
 /** Pourquoi l'arbre est encore là : une phrase de `code.reason.*`, et son compte. */
@@ -591,6 +594,7 @@ export function codeDataOf({ project, statuses, pullRequests, cards, sessions, n
       conflicts: tree.conflicts,
       unmergedCommits: tree.unmergedCommits,
       sizeBytes: tree.sizeBytes,
+      keptBecause: tree.keptBecause,
       lastUsedAt: latest([mine.lastAt, tree.lastCommitAt, tree.lastEditAt]),
     })
   }

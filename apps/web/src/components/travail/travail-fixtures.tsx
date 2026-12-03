@@ -52,7 +52,7 @@ export const TREES: TreeRow[] = [
     lastUsedAt: NOW - 5 * HOUR,
   }),
   tree('/home/tim/essai', { id: null, name: 'essai', branch: 'essai-shell', external: true, conflicts: true, ahead: 1, behind: 3, sizeBytes: 90 * MB, lastUsedAt: NOW - 3 * DAY }),
-  tree('feat/158-reglages', { state: 'merged', ahead: 0, unmergedCommits: false, sizeBytes: 870 * MB, lastUsedAt: NOW - 6 * DAY }),
+  tree('feat/158-reglages', { state: 'merged', ahead: 0, unmergedCommits: false, sizeBytes: 870 * MB, lastUsedAt: NOW - 6 * DAY, keptBecause: ['stash', 'ignored-files'] }),
   tree('feat/160-coque', { state: 'merged', ahead: 0, unmergedCommits: false, pr: { number: 140, url: null, state: 'merged' }, sizeBytes: 1120 * MB }),
 ]
 

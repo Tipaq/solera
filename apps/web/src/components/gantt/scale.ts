@@ -170,7 +170,17 @@ export function labelPlacement({
   axisWidth: number
 }): 'inside' | 'right' | 'left' {
   if (labelWidth + BAR_PAD * 2 + marker <= width) return 'inside'
-  return left + width + overdue + LABEL_GAP + labelWidth > axisWidth ? 'left' : 'right'
+  return besideSide(left + width + overdue + LABEL_GAP, labelWidth, axisWidth)
+}
+
+/**
+ * Le côté d'un libellé posé à côté d'une barre, `start` étant où il commencerait à droite :
+ * à droite tant qu'il tient dans l'axe, sinon à gauche. Un pixel de trop élargit le
+ * conteneur qui défile, et seulement quand cette barre est affichée : une recherche qui la
+ * masque ferait alors bouger l'axe.
+ */
+export function besideSide(start: number, labelWidth: number, axisWidth: number): 'right' | 'left' {
+  return start + labelWidth > axisWidth ? 'left' : 'right'
 }
 
 /* ------------------------------------------------------------------ flèches */

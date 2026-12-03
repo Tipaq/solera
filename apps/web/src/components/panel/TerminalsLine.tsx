@@ -74,7 +74,7 @@ export function TerminalsLine({
                   className="flex items-baseline gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   <span className="max-w-[8rem] truncate">{terminal.title}</span>
-                  <span className="text-micro text-ink-faint">{dir ?? t('terminal.dir.workspace')}</span>
+                  <span className="text-micro text-ink-faint">{dir ?? t('worktree.root.label')}</span>
                   {/* Le point est muet : l'état se dit aussi en toutes lettres. */}
                   <span className="sr-only">{stateLabel(terminal)}</span>
                 </button>

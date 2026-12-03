@@ -818,6 +818,11 @@ export class SessionManager {
     return this.runners.get(conversationId)?.environment
   }
 
+  /** Les messages de l'utilisateur qui attendent leur tour : le retrait d'un arbre les attend (#316). */
+  queuedCount(conversationId: string): number {
+    return this.queues.get(conversationId)?.length ?? 0
+  }
+
   /** Vrai si un message envoyé maintenant n'atteindrait pas le CLI immédiatement. */
   private isBusy(conversationId: string): boolean {
     const status = this.runners.get(conversationId)?.status

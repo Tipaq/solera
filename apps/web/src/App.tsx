@@ -102,6 +102,7 @@ const PortfolioTravailPage = lazy(() =>
   import('./routes/PortfolioTravailPage').then((m) => ({ default: m.PortfolioTravailPage })),
 )
 const SchedulesPage = lazy(() => import('./routes/SchedulesPage').then((m) => ({ default: m.SchedulesPage })))
+const ArtifactsPage = lazy(() => import('./routes/ArtifactsPage').then((m) => ({ default: m.ArtifactsPage })))
 const SessionsPage = lazy(() => import('./routes/SessionsPage').then((m) => ({ default: m.SessionsPage })))
 const ServicesPage = lazy(() => import('./routes/ServicesPage').then((m) => ({ default: m.ServicesPage })))
 const BoardPage = lazy(() => import('./routes/BoardPage').then((m) => ({ default: m.BoardPage })))
@@ -274,6 +275,7 @@ export function App() {
             <Route path="journal" element={<Navigate to="/projects/travail?vue=moment" replace />} />
           </Route>
           <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
+          <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
           <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />
           {/* Avant la note : « parcourir » ne doit pas être pris pour un chemin de note.
               Pas de voile d'attente : la page arrive quand son code est là, plutôt que
