@@ -16,6 +16,14 @@ const WAIT_MS: Partial<Record<AgentRequestRow['kind'], number>> = {
   list_models: 30000,
   // Mode global : remettre un message peut démarrer le CLI d'une session au repos.
   message_session: 30000,
+  schedule_task: 30000,
+  // `git worktree add` extrait tout l'arbre : quelques secondes sur un gros dépôt.
+  create_worktree: 60000,
+  // Le premier calcul d'avancement lance plusieurs git par arbre.
+  list_worktrees: 30000,
+  remove_action: 20000,
+  // Démarrer une unité systemd, puis attendre de voir si elle tient.
+  run_action: 30000,
 }
 const DEFAULT_WAIT_MS = 15000
 

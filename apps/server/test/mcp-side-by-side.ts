@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { eq } from 'drizzle-orm'
 import {
-  agentRequests,
   cardReviews,
   cards,
   conversations,
@@ -19,6 +17,7 @@ import {
   type Db,
 } from '@solera/db'
 import type { AgentConfig, AgentModelDto } from '@solera/protocol'
+import type { ActionRunner } from '../src/actions/actions.js'
 import { sessionScopeEnv, type McpSessionScope } from '../src/agents/mcp-builtin.js'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
@@ -30,6 +29,7 @@ import { EventLog } from '../src/events/event-log.js'
 import { PORTED_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
+import { WorktreeStatusService } from '../src/worktrees/status-service.js'
 import { mcpApp, mcpClient, type ListedTool } from './session-mcp-support.js'
 
 /**
@@ -39,6 +39,10 @@ import { mcpApp, mcpClient, type ListedTool } from './session-mcp-support.js'
  */
 
 const ENTRY = fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))
+export function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
 export const ported = (mode: 'session' | 'global') =>
   new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode).map((tool) => tool.name))
 
@@ -65,7 +69,16 @@ export async function harness(t: TestContext) {
   t.after(() => sqlite.close())
 
   db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'Owner', passwordHash: '', createdAt: 1 }).run()
-  db.insert(projects).values({ id: 'project', name: 'Projet', workspacePath: dir, ownerId: 'owner', visibility: 'private', instructionsMode: 'solera', createdAt: 1 }).run()
+  // Un vrai dépôt, pour les worktrees.
+  const repo = join(dir, 'repo')
+  await mkdir(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'config', 'user.name', 'Test')
+  git(repo, 'config', 'user.email', 'test@example.test')
+  await writeFile(join(repo, 'README.md'), 'main\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'root')
+  db.insert(projects).values({ id: 'project', name: 'Projet', workspacePath: repo, ownerId: 'owner', visibility: 'private', instructionsMode: 'solera', createdAt: 1 }).run()
   const conversation = (id: string, values: Partial<typeof conversations.$inferInsert> = {}) =>
     db.insert(conversations).values({
       id, projectId: 'project', userId: 'owner', title: `Session ${id}`, agent: 'claude', config: '{}', status: 'idle',
@@ -87,6 +100,7 @@ export async function harness(t: TestContext) {
     statusBus: new EventEmitter(),
     resolveDefaults: async (config: AgentConfig) => config,
     environments: new Environments(db),
+    runnerEnvironment: () => undefined,
   } as unknown as SessionManager
   const catalog: Record<string, AgentModelDto[]> = {
     claude: [model('default', ['low', 'high'], true), model('opus', ['low', 'high', 'max'])],
@@ -102,7 +116,18 @@ export async function harness(t: TestContext) {
     }),
   } as unknown as AgentRegistry
   const config = { paths: { worktrees: join(dir, 'worktrees') }, mcp: { decisions: false } } as unknown as Config
-  const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
+  // Les lancements d'actions, sans terminal ni systemd : le service écrit sa réponse sur ce qu'ils rendent.
+  const actions = {
+    run: async () => {
+      gestures.push('run')
+      return { service: null, alreadyRunning: false, terminal: null }
+    },
+    forget: async () => {
+      gestures.push('forget')
+    },
+  } as unknown as ActionRunner
+  const log = new EventLog(db)
+  const requests = new AgentRequests({ db, config }, sessions, registry, log, undefined, new WorktreeStatusService(db, log), actions)
 
   const tokens = new McpSessionTokens()
   const artifacts = new ArtifactStore(db, join(dir, 'artifacts'))
@@ -167,7 +192,7 @@ export async function harness(t: TestContext) {
     }
   }
 
-  return { db, dir, conversation, session, global, gestures, requests, bus: sessions.statusBus, artifacts }
+  return { db, dir, repo, conversation, session, global, gestures, requests, bus: sessions.statusBus, artifacts }
 }
 
 export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g

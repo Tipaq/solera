@@ -207,6 +207,9 @@ function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodType
     delete jsonSchema.propertyNames
     delete jsonSchema.additionalProperties
   }
+  // Un `looseObject`, qui laisse au service le refus d'une clé de trop.
+  const extra = jsonSchema.additionalProperties
+  if (typeof extra === 'object' && Object.keys(extra).length === 0) delete jsonSchema.additionalProperties
   const listed = LISTED_AS.get(zodSchema)
   if (listed) {
     if (listed.type) delete jsonSchema.anyOf

@@ -135,8 +135,9 @@ qui en a besoin, arrêté à la révocation du jeton ou après trente minutes sa
 Un jeton d'API en tient jusqu'à quatre : le mode global traite ses appels un par un, et
 deux clients du même jeton ne doivent pas s'attendre.
 `mcp/catalog.ts` liste les outils portés. Un outil se porte pour un appelant, session ou
-jeton d'API (`mode` de `defineTool`) : `add_card_note` est porté pour une session et
-encore relayé en mode global.
+jeton d'API (`mode` de `defineTool`) : `send_session_message` est porté dans les deux
+modes, mais avec deux définitions, `schedule_task` et `list_worktrees` le sont pour une
+session et `add_card_note` aussi, relayés en mode global (#364).
 
 Les outils qui passaient par `agent_requests` appellent `AgentRequests.perform`, le même
 traitement que le balayage, sans attendre celui-ci (`mcp/requests.ts`). La ligne n'est
