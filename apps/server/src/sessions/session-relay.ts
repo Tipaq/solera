@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, isNotNull, isNull, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, isNotNull, isNull, ne } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
   conversations,
@@ -10,48 +10,27 @@ import {
 } from '@solera/db'
 import { formatSessionMessage } from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
-import { postSessionMessage } from './messages.js'
-import type { SessionManager } from './session-manager.js'
+import { holdReason, onSessionMessages, postSessionMessage } from './messages.js'
+import type { SessionManager, StatusBroadcast } from './session-manager.js'
 
 /**
  * Remet aux sessions les messages que d'autres sessions leur ont laissés.
  *
- * Le serveur MCP dépose le message en base, faute de mieux : il n'a qu'un accès au
- * fichier, pas aux runners. Le relais balaie ces dépôts et les remet par les gestes que
- * l'utilisateur a déjà : une inflexion si le destinataire travaille, un message ordinaire
- * sinon, qui le relance.
+ * Le relais remet ces dépôts par les gestes que l'utilisateur a déjà : une inflexion si
+ * le destinataire travaille, un message ordinaire sinon, qui le relance.
  *
  * Il tient aussi les surveillances de `notify_when_done` : c'est lui qui voit passer les
  * statuts, et la fin d'une session devient un message comme un autre.
  *
- * Un balayage et non une notification : les deux process ne partagent que SQLite, qui ne
- * prévient pas d'une écriture faite par un autre. Deux secondes sont invisibles à
- * l'échelle d'un tour d'agent, et les requêtes tiennent dans des index.
+ * Piloté par événement (ADR 0004) : un message déposé, lu ou une surveillance posée
+ * (`onSessionMessages`), et un changement de statut d'une session, qui ouvre la remise
+ * d'un message retenu ou d'une issue de demande, et clôt une surveillance. Le balayage
+ * lent ne reste que pour ce qui dépend de l'heure : l'expiration d'un message vieux d'un
+ * jour, et la fenêtre des relances par heure.
  */
 
-const POLL_MS = 2000
-
-/**
- * Profondeur au-delà de laquelle une réponse ne relance plus son destinataire.
- *
- * Deux agents polis se remercient indéfiniment, chacun relancé par l'autre, et brûlent
- * des jetons sans que personne regarde. La chaîne `reply_to` compte les allers-retours ;
- * passé ce seuil le message est retenu, et le fil du destinataire le montre pour qu'une
- * personne le remette ou l'écarte.
- *
- * Doit rester d'accord avec `apps/server/src/mcp/solera-mcp.mjs`, qui prévient
- * l'expéditeur au moment de l'envoi.
- */
-export const MAX_HOPS = 6
-
-/**
- * Relances par destinataire et par heure, quelle que soit la chaîne.
- *
- * Le garde-fou précédent suppose que l'agent renseigne `reply_to`, ce que rien n'oblige.
- * Celui-ci ne suppose rien : une session réveillée six fois en une heure par ses voisines
- * attend désormais une personne. Même accord à tenir avec le serveur MCP.
- */
-export const WAKES_PER_HOUR = 6
+/** Le balayage de l'heure qui passe : rien d'autre ne le déclenche. */
+const CLOCK_SWEEP_MS = 60_000
 
 /**
  * Âge au-delà duquel un message n'est plus remis, ni une surveillance tenue.
@@ -80,6 +59,12 @@ export class SessionRelay {
   private timer: NodeJS.Timeout | null = null
   /** Un balayage ne démarre pas tant que le précédent attend encore un CLI. */
   private busy = false
+  /** Un signal arrivé pendant un balayage en relance un, une fois celui-ci fini. */
+  private again = false
+  private scheduled = false
+  private readonly unsubscribe: (() => void)[] = []
+  /** Le dernier état vu de chaque session : un statut répété ne relance pas de balayage. */
+  private readonly seen = new Map<string, string>()
   /** Posé par `start` : le logger est celui de l'application, construite après. */
   private logger: FastifyBaseLogger | null = null
 
@@ -91,17 +76,51 @@ export class SessionRelay {
 
   start(logger: FastifyBaseLogger): void {
     this.logger = logger
-    this.timer = setInterval(() => void this.sweep(), POLL_MS)
+    this.unsubscribe.push(onSessionMessages(() => this.schedule()))
+    const onStatus = (update: StatusBroadcast) => this.onStatus(update)
+    this.sessions.statusBus.on('status', onStatus)
+    this.unsubscribe.push(() => this.sessions.statusBus.off('status', onStatus))
+    this.timer = setInterval(() => this.schedule(), CLOCK_SWEEP_MS)
     this.timer.unref()
+    // Ce qu'un arrêt a laissé en attente.
+    this.schedule()
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    for (const unsubscribe of this.unsubscribe.splice(0)) unsubscribe()
+  }
+
+  /**
+   * Un balayage au prochain tour de boucle : un dépôt fait dans une transaction est alors
+   * validé, et une rafale de signaux n'en coûte qu'un.
+   */
+  schedule(): void {
+    if (this.scheduled) return
+    this.scheduled = true
+    setImmediate(() => {
+      this.scheduled = false
+      void this.sweep()
+    })
+  }
+
+  /**
+   * Seul ce qui change la remise compte : le statut, le travail de fond et les boucles.
+   * Les métriques d'un tour en cours émettent aussi, et ne doivent pas balayer à chaque fois.
+   */
+  private onStatus(update: StatusBroadcast): void {
+    const state = `${update.status}/${update.background}/${update.loops}`
+    if (this.seen.get(update.conversationId) === state) return
+    this.seen.set(update.conversationId, state)
+    this.schedule()
   }
 
   async sweep(): Promise<void> {
-    if (this.busy) return
+    if (this.busy) {
+      this.again = true
+      return
+    }
     this.busy = true
     try {
       this.fireWatches()
@@ -145,6 +164,10 @@ export class SessionRelay {
       this.closeHeld()
     } finally {
       this.busy = false
+      if (this.again) {
+        this.again = false
+        this.schedule()
+      }
     }
   }
 
@@ -226,7 +249,7 @@ export class SessionRelay {
    * Retire du fil les retenues dont le message est parti, quelle que soit la voie.
    *
    * Balayé plutôt qu'appelé au moment de la remise : un message retenu peut aussi être
-   * lu par `read_session_messages`, depuis le process MCP, qui n'a pas accès au journal.
+   * lu par `read_session_messages`, qui le marque sans passer par le relais.
    * `heldAt` repasse à nul une fois l'annonce close, c'est ce qui la rend unique.
    */
   private closeHeld(): void {
@@ -293,45 +316,11 @@ export class SessionRelay {
 
     // Une fin de travail a été demandée explicitement : elle relance sans compter.
     if (message.kind === 'message' && !force) {
-      const held = this.holdReason(message)
+      const held = holdReason(this.db, message.toConversationId, message.replyTo)
       if (held) return { via: 'held', reason: held }
     }
     await this.sessions.sendMessage(recipient.id, message.id, text)
     return { via: 'wake' }
-  }
-
-  private holdReason(message: SessionMessageRow): 'loop' | 'rate' | null {
-    if (this.hops(message) >= MAX_HOPS) return 'loop'
-
-    const [row] = this.db
-      .select({ total: count() })
-      .from(sessionMessages)
-      .where(
-        and(
-          eq(sessionMessages.toConversationId, message.toConversationId),
-          eq(sessionMessages.kind, 'message'),
-          eq(sessionMessages.deliveredVia, 'wake'),
-          gt(sessionMessages.deliveredAt, Date.now() - 60 * 60 * 1000),
-        ),
-      )
-      .all()
-    return (row?.total ?? 0) >= WAKES_PER_HOUR ? 'rate' : null
-  }
-
-  /** Longueur de la chaîne de réponses, bornée : au-delà du seuil, compter ne sert plus. */
-  private hops(message: SessionMessageRow): number {
-    let depth = 0
-    let parent = message.replyTo
-    while (parent && depth < MAX_HOPS) {
-      depth++
-      parent =
-        this.db
-          .select({ replyTo: sessionMessages.replyTo })
-          .from(sessionMessages)
-          .where(eq(sessionMessages.id, parent))
-          .get()?.replyTo ?? null
-    }
-    return depth
   }
 
   /**

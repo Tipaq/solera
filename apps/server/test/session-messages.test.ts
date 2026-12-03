@@ -4,13 +4,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { FastifyBaseLogger } from 'fastify'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, projects, runMigrations, sessionMessages, users } from '@solera/db'
 import { formatSessionMessage, parseSessionMessage } from '@solera/protocol'
-import type { SessionManager } from '../src/sessions/session-manager.js'
+import type { SessionManager, StatusBroadcast } from '../src/sessions/session-manager.js'
 import { SessionRelay } from '../src/sessions/session-relay.js'
 import { EventLog } from '../src/events/event-log.js'
+import { ServerBus } from '../src/events/server-bus.js'
+import { postSessionMessage, watchSession } from '../src/sessions/messages.js'
 
 type Status = 'idle' | 'running' | 'awaiting_input' | 'interrupted' | 'error'
 
@@ -54,6 +57,7 @@ async function harness(t: TestContext) {
     async sendMessage(to: string, _id: string, text: string) {
       calls.push({ kind: 'send', to, text })
     },
+    statusBus: new ServerBus(),
   } as unknown as SessionManager
   const log = new EventLog(db)
   const relay = new SessionRelay(db, sessions, log)
@@ -62,7 +66,7 @@ async function harness(t: TestContext) {
     db.update(conversations).set({ status }).where(eq(conversations.id, id)).run()
 
   return {
-    db, dir, conversation, mcp, relay, calls, journal, setStatus,
+    db, dir, conversation, mcp, relay, sessions, calls, journal, setStatus,
     setSteer: (value: boolean) => { steerWorks = value },
   }
 }
@@ -280,4 +284,46 @@ test('the envelope survives quotes and a body that quotes the tag', () => {
   assert.deepEqual(parseSessionMessage(formatSessionMessage(envelope)), envelope)
   assert.equal(parseSessionMessage('Un message ordinaire'), null)
   assert.equal(parseSessionMessage('<solera-session-message from="x">\nsans fermeture'), null)
+})
+
+/** Attend qu'une condition tienne, le temps que le relais réagisse à un signal. */
+async function until(condition: () => boolean, ms = 2000) {
+  const deadline = Date.now() + ms
+  while (!condition() && Date.now() < deadline) await new Promise((done) => setTimeout(done, 5))
+  assert.ok(condition(), 'le relais n a pas réagi')
+}
+
+test('the relay delivers on events, without a sweep of its own', async (t) => {
+  const { db, conversation, relay, sessions, calls, setStatus } = await harness(t)
+  conversation('a', 'idle')
+  conversation('b', 'running')
+  conversation('c', 'running')
+  relay.start({ warn() {} } as unknown as FastifyBaseLogger)
+  t.after(() => relay.stop())
+  const status = (conversationId: string, value: Status) => {
+    setStatus(conversationId, value)
+    sessions.statusBus.emit('status', { conversationId, status: value, background: 0, loops: 0 } as StatusBroadcast)
+  }
+
+  // Un dépôt, et le message part aussitôt.
+  postSessionMessage(db, { projectId: 'project', from: 'a', to: 'b', body: 'Je prends schema.ts.' })
+  await until(() => calls.length === 1)
+  assert.equal(calls[0]!.kind, 'steer')
+
+  // Une issue de demande attend que sa session travaille : le statut la libère.
+  postSessionMessage(db, { projectId: 'project', from: 'a', to: 'a', body: 'Rangement accepté.', kind: 'outcome' })
+  await new Promise((done) => setTimeout(done, 50))
+  assert.equal(calls.length, 1)
+  status('a', 'running')
+  await until(() => calls.length === 2)
+  assert.deepEqual([calls[1]!.kind, calls[1]!.to], ['steer', 'a'])
+
+  // Une surveillance se déclenche quand la cible finit, sans autre signal que son statut.
+  assert.equal(watchSession(db, { projectId: 'project', watcher: 'b', target: 'c' }), true)
+  await new Promise((done) => setTimeout(done, 50))
+  assert.equal(calls.length, 2)
+  status('c', 'idle')
+  await until(() => calls.length === 3)
+  assert.equal(parseSessionMessage(calls[2]!.text)?.kind, 'done')
+  assert.equal(db.select().from(sessionMessages).all().filter((row) => row.deliveredAt === null).length, 0)
 })

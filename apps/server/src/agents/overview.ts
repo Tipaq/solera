@@ -2,6 +2,7 @@ import { and, count, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
 import { cardIssues, cardReviews, cards, conversations, projectImages, projects, worktrees, type Db } from '@solera/db'
 import { sessionReference, type SplitMode } from '@solera/protocol'
 import { parentBranchOf } from '../cards/parent-branch.js'
+import { ago } from '../text.js'
 
 /**
  * Ce qui se passe sur le projet, injecté au démarrage d'une session.
@@ -69,15 +70,6 @@ interface Row {
   updatedAt: number
   tokens: number
   worktree: string | null
-}
-
-/** Ancienneté en clair, l'horodatage absolu obligeant le modèle à faire la soustraction. */
-function ago(ts: number, now: number): string {
-  const minutes = Math.max(0, Math.round((now - ts) / 60_000))
-  if (minutes < 1) return "à l'instant"
-  if (minutes < 60) return `il y a ${minutes} min`
-  const hours = Math.round(minutes / 60)
-  return hours < 24 ? `il y a ${hours} h` : `il y a ${Math.round(hours / 24)} j`
 }
 
 /** Taille du chantier, arrondie : ce qui compte est l'ordre de grandeur. */

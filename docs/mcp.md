@@ -135,8 +135,9 @@ qui en a besoin, arrêté à la révocation du jeton ou après trente minutes sa
 Un jeton d'API en tient jusqu'à quatre : le mode global traite ses appels un par un, et
 deux clients du même jeton ne doivent pas s'attendre.
 `mcp/catalog.ts` liste les outils portés. Un outil se porte pour un appelant, session ou
-jeton d'API (`mode` de `defineTool`) : `send_session_message` est porté en mode global et
-encore relayé pour une session, `schedule_task` et `list_worktrees` l'inverse (#364).
+jeton d'API (`mode` de `defineTool`) : `send_session_message` est porté dans les deux
+modes, mais avec deux définitions, `schedule_task` et `list_worktrees` le sont pour une
+session et `add_card_note` aussi, relayés en mode global (#364).
 
 Les outils qui passaient par `agent_requests` appellent `AgentRequests.perform`, le même
 traitement que le balayage, sans attendre celui-ci (`mcp/requests.ts`). La ligne n'est
@@ -149,6 +150,16 @@ terme.
 Les outils qui écrivent sur le board (`cards/mcp-tools.ts`) ne laissent de ligne que pour
 `request_card_change` et `propose_cards`, qui attendent un clic. Leurs définitions ont
 quitté le `.mjs`, sauf `create_card`, que le mode global y relaie encore (#364).
+Les outils qui écrivaient en SQL brut appellent les services du serveur : SOLERA.md
+(`instructions/store.ts`), la mémoire (`memory/store.ts`), l'image du projet, les
+artefacts (`ArtifactStore`, sans repasser par la route d'envoi), les notes de carte et la
+messagerie entre sessions (`sessions/messages.ts`). Un fichier que l'agent désigne
+(`set_project_image`, `share_artifact`) se lit sur l'hôte dans le handler, avec la
+traduction des lecteurs montés d'une session en conteneur sous Windows (`mcp/paths.ts`).
+Un message déposé, lu ou une surveillance posée préviennent `session-relay.ts`, qui
+remet aussi sur chaque changement de statut d'une session : il ne relit plus la table
+toutes les 2 s, seulement chaque minute pour ce qui dépend de l'heure (expiration,
+relances par heure).
 
 L'adresse est celle par laquelle on ouvre Solera. Depuis un autre appareil, c'est
 l'adresse privée de l'instance, Tailscale d'ordinaire ([remote-access.md](remote-access.md)) :

@@ -3,7 +3,9 @@ import { z } from 'zod4'
 import type { ApiTokenRow, UserRow } from '@solera/db'
 import type { McpSessionGrant } from '../agents/mcp-session-tokens.js'
 import type { AppContext } from '../http/context.js'
+import type { ArtifactStore } from '../artifacts/store.js'
 import type { AgentRequests } from '../sessions/agent-requests.js'
+import type { SessionManager } from '../sessions/session-manager.js'
 
 /**
  * Les outils MCP de Solera tels que le serveur les sert lui-même (ADR 0004).
@@ -71,6 +73,9 @@ export type McpToolResult = CallToolResult
  */
 export interface McpServices {
   agentRequests?: AgentRequests
+  /** Où un outil annonce ce qu'il a changé, comme le fait une route : `lists` pour les listes du web. */
+  bus?: SessionManager['statusBus']
+  artifacts?: ArtifactStore
 }
 
 export interface McpToolContext {
@@ -100,6 +105,13 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
    * comme le faisait `offered` dans le `.mjs`.
    */
   offered?: (caller: McpCaller, app: AppContext) => boolean
+  /**
+   * Ce que l'outil annonce à cet appelant, quand ce n'est pas tout à fait ce qu'il est :
+   * un fil libre lit « tes fils libres » là où une session lit « ce projet », et ne voit
+   * pas un paramètre dont une branche serait toujours un refus. Le schéma annoncé ne
+   * sert qu'à la liste ; l'appel se valide toujours sur `schema`.
+   */
+  listedFor?: (caller: McpCaller) => { description?: string; schema?: z.ZodObject } | null
   schema: S
   handler: (args: z.output<S>, ctx: McpToolContext) => Promise<McpToolResult> | McpToolResult
 }
@@ -157,7 +169,7 @@ export class McpToolCatalog {
   offered(caller: McpCaller, families: Set<McpFamily>, app: AppContext): ListedTool[] {
     return [...this.byKey.values()]
       .filter((tool) => (tool.mode ?? 'session') === caller.kind && opens(tool, caller, families, app))
-      .map(listed)
+      .map((tool) => listed(tool, tool.listedFor?.(caller) ?? null))
   }
 
   async call(tool: McpTool, args: unknown, ctx: McpToolContext): Promise<McpToolResult> {
@@ -173,9 +185,14 @@ function opens(tool: McpTool, caller: McpCaller, families: Set<McpFamily>, app: 
   return families.has(tool.family) && (tool.offered?.(caller, app) ?? true)
 }
 
-function listed(tool: McpTool): ListedTool {
-  const { $schema: _, ...inputSchema } = z.toJSONSchema(tool.schema, { io: 'input', override: plainJsonSchema })
-  return { name: tool.name, description: tool.description, inputSchema: { ...inputSchema, type: 'object' } as Tool['inputSchema'] }
+function listed(tool: McpTool, variant: { description?: string; schema?: z.ZodObject } | null): ListedTool {
+  const schema = variant?.schema ?? tool.schema
+  const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { io: 'input', override: plainJsonSchema })
+  return {
+    name: tool.name,
+    description: variant?.description ?? tool.description,
+    inputSchema: { ...inputSchema, type: 'object' } as Tool['inputSchema'],
+  }
 }
 
 /**

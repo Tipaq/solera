@@ -5,8 +5,8 @@ import type { ProjectImageDto } from '@solera/protocol'
 /**
  * Type d'une image de projet, lu dans son contenu, ou null si ce n'en est pas une.
  *
- * Le serveur MCP refait le même tri de son côté (`apps/server/src/mcp/solera-mcp.mjs`),
- * faute de pouvoir importer ce module : les deux doivent rester d'accord.
+ * L'ancien `solera-mcp.mjs` en garde une copie, que plus rien n'appelle depuis que
+ * `set_project_image` est servi par le serveur (`projects/mcp-tools.ts`).
  */
 export function sniffProjectImage(buffer: Buffer): string | null {
   if (buffer.subarray(0, 4).toString('latin1') === '\x89PNG') return 'image/png'

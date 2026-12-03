@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { eq } from 'drizzle-orm'
-import { conversations, instructions, users, type Db, type InstructionsRow } from '@solera/db'
+import { and, eq, isNull } from 'drizzle-orm'
+import { conversations, instructions, projects, users, writeTransaction, type Db, type InstructionsRow } from '@solera/db'
 import {
+  MAX_INSTRUCTIONS_CHARS,
   REPO_INSTRUCTION_FILES,
   type InstructionsAuthorDto,
   type InstructionsMode,
@@ -14,9 +15,9 @@ import {
 /**
  * SOLERA.md : lecture, écriture, et ce qu'on en injecte aux CLI.
  *
- * Le contenu vit en base, une ligne `global` et une par projet. Le serveur MCP y écrit
- * aussi, de son côté (`edit_instructions` et `write_instructions` dans `mcp/solera-mcp.mjs`) : les deux doivent
- * rester d'accord sur la forme des lignes et sur la résolution du mode.
+ * Le contenu vit en base, une ligne `global` et une par projet. Les outils MCP y écrivent
+ * par `rewriteInstructions` (`instructions/mcp-tools.ts`) ; le `.mjs` le lit encore pour
+ * `read_instructions`, et doit rester d'accord sur la résolution du mode.
  */
 
 const GLOBAL_INSTRUCTIONS_ID = 'global'
@@ -88,6 +89,53 @@ export function writeInstructions(
     })
     .run()
   return row
+}
+
+/**
+ * Réécrit une partie de SOLERA.md d'après sa version courante, dans une transaction : une
+ * édition calculée sur un contenu qu'une autre session vient de changer ne doit pas
+ * effacer ce changement. `transform` rend le nouveau contenu, ou `{ error }`.
+ *
+ * `fixMode` fixe à `solera` le mode d'un projet d'avant le réglage, comme le fait la
+ * route : un `AGENTS.md` apparu plus tard ferait sinon taire ce qui vient d'être écrit.
+ */
+export function rewriteInstructions(
+  db: Db,
+  input: {
+    projectId: string | null
+    transform: (current: string) => string | { error: string }
+    author: { userId: string | null; conversationId: string | null }
+    fixMode: boolean
+  },
+): { content: string } | { error: string } {
+  return writeTransaction(db, (tx) => {
+    const id = input.projectId ?? GLOBAL_INSTRUCTIONS_ID
+    const current = tx.select({ content: instructions.content }).from(instructions).where(eq(instructions.id, id)).get()
+    const result = input.transform(current?.content ?? '')
+    if (typeof result !== 'string') return result
+    if (result.length > MAX_INSTRUCTIONS_CHARS) {
+      return {
+        error: `SOLERA.md dépasserait ${MAX_INSTRUCTIONS_CHARS} caractères dans cette portée (${result.length}). Elle entre dans le contexte de chaque session : resserre-la.`,
+      }
+    }
+    const written = {
+      content: result,
+      updatedAt: Date.now(),
+      updatedByUserId: input.author.userId,
+      updatedByConversationId: input.author.conversationId,
+    }
+    tx.insert(instructions)
+      .values({ id, projectId: input.projectId, ...written })
+      .onConflictDoUpdate({ target: instructions.id, set: written })
+      .run()
+    if (input.fixMode && input.projectId) {
+      tx.update(projects)
+        .set({ instructionsMode: 'solera' })
+        .where(and(eq(projects.id, input.projectId), isNull(projects.instructionsMode)))
+        .run()
+    }
+    return { content: result }
+  })
 }
 
 export function instructionsAuthor(

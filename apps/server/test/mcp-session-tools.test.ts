@@ -1,250 +1,27 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
+import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
-import {
-  agentRequests,
-  cardReviews,
-  cards,
-  projectActions,
-  conversations,
-  openDatabase,
-  projects,
-  runMigrations,
-  scheduledTasks,
-  users,
-  worktrees,
-  type Db,
-} from '@solera/db'
-import type { AgentConfig, AgentModelDto } from '@solera/protocol'
-import { createAction, type ActionRunner } from '../src/actions/actions.js'
-import { sessionScopeEnv, type McpSessionScope } from '../src/agents/mcp-builtin.js'
-import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
-import type { AgentRegistry } from '../src/agents/registry.js'
-import { createApiToken } from '../src/auth/api-tokens.js'
+import { agentRequests, conversations, projectActions, scheduledTasks, users, worktrees } from '@solera/db'
+import { createAction } from '../src/actions/actions.js'
 import type { Config } from '../src/config.js'
-import { Environments } from '../src/environments/environments.js'
-import { EventLog } from '../src/events/event-log.js'
-import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import { PORTED_TOOLS } from '../src/mcp/catalog.js'
-import { AgentRequests } from '../src/sessions/agent-requests.js'
-import type { SessionManager } from '../src/sessions/session-manager.js'
-import { WorktreeStatusService } from '../src/worktrees/status-service.js'
-import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-support.js'
+import type { AgentRequests } from '../src/sessions/agent-requests.js'
+import { git, harness, reviewer, sameCall, sameCatalog } from './mcp-side-by-side.js'
+import { sessionScope } from './session-mcp-support.js'
 
 /**
- * Les outils de session portés dans le serveur (#359, ADR 0004) rendent ce que rendait
- * l'ancien `.mjs` passé par `agent_requests` : même catalogue, mêmes réponses. Chaque
- * appel part des deux côtés sur la même base et le même service, et les textes se
- * comparent une fois les identifiants neufs masqués.
+ * Les outils de session portés dans le serveur (#359, #361, ADR 0004) rendent ce que
+ * rendait l'ancien `.mjs` passé par `agent_requests`.
  */
-
-const ENTRY = fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-}
-
-// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
-const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
-const ported = (mode: 'session' | 'global') =>
-  new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode && !CARDS.has(tool.name)).map((tool) => tool.name))
-
-const model = (value: string, efforts: string[], isDefault = false): AgentModelDto => ({
-  value,
-  displayName: value.toUpperCase(),
-  description: '',
-  isDefault,
-  efforts: efforts.map((effort) => ({ value: effort, description: '' })),
-  defaultEffort: efforts[0] ?? null,
-}) as unknown as AgentModelDto
-
-interface Result {
-  text: string
-  isError: boolean
-}
-
-async function harness(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'solera-mcp-session-tools-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const dbPath = join(dir, 'test.sqlite')
-  const { db, sqlite } = openDatabase(dbPath)
-  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
-  t.after(() => sqlite.close())
-
-  db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'Owner', passwordHash: '', createdAt: 1 }).run()
-  // Un vrai dépôt, pour les worktrees.
-  const repo = join(dir, 'repo')
-  await mkdir(repo)
-  git(repo, 'init', '-q', '-b', 'main')
-  git(repo, 'config', 'user.name', 'Test')
-  git(repo, 'config', 'user.email', 'test@example.test')
-  await writeFile(join(repo, 'README.md'), 'main\n')
-  git(repo, 'add', '-A')
-  git(repo, 'commit', '-q', '-m', 'root')
-  db.insert(projects).values({ id: 'project', name: 'Projet', workspacePath: repo, ownerId: 'owner', visibility: 'private', instructionsMode: 'solera', createdAt: 1 }).run()
-  const conversation = (id: string, values: Partial<typeof conversations.$inferInsert> = {}) =>
-    db.insert(conversations).values({
-      id, projectId: 'project', userId: 'owner', title: `Session ${id}`, agent: 'claude', config: '{}', status: 'idle',
-      createdAt: 1, updatedAt: Date.now(), ...values,
-    }).run()
-
-  const gestures: string[] = []
-  const sessions = {
-    async sendMessage(to: string, _id: string, text: string) {
-      gestures.push(`message ${to} ${text}`)
-    },
-    async steer(to: string, _id: string, text: string) {
-      gestures.push(`steer ${to} ${text}`)
-      return true
-    },
-    async interrupt(to: string) {
-      gestures.push(`interrupt ${to}`)
-    },
-    statusBus: new EventEmitter(),
-    resolveDefaults: async (config: AgentConfig) => config,
-    environments: new Environments(db),
-    runnerEnvironment: () => undefined,
-  } as unknown as SessionManager
-  const catalog: Record<string, AgentModelDto[]> = {
-    claude: [model('default', ['low', 'high'], true), model('opus', ['low', 'high', 'max'])],
-    codex: [model('gpt-5.5', ['low', 'medium'], true)],
-  }
-  const registry = {
-    adapter: (agent: string) => ({
-      models: async () => {
-        if (!catalog[agent]) throw new Error('absent')
-        return { models: catalog[agent] }
-      },
-      resolveDefaults: async (config: AgentConfig) => (config.model ? config : { ...config, model: catalog[agent]?.[0]?.value ?? '' }),
-    }),
-  } as unknown as AgentRegistry
-  const config = { paths: { worktrees: join(dir, 'worktrees') }, mcp: { decisions: false } } as unknown as Config
-  // Les lancements d'actions, sans terminal ni systemd : le service écrit sa réponse sur ce qu'ils rendent.
-  const actions = {
-    run: async () => {
-      gestures.push('run')
-      return { service: null, alreadyRunning: false, terminal: null }
-    },
-    forget: async () => {
-      gestures.push('forget')
-    },
-  } as unknown as ActionRunner
-  const log = new EventLog(db)
-  const requests = new AgentRequests({ db, config }, sessions, registry, log, undefined, new WorktreeStatusService(db, log), actions)
-
-  const tokens = new McpSessionTokens()
-  const { app } = await mcpApp(t, db, dbPath, tokens, PORTED_TOOLS, { agentRequests: requests })
-
-  /** L'ancien chemin : le `.mjs` dépose la demande, le balayage la traite. */
-  const legacy = async (env: Record<string, string>, method: string, params?: object) => {
-    const child = spawn(process.execPath, [ENTRY], { env: { ...process.env, ...env } })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString()
-    })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) }) + '\n')
-    const deadline = Date.now() + 10000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 30))
-    }
-    child.kill()
-    return JSON.parse(stdout).result
-  }
-
-  /** Une session : son client sur le serveur, et l'ancien `.mjs` lancé avec la même portée. */
-  const session = (scope: McpSessionScope) => {
-    const token = tokens.issue(scope.conversationId, scope)
-    const env = {
-      ...sessionScopeEnv(scope, dbPath),
-      // Ce que le relais pose aussi : `share_artifact` n'est listé qu'avec.
-      SOLERA_MCP_URL: 'http://127.0.0.1:0',
-      SOLERA_MCP_TOKEN: token,
-    }
-    return side(mcpClient(app, token), env)
-  }
-
-  const { secret } = createApiToken(db, {
-    userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
-  })
-  const global = side(mcpClient(app, secret), {
-    SOLERA_MCP_GLOBAL: '1',
-    SOLERA_MCP_DB: dbPath,
-    SOLERA_MCP_USER: 'owner',
-    SOLERA_MCP_MEMORY: '',
-    SOLERA_MCP_PROJECTS: '',
-  })
-
-  function side(client: ReturnType<typeof mcpClient>, env: Record<string, string>) {
-    return {
-      served: {
-        tools: client.tools,
-        call: async (name: string, args: object): Promise<Result> => {
-          const result = await client.call(name, args)
-          return { text: result.text, isError: result.isError === true }
-        },
-      },
-      legacy: {
-        tools: async () => (await legacy(env, 'tools/list')).tools as ListedTool[],
-        call: async (name: string, args: object): Promise<Result> => {
-          const result = (await legacy(env, 'tools/call', { name, arguments: args })) as { content: { text: string }[]; isError?: boolean }
-          return { text: result.content[0]?.text ?? '', isError: result.isError === true }
-        },
-      },
-    }
-  }
-
-  return { db, dir, repo, conversation, session, global, gestures, requests }
-}
-
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
-const masked = (result: Result) => ({ ...result, text: result.text.replace(UUID, '<id>') })
-
-type Side = ReturnType<Awaited<ReturnType<typeof harness>>['session']>
-
-/** Le même catalogue : les mêmes noms dans le même ordre, et les outils portés à l'identique. */
-async function sameCatalog(side: Side, mode: 'session' | 'global' = 'session') {
-  const PORTED = ported(mode)
-  const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
-  // Le `.mjs` n'a plus les outils de cartes, sauf `create_card` pour le mode global.
-  const names = (tools: ListedTool[]) => tools.map((tool) => tool.name).filter((name) => !CARDS.has(name))
-  assert.deepEqual(names(served), names(legacy))
-  for (const tool of served.filter((tool) => PORTED.has(tool.name))) {
-    const old = legacy.find((entry) => entry.name === tool.name)!
-    assert.equal(tool.description, old.description, tool.name)
-    assert.deepEqual(tool.inputSchema, old.inputSchema, tool.name)
-  }
-  return served.map((tool) => tool.name).filter((name) => PORTED.has(name))
-}
-
-/** Le même résultat des deux côtés : l'ancien d'abord, puis le servi, sur le même état. */
-async function sameCall(side: Side, name: string, args: object, reset?: () => void) {
-  const legacy = masked(await side.legacy.call(name, args))
-  reset?.()
-  const served = masked(await side.served.call(name, args))
-  assert.deepEqual(served, legacy, `${name} ${JSON.stringify(args)}`)
-  return served
-}
 
 /** Ce que toute session d'un projet voit, hors revue. */
 const PROJECT_TOOLS = [
-  'create_worktree', 'list_models', 'list_worktrees', 'register_action', 'remove_action', 'rename_session', 'run_action',
-  'schedule_task', 'start_session',
+  'add_card_note', 'broadcast_session_message', 'create_worktree', 'edit_instructions', 'list_models', 'list_worktrees',
+  'notify_when_done', 'read_session_messages', 'register_action', 'remove_action', 'rename_session', 'run_action',
+  'schedule_task', 'send_session_message', 'set_project_image', 'share_artifact', 'start_session', 'write_instructions',
 ]
-
-function reviewer(db: Db) {
-  db.insert(cards).values({ id: 'card', projectId: 'project', number: 1, title: 'Carte', column: 'in_progress', position: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1 } as typeof cards.$inferInsert).run()
-  db.insert(cardReviews).values({
-    id: 'review', projectId: 'project', cardId: 'card', authorConversationId: 'author', reviewerConversationId: 'reviewer',
-    prNumber: 12, prUrl: 'https://example.test/pr/12', branch: 'feat/x', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
-  }).run()
-}
 
 test('outils de session portés : le même catalogue que l ancien serveur, portée par portée', async (t) => {
   const h = await harness(t)
@@ -256,17 +33,16 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   const author = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author', projectFiling: true, decisions: true })))
   assert.deepEqual(
     [...author].sort(),
-    [
-      'create_project', 'create_worktree', 'list_models', 'list_worktrees', 'move_conversation', 'register_action', 'remove_action',
-      'rename_session', 'request_decision', 'request_review', 'run_action', 'schedule_task', 'start_session',
-    ],
+    [...PROJECT_TOOLS, 'create_project', 'move_conversation', 'request_decision', 'request_review'].sort(),
   )
   const plain = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author' })))
   assert.deepEqual([...plain].sort(), [...PROJECT_TOOLS, 'request_review'].sort())
   const review = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'reviewer' })))
   assert.deepEqual([...review].sort(), [...PROJECT_TOOLS, 'submit_review'].sort())
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', projectFiling: true, decisions: true })))
-  assert.deepEqual([...free].sort(), ['create_project', 'move_conversation', 'rename_session'])
+  assert.deepEqual([...free].sort(), [
+    'create_project', 'edit_instructions', 'move_conversation', 'rename_session', 'share_artifact', 'write_instructions',
+  ])
   const global = await sameCatalog(h.global, 'global')
   assert.deepEqual([...global].sort(), ['interrupt_session', 'reply_session', 'send_session_message'])
 })
