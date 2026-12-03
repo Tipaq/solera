@@ -1,6 +1,6 @@
 import { Download, Loader, Share2, X } from 'lucide-react'
 import { useState } from 'react'
-import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
+import { Banner, Button, IconButton, PanelToolbar } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
 import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact, useArtifactText } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
@@ -8,7 +8,6 @@ import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { MermaidDiagram } from '../chat/MermaidDiagram'
-import { iconToolClass } from '../toolbar/OneLineToolbar'
 
 /** Au-delà, le texte ne se lit plus dans un panneau : on propose de l'enregistrer. */
 const TEXT_LIMIT = 512 * 1024
@@ -63,15 +62,9 @@ export function ArtifactPane({ scope }: { scope: string }) {
             {t('artifact.share')}
           </Button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => closeArtifact(scope)}
-          title={t('artifact.close')}
-          aria-label={t('artifact.close')}
-          className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
-        >
+        <IconButton type="button" size="tool" label={t('artifact.close')} onClick={() => closeArtifact(scope)}>
           <X size={15} />
-        </button>
+        </IconButton>
       </PanelToolbar>
 
       {failed ? <Banner>{t(failed === 'share' ? 'artifact.shareFailed' : 'artifact.saveFailed')}</Banner> : null}

@@ -1,9 +1,9 @@
 import { AlarmClock, MoreHorizontal } from 'lucide-react'
-import { IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
+import { IconButton, Menu, MenuItem, MenuSeparator, buttonClass, cx } from '@solera/ui'
 import { actionState, cadenceText, isService, natureOf, type Automation } from '../../lib/automations'
 import { locale, useTranslate } from '../../lib/i18n'
 import type { ServedVersion } from '../../lib/served'
-import { ActionGesture, quietGestureClass } from './ActionGestures'
+import { ActionGesture } from './ActionGestures'
 import { STATE_TEXT, StateIcon } from './ActionMarks'
 import { TILE_BOX } from './LauncherGroup'
 import { ServedLine } from './served/ServedLine'
@@ -87,7 +87,7 @@ export function ActionTile({
                 targets={serving.targets}
                 onSwitch={serving.onSwitch}
                 trigger={
-                  <button type="button" aria-label={t('served.serveNamed', { label: item.label })} title={t('served.serveNamed', { label: item.label })} className={quietGestureClass()}>
+                  <button type="button" aria-label={t('served.serveNamed', { label: item.label })} title={t('served.serveNamed', { label: item.label })} className={cx(buttonClass({ variant: 'ghost', size: 'tool' }), 'shrink-0')}>
                     <ServeIcon />
                     <span className="hidden @min-[19rem]/tile:inline">{t('served.serve')}</span>
                   </button>

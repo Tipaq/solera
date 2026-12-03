@@ -1,11 +1,11 @@
 import { AlarmClock, ArrowUpRight, MoreHorizontal, Play } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
+import { Button, IconButton, Menu, MenuItem, MenuSeparator, buttonClass, cx } from '@solera/ui'
 import { cadenceWords, natureOf, type Automation } from '../../lib/automations'
 import { conversationPath } from '../../lib/conversation-route'
 import { locale, useTranslate } from '../../lib/i18n'
 import { launchWhere, plannedGestureOf, plannedState, type PlannedItem } from '../../lib/planned'
-import { outlineGestureClass, quietGestureClass, ReviewButton } from '../automations/ActionGestures'
+import { ReviewButton } from '../automations/ActionGestures'
 import { STATE_TEXT, StateIcon } from '../automations/ActionMarks'
 import { TILE_BOX } from '../automations/LauncherGroup'
 import { ScopePip } from './ScopeMarks'
@@ -78,22 +78,22 @@ function PlannedGesture({ item, handlers }: { item: PlannedItem; handlers: Plann
       return <ReviewButton label={item.label} onReview={() => handlers.onOpen(item, true)} />
     case 'session':
       return live?.kind === 'run' && live.conversationId ? (
-        <Link to={conversationPath({ id: live.conversationId, projectId: item.projectId })} className={quietGestureClass()}>
+        <Link to={conversationPath({ id: live.conversationId, projectId: item.projectId })} className={cx(buttonClass({ variant: 'ghost', size: 'tool' }), 'shrink-0')}>
           {t('launcher.gesture.session')} <ArrowUpRight size={12} aria-hidden />
         </Link>
       ) : null
     case 'resume':
       return (
-        <button type="button" aria-label={t('planned.tile.resumeNamed', { label: item.label })} onClick={() => handlers.onPause(item, false)} className={outlineGestureClass()}>
-          <Play size={12} aria-hidden /> {t('planned.tile.resume')}
-        </button>
+        <Button type="button" variant="secondary" size="tool" className="shrink-0" icon={<Play size={12} aria-hidden />} aria-label={t('planned.tile.resumeNamed', { label: item.label })} onClick={() => handlers.onPause(item, false)}>
+          {t('planned.tile.resume')}
+        </Button>
       )
     case 'launch': {
       const named = t('planned.tile.launchNamed', { label: item.label, where: launchWhere(item.scope, t) })
       return (
-        <button type="button" aria-label={named} title={named} onClick={() => handlers.onLaunch(item)} className={outlineGestureClass()}>
-          <Play size={12} aria-hidden /> {t('planned.tile.launch')}
-        </button>
+        <Button type="button" variant="secondary" size="tool" className="shrink-0" icon={<Play size={12} aria-hidden />} aria-label={named} title={named} onClick={() => handlers.onLaunch(item)}>
+          {t('planned.tile.launch')}
+        </Button>
       )
     }
   }
