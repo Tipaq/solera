@@ -181,7 +181,9 @@ type Side = ReturnType<Awaited<ReturnType<typeof harness>>['session']>
 async function sameCatalog(side: Side, mode: 'session' | 'global' = 'session') {
   const PORTED = ported(mode)
   const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
-  assert.deepEqual(served.map((tool) => tool.name), legacy.map((tool) => tool.name))
+  // Le `.mjs` n'a plus les outils de cartes, sauf `create_card` pour le mode global.
+  const names = (tools: ListedTool[]) => tools.map((tool) => tool.name).filter((name) => !CARDS.has(name))
+  assert.deepEqual(names(served), names(legacy))
   for (const tool of served.filter((tool) => PORTED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!
     assert.equal(tool.description, old.description, tool.name)

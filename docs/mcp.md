@@ -146,6 +146,10 @@ la main au délai qu'avait l'ancien `.mjs` (90 s pour `start_session` et
 `request_review`) ou quand le client abandonne l'appel ; le traitement, lui, va à son
 terme.
 
+Les outils qui écrivent sur le board (`cards/mcp-tools.ts`) ne laissent de ligne que pour
+`request_card_change` et `propose_cards`, qui attendent un clic. Leurs définitions ont
+quitté le `.mjs`, sauf `create_card`, que le mode global y relaie encore (#364).
+
 L'adresse est celle par laquelle on ouvre Solera. Depuis un autre appareil, c'est
 l'adresse privée de l'instance, Tailscale d'ordinaire ([remote-access.md](remote-access.md)) :
 la route n'ouvre aucun port de plus.
@@ -223,4 +227,6 @@ claude mcp add --scope user solera \
 - Tests : `apps/server/test/mcp-global.test.ts`, `mcp-http.test.ts`,
   `mcp-session.test.ts` et `mcp-server.test.ts` ; `session-mcp-support.ts` fait passer
   les tests de portée par le jeton et la route. `mcp-session-tools.test.ts` compare les
-  outils portés à l'ancien `.mjs`, catalogue et réponses, portée par portée.
+  outils portés à l'ancien `.mjs`, catalogue et réponses, portée par portée ;
+  `mcp-card-tools.test.ts` compare les outils de cartes à ce qu'il rendait, figé dans
+  `test/fixtures/mcp-card-tools-legacy.json` avant le retrait de leurs définitions.
