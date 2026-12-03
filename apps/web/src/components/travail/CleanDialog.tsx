@@ -14,7 +14,8 @@ const PREVIEW = 4
 /**
  * Le dialogue « Nettoyer » de Travail (`projet.md` T-12), le seul : la barre, la section
  * « À nettoyer », les branches fusionnées, le menu d'un arbre et son tiroir l'ouvrent,
- * chacun avec ce qu'il retire.
+ * comme le graphe du code de l'Aperçu (`CodeGraph`) et le portefeuille
+ * (`PortfolioClean`), chacun avec ce qu'il retire.
  *
  * Deux sections cochables, cochées à chaque ouverture : les arbres, les branches sans
  * arbre. Ce qui partirait se lit dans le plan que le serveur rend pour chaque arbre,

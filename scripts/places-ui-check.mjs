@@ -527,11 +527,13 @@ try {
   assert.deepEqual(merged, [`/api/projects/${nimbus.id}/pull-requests/42/merge`])
   await page.unroute('**/api/projects/*/pull-requests/*/merge')
 
-  // Nettoyer : le dialogue avec le plan réel ; on ne nettoie pas, on regarde.
+  // Nettoyer : le dialogue de Travail, le seul (#383), sur cet arbre et son plan réel ; on ne nettoie pas, on regarde.
   await radarGestures.getByRole('button', { name: 'Nettoyer l’arbre' }).click()
   const cleanDialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
-  await cleanDialog.getByText(/feat\/radar-prefetch/).first().waitFor()
-  await cleanDialog.getByText(/Supprimer la branche|branche/).first().waitFor()
+  await cleanDialog.locator('[data-clean-dialog]').waitFor()
+  await cleanDialog.getByText('feat/radar-prefetch', { exact: true }).waitFor()
+  await cleanDialog.getByRole('button', { name: /^(Supprimer |En attente)/ }).waitFor()
+  await cleanDialog.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code-nettoyer.png') })
   await page.keyboard.press('Escape')
   await cleanDialog.waitFor({ state: 'detached' })
 

@@ -1,5 +1,5 @@
 import { ArrowUpRight, FileDiff, GitBranchPlus, GitPullRequest, MessageSquare, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react'
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { lineGestures, statusOfLine, type LineGesture, type LineStatus, type TreeRow } from '../../lib/code-model'
@@ -7,9 +7,10 @@ import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useMergePullRequest } from '../../lib/pull-requests'
 import { useRebaseTree, useTreeDiff } from '../../lib/tree-gestures'
+import type { CleanRequest } from '../../lib/travail-clean'
 import { travailStateHref } from '../../lib/travail-model'
-import { WorktreeCleanupDialog } from '../WorktreeCleanupDialog'
-import { errorText } from '../travail/TravailNotice'
+import { CleanDialog } from '../travail/CleanDialog'
+import { TravailNoticeRelay, errorText } from '../travail/TravailNotice'
 import { CardRef } from './CardRef'
 import { Drift } from './Drift'
 import { PrTag } from './PrTag'
@@ -66,6 +67,8 @@ export function CodeGraph({
   const [open, setOpen] = useState<string | null>(null)
   const [merging, setMerging] = useState<{ tree: TreeRow; number: number } | null>(null)
   const [cleaning, setCleaning] = useState<TreeRow | null>(null)
+  // Une demande stable : le dialogue repart tout coché à chaque nouvelle demande.
+  const cleanRequest = useMemo<CleanRequest | null>(() => (cleaning ? { trees: [cleaning], branches: [] } : null), [cleaning])
   const [notice, setNotice] = useState<{ text: string; critical: boolean; at: number } | null>(null)
   const merge = useMergePullRequest(projectId)
 
@@ -138,17 +141,18 @@ export function CodeGraph({
           <p>{t('code.merge.text', { branch: merging.tree.branch ?? merging.tree.name })}</p>
         </ConfirmDialog>
       ) : null}
-      {cleaning ? (
-        <WorktreeCleanupDialog
+      <TravailNoticeRelay say={(text, tone) => say(text, tone === 'critical')}>
+        <CleanDialog
           projectId={projectId}
-          tree={{ path: cleaning.path, name: cleaning.name }}
+          request={cleanRequest}
           base={base}
           onClose={() => {
             setCleaning(null)
             setOpen(null)
           }}
+          onRemoved={() => {}}
         />
-      ) : null}
+      </TravailNoticeRelay>
     </div>
   )
 }
