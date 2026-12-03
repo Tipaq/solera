@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { mountedHomes, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
+import { mountedHomes, PodEnvironments, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
+import type { Paths } from '../src/config.js'
 import {
   githubRepositoryOf,
   podDevcontainerOf,
@@ -299,4 +303,84 @@ test('un exec dont le signal est déjà annulé ne lance rien', async () => {
   const { api, calls } = fakeApi(() => ({ code: 0 }))
   await assert.rejects(new PodEnvironment(POD, api).exec({ command: 'true', args: [], timeoutMs: 1_000, signal: AbortSignal.abort() }))
   assert.equal(calls.length, 0)
+})
+
+/** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
+function servicePods(data: string, pod: () => PodObject | null = () => null) {
+  const calls: string[] = []
+  const api = {
+    request: async (method: string, path: string) => {
+      calls.push(`${method} ${path}`)
+      return method === 'GET' ? pod() : null
+    },
+  } as unknown as KubeApi
+  const pods = new PodEnvironments(
+    api,
+    {
+      namespace: 'solera-envs',
+      soleraUrl: 'http://solera.solera.svc:7517',
+      workspaceDir: '/home/node/workspace',
+      workspaceClaim: 'solera-workspace',
+      dataClaim: 'solera-data',
+      memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
+      previewTag: null,
+      hostImage: null,
+    },
+    { data } as Paths,
+  )
+  pods.deleteTimeoutMs = 0
+  const volume = join(data, 'service-data', 'p1', 'pgdata')
+  mkdirSync(volume, { recursive: true })
+  return { pods, calls, volume }
+}
+
+test('un projet supprimé emporte son pod et les volumes de ses services (#386)', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-service-data-'))
+  try {
+    const { pods, calls, volume } = servicePods(data)
+    assert.equal(pods.serviceDataDir('p1'), join(data, 'service-data', 'p1'))
+    assert.throws(() => pods.serviceDataDir('../p1'), ContainerRefusal)
+    // Des dossiers de volumes encore vides ne sont pas des données à effacer.
+    assert.equal(pods.hasServiceData('p1'), false)
+    writeFileSync(join(volume, 'PG_VERSION'), '16')
+    assert.equal(pods.hasServiceData('p1'), true)
+    await pods.removeProject('p1')
+    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])
+    assert.equal(existsSync(join(data, 'service-data', 'p1')), false)
+    assert.equal(existsSync(join(data, 'service-data')), true)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("réinitialiser supprime le pod, efface ses volumes puis le recrée ; refusé pendant un démarrage (#386)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-service-data-'))
+  try {
+    const { pods, calls, volume } = servicePods(data)
+    writeFileSync(join(volume, 'PG_VERSION'), '16')
+    const project = { id: 'p1', workspacePath: join(data, 'shop') }
+    const pending = pods.resetServiceData(project)
+    // Un second clic pendant que le premier tourne est refusé.
+    await assert.rejects(pods.resetServiceData(project), /starting/)
+    // La recréation échoue ici faute de devcontainer.json : les données sont effacées avant.
+    await assert.rejects(pending, ContainerRefusal)
+    assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])
+    assert.equal(existsSync(join(data, 'service-data', 'p1')), false)
+    assert.equal(pods.status('p1').starting, false)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("un pod qui ne disparaît pas garde ses données : rien n'est effacé sous ses services (#386)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-service-data-'))
+  try {
+    const { pods, volume } = servicePods(data, () => ({ metadata: { name: 'still-here' } }))
+    writeFileSync(join(volume, 'PG_VERSION'), '16')
+    await assert.rejects(pods.resetServiceData({ id: 'p1', workspacePath: join(data, 'shop') }), /still being removed/)
+    await assert.rejects(pods.removeProject('p1'), /still being removed/)
+    assert.equal(existsSync(join(volume, 'PG_VERSION')), true)
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
 })

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { mkdir, readdir } from 'node:fs/promises'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdir, readdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -38,6 +38,7 @@ import {
   POD_UID,
   PREPARE_CONTAINER,
   SERVICE_CONTAINER_PREFIX,
+  SERVICE_DATA_ROOT,
   SERVICES_ANNOTATION,
   type ServiceContainerInfo,
   PROJECT_LABEL,
@@ -177,6 +178,8 @@ export class PodEnvironments {
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
   private managedStore: ManagedDevcontainers | null = null
+  /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
+  deleteTimeoutMs = 60_000
 
   constructor(
     private readonly api: KubeApi,
@@ -362,6 +365,53 @@ export class PodEnvironments {
     })().finally(() => this.starting.delete(project.id))
     this.starting.set(project.id, pending)
     return pending
+  }
+
+  /**
+   * Le dossier où les services docker-compose du pod d'un projet gardent leurs volumes
+   * nommés (#386), dans `solera-data` : ils survivent au pod, comme un volume Docker.
+   */
+  serviceDataDir(projectId: string): string {
+    if (!/^[A-Za-z0-9_-]+$/.test(projectId)) throw new ContainerRefusal('devcontainer_paths', `${projectId} is not a project id.`)
+    return join(this.paths.data, SERVICE_DATA_ROOT, projectId)
+  }
+
+  /** Les services du pod du projet ont-ils écrit dans leurs volumes ? Des dossiers vides n'en sont pas. */
+  hasServiceData(projectId: string): boolean {
+    try {
+      const root = this.serviceDataDir(projectId)
+      return readdirSync(root).some((volume) => {
+        try {
+          return readdirSync(join(root, volume)).length > 0
+        } catch {
+          return false
+        }
+      })
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Repart de zéro : le pod est supprimé, les volumes de ses services effacés, puis il
+   * est recréé. Refusé pendant un démarrage, comme l'arrêt.
+   */
+  resetServiceData(project: Project): Promise<RunningPod> {
+    if (this.starting.has(project.id)) return Promise.reject(new ContainerRefusal('devcontainer_failed', 'This pod is starting: reset its data once it has started.'))
+    const pending = (async () => {
+      this.forget(project.id)
+      await this.eraseServiceData(project.id)
+      return this.start(project, () => undefined, undefined)
+    })().finally(() => this.starting.delete(project.id))
+    this.starting.set(project.id, pending)
+    return pending
+  }
+
+  /** Un projet supprimé : son pod s'arrête, et les données de ses services partent avec lui. */
+  async removeProject(projectId: string): Promise<void> {
+    await this.starting.get(projectId)?.catch(() => undefined)
+    this.forget(projectId)
+    await this.eraseServiceData(projectId)
   }
 
   /** Les ports du pod d'un projet publiés sur le tailnet ; vide sans aperçu ou sans pod. */
@@ -646,8 +696,13 @@ export class PodEnvironments {
       workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
       exists: existsSync,
       devPorts: devcontainer.forwardPorts,
+      // Les volumes nommés du pod du projet survivent à lui (#386) ; ceux d'une copie, non.
+      ...(mode === 'shared' ? { persist: { subPath: subPathOf(this.paths.data, this.serviceDataDir(project.id))! } } : {}),
     })
     for (const note of services.notes) log(note)
+    // Créés ici, au nom de l'uid de Solera (1000) : le kubelet créerait un sous-chemin absent au nom de root.
+    for (const subPath of services.persisted) mkdirSync(join(this.paths.data, subPath), { recursive: true })
+    if (services.persisted.length > 0) log(`The named volumes of its services are kept in ${this.serviceDataDir(project.id)}`)
     return services
   }
 
@@ -861,11 +916,29 @@ export class PodEnvironments {
     return this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
   }
 
-  /** Supprime un pod et attend qu'il ait disparu : son nom se réutilise tout de suite. */
-  private async delete(name: string): Promise<void> {
+  /**
+   * Supprime un pod et attend qu'il ait disparu : son nom se réutilise tout de suite.
+   * Rend false si, à l'échéance, il est encore là.
+   */
+  private async delete(name: string, timeoutMs = 60_000): Promise<boolean> {
     await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
-    const deadline = Date.now() + 60_000
-    while (Date.now() < deadline && (await this.get(name))) await new Promise((resolve) => setTimeout(resolve, 500))
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      if (!(await this.get(name))) return true
+      if (Date.now() >= deadline) return false
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
+
+  /**
+   * Supprime le pod d'un projet puis efface les volumes de ses services. Refusé tant
+   * que le pod existe : ses services écriraient encore dans les dossiers effacés.
+   */
+  private async eraseServiceData(projectId: string): Promise<void> {
+    if (!(await this.delete(this.podName(projectId), this.deleteTimeoutMs))) {
+      throw new ContainerRefusal('devcontainer_failed', 'The pod of this project is still being removed: its services\' data was not erased. Try again in a moment.')
+    }
+    await rm(this.serviceDataDir(projectId), { recursive: true, force: true })
   }
 }
 

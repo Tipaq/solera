@@ -247,8 +247,41 @@ try {
   } else {
     console.log(`Bac à sable non vérifié : confinement indisponible (${confining.status()} ${await confining.text()})`)
   }
+  // Le pod d'un projet dans un cluster (#386), simulé faute de cluster : ses services
+  // ont gardé des données, et « Réinitialiser les données » ne part qu'après confirmation.
+  const podId = `devcontainer:${project.id}`
+  await page.route('**/api/services', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.environments.push({
+      id: podId, kind: 'devcontainer', engine: 'kubernetes', name: 'solera-env-uicheck', state: 'running', error: null,
+      projectId: project.id, projectName: 'Nimbus', sessions: [], terminals: [], vscodeAttached: false,
+      cpu: null, memoryBytes: null, memoryLimitBytes: null, diskBytes: null, imageBytes: null, ports: [], forwardedPorts: [],
+      startedAt: Date.now(), companions: [], canStop: true, canRestart: true, canRebuild: false, canResetData: true, hasLog: true,
+    })
+    await route.fulfill({ response, json: body })
+  })
+  const resets = []
+  await page.route(`**/api/services/environments/${encodeURIComponent(podId)}/reset-data`, (route) => {
+    resets.push(route.request().method())
+    return route.fulfill({ status: 202, json: { accepted: true } })
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  const pod = page.locator(`li[id="environment-devcontainer-${project.id}"]`)
+  await pod.getByText('solera-env-uicheck').waitFor()
+  await pod.getByRole('button', { name: 'Réinitialiser les données', exact: true }).click()
+  const resetDialog = page.getByRole('dialog')
+  await resetDialog.getByText('Réinitialiser les données de ses services ?', { exact: true }).waitFor()
+  await resetDialog.getByText(/effacés pour de bon/).waitFor()
+  await resetDialog.screenshot({ path: '/tmp/solera-services-reset-data.png' })
+  assert.deepEqual(resets, [], 'Rien ne part avant la confirmation')
+  await resetDialog.getByRole('button', { name: 'Réinitialiser les données', exact: true }).click()
+  await resetDialog.waitFor({ state: 'detached' })
+  assert.deepEqual(resets, ['POST'])
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   assert.deepEqual(errors, [])
-  console.log(`OK : commandes rangées sous leur terminal, lignes de commande, processus sans port, exclusion des services indépendants, app permanente, mobile, processus des sessions dans le panneau (ligne, détail, en faire une action, arrêt) et arrêt ciblé${sandboxChecked ? ', bac à sable d’un terminal confiné et son arrêt confirmé' : ''}.`)
+  console.log(`OK : commandes rangées sous leur terminal, lignes de commande, processus sans port, exclusion des services indépendants, app permanente, mobile, processus des sessions dans le panneau (ligne, détail, en faire une action, arrêt) et arrêt ciblé${sandboxChecked ? ', bac à sable d’un terminal confiné et son arrêt confirmé' : ''}, réinitialisation des données d’un pod confirmée.`)
 } finally {
   await browser?.close()
   for (const unit of units) {

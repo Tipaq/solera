@@ -464,6 +464,12 @@ export function registerProjectRoutes(
     // Le workspace sur disque n'est jamais touché : Solera pointe dessus, ne le possède
     // pas. Les shells du projet, en revanche, tournent en son nom : on les ferme.
     terminals.closeForProject(id)
+    // Dans un cluster, son pod s'arrête, et les volumes de ses services (#386) partent
+    // avec lui : ils sont à Solera, pas au dépôt. Un pod qui ne s'arrête pas n'empêche
+    // pas la suppression : il se retrouve dans Services.
+    await environments.pods?.removeProject(id).catch((err: unknown) => {
+      request.log.warn({ err, projectId: id }, 'could not remove the pod of a deleted project')
+    })
     // Les skills du projet, eux, appartiennent à Solera. Avant la cascade, qui efface
     // les lignes dont on a besoin pour retrouver les skills désactivés.
     new SkillLibrary(ctx.db, ctx.config.paths.skillLibrary).removeProject(id)
