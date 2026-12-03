@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { cardHref } from '../../lib/card-refs'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { ColumnDot } from './ColumnDot'
 import { columnLabel } from './columns'
 
@@ -106,7 +106,7 @@ function CardPreview({ shown }: { shown: Shown }) {
       {card.conversations.length > 0 ? (
         <span className="inline-flex items-center gap-1 text-meta text-ink-faint">
           <MessageSquare size={11} />
-          {t('board.card.sessions', { count: card.conversations.length })}
+          {t(`board.card.sessions.${pluralOf(card.conversations.length)}`, { count: card.conversations.length })}
         </span>
       ) : null}
     </div>,

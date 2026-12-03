@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { ProjectActionDto, TerminalDto } from '@solera/protocol'
 import type { MessageKey, MessageParams } from '../../web/src/lib/i18n/index.js'
 
-const { commandRunOf, commandRunsOf, runDuration, runMeta, runSentence } = await import('../../web/src/lib/command-runs.js')
+const { commandRunOf, commandRunsOf, runMeta, runSentence } = await import('../../web/src/lib/command-runs.js')
 const { summarize } = await import('../../web/src/lib/command-output.js')
 const { fr } = await import('../../web/src/lib/i18n/catalog-fr.js')
 const { en } = await import('../../web/src/lib/i18n/catalog-en.js')
@@ -83,13 +83,6 @@ test('commandRunsOf : une action supprimée garde le titre du terminal ; la raci
   assert.equal(gone!.action, null)
   const [nested] = commandRunsOf([terminal({ cwd: '/home/alex/nimbus/apps/web' })], [action({ subdir: 'apps/web' })], 'c1')
   assert.equal(nested!.root, '/home/alex/nimbus')
-})
-
-test('runDuration : à la seconde, pour une durée qui avance', () => {
-  assert.equal(runDuration(400, t), '0 s')
-  assert.equal(runDuration(38 * SEC, t), '38 s')
-  assert.equal(runDuration(65 * SEC, t), '1 min 05')
-  assert.equal(runDuration((2 * 3600 + 5 * 60 + 9) * SEC, t), '2 h 05')
 })
 
 const run = (over: Partial<TerminalDto>) => commandRunsOf([terminal(over)], [action()], 'c1')[0]!

@@ -89,7 +89,7 @@ export function RestoreCheckpointDialog({
     >
       <p>
         {checkpoint && checkpoint.files.length > 1
-          ? t('checkpoint.restore.confirm.body.many', { count: checkpoint.files.length })
+          ? t('checkpoint.restore.confirm.body.other', { count: checkpoint.files.length })
           : t('checkpoint.restore.confirm.body.one')}
       </p>
       <p>{t('checkpoint.restore.confirm.commits')}</p>

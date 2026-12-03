@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button, cx } from '@solera/ui'
-import { useTranslate } from '../../../lib/i18n'
+import { pluralOf, useTranslate } from '../../../lib/i18n'
 import type { ServedTree, ServedVersion } from '../../../lib/served'
 import { ServeIcon, ServeMenu } from './ServeMenu'
 
@@ -101,7 +101,7 @@ export function ServedBlock<T extends ServedBlockTree>({
           {uncommitted === null
             ? t('served.block.unmeasured')
             : uncommitted > 0
-              ? t(uncommitted > 1 ? 'served.block.uncommitted.other' : 'served.block.uncommitted.one', { count: uncommitted })
+              ? t(`served.block.uncommitted.${pluralOf(uncommitted)}`, { count: uncommitted })
               : t('served.block.uncommittedNone')}
         </dd>
 

@@ -19,17 +19,8 @@ import {
   type Placed,
   type Rows,
 } from '../../lib/agenda-layout'
-import {
-  RUN_VERDICTS,
-  formatDateTime,
-  launcherGroupOf,
-  liveText,
-  natureOf,
-  natureWord,
-  type Automation,
-  type LauncherGroup,
-  type VerdictTone,
-} from '../../lib/automations'
+import { formatDateTime } from '../../lib/format'
+import { RUN_VERDICTS, launcherGroupOf, liveText, natureOf, natureWord, type Automation, type LauncherGroup, type VerdictTone } from '../../lib/automations'
 import { useLocale, useTranslate, type MessageKey, pluralOf } from '../../lib/i18n'
 import { useServerTimeZone } from '../../lib/schedules'
 import { NatureIcon } from './ActionMarks'
@@ -329,7 +320,7 @@ function Block({
   const verdict = shot.status ? RUN_VERDICTS[shot.status] : null
   const title = [
     shot.item.label,
-    formatDateTime(shot.start, locale, timeZone),
+    formatDateTime(shot.start, { lang: locale, timeZone }),
     verdict ? t(verdict.label) : t('agenda.planned'),
     natureWord(nature, t),
     ...(shot.overlaps ? [t('agenda.overlapsTitle')] : []),

@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { Crosshair, GitBranch, MoreHorizontal, Tag } from 'lucide-react'
 import type { GraphNodeDto, GraphRefDto } from '@solera/protocol'
-import { relativeDate, shortAge } from '../../../lib/dates'
+import { formatAge } from '../../../lib/format'
+import { relativeDate } from '../../../lib/dates'
 import { useTranslate } from '../../../lib/i18n'
 import { cx } from '@solera/ui'
 import { graphWidth, Lanes, ROW_HEIGHT } from './lanes'
@@ -196,7 +197,7 @@ export function GraphRow({
         className={cx('hidden shrink-0 truncate text-micro text-ink-faint tabular-nums @min-[28rem]:block', DATE)}
         title={node.kind === 'working' ? undefined : relativeDate(node.ts)}
       >
-        {node.kind === 'working' ? '' : shortAge(node.ts)}
+        {node.kind === 'working' ? '' : formatAge(node.ts)}
       </span>
       <span
         className={cx('hidden shrink-0 truncate font-mono text-micro text-ink-faint @min-[46rem]:block', SHA)}

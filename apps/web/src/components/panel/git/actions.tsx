@@ -290,7 +290,7 @@ function guardTitle(t: Translate, action: GitAction): string {
     case 'commit-reset':
       return t('git.guard.title.reset', { hash: action.hash.slice(0, 7) })
     case 'discard':
-      return t('git.guard.title.discard', { count: action.paths.length })
+      return t(`git.guard.title.discard.${pluralOf(action.paths.length)}`, { count: action.paths.length })
     case 'stash-drop':
       return t('git.guard.title.stashDrop')
     case 'branch-delete':
@@ -339,13 +339,13 @@ function guardConfirm(t: Translate, action: GitAction): string {
 function lossLine(t: Translate, loss: GitLossDto): string {
   switch (loss.kind) {
     case 'working':
-      return t(pluralOf(loss.count) === 'one' ? 'git.guard.loss.workingOne' : 'git.guard.loss.working', {
+      return t(`git.guard.loss.working.${pluralOf(loss.count)}`, {
         count: loss.count,
         added: loss.added ?? 0,
         removed: loss.removed ?? 0,
       })
     case 'staged':
-      return t(pluralOf(loss.count) === 'one' ? 'git.guard.loss.stagedOne' : 'git.guard.loss.staged', {
+      return t(`git.guard.loss.staged.${pluralOf(loss.count)}`, {
         count: loss.count,
       })
     case 'stash':
@@ -357,11 +357,11 @@ function lossLine(t: Translate, loss: GitLossDto): string {
       // fait douter de tout ce qu'il annonce par ailleurs.
       if (loss.byAgent) {
         return t(
-          pluralOf(loss.count) === 'one' ? 'git.guard.loss.commitsAgentOne' : 'git.guard.loss.commitsAgent',
+          `git.guard.loss.commitsAgent.${pluralOf(loss.count)}`,
           { count: loss.count, agent: loss.byAgent },
         )
       }
-      return t(pluralOf(loss.count) === 'one' ? 'git.guard.loss.commitsOne' : 'git.guard.loss.commits', {
+      return t(`git.guard.loss.commits.${pluralOf(loss.count)}`, {
         count: loss.count,
       })
   }

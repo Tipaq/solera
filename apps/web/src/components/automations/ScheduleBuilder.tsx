@@ -2,7 +2,7 @@ import { Check, ChevronDown } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { ScheduleCadence } from '@solera/protocol'
 import { EmptyLine, Menu, MenuRadioGroup, MenuRadioItem, MenuSeparator, MonthGrid, Popover, TimePicker, cx } from '@solera/ui'
-import { formatDateTime } from '../../lib/automations'
+import { formatDateTime } from '../../lib/format'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import {
   EVERY_HOURS,
@@ -542,7 +542,7 @@ function Preview({ cadence, sentence, clock }: { cadence: ScheduleCadence | null
               {next.map((at) => (
                 <li key={at} className="flex h-8 items-center gap-3 border-b border-line/60 text-xs last:border-0">
                   <span className="w-16 shrink-0 text-ink-faint">{relativeDay(at, now, t, timeZone)}</span>
-                  <span className="tabular-nums text-ink-soft first-letter:uppercase">{formatDateTime(at, locale, timeZone)}</span>
+                  <span className="tabular-nums text-ink-soft first-letter:uppercase">{formatDateTime(at, { lang: locale, timeZone })}</span>
                 </li>
               ))}
             </ol>

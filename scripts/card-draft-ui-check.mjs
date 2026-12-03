@@ -140,7 +140,7 @@ try {
   assert.equal(deposit.isError, 0, deposit.result)
   await page.goto(`${base}/p/${project.id}/c/${session}`)
   const block = page.getByRole('region', { name: 'Brouillon de cartes', exact: true })
-  await block.getByText('Brouillon : 4 carte(s) à créer').waitFor({ timeout: 15000 })
+  await block.getByText('Brouillon : 4 cartes à créer').waitFor({ timeout: 15000 })
   // « À décider » a laissé sa place à l'Activité de la colonne (#121). À cette hauteur
   // elle se replie en son en-tête (#234), dont le badge signale l'attente sans un clic ;
   // la demande se lit dans la modale qu'il ouvre.
@@ -164,10 +164,10 @@ try {
   await block.getByRole('textbox', { name: 'Sous-tâches', exact: true }).waitFor()
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-edited.png') })
 
-  await block.getByRole('button', { name: 'Créer le jalon et 3 carte(s)', exact: true }).click()
+  await block.getByRole('button', { name: 'Créer le jalon et 3 cartes', exact: true }).click()
   await block.getByText('Créé', { exact: true }).waitFor({ timeout: 10000 })
   // Le bloc montre ce qui a été créé, corrections comprises, et non le brouillon d'origine.
-  await block.getByText('Brouillon de 3 carte(s)').waitFor()
+  await block.getByText('Brouillon de 3 cartes').waitFor()
   assert.equal(await block.getByText('Une page de doc de trop').count(), 0)
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-created.png') })
 

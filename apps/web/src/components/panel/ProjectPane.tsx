@@ -43,10 +43,11 @@ import { isLate, isOpen, type StatusOf } from '../../lib/card-state'
 import { useCardNotes, useCardSubtasks, useCards, useCreateCard, useMoveCard } from '../../lib/cards'
 import type { ChatItem } from '../../lib/chat-fold'
 import { useAllConversations, useAttachCard } from '../../lib/conversations'
-import { elapsed, relativeDate } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { PR_TONE } from '../../lib/code-model'
 import { conversationPath } from '../../lib/conversation-route'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { beaconOf, beaconProgress, beaconWaves, currentWave } from '../../lib/milestone-beacon'
 import { useLiveCardStatuses, useMilestones } from '../../lib/milestones'
 import { setPanelTab } from '../../lib/panel'
@@ -410,7 +411,7 @@ function BranchBlock({ projectId, conversationId }: { projectId: string; convers
   const checks = pr ? pullRequestChecks(pr) : null
   const facts = [
     [tree.ahead > 0 ? `↑${tree.ahead}` : '', tree.behind > 0 ? `↓${tree.behind}` : ''].filter(Boolean).join(' '),
-    dirty > 0 ? t(dirty > 1 ? 'panel.project.dirty.many' : 'panel.project.dirty.one', { count: dirty }) : '',
+    dirty > 0 ? t(`panel.project.dirty.${pluralOf(dirty)}`, { count: dirty }) : '',
     tree.conflicts ? t('panel.project.conflict') : '',
   ].filter(Boolean).join(' · ')
   return (
@@ -629,7 +630,7 @@ function Notes({ card, onOpen }: { card: CardDto; onOpen: () => void }) {
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="line-clamp-2 text-sm text-ink">{note.body}</span>
               <span className="text-xs text-ink-faint">
-                {note.author.kind === 'agent' ? note.author.conversationTitle || t('panel.project.agent') : note.author.name} · {elapsed(note.createdAt)}
+                {note.author.kind === 'agent' ? note.author.conversationTitle || t('panel.project.agent') : note.author.name} · {formatAge(note.createdAt)}
               </span>
             </span>
           </li>

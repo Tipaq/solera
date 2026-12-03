@@ -1,6 +1,6 @@
 import { AGENT_CAPABILITIES, type AgentKind, type ProjectBackgroundDto, type ServiceDto } from '@solera/protocol'
 import type { EditorSeed } from './action-editor'
-import { formatBytes } from './attachments'
+import { formatBytes } from './format'
 import type { Translate } from './automations'
 import type { MessageKey } from './i18n'
 

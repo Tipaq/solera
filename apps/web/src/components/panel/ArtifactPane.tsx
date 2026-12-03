@@ -4,7 +4,7 @@ import { Banner, Button, IconButton, InlineLoading, PanelToolbar } from '@solera
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
 import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact, useArtifactText } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { MermaidDiagram } from '../chat/MermaidDiagram'

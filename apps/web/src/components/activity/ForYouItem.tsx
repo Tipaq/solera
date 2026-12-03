@@ -18,11 +18,10 @@ import { useNavigate } from 'react-router-dom'
 import type { DecisionDto, ProjectDto } from '@solera/protocol'
 import { Button, InlineLoading, cx } from '@solera/ui'
 import { applyEvent, emptyChatState } from '../../lib/chat-fold'
-import { shortAge } from '../../lib/dates'
 import { decisionDue, useAnswerDecision, useAwaitingRequest, useDecision } from '../../lib/decisions'
 import type { ForYouRequest } from '../../lib/for-you'
-import { formatAgo } from '../../lib/loops'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { formatAge, formatDuration } from '../../lib/format'
+import { pluralOf, useTranslate, type MessageKey } from '../../lib/i18n'
 import { requestSummary } from '../../lib/session-request-summary'
 import { CardDraftPrompt } from '../chat/CardDraftPrompt'
 import { CardFilingPrompt } from '../chat/CardFilingPrompt'
@@ -66,15 +65,15 @@ export type AccordKind = 'request_card_change' | 'propose_cards' | 'move_convers
  */
 export function accordText(kind: AccordKind, count: number, form: 'title' | 'short', t: Translate): string {
   if (kind === 'move_conversation') return t(form === 'title' ? 'forYou.title.move' : 'awaiting.moveConversation')
-  const many = count > 1
+  const number = pluralOf(count)
   if (kind === 'request_card_change') {
     return form === 'title'
-      ? t(many ? 'awaiting.cardMove.other' : 'awaiting.cardMove.one', { count })
-      : t(many ? 'forYou.short.cards.other' : 'forYou.short.cards.one', { count })
+      ? t(`awaiting.cardMove.${number}`, { count })
+      : t(`forYou.short.cards.${number}`, { count })
   }
   return form === 'title'
-    ? t(many ? 'awaiting.cardDraft.other' : 'awaiting.cardDraft.one', { count })
-    : t(many ? 'forYou.short.drafts.other' : 'forYou.short.drafts.one', { count })
+    ? t(`awaiting.cardDraft.${number}`, { count })
+    : t(`forYou.short.drafts.${number}`, { count })
 }
 
 /** Le genre de la demande, en tête de son dépliage. */
@@ -144,8 +143,8 @@ export function ForYouItem({ entry, project, open, onToggle, onOpenThread, threa
         </span>
         <span className="hidden w-16 shrink-0 items-center justify-end gap-0.5 text-meta tabular-nums text-ink-faint sm:flex">
           {expiresAt !== null
-            ? <><Hourglass size={10} aria-hidden />{formatAgo(Math.max(0, expiresAt - Date.now()))}</>
-            : shortAge(entry.since)}
+            ? <><Hourglass size={10} aria-hidden />{formatDuration(Math.max(0, expiresAt - Date.now()), 'coarse')}</>
+            : formatAge(entry.since)}
         </span>
         <ChevronDown size={14} aria-hidden className={cx('shrink-0 text-ink-faint transition-transform', open && 'rotate-180')} />
       </button>
@@ -154,7 +153,7 @@ export function ForYouItem({ entry, project, open, onToggle, onOpenThread, threa
         <div className="px-3 pb-3 sm:pl-[2.6rem]">
           <p className="mb-2 flex flex-wrap items-center gap-x-1.5 text-xs">
             <span className={blocked ? 'text-caution' : 'text-ink-soft'}>{kindLabel(entry, t)}</span>
-            <span className="text-ink-faint">{t('forYou.detail.since', { age: shortAge(entry.since) })}</span>
+            <span className="text-ink-faint">{t('forYou.detail.since', { age: formatAge(entry.since) })}</span>
             {blocked ? <span className="text-ink-faint">{t('forYou.halted')}</span> : null}
             <button
               type="button"

@@ -442,15 +442,6 @@ export function shortBranch(name: string): string {
   return name.replace(/^(feat|fix|spike|chore|jalon)\//, '')
 }
 
-/** Une taille sur disque, dans la langue de l'interface : « 740 Mo », « 1,4 Go ». */
-export function formatBytes(bytes: number, locale: string): string {
-  const format = (value: number, unit: 'kilobyte' | 'megabyte' | 'gigabyte', digits: number) =>
-    new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: digits }).format(value)
-  if (bytes >= 1024 ** 3) return format(bytes / 1024 ** 3, 'gigabyte', 1)
-  if (bytes >= 1024 ** 2) return format(Math.round(bytes / 1024 ** 2), 'megabyte', 0)
-  return format(Math.max(1, Math.round(bytes / 1024)), 'kilobyte', 0)
-}
-
 /** La ligne de base (T-2) : la branche de comparaison, et la racine si elle l'a quittée. */
 export interface BaseLine {
   base: string

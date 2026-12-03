@@ -26,7 +26,7 @@ import { actionView, describeActionState, useActions, useRunAction } from '../li
 import { useCardSearch } from '../lib/cards'
 import { conversationPath } from '../lib/conversation-route'
 import { useAllConversations } from '../lib/conversations'
-import { useTranslate, type MessageKey } from '../lib/i18n'
+import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useInstance } from '../lib/instance'
 import { useProjects } from '../lib/projects'
 import { describeTransport, useMcpServers } from '../lib/mcp'
@@ -380,7 +380,7 @@ export function CommandPalette({
               {
                 key: 'c-all-results',
                 icon: <MessagesSquare size={14} />,
-                label: t('palette.sessions.results', { count: group.total }),
+                label: t(`palette.sessions.results.${pluralOf(group.total)}`, { count: group.total }),
                 run: () => go(sessionsHref({ search: term })),
               },
             ],
@@ -806,7 +806,7 @@ export function CommandPalette({
         {items.length === 0 ? (
           <EmptyLine className="justify-center px-2.5 py-6">
             {term.length > 0 && !searching && prefix?.family !== 'files'
-                ? t('search.empty.moreChars', { count: SEARCH_MIN_QUERY - term.length })
+                ? t(`search.empty.moreChars.${pluralOf(SEARCH_MIN_QUERY - term.length)}`, { count: SEARCH_MIN_QUERY - term.length })
                 : t('search.empty.none')}
           </EmptyLine>
         ) : null}

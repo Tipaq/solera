@@ -7,7 +7,7 @@ import { TreeChip } from '../code/TreeChip'
 import { AskInbox } from '../inbox/AskInbox'
 import type { ActivityRow } from '../../lib/activity-rows'
 import type { TreeRow } from '../../lib/code-model'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { MilestoneRef } from '../../lib/travail-model'
@@ -94,7 +94,7 @@ function SessionCard({ row, tone, model }: { row: ActivityRow; tone: Tone; model
           <AgentIcon agent={conversation.agent} size={12} />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">{conversation.title}</span>
-        <span className="shrink-0 text-xs text-ink-faint tabular-nums">{elapsed(conversation.updatedAt)}</span>
+        <span className="shrink-0 text-xs text-ink-faint tabular-nums">{formatAge(conversation.updatedAt)}</span>
       </span>
       {tree || card || milestone ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7 text-xs text-ink-faint">

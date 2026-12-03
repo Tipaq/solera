@@ -1,7 +1,7 @@
 import { FileText, X } from 'lucide-react'
 import { memo } from 'react'
 import type { AttachmentDto } from '@solera/protocol'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { IconButton, Spinner, cx } from '@solera/ui'
 import { DraftImage } from './DraftImage'

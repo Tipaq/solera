@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, type ProjectMemoryDto } from '@solera/protocol'
 import { Badge, Banner, Button, Checkbox, EmptyLine, Field, InlineLoading, cx } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
-import { relativeDate, shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { useDeleteMemoryFile, useProjectMemory, useWriteMemoryFile } from '../../lib/memory'
 import {
@@ -272,7 +273,7 @@ function NoteLine({
         <span className="flex-1 sm:hidden" />
         {!indexed ? <span className="shrink-0 text-xs text-caution">{t('memory.outOfIndex')}</span> : null}
         <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums sm:inline">{relativeDate(note.updatedAt)}</span>
-        <span className="shrink-0 text-xs text-ink-faint tabular-nums sm:hidden">{shortAge(note.updatedAt)}</span>
+        <span className="shrink-0 text-xs text-ink-faint tabular-nums sm:hidden">{formatAge(note.updatedAt)}</span>
       </button>
       {open ? (
         <div className="flex flex-col gap-3 pb-4 pl-6">

@@ -6,7 +6,7 @@ import { CardInfoButton } from '../cards/CardInfoButton'
 import { MilestoneCardLink } from './MilestoneCardLink'
 import { loadedStatus, type StatusOf } from '../../lib/card-state'
 import { useCreateCard } from '../../lib/cards'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, type MessageKey, type MessageParams } from '../../lib/i18n'
 import { prStage, type MilestoneEntry } from '../../lib/milestone-model'
 import {
@@ -166,7 +166,7 @@ function Run({
       <div className="flex items-center gap-2">
         <span aria-hidden className={cx('size-2 shrink-0 rounded-full', heading === 'paused' ? 'bg-caution' : 'animate-pulse bg-accent')} />
         <h3 className="text-sm font-semibold text-ink">{t(`milestone.run.title.${heading}`)}</h3>
-        <span className="ml-auto text-xs text-ink-faint">{t('milestone.run.since', { duration: elapsed(run.createdAt) })}</span>
+        <span className="ml-auto text-xs text-ink-faint">{t('milestone.run.since', { duration: formatAge(run.createdAt) })}</span>
       </div>
 
       <SegmentedControl<MilestoneRunMode>

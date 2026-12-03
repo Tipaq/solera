@@ -1,7 +1,8 @@
 import { ExternalLink } from 'lucide-react'
 import type { CardDto, CardIssueDto } from '@solera/protocol'
 import { useCardIssueComments } from '../../lib/issues'
-import { locale, useTranslate } from '../../lib/i18n'
+import { formatDay } from '../../lib/format'
+import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { Badge, EmptyLine, InlineLoading } from '@solera/ui'
 
@@ -63,7 +64,7 @@ export function CardIssueComments({ card }: { card: CardDto }) {
               <p className="flex items-center gap-2 text-meta text-ink-faint">
                 <span className="font-medium text-ink-soft">@{comment.author}</span>
                 <a href={comment.url} target="_blank" rel="noreferrer" className="hover:text-accent hover:underline">
-                  {new Date(comment.createdAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}
+                  {formatDay(comment.createdAt)}
                 </a>
               </p>
               <div className="min-w-0 break-words text-sm leading-relaxed text-ink-soft">

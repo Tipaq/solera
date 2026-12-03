@@ -15,7 +15,7 @@ import { EnvironmentIcon } from '../components/Environment'
 import { PortLink } from '../components/automations/session-works/parts'
 import { HeaderBand } from '../components/HeaderBand'
 import { Badge, Banner, Button, ConfirmDialog, EmptyLine, EmptyState, IconButton, InlineLoading, cx } from '@solera/ui'
-import { formatBytes } from '../lib/attachments'
+import { formatAge, formatBytes, formatTimestamp } from '../lib/format'
 import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, useServices, useStopService } from '../lib/services'
 import { conversationPath } from '../lib/conversation-route'
 import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad'
@@ -269,13 +269,10 @@ function List({ children }: { children: ReactNode }) {
   return <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">{children}</ul>
 }
 
-function useDuration(scannedAt: number) {
+/** « Depuis 4 min », avec l'instant exact en infobulle. */
+function Since({ at, scannedAt }: { at: number; scannedAt: number }) {
   const t = useTranslate()
-  return (startedAt: number | null) => {
-    if (startedAt === null) return null
-    const minutes = Math.max(0, Math.floor((scannedAt - startedAt) / 60000))
-    return minutes < 60 ? t('services.minutes', { count: minutes }) : t('services.hours', { count: Math.floor(minutes / 60) })
-  }
+  return <span title={formatTimestamp(at)}>{t('services.since', { duration: formatAge(at, scannedAt) })}</span>
 }
 
 /**
@@ -398,7 +395,6 @@ function LauncherGroup({ launcher, entries, scannedAt, busy, onStop }: {
   onStop: (id: string) => void
 }) {
   const t = useTranslate()
-  const duration = useDuration(scannedAt)
   const commands = entries.filter((entry) => entry.kind === 'command')
   const helpers = entries.filter((entry) => entry.kind === 'helper')
   const agent = launcher.origin === 'agent'
@@ -415,7 +411,7 @@ function LauncherGroup({ launcher, entries, scannedAt, busy, onStop }: {
           <span aria-hidden>·</span>
           <Attribution entry={launcher} />
           <span className="ml-auto flex shrink-0 items-center gap-2">
-            <span title={new Date(launcher.startedAt).toLocaleString()}>{duration(launcher.startedAt)}</span>
+            <Since at={launcher.startedAt} scannedAt={scannedAt} />
             <span aria-hidden>·</span>
             <span title={helpers.length ? t('services.launcher.helpersHint', { names: helperNames }) : undefined}>{formatBytes(memory)}</span>
           </span>
@@ -444,7 +440,6 @@ function ProcessRow({ entry, attributed, scannedAt, busy, onStop, indent = false
 }) {
   const t = useTranslate()
   const cores = useContext(Cores)
-  const duration = useDuration(scannedAt)
   const title = entry.command ?? entry.name
   const names = entry.processes.map((process) => process.count > 1 ? `${process.name} ×${process.count}` : process.name).join(', ')
   return (
@@ -457,7 +452,7 @@ function ProcessRow({ entry, attributed, scannedAt, busy, onStop, indent = false
       ports={entry.ports}
       meta={[
         attributed ? <Attribution entry={entry} /> : null,
-        <span title={new Date(entry.startedAt).toLocaleString()}>{duration(entry.startedAt)}</span>,
+        <Since at={entry.startedAt} scannedAt={scannedAt} />,
         cpuText(entry.cpu, cores),
         formatBytes(entry.memoryBytes),
         entry.kind === 'detached' ? t(entry.stopsWithSolera ? 'services.stopsWithSolera' : 'services.shutdownUnknown') : null,
@@ -512,7 +507,6 @@ function AppRow({ app, scannedAt, busy, onAction }: {
 }) {
   const t = useTranslate()
   const cores = useContext(Cores)
-  const duration = useDuration(scannedAt)
   const state = APP_STATES[app.state]
   const name = appName(app.unit)
   const manageable = app.canStop || app.canRestart || app.canReset
@@ -525,7 +519,7 @@ function AppRow({ app, scannedAt, busy, onAction }: {
       meta={[
         <span className={cx(app.state === 'failed' && 'text-critical')}>{state ? t(state.key, { result: app.result }) : app.state}</span>,
         <Attribution entry={app} />,
-        app.startedAt !== null ? <span title={new Date(app.startedAt).toLocaleString()}>{duration(app.startedAt)}</span> : null,
+        app.startedAt !== null ? <Since at={app.startedAt} scannedAt={scannedAt} /> : null,
         cpuText(app.cpu, cores),
         app.memoryBytes !== null ? formatBytes(app.memoryBytes) : null,
         app.enabled ? <span title={t('services.app.enabledHint', { unit: app.unit })}>{t('services.app.enabled')}</span> : null,
@@ -593,7 +587,6 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
 }) {
   const t = useTranslate()
   const cores = useContext(Cores)
-  const duration = useDuration(scannedAt)
   const [log, setLog] = useState(false)
   const state = ENVIRONMENT_STATES[environment.state]
   const devcontainer = environment.kind === 'devcontainer'
@@ -627,7 +620,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
                 ? <Link to={`/p/${environment.projectId}`} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
                 : null,
               environment.startedAt !== null && environment.state === 'running'
-                ? <span title={new Date(environment.startedAt).toLocaleString()}>{duration(environment.startedAt)}</span> : null,
+                ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,
               cpuText(environment.cpu, cores),
               environment.memoryBytes !== null ? formatBytes(environment.memoryBytes) : null,
               environment.diskBytes !== null ? t('services.environment.disk', { size: formatBytes(environment.diskBytes) }) : null,

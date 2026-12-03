@@ -3,7 +3,7 @@ import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { lineGestures, statusOfLine, type LineGesture, type LineStatus, type TreeRow } from '../../lib/code-model'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useMergePullRequest } from '../../lib/pull-requests'
 import { useRebaseTree, useTreeDiff } from '../../lib/tree-gestures'
@@ -362,7 +362,7 @@ function Gestures({
   } else if (!line.root) {
     foot.push({ key: 'pr', node: t('code.foot.noPr') })
   }
-  if (line.lastUsedAt !== null) foot.push({ key: 'at', node: t('code.foot.lastActivity', { age: elapsed(line.lastUsedAt) }) })
+  if (line.lastUsedAt !== null) foot.push({ key: 'at', node: t('code.foot.lastActivity', { age: formatAge(line.lastUsedAt) }) })
 
   return (
     <div id={id} className="mb-2 ml-11 flex flex-col gap-2 rounded-b-lg bg-surface px-3 pt-1 pb-3">

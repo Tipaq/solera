@@ -4,11 +4,10 @@ import { NavLink } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { useLiveConversations, type LiveConversation } from '../lib/activity'
 import { conversationPath, useOpenConversationId } from '../lib/conversation-route'
-import { shortAge } from '../lib/dates'
 import { useDisplaySettings } from '../lib/display-settings'
 import { useForYou, type ForYouRequest } from '../lib/for-you'
-import { useTranslate } from '../lib/i18n'
-import { formatAgo } from '../lib/loops'
+import { pluralOf, useTranslate } from '../lib/i18n'
+import { formatAge, formatDuration } from '../lib/format'
 import { threadState } from '../lib/signals'
 import { ActivityDialog, activityGroups, entryFilter, type ActivityFilter } from './activity/ActivityDialog'
 import { accordText, forYouTitle } from './activity/ForYouItem'
@@ -115,8 +114,8 @@ export function SidebarActivity({
   }
   const navigate = () => { returnFocus.current = null; setOpen(false); onNavigate() }
   const more = [
-    restRequests > 0 ? t(restRequests > 1 ? 'forYou.more.requests.other' : 'forYou.more.requests.one', { count: restRequests }) : null,
-    restSessions > 0 ? t(restSessions > 1 ? 'forYou.more.sessions.other' : 'forYou.more.sessions.one', { count: restSessions }) : null,
+    restRequests > 0 ? t(`forYou.more.requests.${pluralOf(restRequests)}`, { count: restRequests }) : null,
+    restSessions > 0 ? t(`forYou.more.sessions.${pluralOf(restSessions)}`, { count: restSessions }) : null,
   ].filter(Boolean).join(' · ')
 
   return (
@@ -270,7 +269,7 @@ function ForYouLine({ entry, project, onOpen }: {
     ? <StateDot state="awaiting" />
     : entry.tier === 'decision'
       ? entry.awaiting.expiresAt !== null
-        ? <span className="shrink-0 text-meta tabular-nums text-ink-faint">{formatAgo(Math.max(0, entry.awaiting.expiresAt - Date.now()))}</span>
+        ? <span className="shrink-0 text-meta tabular-nums text-ink-faint">{formatDuration(Math.max(0, entry.awaiting.expiresAt - Date.now()), 'coarse')}</span>
         : null
       : <span className="shrink-0 truncate text-meta text-ink-faint">{accordText(entry.awaiting.kind, 'count' in entry.awaiting ? entry.awaiting.count : 1, 'short', t)}</span>
 
@@ -322,7 +321,7 @@ function ActivityLine({ entry, project, onNavigate }: {
         {entry.unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
         {display.sessionAge ? (
           <span className="shrink-0 text-meta tabular-nums text-ink-faint">
-            {shortAge(entry.settledAt || entry.conversation.updatedAt)}
+            {formatAge(entry.settledAt || entry.conversation.updatedAt)}
           </span>
         ) : null}
         {state ? <StateDot state={state} /> : null}

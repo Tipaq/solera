@@ -6,7 +6,7 @@ import { BranchDiffDrawer } from '../code/BranchDiffDrawer'
 import { CardRef } from '../code/CardRef'
 import { BranchDot } from '../code/VerdictDot'
 import { PR_TONE, type BranchInfo } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCreateWorktree } from '../../lib/worktrees'
 import type { Gesture } from './GestureMenu'
@@ -98,7 +98,7 @@ export function BranchLane({ projectId, branch, anchorId, highlight = false }: {
                 ↑{branch.ahead} ↓{branch.behind ?? 0}
               </span>
             ) : null}
-            {branch.lastCommitAt !== null ? <span className="tabular-nums">{t('travail.branchLane.lastCommit', { age: shortAge(branch.lastCommitAt) })}</span> : null}
+            {branch.lastCommitAt !== null ? <span className="tabular-nums">{t('travail.branchLane.lastCommit', { age: formatAge(branch.lastCommitAt) })}</span> : null}
             {branch.pr ? (
               <a href={branch.pr.url} target="_blank" rel="noreferrer" className="inline-flex rounded focus-visible:outline-2 focus-visible:outline-accent">
                 <Badge tone={PR_TONE[branch.pr.state]}>{t('travail.index.pr', { number: branch.pr.number, state: t(`code.pr.${branch.pr.state}`) })}</Badge>
@@ -117,7 +117,7 @@ export function BranchLane({ projectId, branch, anchorId, highlight = false }: {
                 <GitCommitHorizontal size={13} aria-hidden className="shrink-0 text-ink-faint" />
                 <code className="shrink-0 font-mono text-xs text-ink-faint">{commit.shortHash}</code>
                 <span className="min-w-0 flex-1 truncate">{commit.title}</span>
-                <span className="shrink-0 text-xs tabular-nums text-ink-faint">{shortAge(commit.at)}</span>
+                <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(commit.at)}</span>
               </li>
             ))}
           </ol>
@@ -175,7 +175,7 @@ export function MergedBranches({ branches, open: forced, anchorId }: { branches:
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-positive" />
               <span className="min-w-0 flex-1 truncate font-mono text-sm">{branchLabel(branch)}</span>
               {branch.pr ? <span className="shrink-0 text-xs text-ink-faint">{t('travail.gesture.pr', { number: branch.pr.number })}</span> : null}
-              <span className="w-16 shrink-0 text-right text-xs tabular-nums text-ink-faint">{branch.lastCommitAt !== null ? shortAge(branch.lastCommitAt) : ''}</span>
+              <span className="w-16 shrink-0 text-right text-xs tabular-nums text-ink-faint">{branch.lastCommitAt !== null ? formatAge(branch.lastCommitAt) : ''}</span>
             </li>
           ))}
         </ul>

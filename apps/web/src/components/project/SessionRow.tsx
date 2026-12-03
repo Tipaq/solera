@@ -7,7 +7,7 @@ import { ProjectAvatar } from '../ProjectAvatar'
 import { StateDot } from '../chat/Signals'
 import { PrBadge } from './PrBadge'
 import { conversationPath } from '../../lib/conversation-route'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import type { SessionPlace } from '../../lib/activity-groups'
 import type { SessionRequest } from '../../lib/session-requests'
@@ -108,7 +108,7 @@ export function SessionRow({
   project?: Pick<ProjectDto, 'name' | 'image' | 'color'>
 }) {
   const t = useTranslate()
-  const age = shortAge(conversation.updatedAt)
+  const age = formatAge(conversation.updatedAt)
   const where = place.root ? (
     <>
       <GitBranch size={13} aria-hidden className="shrink-0 text-ink-faint" />

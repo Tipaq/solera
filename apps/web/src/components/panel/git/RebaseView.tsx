@@ -163,7 +163,7 @@ export function RebaseView({
       <Header
         title={
           plan.data?.onto
-            ? t(pluralOf(commits.length) === 'one' ? 'git.rebase.titleOne' : 'git.rebase.title', {
+            ? t(`git.rebase.title.${pluralOf(commits.length)}`, {
                 count: commits.length,
                 onto: ontoLabel(plan.data.onto),
               })

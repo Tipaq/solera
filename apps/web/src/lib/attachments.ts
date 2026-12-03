@@ -1,7 +1,6 @@
 import { MAX_ATTACHMENT_BYTES, type AttachmentDto } from '@solera/protocol'
 import { ApiRequestError, api } from './api'
-import { locale, translate } from './i18n'
-import { sizeParts } from './writing'
+import { translate } from './i18n'
 
 /** Téléverse un fichier et retourne sa fiche. */
 export async function uploadAttachment(file: File, endpoint = '/api/attachments'): Promise<AttachmentDto> {
@@ -28,8 +27,3 @@ export function discardAttachment(id: string): Promise<void> {
   return api.delete<void>(`/api/attachments/${id}`)
 }
 
-/** « 21,5 Mo », « 21.5 MB » : le nombre et l'unité dans la langue de l'interface (#274). */
-export function formatBytes(bytes: number): string {
-  const { unit, value } = sizeParts(bytes)
-  return translate(`attachments.size.${unit}`, { value: new Intl.NumberFormat(locale()).format(value) })
-}

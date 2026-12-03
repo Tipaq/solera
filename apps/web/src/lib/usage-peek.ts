@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { AgentKind, UsagePeekDto, UsagePeekListDto, UsageLiveWindowDto } from '@solera/protocol'
 import { api } from './api'
+import { formatDay, formatTime } from './format'
 import { locale, translate, type MessageKey } from './i18n'
 import { queryKeys } from './query-keys'
 
@@ -110,10 +111,10 @@ function shortAgo(at: number): string {
 export function resetMoment(resetsAt: number): string {
   const at = new Date(resetsAt)
   const now = new Date()
-  const time = at.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+  const time = formatTime(at.getTime())
   if (at.toDateString() === now.toDateString()) return time
   if (resetsAt - now.getTime() < 6 * 86_400_000) {
     return `${at.toLocaleDateString(locale(), { weekday: 'short' })} ${time}`
   }
-  return `${at.toLocaleDateString(locale(), { day: 'numeric', month: 'short' })} ${time}`
+  return `${formatDay(at.getTime())} ${time}`
 }

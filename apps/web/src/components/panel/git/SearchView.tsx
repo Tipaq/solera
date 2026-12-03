@@ -95,7 +95,7 @@ export function SearchView({
               className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-soft [&::-webkit-search-cancel-button]:hidden"
             />
             <span className="shrink-0 text-micro text-ink-faint tabular-nums">
-              {t(pluralOf(count) === 'one' ? 'git.search.countOne' : 'git.search.count', { count })}
+              {t(`git.search.count.${pluralOf(count)}`, { count })}
             </span>
           </label>
 

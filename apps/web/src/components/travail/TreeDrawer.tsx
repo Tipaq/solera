@@ -7,8 +7,8 @@ import { CardRef } from '../code/CardRef'
 import { ServiceMark } from '../code/ServiceMark'
 import { VerdictDot, verdictLabel, verdictReason } from '../code/VerdictDot'
 import { Detail } from '../shell/Detail'
-import { PR_TONE, formatBytes, type SessionTone, type TreeRow } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import { formatAge, formatBytes } from '../../lib/format'
+import { PR_TONE, type SessionTone, type TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { JOURNAL_KIND_LABELS } from '../../lib/journal'
 import type { ServedMark } from '../../lib/served'
@@ -150,7 +150,7 @@ function TreeBody({
           <span className="tabular-nums text-ink-soft">{tree.sizeBytes !== null ? formatBytes(tree.sizeBytes, locale) : t('travail.drawer.measuring')}</span>
         </Fact>
         <Fact label={t('travail.drawer.lastUse')}>
-          <span className="text-ink-soft">{tree.lastUsedAt !== null ? t('travail.drawer.ago', { age: shortAge(tree.lastUsedAt) }) : '—'}</span>
+          <span className="text-ink-soft">{tree.lastUsedAt !== null ? t('travail.drawer.ago', { age: formatAge(tree.lastUsedAt) }) : '—'}</span>
         </Fact>
         {tree.keptBecause?.length ? (
           <Fact label={t('travail.drawer.kept')}>
@@ -187,7 +187,7 @@ function TreeBody({
                             {t(`code.session.${alive.tone}`)}
                           </span>
                         ) : (
-                          <span className="shrink-0 text-xs tabular-nums text-ink-faint">{shortAge(session.updatedAt)}</span>
+                          <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(session.updatedAt)}</span>
                         )}
                       </Link>
                     </li>
@@ -206,7 +206,7 @@ function TreeBody({
                   const to = rail.entryHref(entry)
                   const body = (
                     <>
-                      <span className="w-10 shrink-0 text-xs tabular-nums text-ink-faint">{shortAge(entry.at)}</span>
+                      <span className="w-10 shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(entry.at)}</span>
                       <span className="shrink-0 text-meta font-medium tracking-wide text-ink-faint uppercase">{t(JOURNAL_KIND_LABELS[entry.kind])}</span>
                       <span className="min-w-0 flex-1 truncate">{entry.title}</span>
                     </>

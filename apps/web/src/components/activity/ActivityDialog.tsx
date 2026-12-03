@@ -5,7 +5,7 @@ import type { ProjectDto } from '@solera/protocol'
 import { cx, Dialog, EmptyLine, Menu, MenuItem, MenuSeparator } from '@solera/ui'
 import type { LiveConversation } from '../../lib/activity'
 import { conversationPath } from '../../lib/conversation-route'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import type { ForYouRequest } from '../../lib/for-you'
 import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
@@ -330,7 +330,7 @@ function SessionRow({ entry, project, onNavigate }: {
           </span>
         </span>
         <span className="w-12 shrink-0 text-right text-meta tabular-nums text-ink-faint">
-          {shortAge(entry.settledAt || entry.conversation.updatedAt)}
+          {formatAge(entry.settledAt || entry.conversation.updatedAt)}
         </span>
         {/* Le point dit l'état en couleur ; le texte, plus précis, reste ce qu'entend un
             lecteur d'écran. */}

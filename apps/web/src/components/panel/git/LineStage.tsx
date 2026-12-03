@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import type { LineSelection } from '@solera/protocol'
 import type { DiffFile } from '../../../lib/diff'
 import { highlight, languageFromPath, useHighlighterReady } from '../../../lib/highlight'
-import { useTranslate } from '../../../lib/i18n'
+import { pluralOf, useTranslate } from '../../../lib/i18n'
 import { Button, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 
@@ -164,16 +164,7 @@ export function LineStage({
             {t('git.lines.clear')}
           </Button>
           <Button type="button" size="row" disabled={frozen} onClick={apply}>
-            {t(
-              staged
-                ? total === 1
-                  ? 'git.lines.unstageOne'
-                  : 'git.lines.unstage'
-                : total === 1
-                  ? 'git.lines.stageOne'
-                  : 'git.lines.stage',
-              { count: total },
-            )}
+            {t(`git.lines.${staged ? 'unstage' : 'stage'}.${pluralOf(total)}`, { count: total })}
           </Button>
         </div>
       ) : null}

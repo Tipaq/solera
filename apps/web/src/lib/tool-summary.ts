@@ -100,7 +100,7 @@ export function toolSummary(tool: ToolItem, edits: EditPresentation | null = too
   if (tool.presentation?.paths?.length) return { text: tool.presentation.paths.join(' · '), mono: true }
   if (Array.isArray(input?.todos)) {
     const count = input.todos.length
-    return { text: translate(pluralOf(count) === 'one' ? 'tool.todo.count.one' : 'tool.todo.count.many', { count }), mono: false }
+    return { text: translate(`tool.todo.count.${pluralOf(count)}`, { count }), mono: false }
   }
   return null
 }

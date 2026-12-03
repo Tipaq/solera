@@ -9,6 +9,7 @@ import {
 } from '@solera/protocol'
 import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, Field } from '@solera/ui'
 import { Suspense, lazy } from 'react'
+import { formatDuration } from '../../lib/format'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { useApproveScheduleCheck, useTestScheduleCheck, useTestScopedScheduleCheck, type ScheduleTarget } from '../../lib/schedules'
 
@@ -140,7 +141,7 @@ export function CheckResult({ result }: { result: ScheduleCheckResultDto }) {
             ? t('schedule.check.timedOut')
             : t('schedule.check.exitCode', { code: result.exitCode ?? '—' })}
         </span>
-        <span>· {t('schedule.check.duration', { seconds: (result.durationMs / 1000).toFixed(1) })}</span>
+        <span>· {formatDuration(result.durationMs, 'precise')}</span>
       </div>
       <Output label={t('schedule.check.stdout')} text={result.stdout} empty={t('schedule.check.emptyOutput')} />
       {result.stderr.trim() ? <Output label={t('schedule.check.stderr')} text={result.stderr} /> : null}

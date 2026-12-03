@@ -1,7 +1,8 @@
 import { GitCommitHorizontal, MessagesSquare } from 'lucide-react'
 import type { BlameLineDto, DiffFileDto } from '@solera/protocol'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
-import { relativeDate, shortAge } from '../../../lib/dates'
+import { formatAge } from '../../../lib/format'
+import { relativeDate } from '../../../lib/dates'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
 import { Banner, InlineLoading, PanelEmpty, PanelLoading, SegmentedControl, cx } from '@solera/ui'
 import { useBlame, useFileHistory } from './queries'
@@ -100,7 +101,7 @@ export function HistoryView({
 
             {history.data?.commits ? (
               <p className="px-2.5 pt-2 pb-1 text-micro font-semibold tracking-wide text-ink-soft uppercase">
-                {t(pluralOf(history.data.threads) === 'one' ? 'git.history.countOne' : 'git.history.count', {
+                {t(`git.history.count.${pluralOf(history.data.threads)}`, {
                   commits: history.data.commits.length,
                   threads: history.data.threads,
                 })}
@@ -125,7 +126,7 @@ export function HistoryView({
                   title={relativeDate(commit.ts)}
                   className="shrink-0 text-micro text-ink-faint tabular-nums"
                 >
-                  {shortAge(commit.ts)}
+                  {formatAge(commit.ts)}
                 </span>
               </div>
             ))}

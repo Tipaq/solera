@@ -1,7 +1,7 @@
 import type { ClaudeAccountDto } from '@solera/protocol'
 import type { RateLimitState } from '../../lib/chat-fold'
-import { locale, translate, useTranslate, type MessageKey } from '../../lib/i18n'
-import { formatTokens } from '../../lib/tokens'
+import { formatDuration, formatTimestamp, formatTokens } from '../../lib/format'
+import { translate, useTranslate, type MessageKey } from '../../lib/i18n'
 import { cx } from '@solera/ui'
 
 /** Libellés des fenêtres de quota annoncées par le CLI. */
@@ -23,11 +23,7 @@ function formatCountdown(resetsAt: number): string {
   const remaining = resetsAt - Date.now()
   if (remaining <= 0) return translate('usage.quota.reset')
 
-  const hours = Math.floor(remaining / 3_600_000)
-  const minutes = Math.round((remaining % 3_600_000) / 60_000)
-  return hours > 0
-    ? translate('usage.quota.countdown.hours', { hours, minutes })
-    : translate('usage.quota.countdown.minutes', { minutes })
+  return formatDuration(remaining, 'minutes')
 }
 
 /**
@@ -106,7 +102,7 @@ export function UsageSummary({
             rateLimit.resetsAt === null
               ? t('usage.quota.current')
               : t('usage.quota.resetAt', {
-                  date: new Date(rateLimit.resetsAt).toLocaleString(locale()),
+                  date: formatTimestamp(rateLimit.resetsAt),
                 })
           }
         >

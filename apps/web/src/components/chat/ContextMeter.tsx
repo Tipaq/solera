@@ -6,6 +6,7 @@ import {
 import { ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { memo, useState } from 'react'
 import type { ContextState } from '../../lib/chat-fold'
+import { formatTokens } from '../../lib/format'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 
 /** Au-delà, la conversation approche de la compaction : le repère change de ton. */
@@ -14,12 +15,6 @@ const CRITICAL_RATIO = 0.9
 
 const RADIUS = 7
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
-
-function formatTokens(count: number): string {
-  if (count < 1000) return String(count)
-  if (count < 1_000_000) return `${Math.round(count / 1000)} k`
-  return `${(count / 1_000_000).toFixed(1)} M`
-}
 
 /**
  * Occupation de la fenêtre de contexte.
@@ -100,7 +95,7 @@ function DetailRow({
         className="h-px min-w-2 flex-1 self-center border-b border-dotted border-line"
       />
       <span className={cx('shrink-0 tabular-nums', muted ? 'text-ink-faint' : 'text-ink')}>
-        {formatTokens(tokens)}
+        {formatTokens(tokens, { style: 'compact' })}
       </span>
       {/* La part n'apparaît qu'au-delà du demi-pourcent : « 0 % » à côté d'un poids non
           nul se lit comme une erreur d'affichage alors que c'est l'arrondi. */}
@@ -371,8 +366,8 @@ export const ContextButton = memo(function ContextButton({ context, model, onCom
         onClick={() => setOpen(true)}
         aria-label={t('composer.context.label', { percent })}
         title={t('composer.context.tokens', {
-          used: formatTokens(context.usedTokens),
-          max: formatTokens(context.maxTokens),
+          used: formatTokens(context.usedTokens, { style: 'compact' }),
+          max: formatTokens(context.maxTokens, { style: 'compact' }),
         })}
         className={cx(
           // Sous 352 px de barre, la jauge tombe. Au plus serré la rangée doit choisir,
@@ -401,8 +396,8 @@ export const ContextButton = memo(function ContextButton({ context, model, onCom
         <div className="mt-1 flex items-baseline justify-between gap-3">
           <span className="text-ink">
             {t('composer.context.tokens', {
-              used: formatTokens(context.usedTokens),
-              max: formatTokens(context.maxTokens),
+              used: formatTokens(context.usedTokens, { style: 'compact' }),
+              max: formatTokens(context.maxTokens, { style: 'compact' }),
             })}
           </span>
           <span className="font-medium tabular-nums text-accent">{percent} %</span>

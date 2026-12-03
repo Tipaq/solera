@@ -2,9 +2,9 @@ import { ArrowRight, Columns3 } from 'lucide-react'
 import { useState } from 'react'
 import type { CardCloseKeptReason, CardCloseOutcome, CardColumn } from '@solera/protocol'
 import type { CardFilingItem } from '../../lib/chat-fold'
-import { formatDay } from '../../lib/dates'
+import { formatDay } from '../../lib/format'
 import { decideCardFiling } from '../../lib/conversations'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { pluralOf, useTranslate, type MessageKey } from '../../lib/i18n'
 import { staleReasonLabel } from '../../lib/request-reasons'
 import { Badge, Button, cx } from '@solera/ui'
 
@@ -87,8 +87,8 @@ export function CardFilingPrompt({
                 ? t('cardFiling.title.close.pending')
                 : t('cardFiling.title.close.past')
               : filing.status === 'pending'
-                ? t('cardFiling.title.pending', { count: String(filing.cards.length) })
-                : t('cardFiling.title.past', { count: String(filing.cards.length) })}
+                ? t(`cardFiling.title.pending.${pluralOf(filing.cards.length)}`, { count: String(filing.cards.length) })
+                : t(`cardFiling.title.past.${pluralOf(filing.cards.length)}`, { count: String(filing.cards.length) })}
           </p>
           <ul className="mt-1.5 space-y-1.5">
             {filing.cards.map((card) => {
@@ -134,7 +134,7 @@ export function CardFilingPrompt({
                   ) : null}
                   {card.addSubtasks ? (
                     <div className="mt-0.5 text-ink">
-                      {t('cardFiling.change.subtasks', { count: String(card.addSubtasks.length) })}
+                      {t(`cardFiling.change.subtasks.${pluralOf(card.addSubtasks.length)}`, { count: String(card.addSubtasks.length) })}
                       <ul className="list-disc pl-4 text-ink-soft">
                         {card.addSubtasks.map((label) => (
                           <li key={label}>{label}</li>
@@ -169,7 +169,7 @@ export function CardFilingPrompt({
             {closing
               ? t('cardFiling.accept.close')
               : filing.cards.length > 1
-                ? t('cardFiling.accept.many', { count: String(filing.cards.length) })
+                ? t('cardFiling.acceptAll', { count: String(filing.cards.length) })
                 : t('cardFiling.accept')}
           </Button>
           <Button
@@ -228,7 +228,7 @@ function CloseOutcomeLines({ outcome }: { outcome: CardCloseOutcome }) {
   const t = useTranslate()
   return (
     <span className="mt-1 block text-ink-soft">
-      <span className="block">{t('cardFiling.close.archived', { count: String(outcome.archived) })}</span>
+      <span className="block">{t(`cardFiling.close.archived.${pluralOf(outcome.archived)}`, { count: String(outcome.archived) })}</span>
       {outcome.abandoned.length > 0 ? (
         <span className="block">{t('cardFiling.close.abandoned', { cards: outcome.abandoned.map((n) => `#${n}`).join(', ') })}</span>
       ) : null}

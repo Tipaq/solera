@@ -225,11 +225,11 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
                 gabarit. La section des noms disparaît du compte quand elle est vide. */}
             <p role="status" className="px-3 pt-1.5 pb-1 text-xs text-ink-faint">
               {[
-                t(pluralOf(matchCount) === 'one' ? 'panel.search.count.one' : 'panel.search.count.many', { count: matchCount }),
-                t(pluralOf(files.length) === 'one' ? 'panel.search.files.one' : 'panel.search.files.many', { count: files.length }),
+                t(`panel.search.count.${pluralOf(matchCount)}`, { count: matchCount }),
+                t(`panel.search.files.${pluralOf(files.length)}`, { count: files.length }),
               ].join(' ')}
               {nameEntries.length > 0
-                ? ` · ${t(pluralOf(nameEntries.length) === 'one' ? 'panel.search.names.one' : 'panel.search.names.many', { count: nameEntries.length })}`
+                ? ` · ${t(`panel.search.names.${pluralOf(nameEntries.length)}`, { count: nameEntries.length })}`
                 : null}
               {content.data?.truncated || names.data?.truncated
                 ? ` · ${t('panel.search.truncated')}`

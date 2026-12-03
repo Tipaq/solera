@@ -165,6 +165,10 @@ function subscribe(listener: () => void): () => void {
  *  un nombre à afficher se formate avec `Intl` avant d'arriver ici. */
 export type MessageParams = Record<string, string | number>
 
+/** Une traduction passée en paramètre : `useTranslate()` dans un composant, `translate`
+ *  ailleurs, ou un catalogue figé dans les tests. */
+export type Translate = (key: MessageKey, params?: MessageParams) => string
+
 function interpolate(template: string, params?: MessageParams): string {
   if (!params) return template
   return template.replace(/\{(\w+)\}/g, (whole, name: string) =>

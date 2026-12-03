@@ -3,7 +3,7 @@ import type { WorktreeStatusDto } from '@solera/protocol'
 import { Banner, ConfirmDialog, InlineLoading, Switch, cx } from '@solera/ui'
 import { ApiRequestError } from '../lib/api'
 import { useUpdateCard } from '../lib/cards'
-import { translate, useTranslate } from '../lib/i18n'
+import { pluralOf, translate, useTranslate } from '../lib/i18n'
 import { useCleanWorktree, useWorktreeCleanupPlan } from '../lib/worktrees'
 
 type PluralPrefix =
@@ -13,14 +13,9 @@ type PluralPrefix =
   | 'worktrees.clean.services'
   | 'worktrees.clean.terminals'
   | 'worktrees.clean.restarted'
-  | 'projectActivity.tree.changed'
-  | 'projectActivity.idle.trees'
-  | 'projectActivity.idle.merged'
-  | 'projectActivity.idle.missing'
-  | 'projectActivity.branches'
 
-export function plural(prefix: PluralPrefix, count: number): string {
-  return translate(`${prefix}.${count > 1 ? 'many' : 'one'}`, { count })
+function plural(prefix: PluralPrefix, count: number): string {
+  return translate(`${prefix}.${pluralOf(count)}`, { count })
 }
 
 /**
@@ -63,7 +58,7 @@ export function WorktreeCleanupDialog({
     if (plan.untracked > 0) lost.push(plural('worktrees.untracked', plan.untracked))
     // Les commits ne partent qu'avec la branche : l'arbre retiré, elle les garde.
     if (plan.unmergedCommits && deleteBranch && plan.branchDeletable && base) {
-      lost.push(translate(plan.ahead > 1 ? 'worktrees.clean.lostCommits.many' : 'worktrees.clean.lostCommits.one', { count: plan.ahead, base }))
+      lost.push(translate(`worktrees.clean.lostCommits.${pluralOf(plan.ahead)}`, { count: plan.ahead, base }))
     }
   }
   const destructive = lost.length > 0 || plan?.state === 'dirty' || plan?.state === 'unreadable'

@@ -34,7 +34,8 @@ import {
   useRevokeApiToken,
 } from '../lib/api-tokens'
 import { copyText } from '../lib/clipboard'
-import { locale, useTranslate, type MessageKey } from '../lib/i18n'
+import { formatTimestamp } from '../lib/format'
+import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
 
 /**
@@ -683,17 +684,17 @@ function TokenCard({ token }: { token: ApiTokenDto }) {
           <p className="text-xs text-ink-faint">
             {token.projectIds.length === 0
               ? t('apiTokens.projects.all')
-              : t('apiTokens.projects.count', { count: token.projectIds.length })}
+              : t(`apiTokens.projects.count.${pluralOf(token.projectIds.length)}`, { count: token.projectIds.length })}
             {' · '}
             {token.lastUsedAt === null
               ? t('apiTokens.lastUsed.never')
               : t('apiTokens.lastUsed', {
-                  date: new Date(token.lastUsedAt).toLocaleString(locale()),
+                  date: formatTimestamp(token.lastUsedAt),
                 })}
             {token.expiresAt === null
               ? null
               : ` · ${t('apiTokens.expires', {
-                  date: new Date(token.expiresAt).toLocaleString(locale()),
+                  date: formatTimestamp(token.expiresAt),
                 })}`}
           </p>
         </div>

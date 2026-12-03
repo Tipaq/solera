@@ -30,7 +30,7 @@ import {
   type AgentNode,
   type SessionFile,
 } from '../../lib/agent-files'
-import { formatDuration } from '../../lib/automations'
+import { formatDuration, formatTokens } from '../../lib/format'
 import type { BackgroundWork } from '../../lib/background'
 import type { EditTurn, ToolItem } from '../../lib/chat-fold'
 import { copyText } from '../../lib/clipboard'
@@ -38,13 +38,12 @@ import { interruptConversation, sendMessage, stopBackgroundTask } from '../../li
 import { useLiveStatus } from '../../lib/conversation-status'
 import { conversationPath } from '../../lib/conversation-route'
 import { useEscapeLayer } from '../../lib/escape-layers'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { useNow } from '../../lib/now'
 import { clearSubAgent, requestActionEdit, setPanelOpen, setPanelTab, showSubAgent } from '../../lib/panel'
 import { familyOf, familyWord } from '../../lib/session-works'
 import { subAgentLabel, type SubAgent } from '../../lib/subagents'
 import { teammateTone, type Teammate } from '../../lib/teammates'
-import { formatTokens } from '../../lib/tokens'
 import { buildRows, subAgentDeliveries } from '../../lib/tool-rows'
 import { useMediaQuery } from '../../lib/viewport'
 import { FamilyIcon, PortLink } from '../automations/session-works/parts'
@@ -195,7 +194,7 @@ export const AgentsPane = memo(function AgentsPane({
               onClick={() => setShowDone((value) => !value)}
               className={cx(panelRowClass, 'gap-1.5 text-xs text-ink-faint hover:text-ink')}
             >
-              {t(doneCount > 1 ? 'panel.agent.done.other' : 'panel.agent.done.one', { count: doneCount })}
+              {t(`panel.agent.done.${pluralOf(doneCount)}`, { count: doneCount })}
               <ChevronRight size={13} aria-hidden className={cx('transition-transform', showDone && 'rotate-90')} />
             </button>
             {showDone ? (
@@ -216,7 +215,7 @@ export const AgentsPane = memo(function AgentsPane({
             className={cx(panelRowClass, 'shrink-0 gap-1.5 text-xs text-ink-faint hover:text-ink')}
           >
             <ChevronRight size={13} aria-hidden className={cx('transition-transform', showFiles && 'rotate-90')} />
-            {t(written.length > 1 ? 'panel.agent.files.title.other' : 'panel.agent.files.title.one', { count: written.length })}
+            {t(`panel.agent.files.title.${pluralOf(written.length)}`, { count: written.length })}
           </button>
           {showFiles ? (
             <ul className="min-h-0 overflow-y-auto pb-1.5">
@@ -393,7 +392,7 @@ function Delta({ added, removed, passes }: { added: number | null; removed: numb
   if (added === null || removed === null) {
     return (
       <span className="shrink-0 text-xs tabular-nums text-ink-faint">
-        {t(passes > 1 ? 'panel.agent.files.passes.other' : 'panel.agent.files.passes.one', { count: passes })}
+        {t(`panel.agent.files.passes.${pluralOf(passes)}`, { count: passes })}
       </span>
     )
   }
@@ -516,10 +515,10 @@ function SubAgentDetail({
 
   const model = modelLabel(agent)
   const state = running
-    ? t('panel.agent.detail.running', { duration: formatDuration(Math.max(0, now - agent.startedAt), t) })
+    ? t('panel.agent.detail.running', { duration: formatDuration(Math.max(0, now - agent.startedAt), 'minutes', t) })
     : agent.status === 'done'
       ? agent.durationMs
-        ? t('panel.agent.detail.doneIn', { duration: formatDuration(agent.durationMs, t) })
+        ? t('panel.agent.detail.doneIn', { duration: formatDuration(agent.durationMs, 'minutes', t) })
         : t('panel.agent.detail.done')
       : t('panel.agent.state.stopped')
   const meta = [

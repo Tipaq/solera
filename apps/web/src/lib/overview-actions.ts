@@ -1,4 +1,5 @@
-import { ago, liveText, primaryGestureOf, reviewReason, sectionOf, type Automation, type Translate } from './automations'
+import { formatAge } from './format'
+import { liveText, primaryGestureOf, reviewReason, sectionOf, type Automation, type Translate } from './automations'
 
 /**
  * Le bloc « Actions » de l'Aperçu (`projet.md` A-5) : ce qui **tourne** ou **attend**
@@ -68,7 +69,7 @@ export function overviewLine(item: Automation, projectId: string, now: number, t
       if (live?.kind === 'terminal') {
         return {
           tone: 'live',
-          detail: t('project.overview.actions.terminal', { ago: ago(live.since, now, t) }),
+          detail: t('project.overview.actions.terminal', { ago: formatAge(live.since, now, t) }),
           gesture: { kind: 'terminal', terminalId: live.terminalId },
         }
       }

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SOLERA_REQUEST_HEADER } from '@solera/protocol'
 import { apiErrorFrom, parseBody } from './api'
-import { formatBytes } from './attachments'
+import { formatBytes } from './format'
 import { translate } from './i18n'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
 
