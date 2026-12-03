@@ -120,8 +120,9 @@ through the `exec` API. The chart does not create that namespace; it needs:
 
 `Tipaq/server-infra` (`kubernetes/apps/solera/envs/`) is a worked example, with the
 quota, network policy and admission rules that keep agents from reaching more.
-A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
-in CI and name it in `image`.
+A `devcontainer.json` that builds an image (`build`, `features`) is refused until it is
+prebuilt in CI and named in `customizations.solera.image`: see
+[Prebuild a dev container in CI](../../../docs/devcontainer-prebuild.md).
 
 With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
 each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine

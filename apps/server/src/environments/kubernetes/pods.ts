@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import type { ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -17,6 +19,7 @@ import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   INSTANCE_LABEL,
+  githubRepositoryOf,
   podDevcontainerOf,
   podManifest,
   podNameOf,
@@ -90,6 +93,8 @@ const START_TIMEOUT_MS = 10 * 60 * 1000
 /** Ce qu'on garde du journal d'un démarrage. */
 const JOURNAL_LINES = 400
 /** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
+/** Une image introuvable : le plus souvent une préconstruction pas encore faite, ou privée. */
+const PULL_HINT = 'If the image is prebuilt in CI, check that the workflow has pushed it and that its ghcr package is public: the cluster pulls without credentials.'
 const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPull', 'CreateContainerConfigError', 'CreateContainerError', 'CrashLoopBackOff'])
 
 /**
@@ -324,7 +329,10 @@ export class PodEnvironments {
     } catch (err) {
       throw new ContainerRefusal('devcontainer_failed', `${configPath} cannot be read: ${(err as Error).message}`)
     }
-    const devcontainer = podDevcontainerOf(configuration, project.workspacePath)
+    const devcontainer = podDevcontainerOf(configuration, project.workspacePath, {
+      managed: devcontainerConfigOf(project.workspacePath) === null,
+      githubRepository: await githubRepositoryOfWorkspace(project.workspacePath),
+    })
     const name = this.podName(project.id)
     let existing = await this.get(name)
     if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
@@ -412,7 +420,8 @@ export class PodEnvironments {
         said = line
       }
       if (waiting?.reason && STUCK.has(waiting.reason)) {
-        throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${line}`)
+        const pull = waiting.reason === 'ImagePullBackOff' ? ` ${PULL_HINT}` : ''
+        throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${line}${pull}`)
       }
       if (pod.status?.phase === 'Failed' || state?.terminated) {
         const terminated = state?.terminated
@@ -545,4 +554,14 @@ function kubeMessage(err: unknown): string {
     return `Kubernetes answered ${err.status}${err.reason ? ` ${err.reason}` : ''}: ${err.message}`
   }
   return (err as Error).message
+}
+
+/** Le dépôt GitHub du remote `origin`, pour nommer l'image préconstruite ; null sans lui. */
+async function githubRepositoryOfWorkspace(workspacePath: string): Promise<string | null> {
+  try {
+    const { stdout } = await promisify(execFile)('git', ['-C', workspacePath, 'remote', 'get-url', 'origin'], { timeout: 5_000 })
+    return githubRepositoryOf(stdout)
+  } catch {
+    return null
+  }
 }

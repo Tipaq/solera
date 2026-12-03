@@ -24,7 +24,7 @@ import { DevcontainerEnvironment, type RunningContainer } from '../src/environme
 import {
   assertDevcontainerJson,
   defaultDevcontainerJson,
-  detectFeatures,
+  detectStacks,
   InvalidDevcontainerError,
   stripJsonc,
 } from '../src/environments/devcontainer/managed.js'
@@ -349,17 +349,21 @@ test('un projet sans .devcontainer a le dev container que Solera lui garde, et c
   assert.equal(devcontainers.managed.configOf('p'), null)
 })
 
-test('le modèle part de l’image de base avec git et ajoute les features de la stack reconnue', async (t) => {
+test('le modèle part de l’image toute faite de la stack reconnue, sans features, et propose les autres en commentaire', async (t) => {
   const workspace = await tempDir(t, 'solera-devcontainer-template-')
-  assert.deepEqual(detectFeatures(workspace), [])
+  assert.deepEqual(detectStacks(workspace), [])
+  assert.match((JSON.parse(stripJsonc(defaultDevcontainerJson('Vide', workspace))) as { image: string }).image, /devcontainers\/base/)
   await writeFile(join(workspace, 'package.json'), '{}')
   await writeFile(join(workspace, 'pyproject.toml'), '')
   const template = defaultDevcontainerJson('Démo "x"', workspace)
   assertDevcontainerJson(template)
-  const parsed = JSON.parse(stripJsonc(template)) as { name: string; image: string; features: Record<string, unknown> }
+  const parsed = JSON.parse(stripJsonc(template)) as Record<string, unknown>
   assert.equal(parsed.name, 'Démo "x"')
-  assert.match(parsed.image, /devcontainers\/base/)
-  assert.deepEqual(Object.keys(parsed.features), ['ghcr.io/devcontainers/features/node:1', 'ghcr.io/devcontainers/features/python:1'])
+  assert.equal(parsed.image, 'mcr.microsoft.com/devcontainers/javascript-node:22')
+  // Un pod Kubernetes ne construit pas d'image : le modèle n'a rien à construire.
+  assert.equal(parsed.features, undefined)
+  assert.match(template, /\/\/ Python also found/)
+  assert.match(template, /\/\/ "features": \{ "ghcr\.io\/devcontainers\/features\/python:1": \{\} \}/)
 })
 
 test('un devcontainer.json se lit en JSONC, et ce qui ne se lancerait pas est refusé', () => {
@@ -388,7 +392,7 @@ test('les réglages du projet créent, lisent et retirent le devcontainer.json g
   const empty = (await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>()
   assert.equal(empty.repository, null)
   assert.equal(empty.managed, null)
-  assert.match(empty.template, /features\/go:1/)
+  assert.match(empty.template, /devcontainers\/go:1/)
 
   const invalid = await app.inject({ method: 'PUT', url: '/api/projects/p/devcontainer', payload: { content: '{ "name": "x" }' } })
   assert.equal(invalid.statusCode, 400)
