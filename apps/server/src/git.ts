@@ -293,7 +293,7 @@ export async function removeWorktree(repo: string, path: string, force: boolean)
  * La raison du verrou d'un worktree, lue depuis le dépôt : elle se lit encore quand le
  * dossier du worktree a disparu. Null s'il n'est pas verrouillé.
  */
-async function worktreeLock(repo: string, path: string): Promise<string | null> {
+export async function worktreeLock(repo: string, path: string): Promise<string | null> {
   const raw = await git(repo, ['worktree', 'list', '--porcelain', '-z']).catch(() => '')
   const same = (a: string, b: string) =>
     process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)

@@ -9,6 +9,7 @@ import type { AppContext } from '../context.js'
 import { HttpError, badRequest, notFound } from '../errors.js'
 import { requireScope } from '../require-user.js'
 import { allowedProjectIds } from './access.js'
+import { bearerSecret } from '../../auth/api-tokens.js'
 
 /**
  * Le serveur MCP de Solera par HTTP, pour deux sortes de clients : le CLI de chaque
@@ -195,8 +196,14 @@ export class McpBridge {
   }
 
   /** Un process du serveur pour une conversation, avec la portée de son jeton. */
-  openForSession(grant: McpSessionGrant): McpSession {
-    return this.spawn(grantOwner(grant.id), sessionScopeEnv(grant.scope, this.ctx.config.paths.database))
+  openForSession(grant: McpSessionGrant, secret: string): McpSession {
+    return this.spawn(grantOwner(grant.id), {
+      ...sessionScopeEnv(grant.scope, this.ctx.config.paths.database),
+      // De quoi remettre des octets au serveur (`share_artifact`) : le process est sur la
+      // même machine, donc la boucle locale, et c'est le jeton de la session qui parle.
+      SOLERA_MCP_URL: `http://127.0.0.1:${this.ctx.config.server.port}`,
+      SOLERA_MCP_TOKEN: secret,
+    })
   }
 
   private spawn(owner: string, scope: Record<string, string>): McpSession {
@@ -238,7 +245,10 @@ function grantOwner(grantId: string): string {
  */
 function caller(request: FastifyRequest, bridge: McpBridge): { owner: string; open: () => McpSession } {
   const grant = request.mcpGrant
-  if (grant) return { owner: grantOwner(grant.id), open: () => bridge.openForSession(grant) }
+  if (grant) {
+    const secret = bearerSecret(request.headers.authorization) ?? ''
+    return { owner: grantOwner(grant.id), open: () => bridge.openForSession(grant, secret) }
+  }
   const { token, user } = requireScope(request, 'mcp')
   return { owner: token.id, open: () => bridge.open(token, user) }
 }

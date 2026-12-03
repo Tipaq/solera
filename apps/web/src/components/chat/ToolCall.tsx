@@ -27,6 +27,7 @@ import { useEventBody, useToolOutput } from '../../lib/tool-output'
 import { readableView } from '../tools/registry'
 import { cx } from '@solera/ui'
 import { HighlightedCode } from './HighlightedCode'
+import { ArtifactBlock } from './ArtifactBlock'
 import { ScheduleApprovalStrip } from './ScheduleApprovalStrip'
 import { isSoleraTool } from '../../lib/solera-tools'
 import { toolSummary } from '../../lib/tool-summary'
@@ -206,13 +207,18 @@ function McpMark() {
   return <span className="shrink-0 rounded-sm border border-line-strong px-1 text-micro font-semibold text-ink-soft">MCP</span>
 }
 
+const NOTHING_DELIVERED: ToolItem[] = []
+
 export const ToolCall = memo(function ToolCall({
   tool,
+  delivered = NOTHING_DELIVERED,
   conversationId,
   variant,
   onOpenChange,
 }: {
   tool: ToolItem
+  /** Pour un appel de spawn, les fichiers que son sous-agent a livrés. */
+  delivered?: ToolItem[]
   conversationId: string
   /** Impose une présentation, pour l'aperçu d'Apparence ; sinon celle du compte. */
   variant?: ToolStyle
@@ -336,11 +342,28 @@ export const ToolCall = memo(function ToolCall({
           {t('toolcall.subagent.view')}
         </button>
       ) : null}
+      {delivered.map((share) => (
+        <ArtifactBlock key={share.id} tool={share} />
+      ))}
 
+      {tool.status === 'done' && isSoleraTool(tool.name, 'share_artifact') ? <ArtifactBlock tool={tool} /> : null}
       {tool.status === 'done' && isSoleraTool(tool.name, 'schedule_task') ? <ScheduleApprovalStrip tool={tool} /> : null}
     </div>
   )
-})
+},
+// `delivered` se recalcule à chaque lot de deltas : comparé élément par élément, comme les
+// appels de `ToolCallGroup`, la ligne d'un spawn ne se redessine que si un fichier change.
+(prev, next) =>
+  prev.tool === next.tool &&
+  prev.conversationId === next.conversationId &&
+  prev.variant === next.variant &&
+  prev.onOpenChange === next.onOpenChange &&
+  sameTools(prev.delivered ?? NOTHING_DELIVERED, next.delivered ?? NOTHING_DELIVERED),
+)
+
+function sameTools(a: ToolItem[], b: ToolItem[]): boolean {
+  return a.length === b.length && a.every((tool, index) => tool === b[index])
+}
 
 /**
  * Le détail d'une carte ouverte, monté seulement tant qu'elle l'est : la refermer
@@ -550,6 +573,9 @@ const ToolCallGroupInner = function ToolCallGroup({
   const row = (tool: ToolItem) => (
     <ToolCall key={tool.id} tool={tool} conversationId={conversationId} variant={style} onOpenChange={onOpenChange} />
   )
+  // Un fichier livré est pour le lecteur, pas un détail du travail : le repli des
+  // outils ne doit pas le cacher avec eux.
+  const delivered = folded ? tools.filter((tool) => tool.status === 'done' && isSoleraTool(tool.name, 'share_artifact')) : []
 
   return (
     <div
@@ -625,6 +651,9 @@ const ToolCallGroupInner = function ToolCallGroup({
             : tools.map(row)}
         </div>
       ) : null}
+      {delivered.map((tool) => (
+        <ArtifactBlock key={tool.id} tool={tool} />
+      ))}
     </div>
   )
 }
@@ -636,10 +665,9 @@ export const ToolCallGroup = memo(
     prev.complete === next.complete &&
     prev.mayCollapse === next.mayCollapse &&
     prev.variant === next.variant &&
-    prev.tools.length === next.tools.length &&
     // Le fold remplace l'objet d'un appel qui change : la comparaison par référence
     // sur chaque élément est donc exacte, sans avoir à comparer champ par champ.
-    prev.tools.every((tool, index) => tool === next.tools[index]),
+    sameTools(prev.tools, next.tools),
 )
 
 /** Les appels voisins de même famille forment une section, dans l'ordre où ils ont eu lieu. */
