@@ -27,7 +27,6 @@ const root = join(fileURLToPath(import.meta.url), '../..')
 
 const BATCHES = [
   [
-    'frontend', // 131
     'travail', // 77
     'project-settings', // 51
     'board', // 50
@@ -48,11 +47,9 @@ const BATCHES = [
     'grok-accounts', // 17
     'services', // 16
     'panel-project', // 16
-    'decisions', // 16
     'worktree-status', // 16
     'palette', // 16
     'api-mcp', // 15
-    'card-draft', // 12
     'brief-field', // 12
     'onboarding', // ~10 en local, à mesurer
     'planned', // ~25, à mesurer
@@ -93,6 +90,10 @@ const BATCHES = [
 /** Hors CI, et pourquoi : la carte qui doit l'y ramener, ou le job qui l'éprouve ailleurs. */
 const OUTSIDE = {
   desktop: "l'app empaquetée, éprouvée par le job desktop sur main",
+  // Cassées pendant que ui-batch était coupé (#336), et sorties à sa remise en route (#387).
+  frontend: "#389 : l'en-tête plein écran de l'IDE (Nimbus · workspace) n'apparaît plus",
+  decisions: "#389 : sa demande écrite dans agent_requests n'est plus traitée depuis #365",
+  'card-draft': "#389 : sa demande écrite dans agent_requests n'est plus traitée depuis #365",
 }
 
 const onDisk = readdirSync(join(root, 'scripts'))

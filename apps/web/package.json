@@ -8,7 +8,7 @@
     "build": "pnpm icons:sync && eslint src && vite build",
     "icons:sync": "node scripts/sync-file-icons.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
     "lint": "eslint src"
   },
   "dependencies": {
