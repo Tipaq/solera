@@ -36,11 +36,10 @@ test('un devcontainer.json à image toute faite donne son image, son utilisateur
   assert.deepEqual(resolveContainerEnv(config.remoteEnv, { PATH: '/usr/bin' }), { PATH: `/usr/bin:${WORKSPACE}/bin`, NAME: 'shop' })
 })
 
-test("ce qui construit une image ou compose des services est refusé avec ce qu'il faut faire", () => {
+test("ce qui construit une image est refusé avec ce qu'il faut faire", () => {
   for (const config of [
     { build: { dockerfile: 'Dockerfile' } },
     { image: 'node:22', features: { 'ghcr.io/devcontainers/features/python:1': {} } },
-    { dockerComposeFile: 'compose.yml', service: 'app' },
     {},
   ]) {
     assert.throws(

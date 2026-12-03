@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +16,7 @@ import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
 import { KubeApi, KubeError } from './api.js'
+import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
@@ -26,8 +27,14 @@ import {
   podDevcontainerOf,
   podManifest,
   podNameOf,
+  podPortsConfig,
+  podServicesOf,
   POD_CONTAINER,
   POD_UID,
+  PREPARE_CONTAINER,
+  SERVICE_CONTAINER_PREFIX,
+  SERVICES_ANNOTATION,
+  type ServiceContainerInfo,
   PROJECT_LABEL,
   resolveContainerEnv,
   subPathOf,
@@ -93,21 +100,26 @@ function podMemorySettingsOf(env: NodeJS.ProcessEnv): PodSettings['memory'] {
 
 /** Ce que l'API dit d'un pod, réduit à ce qu'on lit. */
 export interface PodObject {
-  metadata: { name: string; uid?: string; labels?: Record<string, string>; deletionTimestamp?: string }
+  metadata: { name: string; uid?: string; labels?: Record<string, string>; annotations?: Record<string, string>; deletionTimestamp?: string }
   spec?: { containers?: { name?: string; volumeMounts?: { subPath?: string }[]; resources?: { limits?: { memory?: string } } }[] }
   status?: {
     phase?: string
     startTime?: string
-    containerStatuses?: {
-      ready?: boolean
-      state?: {
-        waiting?: { reason?: string; message?: string }
-        terminated?: { reason?: string; exitCode?: number; message?: string }
-      }
-    }[]
+    containerStatuses?: ContainerStatus[]
+    initContainerStatuses?: ContainerStatus[]
   }
 }
 
+/** L'état d'un conteneur du pod. */
+export interface ContainerStatus {
+  name?: string
+  ready?: boolean
+  state?: {
+    waiting?: { reason?: string; message?: string }
+    terminated?: { reason?: string; exitCode?: number; message?: string }
+  }
+  lastState?: { terminated?: { exitCode?: number } }
+}
 /** La limite, l'usage et `memory.stat` du cgroup du conteneur, puis ses sockets, séparés par `---`. */
 const USAGE_SCRIPT = [
   'c=/sys/fs/cgroup',
@@ -374,10 +386,16 @@ export class PodEnvironments {
     } catch (err) {
       throw new ContainerRefusal('devcontainer_failed', `${configPath} cannot be read: ${(err as Error).message}`)
     }
-    const devcontainer = podDevcontainerOf(configuration, project.workspacePath, {
-      managed: configPath !== devcontainerConfigOf(project.workspacePath),
-      githubRepository: await githubRepositoryOfWorkspace(project.workspacePath),
-    })
+    const compose = composeOf(configuration, configPath)
+    const devcontainer = podDevcontainerOf(
+      configuration,
+      project.workspacePath,
+      {
+        managed: configPath !== devcontainerConfigOf(project.workspacePath),
+        githubRepository: await githubRepositoryOfWorkspace(project.workspacePath),
+      },
+      compose?.dev ?? null,
+    )
     const name = this.podName(project.id)
     let existing = await this.get(name)
     if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
@@ -387,6 +405,16 @@ export class PodEnvironments {
     }
     if (!existing) {
       const homes = await this.homesFor(userId)
+      const services = compose
+        ? podServicesOf(compose, {
+            mode: 'shared',
+            devImage: devcontainer.image,
+            workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
+            exists: existsSync,
+            devPorts: devcontainer.forwardPorts,
+          })
+        : null
+      for (const note of services?.notes ?? []) log(note)
       const manifest = podManifest({
         name,
         namespace: this.namespace,
@@ -395,9 +423,11 @@ export class PodEnvironments {
         devcontainer,
         workspace: { claim: this.settings.workspaceClaim, mount: this.workspaceMount(project) },
         data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
-        memory: devMemoryOf(this.memoryBudgetOf(project), [], this.settings.memory.request),
+        memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
+        services,
       })
       log(`Creating the pod ${name} from ${devcontainer.image} in ${this.namespace}`)
+      if (services && services.names.length > 0) log(`With its docker-compose services: ${services.names.join(', ')}`)
       try {
         await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
       } catch (err) {
@@ -406,8 +436,18 @@ export class PodEnvironments {
     } else {
       log(`Using the pod ${name}, already in ${this.namespace}`)
       const running = existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.resources?.limits?.memory
-      const wanted = devMemoryOf(this.memoryBudgetOf(project), [], this.settings.memory.request).limit
-      if (running && bytesOfQuantity(running) !== bytesOfQuantity(wanted)) {
+      // Les services du pod gardent leur part du budget : seul le reste revient au dev container.
+      const serviceLimits = (existing.spec?.containers ?? []).flatMap((container) => {
+        const bytes = container.name !== POD_CONTAINER && container.resources?.limits?.memory ? bytesOfQuantity(container.resources.limits.memory) : null
+        return bytes === null ? [] : [bytes]
+      })
+      let wanted: string | null = null
+      try {
+        wanted = devMemoryOf(this.memoryBudgetOf(project), serviceLimits, this.settings.memory.request).limit
+      } catch (err) {
+        log((err as Error).message)
+      }
+      if (running && wanted && bytesOfQuantity(running) !== bytesOfQuantity(wanted)) {
         log(`This pod runs with ${running} of memory, and the project now asks for ${wanted}: restart it from Services to apply it.`)
       }
     }
@@ -431,7 +471,7 @@ export class PodEnvironments {
         projectId: project.id,
         workspacePath: project.workspacePath,
         pod: { name, uid },
-        ports: portsConfigOf(configuration),
+        ports: podPortsConfig(portsConfigOf(configuration), compose),
         readSockets: () => this.sockets(name),
       })
     }
@@ -462,7 +502,7 @@ export class PodEnvironments {
       const pod = await this.get(name)
       if (!pod) throw new ContainerRefusal('devcontainer_failed', `The pod ${name} disappeared while starting.`)
       if (podReady(pod)) return pod
-      const state = pod.status?.containerStatuses?.[0]?.state
+      const state = devStatus(pod)?.state
       const waiting = state?.waiting
       const line = waiting?.reason ? `${waiting.reason}${waiting.message ? `: ${waiting.message}` : ''}` : (pod.status?.phase ?? 'Pending')
       if (line !== said) {
@@ -473,6 +513,9 @@ export class PodEnvironments {
         const pull = prebuilt && waiting.reason === 'ImagePullBackOff' ? ` ${PULL_HINT}` : ''
         throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${line}${pull}`)
       }
+      // Un service compose dont l'image ne se tire pas bloque le pod entier : on le dit.
+      const stuck = stuckService(pod)
+      if (stuck) throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${stuck}`)
       if (pod.status?.phase === 'Failed' || state?.terminated) {
         const terminated = state?.terminated
         throw new ContainerRefusal(
@@ -579,13 +622,90 @@ export class PodEnvironments {
 
 /** Le pod tourne et son conteneur est prêt. */
 export function podReady(pod: PodObject | null): boolean {
-  return !!pod && !pod.metadata.deletionTimestamp && pod.status?.phase === 'Running' && pod.status.containerStatuses?.[0]?.ready === true
+  return !!pod && !pod.metadata.deletionTimestamp && pod.status?.phase === 'Running' && devStatus(pod)?.ready === true
+}
+
+/** L'état du dev container dans un pod, ses services compose à part. */
+export function devStatus(pod: PodObject): ContainerStatus | undefined {
+  const statuses = pod.status?.containerStatuses
+  return statuses?.find((status) => status.name === POD_CONTAINER) ?? (statuses?.length === 1 ? statuses[0] : undefined)
+}
+
+/**
+ * Un service compose ou la préparation des volumes, coincé pour de bon : ce qu'il en
+ * dit ; null sinon. Un service qui redémarre en boucle n'empêche pas le dev container
+ * de servir, comme sous Docker : il ne compte que pour la préparation, qui le bloque.
+ */
+export function stuckService(pod: PodObject): string | null {
+  const statuses = [
+    ...(pod.status?.initContainerStatuses ?? []).map((status) => ({ status, blocking: true })),
+    ...(pod.status?.containerStatuses ?? []).map((status) => ({ status, blocking: false })),
+  ]
+  for (const { status, blocking } of statuses) {
+    if (status.name === POD_CONTAINER) continue
+    const waiting = status.state?.waiting
+    if (waiting?.reason && STUCK.has(waiting.reason) && (blocking || waiting.reason !== 'CrashLoopBackOff')) {
+      return `${serviceOfContainer(pod, status.name ?? '')}: ${waiting.reason}${waiting.message ? `: ${waiting.message}` : ''}`
+    }
+  }
+  return null
+}
+
+/** Les raisons d'attente d'un conteneur en panne, pour Services. */
+export const FAILING = /BackOff|Err|Invalid/
+
+/**
+ * Ce qui ne va pas dans les services compose d'un pod prêt : un service qui redémarre en
+ * boucle, par exemple. Un service ponctuel sorti sans erreur n'est pas en panne : il ne
+ * fait que relancer son travail.
+ */
+export function servicesTrouble(pod: PodObject): string | null {
+  const info = servicesInfoOf(pod)
+  const troubled = (pod.status?.containerStatuses ?? []).filter((status) => {
+    const reason = status.state?.waiting?.reason
+    if (status.name === POD_CONTAINER || !reason || !FAILING.test(reason)) return false
+    return !(info[status.name ?? '']?.oneShot && reason === 'CrashLoopBackOff' && status.lastState?.terminated?.exitCode === 0)
+  })
+  return troubled.length === 0 ? null : troubled.map((status) => `${serviceOfContainer(pod, status.name ?? '')}: ${status.state!.waiting!.reason}`).join('; ')
+}
+
+/** Le nom d'un conteneur, dit comme le service qu'il porte. */
+function serviceOfContainer(pod: PodObject, name: string): string {
+  return name === PREPARE_CONTAINER ? 'the preparation of the docker-compose volumes' : `the docker-compose service ${serviceName(pod, name)}`
+}
+
+/** Le nom compose d'un conteneur de service, d'après l'annotation du pod, sinon son nom sans préfixe. */
+function serviceName(pod: PodObject, container: string): string {
+  return servicesInfoOf(pod)[container]?.service ?? container.replace(new RegExp(`^${SERVICE_CONTAINER_PREFIX}`), '')
+}
+
+function servicesInfoOf(pod: PodObject): Record<string, ServiceContainerInfo> {
+  try {
+    const parsed = JSON.parse(pod.metadata.annotations?.[SERVICES_ANNOTATION] ?? '{}') as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, ServiceContainerInfo>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Les services compose d'un `devcontainer.json`, lus sans Docker ; null s'il n'en a pas. */
+function composeOf(configuration: unknown, configPath: string): DevcontainerCompose | null {
+  if ((configuration as { dockerComposeFile?: unknown } | null)?.dockerComposeFile === undefined) return null
+  return devcontainerComposeOf(configuration, configPath)
+}
+
+/** Les services compose d'un pod, d'après ses conteneurs : pour Services. */
+export function servicesOfPod(pod: PodObject): string[] {
+  return (pod.spec?.containers ?? []).flatMap((container) =>
+    container.name && container.name !== POD_CONTAINER ? [serviceName(pod, container.name)] : [],
+  )
 }
 
 /** Les utilisateurs dont un pod monte le home de CLI, lus dans ses montages. */
 export function mountedHomes(pod: PodObject): Set<string> {
   const homes = new Set<string>()
-  for (const mount of pod.spec?.containers?.[0]?.volumeMounts ?? []) {
+  const dev = pod.spec?.containers?.find((container) => container.name === POD_CONTAINER) ?? pod.spec?.containers?.[0]
+  for (const mount of dev?.volumeMounts ?? []) {
     const match = /^container-homes\/([^/]+)$/.exec(mount.subPath ?? '')
     if (match) homes.add(match[1]!)
   }

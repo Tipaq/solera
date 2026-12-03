@@ -126,6 +126,19 @@ A `devcontainer.json` that builds an image (`build`, `features`) is refused unti
 prebuilt in CI and named in `customizations.solera.image`: see
 [Prebuild a dev container in CI](../../../docs/devcontainer-prebuild.md).
 
+A docker-compose dev container runs in one pod: the image of its `service`, and the
+other services (`runServices`, else all without a profile) as containers next to it,
+each reachable by its service name on the loopback. Solera reads the compose files
+itself, with the `.env` beside the first one. A service that builds its image is
+refused. Services run as uid 1000 like the rest of the pod; their volumes are
+`emptyDir`, kept as long as the pod; a folder of the project can be bind-mounted, one
+outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
+1Gi by default: count them in the namespace quota. They share the pod's network, so
+two of them on the same port clash: the start log says so. Every container of the pod
+restarts when it exits, so a one-shot service (`restart: "no"`) runs again and again;
+Services does not count it as failing while it exits cleanly. A change to the compose
+files, like one to the image, is picked up when the pod is restarted from Services.
+
 With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
 each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine
 `<project>-dev`, raw TCP so that HMR WebSockets pass. Ports from `forwardPorts` and
