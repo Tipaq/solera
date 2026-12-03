@@ -5787,7 +5787,6 @@ export const en = {
   "inbox.draft.failed": "Not approved: {error}",
   "inbox.light.review": "Review",
   "inbox.light.openPr": "Open the PR",
-  "inbox.milestone": "Milestone #{number}",
   "inbox.card.review": "Card #{number} to review",
   "inbox.pr.ready": "PR #{number} ready to merge",
   "inbox.waiting.one": "{count} waiting on you",

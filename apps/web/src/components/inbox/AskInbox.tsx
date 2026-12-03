@@ -3,7 +3,6 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
-  Flag,
   GitMerge,
   GitPullRequest,
   ListTree,
@@ -14,6 +13,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
+import { MilestoneChip } from '../code/MilestoneChip'
 import { SessionRequestBody } from '../project/SessionRequestPreview'
 import { elapsed } from '../../lib/dates'
 import { useTranslate, pluralOf } from '../../lib/i18n'
@@ -22,7 +22,6 @@ import {
   isHeavy,
   type HeavyInboxItem,
   type InboxItem,
-  type InboxMilestone,
   type LightInboxItem,
 } from '../../lib/inbox'
 import { requestSummary } from '../../lib/session-request-summary'
@@ -166,23 +165,6 @@ function rowId(key: string): string {
 
 const ROW = 'group -mx-2 flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2'
 
-function MilestoneChip({ milestone }: { milestone: InboxMilestone | null }) {
-  const t = useTranslate()
-  if (!milestone) return null
-  return (
-    <Link
-      to={milestone.to}
-      title={milestone.title}
-      // L'étiquette mène au jalon : elle n'ouvre pas la ligne.
-      onClick={(event) => event.stopPropagation()}
-      className="hidden shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 text-meta text-ink-soft hover:bg-line hover:text-ink @sm:inline-flex"
-    >
-      <Flag size={10} aria-hidden />
-      {t('inbox.milestone', { number: milestone.number })}
-    </Link>
-  )
-}
-
 function Age({ at }: { at: number | null }) {
   if (!at) return null
   return <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums @sm:inline">{elapsed(at)}</span>
@@ -279,7 +261,12 @@ function HeavyRow({
           <span className="min-w-0 max-w-[18rem] truncate @xl:shrink-0 text-sm text-ink">{line.title}</span>
           <span className="hidden min-w-0 truncate text-sm text-ink-faint @xl:block">{line.hint}</span>
         </button>
-        <MilestoneChip milestone={item.milestone} />
+        {item.milestone ? (
+          // Au téléphone, la ligne garde sa place pour le titre.
+          <span className="hidden shrink-0 @sm:inline-flex">
+            <MilestoneChip milestone={item.milestone} to={item.milestone.to} />
+          </span>
+        ) : null}
         <Age at={line.since} />
         {/* Nu, comme le titre : le geste déplie la même ligne, il n'est pas une action à
             part. Au doigt, il garde la cible de 44 px. */}

@@ -5783,7 +5783,6 @@ export const fr: Catalog = {
   "inbox.draft.failed": "Pas validé : {error}",
   "inbox.light.review": "Relire",
   "inbox.light.openPr": "Ouvrir la PR",
-  "inbox.milestone": "Jalon #{number}",
   "inbox.card.review": "Carte #{number} à relire",
   "inbox.pr.ready": "PR #{number} prête à fusionner",
   "inbox.waiting.one": "{count} t’attend",
