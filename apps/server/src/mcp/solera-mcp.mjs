@@ -88,7 +88,7 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, posix, resolve, sep, win32 } from 'node:path'
+import { basename, dirname, join, posix, resolve, sep, win32 } from 'node:path'
 import Database from 'better-sqlite3'
 
 const DB_PATH = process.env.SOLERA_MCP_DB
@@ -393,6 +393,18 @@ const WAKES_PER_HOUR = 6
  * `apps/server/src/projects/image.ts`, que ce module ne peut pas importer.
  */
 const MAX_PROJECT_IMAGE_BYTES = 1024 * 1024
+/**
+ * Plafond d'un artefact : celui des pièces jointes (`MAX_ATTACHMENT_BYTES`, protocole).
+ * Recopié ici, le process n'important rien du protocole ; le serveur refuse de toute façon
+ * au-delà, ce contrôle ne fait que donner le refus avant d'avoir lu le fichier.
+ */
+const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
+/**
+ * Où remettre les octets d'un artefact, et de quel jeton : posés par le pont HTTP pour une
+ * session. Vides ailleurs, et `share_artifact` n'est alors pas au catalogue.
+ */
+const ARTIFACT_URL = process.env.SOLERA_MCP_URL ?? ''
+const ARTIFACT_TOKEN = process.env.SOLERA_MCP_TOKEN ?? ''
 
 function sniffProjectImage(buffer) {
   const head = buffer.subarray(0, 4).toString('latin1')
@@ -1076,6 +1088,26 @@ const ALL_TOOLS = [
     },
   },
   {
+    name: 'share_artifact',
+    description:
+      "Livre un fichier à l'utilisateur : il le voit dans le fil de cette conversation (image, PDF) ou le télécharge, sur ordinateur comme sur téléphone. Réserve-le aux livrables destinés à l'utilisateur — un PDF, un export, une image, un rapport — et ne partage jamais le code que tu as modifié : il se lit dans le dépôt et dans les diffs. Le fichier est copié au moment de l'appel, tel qu'il est : repartage-le après l'avoir modifié. Un seul fichier par appel ; pour en livrer plusieurs, fais-en une archive zip.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: `Chemin absolu du fichier à livrer, ${MAX_ARTIFACT_BYTES / 1024 / 1024} Mo au plus.`,
+        },
+        caption: {
+          type: 'string',
+          maxLength: 500,
+          description: "Une phrase qui dit à l'utilisateur ce qu'est ce fichier. Facultatif.",
+        },
+      },
+      required: ['path'],
+    },
+  },
+  {
     name: 'send_session_message',
     description:
       "Envoie un message à une autre conversation de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera.",
@@ -1482,6 +1514,7 @@ const ALL_TOOLS = [
  */
 const FREE_THREAD_TOOLS = new Set([
   'rename_session',
+  'share_artifact',
   'create_project',
   'move_conversation',
   'read_memory',
@@ -3094,7 +3127,8 @@ const offered = (tool) =>
   (PROPOSE_CARDS || !PROPOSE_CARDS_TOOLS.has(tool.name)) &&
   (tool.name !== 'request_review' || (Boolean(CURRENT_CONVERSATION) && !IS_REVIEWER)) &&
   (tool.name !== 'submit_review' || IS_REVIEWER) &&
-  (DESIGN_SYSTEM_STATE !== '' || !DESIGN_SYSTEM_TOOLS.has(tool.name))
+  (DESIGN_SYSTEM_STATE !== '' || !DESIGN_SYSTEM_TOOLS.has(tool.name)) &&
+  ((ARTIFACT_URL !== '' && ARTIFACT_TOKEN !== '') || tool.name !== 'share_artifact')
 
 const text = (value) => ({ content: [{ type: 'text', text: value }] })
 
@@ -4022,6 +4056,62 @@ async function callTool(name, args) {
       provisional
         ? "Image du projet posée, marquée provisoire : les sessions suivantes se verront rappeler de la remplacer quand le projet aura un vrai logo."
         : 'Image du projet mise à jour.',
+    )
+  }
+
+  if (name === 'share_artifact') {
+    const path = typeof args?.path === 'string' ? args.path.trim() : ''
+    if (!path) return { ...text('Le paramètre `path` est requis.'), isError: true }
+    if (!ARTIFACT_URL || !ARTIFACT_TOKEN) {
+      return { ...text("Cette session ne peut pas livrer de fichier : Solera n'a pas de quoi le recevoir."), isError: true }
+    }
+    const caption = typeof args?.caption === 'string' ? args.caption.trim().slice(0, 500) : ''
+
+    const file = resolve(hostPath(path))
+    let data
+    try {
+      // La taille avant la lecture : un chemin qui désigne par erreur un énorme fichier ne
+      // doit pas passer par la mémoire pour être refusé.
+      const info = statSync(file)
+      if (!info.isFile()) return { ...text(`${seenPath(file)} n'est pas un fichier.`), isError: true }
+      if (info.size === 0) return { ...text(`${seenPath(file)} est vide.`), isError: true }
+      if (info.size > MAX_ARTIFACT_BYTES) {
+        return {
+          ...text(
+            `Fichier trop lourd (${Math.round(info.size / 1024 / 1024)} Mo, ${MAX_ARTIFACT_BYTES / 1024 / 1024} Mo au plus). Compresse-le ou réduis-le, puis recommence.`,
+          ),
+          isError: true,
+        }
+      }
+      data = readFileSync(file)
+    } catch (error) {
+      return { ...text(`Lecture de ${seenPath(file)} impossible : ${error.message}`), isError: true }
+    }
+
+    // Les octets partent, jamais le chemin : le serveur ne lit rien de ce que l'agent désigne.
+    const form = new FormData()
+    form.append('file', new Blob([data]), basename(file))
+    let response
+    try {
+      response = await fetch(`${ARTIFACT_URL}/api/v1/mcp/artifacts${caption ? `?caption=${encodeURIComponent(caption)}` : ''}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ARTIFACT_TOKEN}` },
+        body: form,
+        signal: AbortSignal.timeout(60_000),
+      })
+    } catch (error) {
+      return { ...text(`Solera ne répond pas : ${error.message}`), isError: true }
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null)
+      return { ...text(`Solera a refusé le fichier (${response.status}) : ${(body?.message ?? 'erreur inconnue').replace(/\{(\w+)\}/g, (_, key) => body?.params?.[key] ?? key)}`), isError: true }
+    }
+    const artifact = await response.json()
+    return text(
+      JSON.stringify({
+        artifact,
+        message: `« ${artifact.filename} » est livré : l'utilisateur le voit dans le fil et peut le télécharger.`,
+      }),
     )
   }
 

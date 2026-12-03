@@ -152,6 +152,13 @@ function TreeBody({
         <Fact label={t('travail.drawer.lastUse')}>
           <span className="text-ink-soft">{tree.lastUsedAt !== null ? t('travail.drawer.ago', { age: shortAge(tree.lastUsedAt) }) : '—'}</span>
         </Fact>
+        {tree.keptBecause?.length ? (
+          <Fact label={t('travail.drawer.kept')}>
+            <span className="text-ink-soft" data-tree-kept>
+              {tree.keptBecause.map((reason) => t(`travail.drawer.kept.${reason}`)).join(', ')}
+            </span>
+          </Fact>
+        ) : null}
         <Fact label={t('travail.drawer.path')}>
           <code className="min-w-0 truncate font-mono text-xs text-ink-faint" title={tree.path}>
             {tree.path}

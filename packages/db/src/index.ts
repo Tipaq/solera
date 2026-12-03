@@ -18,6 +18,16 @@ export type Db = BetterSQLite3Database<typeof schema> & { $client: SqliteHandle 
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
 /**
+ * Ouvre une base SQLite qui n'est pas celle de Solera (celles des CLI, au repointage),
+ * sans lui imposer nos pragmas : ni WAL, ni clés étrangères, ni schéma.
+ */
+export function openForeignDatabase(file: string): SqliteHandle {
+  const sqlite = new Database(file, { fileMustExist: true })
+  sqlite.pragma('busy_timeout = 5000')
+  return sqlite
+}
+
+/**
  * Transaction d'écriture, à préférer partout à `db.transaction`.
  *
  * `BEGIN IMMEDIATE` plutôt que le `BEGIN` différé de better-sqlite3 : une transaction

@@ -15,7 +15,7 @@ without the terminal.
 Runs on Linux, on macOS (Apple Silicon), on Windows through WSL2, in Docker or on
 Kubernetes, or as a [desktop app](docs/desktop.md) for Linux, macOS and Windows. An always-on server is recommended for continuity across devices; a
 workstation works too while it stays awake and online.
-[Set up private remote access and agent preview links](docs/remote-access.md).
+[Set up private remote access and agent preview links](docs/remote-access.md). [Move an instance to another machine](docs/moving.md).
 
 <picture>
   <source srcset="site/screenshots/hero-dark.png" media="(prefers-color-scheme: dark)">

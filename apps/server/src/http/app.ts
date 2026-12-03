@@ -62,6 +62,8 @@ import type { GrokAccountHomes } from '../grok-accounts/homes.js'
 import type { GrokLoginService } from '../grok-accounts/login.js'
 import type { GrokAccountStore } from '../grok-accounts/store.js'
 import { registerAttachmentRoutes } from './routes/attachments.js'
+import { registerArtifactRoutes } from './routes/artifacts.js'
+import { ArtifactStore } from '../artifacts/store.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerAuthHooks } from './auth-hooks.js'
 import { registerClaudeSessionRoutes } from './routes/claude-sessions.js'
@@ -247,6 +249,7 @@ export async function buildApp(
   registerApiTokenRoutes(app, ctx, registry)
   registerV1Routes(app, ctx, log, sessions, registry, webhooks)
   registerAttachmentRoutes(app, attachments, ctx)
+  registerArtifactRoutes(app, new ArtifactStore(ctx.db, ctx.config.paths.artifacts), ctx)
   registerPushRoutes(app, push)
   registerDecisionRoutes(app, decisions)
   registerSearchRoutes(app, ctx)

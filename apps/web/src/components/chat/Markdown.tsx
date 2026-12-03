@@ -10,6 +10,7 @@ import { ImageLightbox } from '../panel/ImageView'
 import { openInPanel } from '../WebLink'
 import { useCardRefPreview } from '../board/CardRefPreview'
 import { CodeBlock } from './CodeBlock'
+import { MermaidDiagram } from './MermaidDiagram'
 import { MarkdownTable } from './MarkdownTable'
 import { useSessionReferencePortals } from './SessionReference'
 
@@ -161,6 +162,7 @@ export function Markdown({
         const key = `${segment.kind}-${index}`
 
         if (segment.kind === 'code') {
+          if (segment.language === 'mermaid') return <MermaidDiagram key={key} code={segment.code} name={segment.language} />
           return <CodeBlock key={key} language={segment.language} code={segment.code} />
         }
         if (segment.kind === 'table') {

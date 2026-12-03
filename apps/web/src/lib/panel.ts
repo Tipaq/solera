@@ -239,7 +239,7 @@ export function openPanelOnArrival(path: string, tab?: PanelTab): void {
  * action se joue dans le dossier de la vue, et une tâche s'ouvre dans un terminal du
  * panneau ; c'est une vue du répertoire, absente d'un fil libre comme les quatre autres.
  */
-export type PanelTab = 'files' | 'search' | 'git' | 'terminals' | 'actions' | 'agents' | 'project' | 'web'
+export type PanelTab = 'files' | 'search' | 'git' | 'terminals' | 'actions' | 'agents' | 'project' | 'web' | 'artifact'
 
 /**
  * Onglet affiché et sous-agent consulté.
