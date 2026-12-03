@@ -371,6 +371,26 @@ try {
   await index.getByRole('button', { name: /^Tous/ }).click()
   await page.waitForURL((url) => !url.searchParams.has('arbre'))
   await chips.first().waitFor({ state: 'detached' })
+  // ─── #299 : la fiche fermée, puis un arbre choisi avant que la page ait suivi ──
+  // Le routeur suit l'adresse sous transition : choisir un arbre ne doit pas réécrire le
+  // `?fiche=` du dernier rendu, qui rouvrait la fiche. Les deux gestes partent dans la
+  // même tâche, sans rendu entre eux ; la fiche se ferme par Échap, comme au clavier.
+  const [sheetCard] = await (await context.request.get(`${base}/api/projects/${nimbus.id}/cards`)).json()
+  assert.ok(sheetCard, 'Le jeu d’essai porte une carte')
+  await page.goto(`${base}/p/${nimbus.id}/travail?vue=fil&fiche=${sheetCard.number}`)
+  const sheet = page.getByRole('dialog').filter({ hasText: sheetCard.title })
+  await sheet.waitFor()
+  await index.getByRole('button', { name: new RegExp(`^${short.replace(/[/.]/g, '\\$&')}`) }).waitFor()
+  await page.evaluate((name) => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    ;[...document.querySelectorAll('nav[aria-label="Index des arbres"] button')].find((node) => node.textContent.trim().startsWith(name)).click()
+  }, short)
+  await page.waitForURL((url) => url.searchParams.get('arbre') === tree.path)
+  assert.equal(new URL(page.url()).searchParams.get('fiche'), null, 'L’arbre s’écrit sur l’adresse courante, pas sur celle du dernier rendu')
+  await sheet.waitFor({ state: 'hidden' })
+  await index.getByRole('button', { name: /^Tous/ }).click()
+  await page.waitForURL((url) => !url.searchParams.has('arbre'))
+  await chips.first().waitFor({ state: 'detached' })
   // La puce d'arbre d'une ligne fait la même chose, et se défait au second clic.
   await chip.click()
   await page.waitForURL((url) => url.searchParams.get('arbre') === tree.path)

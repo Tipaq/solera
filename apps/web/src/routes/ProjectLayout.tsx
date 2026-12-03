@@ -7,6 +7,7 @@ import { PlaceShell, type PlaceTab } from '../components/places/PlaceShell'
 import { askingCount, useLiveConversations } from '../lib/activity'
 import { actionsTabBadge } from '../lib/actions-tab'
 import { useActionsStatus } from '../lib/automations-query'
+import { newSessionHref } from '../lib/hrefs'
 import { useSessionRequests } from '../lib/session-requests'
 import { useCards } from '../lib/cards'
 import { useAllConversations } from '../lib/conversations'
@@ -92,7 +93,7 @@ export function ProjectLayout() {
           size="sm"
           aria-label={t('board.newConversation.short')}
           icon={<Plus size={16} />}
-          onClick={() => navigate(`/p/${projectId}/c/new`)}
+          onClick={() => navigate(newSessionHref(projectId))}
         >
           <span className="hidden sm:inline">{t('board.newConversation.short')}</span>
         </Button>

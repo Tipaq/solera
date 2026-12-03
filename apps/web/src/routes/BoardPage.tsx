@@ -14,6 +14,7 @@ import { tintDot } from '../components/board/tints'
 import { CardSheetHost } from '../components/cards/CardSheetHost'
 import { FilterChip, OneLineToolbar, ToolbarSearch } from '../components/toolbar/OneLineToolbar'
 import { DisplayMenu, FilterMenu, MenuCheck, MenuHeading, MenuSegment, type ViewOption } from '../components/toolbar/ToolbarMenus'
+import { useParamWriter } from '../lib/address'
 import { useBoardData } from '../lib/board-data'
 import {
   BOARD_SORTS,
@@ -59,7 +60,8 @@ const VIEW_KEYS: readonly BoardView[] = ['kanban', 'liste', 'geste']
  */
 export function BoardPage() {
   const { projectId } = useParams()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const t = useTranslate()
 
   const { data: projects } = useProjects()
@@ -98,16 +100,12 @@ export function BoardPage() {
     return () => clearTimeout(timer)
   }, [editorCard])
 
-  const writeParams = (edit: (next: URLSearchParams) => void) => {
-    const next = new URLSearchParams(params)
-    edit(next)
-    setParams(next, { replace: true })
-  }
+  const writeParams = (edit: (next: URLSearchParams) => void) => write(edit, { replace: true })
   const showEditor = (number: number | null) =>
     writeParams((next) => (number === null ? next.delete(EDITOR_PARAM) : next.set(EDITOR_PARAM, String(number))))
   /* Un seul tiroir à la fois : la fiche remplace l'éditeur ouvert. */
   const openSheet = (number: number) =>
-    setParams((current) => {
+    write((current) => {
       const next = withSheet(current, number)
       next.delete(EDITOR_PARAM)
       return next

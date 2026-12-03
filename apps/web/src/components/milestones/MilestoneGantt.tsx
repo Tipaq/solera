@@ -6,6 +6,7 @@ import { Badge, EmptyState, cx, useMediaQuery } from '@solera/ui'
 import { cardDestinationHref } from '../../lib/card-destination'
 import { awaitsMe, cardState, isLate, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
 import { formatDay } from '../../lib/format'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import {
   GANTT_HEAD,
@@ -110,7 +111,6 @@ export function MilestoneGantt({
     setFolded(next)
   }
   const hrefOf = (card: CardDto) => cardDestinationHref(projectId, card, { statusOf, search })
-  const milestoneHref = (number: number) => `/p/${projectId}/timeline/${number}`
 
   return (
     <div ref={scroller} data-gantt className="h-full min-h-0 overflow-auto overscroll-contain">
@@ -164,7 +164,7 @@ export function MilestoneGantt({
                           {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                         </button>
                         <Flag size={13} aria-hidden className={cx('shrink-0', launched ? 'text-accent' : 'text-ink-faint')} />
-                        <Link to={milestoneHref(entry.card.number)} className="min-w-0 flex-1 truncate text-sm font-semibold hover:text-accent">
+                        <Link to={milestoneHref(projectId, entry.card.number)} className="min-w-0 flex-1 truncate text-sm font-semibold hover:text-accent">
                           {entry.card.title}
                         </Link>
                         {launched ? <Badge tone="accent">{t('gantt.launched')}</Badge> : null}
@@ -215,7 +215,7 @@ export function MilestoneGantt({
                         members={group.members}
                         scale={scale}
                         now={now}
-                        onOpen={() => navigate(milestoneHref(entry.card.number))}
+                        onOpen={() => navigate(milestoneHref(projectId, entry.card.number))}
                       />
                     ) : null}
                   </div>

@@ -34,6 +34,7 @@ import { NavLink, useMatch, useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { useOpenConversationId } from '../../lib/conversation-route'
 import { currentProjectFocus, setProjectFocus, useProjectFocus } from '../../lib/display-settings'
+import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { NO_PROJECT } from '../../lib/sessions-view'
 import { cutToBudget } from '../../lib/sidebar-budget'
@@ -453,7 +454,7 @@ function ProjectGroup({
           </span>
           <Tooltip label={t('shell.project.newConversation', { name: project.name })}>
             <NavLink
-              to={`/p/${project.id}/c/new`}
+              to={newSessionHref(project.id)}
               onClick={onNavigate}
               aria-label={t('shell.project.newConversation', { name: project.name })}
               className="inline-flex size-7 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-surface-high hover:text-ink pointer-coarse:size-11"
@@ -734,7 +735,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
 
         <Tooltip label={project ? t('shell.project.newConversation', { name }) : t('shell.conversation.new')}>
           <NavLink
-            to={project ? `/p/${project.id}/c/new` : '/c/new'}
+            to={newSessionHref(project?.id)}
             onClick={onNavigate}
             aria-label={project ? t('shell.project.newConversation', { name }) : t('shell.conversation.new')}
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-surface-high hover:text-ink pointer-coarse:size-11"

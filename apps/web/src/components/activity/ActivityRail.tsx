@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { JOURNAL_FAMILY_OF, type AgentKind, type JournalEntryDto, type JournalFamily, type MilestoneRunDto } from '@solera/protocol'
 import { Button, EmptyLine, InlineLoading, cx } from '@solera/ui'
+import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneTag } from '../code/MilestoneChip'
 import { AskInbox } from '../inbox/AskInbox'
@@ -116,7 +117,7 @@ export function ActivityRail({
                       </ul>
                       {milestone || aside ? (
                         <div className="-mt-1.5 flex flex-wrap items-center gap-2 px-3 pb-1.5">
-                          {milestone ? <MilestoneTag milestone={milestone} to={`/p/${model.projectId}/timeline/${milestone.number}`} /> : null}
+                          {milestone ? <MilestoneTag milestone={milestone} to={milestoneHref(model.projectId, milestone.number)} /> : null}
                           {aside}
                         </div>
                       ) : null}
@@ -275,7 +276,7 @@ function EntryText({ entry, model, to, compact = false, aside }: { entry: Journa
           {entry.source ? <span className="min-w-0 truncate">{entry.source}</span> : null}
           {milestone && !delivered ? (
             <span className="relative z-[1] -ml-1 flex min-w-0 shrink">
-              <MilestoneTag milestone={milestone} to={`/p/${model.projectId}/timeline/${milestone.number}`} />
+              <MilestoneTag milestone={milestone} to={milestoneHref(model.projectId, milestone.number)} />
             </span>
           ) : null}
           {aside ? <span className="relative z-[1] flex min-w-0 shrink">{aside}</span> : null}

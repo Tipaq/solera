@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { Banner, EmptyLine, InlineLoading, cx } from '@solera/ui'
+import { useParamWriter } from '../../lib/address'
+import { conversationPath } from '../../lib/conversation-route'
 import { PrTag } from '../code/PrTag'
 import { ServiceMark } from '../code/ServiceMark'
 import { SessionStack } from '../code/SessionStack'
@@ -91,7 +93,7 @@ export function ProjectGitGraph({
     branch: data?.branch ?? null,
     locked: true,
     projectId,
-    onOpenThread: (id) => navigate(`/p/${projectId}/c/${id}`),
+    onOpenThread: (id) => navigate(conversationPath({ id, projectId })),
     onRebase: () => undefined,
   }
   const opened = commit === null ? undefined : nodes.find((node) => node.hash === commit)
@@ -266,7 +268,7 @@ function Annotation({ projectId, entry, served, active, onOpenTree, onSelect }: 
 /** « #n » et « Jalon #m », serrés : la colonne n'a pas la place d'un titre. Ouvre la fiche. */
 function CardMark({ card }: { card: CodeCard | null }) {
   const t = useTranslate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   if (!card) return null
   const title = card.source === 'name'
     ? t('travail.graph.cardDeduced', { number: card.number, title: card.title, deduced: t('travail.commit.cardDeduced') })
@@ -275,7 +277,7 @@ function CardMark({ card }: { card: CodeCard | null }) {
     <span className="flex min-w-0 items-center gap-1 text-xs text-ink-faint">
       <button
         type="button"
-        onClick={() => setParams((current) => withSheet(current, card.number))}
+        onClick={() => write((current) => withSheet(current, card.number))}
         title={title}
         className="shrink-0 rounded tabular-nums text-ink-soft hover:text-ink hover:underline"
       >
@@ -284,7 +286,7 @@ function CardMark({ card }: { card: CodeCard | null }) {
       {card.milestone ? (
         <button
           type="button"
-          onClick={() => setParams((current) => withSheet(current, card.milestone!.number))}
+          onClick={() => write((current) => withSheet(current, card.milestone!.number))}
           title={card.milestone.title}
           className="truncate rounded bg-surface-high px-1 text-micro hover:text-ink"
         >

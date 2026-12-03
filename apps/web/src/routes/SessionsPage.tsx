@@ -13,6 +13,7 @@ import { STATE_WORD, SessionLine, SessionStateDot } from '../components/sessions
 import { DrawerLayer } from '../components/shell/Drawer'
 import { FilterChip, OneLineToolbar, ToolbarSearch, toolbarButtonClass } from '../components/toolbar/OneLineToolbar'
 import { DisplayMenu, FilterMenu, MenuCheck, MenuHeading, MenuSegment, type ViewOption } from '../components/toolbar/ToolbarMenus'
+import { useParamWriter } from '../lib/address'
 import { useArchiveConversation, useDeleteConversation, usePinConversation } from '../lib/conversations'
 import { DetailSurfaceContext } from '../lib/detail-surface'
 import { toggled } from '../lib/filters'
@@ -99,7 +100,8 @@ const COLUMN_LIMIT = 30
 export function SessionsPage() {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const query = useMemo(() => readSessionQuery(params), [params])
   const [view, setView] = useView<View>('sessions', null, VIEW_KEYS)
   const { rows, projects, pending } = useSessionRows()
@@ -108,18 +110,12 @@ export function SessionsPage() {
   // Tenu ici et non dans les colonnes : « Tout » ne coche que ce qu'elles montrent.
   const [unfolded, setUnfolded] = useState<ReadonlySet<StateColumn>>(() => new Set())
 
-  /**
-   * Une retouche de la page, réécrite dans l'adresse sans entrée d'historique.
-   *
-   * Elle part de l'adresse courante et non de celle du dernier rendu, que garde aussi
-   * la forme fonctionnelle de `setParams` : deux coches d'affilée, avant que la page ait
-   * suivi la première, l'effaceraient sinon.
-   */
-  const change = (edit: (current: SessionQuery) => Partial<SessionQuery>) => {
-    const latest = new URLSearchParams(window.location.search)
-    const current = readSessionQuery(latest)
-    setParams(writeSessionQuery(latest, { ...current, ...edit(current) }), { replace: true })
-  }
+  /** Une retouche de la page, réécrite dans l'adresse sans entrée d'historique. */
+  const change = (edit: (current: SessionQuery) => Partial<SessionQuery>) =>
+    write((latest) => {
+      const current = readSessionQuery(latest)
+      return writeSessionQuery(latest, { ...current, ...edit(current) })
+    }, { replace: true })
   const update = (patch: Partial<SessionQuery>) => change(() => patch)
   const filter = (edit: (current: SessionFilters) => Partial<SessionFilters>) =>
     change((current) => ({ filters: { ...current.filters, ...edit(current.filters) } }))

@@ -47,6 +47,7 @@ import { formatAge } from '../../lib/format'
 import { relativeDate } from '../../lib/dates'
 import { PR_TONE } from '../../lib/code-model'
 import { conversationPath } from '../../lib/conversation-route'
+import { milestoneHref, newSessionHref } from '../../lib/hrefs'
 import { pluralOf, useTranslate } from '../../lib/i18n'
 import { beaconOf, beaconProgress, beaconWaves, currentWave } from '../../lib/milestone-beacon'
 import { useLiveCardStatuses, useMilestones } from '../../lib/milestones'
@@ -471,7 +472,7 @@ function SessionCard({ card, projectId, conversationId, statusOf, onOpen, fail }
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
           <span className="inline-flex items-center gap-1.5"><ColumnDot column={card.column} />{columnLabel(card.column)}</span>
           {card.parent ? (
-            <button type="button" onClick={() => navigate(`/p/${projectId}/timeline/${card.parent!.number}`)} className="inline-flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
+            <button type="button" onClick={() => navigate(milestoneHref(projectId, card.parent!.number))} className="inline-flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
               <Flag size={12} aria-hidden className="shrink-0 text-ink-faint" />
               <span className="truncate">#{card.parent.number} {card.parent.title}</span>
             </button>
@@ -706,7 +707,7 @@ function CurrentMilestone({ projectId, current }: { projectId: string; current: 
   return (
     <section aria-label={t('panel.project.milestone')}>
       <PanelGroup title={t('panel.project.milestone')} aside={<span className="tabular-nums text-ink-faint">{progress.done}/{progress.total}</span>} />
-      <button type="button" onClick={() => navigate(`/p/${projectId}/timeline/${milestone.card.number}`)} className={panelRowClass}>
+      <button type="button" onClick={() => navigate(milestoneHref(projectId, milestone.card.number))} className={panelRowClass}>
         <PanelStatusIcon icon={<Flag size={14} aria-hidden />} dot={milestone.maturity === 'launched' ? 'accent' : undefined} />
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{milestone.card.title}</span>
         <ArrowUpRight size={13} aria-hidden className="shrink-0 text-ink-faint opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
@@ -785,7 +786,7 @@ function ReadyCards({ projectId, cards, statusOf, onOpen }: {
               </button>
               <button
                 type="button"
-                onClick={() => navigate(`/p/${projectId}/c/new?card=${card.id}`)}
+                onClick={() => navigate(newSessionHref(projectId, { card: card.id }))}
                 className={cx(panelGestureClass, 'shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100')}
               >
                 <Play size={12} aria-hidden /> {t('panel.project.launch')}

@@ -1,6 +1,7 @@
 import { FolderOpen } from 'lucide-react'
 import { Link, Navigate } from 'react-router-dom'
 import { conversationPath } from '../lib/conversation-route'
+import { newSessionHref } from '../lib/hrefs'
 import { useProjects } from '../lib/projects'
 import { useAllConversations } from '../lib/conversations'
 import { useCurrentUser } from '../lib/session'
@@ -33,7 +34,7 @@ export function HomePage() {
   if (recent) return <Navigate to={conversationPath(recent)} replace />
 
   const first = projects?.[0]
-  if (first) return <Navigate to={`/p/${first.id}/c/new`} replace />
+  if (first) return <Navigate to={newSessionHref(first.id)} replace />
 
   // Sans projet et sans fil : on ouvre quand même une conversation, parce que c'est ce
   // dont on a besoin pour poser une question. Créer un projet reste proposé, mais ce

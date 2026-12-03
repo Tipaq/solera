@@ -1,5 +1,8 @@
 import type { AgentKind, CardDto, ProjectDto, ProjectPullRequestDto } from '@solera/protocol'
 import type { LiveConversation } from './activity'
+import { cardHref } from './card-refs'
+import { conversationPath } from './conversation-route'
+import { milestoneHref } from './hrefs'
 import type { SessionRequest } from './session-request-summary'
 import { threadState } from './signals'
 
@@ -161,11 +164,11 @@ export function buildInbox(input: InboxInput): InboxItem[] {
           ? {
               number: conversation.milestone.number,
               title: conversation.milestone.title,
-              to: `/p/${projectId}/timeline/${conversation.milestone.number}`,
+              to: milestoneHref(projectId, conversation.milestone.number),
             }
           : null,
       cardNumber: conversation.card?.number ?? null,
-      threadPath: projectId ? `/p/${projectId}/c/${conversation.id}` : `/c/${conversation.id}`,
+      threadPath: conversationPath({ id: conversation.id, projectId }),
       request,
       canDecide: conversation.isOwner,
     }]
@@ -182,7 +185,7 @@ export function buildInbox(input: InboxInput): InboxItem[] {
       project: projectName(card.projectId),
       projectId: card.projectId,
       number: card.number,
-      to: `/p/${card.projectId}/board?carte=${card.number}`,
+      to: cardHref(card.projectId, card.number),
       external: false,
       since: card.columnSince,
     }))

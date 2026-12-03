@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TurnCheckpoint } from '../../lib/chat-fold'
+import { conversationPath } from '../../lib/conversation-route'
 import { clearCheckpoint, usePanelCheckpoint } from '../../lib/panel'
 import { decodeScope, type WorkspaceScope } from '../../lib/workspace-scope'
 import { RestoreCheckpointDialog } from '../chat/RestoreCheckpointDialog'
@@ -145,7 +146,7 @@ export const GitPane = memo(function GitPane({
   }, [turnRunning])
 
   const openThread = (id: string): void => {
-    if (projectId) navigate(`/p/${projectId}/c/${id}`)
+    if (projectId) navigate(conversationPath({ id, projectId }))
   }
 
   // Le fil où écrire pour passer la main à l'agent : il n'y en a pas en portée

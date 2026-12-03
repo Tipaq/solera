@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
+import { useParamWriter } from '../../lib/address'
 import { sheetNumber, withSheet } from '../../lib/card-sheet'
 import { useCards } from '../../lib/cards'
 import { CardSheet } from './CardSheet'
@@ -12,7 +13,8 @@ import { CardSheet } from './CardSheet'
  * page en a un (voir `Detail`).
  */
 export function CardSheetHost({ projectId, back }: { projectId: string; back?: string }) {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const { data: cards } = useCards(projectId)
   const wanted = sheetNumber(params)
   const card = wanted === null ? undefined : cards?.find((entry) => entry.number === wanted)
@@ -27,8 +29,8 @@ export function CardSheetHost({ projectId, back }: { projectId: string; back?: s
       projectId={projectId}
       card={shown}
       back={back}
-      onClose={() => setParams((current) => withSheet(current, null))}
-      onSelect={(number) => setParams((current) => withSheet(current, number))}
+      onClose={() => write((current) => withSheet(current, null))}
+      onSelect={(number) => write((current) => withSheet(current, number))}
     />
   )
 }

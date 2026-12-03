@@ -2,6 +2,7 @@ import { ArrowUpRight, ChevronRight, Cloud, FileDiff, FolderPlus, GitBranch, Git
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, cx } from '@solera/ui'
+import { newSessionHref } from '../../lib/hrefs'
 import { BranchDiffDrawer } from '../code/BranchDiffDrawer'
 import { CardRef } from '../code/CardRef'
 import { BranchDot } from '../code/VerdictDot'
@@ -44,7 +45,7 @@ export function useBranchActions(projectId: string, branch: BranchInfo) {
   const open = async (then: 'stay' | 'session') => {
     try {
       const tree = await create.mutateAsync({ name: branch.name, baseRef: branch.remoteOnly ? `${REMOTE}/${branch.name}` : 'HEAD' })
-      if (then === 'session') navigate(`/p/${projectId}/c/new?worktree=${tree.id}`)
+      if (then === 'session') navigate(newSessionHref(projectId, { worktree: tree.id }))
       else say(t('travail.branchLane.opened', { branch: branch.name }))
     } catch (error) {
       say(errorText(error), 'critical')

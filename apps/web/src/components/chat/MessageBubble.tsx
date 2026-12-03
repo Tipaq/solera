@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { parseSessionMessage, type ContentBlock, type SessionMessageEnvelope } from '@solera/protocol'
 import { formatBytes, formatTimestamp } from '../../lib/format'
 import { renderableBlocks, type MessageItem } from '../../lib/chat-fold'
+import { conversationPath } from '../../lib/conversation-route'
 import { locale, useTranslate } from '../../lib/i18n'
 import { cx } from '@solera/ui'
 import { ImageThumbnail } from '../ImageThumbnail'
@@ -205,7 +206,7 @@ function PeerMessage({
           {/* Un commentaire d'issue vient de l'outil, pas d'une conversation à ouvrir. */}
           {projectId && envelope.kind !== 'issue_comment' ? (
             <Link
-              to={`/p/${projectId}/c/${envelope.from}`}
+              to={conversationPath({ id: envelope.from, projectId })}
               title={t('message.peer.open')}
               className="min-w-0 truncate font-medium text-ink hover:text-accent hover:underline"
             >

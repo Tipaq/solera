@@ -26,8 +26,10 @@ import { TreeDrawer } from '../components/travail/TreeDrawer'
 import { isActiveFilter, matchesActivity, parseActivityFilter } from '../lib/activity-groups'
 import { sessionBars, timelineWindow, type TimelineWindow } from '../lib/activity-timeline'
 import type { ActivityRow } from '../lib/activity-rows'
+import { useParamWriter } from '../lib/address'
 import { formatBytes } from '../lib/format'
 import { isCleanable, shortBranch, type BranchInfo, type TreeRow } from '../lib/code-model'
+import { newSessionHref } from '../lib/hrefs'
 import { locale, useTranslate, type MessageKey, pluralOf } from '../lib/i18n'
 import type { InboxItem } from '../lib/inbox'
 import { useAutomations } from '../lib/automations-query'
@@ -138,7 +140,8 @@ const PERIOD_DAYS: Record<Period, number> = { today: 1, '7': 7, '30': 30 }
 
 function TravailPage({ projectId, project }: { projectId: string; project: ProjectDto }) {
   const t = useTranslate()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const hasGit = Boolean(project.git)
 
   const views: ViewOption<TravailView>[] = TRAVAIL_VIEWS.filter((key) => VIEW_ICONS[key] && (hasGit || WITHOUT_GIT.includes(key))).map((key) => ({
@@ -157,15 +160,10 @@ function TravailPage({ projectId, project }: { projectId: string; project: Proje
   const targetKey = params.get(TARGET_PARAM)
   const target = useMemo(() => targetOf(targetKey, code.trees, branches, travail.scopes), [targetKey, code.trees, branches, travail.scopes])
   const setTarget = (key: string | null) =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        if (key) next.set(TARGET_PARAM, key)
-        else next.delete(TARGET_PARAM)
-        return next
-      },
-      { replace: true },
-    )
+    write((next) => {
+      if (key) next.set(TARGET_PARAM, key)
+      else next.delete(TARGET_PARAM)
+    }, { replace: true })
   const toggleTarget = (key: string) => setTarget(key === targetKey ? null : key)
   // Une arrivée filtrée (`?etat=`, depuis l'Aperçu) remplace les filtres retenus, puis
   // quitte l'adresse : ensuite, ce sont des filtres comme les autres.
@@ -174,15 +172,10 @@ function TravailPage({ projectId, project }: { projectId: string; project: Proje
     if (arrival === null) return
     const imposed = arrivalFilters(arrival)
     if (imposed) setFilters(imposed)
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        next.delete(STATE_PARAM)
-        return next
-      },
-      { replace: true },
-    )
-  }, [arrival, setFilters, setParams])
+    write((next) => {
+      next.delete(STATE_PARAM)
+    }, { replace: true })
+  }, [arrival, setFilters, write])
   const set = (patch: Partial<TravailFilters>) => setFilters({ ...filters, ...patch })
   const clearAll = () => {
     setFilters(NO_FILTERS)
@@ -736,7 +729,7 @@ function NewSession({ projectId, trees }: { projectId: string; trees: TreeRow[] 
           <MenuItem
             key={tree.key}
             icon={tree.root ? <FolderGit2 size={14} /> : <GitBranch size={14} />}
-            onSelect={() => navigate(tree.root || !tree.id ? `/p/${projectId}/c/new` : `/p/${projectId}/c/new?worktree=${tree.id}`)}
+            onSelect={() => navigate(newSessionHref(projectId, { worktree: tree.root ? null : tree.id }))}
           >
             <span className="flex min-w-0 items-center gap-2">
               <span className="min-w-0 flex-1 truncate font-mono">{tree.root ? t('travail.session.root', { branch: name }) : shortBranch(name)}</span>
@@ -746,7 +739,7 @@ function NewSession({ projectId, trees }: { projectId: string; trees: TreeRow[] 
         )
       })}
       <MenuSeparator />
-      <MenuItem icon={<Plus size={14} />} onSelect={() => navigate(`/p/${projectId}/c/new`)}>
+      <MenuItem icon={<Plus size={14} />} onSelect={() => navigate(newSessionHref(projectId))}>
         {t('travail.session.newTree')}
       </MenuItem>
     </Menu>

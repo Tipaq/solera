@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 import type { SessionTone, TreeSession } from '../../lib/code-model'
+import { conversationPath } from '../../lib/conversation-route'
 import { useTranslate } from '../../lib/i18n'
 import { AgentIcon } from '../AgentIcon'
 
@@ -19,7 +20,7 @@ export function SessionStack({ projectId, sessions, max = 3 }: { projectId: stri
       {sessions.slice(0, max).map((session) => (
         <Link
           key={session.id}
-          to={`/p/${projectId}/c/${session.id}`}
+          to={conversationPath({ id: session.id, projectId })}
           title={t('code.session.title', { title: session.title, state: t(`code.session.${session.tone}`) })}
           onClick={(event) => event.stopPropagation()}
           className="relative inline-flex size-6 items-center justify-center rounded-full bg-surface-high hover:bg-line"

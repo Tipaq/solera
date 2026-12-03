@@ -1,8 +1,10 @@
 import { ArrowUpRight, FolderGit2, GitPullRequest } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import type { AgentKind, CardDto, ConversationDto, ConversationStatus } from '@solera/protocol'
 import { EmptyLine, InlineLoading, cx } from '@solera/ui'
+import { useParamWriter } from '../../lib/address'
+import { conversationPath } from '../../lib/conversation-route'
 import { AgentIcon } from '../AgentIcon'
 import { AskInbox } from '../inbox/AskInbox'
 import { useCommitDetail, useCommitTurn } from '../panel/git/queries'
@@ -64,7 +66,7 @@ export function CommitSessions({
   onOpenTree: (key: string) => void
 }) {
   const t = useTranslate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   const { data: detail, isPending } = useCommitDetail(scope, hash)
   const { data: turn, isPending: turnPending } = useCommitTurn(scope, hash)
 
@@ -89,7 +91,7 @@ export function CommitSessions({
     })
   }, [turn, detail, tree, sources.scopes, card, byId])
 
-  const openSheet = (number: number) => setParams((current) => withSheet(current, number))
+  const openSheet = (number: number) => write((current) => withSheet(current, number))
 
   return (
     <div className="flex flex-col gap-4 border-b border-line px-4 py-4">
@@ -114,7 +116,7 @@ export function CommitSessions({
                   agent={conversation?.agent ?? null}
                   status={status}
                   at={conversation?.updatedAt ?? null}
-                  href={`/p/${projectId}/c/${session.id}`}
+                  href={conversationPath({ id: session.id, projectId })}
                 >
                   {status === 'awaiting_input' && replies.length > 0 ? <AskInbox items={replies} bare /> : null}
                 </SessionLine>

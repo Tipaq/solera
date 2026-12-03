@@ -1,7 +1,8 @@
-import { useSearchParams } from 'react-router-dom'
 import { cx } from '@solera/ui'
+import { useParamWriter } from '../../lib/address'
 import { withSheet } from '../../lib/card-sheet'
 import type { CodeCard } from '../../lib/code-model'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { MilestoneChip } from './MilestoneChip'
 
@@ -16,7 +17,7 @@ import { MilestoneChip } from './MilestoneChip'
  */
 export function CardRef({ projectId, card, size = 'xs', className }: { projectId: string; card: CodeCard; size?: 'xs' | 'sm'; className?: string }) {
   const t = useTranslate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   const deduced = card.source === 'name'
   return (
     <span className={cx('relative z-[1] flex min-w-0 items-center gap-1.5', size === 'sm' ? 'text-sm text-ink' : 'text-xs text-ink-faint', className)}>
@@ -24,7 +25,7 @@ export function CardRef({ projectId, card, size = 'xs', className }: { projectId
         type="button"
         onClick={(event) => {
           event.stopPropagation()
-          setParams((current) => withSheet(current, card.number))
+          write((current) => withSheet(current, card.number))
         }}
         title={deduced ? t('code.card.deduced') : card.title}
         className="min-w-0 truncate rounded text-left underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
@@ -32,7 +33,7 @@ export function CardRef({ projectId, card, size = 'xs', className }: { projectId
         <span className={cx('tabular-nums', size === 'sm' && 'text-ink-faint')}>#{card.number}</span> {card.title}
         {deduced ? <span className="sr-only"> — {t('code.card.deduced')}</span> : null}
       </button>
-      {card.milestone ? <MilestoneChip milestone={card.milestone} to={`/p/${projectId}/timeline/${card.milestone.number}`} /> : null}
+      {card.milestone ? <MilestoneChip milestone={card.milestone} to={milestoneHref(projectId, card.milestone.number)} /> : null}
     </span>
   )
 }

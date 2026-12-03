@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from './api'
 import { canDiffTree, canRebaseTree, liveSessionId, treeSessionId, type TreeFields } from './code-model'
+import { conversationPath } from './conversation-route'
 import { sendMessage } from './conversations'
 import { useTranslate } from './i18n'
 import { openGitPanel, openPanelOnArrival } from './panel'
@@ -30,7 +31,7 @@ export function useTreeDiff(projectId: string): (tree: TreeTarget) => void {
     (tree: TreeTarget) => {
       const sessionId = treeSessionId(tree)
       if (sessionId) {
-        const path = `/p/${projectId}/c/${sessionId}`
+        const path = conversationPath({ id: sessionId, projectId })
         openPanelOnArrival(path, 'git')
         navigate(path)
         return

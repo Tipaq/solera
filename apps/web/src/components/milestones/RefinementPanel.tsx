@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { CardDraft, CardDto, CardRefinementDetailDto, RefinementState } from '@solera/protocol'
 import { Button, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
 import { useLiveStatus } from '../../lib/conversation-status'
 import { useAllConversations } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
@@ -93,7 +94,7 @@ export function RefinementPanel({ projectId, entry }: { projectId: string; entry
         <span className="ml-auto flex items-center gap-2">
           {session ? (
             <Link
-              to={`/p/${projectId}/c/${session.conversationId}`}
+              to={conversationPath({ id: session.conversationId, projectId })}
               className="inline-flex h-11 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover md:h-9 pointer-coarse:h-11"
             >
               {t('milestone.refine.open')} <ArrowUpRight size={14} aria-hidden />

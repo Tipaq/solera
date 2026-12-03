@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useParamWriter } from './address'
 import { VIEW_PARAM, resolveView, viewStorageKey } from './view-pref'
 import { storage } from './storage'
 
@@ -10,22 +11,19 @@ import { storage } from './storage'
  * rejouer les vues essayées.
  */
 export function useView<K extends string>(scope: string, projectId: string | null | undefined, keys: readonly K[]): [K, (next: K) => void] {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const key = viewStorageKey(scope, projectId ?? null)
   const view = resolveView(params.get(VIEW_PARAM), storage.local.get(key), keys)
   const setView = useCallback(
     (next: K) => {
       // Stockage refusé (navigation privée) : la vue tient encore par l'adresse.
       storage.local.set(key, next)
-      // De l'adresse courante, pas de celle du dernier rendu que passe la forme
-      // fonctionnelle de `setParams` : le routeur suit l'adresse sous transition, et une
-      // vue choisie juste après un autre réglage de l'adresse l'aurait défait (#296).
-      // Sous un MemoryRouter (les stories), `window.location` n'est pas son adresse (#297).
-      const latest = new URLSearchParams(window.location.search)
-      latest.set(VIEW_PARAM, next)
-      setParams(latest, { replace: true })
+      write((latest) => {
+        latest.set(VIEW_PARAM, next)
+      }, { replace: true })
     },
-    [setParams, key],
+    [write, key],
   )
   return [view, setView]
 }

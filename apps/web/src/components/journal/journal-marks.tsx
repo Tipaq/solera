@@ -1,6 +1,8 @@
 import { BookOpen, CircleCheck, CircleDot, Clock, GitBranch, MessagesSquare, StickyNote } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { JournalEntryDto, JournalKind } from '@solera/protocol'
+import { cardHref } from '../../lib/card-refs'
+import { conversationPath } from '../../lib/conversation-route'
 
 /*
  * Les marques d'une ligne d'événement, communes à tout ce qui montre le journal : son
@@ -41,7 +43,7 @@ export function journalIconTone(entry: JournalEntryDto): string {
  * tir. La carte ensuite, par le board, qui sait déjà ouvrir son panneau sur un numéro.
  */
 export function journalDestination(entry: JournalEntryDto): string | null {
-  if (entry.conversationId) return `/p/${entry.projectId}/c/${entry.conversationId}`
-  if (entry.cardNumber !== null) return `/p/${entry.projectId}/board?carte=${entry.cardNumber}`
+  if (entry.conversationId) return conversationPath({ id: entry.conversationId, projectId: entry.projectId })
+  if (entry.cardNumber !== null) return cardHref(entry.projectId, entry.cardNumber)
   return null
 }

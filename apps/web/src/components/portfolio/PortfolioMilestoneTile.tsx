@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 import { relativeDate } from '../../lib/dates'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { milestoneBar } from '../../lib/milestone-horizon'
 import { maturityTooltip } from '../../lib/milestone-model'
@@ -19,7 +20,7 @@ export function PortfolioMilestoneTile({ row: { project, entry }, now = Date.now
   const due = entry.card.dueAt
   return (
     <Link
-      to={`/p/${project.id}/timeline/${entry.card.number}`}
+      to={milestoneHref(project.id, entry.card.number)}
       title={maturityTooltip(entry, t)}
       className={cx(
         'flex flex-col gap-2 rounded-xl border bg-surface/40 p-3 transition-colors hover:border-line-strong',

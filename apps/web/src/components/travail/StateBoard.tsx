@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { EmptyLine, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { TreeChip } from '../code/TreeChip'
@@ -86,7 +87,7 @@ function SessionCard({ row, tone, model }: { row: ActivityRow; tone: Tone; model
   const card = conversation.card
   return (
     <Link
-      to={`/p/${model.projectId}/c/${conversation.id}`}
+      to={conversationPath({ id: conversation.id, projectId: model.projectId })}
       className="flex min-w-0 flex-col gap-1 rounded-lg bg-canvas px-2.5 py-2 ring-1 ring-line transition-shadow hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent"
     >
       <span className="flex min-w-0 items-center gap-2">

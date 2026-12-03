@@ -23,18 +23,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocation, useNavigate } from 'react-router-dom'
 import { SEARCH_MIN_QUERY, type ConversationDto, type FuzzyField, type ProjectActionDto } from '@solera/protocol'
 import { actionView, describeActionState, useActions, useRunAction } from '../lib/actions'
+import { cardHref } from '../lib/card-refs'
 import { useCardSearch } from '../lib/cards'
 import { conversationPath } from '../lib/conversation-route'
 import { useAllConversations } from '../lib/conversations'
+import { newSessionHref } from '../lib/hrefs'
 import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useInstance } from '../lib/instance'
+import { newActionHref, projectActionsHref } from '../lib/portfolio-actions'
 import { useProjects } from '../lib/projects'
 import { describeTransport, useMcpServers } from '../lib/mcp'
 import { fileFields, rankByFields, usePaletteCatalog, usePaletteFiles } from '../lib/palette'
 import { splitExcerpt, useMessageSearch } from '../lib/search'
 import { useSchedules } from '../lib/schedules'
 import { sessionsHref } from '../lib/sessions-view'
-import { NEW_PARAM } from '../lib/place'
 import { useCurrentUser } from '../lib/session'
 import { openSettings } from '../lib/settings-dialog'
 import { openTab } from '../lib/editor-tabs'
@@ -224,7 +226,7 @@ export function CommandPalette({
         label: t('palette.action.newConversation'),
         // Sans projet sous les yeux, c'est un fil libre : il n'appartient à rien, et
         // c'est le défaut depuis la carte #14. Plus besoin de retomber sur l'accueil.
-        run: () => go(projectId ? `/p/${projectId}/c/new` : '/c/new'),
+        run: () => go(newSessionHref(projectId)),
       },
       {
         key: 'cmd-new-project',
@@ -257,7 +259,7 @@ export function CommandPalette({
         icon: <CalendarPlus size={14} />,
         label: t('palette.action.schedule'),
         // L'onglet Actions s'ouvre sur le choix de ce qu'on planifie.
-        run: () => go(`/p/${projectId}/actions?${NEW_PARAM}=planifier`),
+        run: () => go(newActionHref(projectId, 'schedule')),
       })
       entries.push({
         key: 'cmd-board',
@@ -410,7 +412,7 @@ export function CommandPalette({
         icon: <SquareKanban size={14} />,
         label: `#${card.number} ${card.title}`,
         meta: projectNames.get(card.projectId),
-        run: () => go(`/p/${card.projectId}/board?carte=${card.number}`),
+        run: () => go(cardHref(card.projectId, card.number)),
       }))
 
     /**
@@ -583,7 +585,7 @@ export function CommandPalette({
       label: task.name,
       // Une tâche sans projet ne se lit que sur la page Planifiées, qui les porte toutes.
       meta: task.projectId ? projectNames.get(task.projectId) : t('destination.none'),
-      run: () => go(task.projectId ? `/p/${task.projectId}/actions` : '/schedules'),
+      run: () => go(task.projectId ? projectActionsHref(task.projectId) : '/schedules'),
     }))
 
     // Un skill global n'a pas de projet ; celui d'un projet qu'on ne voit plus (archivé

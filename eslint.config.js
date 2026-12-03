@@ -32,4 +32,20 @@ export default [
       'react-hooks/exhaustive-deps': 'warn',
     },
   },
+  // Le setter de `useSearchParams` part des paramètres du dernier rendu : un geste qui
+  // suit un autre de près réécrivait ce que l'autre venait de changer (#348). L'adresse
+  // s'écrit par `useParamWriter` (`apps/web/src/lib/address.ts`), et le typecheck ne
+  // voit pas la différence.
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "VariableDeclarator[init.callee.name='useSearchParams'] > ArrayPattern.id[elements.length>1]",
+          message: "Écrire l'adresse par useParamWriter (lib/address.ts), qui part de l'adresse courante.",
+        },
+      ],
+    },
+  },
 ]
