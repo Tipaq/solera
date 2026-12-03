@@ -137,28 +137,11 @@ const ALLOWED_PROJECTS = (process.env.SOLERA_MCP_PROJECTS ?? '')
 const FILING = process.env.SOLERA_MCP_FILING === '1'
 
 /**
- * Portée de rangement de carte, accordée conversation par conversation : à faux,
- * `request_card_change` n'est pas listé du tout.
- *
- * Distincte de `FILING` et pas une part de lui : ranger un projet agit au-dessus du
- * projet, proposer le déplacement d'une carte défait un choix qu'une personne a posé
- * dedans. Le critère qui sépare les familles est en tête de
- * `packages/protocol/src/agent-config.ts`.
- */
-const CARD_FILING = process.env.SOLERA_MCP_CARD_FILING === '1'
-
-/**
  * Portée « Décisions », accordée conversation par conversation : à faux,
  * `request_decision` n'est pas listé du tout. Le délai maximal, lui, est relu par le
  * daemon dans la configuration de la session : ce process n'a rien à en savoir.
  */
 const DECISIONS = process.env.SOLERA_MCP_DECISIONS === '1'
-
-/**
- * `propose_cards`, réglé depuis #120 comme les autres demandes à Solera : à faux, l'outil
- * n'est pas listé. Une session de découpage (#70) l'a toujours, c'est son seul objet.
- */
-const PROPOSE_CARDS = process.env.SOLERA_MCP_PROPOSE_CARDS === '1'
 
 /**
  * Le fichier d'état du Storybook du design system lié, que le daemon tient à jour
@@ -254,35 +237,11 @@ const COLUMN_LABELS = {
 const CARD_LIMIT = 40
 
 /**
- * Cartes qu'une seule demande de changement peut porter.
- *
- * Une liste existe pour le cas qui a ouvert la carte #54 — treize cartes finies restées
- * en « en cours » — et vingt la couvre largement. Au-delà, ce n'est plus une proposition
- * qu'une personne relit avant de cliquer, c'est un lot qu'elle accorde sans le lire.
+ * Borne des sous-tâches, d'accord avec `MAX_SUBTASKS` de
+ * `apps/server/src/sessions/card-gestures.ts`. Ne sert plus qu'à `create_card` en mode
+ * global, que le serveur ne sert pas encore lui-même (#364).
  */
-const MAX_CARD_CHANGES = 20
-
-/**
- * Les colonnes où `move_card` range la carte de la conversation, sans clic. Doit rester
- * d'accord avec `AGENT_CARD_COLUMNS` de `apps/server/src/sessions/agent-requests.ts`,
- * qui en est l'autorité.
- */
-const AGENT_CARD_COLUMNS = ['todo', 'in_progress', 'review']
-
-/**
- * Ce que `move_card` accepte : ces colonnes, plus « à préciser », un état de « à faire ».
- * D'accord avec `AGENT_CARD_TARGETS` du même fichier du daemon.
- */
-const AGENT_CARD_TARGETS = [...AGENT_CARD_COLUMNS, 'to_clarify']
-
-/**
- * Bornes des gestes sur la carte, d'accord avec `apps/server/src/sessions/card-gestures.ts`,
- * qui les tient. Ici pour les dire à l'agent.
- */
-const MAX_PRECISION_CHARS = 4000
 const MAX_SUBTASKS = 30
-/** D'accord avec `MAX_DRAFT_CARDS` de `packages/protocol/src/card-draft.ts`. */
-const MAX_DRAFT_CARDS = 20
 
 /** Une description entière peut faire des pages ; le board n'en rend qu'un aperçu. */
 const CARD_EXCERPT_CHARS = 160
@@ -312,16 +271,6 @@ const REQUEST_WAIT_MS = {
   // Le temps que le daemon valide et dépose la demande, pas celui que l'utilisateur met
   // à l'accorder : l'outil rend la main dès que la demande est posée.
   move_conversation: 15000,
-  // Une clôture (#69) juge les worktrees de la carte et lit sa PR sur la forge avant de
-  // déposer : quelques secondes de git et un appel à `gh`.
-  request_card_change: 60000,
-  move_card: 15000,
-  append_card_description: 15000,
-  edit_subtasks: 15000,
-  promote_subtask: 15000,
-  link_card: 15000,
-  relate_cards: 15000,
-  propose_cards: 15000,
   rename_session: 15000,
   request_decision: 15000,
   // Lire la PR sur la forge, puis démarrer le CLI de la session de revue.
@@ -617,26 +566,6 @@ const ALL_TOOLS = [
     },
   },
   {
-    name: 'move_card',
-    description:
-      "Range la carte de cette conversation, sans demander : à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review). Fais-le de toi-même quand ton travail change d'étape — « à préciser » quand la carte ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand tu as fini et qu'une personne doit relire (une PR ouverte, par exemple). « À préciser » n'est pas une colonne mais un état de « à faire » : la carte y retourne, et en ressort quand tu la passes en cours. Seulement ta carte : « terminé » et « abandonné » sont des verdicts qu'une personne pose, et une carte qui y est ne bouge plus. Pour ceux-là, ou pour la carte d'une autre session, propose le changement avec request_card_change. Le déplacement laisse une note sur la carte, signée de cette session.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        column: {
-          type: 'string',
-          enum: AGENT_CARD_TARGETS,
-          description: 'Où la ranger : todo (à faire), to_clarify (à préciser), in_progress (en cours) ou review (à vérifier).',
-        },
-        reason: {
-          type: 'string',
-          description: "Pourquoi, en une phrase, ajoutée à la note : « PR #34 ouverte », par exemple. Facultatif.",
-        },
-      },
-      required: ['column'],
-    },
-  },
-  {
     name: 'create_card',
     description:
       "Ouvre une carte dans la colonne « à faire » du board de ce projet, complète d'un coup : sa parente, son échéance, ses sous-tâches et ses liens « bloque ». Sert à noter un travail qui sort du sujet de cette conversation, pour qu'il ne se perde pas — un bug croisé en route, une dette repérée, une suite que l'utilisateur a évoquée —, et à découper un chantier : une carte enfant de la tienne (`parent`) pour une étape qui mérite sa propre session. C'est le geste par défaut pour ce que tu découvres seul ; ne lance une session (start_session) que si l'utilisateur l'a demandé. Appelle list_cards avant, pour ne pas doubler une carte qui existe. Une sous-tâche cochable est un petit pas de la même session ; une carte enfant, un travail à part.",
@@ -677,136 +606,6 @@ const ALL_TOOLS = [
         },
       },
       required: ['title'],
-    },
-  },
-  {
-    name: 'append_card_description',
-    description:
-      "Complète la description de la carte de cette conversation, sans réécrire ce qui précède : ton texte part en fin, dans une section « Précisions », daté et signé de cette session, et une note sur la carte le dit. Sert quand le cahier des charges a bougé en route — une réponse de l'utilisateur qui tranche une question, une contrainte découverte qui change ce qui est attendu — et que la session suivante doit le lire dans la description plutôt que de le chercher dans les notes. Pas pour un compte rendu de ce que tu as fait : c'est le rôle de add_card_note. Le texte d'origine appartient à qui l'a écrit, et tu n'y touches pas.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: {
-          type: 'string',
-          description: `Ce qu'il faut ajouter, en markdown, ${MAX_PRECISION_CHARS} caractères au plus. Écrit pour être lu sans ce fil.`,
-        },
-      },
-      required: ['text'],
-    },
-  },
-  {
-    name: 'edit_subtasks',
-    description:
-      "Coche, décoche ou ajoute des sous-tâches — les cases `- [ ]` de la description — sur la carte de cette conversation. Coche au fur et à mesure que tu les termines : c'est la barre d'avancement que l'utilisateur voit sur le board. Désigne-les par leur libellé, tel que read_card le montre. Les ajouts vont sous la dernière case, ou dans une section « Sous-tâches » s'il n'y en a pas, et une note sur la carte le dit.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        check: { type: 'array', items: { type: 'string' }, description: 'Libellés des sous-tâches à cocher.' },
-        uncheck: { type: 'array', items: { type: 'string' }, description: 'Libellés des sous-tâches à décocher.' },
-        add: { type: 'array', items: { type: 'string' }, description: 'Sous-tâches à ajouter, non cochées, une ligne chacune.' },
-      },
-    },
-  },
-  {
-    name: 'promote_subtask',
-    description:
-      "Promeut une sous-tâche de la carte de cette conversation en carte à part entière, quand elle se révèle trop grosse pour cette session : une carte sœur, sous la même parente, que start_session pourra confier à une autre session. La ligne devient `- [ ] #N libellé`, et sa case se cochera seule quand #N sera terminée. Par défaut, la nouvelle carte bloque la tienne, puisque ta carte attendait cette sous-tâche ; `blocks: false` si ce n'est pas le cas. Pour un petit pas, garde la case : une carte coûte une session.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        subtask: { type: 'string', description: 'Le libellé de la sous-tâche, tel que read_card le montre.' },
-        title: { type: 'string', description: 'Le titre de la nouvelle carte, quand le libellé n’en fait pas un bon. Par défaut, le libellé.' },
-        blocks: { type: 'boolean', description: 'Vrai par défaut : la nouvelle carte bloque la tienne.' },
-      },
-      required: ['subtask'],
-    },
-  },
-  {
-    name: 'link_card',
-    description:
-      "Rattache cette conversation à une carte du board, quand elle a été lancée sans carte et qu'une carte décrit bien son travail : l'utilisateur te le dit, ou list_cards en montre une dont c'est exactement le sujet. La carte passe en « en cours » si elle était « à faire », et ses notes, move_card et append_card_description deviennent les tiens. Seulement si la conversation n'a pas de carte : en changer se fait dans l'interface. Dans le doute, demande plutôt que de choisir.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        card: { type: 'integer', description: "Numéro de la carte, tel qu'il s'écrit après le `#`." },
-      },
-      required: ['card'],
-    },
-  },
-  {
-    name: 'relate_cards',
-    description:
-      "Pose ou retire un lien informatif entre deux cartes du projet : `related` (« liée à », dans les deux sens) quand l'une éclaire l'autre — même sujet vu d'un autre angle, une décision prise dans l'une qui touche l'autre ; `duplicate_of` (« doublon de ») quand `card` demande la même chose que `target`, l'originale. Ces liens ne changent ni l'ordre du travail ni la colonne : tu les poses seul, sur n'importe quelle carte, et une note sur `card` le dit. Pas pour dire qu'une carte attend une autre : c'est un lien « bloque », que tu proposes avec request_card_change. Un doublon n'est pas clos par ce lien : la fiche propose à l'utilisateur de l'abandonner.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        kind: { type: 'string', enum: ['related', 'duplicate_of'], description: '`related` pour « liée à », `duplicate_of` pour « doublon de ».' },
-        target: { type: 'integer', description: "Numéro de l'autre carte ; pour `duplicate_of`, l'originale." },
-        card: { type: 'integer', description: 'Numéro de la carte de départ ; pour `duplicate_of`, la copie. Par défaut, la carte de cette conversation.' },
-        remove: { type: 'boolean', description: 'Vrai pour retirer le lien au lieu de le poser.' },
-      },
-      required: ['kind', 'target'],
-    },
-  },
-  {
-    name: 'propose_cards',
-    description:
-      "Propose un découpage en cartes, **sans rien créer** : un brouillon — une parente et des cartes enfants, avec leurs descriptions, sous-tâches et dépendances — s'affiche dans cette conversation comme un bloc que l'utilisateur corrige (renommer, retirer une carte ou un lien) puis valide d'un clic. C'est ce clic qui crée tout, et tu reçois alors un message avec les numéros. Sert quand l'utilisateur te dicte un chantier à découper, ou qu'une carte se révèle trop grosse pour une seule session. Avant : list_cards et read_card sur les cartes proches, pour ne pas doubler ce qui existe (cite-les dans `related` plutôt que de les recréer), et lis le code concerné. Pour une correction demandée dans le fil, redépose un brouillon **entier** : il remplace celui qui attendait. Ne crée pas ces cartes toi-même avec create_card.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        parent: {
-          type: 'integer',
-          description:
-            "Numéro d'une carte existante, ouverte, sous laquelle ranger les cartes. Par défaut, la carte d'où le découpage est parti, s'il y en a une ; 0 pour aucune parente.",
-        },
-        milestone: {
-          type: 'object',
-          description: 'Une parente neuve, créée avec les cartes : le jalon du chantier. À la place de `parent`.',
-          properties: {
-            title: { type: 'string', description: 'Le nom du jalon.' },
-            description: { type: 'string', description: 'Ce que le jalon vise, en markdown : la cible, ce qui est décidé, ce qui reste ouvert.' },
-            due: { type: 'string', description: "Échéance au format AAAA-MM-JJ, seulement si l'utilisateur en a donné une." },
-          },
-          required: ['title'],
-        },
-        cards: {
-          type: 'array',
-          description: `Les cartes, de 1 à ${MAX_DRAFT_CARDS}, dans l'ordre où elles se liront. Une carte est un travail d'une session : une PR. Les petits pas vont en sous-tâches.`,
-          items: {
-            type: 'object',
-            properties: {
-              key: {
-                type: 'string',
-                description: 'Une clé courte et unique dans le brouillon (« a », « api », « 2 »), par laquelle les autres cartes la citent dans `after`. Par défaut, sa position à partir de 1.',
-              },
-              title: { type: 'string', description: "Titre court, à la manière d'un ticket : ce qu'il faut faire." },
-              description: {
-                type: 'string',
-                description: "Description en markdown, compréhensible sans ce fil : le besoin, ce qui est décidé, les fichiers concernés. `#12` cite une carte.",
-              },
-              subtasks: { type: 'array', items: { type: 'string' }, description: 'Sous-tâches cochables, une ligne chacune.' },
-              after: {
-                type: 'array',
-                items: { type: 'string' },
-                description: 'Clés des cartes du brouillon qui doivent être finies avant celle-ci (liens « bloque »).',
-              },
-              blocked_by: {
-                type: 'array',
-                items: { type: 'integer' },
-                description: 'Numéros des cartes existantes qui doivent être finies avant celle-ci.',
-              },
-              related: {
-                type: 'array',
-                items: { type: 'integer' },
-                description: 'Numéros des cartes existantes proches, qui seront liées à celle-ci (« liée à »).',
-              },
-            },
-            required: ['title'],
-          },
-        },
-      },
-      required: ['cards'],
     },
   },
   {
@@ -1301,69 +1100,6 @@ const ALL_TOOLS = [
             "Identifiant du projet de destination, tel que rendu par create_project. Omettre pour le projet de cette session, s'il en a un.",
         },
       },
-    },
-  },
-  {
-    name: 'request_card_change',
-    description:
-      "Propose de changer une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou de leur ajouter des sous-tâches. **Ne change rien** : dépose une demande qui apparaît dans cette conversation et attend un clic du propriétaire du projet — c'est lui qui range son board, jamais toi. Sert pour ce que tu ne fais pas seul : passer une carte en terminé ou abandonné (une PR fusionnée et publiée, un chantier qu'une décision a rendu sans objet), toucher à la carte d'une autre session, ou changer l'échéance, la parente ou les blocages d'une carte qui existe déjà. Toutes les colonnes sont permises. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Dis dans la raison ce que tu as vérifié. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne et la demande les nomme : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire par carte. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble plutôt que de déposer carte par carte. L'issue t'arrive en message à ton prochain tour, sans te relancer.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        changes: {
-          type: 'array',
-          description: `Les changements proposés, de 1 à ${MAX_CARD_CHANGES} cartes. Chacun porte au moins un de column, close, parent, due, blocks, unblocks, add_subtasks.`,
-          items: {
-            type: 'object',
-            properties: {
-              card: {
-                type: 'integer',
-                description: "Numéro de la carte, tel qu'il s'écrit après le `#`.",
-              },
-              column: {
-                type: 'string',
-                enum: ['todo', 'in_progress', 'review', 'done', 'abandoned'],
-                description: 'Colonne visée. Avec `close`, done (par défaut) ou abandoned.',
-              },
-              close: {
-                type: 'boolean',
-                description:
-                  'Clore la carte : la ranger en terminé si elle n\'y est pas, archiver toutes ses conversations, retirer ses worktrees et supprimer ses branches dont la PR est fusionnée.',
-              },
-              parent: {
-                type: 'integer',
-                description: 'Numéro de la nouvelle parente, ou 0 pour la détacher de la sienne.',
-              },
-              due: {
-                type: 'string',
-                description: "Nouvelle échéance au format AAAA-MM-JJ, ou une chaîne vide pour l'enlever.",
-              },
-              blocks: {
-                type: 'array',
-                items: { type: 'integer' },
-                description: 'Cartes que celle-ci devra bloquer.',
-              },
-              unblocks: {
-                type: 'array',
-                items: { type: 'integer' },
-                description: "Cartes qu'elle cessera de bloquer.",
-              },
-              add_subtasks: {
-                type: 'array',
-                items: { type: 'string' },
-                description: `Sous-tâches à ajouter à la carte, une ligne chacune, ${MAX_SUBTASKS} au plus et 300 caractères chacune. Ajoutées sous ses sous-tâches existantes ; une qu'elle porte déjà est refusée.`,
-              },
-              reason: {
-                type: 'string',
-                description:
-                  "Pourquoi, en une phrase : ce que tu as constaté qui justifie le changement, pas ce que tu en conclus. C'est elle que l'utilisateur lit avant de cliquer, et une demande sans raison écrite est refusée.",
-              },
-            },
-            required: ['card', 'reason'],
-          },
-        },
-      },
-      required: ['changes'],
     },
   },
   {
@@ -3080,14 +2816,8 @@ const FILING_TOOLS = new Set(['create_project', 'move_conversation'])
 /** Les outils que la famille « Mémoire » ouvre, et qui n'existent pas sans elle. */
 const MEMORY_TOOLS = new Set(['read_memory', 'write_memory', 'delete_memory'])
 
-/** Les outils que la famille « Rangement de carte » ouvre. */
-const CARD_FILING_TOOLS = new Set(['request_card_change'])
-
 /** Les outils que la famille « Décisions » ouvre. */
 const DECISION_TOOLS = new Set(['request_decision'])
-
-/** Le brouillon de cartes, qui a son propre réglage depuis #120. */
-const PROPOSE_CARDS_TOOLS = new Set(['propose_cards'])
 
 /**
  * Les deux bouts de la revue d'une PR (#68) : `request_review` pour la session qui a écrit
@@ -3122,9 +2852,7 @@ const offered = (tool) =>
   // En mode global, la racine et non le dossier : celui-ci suit le projet du dernier
   // appel, et la liste des outils ne doit pas en dépendre.
   ((GLOBAL ? MEMORY_ROOT : MEMORY_DIR) !== '' || !MEMORY_TOOLS.has(tool.name)) &&
-  (CARD_FILING || !CARD_FILING_TOOLS.has(tool.name)) &&
   (DECISIONS || !DECISION_TOOLS.has(tool.name)) &&
-  (PROPOSE_CARDS || !PROPOSE_CARDS_TOOLS.has(tool.name)) &&
   (tool.name !== 'request_review' || (Boolean(CURRENT_CONVERSATION) && !IS_REVIEWER)) &&
   (tool.name !== 'submit_review' || IS_REVIEWER) &&
   (DESIGN_SYSTEM_STATE !== '' || !DESIGN_SYSTEM_TOOLS.has(tool.name)) &&
@@ -4254,115 +3982,6 @@ async function callTool(name, args) {
     return requestDaemon(name, { verdict: args.verdict, summary: typeof args?.summary === 'string' ? args.summary : '' })
   }
 
-  if (name === 'move_card') {
-    if (!CURRENT_CONVERSATION) {
-      return { ...text("Cette session ne sait pas qui elle est : Solera ne saurait pas quelle carte ranger."), isError: true }
-    }
-    // Revalidé par le daemon, qui seul a la base pour autorité ; ici, pour que le modèle
-    // lise tout de suite ce qu'il doit corriger.
-    if (!AGENT_CARD_TARGETS.includes(args?.column)) {
-      return {
-        ...text(
-          `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec request_card_change.`,
-        ),
-        isError: true,
-      }
-    }
-    return requestDaemon(name, {
-      column: args.column,
-      ...(typeof args?.reason === 'string' ? { reason: args.reason } : {}),
-    })
-  }
-
-  // Les gestes sur la carte de la conversation (#66) : tout se valide dans le daemon,
-  // qui relit la description et la carte au moment d'écrire.
-  if (name === 'append_card_description' || name === 'edit_subtasks' || name === 'promote_subtask' || name === 'link_card') {
-    if (!CURRENT_CONVERSATION) {
-      return { ...text("Cette session ne sait pas qui elle est : Solera ne saurait pas quelle carte toucher."), isError: true }
-    }
-    if (name === 'append_card_description' && !(typeof args?.text === 'string' && args.text.trim())) {
-      return { ...text('Le paramètre `text` est requis.'), isError: true }
-    }
-    if (name === 'promote_subtask' && !(typeof args?.subtask === 'string' && args.subtask.trim())) {
-      return { ...text('Le paramètre `subtask` est le libellé de la sous-tâche.'), isError: true }
-    }
-    if (name === 'link_card' && !Number.isInteger(args?.card)) {
-      return { ...text('Le paramètre `card` est le numéro de la carte, sans le `#`.'), isError: true }
-    }
-    return requestDaemon(name, args ?? {})
-  }
-
-  if (name === 'relate_cards') {
-    if (!CURRENT_CONVERSATION) {
-      return { ...text("Cette session ne sait pas qui elle est : Solera ne saurait pas qui signe le lien."), isError: true }
-    }
-    if (args?.kind !== 'related' && args?.kind !== 'duplicate_of') {
-      return { ...text('Le paramètre `kind` vaut `related` (liée à) ou `duplicate_of` (doublon de).'), isError: true }
-    }
-    if (!Number.isInteger(args?.target) || (args?.card !== undefined && !Number.isInteger(args.card))) {
-      return { ...text('`target` et `card` sont des numéros de carte, sans le `#`.'), isError: true }
-    }
-    return requestDaemon(name, args)
-  }
-
-  if (name === 'propose_cards') {
-    if (!PROPOSE_CARDS) {
-      return { ...text(`Outil inconnu : ${name}`), isError: true }
-    }
-    if (!CURRENT_CONVERSATION) {
-      return { ...text("Cette session ne sait pas qui elle est : Solera ne saurait pas dans quel fil montrer le brouillon."), isError: true }
-    }
-    // Revalidé par le daemon, qui seul résout les numéros de carte et les clés.
-    if (!Array.isArray(args?.cards) || args.cards.length === 0) {
-      return { ...text('Le paramètre `cards` est requis : au moins une carte, avec son `title`.'), isError: true }
-    }
-    if (args.cards.length > MAX_DRAFT_CARDS) {
-      return { ...text(`Trop de cartes dans un brouillon (${args.cards.length}, ${MAX_DRAFT_CARDS} au plus).`), isError: true }
-    }
-    return requestDaemon(name, args)
-  }
-
-  if (name === 'request_card_change') {
-    if (!CARD_FILING) {
-      return { ...text(`Outil inconnu : ${name}`), isError: true }
-    }
-    if (!CURRENT_CONVERSATION) {
-      return { ...text("Cette session ne sait pas qui elle est : Solera ne saurait pas pour qui agir."), isError: true }
-    }
-    // Validé ici pour que le modèle reçoive tout de suite ce qu'il doit corriger, et
-    // revalidé par le daemon, qui seul a la base pour autorité. La raison est le seul
-    // champ qu'on refuse sans regarder la carte : sans elle, ce n'est pas une
-    // proposition.
-    const changes = Array.isArray(args?.changes) ? args.changes : null
-    if (!changes || changes.length === 0) {
-      return { ...text('Le paramètre `changes` est requis : au moins un {card, reason} et ce qu’il faut changer.'), isError: true }
-    }
-    if (changes.length > MAX_CARD_CHANGES) {
-      return {
-        ...text(`Trop de cartes dans une demande (${changes.length}, ${MAX_CARD_CHANGES} au plus). Garde ce qui se décide ensemble.`),
-        isError: true,
-      }
-    }
-    for (const change of changes) {
-      if (!Number.isInteger(change?.card)) {
-        return { ...text('Chaque changement veut un `card` entier : le numéro de la carte, sans le `#`.'), isError: true }
-      }
-      if (change.column !== undefined && !(typeof change.column === 'string' && COLUMN_LABELS[change.column])) {
-        return {
-          ...text(`Colonne inconnue pour #${change.card} : ${Object.keys(COLUMN_LABELS).join(', ')}.`),
-          isError: true,
-        }
-      }
-      if (!(typeof change?.reason === 'string' && change.reason.trim())) {
-        return {
-          ...text(`Le champ \`reason\` est requis pour #${change.card} : dis ce que tu as constaté, en une phrase. Une demande sans raison n'est pas une proposition.`),
-          isError: true,
-        }
-      }
-    }
-    return requestDaemon(name, { changes })
-  }
-
   if (name === 'request_decision') {
     if (!DECISIONS) {
       return { ...text(`Outil inconnu : ${name}`), isError: true }
@@ -4593,7 +4212,7 @@ async function callTool(name, args) {
 }
 
 log(
-  `prêt, ${GLOBAL ? `mode global, compte=${USER.username}${ALLOWED_PROJECTS.length ? `, ${ALLOWED_PROJECTS.length} projet(s) permis` : ''}` : PROJECT_ID ? `projet=${PROJECT_ID}` : 'fil libre'}, ${TOOLS.filter(offered).length} outils${MEMORY_DIR ? '' : ', mémoire refusée'}${FILING ? ', rangement accordé' : ''}${CARD_FILING ? ', rangement de carte accordé' : ''}${DECISIONS ? ', décisions accordées' : ''}${PROPOSE_CARDS ? '' : ', brouillons de cartes refusés'}${DESIGN_SYSTEM_STATE ? ', design system lié' : ''}`,
+  `prêt, ${GLOBAL ? `mode global, compte=${USER.username}${ALLOWED_PROJECTS.length ? `, ${ALLOWED_PROJECTS.length} projet(s) permis` : ''}` : PROJECT_ID ? `projet=${PROJECT_ID}` : 'fil libre'}, ${TOOLS.filter(offered).length} outils${MEMORY_DIR ? '' : ', mémoire refusée'}${FILING ? ', rangement accordé' : ''}${DECISIONS ? ', décisions accordées' : ''}${DESIGN_SYSTEM_STATE ? ', design system lié' : ''}`,
 )
 
 /** La file des appels du mode global, voir `tools/call`. */

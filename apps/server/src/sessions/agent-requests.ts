@@ -209,8 +209,8 @@ const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
 const PROJECTS_PER_HOUR = 1
 
 /**
- * Cartes qu'une seule demande de changement peut porter. Doit rester d'accord avec
- * `MAX_CARD_CHANGES` de `apps/server/src/mcp/solera-mcp.mjs`, qui le dit à l'agent.
+ * Cartes qu'une seule demande de changement peut porter. L'outil `request_card_change`
+ * (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Une liste existe pour le cas qui a ouvert la carte #54 — treize cartes finies restées
  * en « en cours » — et vingt le couvre largement. Au-delà, ce n'est plus une proposition
@@ -265,8 +265,7 @@ const CHANGES_LISTS = new Set<AgentRequestRow['kind']>([
 
 /**
  * Les colonnes où un agent range sa carte seul, par `move_card`, dans un sens comme dans
- * l'autre. Doit rester d'accord avec `AGENT_CARD_COLUMNS` de
- * `apps/server/src/mcp/solera-mcp.mjs`, qui le dit à l'agent.
+ * l'autre. L'outil `move_card` (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Elles disent où en est le travail, et se reprennent d'un geste. `done` et `abandoned`
  * n'y sont pas, ni à l'arrivée ni au départ : ce sont des verdicts, et une personne les

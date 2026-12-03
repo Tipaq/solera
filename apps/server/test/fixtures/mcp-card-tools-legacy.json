@@ -1,0 +1,2122 @@
+{
+  "tools": [
+    {
+      "name": "append_card_description",
+      "description": "Complète la description de la carte de cette conversation, sans réécrire ce qui précède : ton texte part en fin, dans une section « Précisions », daté et signé de cette session, et une note sur la carte le dit. Sert quand le cahier des charges a bougé en route — une réponse de l'utilisateur qui tranche une question, une contrainte découverte qui change ce qui est attendu — et que la session suivante doit le lire dans la description plutôt que de le chercher dans les notes. Pas pour un compte rendu de ce que tu as fait : c'est le rôle de add_card_note. Le texte d'origine appartient à qui l'a écrit, et tu n'y touches pas.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Ce qu'il faut ajouter, en markdown, 4000 caractères au plus. Écrit pour être lu sans ce fil."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "create_card",
+      "description": "Ouvre une carte dans la colonne « à faire » du board de ce projet, complète d'un coup : sa parente, son échéance, ses sous-tâches et ses liens « bloque ». Sert à noter un travail qui sort du sujet de cette conversation, pour qu'il ne se perde pas — un bug croisé en route, une dette repérée, une suite que l'utilisateur a évoquée —, et à découper un chantier : une carte enfant de la tienne (`parent`) pour une étape qui mérite sa propre session. C'est le geste par défaut pour ce que tu découvres seul ; ne lance une session (start_session) que si l'utilisateur l'a demandé. Appelle list_cards avant, pour ne pas doubler une carte qui existe. Une sous-tâche cochable est un petit pas de la même session ; une carte enfant, un travail à part.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Titre court, à la manière d'un ticket : ce qu'il faut faire, pas ce qu'on a vu."
+          },
+          "description": {
+            "type": "string",
+            "description": "Description en markdown, compréhensible sans ce fil : symptôme, fichiers et lignes en cause, comment reproduire, piste de correction si tu en as une. `#12` cite une autre carte."
+          },
+          "parent": {
+            "type": "integer",
+            "description": "Numéro de la carte parente, dont celle-ci est une partie. Une carte ouverte seulement."
+          },
+          "due": {
+            "type": "string",
+            "description": "Échéance, au format AAAA-MM-JJ. Seulement si l'utilisateur en a donné une, ou si la parente en a une que celle-ci doit tenir."
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sous-tâches cochables, une ligne chacune, 30 au plus. Ajoutées en fin de description."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Numéros des cartes que celle-ci empêche d’avancer : elles ne s’ouvrent pas avant elle."
+          },
+          "blocked_by": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Numéros des cartes qui doivent être finies avant celle-ci."
+          }
+        },
+        "required": [
+          "title"
+        ]
+      }
+    },
+    {
+      "name": "edit_subtasks",
+      "description": "Coche, décoche ou ajoute des sous-tâches — les cases `- [ ]` de la description — sur la carte de cette conversation. Coche au fur et à mesure que tu les termines : c'est la barre d'avancement que l'utilisateur voit sur le board. Désigne-les par leur libellé, tel que read_card le montre. Les ajouts vont sous la dernière case, ou dans une section « Sous-tâches » s'il n'y en a pas, et une note sur la carte le dit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Libellés des sous-tâches à cocher."
+          },
+          "uncheck": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Libellés des sous-tâches à décocher."
+          },
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sous-tâches à ajouter, non cochées, une ligne chacune."
+          }
+        }
+      }
+    },
+    {
+      "name": "link_card",
+      "description": "Rattache cette conversation à une carte du board, quand elle a été lancée sans carte et qu'une carte décrit bien son travail : l'utilisateur te le dit, ou list_cards en montre une dont c'est exactement le sujet. La carte passe en « en cours » si elle était « à faire », et ses notes, move_card et append_card_description deviennent les tiens. Seulement si la conversation n'a pas de carte : en changer se fait dans l'interface. Dans le doute, demande plutôt que de choisir.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card": {
+            "type": "integer",
+            "description": "Numéro de la carte, tel qu'il s'écrit après le `#`."
+          }
+        },
+        "required": [
+          "card"
+        ]
+      }
+    },
+    {
+      "name": "move_card",
+      "description": "Range la carte de cette conversation, sans demander : à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review). Fais-le de toi-même quand ton travail change d'étape — « à préciser » quand la carte ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand tu as fini et qu'une personne doit relire (une PR ouverte, par exemple). « À préciser » n'est pas une colonne mais un état de « à faire » : la carte y retourne, et en ressort quand tu la passes en cours. Seulement ta carte : « terminé » et « abandonné » sont des verdicts qu'une personne pose, et une carte qui y est ne bouge plus. Pour ceux-là, ou pour la carte d'une autre session, propose le changement avec request_card_change. Le déplacement laisse une note sur la carte, signée de cette session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "column": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "review",
+              "to_clarify"
+            ],
+            "description": "Où la ranger : todo (à faire), to_clarify (à préciser), in_progress (en cours) ou review (à vérifier)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Pourquoi, en une phrase, ajoutée à la note : « PR #34 ouverte », par exemple. Facultatif."
+          }
+        },
+        "required": [
+          "column"
+        ]
+      }
+    },
+    {
+      "name": "promote_subtask",
+      "description": "Promeut une sous-tâche de la carte de cette conversation en carte à part entière, quand elle se révèle trop grosse pour cette session : une carte sœur, sous la même parente, que start_session pourra confier à une autre session. La ligne devient `- [ ] #N libellé`, et sa case se cochera seule quand #N sera terminée. Par défaut, la nouvelle carte bloque la tienne, puisque ta carte attendait cette sous-tâche ; `blocks: false` si ce n'est pas le cas. Pour un petit pas, garde la case : une carte coûte une session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subtask": {
+            "type": "string",
+            "description": "Le libellé de la sous-tâche, tel que read_card le montre."
+          },
+          "title": {
+            "type": "string",
+            "description": "Le titre de la nouvelle carte, quand le libellé n’en fait pas un bon. Par défaut, le libellé."
+          },
+          "blocks": {
+            "type": "boolean",
+            "description": "Vrai par défaut : la nouvelle carte bloque la tienne."
+          }
+        },
+        "required": [
+          "subtask"
+        ]
+      }
+    },
+    {
+      "name": "propose_cards",
+      "description": "Propose un découpage en cartes, **sans rien créer** : un brouillon — une parente et des cartes enfants, avec leurs descriptions, sous-tâches et dépendances — s'affiche dans cette conversation comme un bloc que l'utilisateur corrige (renommer, retirer une carte ou un lien) puis valide d'un clic. C'est ce clic qui crée tout, et tu reçois alors un message avec les numéros. Sert quand l'utilisateur te dicte un chantier à découper, ou qu'une carte se révèle trop grosse pour une seule session. Avant : list_cards et read_card sur les cartes proches, pour ne pas doubler ce qui existe (cite-les dans `related` plutôt que de les recréer), et lis le code concerné. Pour une correction demandée dans le fil, redépose un brouillon **entier** : il remplace celui qui attendait. Ne crée pas ces cartes toi-même avec create_card.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "type": "integer",
+            "description": "Numéro d'une carte existante, ouverte, sous laquelle ranger les cartes. Par défaut, la carte d'où le découpage est parti, s'il y en a une ; 0 pour aucune parente."
+          },
+          "milestone": {
+            "type": "object",
+            "description": "Une parente neuve, créée avec les cartes : le jalon du chantier. À la place de `parent`.",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Le nom du jalon."
+              },
+              "description": {
+                "type": "string",
+                "description": "Ce que le jalon vise, en markdown : la cible, ce qui est décidé, ce qui reste ouvert."
+              },
+              "due": {
+                "type": "string",
+                "description": "Échéance au format AAAA-MM-JJ, seulement si l'utilisateur en a donné une."
+              }
+            },
+            "required": [
+              "title"
+            ]
+          },
+          "cards": {
+            "type": "array",
+            "description": "Les cartes, de 1 à 20, dans l'ordre où elles se liront. Une carte est un travail d'une session : une PR. Les petits pas vont en sous-tâches.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "Une clé courte et unique dans le brouillon (« a », « api », « 2 »), par laquelle les autres cartes la citent dans `after`. Par défaut, sa position à partir de 1."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Titre court, à la manière d'un ticket : ce qu'il faut faire."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Description en markdown, compréhensible sans ce fil : le besoin, ce qui est décidé, les fichiers concernés. `#12` cite une carte."
+                },
+                "subtasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Sous-tâches cochables, une ligne chacune."
+                },
+                "after": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Clés des cartes du brouillon qui doivent être finies avant celle-ci (liens « bloque »)."
+                },
+                "blocked_by": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "Numéros des cartes existantes qui doivent être finies avant celle-ci."
+                },
+                "related": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "Numéros des cartes existantes proches, qui seront liées à celle-ci (« liée à »)."
+                }
+              },
+              "required": [
+                "title"
+              ]
+            }
+          }
+        },
+        "required": [
+          "cards"
+        ]
+      }
+    },
+    {
+      "name": "relate_cards",
+      "description": "Pose ou retire un lien informatif entre deux cartes du projet : `related` (« liée à », dans les deux sens) quand l'une éclaire l'autre — même sujet vu d'un autre angle, une décision prise dans l'une qui touche l'autre ; `duplicate_of` (« doublon de ») quand `card` demande la même chose que `target`, l'originale. Ces liens ne changent ni l'ordre du travail ni la colonne : tu les poses seul, sur n'importe quelle carte, et une note sur `card` le dit. Pas pour dire qu'une carte attend une autre : c'est un lien « bloque », que tu proposes avec request_card_change. Un doublon n'est pas clos par ce lien : la fiche propose à l'utilisateur de l'abandonner.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "related",
+              "duplicate_of"
+            ],
+            "description": "`related` pour « liée à », `duplicate_of` pour « doublon de »."
+          },
+          "target": {
+            "type": "integer",
+            "description": "Numéro de l'autre carte ; pour `duplicate_of`, l'originale."
+          },
+          "card": {
+            "type": "integer",
+            "description": "Numéro de la carte de départ ; pour `duplicate_of`, la copie. Par défaut, la carte de cette conversation."
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "Vrai pour retirer le lien au lieu de le poser."
+          }
+        },
+        "required": [
+          "kind",
+          "target"
+        ]
+      }
+    },
+    {
+      "name": "request_card_change",
+      "description": "Propose de changer une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou de leur ajouter des sous-tâches. **Ne change rien** : dépose une demande qui apparaît dans cette conversation et attend un clic du propriétaire du projet — c'est lui qui range son board, jamais toi. Sert pour ce que tu ne fais pas seul : passer une carte en terminé ou abandonné (une PR fusionnée et publiée, un chantier qu'une décision a rendu sans objet), toucher à la carte d'une autre session, ou changer l'échéance, la parente ou les blocages d'une carte qui existe déjà. Toutes les colonnes sont permises. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Dis dans la raison ce que tu as vérifié. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne et la demande les nomme : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire par carte. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble plutôt que de déposer carte par carte. L'issue t'arrive en message à ton prochain tour, sans te relancer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "changes": {
+            "type": "array",
+            "description": "Les changements proposés, de 1 à 20 cartes. Chacun porte au moins un de column, close, parent, due, blocks, unblocks, add_subtasks.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "card": {
+                  "type": "integer",
+                  "description": "Numéro de la carte, tel qu'il s'écrit après le `#`."
+                },
+                "column": {
+                  "type": "string",
+                  "enum": [
+                    "todo",
+                    "in_progress",
+                    "review",
+                    "done",
+                    "abandoned"
+                  ],
+                  "description": "Colonne visée. Avec `close`, done (par défaut) ou abandoned."
+                },
+                "close": {
+                  "type": "boolean",
+                  "description": "Clore la carte : la ranger en terminé si elle n'y est pas, archiver toutes ses conversations, retirer ses worktrees et supprimer ses branches dont la PR est fusionnée."
+                },
+                "parent": {
+                  "type": "integer",
+                  "description": "Numéro de la nouvelle parente, ou 0 pour la détacher de la sienne."
+                },
+                "due": {
+                  "type": "string",
+                  "description": "Nouvelle échéance au format AAAA-MM-JJ, ou une chaîne vide pour l'enlever."
+                },
+                "blocks": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "Cartes que celle-ci devra bloquer."
+                },
+                "unblocks": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "Cartes qu'elle cessera de bloquer."
+                },
+                "add_subtasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Sous-tâches à ajouter à la carte, une ligne chacune, 30 au plus et 300 caractères chacune. Ajoutées sous ses sous-tâches existantes ; une qu'elle porte déjà est refusée."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Pourquoi, en une phrase : ce que tu as constaté qui justifie le changement, pas ce que tu en conclus. C'est elle que l'utilisateur lit avant de cliquer, et une demande sans raison écrite est refusée."
+                }
+              },
+              "required": [
+                "card",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "changes"
+        ]
+      }
+    }
+  ],
+  "offered": {
+    "author": [
+      "append_card_description",
+      "create_card",
+      "edit_subtasks",
+      "link_card",
+      "move_card",
+      "promote_subtask",
+      "propose_cards",
+      "relate_cards",
+      "request_card_change"
+    ],
+    "plain": [
+      "append_card_description",
+      "create_card",
+      "edit_subtasks",
+      "link_card",
+      "move_card",
+      "promote_subtask",
+      "relate_cards"
+    ],
+    "free": []
+  },
+  "steps": [
+    {
+      "call": [
+        "move_card",
+        {
+          "column": "review",
+          "reason": "PR #34 ouverte"
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Carte #1 « Carte 1 » passée de « en cours » à « à vérifier ». Une note sur la carte le dit.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "review",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau"
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          }
+        ],
+        "blocks": [],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "move_card",
+        {
+          "column": "to_clarify"
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Carte #1 « Carte 1 » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec add_card_note ; ramène-la en in_progress quand tu reprends.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau"
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          }
+        ],
+        "blocks": [],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "move_card",
+        {
+          "column": "done"
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le paramètre `column` vaut todo, in_progress, review, to_clarify. Terminé et abandonné se demandent avec request_card_change.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau"
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          }
+        ],
+        "blocks": [],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "create_card",
+        {
+          "title": "Bug croisé",
+          "description": "Le titre déborde.",
+          "parent": 1,
+          "subtasks": [
+            "Reproduire"
+          ],
+          "blocks": [
+            3
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Carte #4 « Bug croisé » créée dans « à faire » (enfant de #1, 1 sous-tâche(s), bloque #3). Pour la faire traiter tout de suite : start_session avec card=4.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau"
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          }
+        ],
+        "blocks": [
+          "#4>#3"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "create_card",
+        {
+          "title": "  "
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le paramètre `title` est requis.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau"
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          }
+        ],
+        "blocks": [
+          "#4>#3"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "append_card_description",
+        {
+          "text": "La réponse tranche : on garde le nom."
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Précision ajoutée en fin de description de #1 « Carte 1 », section « Précisions ». Une note sur la carte le dit.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          }
+        ],
+        "blocks": [
+          "#4>#3"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "append_card_description",
+        {
+          "text": " "
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le paramètre `text` est requis.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [ ] Écrire\n- [ ] Tester\n- [ ] Un gros morceau\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          }
+        ],
+        "blocks": [
+          "#4>#3"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "edit_subtasks",
+        {
+          "check": [
+            "Écrire"
+          ],
+          "add": [
+            "Documenter"
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Sous-tâches de #1 mises à jour : cochée « Écrire », 1 ajoutée(s).",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          }
+        ],
+        "blocks": [
+          "#4>#3"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "edit_subtasks",
+        {
+          "check": [
+            "Inconnue"
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Aucune sous-tâche « Inconnue » sur #1. Celles qui existent : « Écrire », « Tester », « Un gros morceau », « Documenter ».",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          }
+        ],
+        "blocks": [
+          "#4>#3"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "promote_subtask",
+        {
+          "subtask": "Un gros morceau",
+          "title": "Le gros morceau"
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Carte #5 « Le gros morceau » créée dans « à faire », elle bloque #1. La sous-tâche est devenue « #5 Un gros morceau » : sa case se cochera quand #5 sera terminée. Pour la faire traiter : start_session avec card=5.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "promote_subtask",
+        {
+          "subtask": " "
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le paramètre `subtask` est le libellé de la sous-tâche.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "relate_cards",
+        {
+          "kind": "related",
+          "target": 2
+        },
+        "author"
+      ],
+      "result": {
+        "text": "#1 « Carte 1 » est désormais liée à #2 « Carte 2 ».",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#1 related #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "relate_cards",
+        {
+          "kind": "duplicate_of",
+          "card": 3,
+          "target": 2
+        },
+        "author"
+      ],
+      "result": {
+        "text": "#3 « Carte 3 » est désormais doublon de #2 « Carte 2 ». La fiche de #3 propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande request_card_change.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#1 related #2",
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "relate_cards",
+        {
+          "kind": "related",
+          "target": 2,
+          "remove": true
+        },
+        "author"
+      ],
+      "result": {
+        "text": "#1 n'est plus liée à #2.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "relate_cards",
+        {
+          "kind": "related",
+          "target": 99
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Aucune carte #99 dans ce projet. list_cards donne les numéros.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "link_card",
+        {
+          "card": 2
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Refusé : cette conversation est déjà rattachée à #1. Changer de carte se fait dans l'interface ; dis-le dans ta réponse si c'est la mauvaise.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:null"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "link_card",
+        {
+          "card": 2
+        },
+        "loose"
+      ],
+      "result": {
+        "text": "Conversation rattachée à #2 « Carte 2 », passée en « en cours ». Lis-la avec read_card si ce n'est pas fait : sa description dit ce qui est attendu.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": []
+      }
+    },
+    {
+      "call": [
+        "propose_cards",
+        {
+          "cards": [
+            {
+              "title": "A",
+              "subtasks": [
+                "x"
+              ]
+            },
+            {
+              "key": "b",
+              "title": "B",
+              "after": [
+                "1"
+              ],
+              "related": [
+                2
+              ]
+            }
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Brouillon déposé : 2 carte(s).\nRien n'est créé : le bloc s'affiche dans ce fil, la personne le corrige puis clique « Créer ». Tu recevras alors un message avec les numéros des cartes.\nTermine ton tour maintenant. Si elle demande d'autres corrections dans le fil, redépose un brouillon entier avec propose_cards : il remplacera celui-ci.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "propose_cards",
+        {
+          "cards": []
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le paramètre `cards` est requis : au moins une carte, avec son `title`.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "propose_cards",
+        {
+          "cards": [
+            {
+              "title": "C0"
+            },
+            {
+              "title": "C1"
+            },
+            {
+              "title": "C2"
+            },
+            {
+              "title": "C3"
+            },
+            {
+              "title": "C4"
+            },
+            {
+              "title": "C5"
+            },
+            {
+              "title": "C6"
+            },
+            {
+              "title": "C7"
+            },
+            {
+              "title": "C8"
+            },
+            {
+              "title": "C9"
+            },
+            {
+              "title": "C10"
+            },
+            {
+              "title": "C11"
+            },
+            {
+              "title": "C12"
+            },
+            {
+              "title": "C13"
+            },
+            {
+              "title": "C14"
+            },
+            {
+              "title": "C15"
+            },
+            {
+              "title": "C16"
+            },
+            {
+              "title": "C17"
+            },
+            {
+              "title": "C18"
+            },
+            {
+              "title": "C19"
+            },
+            {
+              "title": "C20"
+            }
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Trop de cartes dans un brouillon (21, 20 au plus).",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "request_card_change",
+        {
+          "changes": [
+            {
+              "card": 2,
+              "column": "abandoned",
+              "reason": "Doublon de #3."
+            }
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Demande déposée pour #2 : vers « abandonné ».\nElle attend un clic dans cette conversation, et rien n'est changé avant. C'est le propriétaire du projet qui tranche, et le changement sera inscrit à son nom.\nSon issue, accordée, refusée ou plus applicable, t'arrivera en message à ton prochain tour, sans te relancer : ne l'attends pas.\nN'en redépose pas : une seule proposition de changement de carte peut attendre à la fois.",
+        "isError": false
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false",
+          "request_card_change:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "request_card_change",
+        {
+          "changes": []
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le paramètre `changes` est requis : au moins un {card, reason} et ce qu’il faut changer.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false",
+          "request_card_change:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "request_card_change",
+        {
+          "changes": [
+            {
+              "card": 2,
+              "column": "fini",
+              "reason": "r"
+            }
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Colonne inconnue pour #2 : todo, in_progress, review, done, abandoned.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false",
+          "request_card_change:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "request_card_change",
+        {
+          "changes": [
+            {
+              "card": 2,
+              "column": "done",
+              "reason": " "
+            }
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Le champ `reason` est requis pour #2 : dis ce que tu as constaté, en une phrase. Une demande sans raison n'est pas une proposition.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false",
+          "request_card_change:false"
+        ]
+      }
+    },
+    {
+      "call": [
+        "request_card_change",
+        {
+          "changes": [
+            {
+              "card": 1,
+              "reason": "r"
+            },
+            {
+              "card": 2,
+              "reason": "r"
+            },
+            {
+              "card": 3,
+              "reason": "r"
+            },
+            {
+              "card": 4,
+              "reason": "r"
+            },
+            {
+              "card": 5,
+              "reason": "r"
+            },
+            {
+              "card": 6,
+              "reason": "r"
+            },
+            {
+              "card": 7,
+              "reason": "r"
+            },
+            {
+              "card": 8,
+              "reason": "r"
+            },
+            {
+              "card": 9,
+              "reason": "r"
+            },
+            {
+              "card": 10,
+              "reason": "r"
+            },
+            {
+              "card": 11,
+              "reason": "r"
+            },
+            {
+              "card": 12,
+              "reason": "r"
+            },
+            {
+              "card": 13,
+              "reason": "r"
+            },
+            {
+              "card": 14,
+              "reason": "r"
+            },
+            {
+              "card": 15,
+              "reason": "r"
+            },
+            {
+              "card": 16,
+              "reason": "r"
+            },
+            {
+              "card": 17,
+              "reason": "r"
+            },
+            {
+              "card": 18,
+              "reason": "r"
+            },
+            {
+              "card": 19,
+              "reason": "r"
+            },
+            {
+              "card": 20,
+              "reason": "r"
+            },
+            {
+              "card": 21,
+              "reason": "r"
+            }
+          ]
+        },
+        "author"
+      ],
+      "result": {
+        "text": "Trop de cartes dans une demande (21, 20 au plus). Garde ce qui se décide ensemble.",
+        "isError": true
+      },
+      "board": {
+        "cards": [
+          {
+            "number": 1,
+            "title": "Carte 1",
+            "column": "todo",
+            "parent": null,
+            "description": "Le travail.\n\n## Sous-tâches\n\n- [x] Écrire\n- [ ] Tester\n- [ ] #5 Un gros morceau\n- [ ] Documenter\n\n## Précisions\n\n**<date> · session « Session author »**\n\nLa réponse tranche : on garde le nom."
+          },
+          {
+            "number": 2,
+            "title": "Carte 2",
+            "column": "in_progress",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 3,
+            "title": "Carte 3",
+            "column": "todo",
+            "parent": null,
+            "description": ""
+          },
+          {
+            "number": 4,
+            "title": "Bug croisé",
+            "column": "todo",
+            "parent": "#1",
+            "description": "Le titre déborde.\n\n## Sous-tâches\n\n- [ ] Reproduire"
+          },
+          {
+            "number": 5,
+            "title": "Le gros morceau",
+            "column": "todo",
+            "parent": null,
+            "description": "Promue depuis une sous-tâche de #1."
+          }
+        ],
+        "blocks": [
+          "#4>#3",
+          "#5>#1"
+        ],
+        "relations": [
+          "#3 duplicate_of #2"
+        ],
+        "links": [
+          "author:#1",
+          "free:null",
+          "loose:#2"
+        ],
+        "awaiting": [
+          "propose_cards:false",
+          "request_card_change:false"
+        ]
+      }
+    }
+  ]
+}

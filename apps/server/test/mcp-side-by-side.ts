@@ -22,6 +22,7 @@ import { sessionScopeEnv, type McpSessionScope } from '../src/agents/mcp-builtin
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
 import { ArtifactStore } from '../src/artifacts/store.js'
+import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import { createApiToken } from '../src/auth/api-tokens.js'
 import type { Config } from '../src/config.js'
 import { Environments } from '../src/environments/environments.js'
@@ -43,8 +44,10 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
+// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
+const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
 export const ported = (mode: 'session' | 'global') =>
-  new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode).map((tool) => tool.name))
+  new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode && !CARDS.has(tool.name)).map((tool) => tool.name))
 
 const model = (value: string, efforts: string[], isDefault = false): AgentModelDto => ({
   value,
@@ -204,7 +207,9 @@ export type Side = ReturnType<Awaited<ReturnType<typeof harness>>['session']>
 export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'session') {
   const PORTED = ported(mode)
   const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
-  assert.deepEqual(served.map((tool) => tool.name), legacy.map((tool) => tool.name))
+  // Le `.mjs` n'a plus les outils de cartes, sauf `create_card` pour le mode global.
+  const names = (tools: ListedTool[]) => tools.map((tool) => tool.name).filter((name) => !CARDS.has(name))
+  assert.deepEqual(names(served), names(legacy))
   for (const tool of served.filter((tool) => PORTED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!
     assert.equal(tool.description, old.description, tool.name)
