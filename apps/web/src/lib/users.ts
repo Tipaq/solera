@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UserDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 const USERS_KEY = ['users']
 
@@ -45,7 +46,7 @@ export function useUpdateUser() {
       void queryClient.invalidateQueries({ queryKey: USERS_KEY })
       // Le compte courant est lu par une autre requête : modifier son propre profil
       // doit rafraîchir l'en-tête et la sidebar, pas seulement la liste d'admin.
-      void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me })
     },
   })
 }

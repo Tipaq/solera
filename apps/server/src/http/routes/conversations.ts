@@ -38,6 +38,7 @@ import {
   type PendingRequestsDto,
   type ToolOutputDto,
   type ForwardedPortDto,
+  type ConversationPromptListDto,
 } from '@solera/protocol'
 import { ForkError, type AgentRegistry } from '../../agents/registry.js'
 import type { OutgoingAttachment } from '../../agents/types.js'
@@ -362,7 +363,8 @@ export function registerConversationRoutes(
       .from(conversations)
       .where(eq(conversations.projectId, id))
       .all()
-    return { prompts: promptsOf(rows) }
+    const list: ConversationPromptListDto = { prompts: promptsOf(rows) }
+    return list
   })
 
   /**
@@ -377,7 +379,8 @@ export function registerConversationRoutes(
       .innerJoin(projects, eq(projects.id, conversations.projectId))
       .where(and(visibilityFilter(user.id), isNull(projects.archivedAt)))
       .all()
-    return { prompts: promptsOf(rows) }
+    const list: ConversationPromptListDto = { prompts: promptsOf(rows) }
+    return list
   })
 
   function promptsOf(rows: { id: string; status: string }[]): ConversationPromptDto[] {
@@ -405,7 +408,8 @@ export function registerConversationRoutes(
       .from(conversations)
       .where(eq(conversations.userId, user.id))
       .all()
-    return { prompts: promptsOf(rows) }
+    const list: ConversationPromptListDto = { prompts: promptsOf(rows) }
+    return list
   })
 
   app.post('/api/projects/:id/conversations', async (request, reply) => {

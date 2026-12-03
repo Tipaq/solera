@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from '@solera/protocol'
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SOLERA_REQUEST_HEADER } from '@solera/protocol'
+import { apiErrorFrom, parseBody } from './api'
 import { formatBytes } from './attachments'
-import { translate, translateError } from './i18n'
+import { translate } from './i18n'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
 
 /**
@@ -238,6 +239,7 @@ function put(upload: Upload, file: File): Promise<void> {
 
     const url = `${workspaceApiBase(upload.scope)}/entries/upload?path=${encodeURIComponent(upload.path)}`
     request.open('POST', url)
+    request.setRequestHeader(SOLERA_REQUEST_HEADER, '1')
 
     // Le navigateur compose lui-même l'en-tête `content-type` du multipart, frontière
     // comprise : le poser à la main casserait le découpage.
@@ -263,16 +265,7 @@ function put(upload: Upload, file: File): Promise<void> {
 
 /** Le corps d'erreur de l'API, traduit comme partout ailleurs, ou le statut à défaut. */
 function errorOf(request: XMLHttpRequest): Error {
-  try {
-    const payload = JSON.parse(request.responseText) as {
-      error?: { code: string; message: string; params?: Record<string, string | number> }
-    }
-    const error = payload.error
-    if (error) return new Error(translateError(error.code, error.message, error.params))
-  } catch {
-    // Réponse illisible (proxy, coupure) : le statut est tout ce qu'on peut en dire.
-  }
-  return new Error(translate('error.http', { status: request.status }))
+  return apiErrorFrom(request.status, parseBody(request.responseText))
 }
 
 /**

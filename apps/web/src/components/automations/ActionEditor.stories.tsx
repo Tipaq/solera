@@ -4,11 +4,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { ProjectDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
-import { ACTIONS_KEY } from '../../lib/actions'
 import { ActionEditor } from './ActionEditor'
 import { ActionChromeProvider } from './ActionSheet'
 import { AGENT, PROJECT_ID, SERVICE_ON, SERVICE_SCHEDULED, SUGGESTIONS, SeededWorktrees } from './automation-fixtures'
 import { PROJECTS } from '../planned/planned-fixtures'
+import { queryKeys } from '../../lib/query-keys'
 
 const ignore = () => {}
 
@@ -16,11 +16,11 @@ const ignore = () => {}
 function Seeded({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData([...ACTIONS_KEY, 'suggestions', PROJECT_ID], SUGGESTIONS)
-    client.setQueryData(['branches', PROJECT_ID], { branches: ['main', 'dev', 'feat/factures'], current: 'main' })
+    client.setQueryData(queryKeys.actions.suggestions(PROJECT_ID), SUGGESTIONS)
+    client.setQueryData(queryKeys.branches.ofProject(PROJECT_ID), { branches: ['main', 'dev', 'feat/factures'], current: 'main' })
     // Le champ Portée de la page Planifiées : les projets, et un administrateur, qui voit l'instance.
-    if (!client.getQueryData(['projects'])) client.setQueryData(['projects'], PROJECTS.map((project) => ({ ...project, archivedAt: null }) as ProjectDto))
-    if (!client.getQueryData(['auth', 'me'])) client.setQueryData(['auth', 'me'], { id: 'u1', username: 'alex', isAdmin: true })
+    if (!client.getQueryData(queryKeys.projects.all)) client.setQueryData(queryKeys.projects.all, PROJECTS.map((project) => ({ ...project, archivedAt: null }) as ProjectDto))
+    if (!client.getQueryData(queryKeys.me)) client.setQueryData(queryKeys.me, { id: 'u1', username: 'alex', isAdmin: true })
     return null
   })
   return <SeededWorktrees>{children}</SeededWorktrees>

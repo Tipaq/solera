@@ -3,13 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
-import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact } from '../../lib/artifacts'
+import { artifactText, canShareFiles, downloadArtifact, isImageArtifact, shareArtifact } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
 import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { MermaidDiagram } from '../chat/MermaidDiagram'
 import { iconToolClass } from '../toolbar/OneLineToolbar'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Au-delà, le texte ne se lit plus dans un panneau : on propose de l'enregistrer. */
 const TEXT_LIMIT = 512 * 1024
@@ -28,12 +29,8 @@ export function ArtifactPane({ scope }: { scope: string }) {
   const kind = artifact ? renderKindOf(artifact) : 'none'
   const text = artifact !== null && (isTextArtifact(artifact) || kind !== 'none') && artifact.sizeBytes <= TEXT_LIMIT
   const content = useQuery({
-    queryKey: ['artifact-text', artifact?.id],
-    queryFn: async () => {
-      const response = await fetch(artifact?.url ?? '', { credentials: 'same-origin' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return response.text()
-    },
+    queryKey: queryKeys.artifactText(artifact?.id),
+    queryFn: () => artifactText(artifact!),
     enabled: text,
     staleTime: Infinity,
     retry: false,

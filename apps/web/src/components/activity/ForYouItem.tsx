@@ -32,6 +32,7 @@ import { FilingPrompt } from '../chat/FilingPrompt'
 import { decisionOption, decisionQuestion } from '../decisions/decision-text'
 import { SessionRequestBody } from '../project/SessionRequestPreview'
 import { ProjectAvatar } from '../ProjectAvatar'
+import { queryKeys } from '../../lib/query-keys'
 
 type Translate = ReturnType<typeof useTranslate>
 
@@ -318,7 +319,7 @@ function DecisionChoices({ decision, onVerdict }: { decision: DecisionDto; onVer
 function AccordAnswer({ id, onVerdict }: { id: string; onVerdict?: (verdict: string) => void }) {
   const t = useTranslate()
   const { data, isError } = useQuery({
-    queryKey: ['awaiting-request', id],
+    queryKey: queryKeys.awaitingRequest(id),
     queryFn: () => api.get<AwaitingRequestEntryDto>(`/api/awaiting/${id}/request`),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,

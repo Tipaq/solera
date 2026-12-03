@@ -36,6 +36,7 @@ import { IconTool, iconToolClass } from '../toolbar/OneLineToolbar'
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
 import { ImageView } from './ImageView'
 import { MediaView } from './MediaView'
+import { baseName } from '../../lib/paths'
 
 /** Chargé à la demande : le visualiseur entraîne `three`, plus lourd que tout le reste. */
 const ModelView = lazy(() => import('./ModelView').then((m) => ({ default: m.ModelView })))
@@ -126,7 +127,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
               active={path === active}
               preview={path === preview}
               dirty={drafts.includes(path)}
-              showParent={paths.some((other) => other !== path && other.split('/').pop() === path.split('/').pop())}
+              showParent={paths.some((other) => other !== path && baseName(other) === baseName(path))}
               onActivate={() => activateTab(scope, path)}
               onPin={() => pinTab(scope, path)}
               onClose={() => closeTab(scope, path)}
@@ -291,14 +292,14 @@ function Tab({
         className="flex h-full min-w-0 items-center gap-1.5"
       >
         <img
-          src={fileIconUrl(path.split('/').pop() ?? path, false)}
+          src={fileIconUrl(baseName(path), false)}
           alt=""
           aria-hidden
           className="size-4 shrink-0"
         />
         {/* L'italique dit que l'onglet ne survivra pas au fichier suivant. */}
         <span className="flex min-w-0 flex-col text-left">
-          <span className={cx('max-w-40 truncate text-xs', preview && 'italic')}>{path.split('/').pop()}</span>
+          <span className={cx('max-w-40 truncate text-xs', preview && 'italic')}>{baseName(path)}</span>
           {showParent ? <span className="max-w-40 truncate text-micro text-ink-faint">{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'}</span> : null}
         </span>
       </button>

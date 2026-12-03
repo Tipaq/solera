@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { useCurrentUser } from './session'
+import { storage } from './storage'
 
 const storageKey = (userId: string) => `solera.lastContext:${userId}`
 const contextPattern = /^\/p\/([\w-]+)\/(board|c\/([\w-]+))(?:\?[^#]*)?$/
@@ -27,12 +28,8 @@ function accessible(path: string, projects: ProjectDto[], conversations: Convers
 }
 
 export function lastContext(userId: string, projects: ProjectDto[], conversations: ConversationDto[]): string | null {
-  try {
-    const path = localStorage.getItem(storageKey(userId))
-    return path && accessible(path, projects, conversations) ? path : null
-  } catch {
-    return null
-  }
+  const path = storage.local.get(storageKey(userId))
+  return path && accessible(path, projects, conversations) ? path : null
 }
 
 /** Les réglages et la page d'accueil ne remplacent jamais le travail à reprendre. */
@@ -44,10 +41,6 @@ export function useRememberContext(): void {
     // Mémoriser dès la navigation : attendre les listes perd une visite courte.
     // Les droits et l'existence du fil seront vérifiés au moment de la reprise.
     if (!user || !(contextPattern.test(path) || freePattern.test(path))) return
-    try {
-      localStorage.setItem(storageKey(user.id), path)
-    } catch {
-      // Un stockage désactivé ne doit pas empêcher de naviguer.
-    }
+    storage.local.set(storageKey(user.id), path)
   }, [pathname, search, user])
 }

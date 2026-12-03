@@ -1,4 +1,5 @@
 import type { ArtifactDto } from '@solera/protocol'
+import { api } from './api'
 import { outputText } from './tool-payload'
 
 /**
@@ -33,10 +34,13 @@ export function isImageArtifact(artifact: Pick<ArtifactDto, 'mimeType'>): boolea
   return INLINE_IMAGES.test(artifact.mimeType)
 }
 
-async function artifactBlob(artifact: ArtifactDto): Promise<Blob> {
-  const response = await fetch(artifact.url, { credentials: 'same-origin' })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return response.blob()
+function artifactBlob(artifact: ArtifactDto): Promise<Blob> {
+  return api.blob(artifact.url)
+}
+
+/** Le contenu d'un artefact qui se lit : texte, Markdown, SVG, HTML. */
+export function artifactText(artifact: ArtifactDto): Promise<string> {
+  return api.text(artifact.url)
 }
 
 /** Enregistre le fichier : un téléchargement, sur téléphone comme sur ordinateur. */
@@ -70,8 +74,6 @@ export async function shareArtifact(artifact: ArtifactDto): Promise<void> {
 }
 
 /** Les versions livrées sous le même nom dans le même fil, la plus ancienne d'abord. */
-export async function fetchArtifactVersions(id: string): Promise<ArtifactDto[]> {
-  const response = await fetch(`/api/artifacts/${encodeURIComponent(id)}/versions`, { credentials: 'same-origin' })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return (await response.json()) as ArtifactDto[]
+export function fetchArtifactVersions(id: string): Promise<ArtifactDto[]> {
+  return api.get<ArtifactDto[]>(`/api/artifacts/${encodeURIComponent(id)}/versions`)
 }

@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { AgentAvailabilityDto, AgentKind, AgentModelsDto } from '@solera/protocol'
 import { HandoffDialog } from './HandoffDialog'
+import { queryKeys } from '../../lib/query-keys'
 
 const available = (agent: AgentKind, installed = true): AgentAvailabilityDto => ({
   agent,
@@ -43,12 +44,12 @@ const models = (...names: string[]): AgentModelsDto => ({
 const seeded = (opencodeInstalled: boolean): Decorator => (Story) => {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(['agents', 'availability'], {
+    client.setQueryData(queryKeys.agents.availability, {
       agents: [available('claude'), available('codex'), available('opencode', opencodeInstalled)],
     })
-    client.setQueryData(['agents', 'codex', 'models'], models('gpt-5.5-codex', 'gpt-5.5'))
-    client.setQueryData(['agents', 'opencode', 'models'], models('anthropic/claude-sonnet-5-5'))
-    client.setQueryData(['projects'], [])
+    client.setQueryData(queryKeys.agents.models('codex'), models('gpt-5.5-codex', 'gpt-5.5'))
+    client.setQueryData(queryKeys.agents.models('opencode'), models('anthropic/claude-sonnet-5-5'))
+    client.setQueryData(queryKeys.projects.all, [])
     return null
   })
   return <Story />

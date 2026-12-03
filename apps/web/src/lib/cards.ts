@@ -13,12 +13,12 @@ import {
 } from '@solera/protocol'
 import { api } from './api'
 import { useDebounced } from './search'
+import { queryKeys } from './query-keys'
 
-const cardsKey = (projectId: string) => ['cards', projectId]
 
 export function useCards(projectId: string | undefined) {
   return useQuery({
-    queryKey: cardsKey(projectId ?? ''),
+    queryKey: queryKeys.cards.ofProject(projectId ?? ''),
     queryFn: () => api.get<CardDto[]>(`/api/projects/${projectId}/cards`),
     enabled: Boolean(projectId),
     staleTime: 15_000,
@@ -43,7 +43,7 @@ export function useAllCards(projects: ProjectDto[]): {
 } {
   const queries = useQueries({
     queries: projects.map((project) => ({
-      queryKey: cardsKey(project.id),
+      queryKey: queryKeys.cards.ofProject(project.id),
       queryFn: () => api.get<CardDto[]>(`/api/projects/${project.id}/cards`),
       staleTime: 15_000,
     })),
@@ -76,7 +76,7 @@ export function useAllCards(projects: ProjectDto[]): {
 export function useCardSearch(query: string, enabled: boolean) {
   const settled = useDebounced(query.trim())
   return useQuery({
-    queryKey: ['card-search', settled],
+    queryKey: queryKeys.cardSearch(settled),
     queryFn: () => api.get<CardSearchDto>(`/api/cards/search?q=${encodeURIComponent(settled)}`),
     enabled,
     staleTime: 15_000,
@@ -101,8 +101,8 @@ export function useCreateCard(projectId: string) {
       // Posée dans la liste avant la relecture : qui crée une carte l'ouvre dans la
       // foulée, et la chercher dans une liste qui ne la connaît pas encore ne l'ouvrirait
       // qu'au retour de la requête, la vue sautant d'un coup.
-      queryClient.setQueryData<CardDto[]>(cardsKey(projectId), (cards) => (cards ? [...cards, card] : cards))
-      return queryClient.invalidateQueries({ queryKey: cardsKey(projectId) })
+      queryClient.setQueryData<CardDto[]>(queryKeys.cards.ofProject(projectId), (cards) => (cards ? [...cards, card] : cards))
+      return queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
     },
   })
 }
@@ -128,7 +128,7 @@ export function useUpdateCard(projectId: string) {
       /** Coche ou décoche « C'est un jalon » ; refusé sur une enfant ou une carte qui a des enfants. */
       milestone?: boolean
     }) => api.patch<CardDto>(`/api/cards/${id}`, patch),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -141,7 +141,7 @@ export function useTriageCard(projectId: string) {
   return useMutation({
     mutationFn: ({ id, action, parentId }: { id: string; action: 'accept' | 'refuse'; parentId?: string }) =>
       api.post<CardDto>(`/api/cards/${id}/${action}`, action === 'accept' && parentId ? { parentId } : {}),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -166,7 +166,7 @@ export function useMoveCard() {
     mutationFn: ({ id, column }: { id: string; projectId: string; column: CardColumn }) =>
       api.patch<CardDto>(`/api/cards/${id}`, { column }),
     onMutate: async ({ id, projectId, column }) => {
-      const key = cardsKey(projectId)
+      const key = queryKeys.cards.ofProject(projectId)
       await queryClient.cancelQueries({ queryKey: key })
       const before = queryClient.getQueryData<CardDto[]>(key)
       queryClient.setQueryData<CardDto[]>(key, (cards) =>
@@ -175,10 +175,10 @@ export function useMoveCard() {
       return { before }
     },
     onError: (_error, { projectId }, context) => {
-      if (context?.before) queryClient.setQueryData(cardsKey(projectId), context.before)
+      if (context?.before) queryClient.setQueryData(queryKeys.cards.ofProject(projectId), context.before)
     },
     onSettled: (_card, _error, { projectId }) =>
-      queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -196,8 +196,8 @@ export function useToggleSubtask(projectId: string, cardId: string) {
     mutationKey: ['toggle-subtask', cardId],
     mutationFn: (task: { index: number; checked: boolean; label: string }) =>
       api.post<CardDto>(`/api/cards/${cardId}/subtasks`, task),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
-    onError: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
+    onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -237,7 +237,7 @@ export function usePromoteSubtask(projectId: string, cardId: string) {
   return useMutation({
     mutationFn: (task: { index: number; label: string; title: string; blocks: boolean }) =>
       api.post<{ card: CardDto; created: CardDto }>(`/api/cards/${cardId}/subtasks/promote`, task),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -247,7 +247,7 @@ export function useAddCardBlock(projectId: string, cardId: string) {
   return useMutation({
     mutationFn: (blockedId: string) =>
       api.post<CardDto>(`/api/cards/${cardId}/blocks`, { blockedId }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -256,7 +256,7 @@ export function useRemoveCardBlock(projectId: string, cardId: string) {
   return useMutation({
     mutationFn: (blockedId: string) =>
       api.delete<CardDto>(`/api/cards/${cardId}/blocks/${blockedId}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -266,7 +266,7 @@ export function useAddCardRelation(projectId: string, cardId: string) {
   return useMutation({
     mutationFn: (link: { kind: CardRelationKind; targetId: string }) =>
       api.post<CardDto>(`/api/cards/${cardId}/relations`, link),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -275,7 +275,7 @@ export function useRemoveCardRelation(projectId: string, cardId: string) {
   return useMutation({
     mutationFn: (link: { kind: CardRelationKind; targetId: string }) =>
       api.delete<CardDto>(`/api/cards/${cardId}/relations/${link.kind}/${link.targetId}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardsKey(projectId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 
@@ -292,12 +292,12 @@ export function useDeleteCard(projectId: string) {
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/cards/${id}`),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: cardsKey(projectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
       // Les conversations rattachées perdent leur puce : leur liste devient fausse, et
       // chacune d'elles aussi — la page d'une session garderait sinon la carte qu'on
       // vient de supprimer, dans son bandeau comme dans sa vue *Projet*.
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.all })
     },
   })
 }
@@ -310,7 +310,7 @@ export function useDeleteCard(projectId: string) {
  */
 export function useCardSuggestions(projectId: string | undefined, query: string | null) {
   return useQuery({
-    queryKey: ['card-mentions', projectId, query],
+    queryKey: queryKeys.cardMentions(projectId, query),
     queryFn: async () => {
       const params = new URLSearchParams({ q: query ?? '' })
       const result = await api.get<{ cards: CardLinkDto[] }>(
@@ -349,7 +349,7 @@ export function useAddCardNote(projectId: string, cardId: string) {
     onSuccess: (notes) => {
       queryClient.setQueryData(notesKey(cardId), notes)
       // Le compte affiché sur la tuile vient du board, qui ne sait rien de cet ajout.
-      void queryClient.invalidateQueries({ queryKey: cardsKey(projectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
     },
   })
 }
@@ -364,7 +364,7 @@ export function useDeleteCardNote(projectId: string, cardId: string) {
     mutationFn: (noteId: string) => api.delete<void>(`/api/card-notes/${noteId}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: notesKey(cardId) })
-      void queryClient.invalidateQueries({ queryKey: cardsKey(projectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
     },
   })
 }

@@ -8,6 +8,7 @@ import { useApplySkillUpdate, useRefreshSkillSource, useSkillSources } from '../
 import { Badge, Banner, Button } from '@solera/ui'
 import { useSkillPermissions } from './permissions'
 import { UpdateDialog } from './UpdateDialog'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Réunir la recherche, la revue et l'application sans quitter la bibliothèque. */
 export function SkillUpdates({ skills }: { skills: LibrarySkillDto[] }) {
@@ -72,7 +73,7 @@ export function SkillUpdates({ skills }: { skills: LibrarySkillDto[] }) {
         setErrors((previous) => [...previous, `${skill.name} : ${message(error)}`])
       }
     }
-    await queryClient.invalidateQueries({ queryKey: ['skill-library'] })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.skillLibrary })
     setBusy(null)
   }
 

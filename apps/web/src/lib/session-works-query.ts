@@ -1,8 +1,9 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { projectBackgroundKey, projectBackgroundQuery, stopBackgroundTask, useAllConversations, useConversations, useProjectBackground } from './conversations'
-import { SERVICES_KEY, stopService, useServices } from './services'
+import { projectBackgroundQuery, stopBackgroundTask, useAllConversations, useConversations, useProjectBackground } from './conversations'
+import { stopService, useServices } from './services'
 import { mergeWorks, type SessionWork } from './session-works'
+import { queryKeys } from './query-keys'
 
 /**
  * Les processus et travaux de fond des sessions d'un projet (AC-17), fusionnés. Dans le
@@ -73,8 +74,8 @@ export function useStopWork(projectId: string) {
       else await stopBackgroundTask(stop.conversationId, stop.taskId)
     },
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: SERVICES_KEY })
-      void client.invalidateQueries({ queryKey: projectBackgroundKey(projectId) })
+      void client.invalidateQueries({ queryKey: queryKeys.services.all })
+      void client.invalidateQueries({ queryKey: queryKeys.projectBackground(projectId) })
     },
   })
 }

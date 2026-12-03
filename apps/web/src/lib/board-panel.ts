@@ -1,3 +1,5 @@
+import { persistedWidth } from './storage'
+
 /**
  * Largeur du tiroir de détail d'une carte, publiée en variable CSS.
  *
@@ -7,7 +9,7 @@
  * valeur ferait qu'élargir l'un élargit l'autre sans qu'on l'ait demandé.
  */
 
-const WIDTH_KEY = 'solera.cardPanelWidth'
+const width = persistedWidth('solera.cardPanelWidth', '--card-panel-width')
 
 /** En deçà, le titre d'une session et sa branche ne tiennent plus sur une ligne. */
 const MIN_WIDTH = 480
@@ -24,21 +26,11 @@ function defaultWidth(): number {
   return Math.min(680, Math.round(window.innerWidth * 0.52))
 }
 
-/**
- * Écrit la largeur retenue et la renvoie, bornes appliquées.
- *
- * En variable CSS plutôt qu'en état React : le glissement émet un événement par image,
- * et re-rendre le board entier à chacun rendrait la poignée pâteuse. `persist` n'est
- * vrai qu'en fin de geste, une écriture par image dans `localStorage` étant synchrone.
- */
+/** Écrit la largeur retenue et la renvoie, bornes appliquées (voir `persistedWidth`). */
 export function setCardPanelWidth(px: number, persist: boolean): number {
-  const width = Math.round(Math.min(maxWidth(), Math.max(MIN_WIDTH, px)))
-  document.documentElement.style.setProperty('--card-panel-width', `${width}px`)
-  if (persist) localStorage.setItem(WIDTH_KEY, String(width))
-  return width
+  return width.write(Math.min(maxWidth(), Math.max(MIN_WIDTH, px)), persist)
 }
 
 export function restoreCardPanelWidth(): void {
-  const stored = Number(localStorage.getItem(WIDTH_KEY))
-  setCardPanelWidth(Number.isFinite(stored) && stored > 0 ? stored : defaultWidth(), false)
+  setCardPanelWidth(width.stored() ?? defaultWidth(), false)
 }

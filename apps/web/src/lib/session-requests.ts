@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { ConversationPromptDto } from '@solera/protocol'
+import type { ConversationPromptDto, ConversationPromptListDto } from '@solera/protocol'
+import { queryKeys } from './query-keys'
 import type { LiveConversation } from './activity'
 import { api } from './api'
 import { useAwaiting } from './decisions'
@@ -36,20 +37,29 @@ export function usePortfolioSessionRequests(live: LiveConversation[]): ReadonlyM
   return useRequests(null, live)
 }
 
+/**
+ * Les demandes du CLI ouvertes sous `path` : un projet, tous les projets visibles, ou
+ * les fils du compte. Elles se relisent quand un fil change d'état ou qu'un événement
+ * notable s'y écrit : une demande ouverte en est un, et sa réponse fait repartir le tour.
+ * La signature tient dans la clé, ce qui garde la réponse précédente à l'écran le temps
+ * de la relecture. `undefined` attend que la portée soit connue.
+ */
+export function useOpenPrompts(path: string | undefined, live: LiveConversation[]): ConversationPromptDto[] | undefined {
+  const signature = live.map((entry) => `${entry.conversation.id}:${entry.status}:${entry.seq}`).join(',')
+  return useQuery({
+    queryKey: queryKeys.prompts.at(path, signature),
+    queryFn: async () => (await api.get<ConversationPromptListDto>(path!)).prompts,
+    enabled: path !== undefined,
+    placeholderData: (previous) => previous,
+  }).data
+}
+
 /** `null` pour tous les projets, `undefined` tant que le projet n'est pas connu. */
 function useRequests(projectId: string | null | undefined, live: LiveConversation[]): ReadonlyMap<string, SessionRequest> {
-  const signature = live.map((entry) => `${entry.conversation.id}:${entry.status}:${entry.seq}`).join(',')
-  const { data: prompts } = useQuery({
-    queryKey: ['prompts', projectId, signature],
-    queryFn: async () =>
-      (
-        await api.get<{ prompts: ConversationPromptDto[] }>(
-          projectId === null ? '/api/prompts' : `/api/projects/${projectId}/prompts`,
-        )
-      ).prompts,
-    enabled: projectId !== undefined,
-    placeholderData: (previous) => previous,
-  })
+  const prompts = useOpenPrompts(
+    projectId === undefined ? undefined : projectId === null ? '/api/prompts' : `/api/projects/${projectId}/prompts`,
+    live,
+  )
   const { data: awaiting } = useAwaiting()
 
   return useMemo(() => {

@@ -7,6 +7,7 @@ import { conversationPath } from '../../lib/conversation-route'
 import { forkConversation } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
 import { Banner, ConfirmDialog } from '@solera/ui'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Confirmation avant de ramener le workspace à l'état d'avant un tour.
@@ -62,7 +63,7 @@ export function RestoreCheckpointDialog({
         // Coupe avant la capture d'avant, qui précède le message du tour : gardée, elle
         // attendrait dans la branche un message d'ouverture et prendrait le suivant.
         const branch = await forkConversation(conversationId, checkpoint.seq - 1)
-        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
         onClose()
         navigate(conversationPath(branch), { state: { draft: openerText } })
         return

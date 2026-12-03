@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useNow } from '../lib/now'
 import { EyeOff } from 'lucide-react'
 import type { AgentAvailabilityDto } from '@solera/protocol'
 import { Button, IconButton } from '@solera/ui'
@@ -79,11 +79,7 @@ export function installProgress(
 
 /** Le temps écoulé depuis `startedAt`, en secondes, rafraîchi chaque seconde. */
 function useElapsed(startedAt: number): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  const now = useNow(true)
   return Math.max(0, Math.round((now - startedAt) / 1000))
 }
 

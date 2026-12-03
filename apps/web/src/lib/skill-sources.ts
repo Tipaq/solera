@@ -12,6 +12,7 @@ import type {
   UpdateSkillSourceBody,
 } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Sources de la bibliothèque de skills. Rafraîchir une source change ce que la
@@ -19,7 +20,6 @@ import { api } from './api'
  */
 
 const ROOT = ['skill-sources']
-const LIBRARY = ['skill-library']
 
 export function useSkillSources() {
   return useQuery({
@@ -60,7 +60,7 @@ export function useSkillSearch(query: string) {
 /** Le diff d'une mise à jour, relu à chaque ouverture : la source a pu bouger. */
 export function useSkillUpdate(id: string, enabled: boolean) {
   return useQuery({
-    queryKey: [...LIBRARY, 'update', id],
+    queryKey: [...queryKeys.skillLibrary, 'update', id],
     queryFn: () => api.get<LibrarySkillUpdateDto>(`/api/skill-library/${id}/update`),
     enabled,
     staleTime: 0,
@@ -73,7 +73,7 @@ function useSourceMutation<Input, Output>(run: (input: Input) => Promise<Output>
     mutationFn: run,
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ROOT })
-      await queryClient.invalidateQueries({ queryKey: LIBRARY })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.skillLibrary })
     },
   })
 }

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { InstanceCapabilities, InstanceInfo } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Le profil de l'instance : serveur joint par un navigateur, ou application de bureau.
@@ -12,7 +13,7 @@ import { api } from './api'
  */
 export function useInstance() {
   return useQuery({
-    queryKey: ['system', 'instance'],
+    queryKey: queryKeys.instance,
     queryFn: () => api.get<InstanceInfo>('/api/system/instance'),
     staleTime: Infinity,
     retry: false,

@@ -7,6 +7,7 @@ import {
   type SearchMessageDto,
 } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /** Frappe moyenne : en dessous, on interroge le serveur à chaque lettre pour rien. */
 const DEBOUNCE_MS = 200
@@ -32,7 +33,7 @@ export function useMessageSearch(query: string) {
   const settled = useDebounced(query)
 
   return useQuery({
-    queryKey: ['search', settled],
+    queryKey: queryKeys.search(settled),
     queryFn: () => api.get<SearchMessageDto[]>(`/api/search?q=${encodeURIComponent(settled)}`),
     enabled: settled.trim().length >= SEARCH_MIN_QUERY,
     placeholderData: keepPreviousData,

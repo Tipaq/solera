@@ -23,7 +23,7 @@ const REAP_EVERY_MS = 60 * 1000
  * Plus que la plus longue attente côté `.mjs` : `read_conversation` avec
  * `wait_seconds` (100 s au plus), et `start_session` qui attend le daemon (90 s).
  */
-const REPLY_TIMEOUT_MS = 120 * 1000
+export const REPLY_TIMEOUT_MS = 120 * 1000
 
 interface JsonRpcReply {
   id?: number

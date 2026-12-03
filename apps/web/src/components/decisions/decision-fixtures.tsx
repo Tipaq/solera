@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AwaitingRequestDto, DecisionDto, InAppNotification } from '@solera/protocol'
-import { AWAITING_KEY, openDecision } from '../../lib/decisions'
+import { openDecision } from '../../lib/decisions'
 import { dismissToast, pushToast } from '../../lib/toasts'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Les décisions de démonstration du catalogue : une session qui demande, une réponse
@@ -161,8 +162,8 @@ export function SeededDecisions({ awaiting = AWAITING, open = null, toasts = [],
 }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(AWAITING_KEY, awaiting)
-    for (const decision of [...DECISIONS, WORKTREE]) client.setQueryData(['decision', decision.id], decision)
+    client.setQueryData(queryKeys.awaiting, awaiting)
+    for (const decision of [...DECISIONS, WORKTREE]) client.setQueryData(queryKeys.decision.one(decision.id), decision)
     for (const id of TOAST_IDS) dismissToast(id)
     for (const toast of toasts) pushToast(toast)
     openDecision(open)

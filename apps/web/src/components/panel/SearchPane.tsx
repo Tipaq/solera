@@ -27,6 +27,7 @@ import {
   useContentSearch,
   type SearchCriteria,
 } from '../../lib/workspace-search'
+import { baseName } from '../../lib/paths'
 
 /**
  * Chercher dans le répertoire de travail, par nom **et** par contenu.
@@ -341,7 +342,7 @@ function FileMatches({ file, scope, onOpen }: {
 }) {
   const t = useTranslate()
   const [open, setOpen] = useState(true)
-  const name = file.path.split('/').pop() ?? file.path
+  const name = baseName(file.path)
   const parent = file.path.split('/').slice(0, -1).join('/')
 
   return (

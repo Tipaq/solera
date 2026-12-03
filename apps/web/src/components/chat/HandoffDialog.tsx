@@ -17,6 +17,7 @@ import { useTranslate } from '../../lib/i18n'
 import { useProjects } from '../../lib/projects'
 import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
 import { Banner, Button, ChoiceList, IconButton, Select } from '@solera/ui'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Continuer la conversation avec un autre CLI.
@@ -109,7 +110,7 @@ export function HandoffDialog({
         config: { ...effective, model: resolvedModel } as AgentConfig,
         budgetTokens: budget,
       })
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
       onOpenChange(false)
       navigate(conversationPath(created))
     } catch (err) {

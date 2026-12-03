@@ -4,6 +4,7 @@ import type { AwaitingRequestEntryDto, ConversationDto, ProjectDto } from '@sole
 import type { LiveConversation } from '../../lib/activity'
 import type { ForYouRequest } from '../../lib/for-you'
 import { PENDING } from '../decisions/decision-fixtures'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Ce qui t'attend, pour le catalogue : un fil bloqué sur une permission, un autre sur une
@@ -138,9 +139,9 @@ const FILING: AwaitingRequestEntryDto = {
 export function SeededForYou({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(['decision', PENDING.id], PENDING)
-    client.setQueryData(['awaiting-request', 'r-cards'], CARD_FILING)
-    client.setQueryData(['awaiting-request', 'r-move'], FILING)
+    client.setQueryData(queryKeys.decision.one(PENDING.id), PENDING)
+    client.setQueryData(queryKeys.awaitingRequest('r-cards'), CARD_FILING)
+    client.setQueryData(queryKeys.awaitingRequest('r-move'), FILING)
     return null
   })
   return <>{children}</>

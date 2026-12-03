@@ -8,6 +8,7 @@ import { useCurrentUser } from '../../lib/session'
 import { useFileSearch } from '../../lib/tree'
 import { useTranslate } from '../../lib/i18n'
 import { Button, IconButton, cx } from '@solera/ui'
+import { baseName } from '../../lib/paths'
 
 /** Ouverture au clavier dans le workspace courant, jamais dans un autre projet. */
 export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect }: {
@@ -104,8 +105,8 @@ export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect 
           {entries.map((path, entryIndex) => <div key={path} id={`${id}-${entryIndex}`} role="option" aria-label={path} aria-selected={entryIndex === index}
             onMouseDown={(event) => event.preventDefault()} onClick={() => choose(path)}
             className={cx('flex min-h-12 cursor-pointer items-center gap-2 rounded-lg px-3 py-2', entryIndex === index ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-surface-high')}>
-            <img src={fileIconUrl(path.split('/').pop() ?? path, false)} alt="" className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1"><span className="block truncate text-sm">{path.split('/').pop()}</span><span className="block truncate text-xs text-ink-faint">{path}</span></span>
+            <img src={fileIconUrl(baseName(path), false)} alt="" className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1"><span className="block truncate text-sm">{baseName(path)}</span><span className="block truncate text-xs text-ink-faint">{path}</span></span>
             {drafts.includes(path) ? <span className="text-xs text-ink-faint">{t('editor.tab.unsaved')}</span> : null}
           </div>)}
         </div>

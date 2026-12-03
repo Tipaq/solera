@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   PREFERRED_CLI_RELEASES,
   isCompatibleVersion,
-  type AgentAuthDto,
+  type AgentAuthListDto,
   type AgentAvailabilityDto,
   type AgentAvailabilityListDto,
   type AgentEffortDto,
@@ -14,10 +14,7 @@ import { useMemo } from 'react'
 import { translate, type MessageKey } from './i18n'
 import { api } from './api'
 import { useUpdateHiddenAgents, useUserSettings } from './user-settings'
-
-interface AgentAuthListDto {
-  entries: AgentAuthDto[]
-}
+import { queryKeys } from './query-keys'
 
 /**
  * Présence et version des CLI sur la machine du serveur.
@@ -27,7 +24,7 @@ interface AgentAuthListDto {
  */
 export function useAgentAvailability() {
   return useQuery({
-    queryKey: ['agents', 'availability'],
+    queryKey: queryKeys.agents.availability,
     queryFn: () => api.get<AgentAvailabilityListDto>('/api/agents'),
     // La sonde lance un process par CLI présent. Un CLI ne s'installe pas pendant qu'on
     // remplit un formulaire, et le serveur a son propre cache derrière.
@@ -46,7 +43,7 @@ export function useAgentAvailability() {
  */
 export function useAgentAuth() {
   return useQuery({
-    queryKey: AGENT_AUTH_KEY,
+    queryKey: queryKeys.agents.auth,
     queryFn: () => api.get<AgentAuthListDto>('/api/agents/auth'),
     staleTime: 60 * 1000,
   })
@@ -57,11 +54,10 @@ export function useRefreshAgentAuth() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => api.get<AgentAuthListDto>('/api/agents/auth?refresh=1'),
-    onSuccess: (data) => queryClient.setQueryData(AGENT_AUTH_KEY, data),
+    onSuccess: (data) => queryClient.setQueryData(queryKeys.agents.auth, data),
   })
 }
 
-export const AGENT_AUTH_KEY = ['agents', 'auth'] as const
 
 /**
  * Installe la version testée d'un CLI. Le serveur répond avant la fin ; c'est la sonde
@@ -71,7 +67,7 @@ export function useInstallAgent() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (agent: AgentKind) => api.post(`/api/agents/${agent}/install`, {}),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['agents', 'availability'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.agents.availability }),
   })
 }
 
@@ -134,7 +130,7 @@ export function versionMismatch(entry: AgentAvailabilityDto | undefined): string
  */
 export function useAgentModels(agent: AgentKind, enabled = true) {
   return useQuery({
-    queryKey: ['agents', agent, 'models'],
+    queryKey: queryKeys.agents.models(agent),
     queryFn: () => api.get<AgentModelsDto>(`/api/agents/${agent}/models`),
     // La sonde démarre un CLI : inutile de la relancer à chaque montage du composer,
     // et hors de question de la lancer pour une conversation d'un autre agent.

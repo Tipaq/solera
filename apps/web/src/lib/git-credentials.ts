@@ -1,6 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { GitCredentialListDto, GitRepoDto, GitRepoListDto, PutGitCredentialBody } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Accès aux forges git du compte courant.
@@ -43,7 +44,7 @@ export function usePutGitCredential() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: CREDENTIALS_KEY })
       // Le catalogue affiché a été constitué avec le jeton précédent.
-      void queryClient.invalidateQueries({ queryKey: ['git-repos'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gitRepos.all })
     },
   })
 }
@@ -55,7 +56,7 @@ export function useDeleteGitCredential() {
       api.delete<void>(`/api/git-credentials/${encodeURIComponent(host)}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: CREDENTIALS_KEY })
-      void queryClient.invalidateQueries({ queryKey: ['git-repos'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gitRepos.all })
     },
   })
 }
@@ -71,7 +72,7 @@ export function useDeleteGitCredential() {
 export function useGitRepos(hosts: string[], query: string, enabled: boolean) {
   const results = useQueries({
     queries: hosts.map((host) => ({
-      queryKey: ['git-repos', host, query],
+      queryKey: queryKeys.gitRepos.search(host, query),
       queryFn: () =>
         api.get<GitRepoListDto>(
           `/api/git-credentials/${encodeURIComponent(host)}/repos?q=${encodeURIComponent(query)}`,

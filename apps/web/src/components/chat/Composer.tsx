@@ -28,6 +28,7 @@ import {
   type ConversationStatus,
   type McpServerStatus,
   type SlashCommandDto,
+  type FileMatchDto,
 } from '@solera/protocol'
 import type { ContextState } from '../../lib/chat-fold'
 import { readDraft, saveDraft } from '../../lib/composer-drafts'
@@ -35,7 +36,7 @@ import { useComposerDrops, useComposerPrefill, useComposerReferences } from '../
 import { ContextButton } from './ContextMeter'
 import { discardAttachment, uploadAttachment } from '../../lib/attachments'
 import { useCardSuggestions } from '../../lib/cards'
-import { useFileSuggestions, type FileMatchDto } from '../../lib/files'
+import { useFileSuggestions } from '../../lib/files'
 import { useDictation, useSttEnabled } from '../../lib/stt'
 import { useTranslate } from '../../lib/i18n'
 import { matchCommands, matchSkills, type PickerEntry } from '../../lib/composer-tokens'

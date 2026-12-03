@@ -13,6 +13,7 @@ import { cx } from '@solera/ui'
 import { prototypeUrl } from '../../lib/prototypes'
 import { Code, Empty, Plain, Section } from './parts'
 import { fields, flag, imageBlock, list, outputLines, outputText, scalar, stripLineNumbers, text } from '../../lib/tool-payload'
+import { baseName } from '../../lib/paths'
 
 /**
  * Rendu lisible d'un appel d'outil.
@@ -92,7 +93,7 @@ const read: ToolView = (tool) => {
       <Section label={translate('tool.read.content')} hint={hint}>
         <ImageThumbnail
           src={`data:${image.mediaType};base64,${image.data}`}
-          name={path.split('/').pop() ?? path}
+          name={baseName(path)}
           alt={path}
           className="max-h-80"
         />
@@ -137,7 +138,7 @@ const viewImage: ToolView = (tool) => {
       ) : (
         <ImageThumbnail
           src={`data:${image.mediaType};base64,${image.data}`}
-          name={path.split('/').pop() ?? path}
+          name={baseName(path)}
           alt={path}
           className="max-h-80"
         />
