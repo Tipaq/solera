@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { artifacts, cardNotes, cards, conversations, instructions, projectImages, projects, sessionMessages, sessionWatches, users } from '@solera/db'
-import { harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -22,14 +22,14 @@ test('écritures directes : le même catalogue, mémoire comprise et en fil libr
   const memoryDir = join(h.dir, 'memory')
 
   const project = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author', memoryDir })))
-  assert.ok(project.includes('write_memory') && project.includes('delete_memory'))
+  assert.ok(project.includes('write_memory') && !project.includes('delete_memory'))
   // Les descriptions d'un fil libre parlent de « tes fils libres », et SOLERA.md n'y a pas de `scope`.
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', memoryDir })))
-  assert.ok(free.includes('write_memory') && free.includes('edit_instructions'))
+  assert.ok(free.includes('write_memory') && free.includes('update_instructions'))
   assert.ok(!free.includes('set_project_image'))
 })
 
-test('edit_instructions et write_instructions : mêmes réponses, même ligne écrite', async (t) => {
+test('update_instructions : retouche et réécriture, la même ligne écrite', async (t) => {
   const h = await harness(t)
   h.conversation('author')
   h.conversation('free', { projectId: null })
@@ -43,39 +43,64 @@ test('edit_instructions et write_instructions : mêmes réponses, même ligne é
     }
   }
   const row = () => h.db.select().from(instructions).where(eq(instructions.id, 'project')).get()
+  const saved = (part: string, chars: number) =>
+    `SOLERA.md mis à jour (${part}, ${chars} caractères). Vaut pour les sessions qui démarrent ensuite, quel que soit leur CLI (OpenCode dès son prochain message) ; l'utilisateur voit la modification dans Solera.`
+  const ADMIN_ONLY =
+    "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et cette conversation n'appartient pas à l'un d'eux. Écris dans la partie du projet (`scope: project`), ou propose à l'utilisateur de faire la modification lui-même."
 
   set('')()
-  assert.match((await sameCall(author, 'edit_instructions', { old_text: '', new_text: '- Répondre court.' })).text, /partie de ce projet, 17 caractères/)
+  await directCall(author, 'update_instructions', { old_text: '', new_text: '- Répondre court.' }, { text: saved('partie de ce projet', 17) })
   assert.equal(row()?.content, '- Répondre court.')
   assert.equal(row()?.updatedByConversationId, 'author')
 
   set('a b a')()
-  await sameCall(author, 'edit_instructions', { old_text: 'a', new_text: 'c' })
-  await sameCall(author, 'edit_instructions', { old_text: 'a', new_text: 'c', replace_all: true })
+  await directCall(author, 'update_instructions', { old_text: 'a', new_text: 'c' }, {
+    isError: true,
+    text: "`old_text` apparaît 2 fois. Donne plus de contexte pour n'en désigner qu'une, ou passe `replace_all: true`.",
+  })
+  await directCall(author, 'update_instructions', { old_text: 'a', new_text: 'c', replace_all: true }, { text: saved('partie de ce projet', 5) })
   assert.equal(row()?.content, 'c b c')
-  await sameCall(author, 'edit_instructions', { old_text: 'z', new_text: 'c' })
-  await sameCall(author, 'write_instructions', { content: 'Tout neuf.' })
+  await directCall(author, 'update_instructions', { old_text: 'z', new_text: 'c' }, {
+    isError: true,
+    text: "`old_text` n'apparaît pas dans SOLERA.md. Relis la version courante avec read_instructions : elle a pu changer depuis le début de la session.",
+  })
+  await directCall(author, 'update_instructions', { content: 'Tout neuf.' }, { text: saved('partie de ce projet', 10) })
   assert.equal(row()?.content, 'Tout neuf.')
-  await sameCall(author, 'write_instructions', { content: 'x'.repeat(40001) })
+  await directCall(author, 'update_instructions', { content: 'x'.repeat(40001) }, {
+    isError: true,
+    text: 'SOLERA.md dépasserait 40000 caractères dans cette portée (40001). Elle entre dans le contexte de chaque session : resserre-la.',
+  })
+
+  // Les deux formes à la fois, ou aucune : refusé, rien d'écrit.
+  await directCall(author, 'update_instructions', { content: 'Mêlé.', old_text: 'Tout', new_text: 'Rien' }, { isError: true, text: /soit `content`.*pas les deux/ })
+  await directCall(author, 'update_instructions', { old_text: 'Tout' }, { isError: true, text: /Donne `old_text` et `new_text`/ })
+  await directCall(author, 'update_instructions', {}, { isError: true, text: /Donne `old_text` et `new_text`/ })
+  assert.equal(row()?.content, 'Tout neuf.')
 
   // La partie globale : refusée à un compte qui n'est pas administrateur, ouverte sinon.
-  await sameCall(author, 'write_instructions', { content: 'Global.', scope: 'global' })
-  await sameCall(free, 'write_instructions', { content: 'Global.' })
-  await sameCall(free, 'write_instructions', { content: 'Global.', scope: 'project' })
+  await directCall(author, 'update_instructions', { content: 'Global.', scope: 'global' }, { isError: true, text: ADMIN_ONLY })
+  await directCall(free, 'update_instructions', { content: 'Global.' }, { isError: true, text: ADMIN_ONLY })
+  await directCall(free, 'update_instructions', { content: 'Global.', scope: 'project' }, {
+    isError: true,
+    text: "Cette conversation n'appartient à aucun projet : il n'y a pas de partie de projet à lire ni à écrire. Ici les outils SOLERA.md ne valent que pour la partie globale (`scope: global`), celle qui entre dans toutes les sessions de l'instance.",
+  })
   h.db.update(users).set({ isAdmin: true }).where(eq(users.id, 'owner')).run()
-  await sameCall(free, 'write_instructions', { content: 'Global.' })
+  await directCall(free, 'update_instructions', { content: 'Global.' }, { text: saved('partie globale', 7) })
   assert.equal(h.db.select().from(instructions).where(eq(instructions.id, 'global')).get()?.content, 'Global.')
 
   // Un projet qui suit son dépôt refuse ; un projet d'avant le réglage voit son mode fixé.
   h.db.update(projects).set({ instructionsMode: 'repo' }).run()
-  await sameCall(author, 'write_instructions', { content: 'Non.' })
+  await directCall(author, 'update_instructions', { content: 'Non.' }, {
+    isError: true,
+    text: "Ce projet garde ses consignes dans son dépôt, dans `AGENTS.md` ou `CLAUDE.md` : lis-les et modifie-les avec tes outils de fichiers. Les outils SOLERA.md ne servent pour lui qu'à la partie globale (`scope: global`).",
+  })
   const unset = () => h.db.update(projects).set({ instructionsMode: null }).run()
   unset()
-  await sameCall(author, 'write_instructions', { content: 'Oui.' })
+  await directCall(author, 'update_instructions', { content: 'Oui.' }, { text: saved('partie de ce projet', 4) })
   assert.equal(h.db.select().from(projects).get()?.instructionsMode, 'solera')
 })
 
-test('write_memory et delete_memory : mêmes réponses, mêmes fichiers', async (t) => {
+test('write_memory : mêmes réponses, mêmes fichiers, et delete retire la note', async (t) => {
   const h = await harness(t)
   h.conversation('author')
   h.conversation('free', { projectId: null })
@@ -96,13 +121,19 @@ test('write_memory et delete_memory : mêmes réponses, mêmes fichiers', async 
   assert.match((await sameCall(free, 'write_memory', { file: 'autre.md', content: 'x' })).text, /de tes fils libres, et ajoutée/)
   await sameCall(author, 'write_memory', { file: '../evasion.md', content: 'x' })
   await sameCall(author, 'write_memory', { file: 'long.md', content: 'x'.repeat(100001) })
+  await directCall(author, 'write_memory', { file: 'sans.md' }, { isError: true, text: /`content` est requis/ })
 
-  await sameCall(author, 'delete_memory', { file: 'port.md' })
+  // `delete: true` retire la note et sa ligne de l'index ; avec `content`, refusé.
+  await directCall(author, 'write_memory', { file: 'port.md', content: 'x', delete: true }, { isError: true, text: /pas les deux/ })
+  await directCall(author, 'write_memory', { file: 'port.md', delete: true }, { text: 'Note « port.md » retirée de la mémoire.' })
   const afterDelete = await files()
   assert.ok(!('port.md' in afterDelete))
   assert.ok(!String(afterDelete['MEMORY.md']).includes('port.md'))
-  await sameCall(author, 'delete_memory', { file: 'port.md' })
-  await sameCall(author, 'delete_memory', { file: 'a/b.md' })
+  await directCall(author, 'write_memory', { file: 'port.md', delete: true }, { isError: true, text: 'Aucune note « port.md ».' })
+  await directCall(author, 'write_memory', { file: 'a/b.md', delete: true }, {
+    isError: true,
+    text: '`file` doit être un nom de fichier `.md` à plat : lettres, chiffres, points, tirets et soulignés, sans dossier.',
+  })
 })
 
 test("set_project_image : mêmes réponses, même image, et les listes du web relues", async (t) => {
@@ -224,15 +255,21 @@ test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) 
   }
   assert.match((await sameCall(author, 'send_session_message', { to: 'idle', body: 'Merci.', reply_to: 'chain-5' })).text, /6 allers-retours/)
 
-  // broadcast_session_message : celles qui travaillent, et elles seules.
+  // `to: "all"` : une annonce à celles qui travaillent, et à elles seules.
   h.db.delete(sessionMessages).run()
-  assert.match((await sameCall(author, 'broadcast_session_message', { body: 'Je redémarre le service.' })).text, /pour 2 session/)
+  await directCall(author, 'send_session_message', { to: 'all', body: 'Je redémarre le service.' }, {
+    text: "Annonce déposée pour 2 session(s) en train de travailler. Elle leur sera remise dans leur tour ; celles qui auront fini d'ici là ne la recevront pas.",
+  })
   assert.deepEqual(
     rows().map((row) => `${row.toConversationId}:${row.kind}`).sort(),
     ['busy:broadcast', 'looping:broadcast'],
   )
-  await sameCall(author, 'broadcast_session_message', { body: ' ' })
-  await sameCall(author, 'broadcast_session_message', { body: 'x'.repeat(4001) })
+  await directCall(author, 'send_session_message', { to: 'all', body: ' ' }, { isError: true, text: 'Les paramètres `to` et `body` sont requis.' })
+  await directCall(author, 'send_session_message', { to: 'all', body: 'x'.repeat(4001) }, {
+    isError: true,
+    text: 'Annonce trop longue (4001 caractères, 4000 au plus).',
+  })
+  assert.equal(rows().length, 2)
 
   // notify_when_done : une seule surveillance ouverte par cible.
   assert.match((await sameCall(author, 'notify_when_done', { session: 'busy' })).text, /Surveillance posée/)

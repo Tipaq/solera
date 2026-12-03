@@ -122,8 +122,8 @@ test('outils MCP : Codex lit, écrit et retire des notes, l’index suit', async
   assert.match((await mcp('read_memory', { file: 'port-du-serveur.md' })).text, /4243/)
   assert.match((await mcp('read_memory')).text, /Notes : port-du-serveur\.md/)
 
-  assert.equal((await mcp('delete_memory', { file: 'port-du-serveur.md' })).isError, undefined)
-  assert.equal((await mcp('delete_memory', { file: 'port-du-serveur.md' })).isError, true)
+  assert.equal((await mcp('write_memory', { file: 'port-du-serveur.md', delete: true })).isError, undefined)
+  assert.equal((await mcp('write_memory', { file: 'port-du-serveur.md', delete: true })).isError, true)
   assert.equal((await readFile(join(memoryDir, 'MEMORY.md'), 'utf8')).trim(), '')
 })
 

@@ -18,7 +18,7 @@ const TITLE_MAX = 200
  * déduite, et sa branche celle d'une parente — alors qu'une session y travaille peut-être.
  *
  * La ligne devient `- [ ] #N libellé`, et sa case suit #N (`recordCardMove`). Partagé
- * par la route de la fiche et `promote_subtask`, que l'agent appelle seul sur sa carte.
+ * par la route de la fiche et `create_card` avec `from_subtask`, que l'agent appelle seul sur sa carte.
  */
 export function promoteSubtask(
   db: Db,

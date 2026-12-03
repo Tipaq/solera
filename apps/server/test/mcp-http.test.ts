@@ -85,7 +85,7 @@ test('MCP HTTP : initialize répond au nom du compte, borné à ce qu il voit', 
   const notified = await h.post({ jsonrpc: '2.0', method: 'notifications/initialized' })
   assert.equal(notified.statusCode, 202)
 
-  const created = await h.call('write_instructions', { project: 'mine', content: '# Mine' })
+  const created = await h.call('update_instructions', { project: 'mine', content: '# Mine' })
   assert.equal(created.isError, undefined, created.content[0]?.text)
   assert.match((await h.call('read_instructions', { project: 'mine' })).content[0]!.text, /# Mine/)
 })

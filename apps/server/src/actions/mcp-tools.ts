@@ -8,8 +8,8 @@ import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 
 /**
  * Les outils MCP qui créent, retirent et lancent les actions d'un projet, servis par le
- * serveur (ADR 0004). Noms, paramètres et textes sont ceux de l'ancien serveur MCP ;
- * c'est le service qui valide, avec les mêmes règles que les routes (`actions.ts`).
+ * serveur (ADR 0004). `register_action` retire aussi (#366). C'est le service qui valide,
+ * avec les mêmes règles que les routes (`actions.ts`).
  */
 
 const ACTION_ID = z.string().describe("Identifiant de l'action (voir list_actions).")
@@ -22,7 +22,7 @@ const CADENCE = {
 
 export const registerActionTool = defineTool({
   name: 'register_action',
-  description: `Crée ou modifie une action du projet : un bouton que l'utilisateur lance d'un clic depuis Solera, dans le worktree de la conversation où il clique. Sert quand l'utilisateur le demande (« ajoute un bouton pour lancer le serveur »), ou de ta propre initiative quand tu mets en place une commande qu'il relancera souvent : serveur de dev, suite de tests, script de debug, seed de base. Pas pour une commande d'un seul usage. Deux natures : \`service\` pour ce qui tourne en continu (porté par une unité systemd solera-app-*, visible dans la page Services, qui survit à cette session) ; \`task\` pour ce qui se termine (joué dans un terminal du panneau, avec son code de sortie). Rien n'est écrit dans le dépôt. Une \`task\` peut aussi être planifiée (\`schedule\`) : elle part seule à sa cadence, sans terminal, à la racine du projet (plus son \`subdir\`), et sa sortie finit dans ses passages ; avec \`on_demand: false\`, elle n'a plus de bouton. Un \`service\` planifié démarre à sa cadence, et s'arrête à \`schedule.stop\` s'il en a un. Un \`service\` tourne là où on le lance, ou ailleurs selon \`placement\`. Une action créée, ou dont tu changes la commande, la nature, le dossier, la cadence, le placement ou l'arrêt, attend que l'utilisateur la valide avant son premier lancement, d'un clic comme à sa cadence. Avec \`id\`, modifie l'action existante (seuls les champs donnés changent).`,
+  description: `Crée ou modifie une action du projet : un bouton que l'utilisateur lance d'un clic depuis Solera, dans le worktree de la conversation où il clique. Sert quand l'utilisateur le demande (« ajoute un bouton pour lancer le serveur »), ou de ta propre initiative quand tu mets en place une commande qu'il relancera souvent : serveur de dev, suite de tests, script de debug, seed de base. Pas pour une commande d'un seul usage. Deux natures : \`service\` pour ce qui tourne en continu (porté par une unité systemd solera-app-*, visible dans la page Services, qui survit à cette session) ; \`task\` pour ce qui se termine (joué dans un terminal du panneau, avec son code de sortie). Rien n'est écrit dans le dépôt. Une \`task\` peut aussi être planifiée (\`schedule\`) : elle part seule à sa cadence, sans terminal, à la racine du projet (plus son \`subdir\`), et sa sortie finit dans ses passages ; avec \`on_demand: false\`, elle n'a plus de bouton. Un \`service\` planifié démarre à sa cadence, et s'arrête à \`schedule.stop\` s'il en a un. Un \`service\` tourne là où on le lance, ou ailleurs selon \`placement\`. Une action créée, ou dont tu changes la commande, la nature, le dossier, la cadence, le placement ou l'arrêt, attend que l'utilisateur la valide avant son premier lancement, d'un clic comme à sa cadence. Avec \`id\`, modifie l'action existante (seuls les champs donnés changent) ; avec \`id\` et \`remove: true\`, la supprime et arrête son service s'il tourne, seulement à la demande de l'utilisateur ou pour un bouton que tu as créé et qui n'a plus d'objet.`,
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -75,20 +75,17 @@ export const registerActionTool = defineTool({
       .boolean()
       .describe("Faux : la commande ne part qu'à sa cadence, sans bouton ni run_action. Vrai par défaut ; une commande non planifiée l'est toujours.")
       .optional(),
+    remove: z.boolean().describe('Vrai, avec `id` et rien d’autre, pour supprimer l’action au lieu de la modifier.').optional(),
   }),
-  handler: (args, ctx) => performRequest(ctx, 'register_action', args),
-})
-
-export const removeActionTool = defineTool({
-  name: 'remove_action',
-  description:
-    "Supprime une action du projet, et arrête son service s'il tourne. Seulement à la demande de l'utilisateur, ou pour un bouton que tu as créé et qui n'a plus d'objet.",
-  family: 'soleraMcp',
-  offered: projectSession,
-  schema: z.object({ id: ACTION_ID }),
   handler: (args, ctx) => {
-    if (!args.id.trim()) return toolText('Le paramètre `id` est requis (voir list_actions).', true)
-    return performRequest(ctx, 'remove_action', args)
+    const { remove, ...fields } = args
+    if (remove !== true) return performRequest(ctx, 'register_action', fields)
+    const id = fields.id?.trim()
+    if (!id) return toolText('Le paramètre `id` est requis pour supprimer une action (voir list_actions).', true)
+    if (Object.values(fields).filter((value) => value !== undefined).length > 1) {
+      return toolText('Pour supprimer une action, donne seulement `id` et `remove: true`.', true)
+    }
+    return performRequest(ctx, 'remove_action', { id })
   },
 })
 
@@ -182,4 +179,4 @@ export const listActionsTool = defineTool({
   },
 })
 
-export const ACTION_TOOLS = [listActionsTool, registerActionTool, removeActionTool, runActionTool]
+export const ACTION_TOOLS = [listActionsTool, registerActionTool, runActionTool]

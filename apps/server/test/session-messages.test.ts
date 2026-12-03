@@ -181,7 +181,7 @@ test('a broadcast reaches only the sessions at work, and never wakes one', async
   conversation('c', 'running')
   conversation('idle', 'idle')
 
-  const reply = (await mcp('a', 'broadcast_session_message', { body: 'Je redémarre Solera dans 2 min.' })).content[0].text
+  const reply = (await mcp('a', 'send_session_message', { to: 'all', body: 'Je redémarre Solera dans 2 min.' })).content[0].text
   assert.match(reply, /2 session/)
   // `c` a fini entre l'annonce et la remise.
   setStatus('c', 'idle')

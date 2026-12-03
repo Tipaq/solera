@@ -118,7 +118,7 @@ memory under `~/.claude`, Codex reads `AGENTS.md`, OpenCode and Grok Build read
 | Codex | Added to its developer instructions | The index is given at startup; it reads notes from the folder and writes through MCP tools |
 | OpenCode | Sent as the system prompt of each message | The index comes with each message; it reads notes from the folder and writes through MCP tools |
 | Grok Build | Appended to its system prompt when the session is created (`rules`) | The index is given at creation; it reads notes from the folder and writes through MCP tools |
-| Agent tools | `read_instructions` · `edit_instructions` · `write_instructions` | `read_memory` · `write_memory` · `delete_memory` |
+| Agent tools | `read_instructions` · `update_instructions` | `read_memory` · `write_memory` |
 | Edited from | Settings › Instructions (global), the project page, the conversation header | The project page |
 
 **Where a project's instructions live** is chosen when the project is created, and

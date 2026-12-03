@@ -104,7 +104,7 @@ test('terminé et abandonné restent des verdicts : ni vers eux, ni hors d’eux
     const { db, own, move, columnOf } = await harness(t, 'review')
     const row = await move({ column: target })
     assert.equal(row.isError, true)
-    assert.match(row.text, /request_card_change/)
+    assert.match(row.text, /update_cards, et une raison/)
     assert.equal(columnOf(own!), 'review')
     assert.deepEqual(db.select().from(cardMoves).all(), [])
   }

@@ -172,8 +172,8 @@ export function additionHref(projectId: string, cardId: string, prompt: string):
 /**
  * Ce que la session d'affinage propose de faire d'un ajout au jalon (AFF-7) :
  *
- * - `subtasks`, le ranger en sous-tâches de cartes qui existent (`request_card_change` et
- *   `add_subtasks`, #185) ; chacune dit si la carte la porte déjà, puisque le clic la
+ * - `subtasks`, le ranger en sous-tâches de cartes qui existent (`update_cards` et
+ *   `subtasks.add`, #185) ; chacune dit si la carte la porte déjà, puisque le clic la
  *   sautera ;
  * - `cards`, de nouvelles cartes (`propose_cards`) dans un jalon déjà découpé, chacune
  *   avec ce après quoi elle part.

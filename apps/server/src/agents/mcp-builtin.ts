@@ -61,8 +61,8 @@ export interface McpSessionScope {
    */
   projectFiling: boolean
   /**
-   * Ouvre `request_card_change` : proposer de changer une carte du board — sa colonne,
-   * sa parente, son échéance ou ses blocages.
+   * Laisse `update_cards` proposer de changer une carte du board — sa colonne, sa
+   * parente, son échéance ou ses blocages —, au-delà de ce que l'agent fait seul sur la sienne.
    *
    * Sa propre portée et non une part de `projectFiling`, parce que les deux ne parlent
    * pas de la même chose : l'un agit au-dessus du projet, l'autre défait un choix qu'une

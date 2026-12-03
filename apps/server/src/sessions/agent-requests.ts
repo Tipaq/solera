@@ -203,7 +203,7 @@ const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
 const PROJECTS_PER_HOUR = 1
 
 /**
- * Cartes qu'une seule demande de changement peut porter. L'outil `request_card_change`
+ * Cartes qu'une seule demande de changement peut porter. L'outil `update_cards`
  * (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Une liste existe pour le cas qui a ouvert la carte #54 — treize cartes finies restées
@@ -258,17 +258,17 @@ const CHANGES_LISTS = new Set<AgentRequestRow['kind']>([
 ])
 
 /**
- * Les colonnes où un agent range sa carte seul, par `move_card`, dans un sens comme dans
- * l'autre. L'outil `move_card` (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
+ * Les colonnes où un agent range sa carte seul, par `update_cards`, dans un sens comme
+ * dans l'autre. L'outil (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Elles disent où en est le travail, et se reprennent d'un geste. `done` et `abandoned`
  * n'y sont pas, ni à l'arrivée ni au départ : ce sont des verdicts, et une personne les
- * pose — par l'interface, ou en accordant un `request_card_change`.
+ * pose — par l'interface, ou en accordant la demande que `update_cards` dépose.
  */
 export const AGENT_CARD_COLUMNS: readonly CardColumn[] = ['todo', 'in_progress', 'review']
 
 /**
- * Ce que `move_card` accepte : ces colonnes, plus « à préciser », qui n'en est pas une
+ * Ce que `update_cards` applique seul sur sa carte : ces colonnes, plus « à préciser », qui n'en est pas une
  * mais un état de « à faire » (#83). La session y met sa carte quand elle attend des
  * réponses avant d'écrire du code (#67), et l'en sort en reprenant le travail.
  */
@@ -545,7 +545,7 @@ export class AgentRequests {
     const project = this.requireProject(request.projectId)
     // Après `requireProject`, à la différence des trois ci-dessus : une carte
     // appartient à un projet, et un fil libre n'a aucun board à proposer de ranger.
-    // C'est aussi pourquoi `request_card_change` n'entre pas dans `FREE_THREAD_TOOLS`.
+    // C'est aussi pourquoi `update_cards` n'est pas offert à un fil libre.
     if (request.kind === 'request_card_change') {
       return { text: await this.requestCardChange(request, requester, project, payload) }
     }
@@ -2222,9 +2222,9 @@ export class AgentRequests {
    *
    * La part de #66 « agir sur ce qui se réverse » : l'agent dit où en est son travail en
    * rangeant sa propre carte entre `AGENT_CARD_COLUMNS`. Tout le reste — un verdict, ou
-   * la carte d'une autre session — passe par `request_card_change`, et c'est pourquoi
-   * l'outil n'a pas de paramètre de numéro : il n'y a rien à valider sur une carte qu'il
-   * ne peut pas désigner.
+   * la carte d'une autre session — devient une demande `request_card_change`, et c'est
+   * `update_cards` qui trie : ce genre ne reçoit jamais de numéro de carte, il n'y a rien
+   * à valider sur une carte qu'il ne peut pas désigner.
    *
    * Dans le socle et non dans la famille `cardFiling` : le critère de
    * `packages/protocol/src/agent-config.ts` retient cette famille pour ce qui défait un
@@ -2239,7 +2239,7 @@ export class AgentRequests {
     const target = AGENT_CARD_TARGETS.find((value) => value === payload.column)
     if (!target) {
       throw new Refusal(
-        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec request_card_change.`,
+        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
       )
     }
     const card = requester.cardId
@@ -2257,12 +2257,12 @@ export class AgentRequests {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, request_card_change.",
+        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
       )
     }
     if (!AGENT_CARD_COLUMNS.includes(card.column)) {
       throw new Refusal(
-        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec request_card_change.`,
+        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec update_cards et une raison.`,
       )
     }
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''

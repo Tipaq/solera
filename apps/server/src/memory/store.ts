@@ -192,7 +192,7 @@ export function memoryAppendixForCodex(
   ]
   if (soleraMcp) {
     parts.push(
-      `Pour retenir un fait qui servira aux sessions suivantes et que ${scope === 'project' ? 'le dépôt' : 'cette conversation'} ne dit pas (une préférence de l'utilisateur, une décision, un piège rencontré), écris une note avec \`write_memory\` du serveur \`solera\` : un fichier markdown avec un en-tête \`name\`, \`description\` et \`type\` (\`user\`, \`feedback\`, \`project\` ou \`reference\`), puis le fait. Corrige ou retire une note fausse avec \`write_memory\` et \`delete_memory\`. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md.`,
+      `Pour retenir un fait qui servira aux sessions suivantes et que ${scope === 'project' ? 'le dépôt' : 'cette conversation'} ne dit pas (une préférence de l'utilisateur, une décision, un piège rencontré), écris une note avec \`write_memory\` du serveur \`solera\` : un fichier markdown avec un en-tête \`name\`, \`description\` et \`type\` (\`user\`, \`feedback\`, \`project\` ou \`reference\`), puis le fait. Corrige une note fausse avec \`write_memory\`, ou retire-la avec \`delete: true\`. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md.`,
     )
   }
   return parts.join('\n\n')

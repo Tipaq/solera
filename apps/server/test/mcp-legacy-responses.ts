@@ -71,6 +71,27 @@ export function git(cwd: string, ...args: string[]): string {
 
 // Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
 const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
+
+/**
+ * Les outils fondus dans un autre (#366) : l'ancien nom ne s'annonce plus, l'outil qui le
+ * reprend s'annonce à sa place. Leur parité avec l'ancien serveur n'a plus d'objet ; leurs
+ * tests appellent le nouvel outil et vérifient sa réponse directement.
+ */
+export const MERGED: Record<string, string> = {
+  edit_instructions: 'update_instructions',
+  write_instructions: 'update_instructions',
+  delete_memory: 'write_memory',
+  broadcast_session_message: 'send_session_message',
+  remove_action: 'register_action',
+  read_ds_page: 'read_component',
+}
+
+/**
+ * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
+ * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
+ */
+const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card'])
+
 export const ported = (mode: 'session' | 'global') =>
   new Set(MCP_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode && !CARDS.has(tool.name)).map((tool) => tool.name))
 
@@ -210,9 +231,9 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
   const PORTED = ported(mode)
   const [served, legacy] = await Promise.all([side.served.tools(), side.legacy.tools()])
   // Le `.mjs` n'avait plus les outils de cartes, sauf `create_card` pour le mode global.
-  const names = (tools: ListedTool[]) => tools.map((tool) => tool.name).filter((name) => !CARDS.has(name)).sort()
+  const names = (tools: ListedTool[]) => [...new Set(tools.map((tool) => MERGED[tool.name] ?? tool.name))].filter((name) => !CARDS.has(name)).sort()
   assert.deepEqual(names(served), names(legacy))
-  for (const tool of served.filter((tool) => PORTED.has(tool.name))) {
+  for (const tool of served.filter((tool) => PORTED.has(tool.name) && !REWORDED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!
     assert.equal(tool.description, old.description, tool.name)
     assert.deepEqual(tool.inputSchema, old.inputSchema, tool.name)
@@ -234,4 +255,17 @@ export function reviewer(db: Db) {
     id: 'review', projectId: 'project', cardId: 'card', authorConversationId: 'author', reviewerConversationId: 'reviewer',
     prNumber: 12, prUrl: 'https://example.test/pr/12', branch: 'feat/x', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
   }).run()
+}
+
+/**
+ * Un appel sans pendant dans l'ancien serveur (un outil fondu par #366) : sa réponse se
+ * vérifie telle quelle, texte masqué comme pour `sameCall`.
+ */
+export async function directCall(side: Side, name: string, args: object, expected: { isError?: boolean; text: string | RegExp }) {
+  const served = await side.served.call(name, args)
+  const text = normalized(served.text, side.dir)
+  assert.equal(served.isError, expected.isError ?? false, `${name} ${JSON.stringify(args)} : ${served.text}`)
+  if (typeof expected.text === 'string') assert.equal(text, expected.text, `${name} ${JSON.stringify(args)}`)
+  else assert.match(text, expected.text, `${name} ${JSON.stringify(args)}`)
+  return masked(served)
 }
