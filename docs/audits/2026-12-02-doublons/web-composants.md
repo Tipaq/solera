@@ -143,4 +143,4 @@ Aucun constat de la première passe n'est résolu. Le lot en résout un qui n'é
 - **#347** : la carte ne cite que `web-lib.md`. Y ajouter le côté composants (5.1, 5.2).
 - **#348** : dire explicitement qu'elle couvre aussi les 27 `/p/…/c/…` et les 15 `/timeline/…` écrits en ligne dans les composants.
 - **Aucune carte, à ranger dans une petite carte « reliquats »** : `CardRef` partout (1.10), titres de section (2.5), cases à cocher (3.6), clic droit (3.7), `useElementSize` (3.8), exports morts (4.2).
-- **Lot #353, avant fusion** : rebaser `ConversationPage.tsx` et `display-settings.ts` sur #349, qui retire `useTicker`, les clés littérales et les accès directs à `localStorage`.
+- **Lot #353** : rebasé sur #349 le 2026-12-03 ; `ConversationPage.tsx` y prend `useNow` et les clés de #349.

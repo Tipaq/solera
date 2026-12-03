@@ -134,7 +134,7 @@ Le recomptage sur `catalog-fr.ts` donne 37 clés `.many` (et non 54) et 102 `.ot
 - **Conflit #353 contre #349 sur `lib/display-settings.ts` (forte, immédiat)** — [nouveau]. `git merge-tree` entre la tête du jalon et 148cc9b69 donne un `CONFLICT (content)` sur ce fichier. `ConversationPage.tsx` fusionne seul : #349 n'y touche que les imports, `useTicker` → `useNow` et les clés, et #353 le bloc de saisie et `TurnNav`.
   - Causes : #353 réécrit `read()` et `setDisplay()` et garde les stores écrits à la main de `projectFocus` et `sessionLimit`, que #349 a remplacés par `createStoredStore`.
   - Résolution conseillée : garder la version du jalon, ajouter `searchEntry` et `OFF_BY_DEFAULT`. Lire par `storage.local.get(KEYS[name])`, comparé à `'1'` ou `'0'` selon le défaut, ce qui revient à `flag.read(!OFF_BY_DEFAULT.has(name))`. Écrire par `storage.local.set(KEY, value === défaut ? null : flag.write(value))`. Garder `createStoredStore` pour `focus` et `sessionLimit`.
-  - Carte : #353, au moment de sa fusion.
+  - Carte : #353. **Réglé le 2026-12-03** : le lot est rebasé sur le jalon, `display-settings.ts` reprend la version de #349 avec `searchEntry`, `flag.read` et `flag.write`.
 - **Clés de ports rangées sous des racines métier (faible)** — [nouveau relevé]. Voir §2 (`lib/web-pane.ts:160`). Carte : aucune.
 - **`storage.keys()` jamais appelé (faible)** — [nouveau, #349]. `lib/storage.ts:30-36` : code mort, à retirer ou à faire servir à `editor-documents.ts:123`. Carte : aucune.
 - **Une quatrième façon d'écrire l'adresse (moyenne)** — [nouveau relevé]. `VaultBrowsePage.tsx:98` écrase tous les paramètres (§5). Carte : #348.
@@ -147,4 +147,4 @@ Le recomptage sur `catalog-fr.ts` donne 37 clés `.many` (et non 54) et 102 `.ot
 - **#346** couvre bien Codex et Grok.
 - **Sans carte :** statuts de session dans `lib` (#288 reste hors jalon), libellés d'agents, noms d'outils testés à la main, presse-papiers, terminal hors contexte, dualité `for-you`/`inbox`, requêtes dans les composants, collisions de types.
 - **#345** ne touche aucun constat de ce périmètre.
-- **#353** doit résoudre le conflit de `display-settings.ts` en adoptant `storage.local` et `createStoredStore`. Sinon, il défait une partie de #349.
+- **#353** : conflit de `display-settings.ts` réglé au rebase sur le jalon (2026-12-03).
