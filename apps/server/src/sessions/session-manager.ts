@@ -933,7 +933,7 @@ export class SessionManager {
     try {
       steered = await managed.runner.steer(
         entry.text,
-        await this.visibleAttachments(conversationId, entry.attachments),
+        await this.steerAttachments(conversationId, managed.runner, entry.attachments),
         resolved,
         entry.skills,
       )
@@ -1106,16 +1106,31 @@ export class SessionManager {
    * dossier, et en reçoit une copie dans son tmp privé. Dans un dev container, le chemin
    * d'un fichier nommé dans le message est celui du conteneur (#151) ; une image en
    * ligne garde le sien, le runner la lit sur l'hôte.
+   *
+   * `imagesByPath` : le runner nommera aussi les images par leur chemin (le steer de
+   * Grok, #367). Elles sont alors partagées comme des fichiers, et gardent leur
+   * `inlineImage` pour que le journal les montre en images.
    */
-  private visibleAttachments(conversationId: string, attachments: OutgoingAttachment[]): Promise<OutgoingAttachment[]> {
+  private async visibleAttachments(
+    conversationId: string,
+    attachments: OutgoingAttachment[],
+    { imagesByPath = false } = {},
+  ): Promise<OutgoingAttachment[]> {
     const environment = this.runners.get(conversationId)?.environment
-    if (!environment || attachments.length === 0) return Promise.resolve(attachments)
-    if (environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer) return environment.shareAttachments(attachments)
-    return Promise.resolve(
-      attachments.map((attachment) =>
-        attachment.inlineImage ? attachment : { ...attachment, path: environment.pathInside(attachment.path) },
-      ),
-    )
+    if (!environment || attachments.length === 0) return attachments
+    const shared = imagesByPath ? attachments.map((attachment) => ({ ...attachment, inlineImage: false })) : attachments
+    const visible =
+      environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer
+        ? await environment.shareAttachments(shared)
+        : shared.map((attachment) =>
+            attachment.inlineImage ? attachment : { ...attachment, path: environment.pathInside(attachment.path) },
+          )
+    return visible.map((attachment, index) => ({ ...attachment, inlineImage: attachments[index]!.inlineImage }))
+  }
+
+  /** Les pièces jointes d'un steer : celles du message, lisibles comme le runner les nommera. */
+  private steerAttachments(conversationId: string, runner: AgentRunner, attachments: OutgoingAttachment[]) {
+    return this.visibleAttachments(conversationId, attachments, { imagesByPath: runner.steersImagesByPath })
   }
 
   /**
@@ -2096,7 +2111,12 @@ export class SessionManager {
       const conversation = this.loadConversation(conversationId)
       const resolved = this.resolveMentions(this.refuseMissingCwd(conversation), mentions)
 
-      steered = await managed.runner.steer(text, await this.visibleAttachments(conversationId, attachments), resolved, skills)
+      steered = await managed.runner.steer(
+        text,
+        await this.steerAttachments(conversationId, managed.runner, attachments),
+        resolved,
+        skills,
+      )
       if (steered) this.touch(conversationId)
       return steered
     } finally {
