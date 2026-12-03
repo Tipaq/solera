@@ -102,8 +102,8 @@ type ReportFailure = (message: string) => void
  * - *Projet* : ce qui t'attend, le jalon en cours, les autres sessions actives, les
  *   cartes prêtes à partir, et les vues du projet.
  *
- * Une carte ouverte s'empile dans le panneau (« ‹ Projet ») : c'est la fiche sur place
- * (#199), jamais un second tiroir.
+ * Une carte ouverte s'empile dans le panneau (« ‹ Projet ») : c'est sa fiche (#343),
+ * la même qu'ailleurs, jamais un second tiroir.
  */
 export const ProjectPane = memo(function ProjectPane({
   projectId,
@@ -136,6 +136,7 @@ export const ProjectPane = memo(function ProjectPane({
           back={t('panel.project.title')}
           onClose={() => setStack(null)}
           onSelect={setStack}
+          currentConversationId={conversationId}
         />
       </div>
     )
@@ -221,7 +222,7 @@ function SessionView({ projectId, conversationId, session, cards, current, statu
           {t('panel.project.loadError')}
         </PanelEmpty>
       ) : current ? (
-        <SessionCard card={current} projectId={projectId} conversationId={conversationId} statusOf={statusOf} onOpen={onOpen} fail={fail} />
+        <CurrentCard card={current} projectId={projectId} conversationId={conversationId} statusOf={statusOf} onOpen={onOpen} fail={fail} />
       ) : session.card ? (
         <CardGone projectId={projectId} conversationId={conversationId} fail={fail} />
       ) : (
@@ -442,7 +443,7 @@ function BranchBlock({ projectId, conversationId }: { projectId: string; convers
  * La carte de la session, à plat (PPR-4) : ses faits et ses gestes, puis ses sous-tâches,
  * ses dépendances, ses sessions, ses notes. Le détail complet est la fiche, en pile.
  */
-function SessionCard({ card, projectId, conversationId, statusOf, onOpen, fail }: {
+function CurrentCard({ card, projectId, conversationId, statusOf, onOpen, fail }: {
   card: CardDto
   projectId: string
   conversationId: string

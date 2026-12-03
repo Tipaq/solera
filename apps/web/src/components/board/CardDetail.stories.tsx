@@ -14,7 +14,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "La fiche d'une carte, la même dans le tiroir du board et dans la vue *Projet* du panneau d'une session.\n\n**D'un seul tenant, sans onglets** : propriétés, énoncé, puis un fil où les sessions et les notes se suivent dans l'ordre du temps. Les notes et les sessions cachées derrière un onglet étaient ce qu'on venait chercher.\n\n**Sa mise en page suit sa propre largeur** : au-delà de 42 rem les propriétés passent dans une colonne à droite, en deçà elles s'intercalent entre le titre et l'énoncé.",
+          "La fiche d'une carte, la seule (#343) : dans le tiroir du tableau et des autres pages, et en pile dans le panneau d'une session. `CardSheet` la pose.\n\n**D'un seul tenant, sans onglets** : propriétés, énoncé, puis un fil où les sessions et les notes se suivent dans l'ordre du temps. Les notes et les sessions cachées derrière un onglet étaient ce qu'on venait chercher.\n\n**Sa mise en page suit sa propre largeur** : au-delà de 42 rem les propriétés passent dans une colonne à droite, en deçà elles s'intercalent entre le titre et l'énoncé.",
       },
     },
   },
@@ -29,9 +29,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Le tiroir du board : 44 rem, les propriétés à droite. */
+/** Le tiroir : 48 rem, les propriétés à droite. */
 export const Tiroir: Story = {
-  render: (args) => <div className="surface flex h-[44rem] w-[44rem] flex-col border border-line"><CardDetail {...args} /></div>,
+  render: (args) => <div className="surface flex h-[44rem] w-[48rem] flex-col border border-line"><CardDetail {...args} /></div>,
 }
 
 /** Le panneau accolé : la fiche se replie, les propriétés passent sous le titre. */

@@ -107,7 +107,7 @@ try {
   assert.equal(await dialog.getByRole('textbox', { name: 'Titre', exact: true }).inputValue(), 'Améliorer l’accueil du projet')
   await dialog.getByRole('button', { name: 'Créer la carte', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
-  const panel = page.getByRole('complementary', { name: /^Carte #/ })
+  const panel = page.getByRole('dialog', { name: /^Carte #\d+$/ })
   await panel.getByRole('heading', { name: 'Améliorer l’accueil du projet', exact: true }).waitFor()
   await editCard(page, panel)
   const editor = panel.getByRole('textbox', { name: 'Description', exact: true })
@@ -116,7 +116,7 @@ try {
   await editor.press('Control+Enter')
   await panel.getByRole('textbox', { name: 'Description', exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await panel.getByRole('button', { name: 'Session', exact: true }).isEnabled(), true)
-  const number = Number(new URL(page.url()).searchParams.get('carte'))
+  const number = Number(new URL(page.url()).searchParams.get('fiche'))
   const created = (await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json()).find((entry) => entry.number === number)
   assert.ok(created)
   const files = panel.getByRole('region', { name: 'Pièces jointes', exact: true })
@@ -238,12 +238,12 @@ try {
   await page.mouse.move(5, 5)
   await preview.waitFor({ state: 'detached' })
 
-  // Un clic dans le vide du tableau referme l'éditeur, comme « Fermer » : ici l'espace
-  // entre les deux premières colonnes, l'éditeur couvrant la droite.
+  // Un clic à côté de la fiche la referme, comme « Fermer » : le voile du tiroir, ici
+  // au-dessus des premières colonnes.
   const todoBox = await page.getByRole('region', { name: 'À faire', exact: true }).boundingBox()
   await page.mouse.click(todoBox.x + todoBox.width + 6, todoBox.y + 100)
   await panel.waitFor({ state: 'hidden' })
-  assert.ok(!page.url().includes('carte='))
+  assert.ok(!page.url().includes('fiche='))
   const review = page.getByRole('region', { name: 'À vérifier', exact: true })
 
   // Glisser une tuile dans une autre colonne la range pour de bon (B-4.6) : elle se
@@ -323,8 +323,10 @@ try {
   await sheet.waitFor({ state: 'hidden' })
   assert.ok(!page.url().includes('fiche='))
 
-  // L'éditeur complet reste celui des liens (`?carte=`) : on y trie la carte entrante.
+  // Un ancien lien `?carte=` (l'éditeur d'avant #343) rouvre la fiche, réécrit en `?fiche=` :
+  // on y trie la carte entrante.
   await page.goto(`${board}?carte=13`)
+  await page.waitForURL((url) => url.searchParams.get('fiche') === '13' && !url.searchParams.has('carte'))
   await panel.getByRole('button', { name: 'Accepter', exact: true }).waitFor()
   assert.equal(await panel.getByRole('button', { name: 'Session', exact: true }).isDisabled(), true, 'Une carte non acceptée ne lance pas de session')
   await panel.locator('div.overflow-y-auto').first().evaluate((node) => { node.scrollTop = 0 })
@@ -337,7 +339,7 @@ try {
   await incoming.getByText('à accepter', { exact: true }).waitFor({ state: 'detached' })
 
   // Une parente : ses enfants dans la fiche, sa colonne déduite, et le filtre du board.
-  await page.goto(`${board}?carte=11`)
+  await page.goto(`${board}?fiche=11`)
   await panel.getByRole('heading', { name: /^v1\.2/ }).waitFor()
   const children = panel.getByRole('heading', { name: 'Enfants', exact: true }).locator('xpath=../..')
   for (const child of [2, 4, 10, number]) await children.getByRole('button', { name: new RegExp(`^#${child} `) }).waitFor()
@@ -356,7 +358,7 @@ try {
   await launchPreview.screenshot({ animations: 'disabled', path: join(shots, 'jalon-apercu.png') })
   await launchPreview.getByRole('button', { name: 'Annuler', exact: true }).click()
   await preview.waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: 'Fermer', exact: true }).click()
+  await panel.getByRole('button', { name: 'Fermer', exact: true }).click()
   await panel.waitFor({ state: 'hidden' })
   // Le filtre par jalon, dans « Filtrer ▾ » : une coche, puis une puce sur la ligne (B-1.2, B-1.3).
   const filters = page.getByRole('dialog', { name: 'Filtrer', exact: true })
@@ -504,7 +506,7 @@ try {
   await chooseView('Kanban')
   await page.setViewportSize({ width: 1440, height: 900 })
 
-  await page.goto(`${board}?carte=${number}`)
+  await page.goto(`${board}?fiche=${number}`)
   await editCard(page, panel)
   await page.screenshot({ animations: 'disabled', path: join(shots, 'ticket-editor-desktop.png') })
   await panel.getByRole('button', { name: 'Annuler', exact: true }).click()
@@ -517,7 +519,7 @@ try {
     assert.equal(await mobileTicket.evaluate((node) => node.scrollWidth <= node.clientWidth), true)
     if (width === 390) await page.screenshot({ animations: 'disabled', path: join(shots, 'ticket-mobile.png') })
   }
-  await page.getByRole('button', { name: 'Fermer', exact: true }).click()
+  await panel.getByRole('button', { name: 'Fermer', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(300)
   await page.screenshot({ animations: 'disabled', path: join(shots, 'board-mobile.png') })
@@ -542,7 +544,7 @@ try {
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
   await page.screenshot({ animations: 'disabled', path: join(shots, 'board-dark.png') })
   assert.deepEqual(errors, [])
-  console.log('OK : création et brouillon, aperçu Markdown, pièces multiples, téléchargement, erreur/réessai, retrait, notes, échéance, parente, sous-tâches, promotion d’une sous-tâche, lien « bloque », référence #n et aperçu, éditeur refermé à côté, glisser persisté, tri retenu, recherche, drapeaux et « Ce qui t’attend », fiche sur place, filtre par jalon, couloirs, Terminé repliée, Liste (clavier, 1–4 persisté, tri, « Tout voir »), Par geste, mobile, Tableau du portefeuille (couloirs, filtres, Liste, fiche, « + Carte ») ; captures dans ' + shots)
+  console.log('OK : création et brouillon, aperçu Markdown, pièces multiples, téléchargement, erreur/réessai, retrait, notes, échéance, parente, sous-tâches, promotion d’une sous-tâche, lien « bloque », référence #n et aperçu, fiche refermée à côté, ancien `?carte=` relu, glisser persisté, tri retenu, recherche, drapeaux et « Ce qui t’attend », fiche sur place, filtre par jalon, couloirs, Terminé repliée, Liste (clavier, 1–4 persisté, tri, « Tout voir »), Par geste, mobile, Tableau du portefeuille (couloirs, filtres, Liste, fiche, « + Carte ») ; captures dans ' + shots)
 } finally {
   await browser?.close()
   await Promise.all(processes.map(async (child) => {

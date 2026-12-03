@@ -43,7 +43,7 @@ export function useCardRefs(): { projectId: string | null; cards: Map<number, Ca
   return { projectId, cards: byNumber, numbers }
 }
 
-/** L'adresse d'une carte : le board de son projet, tiroir ouvert sur elle. */
+/** L'adresse d'une carte : le tableau de son projet, sa fiche ouverte. */
 export function cardHref(projectId: string, number: number): string {
-  return `/p/${projectId}/board?carte=${number}`
+  return `/p/${projectId}/board?fiche=${number}`
 }

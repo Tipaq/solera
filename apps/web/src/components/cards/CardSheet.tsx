@@ -1,41 +1,11 @@
-import { ArrowRight, CalendarClock, Flag, Play, SquareKanban } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
-import type { CardDto, CardLinkDto } from '@solera/protocol'
-import { Checkbox, EmptyLine, Tooltip, cx } from '@solera/ui'
-import { cardHref } from '../../lib/card-refs'
-import { conversationPath } from '../../lib/conversation-route'
-import { milestoneHref, newSessionHref } from '../../lib/hrefs'
-import { AgentIcon } from '../AgentIcon'
-import { Markdown } from '../chat/Markdown'
-import { CARD_DOT } from '../board/columns'
-import { AskInbox } from '../inbox/AskInbox'
+import { ArrowLeft, X } from 'lucide-react'
+import type { CardDto } from '@solera/protocol'
+import { IconButton } from '@solera/ui'
+import { CardDetail } from '../board/CardDetail'
 import { Detail } from '../shell/Detail'
-import { useLiveConversations } from '../../lib/activity'
-import {
-  descriptionProse,
-  leadSession,
-  milestoneFlag,
-  recentNotes,
-  sheetSessions,
-  waitingSession,
-  type StatusOf,
-} from '../../lib/card-sheet'
-import { cardState, isLate, isOpen } from '../../lib/card-state'
-import { useCardNotes, useCardSubtasks, useUpdateCard } from '../../lib/cards'
-import { useAllConversations } from '../../lib/conversations'
-import { formatAge } from '../../lib/format'
-import { relativeDate } from '../../lib/dates'
-import { buildInbox } from '../../lib/inbox'
-import { pluralOf, useTranslate } from '../../lib/i18n'
-import { useSessionRequests } from '../../lib/session-requests'
-import { SessionStateWord } from '../sessions/SessionState'
-import { statusState } from '../../lib/session-state'
-
-const NO_PROJECTS = new Map()
-
-/** Les gestes du pied, à la hauteur d'un `Button` `sm`. */
-const FOOT_LINK = 'inline-flex h-11 items-center gap-1.5 rounded-md px-3 text-sm whitespace-nowrap md:h-9 pointer-coarse:h-11'
+import { CardRefContext } from '../../lib/card-refs'
+import { useDetailSurface } from '../../lib/detail-surface'
+import { useTranslate } from '../../lib/i18n'
 
 export interface CardSheetProps {
   open: boolean
@@ -46,315 +16,48 @@ export interface CardSheetProps {
   onClose: () => void
   /** Une carte liée cliquée : la fiche passe à elle. */
   onSelect: (number: number) => void
+  /** La session depuis laquelle on lit la carte, quand la fiche s'ouvre dans son panneau. */
+  currentConversationId?: string
 }
 
 /**
- * La fiche d'une carte **sur place**, hors du board (#199, spec jalons FCH-3..9) : elle
- * s'ouvre par-dessus la vue, sans la quitter, là où `Detail` la pose — le tiroir commun
- * sur une page de lieu, en pile dans le panneau d'une conversation.
- *
- * Dans l'ordre de ce qu'on vient y faire : répondre à la session qui attend, voir où en
- * sont ses sessions, cocher, suivre les dépendances, lire. Les gestes de fond — ouvrir
- * la session, le board, le drapeau « jalon » — sont en pied. La fiche du board
- * (`CardDetail`, `?carte=`) reste celle où l'on édite.
+ * La fiche d'une carte, partout où on l'ouvre (#343) : le tableau, les autres pages
+ * (`?fiche=N`), le panneau d'une session. Une seule fiche, `CardDetail` ; ici, seulement
+ * l'endroit où elle se pose, que `Detail` choisit — le tiroir commun sur une page, en
+ * pile dans le panneau d'une conversation. La fiche porte sa propre tête : la fermeture
+ * en bout de tête dans le tiroir, le retour en tête dans la pile.
  */
-export function CardSheet({ open, projectId, card, back, onClose, onSelect }: CardSheetProps) {
+export function CardSheet({ open, projectId, card, back, onClose, onSelect, currentConversationId }: CardSheetProps) {
   const t = useTranslate()
-  const sessions = useMemo(() => sheetSessions(card), [card])
-
-  /* L'état vivant des sessions : celui du socket, pas celui du chargement des cartes ;
-     et la demande de celle qui attend, pour y répondre ici. */
-  const { data: all } = useAllConversations()
-  /* Les sessions de la liste, et elles seules : une session rangée qui attend encore ne
-     répond pas ici, puisque la fiche ne la montre pas. */
-  const mine = useMemo(
-    () => (all ?? []).filter((entry) => sessions.some((session) => session.id === entry.id)),
-    [all, sessions],
-  )
-  const live = useLiveConversations(mine)
-  const requests = useSessionRequests(projectId, live)
-  const statusOf: StatusOf = (session) => live.find((entry) => entry.conversation.id === session.id)?.status ?? session.status
-  const inbox = useMemo(
-    () =>
-      buildInbox({ live, requests, projects: NO_PROJECTS, prefixProject: false }).filter(
-        (item) => item.kind === 'session' && item.tone === 'awaiting',
-      ),
-    [live, requests],
-  )
-  const waiting = inbox.length > 0 || waitingSession(sessions, statusOf) !== undefined
-
-  const state = cardState(card)
-  const late = isLate(card)
-  const subtitle = (
-    <>
-      <span className="tabular-nums">#{card.number}</span>
-      <span className="inline-flex items-center gap-1.5 text-ink-soft">
-        <span aria-hidden className={cx('size-2 rounded-full', waiting ? 'bg-caution' : CARD_DOT[state])} />
-        {waiting ? t('cardSheet.awaiting') : t(`card.state.${state}`)}
-      </span>
-      {card.parent ? (
-        <Link
-          to={milestoneHref(projectId, card.parent.number)}
-          className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-high px-2 py-0.5 text-ink-soft hover:bg-line hover:text-ink"
-        >
-          <Flag size={10} aria-hidden className="shrink-0" />
-          <span className="truncate">{t('cardSheet.parent', { number: card.parent.number, title: card.parent.title })}</span>
-        </Link>
-      ) : null}
-      {card.dueAt !== null ? (
-        <span className={cx('inline-flex items-center gap-1', late && 'font-medium text-critical')}>
-          <CalendarClock size={11} aria-hidden />
-          {relativeDate(card.dueAt)}
-        </span>
-      ) : null}
-    </>
-  )
-
-  const lead = leadSession(sessions, statusOf)
-
+  const stacked = useDetailSurface() !== 'drawer'
+  const label = t('cardSheet.label', { number: card.number })
+  // Le retour porte le nom de l'onglet où il ramène, comme celui de `StackHeader`.
+  const backLabel = back ?? t('cardSheet.back')
   return (
-    <Detail
-      open={open}
-      onClose={onClose}
-      label={t('cardSheet.label', { number: card.number })}
-      title={card.title}
-      subtitle={subtitle}
-      back={back ?? t('cardSheet.back')}
-    >
-      <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-5 py-5">
-        {inbox.length ? <AskInbox items={inbox} bare /> : null}
-
-        <Section title={t('cardSheet.sessions')} aside={sessions.length ? String(sessions.length) : undefined}>
-          {sessions.length === 0 ? (
-            <EmptyLine>{t('cardSheet.sessions.empty')}</EmptyLine>
-          ) : (
-            <ul className="flex flex-col">
-              {sessions.map((session) => {
-                const status = statusOf(session)
-                return (
-                  <li key={session.id}>
-                    <Link
-                      to={conversationPath({ id: session.id, projectId })}
-                      className="-mx-2 flex min-h-10 items-center gap-2.5 rounded-lg px-2 hover:bg-surface pointer-coarse:min-h-11"
-                    >
-                      <AgentIcon agent={session.agent} size={14} />
-                      <span className="min-w-0 flex-1 truncate text-sm text-ink">{session.title}</span>
-                      {session.worktreeName ? (
-                        <span className="hidden max-w-[12rem] truncate font-mono text-xs text-ink-faint sm:block">{session.worktreeName}</span>
-                      ) : null}
-                      <SessionStateWord state={statusState(status)} status={status} className="shrink-0 text-xs" />
-                      <ArrowRight size={13} aria-hidden className="shrink-0 text-ink-faint" />
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </Section>
-
-        <Subtasks projectId={projectId} card={card} />
-
-        {card.blockedBy.length || card.blocks.length || card.children.length ? (
-          <Section title={t('cardSheet.links')}>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Links title={t('cardSheet.links.blockedBy')} entries={card.blockedBy} onSelect={onSelect} />
-              <Links title={t('cardSheet.links.blocks')} entries={card.blocks} onSelect={onSelect} />
-              <Links title={t('cardSheet.links.children')} entries={card.children} onSelect={onSelect} />
-            </div>
-          </Section>
-        ) : null}
-
-        <Description text={card.description} />
-
-        <Notes cardId={card.id} />
-      </div>
-
-      <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-5 py-3">
-        {lead ? (
-          <Link to={conversationPath({ id: lead.id, projectId })} className={cx(FOOT_LINK, 'bg-accent font-medium text-accent-ink hover:bg-accent-hover')}>
-            {t('cardSheet.openSession')}
-            <ArrowRight size={14} aria-hidden />
-          </Link>
-        ) : (
-          <Link to={newSessionHref(projectId, { card: card.id })} className={cx(FOOT_LINK, 'bg-accent font-medium text-accent-ink hover:bg-accent-hover')}>
-            <Play size={14} aria-hidden />
-            {t('cardSheet.launchSession')}
-          </Link>
-        )}
-        {/* `?carte=` et non `?fiche=` (#180, #246) : au tableau, cette fiche-ci se rouvrirait
-            telle quelle ; on y va pour l'éditeur complet. */}
-        <Link
-          to={cardHref(projectId, card.number)}
-          className={cx(FOOT_LINK, 'border border-line text-ink-soft hover:border-line-strong hover:text-ink')}
-        >
-          <SquareKanban size={14} aria-hidden />
-          {t('cardSheet.board')}
-        </Link>
-        <MilestoneFlag projectId={projectId} card={card} />
-      </footer>
+    <Detail open={open} onClose={onClose} label={label} back={backLabel} width="wide">
+      <CardRefContext.Provider value={projectId}>
+        <CardDetail
+          card={card}
+          projectId={projectId}
+          onSelectCard={onSelect}
+          onDeleted={onClose}
+          currentConversationId={currentConversationId}
+          lead={
+            stacked ? (
+              <IconButton label={backLabel} size="sm" onClick={onClose}>
+                <ArrowLeft size={15} />
+              </IconButton>
+            ) : undefined
+          }
+          close={
+            stacked ? undefined : (
+              <IconButton label={t('drawer.close')} size="sm" onClick={onClose}>
+                <X size={15} />
+              </IconButton>
+            )
+          }
+        />
+      </CardRefContext.Provider>
     </Detail>
-  )
-}
-
-function Section({ title, aside, children }: { title: string; aside?: string; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <h3 className="flex items-baseline gap-2 text-xs font-medium text-ink-faint">
-        {title}
-        {aside ? <span className="tabular-nums">{aside}</span> : null}
-      </h3>
-      {children}
-    </section>
-  )
-}
-
-/** Les cases de la description, cochables d'ici (FCH-6), par la route du board. */
-function Subtasks({ projectId, card }: { projectId: string; card: CardDto }) {
-  const t = useTranslate()
-  const { subtasks, done, check, pending, failed } = useCardSubtasks(projectId, card)
-  if (subtasks.length === 0) return null
-  return (
-    <Section title={t('board.card.subtasks')} aside={t('cardSheet.subtasks.count', { done, total: subtasks.length })}>
-      <div
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={subtasks.length}
-        aria-valuenow={done}
-        aria-label={t('board.card.subtasks')}
-        className="mb-1 h-1 overflow-hidden rounded-full bg-surface-high"
-      >
-        <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${(done / subtasks.length) * 100}%` }} />
-      </div>
-      <ul className="flex flex-col">
-        {subtasks.map((task) => (
-          <li key={task.index}>
-            <Checkbox
-              checked={task.checked}
-              disabled={pending}
-              onCheckedChange={(checked) => check(task, checked)}
-              className={cx('-mx-2 rounded-lg px-2 py-2 text-sm hover:bg-surface pointer-coarse:py-3', task.checked ? 'text-ink-faint line-through' : 'text-ink')}
-            >
-              {task.label}
-            </Checkbox>
-          </li>
-        ))}
-      </ul>
-      {failed ? (
-        <p role="alert" className="text-sm text-critical">
-          {t('board.card.subtasks.error')}
-        </p>
-      ) : null}
-    </Section>
-  )
-}
-
-function Links({ title, entries, onSelect }: { title: string; entries: CardLinkDto[]; onSelect: (number: number) => void }) {
-  if (entries.length === 0) return null
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-xs text-ink-faint">{title}</span>
-      {entries.map((entry) => {
-        const closed = !isOpen(entry)
-        return (
-          <button
-            key={entry.id}
-            type="button"
-            onClick={() => onSelect(entry.number)}
-            className="-mx-2 flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-surface pointer-coarse:min-h-11"
-          >
-            <span
-              aria-hidden
-              className={cx('size-2 shrink-0 rounded-full', closed ? 'bg-positive' : entry.column === 'in_progress' ? 'bg-accent' : 'bg-line-strong')}
-            />
-            <span className="shrink-0 text-xs text-ink-faint tabular-nums">#{entry.number}</span>
-            <span className={cx('min-w-0 truncate', closed ? 'text-ink-faint' : 'text-ink')}>{entry.title}</span>
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-function Description({ text }: { text: string }) {
-  const t = useTranslate()
-  const prose = descriptionProse(text)
-  return (
-    <Section title={t('cardSheet.description')}>
-      {prose ? <Markdown text={prose} /> : <EmptyLine>{t('cardSheet.description.empty')}</EmptyLine>}
-    </Section>
-  )
-}
-
-function Notes({ cardId }: { cardId: string }) {
-  const t = useTranslate()
-  const { data } = useCardNotes(cardId)
-  const { shown, total } = recentNotes(data)
-  if (shown.length === 0) return null
-  return (
-    <Section
-      title={t('cardSheet.notes')}
-      aside={total > shown.length ? t('cardSheet.notes.count', { shown: shown.length, total }) : undefined}
-    >
-      <ul className="flex flex-col gap-4">
-        {shown.map((note) => (
-          <li key={note.id} className="flex flex-col gap-1">
-            <span className="flex min-w-0 items-center gap-2 text-xs text-ink-faint">
-              {note.author.kind === 'agent' ? <AgentIcon agent={note.author.agent} size={12} decorative /> : null}
-              <span className="min-w-0 truncate">{note.author.kind === 'agent' ? note.author.conversationTitle : note.author.name}</span>
-              <span className="shrink-0">· {formatAge(note.createdAt)}</span>
-            </span>
-            <div className="line-clamp-6 text-sm">
-              <Markdown text={note.body} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  )
-}
-
-/**
- * La case « C'est un jalon » (FLG-1) : cochée et grisée d'office quand la carte a des
- * enfants, grisée quand elle est rangée dans un jalon, libre sinon.
- */
-function MilestoneFlag({ projectId, card }: { projectId: string; card: CardDto }) {
-  const t = useTranslate()
-  const update = useUpdateCard(projectId)
-  const flag = milestoneFlag(card)
-  // Pendant l'écriture, la case dit déjà ce qu'on a demandé : voir `Subtasks`.
-  const [asked, setAsked] = useState<boolean | null>(null)
-  const checked = asked ?? flag.checked
-  const tip =
-    flag.reason === 'children'
-      ? t(`cardSheet.milestone.forced.${pluralOf(card.children.length)}`, { count: card.children.length })
-      : flag.reason === 'parent'
-        ? t('cardSheet.milestone.child')
-        : t('cardSheet.milestone.free')
-  return (
-    <div className="ml-auto flex flex-col items-end gap-1">
-      <Tooltip label={tip}>
-        <Checkbox
-          checked={checked}
-          disabled={flag.disabled || update.isPending}
-          onCheckedChange={(next) => {
-            setAsked(next)
-            update.mutate({ id: card.id, milestone: next }, { onSettled: () => setAsked(null) })
-          }}
-          className={cx(
-            'py-2 text-sm pointer-coarse:py-3',
-            !flag.disabled && 'text-ink-soft hover:text-ink',
-          )}
-        >
-          {t('cardSheet.milestone')}
-        </Checkbox>
-      </Tooltip>
-      {/* Au doigt, pas d'infobulle : la raison d'une case grisée s'écrit dessous. */}
-      {flag.disabled ? <p className="hidden max-w-[16rem] text-right text-meta text-ink-faint pointer-coarse:block">{tip}</p> : null}
-      {update.isError ? (
-        <p role="alert" className="text-xs text-critical">
-          {t('cardSheet.milestone.error')}
-        </p>
-      ) : null}
-    </div>
   )
 }

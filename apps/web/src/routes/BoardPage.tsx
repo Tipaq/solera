@@ -1,10 +1,9 @@
 import { Columns3, Hand, List, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { agentKindSchema, type CardColumn, type CardDto } from '@solera/protocol'
+import { agentKindSchema, type CardColumn } from '@solera/protocol'
 import { Button, EmptyState, InlineLoading } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../components/AgentIcon'
-import { CardPanel } from '../components/board/CardPanel'
 import { GestureView } from '../components/board/GestureView'
 import { KanbanView } from '../components/board/KanbanView'
 import { ListView } from '../components/board/ListView'
@@ -27,27 +26,20 @@ import {
   type BoardCard,
   type BoardFilters,
 } from '../lib/board-model'
-import { withSheet } from '../lib/card-sheet'
+import { CARD_SHEET_PARAM, withSheet } from '../lib/card-sheet'
 import { isOpen } from '../lib/card-state'
-import { CardRefContext } from '../lib/card-refs'
 import { useMoveCard } from '../lib/cards'
 import { useTranslate } from '../lib/i18n'
-import { PANEL_TRANSITION_MS } from '../lib/panel'
 import { NEW_PARAM } from '../lib/place'
 import { useProjects } from '../lib/projects'
 import { useStoredPref, useView } from '../lib/use-view'
 import { viewStorageKey } from '../lib/view-pref'
 
-/** L'éditeur complet d'une carte, ouvert par les liens d'ailleurs (palette, journal, fiche). */
-const EDITOR_PARAM = 'carte'
-
 /**
- * Un clic dans le vide du tableau, qui referme l'éditeur d'une carte. Pas sur une tuile,
- * qui ouvre sa fiche, ni sur un contrôle, qui a sa propre action.
+ * L'ancienne adresse de l'éditeur du tableau (#180), avant qu'il ne reste qu'une fiche
+ * (#343) : un lien gardé quelque part la rouvre, relu comme `?fiche=`.
  */
-function isEmptyBoardClick(target: EventTarget): boolean {
-  return target instanceof Element && !target.closest('button, a, input, textarea, select, label, [data-card-tile], [role="menu"]')
-}
+const LEGACY_EDITOR_PARAM = 'carte'
 
 type BoardView = 'kanban' | 'liste' | 'geste'
 const VIEW_KEYS: readonly BoardView[] = ['kanban', 'liste', 'geste']
@@ -55,8 +47,7 @@ const VIEW_KEYS: readonly BoardView[] = ['kanban', 'liste', 'geste']
 /**
  * Le Tableau d'un projet (#180, #181, spec page projet v2 B-1 à B-8) : la barre sur une
  * ligne, puis ses feuilles en Kanban, en Liste ou par geste. Un clic sur une tuile ouvre
- * sa fiche sur place (`?fiche=`) ; l'éditeur complet (`?carte=`) reste celui des liens qui
- * y mènent d'ailleurs, et de la carte qu'on vient de créer.
+ * sa fiche dans le tiroir (`?fiche=`), comme partout ailleurs.
  */
 export function BoardPage() {
   const { projectId } = useParams()
@@ -65,7 +56,7 @@ export function BoardPage() {
   const t = useTranslate()
 
   const { data: projects } = useProjects()
-  const { cards, all, milestones, statusOf, isPending, isError, refetch } = useBoardData(projectId)
+  const { cards, milestones, statusOf, isPending, isError, refetch } = useBoardData(projectId)
   const move = useMoveCard()
 
   const [query, setQuery] = useState('')
@@ -87,29 +78,22 @@ export function BoardPage() {
 
   const project = projects?.find((entry) => entry.id === projectId)
 
-  /* L'éditeur complet reste monté le temps de sortir de l'écran. */
-  const editorNumber = Number(params.get(EDITOR_PARAM))
-  const editorCard: CardDto | null = all.find((card) => card.number === editorNumber) ?? null
-  const [lingering, setLingering] = useState<CardDto | null>(editorCard)
+  /* Un ancien lien `?carte=N` : réécrit une fois en `?fiche=N`, sans entrée d'historique. */
+  const legacy = params.get(LEGACY_EDITOR_PARAM)
   useEffect(() => {
-    if (editorCard) {
-      setLingering(editorCard)
-      return
-    }
-    const timer = setTimeout(() => setLingering(null), PANEL_TRANSITION_MS)
-    return () => clearTimeout(timer)
-  }, [editorCard])
+    if (legacy === null) return
+    write(
+      (current) => {
+        const next = withSheet(current, /^\d+$/.test(legacy) ? Number(legacy) : null)
+        next.delete(LEGACY_EDITOR_PARAM)
+        return next
+      },
+      { replace: true },
+    )
+  }, [legacy, write])
 
   const writeParams = (edit: (next: URLSearchParams) => void) => write(edit, { replace: true })
-  const showEditor = (number: number | null) =>
-    writeParams((next) => (number === null ? next.delete(EDITOR_PARAM) : next.set(EDITOR_PARAM, String(number))))
-  /* Un seul tiroir à la fois : la fiche remplace l'éditeur ouvert. */
-  const openSheet = (number: number) =>
-    write((current) => {
-      const next = withSheet(current, number)
-      next.delete(EDITOR_PARAM)
-      return next
-    })
+  const openSheet = (number: number) => write((current) => withSheet(current, number))
   /* « + Carte » écrit `?nouvelle=1`, comme un lien d'ailleurs : un seul chemin vers le dialogue. */
   const creating = params.get(NEW_PARAM) === '1'
   const setCreating = (open: boolean) => writeParams((next) => (open ? next.set(NEW_PARAM, '1') : next.delete(NEW_PARAM)))
@@ -295,13 +279,7 @@ export function BoardPage() {
           {t('board.noResults')}
         </p>
       ) : null}
-      <div
-        className="min-h-0 flex-1"
-        // L'éditeur se referme d'un clic à côté, comme une fenêtre qu'on quitte.
-        onClick={(event) => {
-          if (editorCard && isEmptyBoardClick(event.target)) showEditor(null)
-        }}
-      >
+      <div className="min-h-0 flex-1">
         {view === 'liste' ? (
           <ListView
             entries={visible}
@@ -337,25 +315,13 @@ export function BoardPage() {
         onClose={() => setCreating(false)}
         onCreated={(card) => {
           setQuery('')
-          // Un seul écrit : fermer le dialogue puis ouvrir l'éditeur partent du même `params`.
+          // Un seul écrit : fermer le dialogue puis ouvrir la fiche partent du même `params`.
           writeParams((next) => {
             next.delete(NEW_PARAM)
-            next.set(EDITOR_PARAM, String(card.number))
+            next.set(CARD_SHEET_PARAM, String(card.number))
           })
         }}
       />
-      {lingering ? (
-        <CardRefContext.Provider value={projectId}>
-          <CardPanel
-            key={lingering.id}
-            card={lingering}
-            projectId={projectId}
-            open={editorCard !== null}
-            onClose={() => showEditor(null)}
-            onSelectCard={showEditor}
-          />
-        </CardRefContext.Provider>
-      ) : null}
       <CardSheetHost projectId={projectId} />
     </div>
   )
