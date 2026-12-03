@@ -159,10 +159,10 @@ export function linkedSessions({ turn, thread, candidates, tree, card }: LinkedI
   return out
 }
 
-export type SessionState = 'waiting' | 'error' | 'working' | 'done' | 'unknown'
+export type GraphSessionState = 'waiting' | 'error' | 'working' | 'done' | 'unknown'
 
 /** L'état d'une session, tel que le tiroir l'écrit : une interrompue attend qu'on la relance. */
-export function sessionStateOf(status: ConversationStatus | null): SessionState {
+export function sessionStateOf(status: ConversationStatus | null): GraphSessionState {
   if (status === null) return 'unknown'
   if (status === 'awaiting_input') return 'waiting'
   if (status === 'error' || status === 'interrupted') return 'error'

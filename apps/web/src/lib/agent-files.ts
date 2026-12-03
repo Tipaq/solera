@@ -5,6 +5,7 @@ import type { ChatItem, EditTurn } from './chat-fold'
 import { familyOf, portIn, seedFromWork } from './session-works'
 import type { SubAgent } from './subagents'
 import { fields } from './tool-payload'
+import { isWriteTool, toolKind } from './tool-kinds'
 
 /**
  * Ce que l'onglet **Agent** du panneau lit du journal (`actions.md`, PAG-1 à PAG-7) : ce
@@ -18,8 +19,6 @@ import { fields } from './tool-payload'
  * - les fichiers de la session (`EditTurn`) portent les appels qui les ont touchés : chacun
  *   revient au sous-agent dont le fil contient l'appel, sinon à l'agent principal.
  */
-
-const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit', 'write', 'apply_patch'])
 
 export interface TouchedFile {
   path: string
@@ -36,9 +35,10 @@ function lines(value: unknown): number {
 
 /** Le +/− qu'un appel d'écriture demande, quand son entrée le dit. */
 function delta(name: string, input: unknown): { added: number; removed: number } | null {
-  if (name === 'Write' || name === 'write') return { added: lines(fields(input)?.content), removed: 0 }
-  if (name === 'Edit' || name === 'edit') return { added: lines(fields(input)?.new_string), removed: lines(fields(input)?.old_string) }
-  if (name === 'MultiEdit') {
+  const kind = toolKind(name)
+  if (kind === 'write') return { added: lines(fields(input)?.content), removed: 0 }
+  if (kind === 'edit') return { added: lines(fields(input)?.new_string), removed: lines(fields(input)?.old_string) }
+  if (kind === 'multiEdit') {
     const edits = fields(input)?.edits
     if (!Array.isArray(edits)) return null
     return edits.reduce<{ added: number; removed: number }>(
@@ -46,13 +46,13 @@ function delta(name: string, input: unknown): { added: number; removed: number }
       { added: 0, removed: 0 },
     )
   }
-  if (name === 'NotebookEdit') return { added: lines(fields(input)?.new_source), removed: 0 }
+  if (kind === 'notebook') return { added: lines(fields(input)?.new_source), removed: 0 }
   return null
 }
 
 function writtenPath(item: Extract<ChatItem, { kind: 'tool' }>): string | null {
   const declared = item.presentation?.paths
-  const writes = WRITE_TOOLS.has(item.name) || (declared !== undefined && declared.length > 0 && /write|edit|patch/i.test(item.name))
+  const writes = isWriteTool(item.name) || (declared !== undefined && declared.length > 0 && /write|edit|patch/i.test(item.name))
   if (!writes) return null
   const direct = fields(item.input)?.file_path ?? fields(item.input)?.notebook_path ?? fields(item.input)?.path
   if (typeof direct === 'string' && direct) return direct

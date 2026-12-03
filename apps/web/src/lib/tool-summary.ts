@@ -4,6 +4,7 @@ import { isSoleraTool } from './solera-tools'
 import { toolEdits, type EditPresentation } from './tool-edits'
 import { fields, scalar, text } from './tool-payload'
 import { toolWebInput } from './tool-web-input'
+import { toolKind } from './tool-kinds'
 
 /** `mono` distingue un fragment de code d'une phrase : les deux ne se lisent pas pareil. */
 export interface ToolSummary {
@@ -19,13 +20,13 @@ function identifyingKeys(name: string, input: Record<string, unknown> | null): s
   const web = name === 'WebSearch' || name === 'WebFetch'
   if (web && input?.type === 'findInPage') return ['pattern', 'query', 'url']
   if (web && input?.type === 'openPage') return ['url', 'query']
-  if (name === 'Bash') return ['command']
+  if (toolKind(name) === 'shell') return ['command']
   if (name === 'Skill') return ['skill', 'name']
   if (name.startsWith('Hook/')) return ['source']
   if (['TaskGet', 'TaskUpdate', 'TaskStop', 'TaskOutput'].includes(name)) return ['taskId', 'task_id', 'id']
   if (['ReadMcpResource', 'ReadMcpResourceDir'].includes(name)) return ['uri', 'server']
   // Un motif cherché dit plus que le dossier où on le cherche.
-  if (name === 'Grep' || name === 'Glob') return ['pattern', 'query', 'path']
+  if (toolKind(name) === 'search') return ['pattern', 'query', 'path']
   if (name === 'WebFetch') return ['url', 'query']
   if (name === 'WebSearch') return ['query', 'pattern', 'url']
   return ['file_path', 'path', 'notebook_path', 'file', 'title', 'subject', 'query', 'pattern', 'skill', 'url', 'uri',
@@ -67,7 +68,7 @@ export function toolSummary(tool: ToolItem, edits: EditPresentation | null = too
   const description = ['Bash', 'Agent', 'Task'].includes(tool.name) ? text(input, 'description')?.trim() : null
   const title = description || tool.presentation?.title?.trim()
   if (title) return { text: title, mono: false }
-  if (tool.name === 'Bash') {
+  if (toolKind(tool.name) === 'shell') {
     const action = commandSummary(input?.commandActions)
     if (action) return { text: action, mono: false }
   }
