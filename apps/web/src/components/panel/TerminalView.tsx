@@ -5,7 +5,7 @@ import type { TerminalClientMessage, TerminalServerMessage } from '@solera/proto
 import { cx } from '@solera/ui'
 import '@xterm/xterm/css/xterm.css'
 import { translate, useTranslate } from '../../lib/i18n'
-import { terminalSocketUrl } from '../../lib/terminal-output'
+import { useTerminalSockets } from '../../lib/terminal-output'
 import { useTerminalsReload } from '../../lib/terminals'
 import { copyText } from '../../lib/clipboard'
 
@@ -77,6 +77,7 @@ export function TerminalView({
   const reloadList = useTerminalsReload(projectId)
   const reload = useRef(reloadList)
   reload.current = reloadList
+  const openSocket = useTerminalSockets()
   const [status, setStatus] = useState<'connecting' | 'ready' | 'exited' | 'error'>('connecting')
   const [message, setMessage] = useState<string | null>(null)
 
@@ -101,7 +102,7 @@ export function TerminalView({
 
     fit.current = fitAddon
 
-    const socket = new WebSocket(terminalSocketUrl(projectId, terminalId))
+    const socket = openSocket(projectId, terminalId)
 
     const send = (payload: TerminalClientMessage) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload))
@@ -133,7 +134,7 @@ export function TerminalView({
 
     socket.onerror = () => {
       setStatus('error')
-      setMessage('Connexion au terminal impossible.')
+      setMessage(translate('terminal.shell.unreachable'))
     }
 
     const typed = terminal.onData((data) => send({ t: 'input', data }))
@@ -210,7 +211,7 @@ export function TerminalView({
     // `visible` est délibérément hors des dépendances : le mettre reconstruirait le
     // terminal à chaque bascule d'onglet, et le shell repartirait d'un écran vide.
     // C'est `shown` qui en porte la valeur courante.
-  }, [projectId, terminalId])
+  }, [projectId, terminalId, openSocket])
 
   /**
    * Devenir visible est le seul moment où la taille peut enfin être mesurée : dans un

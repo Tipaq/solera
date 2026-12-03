@@ -3756,6 +3756,7 @@ export const en = {
   // donc il dit le geste et son effet plutôt que le seul verbe.
   'queued.steer': 'Steer now, without waiting for the turn to end',
   'queued.steer.failed': 'This message could not be steered, it stays queued.',
+  'terminal.shell.unreachable': 'Could not connect to the terminal.',
   'terminal.shell.exited': 'The shell exited (code {code}).',
   'attachments.tooLarge': '"{name}" exceeds {max} MB.',
   'project.color.themeAccent': 'No color',

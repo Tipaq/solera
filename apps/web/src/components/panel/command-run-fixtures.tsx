@@ -105,6 +105,9 @@ function replaySocket(_projectId: string, terminalId: string): TerminalSocket {
   const socket: TerminalSocket = {
     onmessage: null,
     onerror: null,
+    readyState: WebSocket.OPEN,
+    // Une démonstration n'a pas de pty : ce qu'on y tape se perd.
+    send: () => {},
     close: () => timers.forEach((timer) => window.clearTimeout(timer)),
   }
   const send = (message: TerminalServerMessage) =>
