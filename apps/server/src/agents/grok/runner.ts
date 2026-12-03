@@ -181,6 +181,7 @@ function grantKey(tool: string, input: unknown): string {
 
 export class GrokRunner implements AgentRunner {
   readonly conversationId: string
+  readonly steersImagesByPath = true
 
   private client: AcpClient | null = null
   private sessionId: string | null = null
@@ -1012,11 +1013,13 @@ export class GrokRunner implements AgentRunner {
   /**
    * Infléchit le tour en cours par `_x.ai/interject` : Grok glisse le texte au prochain
    * point sûr du tour (sondé). Un second `session/prompt`, lui, attendrait la fin du tour
-   * dans la file de Grok. Les pièces jointes partent par leur chemin.
+   * dans la file de Grok. `_x.ai/interject` porte du texte seul : les images aussi
+   * partent par leur chemin, que le serveur a rendu lisible (`steersImagesByPath`).
    */
   async steer(text: string, attachments: OutgoingAttachment[]): Promise<boolean> {
     if (!this.client || !this.sessionId || !this.turnActive) return false
-    const { blocks, promptText } = describeOutgoingMessage(
+    const { blocks } = describeOutgoingMessage(text, attachments)
+    const { promptText } = describeOutgoingMessage(
       text,
       attachments.map((attachment) => ({ ...attachment, inlineImage: false })),
       this.ctx.sessionReferenceContext?.(text, this.appliedConfig),
