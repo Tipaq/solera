@@ -1,33 +1,12 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { HOST_CONFINED_ENVIRONMENT, type AgentKind } from '@solera/protocol'
 import { transcriptFolderName, transcriptPath } from '../../agents/claude/transcript.js'
+import { gitIdentityEnv } from '../../git/exec.js'
 import { containerPathOf } from '../devcontainer/paths.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
-
-/**
- * L'identité git de l'utilisateur, lue sur l'hôte dans le dossier de travail (config
- * locale et `includeIf` compris) : le home privé n'a pas de `~/.gitconfig`, et un commit
- * sans auteur échoue. Rien si git ne la connaît pas.
- */
-export function gitIdentityEnv(cwd: string): Record<string, string> {
-  const read = (key: string) => {
-    try {
-      return execFileSync('git', ['config', '--get', key], { cwd, encoding: 'utf8', timeout: 5_000 }).trim()
-    } catch {
-      return ''
-    }
-  }
-  const name = read('user.name')
-  const email = read('user.email')
-  return {
-    ...(name ? { GIT_AUTHOR_NAME: name, GIT_COMMITTER_NAME: name } : {}),
-    ...(email ? { GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email } : {}),
-  }
-}
 
 /**
  * Ce que git reçoit dans le bac à sable : l'identité de l'utilisateur, et pas

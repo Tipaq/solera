@@ -3,6 +3,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import { gitCredentials, type Db } from '@solera/db'
 import { effectiveForge, type GitCredential, type GitForge } from '@solera/protocol'
 import { decryptValue, encryptValue } from '../secrets/cipher.js'
+import { errorMessage } from '../text.js'
 
 /** Ce qu'on écrit : le jeton, et ce qui a été établi à son sujet avant de l'enregistrer. */
 export interface GitCredentialInput {
@@ -115,7 +116,7 @@ export class GitCredentialStore {
     } catch (err) {
       throw new Error(
         `La credential git de « ${host} » n'a pas pu être déchiffrée : ` +
-          `${err instanceof Error ? err.message : String(err)}. ` +
+          `${errorMessage(err)}. ` +
           'La clé de chiffrement ne correspond pas à la base, ou la ligne a été modifiée.',
       )
     }

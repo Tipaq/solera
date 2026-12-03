@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm'
 import { conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
 import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { projectOverview } from '../src/agents/overview.js'
 import type { EnvironmentProvider } from '../src/environments/provider.js'
@@ -55,7 +55,7 @@ function harness(t: TestContext, environment?: Pick<EnvironmentProvider, 'pathIn
     createdAt: 1, updatedAt: Date.now(),
   }).run()
 
-  const config = { mcp: { projectFiling: true }, paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees') } } as unknown as Config
+  const config = { mcp: { projectFiling: true }, paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees') } } as unknown as Config
   const status = new WorktreeStatusService(db, new EventLog(db))
   const requests = new AgentRequests(
     { db, config }, { runnerEnvironment: () => environment, statusBus: new EventEmitter() } as unknown as SessionManager, {} as AgentRegistry, new EventLog(db), undefined, status,

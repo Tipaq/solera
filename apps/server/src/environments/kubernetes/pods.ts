@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Config, Paths } from '../../config.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
-import { containerHomes, managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
+import { managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
@@ -48,7 +48,7 @@ export interface PodSettings {
  * quand `SOLERA_ENVS=off` l'éteint). Hors cluster, rien ne change : Docker reste le
  * moteur des dev containers.
  */
-export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
+function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
   if (env.SOLERA_ENVS === 'off' || !env.KUBERNETES_SERVICE_HOST) return null
   return {
     namespace: env.SOLERA_ENVS_NAMESPACE || 'solera-envs',
@@ -103,7 +103,7 @@ export class PodEnvironments implements ProjectContainers {
     private readonly settings: PodSettings,
     private readonly paths: Paths,
   ) {
-    this.agents = new ContainerAgents(join(paths.data, 'container-agents'))
+    this.agents = new ContainerAgents(paths.containerAgents)
   }
 
   /** Les pods d'environnement de ce cluster, si ce serveur tourne dans un pod qui en a le droit. */
@@ -411,7 +411,7 @@ export class PodEnvironments implements ProjectContainers {
     const writable = [
       join(this.paths.worktrees, project.id),
       join(this.paths.memory, 'projects', project.id),
-      ...homes.map((userId) => join(containerHomes(this.paths), userId)),
+      ...homes.map((userId) => join(this.paths.containerHomes, userId)),
     ]
     const readOnly = [this.paths.attachments, this.paths.skillLibrary]
     for (const dir of [...writable, ...readOnly, this.agents.root]) await mkdir(dir, { recursive: true })
@@ -429,7 +429,7 @@ export class PodEnvironments implements ProjectContainers {
 
   /** Les utilisateurs dont le pod monte le home de CLI : ceux qui en ont un, et celui qui le démarre. */
   private async homesFor(userId: string | undefined): Promise<string[]> {
-    const existing = await readdir(containerHomes(this.paths)).catch(() => [] as string[])
+    const existing = await readdir(this.paths.containerHomes).catch(() => [] as string[])
     return [...new Set([...existing.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)), ...(userId ? [userId] : [])])]
   }
 

@@ -1,14 +1,12 @@
-import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import type {
   ConflictFileDto,
   ConflictOrigin,
   ConflictSegmentDto,
   ConflictsDto,
 } from '@solera/protocol'
-import { GitError } from './git.js'
+import { git, GitError } from './git/exec.js'
 
 /**
  * Les conflits, découpés pour l'éditeur de la planche T10.
@@ -26,18 +24,6 @@ import { GitError } from './git.js'
  * s'inversent par rapport à l'intuition — `ours` est le commit sur lequel on rejoue,
  * `theirs` le travail qu'on rejoue. Les étiquettes partent donc du serveur.
  */
-
-const run = promisify(execFile)
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  try {
-    const { stdout } = await run('git', args, { cwd, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 })
-    return stdout
-  } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr
-    throw new GitError((stderr?.trim() || String(err)).split('\n').slice(0, 3).join(' '))
-  }
-}
 
 /** Au-delà, l'éditeur ne se lit plus, et le transport coûte plus qu'il n'apprend. */
 const MAX_LINES = 4000

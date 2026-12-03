@@ -12,7 +12,7 @@ type ErrorEvent = Extract<SoleraEvent, { type: 'error' }>
  * objet prend le nom de sa clé. Un tour échoué sans précision reste `turn_failed`,
  * pour que la panne soit tout de même affichée.
  */
-export function codexErrorCode(info: CodexErrorInfo | null): string {
+function codexErrorCode(info: CodexErrorInfo | null): string {
   if (info === null || info === 'other') return 'turn_failed'
   const name = typeof info === 'string' ? info : Object.keys(info)[0]
   if (!name) return 'turn_failed'

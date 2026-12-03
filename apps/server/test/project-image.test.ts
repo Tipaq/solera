@@ -13,7 +13,7 @@ import type { ProjectDto } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
@@ -37,7 +37,7 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  const ctx = { db, config: { paths: { data: dir } } as Config }
+  const ctx = { db, config: { paths: dataPaths(dir) } as Config }
   registerProjectRoutes(app, ctx, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager)
   t.after(() => app.close())
 

@@ -3,6 +3,7 @@ import { agentKindSchema, type ClaudeLoginStatusDto, type CodexLoginStatusDto, t
 import type { ClaudeLoginService } from '../../claude-accounts/login.js'
 import type { CodexLoginService } from '../../codex-accounts/login.js'
 import type { GrokLoginService } from '../../grok-accounts/login.js'
+import { errorMessage } from '../../text.js'
 import { HttpError } from '../errors.js'
 import { requireAdmin } from '../require-user.js'
 
@@ -41,7 +42,7 @@ export function registerAgentLoginRoutes(
   /** Ce que le CLI a refusé, tel quel : c'est lui qui sait pourquoi. */
   const refused = (agent: string, err: unknown) =>
     new HttpError(502, `${agent}_login_failed`, agent === 'grok' ? 'Grok could not sign in: {error}.' : 'Codex could not sign in: {error}.', {
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     })
 
   app.post('/api/agents/:agent/login', async (request, reply): Promise<ClaudeLoginStatusDto | CodexLoginStatusDto | GrokLoginStatusDto> => {

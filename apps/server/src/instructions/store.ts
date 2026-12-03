@@ -20,7 +20,7 @@ import {
  * `read_instructions`, et doit rester d'accord sur la résolution du mode.
  */
 
-export const GLOBAL_INSTRUCTIONS_ID = 'global'
+const GLOBAL_INSTRUCTIONS_ID = 'global'
 
 /** Les fichiers de consignes présents à la racine d'un dossier, dans l'ordre de préférence. */
 export function repoInstructionFiles(workspacePath: string): RepoInstructionFile[] {

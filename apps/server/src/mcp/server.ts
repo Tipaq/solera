@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify'
 import { sessionScopeEnv } from '../agents/mcp-builtin.js'
 import type { AppContext } from '../http/context.js'
 import { allowedProjectIds } from '../http/v1/access.js'
+import { errorMessage } from '../text.js'
 import { EventLoopWatch } from './event-loop-watch.js'
 import { LegacyMcpRelay, type RelayTarget } from './legacy-relay.js'
 import {
@@ -106,7 +107,7 @@ export class SoleraMcp {
     } catch (err) {
       // En résultat d'outil, comme le `.mjs` : le modèle peut corriger sa requête, là
       // où une erreur de protocole ne lui apprend rien.
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       this.log.warn({ err, tool: name }, 'outil MCP en echec')
       return toolText(`L'outil ${name} a échoué : ${message}`, true)
     }

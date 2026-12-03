@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Paths } from '../config.js'
+import { shellQuote } from '../platform/shells.js'
 
 /**
  * Déclaration du helper de credentials auprès de git.
@@ -33,10 +34,6 @@ function resolveEntry(): string {
   return found
 }
 
-/** Git exécute un helper préfixé de `!` via un shell, donc tout argument doit être cité. */
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
 
 /**
  * Le lanceur stable du helper, dans le répertoire de données.
@@ -46,8 +43,8 @@ export function shellQuote(value: string): string {
  * plus que ce chemin, qui ne bouge pas ; c'est le lanceur, réécrit à chaque démarrage,
  * qui porte le Node et le `.mjs` du serveur du moment.
  */
-export function credentialLauncherPath(paths: Pick<Paths, 'data'>): string {
-  return join(paths.data, 'bin', 'solera-git-credential')
+export function credentialLauncherPath(paths: Pick<Paths, 'bin'>): string {
+  return join(paths.bin, 'solera-git-credential')
 }
 
 /**
@@ -62,7 +59,7 @@ export function credentialLauncherPath(paths: Pick<Paths, 'data'>): string {
  * La base et la clé sont ici plutôt que dans le `.git/config` : elles suivent le
  * répertoire de données, comme le lanceur lui-même.
  */
-export function credentialLauncherScript(paths: Pick<Paths, 'data' | 'database'>, node: string, entry: string): string {
+export function credentialLauncherScript(paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>, node: string, entry: string): string {
   return [
     '#!/bin/sh',
     '# Lanceur du helper de credentials git de Solera.',
@@ -73,7 +70,7 @@ export function credentialLauncherScript(paths: Pick<Paths, 'data' | 'database'>
     '  echo "solera: helper de credentials introuvable ($node, $entry) ; redémarrez Solera pour le réinstaller." >&2',
     '  exit 1',
     'fi',
-    `exec "$node" "$entry" --db ${shellQuote(gitPath(paths.database))} --key ${shellQuote(gitPath(join(paths.data, 'secret.key')))} "$@"`,
+    `exec "$node" "$entry" --db ${shellQuote(gitPath(paths.database))} --key ${shellQuote(gitPath(paths.secretKey))} "$@"`,
     '',
   ].join('\n')
 }
@@ -87,7 +84,7 @@ export function credentialLauncherScript(paths: Pick<Paths, 'data' | 'database'>
  * Par renommage d'un fichier temporaire : un git qui l'exécute pendant le démarrage voit
  * l'ancien ou le nouveau, jamais un fichier à moitié écrit.
  */
-export function installCredentialLauncher(paths: Pick<Paths, 'data' | 'database'>): string {
+export function installCredentialLauncher(paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>): string {
   const target = credentialLauncherPath(paths)
   const script = credentialLauncherScript(paths, process.execPath, resolveEntry())
   let current: string | null = null
@@ -115,7 +112,7 @@ export function installCredentialLauncher(paths: Pick<Paths, 'data' | 'database'
  * base au moment où git le réclame. Une ligne de commande est lisible dans `ps` par
  * quiconque a un shell sur la machine.
  */
-export function credentialHelperCommand(paths: Pick<Paths, 'data' | 'database'>, ownerId: string): string {
+export function credentialHelperCommand(paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>, ownerId: string): string {
   const launcher = installCredentialLauncher(paths)
   return `!${[gitPath(launcher), '--owner', ownerId].map(shellQuote).join(' ')}`
 }
@@ -143,7 +140,7 @@ function gitPath(path: string): string {
  * configurations système et globale. Sur macOS, celle de git pose `osxkeychain` : le
  * trousseau répondrait avant Solera, et garderait le jeton de Solera après chaque succès.
  */
-export function credentialEnv(paths: Pick<Paths, 'data' | 'database'>, ownerId: string): NodeJS.ProcessEnv {
+export function credentialEnv(paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>, ownerId: string): NodeJS.ProcessEnv {
   return {
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_COUNT: '2',

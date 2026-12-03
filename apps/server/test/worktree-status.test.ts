@@ -448,7 +448,7 @@ test('nettoyer : plan puis exécution, arbre connu et arbre externe, branche et 
   const terminals = { underCwd: () => [] as string[], close: (id: string) => closed.push(id) } as unknown as TerminalManager
   const dropped: string[] = []
   const released: string[] = []
-  const cleanup = new WorktreeCleanup(db, dir, status, terminals, {
+  const cleanup = new WorktreeCleanup(db, join(dir, 'process-origins'), status, terminals, {
     dropCheckpoints: async (id) => { dropped.push(id) },
     releaseRunner: async (id) => { released.push(id); return true },
   })
@@ -520,7 +520,7 @@ test('nettoyer : un arbre que git refuse de retirer reste, et sa perte de commit
   const projectRow = db.select().from(projects).where(sqlEq(projects.id, 'project')).get()!
   const status = new WorktreeStatusService(db, new EventLog(db))
   const terminals = { underCwd: () => [] as string[], close: () => {} } as unknown as TerminalManager
-  const cleanup = new WorktreeCleanup(db, dir, status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
+  const cleanup = new WorktreeCleanup(db, join(dir, 'process-origins'), status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
 
   // Un commit que la base n'a pas, puis du non commité par-dessus : l'état dit « non
   // commité », mais le plan sait aussi que supprimer la branche perdrait le commit.
@@ -814,7 +814,7 @@ test('le service rend la liste sans attendre les tailles, puis la complète ; le
   assert.deepEqual(disk.read(vanished), { bytes: null, pending: true })
 
   const terminals = { underCwd: () => [] as string[], close: () => {} } as unknown as TerminalManager
-  const cleanup = new WorktreeCleanup(db, dir, status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
+  const cleanup = new WorktreeCleanup(db, join(dir, 'process-origins'), status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
   await cleanup.run(projectRow, { path: heavy, deleteBranch: false, stopServices: false })
   assert.deepEqual(disk.read(heavy), { bytes: null, pending: true }, 'un arbre nettoyé se remesure s\'il revient au même chemin')
   await disk.idle()

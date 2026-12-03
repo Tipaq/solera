@@ -6,13 +6,13 @@ import { anchorDirs, realPathOf } from './paths.js'
 import type { Backend, Unavailable } from './backend.js'
 
 /** Le `sandbox-exec` du système, toujours par son chemin absolu. */
-export const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
 /** Darwin 23 est macOS 14, le plus ancien que le confinement accepte. */
 const MIN_DARWIN_MAJOR = 23
 
 /** Ce que tout bac à sable lit : la base système de macOS, Homebrew et `/opt`. */
-export const SEATBELT_SYSTEM_DIRS = [
+const SEATBELT_SYSTEM_DIRS = [
   '/bin',
   '/sbin',
   '/usr',

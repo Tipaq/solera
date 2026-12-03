@@ -6,7 +6,6 @@ import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
   cardBlocks,
-  cardNotes,
   conversationPaths,
   cards,
   conversations,
@@ -74,19 +73,21 @@ import type { AgentRegistry } from '../agents/registry.js'
 import { isCloseTarget, type CardClosure } from '../cards/close.js'
 import { readAgentDraft } from '../cards/drafts.js'
 import { advanceCardOnLaunch } from '../cards/create.js'
+import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { recordCardMove } from '../cards/moves.js'
 import { resolveParent, setToClarify } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import { inheritedConfig } from '../conversations/config-inheritance.js'
+import { canSeeProject } from '../projects/scope.js'
 import { acceptCardFiling, acceptDraft, acceptFiling, type AcceptDeps } from './request-accept.js'
 import { adoptSessionTitle } from '../conversations/title.js'
 import { moveConversation, planSessionCarry } from '../conversations/move.js'
 import { conversationVisibleTo, inProject } from '../conversations/scope.js'
 import type { EventLog } from '../events/event-log.js'
 import { readGitStatus } from '../git.js'
-import { DecisionRefusal, type DecisionDeposit, type Decisions } from '../decisions/decisions.js'
+import type { DecisionDeposit, Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
 import { describeHttpError, HttpError } from '../http/errors.js'
 import { Refusal } from './refusal.js'
@@ -173,7 +174,7 @@ const AWAITS_CLICK = new Set<AgentRequestRow['kind']>(AWAITING_KINDS)
  * en lance une, qui peut en lancer une dernière. Au-delà, chaque étage s'éloigne d'une
  * personne qui regarde, et c'est ainsi qu'un essaim se forme sans que personne l'ait voulu.
  */
-export const MAX_LAUNCH_DEPTH = 2
+const MAX_LAUNCH_DEPTH = 2
 
 /**
  * Lancements réussis par heure et par compte, pour ce qui vient hors session. Une session
@@ -195,7 +196,7 @@ const HOUR_MS = 60 * 60 * 1000
 export const MIN_AGENT_SCHEDULE_MINUTES = 15
 
 /** Tâches par projet au-delà desquelles un agent n'en ajoute plus. */
-export const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
+const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
 
 /**
  * Projets qu'une session peut déclarer en une heure.
@@ -205,7 +206,7 @@ export const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
  * d'erreur poserait cinquante projets avant que quiconque les voie. Le déplacement, lui,
  * est tenu par son invariant — une demande en attente à la fois.
  */
-export const PROJECTS_PER_HOUR = 1
+const PROJECTS_PER_HOUR = 1
 
 /**
  * Cartes qu'une seule demande de changement peut porter. Doit rester d'accord avec
@@ -218,7 +219,7 @@ export const PROJECTS_PER_HOUR = 1
 export const MAX_CARD_CHANGES = 20
 
 /** Au-delà, la raison n'est plus une phrase et la demande ne se lit plus d'un coup. */
-export const MAX_CARD_MOVE_REASON_CHARS = 500
+const MAX_CARD_MOVE_REASON_CHARS = 500
 
 /** Les colonnes en toutes lettres, pour le texte rendu à l'agent. */
 const COLUMN_WORDS: Record<CardColumn, string> = {
@@ -630,7 +631,7 @@ export class AgentRequests {
     }
 
     const project = this.requireProject(request.projectId)
-    if (project.archivedAt !== null || (project.ownerId !== requester.userId && project.visibility !== 'shared')) {
+    if (project.archivedAt !== null || !canSeeProject(project, requester.userId)) {
       throw new Refusal("Ce projet n'existe pas pour ce compte. list_projects donne ceux qu'il voit.")
     }
     if (request.kind === 'start_session') return await this.startSession(request, requester, project, payload)
@@ -755,37 +756,7 @@ export class AgentRequests {
     // L'id du compte, comme un clic dans l'interface : `permission_requests` référence
     // `users.id`.
     const decidedBy = requester.userId
-    let resolved: boolean
-    switch (body.kind) {
-      case 'permission':
-        resolved = this.sessions.resolvePermission(target.id, pending.requestId, {
-          decision: body.decision,
-          scope: body.scope,
-          decidedBy,
-        })
-        break
-      case 'question':
-        resolved = await this.sessions.answerQuestion(target.id, pending.requestId, {
-          status: body.status,
-          answers: body.answers,
-          decidedBy,
-        })
-        break
-      case 'plan':
-        resolved = this.sessions.reviewPlan(target.id, pending.requestId, {
-          decision: body.decision,
-          followUpMode: body.followUpMode,
-          decidedBy,
-        })
-        break
-      case 'elicitation':
-        resolved = this.sessions.resolveElicitation(target.id, pending.requestId, {
-          action: body.action,
-          content: body.content,
-          decidedBy,
-        })
-        break
-    }
+    const resolved = await this.sessions.reply(target.id, pending.requestId, body, decidedBy)
     if (!resolved) {
       throw new Refusal("Cette sollicitation a expiré : la session s'est arrêtée entre-temps. send_session_message la fait reprendre.")
     }
@@ -907,10 +878,11 @@ export class AgentRequests {
     } catch (err) {
       // Le refus se lit aussi sur la carte, pas seulement dans la réponse à l'agent.
       if (card && err instanceof EnvironmentUnavailableError) {
-        this.ctx.db
-          .insert(cardNotes)
-          .values({ id: randomUUID(), cardId: card.id, conversationId: requester.id, userId: null, body: `Session non lancée : ${err.message}`, createdAt: Date.now() })
-          .run()
+        addCardNote(this.ctx.db, {
+          cardId: card.id,
+          conversationId: requester.id,
+          body: `Session non lancée : ${err.message}`,
+        })
       }
       throw err
     }
@@ -1542,7 +1514,7 @@ export class AgentRequests {
     // demander de ranger dans un projet qu'il ne voit pas n'aurait aucun sens.
     if (
       !destination ||
-      (destination.ownerId !== target.userId && destination.visibility !== 'shared')
+      !canSeeProject(destination, target.userId)
     ) {
       throw new Refusal(`Aucun projet « ${destinationId} » où ranger cette conversation.`)
     }
@@ -2325,17 +2297,11 @@ export class AgentRequests {
       if (target === 'to_clarify' && clarifying) return `La carte #${card.number} « ${card.title} » est déjà « à préciser ».`
       const on = target === 'to_clarify'
       setToClarify(this.ctx.db, card.id, on, { userId: requester.userId, conversationId: requester.id })
-      this.ctx.db
-        .insert(cardNotes)
-        .values({
-          id: randomUUID(),
-          cardId: card.id,
-          conversationId: requester.id,
-          userId: null,
-          body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
-          createdAt: Date.now(),
-        })
-        .run()
+      addCardNote(this.ctx.db, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
+      })
       return on
         ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec add_card_note ; ramène-la en in_progress quand tu reprends.`
         : `Carte #${card.number} « ${card.title} » : plus rien à préciser, elle reste « à faire ».`
@@ -2363,16 +2329,12 @@ export class AgentRequests {
         conversationId: requester.id,
         at: now,
       })
-      tx.insert(cardNotes)
-        .values({
-          id: randomUUID(),
-          cardId: card.id,
-          conversationId: requester.id,
-          userId: null,
-          body: `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} ».${reason ? ` ${reason}` : ''}`,
-          createdAt: now,
-        })
-        .run()
+      addCardNote(tx, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} ».${reason ? ` ${reason}` : ''}`,
+        at: now,
+      })
     })
 
     return `Carte #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ». Une note sur la carte le dit.`
@@ -2410,12 +2372,7 @@ export class AgentRequests {
     }
     const project = this.requireProject(requester.projectId)
     if (!this.decisions) throw new Refusal('Les décisions ne sont pas disponibles sur ce serveur.')
-    try {
-      return this.decisions.request(request, requester, project, payload, policy === 'auto')
-    } catch (err) {
-      if (err instanceof DecisionRefusal) throw new Refusal(err.message)
-      throw err
-    }
+    return this.decisions.request(request, requester, project, payload, policy === 'auto')
   }
 
   // --- actions -------------------------------------------------------------------

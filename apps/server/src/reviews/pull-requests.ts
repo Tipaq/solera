@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { eq } from 'drizzle-orm'
 import { cardReviews, type Db, type ProjectRow } from '@solera/db'
 import type {
@@ -8,11 +6,8 @@ import type {
   PullRequestBadgeState,
   PullRequestReviewState,
 } from '@solera/protocol'
+import { gh } from '../git/gh.js'
 import type { MergedPullRequest, MergedPullRequestSource } from '../worktrees/landed.js'
-
-const run = promisify(execFile)
-
-const GH_TIMEOUT_MS = 20_000
 
 /**
  * Au-delà, la liste est relue sur la forge ; en deçà, resservie. Une minute : un badge
@@ -50,12 +45,7 @@ export interface RawPullRequest {
 export type PullRequestLister = (cwd: string, token?: string) => Promise<RawPullRequest[]>
 
 export const ghListPullRequests: PullRequestLister = async (cwd, token) => {
-  const { stdout } = await run('gh', ['pr', 'list', '--state', 'all', '--limit', String(LIST_LIMIT), '--json', FIELDS], {
-    cwd,
-    timeout: GH_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
-    env: { ...process.env, GH_PROMPT_DISABLED: '1', ...(token ? { GH_TOKEN: token } : {}) },
-  })
+  const stdout = await gh(['pr', 'list', '--state', 'all', '--limit', String(LIST_LIMIT), '--json', FIELDS], { cwd, token })
   return JSON.parse(stdout) as RawPullRequest[]
 }
 

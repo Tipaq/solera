@@ -33,7 +33,7 @@ export class VaultPathError extends Error {
  * **résolution**, qui seule ferme le cas des chemins exotiques (liens, encodages) qui
  * passeraient la forme et sortiraient quand même du vault.
  */
-export function noteFile(root: string, path: string): string {
+function noteFile(root: string, path: string): string {
   if (path.length === 0 || path.startsWith('/') || path.includes('\0')) {
     throw new VaultPathError('Expected a relative path.')
   }
@@ -53,7 +53,7 @@ export function noteFile(root: string, path: string): string {
 }
 
 /** Empreinte du fichier : taille et date de modification, ce que le disque donne sans relire. */
-export function fingerprintOf(size: number, mtimeMs: number): string {
+function fingerprintOf(size: number, mtimeMs: number): string {
   return `${size}:${Math.round(mtimeMs)}`
 }
 

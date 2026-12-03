@@ -1,17 +1,15 @@
-import { execFile } from 'node:child_process'
 import { access, stat } from 'node:fs/promises'
 import { join, relative, isAbsolute } from 'node:path'
-import { promisify } from 'node:util'
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { appSettings, conversations, permissionRequests, sessionMessages, worktrees, type Db, type ProjectRow } from '@solera/db'
 import type { WorktreeKeepReason, WorktreeState, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
 import { SOLERA_WORKTREE_LOCK, worktreeLock } from '../git.js'
+import { git, gitLine } from '../git/exec.js'
+import { serverLog } from '../logger.js'
 import { pendingRequests } from '../sessions/request-lifecycle.js'
 import { HttpError } from '../http/errors.js'
 import type { WorktreeCleanup } from './cleanup.js'
 import type { WorktreeStatusService } from './status-service.js'
-
-const run = promisify(execFile)
 
 /**
  * Un arbre où rien n'a bougé depuis moins que ce délai reste : celui qu'on vient d'ouvrir
@@ -119,7 +117,7 @@ export function watchMergedWorktrees(
 
 function hold(holds: ReleaseHolds, tree: WorktreeStatusDto, reasons: WorktreeKeepReason[], detail = ''): void {
   if (holds.set(tree.path, reasons)) {
-    console.info(`[worktrees] ${tree.name} ${tree.state === 'merged' ? 'fusionné' : 'recréé et vide'}, gardé : ${reasons.join(', ')}${detail}.`)
+    serverLog().info(`worktrees : ${tree.name} ${tree.state === 'merged' ? 'fusionné' : 'recréé et vide'}, gardé : ${reasons.join(', ')}${detail}.`)
   }
 }
 
@@ -150,7 +148,7 @@ async function release(
     })
     holds.set(tree.path, [])
     if (result?.removed) {
-      console.info(`[worktrees] ${tree.name} retiré : ${tree.state === 'merged' ? 'branche fusionnée' : 'arbre recréé resté vide'}.`)
+      serverLog().info(`worktrees : ${tree.name} retiré : ${tree.state === 'merged' ? 'branche fusionnée' : 'arbre recréé resté vide'}.`)
     }
   } catch (err) {
     // Un refus de `run` dit une raison de garder l'arbre comme une autre : affichée, et
@@ -159,7 +157,7 @@ async function release(
     const refused = REFUSALS[code ?? '']
     if (refused) return hold(holds, tree, [refused])
     if (holds.set(tree.path, ['unreadable'])) {
-      console.warn(`[worktrees] ${tree.name} non retiré :`, err instanceof Error ? err.message : err)
+      serverLog().warn({ err }, `worktrees : ${tree.name} non retiré`)
     }
   }
 }
@@ -340,7 +338,7 @@ export async function localKeepReasons(
  */
 export async function gitActivity(path: string): Promise<number> {
   try {
-    const gitDir = (await run('git', ['rev-parse', '--absolute-git-dir'], { cwd: path, timeout: 15_000 })).stdout.trim()
+    const gitDir = (await git(path, ['rev-parse', '--absolute-git-dir'])).trim()
     return (await stat(join(gitDir, 'logs', 'HEAD')).catch(() => stat(join(gitDir, 'HEAD')))).mtimeMs
   } catch {
     return Date.now()
@@ -366,7 +364,7 @@ const OPERATIONS: [file: string, name: string][] = [
 export async function gitOperation(path: string): Promise<string | null> {
   let gitDir: string
   try {
-    gitDir = (await run('git', ['rev-parse', '--absolute-git-dir'], { cwd: path, timeout: 15_000 })).stdout.trim()
+    gitDir = (await git(path, ['rev-parse', '--absolute-git-dir'])).trim()
   } catch {
     return '?'
   }
@@ -383,7 +381,7 @@ export async function gitOperation(path: string): Promise<string | null> {
  */
 export async function stashesOf(repo: string, branch: string): Promise<number> {
   try {
-    const { stdout } = await run('git', ['stash', 'list', '--format=%gs'], { cwd: repo, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
+    const stdout = await git(repo, ['stash', 'list', '--format=%gs'])
     return stdout
       .split('\n')
       .filter((line) => line.startsWith(`WIP on ${branch}: `) || line.startsWith(`On ${branch}: `)).length
@@ -410,7 +408,7 @@ const remoteMemo = new Map<string, { head: string; at: number; ahead: number }>(
  * locale : la liste se recalcule après chaque tour, la forge n'a pas à l'être.
  */
 export async function remoteAhead(repo: string, branch: string, base: string): Promise<number> {
-  const local = await gitOut(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).catch(() => '')
+  const local = (await gitLine(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) ?? ''
   const key = `${repo}\0${branch}`
   const known = remoteMemo.get(key)
   if (known && known.head === local && Date.now() - known.at < REMOTE_TTL_MS) return known.ahead
@@ -427,35 +425,30 @@ export function forgetRemoteReads(): void {
 async function readRemoteAhead(repo: string, branch: string, base: string): Promise<number> {
   const remote = `refs/remotes/origin/${branch}`
   try {
-    await run('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:${remote}`], {
-      cwd: repo,
+    await git(repo, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:${remote}`], {
       timeout: NETWORK_TIMEOUT_MS,
     })
   } catch (err) {
     // La forge répond que la branche n'existe plus : rien n'y attend.
     if (/couldn't find remote ref|could not find remote ref/i.test(String((err as { stderr?: string }).stderr ?? err))) return 0
   }
-  if (!(await gitOut(repo, ['rev-parse', '--verify', '--quiet', remote]).catch(() => ''))) return 0
+  if (!(await gitLine(repo, ['rev-parse', '--verify', '--quiet', remote]))) return 0
   let count: number
   try {
-    count = Number(await gitOut(repo, ['rev-list', '--count', '--no-merges', remote, '--not', `refs/heads/${branch}`, base, '--'])) || 0
+    count = Number((await git(repo, ['rev-list', '--count', '--no-merges', remote, '--not', `refs/heads/${branch}`, base, '--'])).trim()) || 0
   } catch {
     return 1
   }
   if (count === 0) return 0
   // Son contenu déjà dans la base : fusionner la branche distante ne la changerait pas.
   try {
-    const merged = await gitOut(repo, ['merge-tree', '--write-tree', base, remote])
-    const baseTree = await gitOut(repo, ['rev-parse', `${base}^{tree}`])
+    const merged = (await git(repo, ['merge-tree', '--write-tree', base, remote])).trim()
+    const baseTree = (await git(repo, ['rev-parse', `${base}^{tree}`])).trim()
     if (merged.split('\n')[0] === baseTree) return 0
   } catch {
     // Un conflit, ou un git trop ancien pour `--write-tree` : les commits comptent.
   }
   return count
-}
-
-async function gitOut(cwd: string, args: string[]): Promise<string> {
-  return (await run('git', args, { cwd, timeout: 15_000 })).stdout.trim()
 }
 
 /**
@@ -513,11 +506,7 @@ function regenerable(entry: string): boolean {
  */
 export async function keptIgnoredFiles(path: string): Promise<string[]> {
   try {
-    const { stdout } = await run(
-      'git',
-      ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal'],
-      { cwd: path, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
-    )
+    const stdout = await git(path, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal'])
     return stdout
       .split('\0')
       .filter((entry) => entry.startsWith('!! '))

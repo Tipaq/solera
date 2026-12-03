@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { FastifyRequest } from 'fastify'
 import { conversations, projects, worktrees, type ApiTokenRow, type ProjectRow } from '@solera/db'
+import { canSeeProject } from '../../projects/scope.js'
 import type { AppContext } from '../context.js'
 import { badRequest, notFound } from '../errors.js'
 
@@ -23,7 +24,7 @@ export function loadProjectForToken(
   // Archivé compris : la route de découverte ne le liste pas, et pouvoir lancer une
   // tâche sur un projet qu'on ne peut pas trouver est une incohérence, pas une souplesse.
   if (project.archivedAt !== null) throw notFound('project_not_found', 'Project not found.')
-  if (project.ownerId !== userId && project.visibility !== 'shared') {
+  if (!canSeeProject(project, userId)) {
     throw notFound('project_not_found', 'Project not found.')
   }
 
@@ -34,7 +35,7 @@ export function loadProjectForToken(
 }
 
 /** Liste blanche du jeton ; vide signifie « tous ceux que son utilisateur voit ». */
-export function allowsProject(token: ApiTokenRow, projectId: string): boolean {
+function allowsProject(token: ApiTokenRow, projectId: string): boolean {
   const allowed = JSON.parse(token.projectIds) as string[]
   return allowed.length === 0 || allowed.includes(projectId)
 }

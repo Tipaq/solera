@@ -252,7 +252,7 @@ export class CommandScheduler {
     return this.execute({
       command: action.command,
       cwd,
-      env: processOrigins(this.config.paths.data).environment(action.projectId, null),
+      env: processOrigins(this.config.paths.processOrigins).environment(action.projectId, null),
       timeoutMs: action.scheduleMaxMinutes * 60_000,
       label: action.label,
     })

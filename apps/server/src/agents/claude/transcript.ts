@@ -120,7 +120,7 @@ async function isFile(path: string): Promise<boolean> {
  * premier appel. La clé de projet qu'il calcule est ignorée : il la tirerait du cwd de
  * l'hôte, quand le dossier porte celui que le CLI a vu.
  */
-export function transcriptStore(folder: string): SessionStore {
+function transcriptStore(folder: string): SessionStore {
   return {
     load: async ({ sessionId, subpath }) => {
       if (subpath) return null

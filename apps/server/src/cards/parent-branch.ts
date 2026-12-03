@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { and, eq, isNull } from 'drizzle-orm'
 import { cards, type CardRow, type Db, type ProjectRow } from '@solera/db'
 import { parentBranchName } from '@solera/protocol'
+import { gitMessage, gitOk, gitResult } from '../git/exec.js'
 import { defaultBase } from '../worktrees/assess.js'
-
-const run = promisify(execFile)
 
 /** Un fetch ou un push parle au réseau : plus long qu'un git local. */
 const NETWORK_TIMEOUT_MS = 60_000
@@ -41,34 +38,36 @@ export function parentBranchOf(parent: Pick<CardRow, 'branch' | 'number' | 'titl
 export async function ensureParentBranch(db: Db, project: ProjectRow, parent: CardRow): Promise<string> {
   const name = parentBranchOf(parent)
   const repo = project.workspacePath
-  const hasOrigin = (await git(repo, ['remote', 'get-url', 'origin'])).ok
+  const hasOrigin = await gitOk(repo, ['remote', 'get-url', 'origin'])
 
   if (hasOrigin) {
     // Avance la copie locale sur la forge. Refusé si elle est extraite dans un arbre ou
     // si elle a divergé : on garde alors ce qu'on a, plutôt que d'écraser.
-    await git(repo, ['fetch', '--quiet', 'origin', `refs/heads/${name}:refs/heads/${name}`], NETWORK_TIMEOUT_MS)
+    await gitOk(repo, ['fetch', '--quiet', 'origin', `refs/heads/${name}:refs/heads/${name}`], { timeout: NETWORK_TIMEOUT_MS })
   }
 
-  if (!(await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`])).ok) {
+  if (!(await gitOk(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]))) {
     const base = (await defaultBase(repo)) ?? 'HEAD'
     const local = base.replace(/^origin\//, '')
     let start = base
-    if (hasOrigin && (await git(repo, ['fetch', '--quiet', 'origin', local], NETWORK_TIMEOUT_MS)).ok) {
+    if (hasOrigin && (await gitOk(repo, ['fetch', '--quiet', 'origin', local], { timeout: NETWORK_TIMEOUT_MS }))) {
       start = `refs/remotes/origin/${local}`
     }
-    const created = await git(repo, ['branch', '--no-track', name, start])
+    const created = await gitResult(repo, ['branch', '--no-track', name, start])
     // Une autre enfant a pu la créer entre-temps : seul compte qu'elle existe.
-    if (!created.ok && !(await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`])).ok) {
-      throw new Error(`La branche « ${name} » de la carte #${parent.number} n'a pas pu être créée : ${created.stderr}`)
+    if (created.code !== 0 && !(await gitOk(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]))) {
+      throw new Error(`La branche « ${name} » de la carte #${parent.number} n'a pas pu être créée : ${gitMessage(created)}`)
     }
   }
 
   if (hasOrigin) {
-    const remote = await git(repo, ['ls-remote', '--heads', 'origin', name], NETWORK_TIMEOUT_MS)
-    if (remote.ok && remote.stdout.trim() === '') {
-      const pushed = await git(repo, ['push', '--quiet', 'origin', `refs/heads/${name}:refs/heads/${name}`], NETWORK_TIMEOUT_MS)
-      if (!pushed.ok) {
-        throw new Error(`La branche « ${name} » de la carte #${parent.number} n'a pas pu être poussée : ${pushed.stderr}`)
+    const remote = await gitResult(repo, ['ls-remote', '--heads', 'origin', name], { timeout: NETWORK_TIMEOUT_MS })
+    if (remote.code === 0 && remote.stdout.trim() === '') {
+      const pushed = await gitResult(repo, ['push', '--quiet', 'origin', `refs/heads/${name}:refs/heads/${name}`], {
+        timeout: NETWORK_TIMEOUT_MS,
+      })
+      if (pushed.code !== 0) {
+        throw new Error(`La branche « ${name} » de la carte #${parent.number} n'a pas pu être poussée : ${gitMessage(pushed)}`)
       }
     }
   }
@@ -79,16 +78,3 @@ export async function ensureParentBranch(db: Db, project: ProjectRow, parent: Ca
   return name
 }
 
-async function git(cwd: string, args: string[], timeout = 10_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  try {
-    const { stdout, stderr } = await run('git', args, {
-      cwd,
-      timeout,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    })
-    return { ok: true, stdout, stderr }
-  } catch (err) {
-    const stderr = ((err as { stderr?: string }).stderr ?? (err instanceof Error ? err.message : String(err))).trim()
-    return { ok: false, stdout: '', stderr: stderr.split('\n')[0] ?? '' }
-  }
-}

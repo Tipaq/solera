@@ -17,6 +17,7 @@ import type { AgentRegistry } from '../src/agents/registry.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { WebhookService } from '../src/webhooks/service.js'
 import type { Notifications } from '../src/notifications/dispatcher.js'
+import { dataPaths } from '../src/config.js'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAADElEQVR42mP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64')
 const url = `data:image/png;base64,${png.toString('base64')}`
@@ -43,7 +44,7 @@ function fixture(t: TestContext) {
   for (const id of ['c', 'empty']) db.insert(conversations).values({ id, projectId: 'p', userId: 'owner', title: id, agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 }).run()
   const log = new EventLog(db)
   for (const event of journal) log.append('c', event)
-  const ctx = { db, config: { paths: { data: '/tmp' } } } as AppContext
+  const ctx = { db, config: { paths: dataPaths('/tmp') } } as AppContext
   return { db, sqlite, log, ctx }
 }
 

@@ -13,8 +13,8 @@ export class ProcessOrigins {
   private readonly entries = new Map<string, Origin>()
   private readonly directory: string
 
-  constructor(dataDirectory: string) {
-    this.directory = join(dataDirectory, 'process-origins')
+  constructor(directory: string) {
+    this.directory = directory
     mkdirSync(this.directory, { recursive: true, mode: 0o700 })
     for (const file of readdirSync(this.directory)) {
       if (!file.endsWith('.json')) continue
@@ -54,11 +54,11 @@ export class ProcessOrigins {
 }
 
 const registries = new Map<string, ProcessOrigins>()
-export function processOrigins(dataDirectory: string): ProcessOrigins {
-  let registry = registries.get(dataDirectory)
+export function processOrigins(directory: string): ProcessOrigins {
+  let registry = registries.get(directory)
   if (!registry) {
-    registry = new ProcessOrigins(dataDirectory)
-    registries.set(dataDirectory, registry)
+    registry = new ProcessOrigins(directory)
+    registries.set(directory, registry)
   }
   return registry
 }

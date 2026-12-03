@@ -19,7 +19,7 @@ import {
 import { ActionRunner, approveAction, createAction, loadAction, rejectAction, updateAction } from '../src/actions/actions.js'
 import { runExcerpt } from '../src/actions/runs.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { EventLog } from '../src/events/event-log.js'
@@ -46,7 +46,7 @@ async function harness(t: TestContext) {
   }).run()
 
   const config = {
-    paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
   } as unknown as Config
   const terminals = new TerminalManager(config)

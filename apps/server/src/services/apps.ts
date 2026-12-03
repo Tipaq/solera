@@ -21,7 +21,7 @@ import { listeningSockets } from './processes.js'
  * l'agent transmet à l'unité (`--setenv=SOLERA_PROCESS_ORIGIN`), jamais le dossier.
  */
 
-export const APP_UNIT_PATTERN = 'solera-app-*'
+const APP_UNIT_PATTERN = 'solera-app-*'
 /** Ce que l'API accepte de piloter : le préfixe, et rien qui ressemble à une option. */
 const APP_UNIT = /^solera-app-[A-Za-z0-9_.@-]+\.service$/
 
@@ -223,7 +223,7 @@ export interface ServiceAppLaunch {
  * s'arrête au bout de quatre essais en une minute et reste `failed`, lisible dans
  * Services, au lieu de boucler en silence.
  */
-export async function startServiceApp(launch: ServiceAppLaunch): Promise<void> {
+async function startServiceApp(launch: ServiceAppLaunch): Promise<void> {
   if (!APP_UNIT.test(launch.unit)) throw new Error(`Not a Solera app unit: ${launch.unit}`)
   // Une unité transitoire en échec reste chargée et bloquerait le nom.
   await systemctl(['reset-failed', launch.unit]).catch(() => undefined)
@@ -248,7 +248,7 @@ export async function startServiceApp(launch: ServiceAppLaunch): Promise<void> {
  * nom ailleurs, ce que `systemd-run` refuse tant que l'ancienne unité est chargée.
  * Le délai couvre un serveur de dev lent à rendre la main, pas le `TimeoutStopSec` entier.
  */
-export async function stopServiceApp(unit: string): Promise<void> {
+async function stopServiceApp(unit: string): Promise<void> {
   if (!APP_UNIT.test(unit)) throw new Error(`Not a Solera app unit: ${unit}`)
   await promisify(execFile)('systemctl', ['--user', '--no-pager', 'stop', unit], { timeout: 30_000 })
 }

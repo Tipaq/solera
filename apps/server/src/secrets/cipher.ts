@@ -1,6 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 /**
  * Chiffrement au repos du dépôt de secrets et des credentials git.
@@ -37,8 +36,7 @@ export interface EncryptedValue {
  * Écrite en 0600 et non dans la base : le point de tout l'exercice est justement
  * qu'elle ne voyage pas avec elle.
  */
-export function loadOrCreateKey(dataDir: string): Buffer {
-  const path = join(dataDir, 'secret.key')
+export function loadOrCreateKey(path: string): Buffer {
 
   if (existsSync(path)) {
     const key = Buffer.from(readFileSync(path, 'utf8').trim(), 'base64')

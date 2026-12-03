@@ -211,6 +211,30 @@ export interface Paths {
   grokAccounts: string
   /** Une connexion par abonnement Claude, pour sa seule jauge, voir `claude-accounts/gauges.ts`. */
   claudeAccounts: string
+  /** La clé qui chiffre les secrets en base, hors de la base : voir `secrets/cipher.ts`. */
+  secretKey: string
+  /** Les clés VAPID du push, voir `push/push-service.ts`. */
+  vapidKeys: string
+  /** Les terminaux rangés pour survivre à un redémarrage. */
+  terminals: string
+  /** Les design systems clonés pour Storybook. */
+  designSystems: string
+  /** Les prototypes, un dossier par design system. */
+  prototypes: string
+  /** Qui a lancé quel process, pour rattacher un service à son projet : `services/origins.ts`. */
+  processOrigins: string
+  /** L'état des vérifications des tâches planifiées, un dossier par tâche. */
+  scheduleState: string
+  /** Les CLI installés pour les conteneurs, montés en lecture seule dans chacun. */
+  containerAgents: string
+  /** Les dev containers que Solera génère pour un projet qui n'en a pas. */
+  devcontainers: string
+  /** Les homes des agents dans les conteneurs, un par compte. */
+  containerHomes: string
+  /** Les dossiers d'un conteneur éphémère, le temps de sa vie. */
+  ephemeral: string
+  /** Les lanceurs que Solera écrit pour être appelé de l'extérieur (l'aide d'identifiants git). */
+  bin: string
   webRoot: string
 }
 
@@ -236,8 +260,11 @@ function xdg(envVar: string, fallback: string): string {
   return fromEnv && fromEnv.length > 0 ? fromEnv : join(homedir(), fallback)
 }
 
-function resolvePaths(): Paths {
-  const data = process.env.SOLERA_DATA_DIR ?? join(xdg('XDG_DATA_HOME', '.local/share'), 'solera')
+/**
+ * Tout ce qui vit sous le répertoire de données, nommé ici et nulle part ailleurs : un
+ * module qui écrit dans les données reçoit son dossier, il n'en compose pas le nom.
+ */
+export function dataPaths(data: string): Omit<Paths, 'skillSourcesCache' | 'webRoot'> {
   return {
     data,
     database: join(data, 'solera.db'),
@@ -252,6 +279,25 @@ function resolvePaths(): Paths {
     codexAccounts: join(data, 'codex-accounts'),
     grokAccounts: join(data, 'grok-accounts'),
     claudeAccounts: join(data, 'claude-accounts'),
+    secretKey: join(data, 'secret.key'),
+    vapidKeys: join(data, 'vapid.json'),
+    terminals: join(data, 'terminals'),
+    designSystems: join(data, 'design-systems'),
+    prototypes: join(data, 'prototypes'),
+    processOrigins: join(data, 'process-origins'),
+    scheduleState: join(data, 'schedule-state'),
+    containerAgents: join(data, 'container-agents'),
+    devcontainers: join(data, 'devcontainers'),
+    containerHomes: join(data, 'container-homes'),
+    ephemeral: join(data, 'ephemeral'),
+    bin: join(data, 'bin'),
+  }
+}
+
+function resolvePaths(): Paths {
+  const data = process.env.SOLERA_DATA_DIR ?? join(xdg('XDG_DATA_HOME', '.local/share'), 'solera')
+  return {
+    ...dataPaths(data),
     // Propre à chaque répertoire de données : deux instances sur une machine (un serveur
     // de test à côté du daemon) ont les mêmes identifiants de sources préconfigurées, et
     // ne doivent pas rafraîchir le même clone en même temps.

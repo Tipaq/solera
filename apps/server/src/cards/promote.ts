@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { cards, type CardRow, type Db } from '@solera/db'
 import { CARD_CLOSED_COLUMNS, parseSubtasks, promoteSubtaskLine } from '@solera/protocol'
 import { badRequest, conflict } from '../http/errors.js'
+import { clip } from '../text.js'
 import { addCardBlock } from './blocks.js'
 import { createCard, syncCardReferences } from './create.js'
 
@@ -80,5 +81,5 @@ export function promoteSubtask(
 /** Un libellé de sous-tâche fait un titre, au besoin raccourci. */
 function titleOf(label: string): string {
   const flat = label.replace(/\s+/g, ' ').trim()
-  return flat.length <= TITLE_MAX ? flat : `${flat.slice(0, TITLE_MAX - 1).trimEnd()}…`
+  return clip(flat, TITLE_MAX)
 }

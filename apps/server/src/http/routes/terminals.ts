@@ -2,12 +2,12 @@ import { and, eq, isNull } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { conversations, worktrees } from '@solera/db'
 import { openTerminalBodySchema, renameTerminalBodySchema, type TerminalDto } from '@solera/protocol'
+import { requireVisibleProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import { TerminalError, type TerminalManager } from '../../terminals/terminal-manager.js'
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
 import { requireUser } from '../require-user.js'
-import { visibleProject } from '../../projects/scope.js'
 
 /**
  * Cycle de vie des terminaux. La sortie, elle, passe par la socket dédiée.
@@ -27,12 +27,6 @@ export function registerTerminalRoutes(
   sessions: SessionManager,
   terminals: TerminalManager,
 ): void {
-  const guard = (projectId: string, userId: string) => {
-    const project = visibleProject(ctx, projectId, userId)
-    if (!project) throw new HttpError(404, 'project_not_found', 'Project not found.')
-    return project
-  }
-
   /** Traduit le refus du gestionnaire en réponse HTTP, sans réécrire son message. */
   const wrap = <T>(action: () => T): T => {
     try {
@@ -48,14 +42,14 @@ export function registerTerminalRoutes(
   app.get('/api/projects/:id/terminals', async (request): Promise<TerminalDto[]> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    guard(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
     return terminals.list(id)
   })
 
   app.post('/api/projects/:id/terminals', async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = guard(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     const body = openTerminalBodySchema.parse(request.body ?? {})
 
     // Depuis une session, le shell s'ouvre là où l'agent travaille, worktree compris,
@@ -109,7 +103,7 @@ export function registerTerminalRoutes(
   app.patch('/api/projects/:id/terminals/:terminalId', async (request) => {
     const user = requireUser(request)
     const { id, terminalId } = request.params as { id: string; terminalId: string }
-    guard(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     const { title } = renameTerminalBodySchema.parse(request.body)
     return wrap(() => terminals.rename(id, terminalId, title))
@@ -119,7 +113,7 @@ export function registerTerminalRoutes(
   app.post('/api/projects/:id/terminals/:terminalId/interrupt', async (request, reply) => {
     const user = requireUser(request)
     const { id, terminalId } = request.params as { id: string; terminalId: string }
-    guard(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     wrap(() => terminals.interrupt(id, terminalId))
     return reply.status(204).send()
@@ -128,7 +122,7 @@ export function registerTerminalRoutes(
   app.delete('/api/projects/:id/terminals/:terminalId', async (request, reply) => {
     const user = requireUser(request)
     const { id, terminalId } = request.params as { id: string; terminalId: string }
-    guard(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     wrap(() => terminals.closeIn(id, terminalId))
     return reply.status(204).send()

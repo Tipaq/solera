@@ -106,8 +106,8 @@ async function harness(t: TestContext) {
     async interrupt(to: string) {
       gestures.push(`interrupt ${to}`)
     },
-    resolvePermission(to: string, requestId: string, decision: { decision: string; scope: string; decidedBy: string }) {
-      gestures.push(`permission ${to} ${requestId} ${decision.decision} ${decision.scope} ${decision.decidedBy}`)
+    async reply(to: string, requestId: string, reply: { kind: string; decision: string; scope: string }, decidedBy: string) {
+      gestures.push(`${reply.kind} ${to} ${requestId} ${reply.decision} ${reply.scope} ${decidedBy}`)
       return true
     },
     statusBus: new EventEmitter(),

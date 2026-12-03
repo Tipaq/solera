@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
-import { cardNotes, cards, writeTransaction, type CardRow, type Db } from '@solera/db'
+import { cards, writeTransaction, type CardRow, type Db } from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   DRAFT_DESCRIPTION_MAX,
@@ -22,6 +21,7 @@ import { badRequest } from '../http/errors.js'
 import { Refusal } from '../sessions/refusal.js'
 import { addCardBlock } from './blocks.js'
 import { createCard } from './create.js'
+import { addCardNote } from './notes.js'
 import { addCardRelation } from './relations.js'
 
 /**
@@ -221,7 +221,7 @@ export function createDraftCards(
   }
 
   const note = (cardId: string, body: string) =>
-    db.insert(cardNotes).values({ id: randomUUID(), cardId, conversationId, userId: null, body, createdAt: Date.now() }).run()
+    addCardNote(db, { cardId, conversationId, body })
 
   return writeTransaction(db, () => {
     const by = { userId, conversationId }

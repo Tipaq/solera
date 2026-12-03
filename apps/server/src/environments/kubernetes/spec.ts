@@ -3,7 +3,7 @@ import { posix } from 'node:path'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 
 /** Les labels qui désignent un pod d'environnement, son instance de Solera et son projet. */
-export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by'
+const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by'
 export const INSTANCE_LABEL = 'solera.dev/instance'
 export const PROJECT_LABEL = 'solera.dev/project'
 

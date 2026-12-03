@@ -8,7 +8,7 @@ import {
   type PortfolioMilestoneRunsDto,
 } from '@solera/protocol'
 import type { MilestoneRuns } from '../../milestones/milestone-runs.js'
-import { visibilityFilter } from '../../projects/scope.js'
+import { canSeeProject, requireVisibleProject, visibilityFilter } from '../../projects/scope.js'
 import { requireUser } from '../require-user.js'
 import type { AppContext } from '../context.js'
 import { badRequest, notFound } from '../errors.js'
@@ -23,7 +23,7 @@ export function registerMilestoneRoutes(app: FastifyInstance, ctx: AppContext, m
     const card = ctx.db.select().from(cards).where(eq(cards.id, cardId)).get()
     if (!card) throw notFound('card_not_found', 'Card not found.')
     const project = ctx.db.select().from(projects).where(eq(projects.id, card.projectId)).get()
-    if (!project || (project.ownerId !== userId && project.visibility !== 'shared')) {
+    if (!project || !canSeeProject(project, userId)) {
       throw notFound('card_not_found', 'Card not found.')
     }
     const child = ctx.db.select({ id: cards.id }).from(cards).where(eq(cards.parentId, card.id)).limit(1).get()
@@ -39,10 +39,7 @@ export function registerMilestoneRoutes(app: FastifyInstance, ctx: AppContext, m
   app.get('/api/projects/:id/milestones/active', async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project || (project.ownerId !== user.id && project.visibility !== 'shared')) {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    const project = requireVisibleProject(ctx.db, id, user.id)
     return milestones.activeRuns(project.id).map((run) => milestones.read(run))
   })
 

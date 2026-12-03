@@ -17,7 +17,7 @@ import {
   readSuggestions,
   withoutExisting,
 } from '../src/actions/suggestions.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { Environments } from '../src/environments/environments.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerActionRoutes } from '../src/http/routes/actions.js'
@@ -223,7 +223,7 @@ async function harness(t: TestContext) {
   const worktree = join(dir, 'apps')
 
   const config = {
-    paths: { data: join(data, 'data'), worktrees: join(data, 'worktrees'), agents: join(data, 'agents') },
+    paths: { ...dataPaths(join(data, 'data')), worktrees: join(data, 'worktrees'), agents: join(data, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
   } as unknown as Config
   const terminals = new TerminalManager(config)

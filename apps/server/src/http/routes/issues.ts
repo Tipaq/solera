@@ -1,6 +1,6 @@
 import { count, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { cardIssues, cards, issueSources, projects, type IssueSourceRow, type ProjectRow } from '@solera/db'
+import { cardIssues, cards, issueSources, type IssueSourceRow, type ProjectRow } from '@solera/db'
 import {
   issueSourceBodySchema,
   type CardIssueCommentsDto,
@@ -8,6 +8,8 @@ import {
 } from '@solera/protocol'
 import { repositoryOf } from '../../issues/links.js'
 import type { IssueSources } from '../../issues/service.js'
+import { requireVisibleProject } from '../../projects/scope.js'
+import { errorMessage } from '../../text.js'
 import type { AppContext } from '../context.js'
 import { badRequest, forbidden, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
@@ -19,16 +21,8 @@ import { requireUser } from '../require-user.js'
  * et qui ferme les issues. Les commentaires se lisent en direct, sans stockage.
  */
 export function registerIssueRoutes(app: FastifyInstance, ctx: AppContext, issues: IssueSources): void {
-  const loadProject = (projectId: string, userId: string): ProjectRow => {
-    const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project || (project.ownerId !== userId && project.visibility !== 'shared')) {
-      throw notFound('project_not_found', 'Project not found.')
-    }
-    return project
-  }
-
   const loadOwned = (projectId: string, userId: string): ProjectRow => {
-    const project = loadProject(projectId, userId)
+    const project = requireVisibleProject(ctx.db, projectId, userId)
     if (project.ownerId !== userId) {
       throw forbidden('issue_source_forbidden', 'Only the project owner can connect an issue source.')
     }
@@ -56,7 +50,7 @@ export function registerIssueRoutes(app: FastifyInstance, ctx: AppContext, issue
   app.get('/api/projects/:id/issue-source', async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    loadProject(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
     const source = readSource(id)
     return source ? toDto(source) : null
   })
@@ -128,7 +122,7 @@ export function registerIssueRoutes(app: FastifyInstance, ctx: AppContext, issue
     const { id } = request.params as { id: string }
     const card = ctx.db.select({ projectId: cards.projectId }).from(cards).where(eq(cards.id, id)).get()
     if (!card) throw notFound('card_not_found', 'Card not found.')
-    loadProject(card.projectId, user.id)
+    requireVisibleProject(ctx.db, card.projectId, user.id)
     const link = ctx.db.select().from(cardIssues).where(eq(cardIssues.cardId, id)).get()
     if (!link) throw notFound('card_issue_not_found', 'This card does not come from an issue.')
 
@@ -147,7 +141,7 @@ export function registerIssueRoutes(app: FastifyInstance, ctx: AppContext, issue
         error: null,
       }
     } catch (err) {
-      return { comments: [], error: err instanceof Error ? err.message : String(err) }
+      return { comments: [], error: errorMessage(err) }
     }
   })
 }

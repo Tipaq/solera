@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import type { GitRebaseDto, RebaseStep } from '@solera/protocol'
-import { GitError } from './git.js'
+import { git, GitError } from './git/exec.js'
 
 /**
  * Le rebase interactif, mené sans éditeur (planche T9).
@@ -29,28 +27,6 @@ import { GitError } from './git.js'
  * parfois une heure plus tard. Un dossier temporaire nettoyé en fin de requête
  * laisserait la reprise sans ses messages.
  */
-
-const run = promisify(execFile)
-
-const TIMEOUT_MS = 120_000
-
-async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
-  try {
-    const { stdout } = await run('git', args, {
-      cwd,
-      timeout: TIMEOUT_MS,
-      maxBuffer: 8 * 1024 * 1024,
-      ...(env ? { env: { ...process.env, ...env } } : {}),
-    })
-    return stdout
-  } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr
-    const stdout = (err as { stdout?: string }).stdout
-    throw new GitError(
-      (stderr?.trim() || stdout?.trim() || String(err)).split('\n').filter(Boolean).slice(0, 4).join(' '),
-    )
-  }
-}
 
 /** Où git range l'état d'un rebase : deux dossiers selon le moteur employé. */
 async function rebaseDirs(cwd: string): Promise<string[]> {

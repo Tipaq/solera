@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { gh, GhError } from '../git/gh.js'
+import { errorMessage } from '../text.js'
 import { IssueAdapterError, type ExternalComment, type ExternalIssue, type IssueAdapter } from './adapter.js'
 
-const run = promisify(execFile)
-
-const GH_TIMEOUT_MS = 20_000
 const PER_PAGE = 100
 
 /**
@@ -113,17 +110,12 @@ async function pages(path: string, query: string[], token?: string): Promise<Row
 
 async function api(args: string[], token?: string): Promise<unknown> {
   try {
-    const { stdout } = await run('gh', ['api', ...args], {
-      timeout: GH_TIMEOUT_MS,
-      maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, GH_PROMPT_DISABLED: '1', ...(token ? { GH_TOKEN: token } : {}) },
-    })
+    const stdout = await gh(['api', ...args], { token })
     return stdout.trim() ? JSON.parse(stdout) : null
   } catch (err) {
-    if ((err as { code?: string }).code === 'ENOENT') {
+    if (err instanceof GhError && err.missing) {
       throw new IssueAdapterError("`gh` n'est pas installé sur la machine du serveur : Solera ne peut pas lire GitHub.")
     }
-    const stderr = (err as { stderr?: string }).stderr?.trim()
-    throw new IssueAdapterError(stderr?.split('\n')[0] || (err instanceof Error ? err.message : String(err)))
+    throw new IssueAdapterError(errorMessage(err))
   }
 }
