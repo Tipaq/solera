@@ -102,8 +102,8 @@ type ReportFailure = (message: string) => void
  * - *Projet* : ce qui t'attend, le jalon en cours, les autres sessions actives, les
  *   cartes prêtes à partir, et les vues du projet.
  *
- * Une carte ouverte s'empile dans le panneau (« ‹ Projet ») : c'est sa fiche (#343),
- * la même qu'ailleurs, jamais un second tiroir.
+ * Une carte ouverte s'empile dans le panneau, `←` en tête pour revenir : c'est sa fiche
+ * (#343), la même qu'ailleurs, jamais un second tiroir.
  */
 export const ProjectPane = memo(function ProjectPane({
   projectId,

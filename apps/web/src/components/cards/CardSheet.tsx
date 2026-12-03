@@ -36,7 +36,10 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect, curr
   return (
     <Detail open={open} onClose={onClose} label={label} back={backLabel} width="wide">
       <CardRefContext.Provider value={projectId}>
+        {/* Une fiche par carte : passer à une voisine n'y emporte ni l'éditeur ouvert ni
+            la sous-tâche qu'on promouvait. */}
         <CardDetail
+          key={card.id}
           card={card}
           projectId={projectId}
           onSelectCard={onSelect}

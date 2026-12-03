@@ -10,9 +10,9 @@ import type { StatusOf } from './card-state'
 /** L'état de la fiche est dans l'adresse : un lien partagé la rouvre. */
 export const CARD_SHEET_PARAM = 'fiche'
 
-/** Le numéro de la carte dont la fiche est ouverte, ou `null`. */
-export function sheetNumber(params: URLSearchParams): number | null {
-  const raw = params.get(CARD_SHEET_PARAM)
+/** Le numéro de la carte dont la fiche est ouverte, ou `null`. `param` lit une autre clé : un ancien `?carte=`. */
+export function sheetNumber(params: URLSearchParams, param = CARD_SHEET_PARAM): number | null {
+  const raw = params.get(param)
   if (!raw || !/^\d+$/.test(raw)) return null
   const number = Number(raw)
   return Number.isSafeInteger(number) && number > 0 ? number : null
@@ -56,8 +56,6 @@ export function withPortfolioSheet(params: URLSearchParams, sheet: PortfolioShee
 export function sheetSessions(card: Pick<CardDto, 'conversations'>): CardConversationDto[] {
   return card.conversations.filter((entry) => entry.archivedAt === null).sort((a, b) => b.createdAt - a.createdAt)
 }
-
-export type { StatusOf }
 
 /** Ce qui réclame le plus d'abord : t'attend, puis en erreur, puis tourne. */
 const ACTIVITY: Partial<Record<ConversationStatus, number>> = { awaiting_input: 0, error: 1, running: 2 }

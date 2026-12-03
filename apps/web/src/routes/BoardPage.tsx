@@ -26,7 +26,7 @@ import {
   type BoardCard,
   type BoardFilters,
 } from '../lib/board-model'
-import { CARD_SHEET_PARAM, withSheet } from '../lib/card-sheet'
+import { CARD_SHEET_PARAM, sheetNumber, withSheet } from '../lib/card-sheet'
 import { isOpen } from '../lib/card-state'
 import { useMoveCard } from '../lib/cards'
 import { useTranslate } from '../lib/i18n'
@@ -84,7 +84,7 @@ export function BoardPage() {
     if (legacy === null) return
     write(
       (current) => {
-        const next = withSheet(current, /^\d+$/.test(legacy) ? Number(legacy) : null)
+        const next = withSheet(current, sheetNumber(current, LEGACY_EDITOR_PARAM))
         next.delete(LEGACY_EDITOR_PARAM)
         return next
       },

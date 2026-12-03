@@ -16,8 +16,8 @@ interface DetailProps {
    */
   title?: ReactNode
   subtitle?: ReactNode
-  /** Le nom de l'onglet du panneau où l'on revient : « ‹ Actions ». */
-  back: string
+  /** Le nom de l'onglet du panneau où l'on revient : « ‹ Actions ». Requis avec `title`. */
+  back?: string
   width?: DrawerWidth
   children: ReactNode
 }
@@ -44,7 +44,7 @@ export function Detail({ open, onClose, label, title, subtitle, back, width, chi
   return open ? <StackedDetail onClose={onClose} title={title} subtitle={subtitle} back={back}>{children}</StackedDetail> : null
 }
 
-function StackedDetail({ onClose, title, subtitle, back, children }: Pick<DetailProps, 'onClose' | 'title' | 'subtitle' | 'children'> & { back?: string }) {
+function StackedDetail({ onClose, title, subtitle, back, children }: Pick<DetailProps, 'onClose' | 'title' | 'subtitle' | 'back' | 'children'>) {
   const frame = useRef<HTMLDivElement>(null)
   useEscapeLayer(true, onClose, frame)
   return (

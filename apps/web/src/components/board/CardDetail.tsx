@@ -1,7 +1,7 @@
 import { Ban, CalendarDays, Check, ChevronDown, CircleDot, CircleHelp, Copy, ListTree, MessageSquare, MoreHorizontal, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto } from '@solera/protocol'
+import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto, type ProjectDto } from '@solera/protocol'
 import { useLiveConversations } from '../../lib/activity'
 import { sheetSessions } from '../../lib/card-sheet'
 import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useToggleSubtask, useTriageCard, useUpdateCard } from '../../lib/cards'
@@ -34,8 +34,10 @@ import { columnLabel, columnTone } from './columns'
 
 /**
  * La fiche d'une carte, où qu'on la lise : le tableau, les autres pages, le panneau
- * d'une session. `CardSheet` la pose dans le tiroir commun ou en pile ; il n'y en a pas
- * d'autre (#343, après la fiche de lecture de #199 et l'éditeur du tableau de #180).
+ * d'une session. `CardSheet` la pose dans le tiroir commun ou en pile ; c'est la seule
+ * fiche (#343, après la fiche de lecture de #199 et l'éditeur du tableau de #180). Le
+ * panneau Projet garde un résumé à plat de la carte de la session (`CurrentCard`), qui
+ * mène ici.
  *
  * Elle se lit d'un seul tenant, sans onglets — propriétés, énoncé, puis le fil — parce
  * que les notes et les sessions cachées derrière un onglet étaient précisément ce qu'on
@@ -432,7 +434,7 @@ function CardStateBanners({
   )
 }
 
-const NO_PROJECTS = new Map()
+const NO_PROJECTS: ReadonlyMap<string, Pick<ProjectDto, 'id' | 'name'>> = new Map()
 
 /**
  * Les sessions de la carte qui attendent une réponse, et leur demande, pour y répondre
