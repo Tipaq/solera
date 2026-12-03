@@ -134,7 +134,7 @@ async function harness(t: TestContext, { push }: { push?: PushSender } = {}) {
   registerDecisionRoutes(app, decisions)
   t.after(() => app.close())
 
-  // Par le chemin d'une session : un jeton qui porte la portée, et le pont HTTP.
+  // Par le chemin d'une session : un jeton qui porte la portée, et la route MCP.
   const tools = async (conversationId: string, scope: Partial<McpSessionScope>) =>
     (await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId, ...scope }))).toolNames()
 

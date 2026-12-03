@@ -71,7 +71,7 @@ test('serveur MCP : un outil porté est servi sans lancer l ancien serveur', asy
   const h = await harness(t)
   const result = await h.call('echo_conversation', { prefix: 'conversation' })
   assert.equal(result.text, 'conversation conv')
-  assert.equal(h.mcp.relay.running(h.owner), false)
+  assert.equal(h.mcp.relay.running(h.owner), 0)
 
   // Le schéma zod 4 est vérifié avant le handler, et l'erreur revient au modèle.
   const refused = await h.call('echo_conversation', {})

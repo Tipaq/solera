@@ -259,7 +259,7 @@ export class SessionManager {
   readonly statusBus = new EventEmitter()
   /**
    * Les jetons qui ouvrent le serveur MCP de Solera aux runners vivants : émis au
-   * lancement, révoqués à l'arrêt. Le pont HTTP les lit pour savoir qui lui parle.
+   * lancement, révoqués à l'arrêt. La route MCP les lit pour savoir qui lui parle.
    */
   readonly mcpTokens = new McpSessionTokens()
 

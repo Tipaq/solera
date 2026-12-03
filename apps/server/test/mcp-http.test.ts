@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
-import { openDatabase, projects, runMigrations, users } from '@solera/db'
+import { apiTokens, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { ApiScope } from '@solera/protocol'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import { bearerSecret, createApiToken, resolveApiToken } from '../src/auth/api-tokens.js'
@@ -42,7 +42,7 @@ async function harness(t: TestContext, scopes: ApiScope[] = ['mcp'], projectIds:
   })
   registerErrorHandler(app)
   const config = { paths: { database: dbPath, memory: join(dir, 'memory') }, mcp: { agentMemory: true } } as unknown as Config
-  registerMcpRoutes(app, { db, config }, new McpSessionTokens())
+  const mcp = registerMcpRoutes(app, { db, config }, new McpSessionTokens())
   t.after(() => app.close())
 
   let counter = 0
@@ -58,7 +58,7 @@ async function harness(t: TestContext, scopes: ApiScope[] = ['mcp'], projectIds:
     assert.equal(response.statusCode, 200, response.body)
     return response
   }
-  return { db, dir, app, secret, post, call, initialize }
+  return { db, dir, app, mcp, secret, post, call, initialize }
 }
 
 test('MCP HTTP : initialize répond au nom du compte, borné à ce qu il voit', async (t) => {
@@ -127,4 +127,22 @@ test('MCP HTTP : rien à fermer, GET et DELETE répondent 405', async (t) => {
     assert.equal(response.statusCode, 405, method)
     assert.equal((await h.app.inject({ method, url: '/api/v1/mcp', headers: { authorization: 'Bearer wrong' } })).statusCode, 401)
   }
+})
+
+test('MCP HTTP : deux clients d un même jeton ne s attendent pas', async (t) => {
+  const h = await harness(t)
+  h.db.insert(conversations).values({
+    id: 'busy', projectId: 'mine', userId: 'owner', title: 'Au travail', agent: 'claude',
+    config: '{}', status: 'running', createdAt: 1, updatedAt: 1,
+  }).run()
+  // Le mode global traite ses appels un par un : un seul process ferait attendre le second.
+  const started = Date.now()
+  const slow = h.call('read_conversation', { id: 'busy', wait_seconds: 4 })
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const quick = await h.call('list_projects', {})
+  assert.match(quick.content[0]!.text, /mine/)
+  assert.ok(Date.now() - started < 3000, 'list_projects n a pas attendu read_conversation')
+  const tokenId = h.db.select().from(apiTokens).all()[0]!.id
+  assert.equal(h.mcp.relay.running(tokenId), 2)
+  assert.match((await slow).content[0]!.text, /Toujours au travail/)
 })

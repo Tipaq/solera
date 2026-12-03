@@ -13,7 +13,7 @@ import type { McpTool } from '../src/mcp/tools.js'
 
 /**
  * Le chemin qu'emprunte le CLI d'une session pour joindre le serveur MCP de Solera :
- * un jeton de session, le garde d'authentification du serveur, le pont HTTP, et le vrai
+ * un jeton de session, le garde d'authentification du serveur, la route MCP, et le vrai
  * process derrière lui. Les tests de portée passent par là plutôt que de lancer le
  * `.mjs` avec ses variables, pour éprouver aussi ce qui les pose.
  */

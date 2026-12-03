@@ -4,7 +4,7 @@ import { sessionScopeEnv } from '../agents/mcp-builtin.js'
 import type { AppContext } from '../http/context.js'
 import { allowedProjectIds } from '../http/v1/access.js'
 import { EventLoopWatch } from './event-loop-watch.js'
-import { LegacyMcpRelay } from './legacy-relay.js'
+import { LegacyMcpRelay, type RelayTarget } from './legacy-relay.js'
 import {
   McpToolCatalog,
   callerOwner,
@@ -15,6 +15,9 @@ import {
   type McpTool,
   type McpToolResult,
 } from './tools.js'
+
+/** Autant que les sessions qu'un jeton d'API pouvait ouvrir avec le pont d'avant. */
+const GLOBAL_POOL_SIZE = 4
 
 /**
  * Le serveur MCP de Solera, servi par le serveur lui-même avec le SDK officiel v2
@@ -76,7 +79,7 @@ export class SoleraMcp {
   async list(caller: McpCaller, signal?: AbortSignal): Promise<ListedTool[]> {
     const families = grantedFamilies(caller, this.ctx)
     const ported = new Map(this.catalog.offered(families).map((tool) => [tool.name, tool]))
-    const relayed = await this.relay.listTools(callerOwner(caller), () => this.legacyEnv(caller), signal)
+    const relayed = await this.relay.listTools(this.relayTarget(caller), signal)
     const tools = relayed.flatMap((tool) => {
       if (!this.catalog.has(tool.name)) return [tool]
       const own = ported.get(tool.name)
@@ -96,7 +99,7 @@ export class SoleraMcp {
       return await this.watch.track(name, () =>
         tool
           ? this.catalog.call(tool, args, { caller, app: this.ctx, signal })
-          : this.relay.callTool(callerOwner(caller), () => this.legacyEnv(caller), name, args, signal),
+          : this.relay.callTool(this.relayTarget(caller), name, args, signal),
       )
     } catch (err) {
       // En résultat d'outil, comme le `.mjs` : le modèle peut corriger sa requête, là
@@ -104,6 +107,14 @@ export class SoleraMcp {
       const message = err instanceof Error ? err.message : String(err)
       this.log.warn({ err, tool: name }, 'outil MCP en echec')
       return toolText(`L'outil ${name} a échoué : ${message}`, true)
+    }
+  }
+
+  private relayTarget(caller: McpCaller): RelayTarget {
+    return {
+      owner: callerOwner(caller),
+      env: () => this.legacyEnv(caller),
+      poolSize: caller.kind === 'global' ? GLOBAL_POOL_SIZE : 1,
     }
   }
 

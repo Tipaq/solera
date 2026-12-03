@@ -155,7 +155,7 @@ test('« les fils de ce projet » comprend le groupe des fils libres', async (t)
 test('le serveur MCP démarre sans projet, et n’expose alors que ce qui n’en parle pas', async (t) => {
   const { db, dir } = await harness(t)
 
-  // Par le chemin d'une session : un jeton qui porte la portée, et le pont HTTP.
+  // Par le chemin d'une session : un jeton qui porte la portée, et la route MCP.
   const list = async (projectId: string | null, memory = join(dir, 'memory'), scope: Partial<McpSessionScope> = {}) =>
     (await sessionMcp(t, db, join(dir, 'test.sqlite'), sessionScope({ projectId, conversationId: 'free', memoryDir: memory, ...scope }))).tools()
 

@@ -7,7 +7,8 @@ import type { ListedTool, McpToolResult } from './tools.js'
 /**
  * Le relais vers l'ancien `solera-mcp.mjs`, le temps de porter ses outils (ADR 0004).
  *
- * Un process par jeton, lancé au premier appel qui en a besoin : `initialize`, `ping`
+ * Un process par jeton (quelques-uns pour un jeton d'API, voir `RelayTarget.poolSize`),
+ * lancé au premier appel qui en a besoin : `initialize`, `ping`
  * ou un outil porté n'en lancent aucun. Sa portée est celle du jeton, en variables
  * d'environnement, comme le `.mjs` l'a toujours lue. Il est arrêté à la révocation du
  * jeton, ou après `IDLE_MS` sans appel : rien ne le rattache plus au client, qui ne
@@ -90,6 +91,11 @@ class LegacyProcess {
     return this.pending.size > 0
   }
 
+  /** Les appels en attente de réponse. */
+  get load(): number {
+    return this.pending.size
+  }
+
   async request(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
     await this.ready
     return this.send(method, params, signal)
@@ -139,8 +145,21 @@ class LegacyProcess {
   }
 }
 
+/** À qui sert un process du relais, et combien il peut en tenir à la fois. */
+export interface RelayTarget {
+  owner: string
+  env: () => Record<string, string>
+  /**
+   * Au plus ce nombre de process pour ce propriétaire. Un seul suffit à une session :
+   * son `.mjs` traite ses appels en parallèle. Le mode global les traite un par un, le
+   * projet étant un état du process : plusieurs clients d'un même jeton d'API auraient
+   * chacun à attendre l'appel le plus long de l'autre.
+   */
+  poolSize: number
+}
+
 export class LegacyMcpRelay {
-  private readonly processes = new Map<string, LegacyProcess>()
+  private readonly processes = new Map<string, LegacyProcess[]>()
   private reaper: NodeJS.Timeout | null = null
 
   constructor(private readonly log: FastifyBaseLogger) {}
@@ -152,45 +171,49 @@ export class LegacyMcpRelay {
 
   stop(): void {
     if (this.reaper) clearInterval(this.reaper)
-    for (const relayed of this.processes.values()) relayed.close()
-    this.processes.clear()
+    for (const owner of [...this.processes.keys()]) this.closeOwner(owner)
   }
 
   /** Le catalogue du `.mjs` pour ce jeton, déjà filtré par ses familles. */
-  async listTools(owner: string, env: () => Record<string, string>, signal?: AbortSignal): Promise<ListedTool[]> {
-    const result = (await this.processFor(owner, env).request('tools/list', {}, signal)) as { tools: ListedTool[] }
+  async listTools(target: RelayTarget, signal?: AbortSignal): Promise<ListedTool[]> {
+    const result = (await this.processFor(target).request('tools/list', {}, signal)) as { tools: ListedTool[] }
     return result.tools
   }
 
-  async callTool(
-    owner: string,
-    env: () => Record<string, string>,
-    name: string,
-    args: unknown,
-    signal?: AbortSignal,
-  ): Promise<McpToolResult> {
-    return (await this.processFor(owner, env).request('tools/call', { name, arguments: args ?? {} }, signal)) as McpToolResult
+  async callTool(target: RelayTarget, name: string, args: unknown, signal?: AbortSignal): Promise<McpToolResult> {
+    return (await this.processFor(target).request('tools/call', { name, arguments: args ?? {} }, signal)) as McpToolResult
   }
 
-  running(owner: string): boolean {
-    return this.processes.get(owner)?.alive ?? false
+  /** Le nombre de process vivants pour ce propriétaire. */
+  running(owner: string): number {
+    return (this.processes.get(owner) ?? []).filter((relayed) => relayed.alive).length
   }
 
   closeOwner(owner: string): void {
-    this.processes.get(owner)?.close()
+    for (const relayed of this.processes.get(owner) ?? []) relayed.close()
     this.processes.delete(owner)
   }
 
   /** Arrête les process restés sans appel au-delà du délai, sauf ceux qui en servent un. */
   reap(now = Date.now()): void {
-    for (const [owner, relayed] of this.processes) {
-      if (!relayed.busy && relayed.lastUsed < now - IDLE_MS) this.closeOwner(owner)
+    for (const [owner, pool] of this.processes) {
+      const kept = pool.filter((relayed) => {
+        if (relayed.busy || relayed.lastUsed >= now - IDLE_MS) return true
+        relayed.close()
+        return false
+      })
+      if (kept.length > 0) this.processes.set(owner, kept)
+      else this.processes.delete(owner)
     }
   }
 
-  private processFor(owner: string, env: () => Record<string, string>): LegacyProcess {
-    const known = this.processes.get(owner)
-    if (known?.alive) return known
+  /** Un process libre du propriétaire, sinon un neuf tant que le pool le permet, sinon le moins chargé. */
+  private processFor({ owner, env, poolSize }: RelayTarget): LegacyProcess {
+    const pool = (this.processes.get(owner) ?? []).filter((relayed) => relayed.alive)
+    const idle = pool.find((relayed) => !relayed.busy)
+    if (idle) return idle
+    if (pool.length >= poolSize) return pool.reduce((least, relayed) => (relayed.load < least.load ? relayed : least))
+
     const child = spawn(process.execPath, [resolveEntry()], {
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env() },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -198,11 +221,13 @@ export class LegacyMcpRelay {
     const started = new LegacyProcess(
       child,
       () => {
-        if (this.processes.get(owner) === started) this.processes.delete(owner)
+        const remaining = (this.processes.get(owner) ?? []).filter((relayed) => relayed !== started)
+        if (remaining.length > 0) this.processes.set(owner, remaining)
+        else this.processes.delete(owner)
       },
       this.log,
     )
-    this.processes.set(owner, started)
+    this.processes.set(owner, [...pool, started])
     return started
   }
 }

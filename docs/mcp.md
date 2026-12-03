@@ -3,17 +3,19 @@
 Solera monte dans chaque conversation un serveur MCP `solera` qui rend au CLI ce que la
 plateforme sait : l'historique, le board, les sessions en cours, la mémoire, et les
 gestes qui passent par le daemon (lancer une session, créer une carte, planifier). Ce
-même serveur, `apps/server/src/mcp/solera-mcp.mjs`, se branche aussi depuis un client
+même serveur se branche aussi depuis un client
 hors de Solera : un Claude Code sur un portable, une app de bureau, un assistant sur le
 téléphone. Il sert alors toute l'instance, au nom d'un compte, et c'est la façon de
 lire et piloter ses sessions de loin.
 
-Il parle en stdio et lit la base SQLite directement. Par HTTP, c'est un jeton qui
-authentifie ; lancé à la main sur la machine, il fait confiance à qui peut le lancer.
+Le serveur de Solera le sert lui-même par HTTP, derrière un jeton (ADR 0004). Pendant le
+portage, les outils pas encore repris partent à l'ancien `apps/server/src/mcp/solera-mcp.mjs`,
+qui parle en stdio et lit la base SQLite directement ; lancé à la main sur la machine, il
+fait confiance à qui peut le lancer.
 
 **Les sessions de Solera le joignent elles aussi par HTTP**, jamais en le lançant
 (ADR 0001, carte #138). Le CLI ne reçoit qu'une URL et un jeton de session ; c'est le
-serveur de Solera qui lance le `.mjs` sur l'hôte, avec la portée de la session. Un agent
+serveur de Solera qui répond, avec la portée de la session. Un agent
 confiné ou dans un conteneur n'a donc ni la base ni son chemin. Voir « Depuis une
 session » plus bas.
 
@@ -122,12 +124,15 @@ global, au nom du compte du jeton et borné à la liste de projets du jeton s'il
 - Réponse JSON, ou flux SSE quand le client l'accepte et qu'un message précède le
   résultat. Un client qui n'accepte pas `text/event-stream` reçoit toujours du JSON.
 - Un en-tête `Origin` qui n'est pas celui d'une page de la machine est refusé (`403`) :
-  un CLI n'en envoie pas.
+  un CLI n'en envoie pas, mais un client MCP qui tourne dans un navigateur, joint par
+  Tailscale depuis un autre appareil, est refusé.
 - La mémoire suit l'interrupteur de l'instance `mcp.agentMemory`.
 
 Pendant le portage, un outil que le serveur ne sert pas encore lui-même part à l'ancien
 `solera-mcp.mjs` (`mcp/legacy-relay.ts`) : un process par jeton, lancé au premier appel
 qui en a besoin, arrêté à la révocation du jeton ou après trente minutes sans appel.
+Un jeton d'API en tient jusqu'à quatre : le mode global traite ses appels un par un, et
+deux clients du même jeton ne doivent pas s'attendre.
 `mcp/catalog.ts` liste les outils portés.
 
 L'adresse est celle par laquelle on ouvre Solera. Depuis un autre appareil, c'est

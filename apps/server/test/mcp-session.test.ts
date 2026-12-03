@@ -21,7 +21,7 @@ import { mcpApp, mcpClient, sessionMcp, sessionScope } from './session-mcp-suppo
 /**
  * Le serveur MCP de Solera vu du CLI d'une session : une URL et un jeton, jamais la
  * base. Le jeton porte la portée que le gestionnaire de sessions calcule, n'ouvre que
- * le pont, et meurt avec le runner.
+ * la route MCP, et meurt avec le runner.
  */
 
 async function database(t: TestContext) {
@@ -96,7 +96,7 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
   assert.equal(grant?.scope.cardFiling, true)
   assert.equal(grant?.scope.projectFiling, false)
 
-  // Le pont lit ce jeton-là, et le process qu'il lance sert cette conversation.
+  // La route lit ce jeton-là, et le process du relais sert cette conversation.
   const { app } = await mcpApp(t, db, dbPath, sessions.mcpTokens)
   const client = mcpClient(app, token!)
   const names = await client.toolNames()
@@ -147,7 +147,7 @@ test('session : révoqué, le jeton ne vaut plus rien et son process s arrête',
   const { tokens, mcp, token, post, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
   const owner = `session:${tokens.resolve(token)!.id}`
   await rpc('ping')
-  assert.equal(mcp.relay.running(owner), false, 'ping ne lance pas l ancien serveur')
+  assert.equal(mcp.relay.running(owner), 0, 'ping ne lance pas l ancien serveur')
   await rpc('tools/list')
   assert.ok(mcp.relay.running(owner))
 
@@ -160,7 +160,7 @@ test('session : révoqué, le jeton ne vaut plus rien et son process s arrête',
 
   revoke()
   assert.equal(tokens.resolve(token), null)
-  assert.equal(mcp.relay.running(owner), false, 'le process du relais est arrêté')
+  assert.equal(mcp.relay.running(owner), 0, 'le process du relais est arrêté')
   assert.ok(tokens.resolve(relaunched), 'le jeton du runner relancé survit')
   const refused = await post({ id: 3, method: 'ping' })
   assert.equal(refused.statusCode, 401)
@@ -180,8 +180,8 @@ test('session : un process resté inactif s arrête, et repart au prochain appel
 
   // Le client ne présente aucune session : arrêter le process ne lui retire rien.
   mcp.relay.reap(Date.now() + 31 * 60 * 1000)
-  assert.equal(mcp.relay.running(owner), false)
-  assert.equal(mcp.relay.running(apiToken.id), false)
+  assert.equal(mcp.relay.running(owner), 0)
+  assert.equal(mcp.relay.running(apiToken.id), 0)
   assert.deepEqual(await toolNames(), before)
   assert.ok(mcp.relay.running(owner))
 })
