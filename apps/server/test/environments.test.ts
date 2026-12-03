@@ -148,7 +148,7 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
         made.push(args)
         return { environment: args[0] }
       },
-      prepareHostConfined: (projectId: unknown) => noted.push(projectId),
+      prepareHostConfined: (need: unknown) => noted.push(need),
     }) as unknown as PodEnvironments
   const noBwrap = () => ({ unavailable: { code: 'confinement_userns' } }) as NativeConfinement
   const scope = { workspaces: [dir], writable: [], readable: [], homeLinks: [], env: {} }
@@ -158,12 +158,14 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
   environments.assertAvailable('project', HOST_CONFINED_ENVIRONMENT)
   assert.equal(environments.needsPreparation(HOST_CONFINED_ENVIRONMENT), true)
   await environments.prepare(HOST_CONFINED_ENVIRONMENT, 'project', { cwd: dir })
-  assert.deepEqual(noted, ['project'])
-  environments.provider(HOST_CONFINED_ENVIRONMENT, scope, 'project')
+  assert.equal(noted.length, 1)
+  const agent = { kind: 'claude', binary: 'claude', version: '2.1.0' } as const
+  environments.provider(HOST_CONFINED_ENVIRONMENT, scope, 'project', agent)
   environments.provider(DEVCONTAINER_CONFINED, scope, 'project')
-  assert.deepEqual(made.map(([environment, project]) => [environment, (project as { id: string } | null)?.id]), [
-    [HOST_CONFINED_ENVIRONMENT, 'project'],
-    [DEVCONTAINER_CONFINED, 'project'],
+  // Le CLI passe au pod de la session qui l'a préparé, et à lui seul : rien pour un terminal.
+  assert.deepEqual(made.map(([environment, project, , passed]) => [environment, (project as { id: string } | null)?.id, passed]), [
+    [HOST_CONFINED_ENVIRONMENT, 'project', agent],
+    [DEVCONTAINER_CONFINED, 'project', undefined],
   ])
 
   // Sans l'image de Solera, l'hôte confiné reste à bwrap, qui dit pourquoi il manque.

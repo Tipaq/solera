@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
-import type { ExecutionEnvironment } from '@solera/protocol'
+import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
 import { removeEmptyFile } from '../confined/confined.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
@@ -25,6 +25,9 @@ export const DATA_SUBPATH_ROOTS = new Set([
   'memory',
   'container-agents',
   'container-homes',
+  // server-infra#80 : le dossier d'un fil hors projet, et les prototypes d'un projet sur un DS.
+  'threads',
+  'prototypes',
 ])
 
 /** Ce que le pod confiné monte des deux volumes, et ce qu'il ne peut pas voir. */
@@ -88,6 +91,8 @@ export interface EphemeralPodSpec {
   plan: ConfinementPlan
   /** Le dossier de travail, au même chemin que dans Solera. */
   cwd: string
+  /** Le CLI de la session, apporté à l'ouverture ; null pour un terminal. */
+  agent: { kind: AgentKind; binary: string; version: string } | null
 }
 
 /** Qui sait démarrer et supprimer un pod confiné : les pods d'environnement du serveur. */

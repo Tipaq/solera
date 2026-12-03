@@ -81,6 +81,12 @@ test("un dossier inscriptible hors des volumes, ou hors de la liste blanche des 
     v.agentsRoot,
   )
   assert.deepEqual(mounts.skipped, [join(v.root, 'home', '.claude', 'CLAUDE.md')])
+  // Les prototypes d'un projet sur son design system, et le dossier d'un fil hors projet (server-infra#80).
+  const prototypes = join(v.dataDir, 'prototypes', 'ds1', 'p1')
+  const thread = join(v.dataDir, 'threads', 'c1')
+  const more = confinedMounts({ ...plan, writable: [...plan.writable, prototypes, thread] }, { workspaceDir: v.workspaceDir, dataDir: v.dataDir }, v.agentsRoot)
+  assert.ok(more.data.some((mount) => mount.subPath === 'prototypes/ds1/p1' && !mount.readOnly))
+  assert.ok(more.data.some((mount) => mount.subPath === 'threads/c1' && !mount.readOnly))
   assert.ok(mounts.data.some((mount) => mount.subPath === 'skill-library/global' && mount.readOnly))
 })
 
@@ -207,6 +213,8 @@ test("le pod d'un terminal confiné démarre, voit ses montages, et disparaît �
   assert.ok(manifest!.metadata.labels['solera.dev/confined'])
   assert.equal(provider.podName, manifest!.metadata.name)
   assert.deepEqual(provider.environment, HOST_CONFINED_ENVIRONMENT)
+  // Un terminal n'apporte aucun CLI : rien à sonder ni à télécharger.
+  assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('uname -m')))
   await provider.close()
   assert.deepEqual(cluster.deleted, [manifest!.metadata.name])
 })

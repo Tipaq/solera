@@ -109,7 +109,7 @@ export class Environments {
     if (!this.needsPreparation(environment)) return
     if (environment.where === 'host') {
       try {
-        this.pods!.prepareHostConfined(projectId, need)
+        this.pods!.prepareHostConfined(need)
       } catch (err) {
         throw unavailable(environment, err)
       }
@@ -152,7 +152,13 @@ export class Environments {
    * terminal doit voir de l'hôte. Son fournisseur est à lui seul, et le propriétaire le
    * ferme à sa fin : c'est ce qui tue ses processus et efface son home privé.
    */
-  provider(environment: ExecutionEnvironment, scope?: ConfinementScope, projectId?: string | null): EnvironmentProvider {
+  provider(
+    environment: ExecutionEnvironment,
+    scope?: ConfinementScope,
+    projectId?: string | null,
+    /** Le CLI qu'un pod confiné apporte à son ouverture (#312) ; absent pour un terminal. */
+    agent?: ContainerNeed['agent'],
+  ): EnvironmentProvider {
     if (sameEnvironment(environment, HOST_ENVIRONMENT)) return hostEnvironment
     // Préparé d'abord par `prepare`, qui l'a démarré : ici, on ne fait que le désigner.
     if (sameEnvironment(environment, DEVCONTAINER_ENVIRONMENT) && this.pods && projectId) return this.pods.provider(projectId)
@@ -161,14 +167,14 @@ export class Environments {
     }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && this.pods && projectId && scope) {
       const workspacePath = this.workspaceOf(projectId)
-      if (workspacePath !== null) return this.pods.ephemeral(environment, { id: projectId, workspacePath }, scope)
+      if (workspacePath !== null) return this.pods.ephemeral(environment, { id: projectId, workspacePath }, scope, agent)
     }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && !this.pods && this.devcontainers && projectId && scope) {
       return this.devcontainers.ephemeral(projectId, scope, this.confinedServicesOf(projectId))
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope && this.confinesHostInPod()) {
       const workspacePath = projectId ? this.workspaceOf(projectId) : null
-      return this.pods!.ephemeral(environment, projectId && workspacePath !== null ? { id: projectId, workspacePath } : null, scope)
+      return this.pods!.ephemeral(environment, projectId && workspacePath !== null ? { id: projectId, workspacePath } : null, scope, agent)
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope) {
       const native = this.confinement()

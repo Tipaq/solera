@@ -76,7 +76,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     dataClaim: 'solera-data',
     memory: { request: env.SOLERA_ENVS_MEMORY_REQUEST || '512Mi', limit: env.SOLERA_ENVS_MEMORY_LIMIT || '4Gi' },
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
-    hostImage: env.SOLERA_ENVS_HOST_IMAGE || null,
+    hostImage: confinesInPods(env).host ? env.SOLERA_ENVS_HOST_IMAGE! : null,
   }
 }
 
@@ -122,8 +122,6 @@ export class PodEnvironments {
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
-  /** Le CLI qu'apportent les pods confinés d'un projet (`''` hors projet), noté par `prepare`. */
-  private readonly confinedAgents = new Map<string, NonNullable<ContainerNeed['agent']>>()
   private managedStore: ManagedDevcontainers | null = null
 
   constructor(
@@ -179,7 +177,6 @@ export class PodEnvironments {
       // Le pod de la session démarre à l'`open` de son fournisseur : ici, on vérifie
       // seulement que le `devcontainer.json` donne une image.
       this.devcontainerOf(project)
-      this.noteConfinedAgent(project.id, need)
       return
     }
     if (!this.available(project)) {
@@ -214,24 +211,20 @@ export class PodEnvironments {
     return this.settings.hostImage !== null
   }
 
-  /** Avant une session ou un terminal confiné sur l'hôte : note le CLI que son pod apportera. */
-  prepareHostConfined(projectId: string | null, need: ContainerNeed): void {
+  /** Avant une session ou un terminal confiné sur l'hôte : refuse un agent que les pods ne portent pas. */
+  prepareHostConfined(need: ContainerNeed): void {
     refuseOtherAgents(need)
-    this.noteConfinedAgent(projectId, need)
-  }
-
-  private noteConfinedAgent(projectId: string | null, need: ContainerNeed): void {
-    if (need.agent) this.confinedAgents.set(projectId ?? '', need.agent)
   }
 
   /**
    * Le pod d'une session ou d'un terminal confiné (#312), à démarrer par son `open` : sur
    * l'image du dev container du projet, ou celle de Solera pour l'hôte confiné.
    */
-  ephemeral(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope): EphemeralPod {
+  ephemeral(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
     return new EphemeralPod(this.ephemeralLauncher, {
       environment,
       project,
+      agent: agent ?? null,
       plan: ephemeralPlan(scope),
       cwd: scope.workspaces[0]!,
     })
@@ -508,7 +501,7 @@ export class PodEnvironments {
       pod.env.HOME ||= '/tmp/solera-home'
       pod.env = { ...pod.env, ...spec.plan.env }
       await this.linkHome(pod, spec.plan.homeLinks)
-      const agent = this.confinedAgents.get(project?.id ?? '')
+      const agent = spec.agent
       if (agent) {
         const inside = await this.agents.ensure(agent.kind, agent.version, await this.target(pod)).catch((err: Error) => {
           throw new ContainerRefusal('devcontainer_failed', `The Linux ${agent.kind} CLI ${agent.version} could not be fetched for the pod: ${err.message}`)

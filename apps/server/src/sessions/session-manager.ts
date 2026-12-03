@@ -93,7 +93,7 @@ import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { Environments, environmentOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
-import { Devcontainers } from '../environments/devcontainer/containers.js'
+import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { mountsDrives } from '../environments/devcontainer/paths.js'
@@ -289,6 +289,9 @@ export class SessionManager {
    * d'environnement, partagée avec les routes et les actions.
    */
   readonly environments: Environments
+
+  /** Le CLI préparé pour chaque conversation, que son pod confiné apporte à l'ouverture (#312). */
+  private readonly preparedAgents = new Map<string, NonNullable<ContainerNeed['agent']>>()
 
   /**
    * Au démarrage, aucune conversation ne peut légitimement être en cours : les
@@ -1132,7 +1135,9 @@ export class SessionManager {
    */
   private sessionCli(conversation: ConversationRow, scope?: ConfinementScope): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
-    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId)
+    // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
+    // `prepareEnvironment` pour cette conversation seulement.
+    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId, this.preparedAgents.get(conversation.id))
     // Résolu ici, une seule fois, plutôt que dans chaque runner : Codex passe cette
     // valeur à `spawn`, qui consulte le PATH mais ignore le préfixe où Solera installe
     // les CLI qu'il gère. Un runner qui recevrait le nom nu manquerait donc les
@@ -1607,9 +1612,11 @@ export class SessionManager {
     const version =
       (status.found && status.version) || PREFERRED_CLI_RELEASES[conversation.agent].version
     const notices = this.startupNotices(conversation.id, 'devcontainer_starting')
+    const agent = { kind: conversation.agent, binary: adapter.binary, version }
+    this.preparedAgents.set(conversation.id, agent)
     try {
       await this.environments.prepare(environment, conversation.projectId, {
-        agent: { kind: conversation.agent, binary: adapter.binary, version },
+        agent,
         cwd: this.resolveCwd(conversation),
         onLog: notices.onLog,
         userId: conversation.userId,
