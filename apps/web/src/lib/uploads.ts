@@ -116,14 +116,6 @@ export function dismissUpload(id: string): void {
   emit()
 }
 
-/** Retire les envois terminés d'une portée, réussis comme échoués. */
-export function clearSettledUploads(scope: WorkspaceScope): void {
-  uploads = uploads.filter(
-    (upload) => upload.scope !== scope || (upload.status !== 'done' && upload.status !== 'error'),
-  )
-  emit()
-}
-
 /** File d'attente et nombre d'envois en cours, partagés par toutes les portées. */
 const pending: { upload: Upload; file: File }[] = []
 let running = 0

@@ -47,7 +47,6 @@ const display = createStoredRecord<DisplayKey, boolean>({
   write: (value) => (value ? null : flag.write(value)),
 })
 
-export const currentDisplay = display.get
 export const setDisplay = (name: DisplayKey, value: boolean): void => display.set({ [name]: value })
 export const useDisplaySettings = display.use
 
@@ -93,6 +92,5 @@ const sessionLimit = createStoredStore<SessionLimit>({
   write: (value) => (value === 'fit' ? null : String(value)),
 })
 
-export const currentSessionLimit = sessionLimit.get
 export const setSessionLimit = (value: SessionLimit): void => sessionLimit.set(value)
 export const useSessionLimit = sessionLimit.use

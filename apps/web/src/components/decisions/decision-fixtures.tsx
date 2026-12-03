@@ -111,15 +111,6 @@ export const AWAITING: AwaitingRequestDto[] = [
   },
 ]
 
-/** De quoi faire déborder la colonne : sept demandes. */
-export const AWAITING_MANY: AwaitingRequestDto[] = [
-  ...AWAITING,
-  ...[1, 2, 3].map((n): AwaitingRequestDto => ({
-    kind: 'decision', id: `extra-${n}`, conversationId: `c-extra-${n}`, projectId: 'p1', conversationTitle: `Tâche de nuit ${n}`,
-    question: `Question ${n} d'une tâche planifiée de nuit`, worktreeBranch: null, expiresAt: now + (n + 2) * HOUR, createdAt: now - n * HOUR,
-  })),
-]
-
 export const DECISION_TOAST: InAppNotification = {
   kind: 'decision',
   decisionId: PENDING.id,

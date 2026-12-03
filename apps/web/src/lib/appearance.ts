@@ -134,13 +134,3 @@ export function useAppearance() {
   return { values: appearance.use(), set: setAppearance, reset: resetAppearance }
 }
 
-/** Couleur résolue d'un token, pour afficher les valeurs réelles à l'écran. */
-export function resolveToken(token: string): string {
-  const probe = document.createElement('span')
-  probe.style.color = `var(${token})`
-  probe.style.display = 'none'
-  document.body.appendChild(probe)
-  const value = getComputedStyle(probe).color
-  probe.remove()
-  return value
-}
