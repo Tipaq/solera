@@ -373,7 +373,8 @@ try {
   await page.getByRole('dialog', { name: 'Ce fil n’a pas été rangé' }).or(page.getByRole('dialog', { name: "Ce fil n'a pas été rangé" })).waitFor()
   assert.deepEqual(interrupts, ['POST'])
   assert.equal(moveAttempts, 2)
-  await page.getByRole('button', { name: 'Fermer' }).click()
+  // Le bouton du pied, pas le × du Dialog partagé (#344), qui porte le même nom.
+  await page.getByRole('dialog').getByText('Fermer', { exact: true }).click()
   await page.unroute('**/api/conversations/fixture-0/project')
   await page.unroute('**/api/conversations/fixture-0/interrupt')
 

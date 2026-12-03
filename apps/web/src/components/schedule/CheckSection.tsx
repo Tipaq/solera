@@ -1,5 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import { FlaskConical, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { FlaskConical, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import {
   CHECK_SKIP_EXIT_CODE,
   MAX_CHECK_TIMEOUT_SECONDS,
@@ -8,7 +7,7 @@ import {
   type ScheduleCheckVerdict,
   type ScheduledTaskDto,
 } from '@solera/protocol'
-import { Badge, Banner, Button, Field, IconButton } from '@solera/ui'
+import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, Field } from '@solera/ui'
 import { Suspense, lazy } from 'react'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { useApproveScheduleCheck, useTestScheduleCheck, useTestScopedScheduleCheck, type ScheduleTarget } from '../../lib/schedules'
@@ -222,40 +221,23 @@ export function CheckApprovalDialog({
   const check = task.check
   if (!check) return null
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          data-check-approval-dialog
-          className="surface fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col rounded-t-xl border border-line shadow-pop sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[min(960px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
+    <Dialog open={open} onOpenChange={onOpenChange} title={t('schedule.check.reviewTitle', { name: task.name })} width="content" dismissible={!approve.isPending} data-check-approval-dialog>
+      <DialogBody className="gap-3">
+        <CheckReview projectId={task.projectId} taskId={task.id} script={check.script} timeoutSeconds={check.timeoutSeconds} />
+        {approve.isError ? <Banner>{approve.error.message}</Banner> : null}
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="ghost" disabled={approve.isPending} onClick={() => onOpenChange(false)}>
+          {t('common.cancel')}
+        </Button>
+        <Button
+          type="button"
+          disabled={approve.isPending}
+          onClick={() => approve.mutate({ id: task.id, script: check.script }, { onSuccess: () => onOpenChange(false) })}
         >
-          <header className="flex items-center justify-between border-b border-line px-5 py-4">
-            <Dialog.Title className="text-heading font-semibold">
-              {t('schedule.check.reviewTitle', { name: task.name })}
-            </Dialog.Title>
-            <IconButton label={t('common.close')} onClick={() => onOpenChange(false)}>
-              <X size={16} />
-            </IconButton>
-          </header>
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-5 sm:p-6">
-            <CheckReview projectId={task.projectId} taskId={task.id} script={check.script} timeoutSeconds={check.timeoutSeconds} />
-            {approve.isError ? <Banner>{approve.error.message}</Banner> : null}
-          </div>
-          <footer className="flex justify-end gap-2 border-t border-line px-5 py-4">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type="button"
-              disabled={approve.isPending}
-              onClick={() => approve.mutate({ id: task.id, script: check.script }, { onSuccess: () => onOpenChange(false) })}
-            >
-              {t('schedule.check.approve')}
-            </Button>
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          {t('schedule.check.approve')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   )
 }
