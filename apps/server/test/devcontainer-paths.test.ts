@@ -20,6 +20,7 @@ import { fileUrlInside, loggedPath } from '../src/agents/paths.js'
 import type { ThreadItem } from '@solera/codex-bindings/v2'
 import type { ToolPart } from '@solera/opencode-bindings'
 import { removeWorktree, SOLERA_WORKTREE_LOCK } from '../src/git.js'
+import { gitVersionAtLeast } from '../src/git/exec.js'
 
 async function tempDir(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'solera-paths-'))
@@ -87,7 +88,9 @@ test("les liens d'un worktree deviennent relatifs, et git s'y retrouve toujours"
 
   assert.equal(await hasAbsoluteGitLink(tree), false)
   assert.equal((await readFile(join(tree, '.git'), 'utf8')).trim(), 'gitdir: ../../repo/.git/worktrees/feat')
-  assert.equal((await readFile(join(repo, '.git', 'worktrees', 'feat', 'gitdir'), 'utf8')).trim(), '../../../../worktrees/feat/.git')
+  // Le lien retour ne devient relatif qu'à partir de git 2.48, qui sait le lire.
+  const backLink = (await gitVersionAtLeast(2, 48)) ? '../../../../worktrees/feat/.git' : join(tree, '.git')
+  assert.equal((await readFile(join(repo, '.git', 'worktrees', 'feat', 'gitdir'), 'utf8')).trim(), backLink)
   assert.equal(git(tree, 'branch', '--show-current'), 'feat')
   assert.doesNotMatch(git(repo, 'worktree', 'list'), /prunable/)
   assert.doesNotMatch(git(repo, 'config', '--list', '--local'), /relativeworktrees/i, "sans l'extension que git < 2.48 refuse")
