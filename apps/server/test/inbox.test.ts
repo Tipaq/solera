@@ -144,7 +144,7 @@ test('boîte : les cartes feuilles à relire et les PR prêtes, en lignes légè
   assert.ok(pr?.kind === 'light' && review?.kind === 'light')
   assert.deepEqual(
     { tone: review.tone, number: review.number, to: review.to, external: review.external, since: review.since, projectId: review.projectId },
-    { tone: 'review-card', number: 12, to: '/p/p1/board?carte=12', external: false, since: 50, projectId: 'p1' },
+    { tone: 'review-card', number: 12, to: '/p/p1/board?fiche=12', external: false, since: 50, projectId: 'p1' },
   )
   assert.deepEqual(
     { tone: pr.tone, number: pr.number, title: pr.title, to: pr.to, external: pr.external, projectId: pr.projectId },
