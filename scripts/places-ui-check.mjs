@@ -119,6 +119,10 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const shots = join(root, 'docs/audits/2026-10-12-pages-de-lieu')
+  // Les lignes de worktree, une capture par bloc et par densité (#384).
+  const lineShots = join(root, 'docs/audits/2026-12-03-ligne-de-worktree')
+  await mkdir(join(lineShots, 'ordinateur'), { recursive: true })
+  await mkdir(join(lineShots, 'telephone'), { recursive: true })
   await mkdir(shots, { recursive: true })
 
   /** Les abscisses que la gouttière aligne : le premier élément de la bande (l'avatar,
@@ -497,6 +501,7 @@ try {
   await radar.getByText(/^#42$/).waitFor()
   await radar.getByText(new RegExp(`↓${quietTree.behind}`)).waitFor()
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code.png') })
+  await code.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/4-apercu-graphe-compacte.png') })
 
   // A-4.7 : un clic n'importe où sur la ligne la déplie ; une ligne à la fois.
   const radarToggle = radar.getByRole('button', { name: 'feat/radar-prefetch', exact: true })
@@ -578,6 +583,7 @@ try {
     'Au téléphone, trois cases : le graphe, le texte, le ⋯',
   )
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code-mobile.png') })
+  await code.screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/4-apercu-graphe-compacte.png') })
   await page.setViewportSize({ width: 1440, height: 900 })
 
   /*
@@ -652,6 +658,7 @@ try {
   const portfolioEvents = eventsRegion.locator('li')
   assert.ok((await portfolioEvents.count()) > 0 && (await portfolioEvents.count()) <= 8, 'Huit derniers événements au plus')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'portefeuille-apercu.png') })
+  await codeRegion.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/5-portefeuille-code-en-cours-compacte.png') })
   // Une carte mène à son projet.
   await projectsRegion.locator(`a[href="/p/${nimbus.id}"]`).click()
   await page.waitForURL(`**/p/${nimbus.id}`)
@@ -690,6 +697,7 @@ try {
   await folded.getByText(/^1 arbre fusionné/).waitFor()
   assert.equal(await nimbusGroup.locator(`a[href="/p/${nimbus.id}/travail?arbre=${encodeURIComponent(radarPath)}"]`).count(), 0, 'Le fusionné est replié')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'portefeuille-travail.png') })
+  await nimbusGroup.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/6-portefeuille-par-projet-pleine.png') })
 
   // « Nettoyer » ouvre le dialogue de Travail sur le projet, avec son plan réel ; on regarde sans nettoyer.
   const workToolbar = page.locator('[data-toolbar]')
@@ -726,6 +734,7 @@ try {
   await table.getByText('Projet', { exact: true }).waitFor()
   assert.equal(await table.locator('[data-work-tree]').count(), await table.locator('[data-work-tree]').filter({ hasText: 'Nimbus' }).count(), 'Chaque ligne nomme son projet')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'portefeuille-travail-tableau.png') })
+  await table.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/7-portefeuille-tableau-pleine.png') })
   await workToolbar.locator('[data-filter-chip]').filter({ hasText: 'Nimbus' }).getByRole('button', { name: 'Retirer ce filtre' }).click()
 
   // Un clic sur un arbre l'ouvre dans Travail de son projet.

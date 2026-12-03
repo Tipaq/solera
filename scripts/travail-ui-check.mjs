@@ -133,6 +133,10 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   const shots = join(root, 'docs/audits/2026-10-21-page-projet/portage')
   await mkdir(shots, { recursive: true })
+  // Les lignes de worktree, une capture par bloc et par densité (#384).
+  const lineShots = join(root, 'docs/audits/2026-12-03-ligne-de-worktree')
+  await mkdir(join(lineShots, 'ordinateur'), { recursive: true })
+  await mkdir(join(lineShots, 'telephone'), { recursive: true })
 
   // ─── La rangée v2 (#160) : Travail en deuxième ──────────────────────────────
   await page.goto(`${base}/p/${nimbus.id}`)
@@ -504,6 +508,8 @@ try {
     return box && box.top >= 0 && box.top < window.innerHeight - 40
   }, branch)
   await page.screenshot({ animations: 'disabled', path: join(shots, 't6-travail-par-arbre.png') })
+  await page.locator(`section[aria-label="${branch}"] > header`).screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/2-couloir-pleine-empilee.png') })
+  await page.getByRole('navigation', { name: 'Index des arbres', exact: true }).screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/3-index-compacte.png') })
 
   // ─── Le tiroir d'un arbre : l'en-tête du couloir l'ouvre ──────────────────
   await lane.getByRole('button', { name: branch, exact: true }).click()
@@ -578,6 +584,7 @@ try {
   await lane.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Par arbre ne déborde pas à 390 px')
   await page.screenshot({ animations: 'disabled', path: join(shots, 't8-par-arbre-au-telephone.png') })
+  await lane.locator('header').screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/2-couloir-pleine-empilee.png') })
   await lane.getByRole('button', { name: branch, exact: true }).click()
   await page.getByRole('dialog', { name: `Arbre ${branch}`, exact: true }).waitFor()
   await page.waitForTimeout(300)
