@@ -44,7 +44,7 @@
     "@radix-ui/react-select": "^2.3.7",
     "@radix-ui/react-tooltip": "^1.3.0",
     "@solera/protocol": "workspace:*",
-    "@solera/ui": "github:Tipaq/solera-ds#5dcf01566c21e4d51bd45e37038a99f108f93103",
+    "@solera/ui": "github:Tipaq/solera-ds#ff2a2464e596e1b5a86db7605dd2311218a2c555",
     "@tanstack/react-query": "^5.64.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
