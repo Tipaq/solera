@@ -725,7 +725,7 @@ async function mount(page, entry, view = 'list') {
     reactDom: await viteDependency(origin, 'react-dom/client', '/src/main.tsx'),
     ui: await viteDependency(origin, '@solera/ui', '/src/components/shell/Drawer.tsx'),
     query: await viteDependency(origin, '@tanstack/react-query', '/src/lib/cards.ts'),
-    router: await viteDependency(origin, 'react-router-dom', '/src/components/cards/CardInfoButton.tsx'),
+    router: await viteDependency(origin, 'react-router-dom', '/src/lib/address.ts'),
   }
   await page.goto(`${origin}/__milestones_check`)
   await page.evaluate(async ({ modules, project, entry, view }) => {
