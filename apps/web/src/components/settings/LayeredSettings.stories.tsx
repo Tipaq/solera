@@ -10,6 +10,7 @@ import {
   type UserSettingsDto,
 } from '@solera/protocol'
 import { AgentModelCard, PermissionsSettings, SharedModelCard } from './LayeredSettings'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Le compte : les décisions interdites, le rangement de cartes automatique. */
 const ACCOUNT: ConfigLayer = {
@@ -35,7 +36,7 @@ const REGISTRY: McpServerListDto = {
 function Seeded({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(['user-settings'], SETTINGS)
+    client.setQueryData(queryKeys.userSettings, SETTINGS)
     client.setQueryData(['mcp', 'servers'], REGISTRY)
     client.setQueryData(['skill-library', 'list', null], { enabled: true, skills: [] })
     return null

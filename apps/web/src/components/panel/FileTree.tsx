@@ -97,6 +97,7 @@ import {
 } from '@solera/ui'
 import { IconTool } from '../toolbar/OneLineToolbar'
 import { baseName } from '../../lib/paths'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Couleur et lettre par état git, dans le vocabulaire de `git status`.
@@ -372,7 +373,7 @@ export function FileTree({
     },
     onCopyPaths: (paths, absolute) => {
       // La racine vient du premier niveau, toujours chargé quand l'arborescence s'affiche.
-      const root = queryClient.getQueryData<TreeListingDto>(['tree', scope, ''])?.root
+      const root = queryClient.getQueryData<TreeListingDto>(queryKeys.tree.dir(scope, ''))?.root
       const text = paths.map((path) => (absolute && root ? `${root}/${path}` : path)).join('\n')
       void copyText(text).then((ok) =>
         setNotice(

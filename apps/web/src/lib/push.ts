@@ -3,6 +3,7 @@ import type { PushDeviceDto, PushStatusDto, PushTestDto } from '@solera/protocol
 import { api } from './api'
 import { translate } from './i18n'
 import { wsClient } from './ws-client'
+import { queryKeys } from './query-keys'
 
 const PUSH_KEY = ['push']
 const PUSH_DEVICES_KEY = ['push-devices']
@@ -153,7 +154,7 @@ export function useSendPushTest() {
 /** Suivi jusqu'au résultat : relu chaque seconde tant que l'envoi n'a pas eu lieu. */
 export function usePushTest(id: string | null) {
   return useQuery({
-    queryKey: ['push-test', id],
+    queryKey: queryKeys.pushTest(id),
     queryFn: () => api.get<PushTestDto>(`/api/push/test/${id}`),
     enabled: id !== null,
     refetchInterval: (query) => (query.state.data?.deliveries ? false : 1_000),

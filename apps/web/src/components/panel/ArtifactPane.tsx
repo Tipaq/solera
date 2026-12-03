@@ -10,6 +10,7 @@ import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { MermaidDiagram } from '../chat/MermaidDiagram'
 import { iconToolClass } from '../toolbar/OneLineToolbar'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Au-delà, le texte ne se lit plus dans un panneau : on propose de l'enregistrer. */
 const TEXT_LIMIT = 512 * 1024
@@ -28,7 +29,7 @@ export function ArtifactPane({ scope }: { scope: string }) {
   const kind = artifact ? renderKindOf(artifact) : 'none'
   const text = artifact !== null && (isTextArtifact(artifact) || kind !== 'none') && artifact.sizeBytes <= TEXT_LIMIT
   const content = useQuery({
-    queryKey: ['artifact-text', artifact?.id],
+    queryKey: queryKeys.artifactText(artifact?.id),
     queryFn: () => artifactText(artifact!),
     enabled: text,
     staleTime: Infinity,

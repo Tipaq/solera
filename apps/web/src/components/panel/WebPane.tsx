@@ -18,6 +18,7 @@ import {
 } from '../../lib/web-pane'
 import { iconToolClass, toolbarFieldClass } from '../toolbar/OneLineToolbar'
 import { ImageLightbox } from './ImageView'
+import { queryKeys } from '../../lib/query-keys'
 
 const MODE_LABELS = { reader: 'web.mode.reader', live: 'web.mode.live' } as const satisfies Record<string, MessageKey>
 
@@ -66,7 +67,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
 
   const reload = () => {
     if (pane.mode === 'live') setFrameKey((key) => key + 1)
-    void client.invalidateQueries({ queryKey: ['web-page', url] })
+    void client.invalidateQueries({ queryKey: queryKeys.webPage.all(url) })
   }
 
   /** Un lien de la page lue reste dans la vue ; avec une touche, il part au navigateur. */

@@ -20,6 +20,7 @@ import {
 } from '@solera/protocol'
 import { api } from './api'
 import { useUserSettings } from './user-settings'
+import { queryKeys } from './query-keys'
 
 export interface AccountConfig {
   /** Ce que le compte donne pour ce CLI. */
@@ -30,7 +31,6 @@ export interface AccountConfig {
   ready: boolean
 }
 
-const USER_SETTINGS_KEY = ['user-settings']
 
 /**
  * Les changements d'une configuration entière, rangés par portée : les champs qui valent
@@ -75,7 +75,7 @@ export function useAccountConfig(agent: AgentKind): AccountConfig {
     mutationFn: async (patches: ConfigLayerPatch[]) => {
       for (const patch of patches) {
         const next = await api.patch<UserSettingsDto>('/api/me/settings', { agentLayer: patch })
-        queryClient.setQueryData(USER_SETTINGS_KEY, next)
+        queryClient.setQueryData(queryKeys.userSettings, next)
       }
     },
     onSettled: () => setOptimistic(null),

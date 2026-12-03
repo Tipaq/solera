@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FsEntryDto, FsListingDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 export function useDirectoryListing(path: string | null, showHidden: boolean) {
   return useQuery({
-    queryKey: ['fs', path, showHidden],
+    queryKey: queryKeys.fs.listing(path, showHidden),
     queryFn: () => {
       const params = new URLSearchParams()
       if (path) params.set('path', path)
@@ -24,7 +25,7 @@ export function useCreateDirectory() {
   return useMutation({
     mutationFn: (body: { path: string; name: string }) =>
       api.post<FsEntryDto>('/api/fs/mkdir', body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fs'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.fs.all }),
   })
 }
 

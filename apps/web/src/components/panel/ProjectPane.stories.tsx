@@ -5,6 +5,7 @@ import type { ConversationDto, ProjectDto, ProjectPullRequestListDto, WorktreeSt
 import type { ChatItem } from '../../lib/chat-fold'
 import { CARDS, CURRENT, PROJECT_ID, SeededBoard } from '../board/card-fixtures'
 import { ProjectPane, type ProjectPaneSession } from './ProjectPane'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Le plan que l'agent tient, tel que `TodoWrite` le publie dans le fil. */
 const PLAN: ChatItem = {
@@ -67,11 +68,11 @@ const PULL_REQUESTS: ProjectPullRequestListDto = {
 function SeededPanel({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    const projects = client.getQueryData<ProjectDto[]>(['projects']) ?? []
-    client.setQueryData(['projects'], projects.map((project) => ({ ...project, git: { branch: 'main', isDirty: false, changedFiles: 0, added: 0, removed: 0 } })))
-    client.setQueryData(['conversations', 'all'], CONVERSATIONS)
-    client.setQueryData(['worktree-status', PROJECT_ID], TREES)
-    client.setQueryData(['pull-requests', PROJECT_ID], PULL_REQUESTS)
+    const projects = client.getQueryData<ProjectDto[]>(queryKeys.projects.all) ?? []
+    client.setQueryData(queryKeys.projects.all, projects.map((project) => ({ ...project, git: { branch: 'main', isDirty: false, changedFiles: 0, added: 0, removed: 0 } })))
+    client.setQueryData(queryKeys.conversations.everywhere, CONVERSATIONS)
+    client.setQueryData(queryKeys.worktreeStatus.ofProject(PROJECT_ID), TREES)
+    client.setQueryData(queryKeys.pullRequests.ofProject(PROJECT_ID), PULL_REQUESTS)
     return null
   })
   return <>{children}</>

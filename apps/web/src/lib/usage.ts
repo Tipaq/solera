@@ -3,9 +3,9 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import type { AgentKind, AgentUsage } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /** `account` est l'identifiant d'un compte Claude supplémentaire, null pour la connexion du CLI. */
-const usageKey = (agent: AgentKind, account: string | null) => ['usage', agent, account]
 
 const usagePath = (agent: AgentKind, account: string | null, refresh: boolean) => {
   const params = new URLSearchParams()
@@ -31,7 +31,7 @@ const usagePath = (agent: AgentKind, account: string | null, refresh: boolean) =
  */
 function usageQuery({ agent, account }: UsageTarget) {
   return {
-    queryKey: usageKey(agent, account),
+    queryKey: queryKeys.usage.of(agent, account),
     queryFn: () => api.get<AgentUsage>(usagePath(agent, account, false)),
     staleTime: 0,
     // La consommation d'un compte n'a pas d'à-coups : réessayer en boucle ne ferait
@@ -139,9 +139,9 @@ export function useRefreshUsage(targets: UsageTarget[]) {
         targets.map(async ({ agent, account }) => {
           try {
             const fresh = await api.get<AgentUsage>(usagePath(agent, account, true))
-            queryClient.setQueryData(usageKey(agent, account), fresh)
+            queryClient.setQueryData(queryKeys.usage.of(agent, account), fresh)
           } catch {
-            await queryClient.invalidateQueries({ queryKey: usageKey(agent, account) })
+            await queryClient.invalidateQueries({ queryKey: queryKeys.usage.of(agent, account) })
           }
         }),
       ),

@@ -8,6 +8,7 @@ import {
 } from '@solera/protocol'
 import { api } from './api'
 import { useDebounced } from './search'
+import { queryKeys } from './query-keys'
 
 /**
  * Ce que la palette demande au serveur en plus des listes de la navigation.
@@ -17,7 +18,7 @@ import { useDebounced } from './search'
  */
 export function usePaletteCatalog(open: boolean) {
   return useQuery({
-    queryKey: ['palette', 'catalog'],
+    queryKey: queryKeys.palette.catalog,
     queryFn: () => api.get<PaletteCatalogDto>('/api/palette/catalog'),
     enabled: open,
     staleTime: 0,
@@ -34,7 +35,7 @@ export function usePaletteFiles(query: string, conversationId: string | null) {
   const settled = useDebounced(query.trim())
 
   const result = useQuery({
-    queryKey: ['palette', 'files', settled, conversationId],
+    queryKey: queryKeys.palette.files(settled, conversationId),
     queryFn: () => {
       const params = new URLSearchParams({ q: settled })
       if (conversationId) params.set('conversationId', conversationId)

@@ -13,6 +13,7 @@ import type {
 } from '@solera/protocol'
 import { api } from '../../../lib/api'
 import { workspaceApiBase, type WorkspaceScope } from '../../../lib/workspace-scope'
+import { queryKeys } from '../../../lib/query-keys'
 
 /**
  * Les lectures de la vue Git.
@@ -47,7 +48,7 @@ export function graphSearch(filters: GraphFilters, limit: number): string {
 export function useGraph(scope: WorkspaceScope, filters: GraphFilters, limit: number) {
   const search = graphSearch(filters, limit)
   return useQuery({
-    queryKey: ['git-graph', scope, search],
+    queryKey: queryKeys.git.graph(scope, search),
     queryFn: () => api.get<GraphDto>(`${workspaceApiBase(scope)}/graph?${search}`),
     staleTime: Infinity,
     refetchOnMount: 'always',
@@ -56,7 +57,7 @@ export function useGraph(scope: WorkspaceScope, filters: GraphFilters, limit: nu
 
 export function useRefs(scope: WorkspaceScope, enabled: boolean) {
   return useQuery({
-    queryKey: ['git-refs', scope],
+    queryKey: queryKeys.git.refs(scope),
     queryFn: () => api.get<RefsDto>(`${workspaceApiBase(scope)}/refs`),
     staleTime: Infinity,
     refetchOnMount: 'always',
@@ -67,7 +68,7 @@ export function useRefs(scope: WorkspaceScope, enabled: boolean) {
 /** Un commit est immuable : une fois lu, il n'y a plus de raison d'y revenir. */
 export function useCommitDetail(scope: WorkspaceScope, hash: string | null) {
   return useQuery({
-    queryKey: ['git-commit', scope, hash],
+    queryKey: queryKeys.git.commit(scope, hash),
     queryFn: () => api.get<CommitDetailDto>(`${workspaceApiBase(scope)}/commits/${hash}/detail`),
     staleTime: Infinity,
     enabled: hash !== null,
@@ -83,7 +84,7 @@ export function useCommitDetail(scope: WorkspaceScope, hash: string | null) {
  */
 export function useCommitTurn(scope: WorkspaceScope, hash: string | null) {
   return useQuery({
-    queryKey: ['git-commit-turn', scope, hash],
+    queryKey: queryKeys.git.commitTurn(scope, hash),
     queryFn: () => api.get<CommitTurnDto | null>(`${workspaceApiBase(scope)}/commits/${hash}/turn`),
     staleTime: 60_000,
     enabled: hash !== null,
@@ -99,7 +100,7 @@ export function useCommitTurn(scope: WorkspaceScope, hash: string | null) {
  */
 export function useGitState(scope: WorkspaceScope) {
   return useQuery({
-    queryKey: ['git-state', scope],
+    queryKey: queryKeys.git.state(scope),
     queryFn: () => api.get<GitStateDto>(`${workspaceApiBase(scope)}/git/state`),
     staleTime: Infinity,
     refetchOnMount: 'always',
@@ -109,7 +110,7 @@ export function useGitState(scope: WorkspaceScope) {
 /** Les remises, aperçu compris : une lecture par remise, donc seulement à la demande. */
 export function useStashes(scope: WorkspaceScope, enabled: boolean) {
   return useQuery({
-    queryKey: ['git-stashes', scope],
+    queryKey: queryKeys.git.stashes(scope),
     queryFn: () => api.get<StashesDto>(`${workspaceApiBase(scope)}/git/stashes`),
     staleTime: Infinity,
     refetchOnMount: 'always',
@@ -126,7 +127,7 @@ export function useStashes(scope: WorkspaceScope, enabled: boolean) {
  */
 export function useConflicts(scope: WorkspaceScope, enabled: boolean) {
   return useQuery({
-    queryKey: ['git-conflicts', scope],
+    queryKey: queryKeys.git.conflicts(scope),
     queryFn: () => api.get<ConflictsDto>(`${workspaceApiBase(scope)}/git/conflicts`),
     staleTime: Infinity,
     refetchOnMount: 'always',
@@ -138,7 +139,7 @@ export function useConflicts(scope: WorkspaceScope, enabled: boolean) {
 export function useRebasePlan(scope: WorkspaceScope, onto: string | null, enabled: boolean) {
   const search = onto ? `?onto=${encodeURIComponent(onto)}` : ''
   return useQuery({
-    queryKey: ['git-rebase-plan', scope, onto],
+    queryKey: queryKeys.git.rebasePlan(scope, onto),
     queryFn: () => api.get<RebasePlanDto>(`${workspaceApiBase(scope)}/git/rebase/plan${search}`),
     staleTime: Infinity,
     refetchOnMount: 'always',
@@ -148,7 +149,7 @@ export function useRebasePlan(scope: WorkspaceScope, onto: string | null, enable
 
 export function useFileHistory(scope: WorkspaceScope, path: string | null) {
   return useQuery({
-    queryKey: ['git-file-history', scope, path],
+    queryKey: queryKeys.git.fileHistory(scope, path),
     queryFn: () =>
       api.get<FileHistoryDto>(
         `${workspaceApiBase(scope)}/git/file/history?path=${encodeURIComponent(path ?? '')}`,
@@ -162,7 +163,7 @@ export function useFileHistory(scope: WorkspaceScope, path: string | null) {
 /** Le blâme, qui coûte un `git blame` entier : seulement quand l'onglet est ouvert. */
 export function useBlame(scope: WorkspaceScope, path: string | null, enabled: boolean) {
   return useQuery({
-    queryKey: ['git-blame', scope, path],
+    queryKey: queryKeys.git.blame(scope, path),
     queryFn: () =>
       api.get<BlameDto>(
         `${workspaceApiBase(scope)}/git/file/blame?path=${encodeURIComponent(path ?? '')}`,

@@ -13,6 +13,7 @@ import type {
   UpdateLibrarySkillBody,
 } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Bibliothèque de skills de Solera, livrée aux CLI comme des skills natifs.
@@ -22,7 +23,7 @@ import { api } from './api'
  * la fois la liste globale, celle d'un projet et son propre détail.
  */
 
-const ROOT = ['skill-library']
+const ROOT = queryKeys.skillLibrary
 
 /** Les skills globaux, plus ceux du projet quand il est donné. */
 export function useSkillLibrary(projectId: string | null) {

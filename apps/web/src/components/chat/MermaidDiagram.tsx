@@ -4,12 +4,13 @@ import { svgDataUrl } from '../../lib/artifact-render'
 import { useTranslate } from '../../lib/i18n'
 import { renderMermaid } from '../../lib/mermaid'
 import { CodeBlock } from './CodeBlock'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Un diagramme Mermaid rendu en image ; si le source est invalide, il reste lisible en code. */
 export function MermaidDiagram({ code, name }: { code: string; name: string }) {
   const t = useTranslate()
   const svg = useQuery({
-    queryKey: ['mermaid', code],
+    queryKey: queryKeys.mermaid(code),
     queryFn: () => renderMermaid(code),
     staleTime: Infinity,
     retry: false,

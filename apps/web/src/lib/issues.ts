@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CardIssueCommentsDto, IssueSourceDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /** La source d'issues d'un projet (#84) : le dépôt dont les issues entrent dans le board. */
 const sourceKey = (projectId: string) => ['issue-source', projectId]
@@ -33,7 +34,7 @@ export function usePollIssueSource(projectId: string) {
     onSuccess: () => {
       setTimeout(() => {
         void queryClient.invalidateQueries({ queryKey: sourceKey(projectId) })
-        void queryClient.invalidateQueries({ queryKey: ['cards', projectId] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
       }, 8_000)
     },
   })
@@ -42,7 +43,7 @@ export function usePollIssueSource(projectId: string) {
 /** Les commentaires de l'issue d'une carte, lus en direct par le serveur, jamais stockés. */
 export function useCardIssueComments(cardId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['card-issue-comments', cardId],
+    queryKey: queryKeys.cardIssueComments(cardId),
     queryFn: () => api.get<CardIssueCommentsDto>(`/api/cards/${cardId}/issue/comments`),
     enabled,
     staleTime: 60_000,

@@ -6,6 +6,7 @@ import { api } from '../../../lib/api'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import { workspaceApiBase, type WorkspaceScope } from '../../../lib/workspace-scope'
 import { Button, cx } from '@solera/ui'
+import { queryKeys } from '../../../lib/query-keys'
 
 /**
  * Le passage obligé de tout geste qui écrit dans le dépôt.
@@ -99,21 +100,10 @@ export function GitActionsProvider({
 
   /** Les lectures de la vue : un geste les périme toutes ensemble. */
   const refresh = useCallback((): void => {
-    for (const key of [
-      'git-graph',
-      'git-refs',
-      'git-state',
-      'git-stashes',
-      'git-conflicts',
-      'git-rebase-plan',
-      'git-file-history',
-      'git-blame',
-    ]) {
-      void client.invalidateQueries({ queryKey: [key, scope] })
-    }
+    for (const queryKey of queryKeys.git.reads(scope)) void client.invalidateQueries({ queryKey })
     // L'arborescence de l'onglet *Fichiers* regarde le même disque : basculer de
     // branche la laisserait sur des fichiers qui n'existent plus.
-    void client.invalidateQueries({ queryKey: ['tree'] })
+    void client.invalidateQueries({ queryKey: queryKeys.tree.all })
   }, [client, scope])
 
   const call = useCallback(

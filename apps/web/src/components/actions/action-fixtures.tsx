@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ProjectActionDto } from '@solera/protocol'
-import { ACTIONS_KEY } from '../../lib/actions'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Les actions d'un projet de démonstration, une par état que la liste distingue. Les
@@ -48,7 +48,7 @@ export const ACTIONS: ProjectActionDto[] = [
 export function SeededActions({ actions, children }: { actions: ProjectActionDto[]; children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(ACTIONS_KEY, actions)
+    client.setQueryData(queryKeys.actions.all, actions)
     return null
   })
   return <>{children}</>

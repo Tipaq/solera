@@ -17,8 +17,8 @@ import { api } from './api'
 import { relativeDate } from './dates'
 import { useTranslate, type MessageKey, type MessageParams } from './i18n'
 import { showTerminal } from './panel'
+import { queryKeys } from './query-keys'
 
-export const ACTIONS_KEY = ['actions']
 
 /**
  * Toutes les actions visibles, tous projets confondus : le panneau filtre son projet,
@@ -29,7 +29,7 @@ export const ACTIONS_KEY = ['actions']
  */
 export function useActions() {
   return useQuery({
-    queryKey: ACTIONS_KEY,
+    queryKey: queryKeys.actions.all,
     queryFn: () => api.get<ProjectActionDto[]>('/api/actions'),
     staleTime: 5_000,
     refetchInterval: 10_000,
@@ -39,8 +39,8 @@ export function useActions() {
 function useInvalidate() {
   const queryClient = useQueryClient()
   return (projectId?: string) => {
-    void queryClient.invalidateQueries({ queryKey: ACTIONS_KEY })
-    if (projectId) void queryClient.invalidateQueries({ queryKey: ['terminals', projectId] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all })
+    if (projectId) void queryClient.invalidateQueries({ queryKey: queryKeys.terminals(projectId) })
   }
 }
 
@@ -78,7 +78,7 @@ export function useApproveAction() {
  */
 export function useActionRuns(actionId: string | null) {
   return useQuery({
-    queryKey: [...ACTIONS_KEY, actionId, 'runs'],
+    queryKey: queryKeys.actions.runs(actionId),
     queryFn: () => api.get<ActionRunDetailDto[]>(`/api/actions/${actionId}/runs`),
     enabled: actionId !== null,
     staleTime: 5_000,
@@ -147,7 +147,7 @@ export function useRunAction() {
  */
 export function useActionSuggestions(projectId: string | null) {
   return useQuery({
-    queryKey: [...ACTIONS_KEY, 'suggestions', projectId],
+    queryKey: queryKeys.actions.suggestions(projectId),
     queryFn: () => api.get<ActionSuggestion[]>(`/api/projects/${projectId}/actions/suggestions`),
     enabled: projectId !== null,
     staleTime: 30_000,
@@ -183,7 +183,7 @@ export function useTryAction(projectId: string) {
         conversationId,
       })
     },
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['terminals', projectId] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.terminals(projectId) }),
   })
 }
 

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { AgentKind, UsagePeekDto, UsageLiveWindowDto } from '@solera/protocol'
 import { api } from './api'
 import { locale, translate, type MessageKey } from './i18n'
+import { queryKeys } from './query-keys'
 
 /**
  * L'aperçu de consommation qui ne coûte rien : la dernière sonde complète gardée par le
@@ -13,7 +14,7 @@ import { locale, translate, type MessageKey } from './i18n'
  */
 export function useUsagePeek(enabled = true) {
   return useQuery({
-    queryKey: ['usage', 'peek'],
+    queryKey: queryKeys.usage.peek,
     queryFn: async () => (await api.get<{ entries: UsagePeekDto[] }>('/api/agents/usage/peek')).entries,
     staleTime: 30_000,
     enabled,

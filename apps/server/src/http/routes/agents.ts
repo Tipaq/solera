@@ -4,6 +4,7 @@ import {
   agentKindSchema,
   PREFERRED_CLI_RELEASES,
   type AgentAuthDto,
+  type AgentAuthListDto,
   type AgentKind,
   type ProjectCommandsDto,
   type UsagePeekDto,
@@ -133,7 +134,7 @@ export function registerAgentRoutes(
    * bon marché à dire répond `unknown` pour lui seul, jamais une erreur pour la liste.
    * `?refresh=1` court-circuite les caches.
    */
-  app.get('/api/agents/auth', async (request): Promise<{ entries: AgentAuthDto[] }> => {
+  app.get('/api/agents/auth', async (request): Promise<AgentAuthListDto> => {
     requireUser(request)
     const force = (request.query as { refresh?: string }).refresh === '1'
 

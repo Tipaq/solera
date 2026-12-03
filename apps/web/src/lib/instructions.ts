@@ -7,6 +7,7 @@ import type {
   RepoInstructionFileDto,
 } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * SOLERA.md : la partie globale et celle d'un projet.
@@ -48,7 +49,7 @@ export function useUpdateProjectInstructions(projectId: string) {
     onSuccess: (data) => {
       queryClient.setQueryData(projectKey(projectId), data)
       // Le mode figure aussi sur le projet.
-      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
     },
   })
 }

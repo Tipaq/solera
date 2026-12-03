@@ -44,7 +44,6 @@ import { syncClaudeConversation } from '../lib/claude-sessions'
 import { Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
 import {
   compactConversation,
-  conversationsKey,
   forkConversation,
   useHandoff,
   interruptConversation,
@@ -85,6 +84,7 @@ import { buildTurns } from '../lib/turns'
 import { useChatStream } from '../lib/use-chat-stream'
 import { useGitHead, useWorktrees } from '../lib/worktrees'
 import { PanelToggle, ProjectPanelToggle } from '../components/panel/PanelToggle'
+import { queryKeys } from '../lib/query-keys'
 
 /** Le passage de relais, chargé à son ouverture (#128) : hors du paquet d'entrée. */
 const HandoffDialog = lazy(() =>
@@ -777,7 +777,7 @@ export function ConversationPage() {
   // quand un tour se termine, moment où le CLI a pu en proposer un.
   useEffect(() => {
     if (!stream.state.turnRunning && conversationId) {
-      void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(conversationId) })
     }
   }, [stream.state.turnRunning, conversationId, queryClient])
 
@@ -786,7 +786,7 @@ export function ConversationPage() {
   const wasRunning = useRef(stream.state.turnRunning)
   useEffect(() => {
     if (wasRunning.current && !stream.state.turnRunning && conversationId) {
-      void queryClient.invalidateQueries({ queryKey: ['git-head', conversationId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gitHead(conversationId) })
     }
     wasRunning.current = stream.state.turnRunning
   }, [stream.state.turnRunning, conversationId, queryClient])
@@ -812,7 +812,7 @@ export function ConversationPage() {
       setActionError(null)
       try {
         const branch = await forkConversation(conversationId, message.seq - 1)
-        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
         const draft = message.blocks
           .filter((block) => block.type === 'text')
           .map((block) => block.text)
@@ -870,7 +870,7 @@ export function ConversationPage() {
       if (!conversationId) return
       await flushConfig()
       await sendMessage(conversationId, text, attachmentIds, mentions, skills)
-      void queryClient.invalidateQueries({ queryKey: conversationsKey(conversationProjectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.ofProject(conversationProjectId) })
     },
     [conversationId, conversationProjectId, flushConfig, queryClient],
   )
@@ -892,7 +892,7 @@ export function ConversationPage() {
       } catch (err) {
         if (!(err instanceof ApiRequestError) || err.code !== 'steer_unavailable') throw err
         await sendMessage(conversationId, text, attachmentIds, mentions, skills)
-        void queryClient.invalidateQueries({ queryKey: conversationsKey(conversationProjectId) })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.ofProject(conversationProjectId) })
       }
     },
     [conversationId, conversationProjectId, flushConfig, queryClient],

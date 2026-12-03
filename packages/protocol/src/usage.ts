@@ -68,6 +68,11 @@ export interface AgentAuthDto {
   identity: string | null
 }
 
+/** `GET /api/agents/auth`. */
+export interface AgentAuthListDto {
+  entries: AgentAuthDto[]
+}
+
 /** Dernier signal de limite vu pendant un vrai tour, par type de fenêtre. */
 export interface UsageLiveWindowDto {
   type: string

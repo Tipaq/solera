@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { GrokAccount, GrokAccountListDto, GrokLoginStatusDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Comptes Grok supplémentaires du compte courant.
@@ -62,7 +63,7 @@ export function useGrokLoginStatus(id: string, watch: boolean) {
       // ailleurs : la carte doit passer à « Connecté » sans recharger la page.
       if (status.state === 'done') {
         void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY })
-        void queryClient.invalidateQueries({ queryKey: ['usage'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.usage.all })
       }
       return status
     },
@@ -80,7 +81,7 @@ export function useStartGrokLogin(id: string) {
       queryClient.setQueryData(loginKey(id), status)
       // Une clé API connecte tout de suite : la liste doit le montrer sans attendre.
       void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY })
-      void queryClient.invalidateQueries({ queryKey: ['usage'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.usage.all })
     },
   })
 }
@@ -93,7 +94,7 @@ export function useStopGrokLogin(id: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: loginKey(id) })
       void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY })
-      void queryClient.invalidateQueries({ queryKey: ['usage'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.usage.all })
     },
   })
 }

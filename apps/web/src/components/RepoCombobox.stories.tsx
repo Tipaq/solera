@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { GitRepoListDto } from '@solera/protocol'
 import { RepoCombobox } from './RepoCombobox'
+import { queryKeys } from '../lib/query-keys'
 
 /**
  * Le choix d'un dépôt à cloner : saisie libre, et la liste des dépôts des forges qui
@@ -29,8 +30,8 @@ function Demo({ hosts }: { hosts: string[] }) {
   const client = useQueryClient()
   const [value, setValue] = useState('')
   useState(() => {
-    client.setQueryData(['git-repos', 'github.com', ''], GITHUB)
-    client.setQueryData(['git-repos', 'gitlab.monentreprise.fr', ''], GITLAB)
+    client.setQueryData(queryKeys.gitRepos.search('github.com', ''), GITHUB)
+    client.setQueryData(queryKeys.gitRepos.search('gitlab.monentreprise.fr', ''), GITLAB)
     return null
   })
   return (
