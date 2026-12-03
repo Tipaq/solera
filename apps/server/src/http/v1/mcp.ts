@@ -50,7 +50,7 @@ const REAP_EVERY_MS = 60 * 1000
  * Plus que la plus longue attente côté serveur : `read_conversation` avec
  * `wait_seconds` (100 s au plus), et `start_session` qui attend le daemon (90 s).
  */
-const REPLY_TIMEOUT_MS = 120 * 1000
+export const REPLY_TIMEOUT_MS = 120 * 1000
 /** Un client qui réinitialise sans fermer accumulerait des process : au-delà, le plus ancien part. */
 const MAX_SESSIONS_PER_TOKEN = 4
 

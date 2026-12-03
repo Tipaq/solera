@@ -149,6 +149,18 @@ export function sessionScopeEnv(scope: McpSessionScope, databasePath: string): R
   }
 }
 
+/**
+ * Combien de temps un CLI attend la réponse d'un outil du serveur intégré.
+ *
+ * Plus que le pont (`REPLY_TIMEOUT_MS` de `http/v1/mcp.ts`, 120 s), qui répond lui-même
+ * une erreur passé ce délai : l'agent lit alors un message de Solera plutôt qu'une
+ * coupure de son CLI. Écrit explicitement, sans se fier au défaut du CLI : Codex
+ * documente 60 s pour `tool_timeout_sec` alors que son code (0.163.0) prend 300 s, et
+ * opencode (1.19.3) coupe à 60 s. Grok (1.0.62) attend 6000 s et Claude ne coupe pas :
+ * rien à leur passer.
+ */
+export const BUILTIN_MCP_TOOL_TIMEOUT_SEC = 180
+
 /** Le chemin du pont, sous l'adresse de Solera que l'environnement de la session joint. */
 export const MCP_ENDPOINT_PATH = '/api/v1/mcp'
 
