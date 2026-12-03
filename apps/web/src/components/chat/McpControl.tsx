@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { McpServer, McpServerState, McpServerStatus } from '@solera/protocol'
 import { translate, useTranslate, type MessageKey } from '../../lib/i18n'
 import { setMcpRegistryOpen } from '../../lib/mcp-registry'
-import { Menu, MenuCheckboxItem, MenuSeparator, cx } from '@solera/ui'
+import { EmptyLine, Menu, MenuCheckboxItem, MenuSeparator, cx } from '@solera/ui'
 
 /**
  * La pastille d'état, et rien d'autre : un mot y suffirait mal, et l'état se lit
@@ -185,7 +185,7 @@ export function McpControl({
       )}
 
       {servers.length === 0 && external.length === 0 ? (
-        <p className="px-2.5 py-2 text-xs text-ink-faint">{t('composer.mcp.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('composer.mcp.empty')}</EmptyLine>
       ) : null}
 
       {servers.map((server) =>

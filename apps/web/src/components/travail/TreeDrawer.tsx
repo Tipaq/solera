@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
-import { Badge, Button, cx } from '@solera/ui'
+import { Badge, Button, EmptyLine, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { CardRef } from '../code/CardRef'
 import { ServiceMark } from '../code/ServiceMark'
@@ -172,7 +172,7 @@ function TreeBody({
           <section aria-label={t('travail.drawer.sessions')} className="flex min-w-0 flex-col gap-1.5">
             <h4 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{t('travail.drawer.sessions')}</h4>
             {ordered.length === 0 ? (
-              <p className="text-xs text-ink-faint">{t('travail.drawer.noSession')}</p>
+              <EmptyLine>{t('travail.drawer.noSession')}</EmptyLine>
             ) : (
               <ul className="flex flex-col">
                 {ordered.map((session) => {
@@ -199,7 +199,7 @@ function TreeBody({
           <section aria-label={t('travail.drawer.history')} className="flex min-w-0 flex-col gap-1.5">
             <h4 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{t('travail.drawer.history')}</h4>
             {entries.length === 0 ? (
-              <p className="text-xs text-ink-faint">{t('travail.drawer.noHistory', { count: journalDays })}</p>
+              <EmptyLine>{t('travail.drawer.noHistory', { count: journalDays })}</EmptyLine>
             ) : (
               <ul className="flex flex-col">
                 {entries.slice(0, DRAWER_ROWS).map((entry) => {

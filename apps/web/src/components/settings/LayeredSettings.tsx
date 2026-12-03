@@ -1,7 +1,7 @@
 import { Bot, HandHelping, ShieldAlert, ShieldQuestion, SlidersHorizontal, Users } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { agentKindSchema, type AgentKind } from '@solera/protocol'
-import { Banner, Card, CardBody, CardHeader, ChoiceList, SegmentedControl, Select } from '@solera/ui'
+import { Banner, Card, CardBody, CardHeader, ChoiceList, EmptyLine, SegmentedControl, Select } from '@solera/ui'
 import { AGENT_LABELS, AGENT_META, AgentIcon } from '../AgentIcon'
 import { requestAvailabilityOf, requestSettings, useAgentSettings } from '../chat/agent-settings'
 import { type SettingGroup } from '../chat/ComposerSettings'
@@ -117,7 +117,7 @@ export function AgentRequestsCard() {
       <CardBody className="flex flex-col gap-4">
         {shared.error ? <Banner>{t('settings.layer.saveError')}</Banner> : null}
         {shared.ready ? (
-          <Rows groups={groups} empty={<p className="text-sm text-ink-faint">{t('settings.permissions.requests.none')}</p>} />
+          <Rows groups={groups} empty={<EmptyLine>{t('settings.permissions.requests.none')}</EmptyLine>} />
         ) : null}
       </CardBody>
     </Card>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { WorktreeStatusDto } from '@solera/protocol'
-import { Banner, ConfirmDialog, Switch, cx } from '@solera/ui'
+import { Banner, ConfirmDialog, InlineLoading, Switch, cx } from '@solera/ui'
 import { ApiRequestError } from '../lib/api'
 import { useUpdateCard } from '../lib/cards'
 import { translate, useTranslate } from '../lib/i18n'
@@ -93,7 +93,7 @@ export function WorktreeCleanupDialog({
       }}
     >
       {!plan ? (
-        <p className="text-ink-faint">{loading ? t('worktrees.clean.loading') : null}</p>
+        loading ? <InlineLoading>{t('worktrees.clean.loading')}</InlineLoading> : null
       ) : (
         <>
           <p>{plan.state === 'missing' ? t('worktrees.clean.missingFolder') : t('worktrees.clean.intro')}</p>

@@ -3,7 +3,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import type { CardDto, CardLinkDto } from '@solera/protocol'
 import { useCards } from '../../lib/cards'
 import { useTranslate } from '../../lib/i18n'
-import { Popover, cx } from '@solera/ui'
+import { EmptyLine, Popover, cx } from '@solera/ui'
 import { SearchLine } from '../SearchLine'
 import { columnLabel } from './columns'
 
@@ -83,7 +83,7 @@ export function CardChooser({
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {results.length === 0 ? (
-          <p className="px-2 py-3 text-sm text-ink-faint">{empty}</p>
+          <EmptyLine className="px-2 py-3">{empty}</EmptyLine>
         ) : (
           <ul>
             {results.map((card) => (

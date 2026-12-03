@@ -7,7 +7,7 @@ import { useDisplaySettings } from '../../lib/display-settings'
 import { SCHEDULE_STATE_LABELS, scheduleState } from '../../lib/schedules'
 import { ProjectAvatar } from '../ProjectAvatar'
 import { StateDot } from '../chat/Signals'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 
 const DAY = 86_400_000
 
@@ -77,7 +77,7 @@ export function PlacePlanned({ tasks, projects, onNavigate }: {
       ))}
 
       {tasks.length === 0 ? (
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.planned.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.planned.empty')}</EmptyLine>
       ) : null}
 
       {/* Une tâche se planifie dans un projet : la ligne mène à la planification du

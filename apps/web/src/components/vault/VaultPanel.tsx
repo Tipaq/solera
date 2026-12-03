@@ -1,6 +1,6 @@
 import { ChevronLeft, FileText, History, Layers, Link2, ListTree, Unlink, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { IconButton, cx } from '@solera/ui'
+import { EmptyLine, IconButton, cx } from '@solera/ui'
 import type { VaultNoteFactsDto, VaultNoteHistoryDto, VaultTreeDto } from '@solera/protocol'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { setPanelExpanded, setPanelOpen, setDockedPanelWidth, setPanelWidth, restorePanelWidth } from '../../lib/panel'
@@ -262,7 +262,7 @@ function LinksPane({ facts, onOpenNote }: {
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-safe">
       <Section label={t('vault.links.incoming', { count: facts.incoming.length })}>
         {facts.incoming.length === 0 ? (
-          <Empty>{t('vault.links.noIncoming')}</Empty>
+          <li><EmptyLine className="px-2 py-1.5">{t('vault.links.noIncoming')}</EmptyLine></li>
         ) : (
           facts.incoming.map((link, index) => (
             <li key={`${link.path}:${link.line}:${index}`}>
@@ -282,7 +282,7 @@ function LinksPane({ facts, onOpenNote }: {
 
       <Section label={t('vault.links.outgoing', { count: facts.outgoing.length })}>
         {facts.outgoing.length === 0 ? (
-          <Empty>{t('vault.links.noOutgoing')}</Empty>
+          <li><EmptyLine className="px-2 py-1.5">{t('vault.links.noOutgoing')}</EmptyLine></li>
         ) : (
           facts.outgoing.map((link, index) => (
             <li key={`${link.target}:${link.line}:${index}`}>
@@ -329,7 +329,7 @@ function HistoryPane({ history }: { history: VaultNoteHistoryDto | undefined }) 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-safe">
       {!history.versioned ? (
-        <Empty>{t('vault.history.unversioned')}</Empty>
+        <EmptyLine className="px-2 py-1.5">{t('vault.history.unversioned')}</EmptyLine>
       ) : (
         <>
           {history.uncommitted ? (
@@ -338,7 +338,7 @@ function HistoryPane({ history }: { history: VaultNoteHistoryDto | undefined }) 
             </p>
           ) : null}
           {history.revisions.length === 0 ? (
-            <Empty>{t('vault.history.empty')}</Empty>
+            <EmptyLine className="px-2 py-1.5">{t('vault.history.empty')}</EmptyLine>
           ) : (
             <ul>
               {history.revisions.map((revision) => (
@@ -375,8 +375,4 @@ function Section({ label, children }: { label: string; children: React.ReactNode
       <ul>{children}</ul>
     </section>
   )
-}
-
-function Empty({ children }: { children: React.ReactNode }) {
-  return <li className="px-2 py-1.5 text-sm text-ink-faint">{children}</li>
 }

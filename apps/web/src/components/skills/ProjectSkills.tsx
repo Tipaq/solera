@@ -2,7 +2,7 @@ import { ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { LibrarySkillDto } from '@solera/protocol'
-import { Banner, FoldLine } from '@solera/ui'
+import { Banner, EmptyLine, FoldLine } from '@solera/ui'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { openSettings } from '../../lib/settings-dialog'
 import { useSkillLibrary } from '../../lib/skill-library'
@@ -48,7 +48,7 @@ export function ProjectSkillList({
       {libraryOff ? <Banner tone="caution">{t('skills.instanceDisabled')}</Banner> : null}
       <SkillUpdates skills={own} />
       {own.length === 0 ? (
-        <p className="text-sm text-ink-faint">{t('skills.project.empty')}</p>
+        <EmptyLine>{t('skills.project.empty')}</EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {own.map((skill) => (

@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, MoreHorizontal, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNow } from '../../lib/now'
-import { Button, IconButton, SegmentedControl, TooltipButton, cx } from '@solera/ui'
+import { Button, EmptyLine, IconButton, SegmentedControl, TooltipButton, cx } from '@solera/ui'
 import {
   FOLD_PX,
   MIN_BLOCK,
@@ -139,7 +139,7 @@ export function ActionsAgenda({
         <Legend />
       </div>
 
-      {anySchedule ? null : <p className="text-sm text-ink-faint">{t('agenda.empty')}</p>}
+      {anySchedule ? null : <EmptyLine>{t('agenda.empty')}</EmptyLine>}
 
       {/* Au large : la grille, toujours, même vide. */}
       <div className="hidden overflow-hidden rounded-lg border border-line @min-[44rem]/agenda:block">
@@ -257,7 +257,7 @@ export function ActionsAgenda({
               {date(column.start, { weekday: 'long', day: 'numeric', month: 'long' })}
             </h3>
             {column.shots.length === 0 ? (
-              <span className="text-xs text-ink-faint">{t('agenda.nothing')}</span>
+              <EmptyLine>{t('agenda.nothing')}</EmptyLine>
             ) : (
               <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
                 {column.shots.map((shot) => (

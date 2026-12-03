@@ -8,7 +8,7 @@ import {
   type ProjectInstructionsDto,
   type RepoInstructionFile,
 } from '@solera/protocol'
-import { Banner, Button, ChoiceCards, ConfirmDialog, FoldLine, cx } from '@solera/ui'
+import { Banner, Button, ChoiceCards, ConfirmDialog, EmptyLine, FoldLine, InlineLoading, cx } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { relativeDate } from '../../lib/dates'
 import { locale, useTranslate, type MessageKey, pluralOf } from '../../lib/i18n'
@@ -47,7 +47,7 @@ export function InstructionsPanel({ projectId }: { projectId: string }) {
   const { data: global } = useGlobalInstructions()
   const update = useUpdateProjectInstructions(projectId)
   const write = useWriteRepoInstructions(projectId)
-  if (!data) return <p className="text-sm text-ink-faint">{t('instructions.panel.loading')}</p>
+  if (!data) return <InlineLoading>{t('instructions.panel.loading')}</InlineLoading>
   // Le mode demandé se montre choisi le temps de l'enregistrer.
   const pendingMode = update.isPending ? update.variables?.mode : undefined
   // Une erreur se dit là où est né le geste : sous les cartes pour un changement de
@@ -407,7 +407,7 @@ function InstructionsEditor({
           <Markdown text={text} />
         </div>
       ) : (
-        <p className="text-sm text-ink-faint">{t('instructions.panel.empty')}</p>
+        <EmptyLine>{t('instructions.panel.empty')}</EmptyLine>
       )}
     </section>
   )

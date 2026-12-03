@@ -5,7 +5,6 @@ import {
   GaugeCircle,
   GitBranch,
   SquareKanban,
-  Loader,
   Terminal,
 } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -39,7 +38,7 @@ import { useClaudeAccounts } from '../lib/claude-accounts'
 import { UsageSummary } from '../components/chat/UsageSummary'
 import { useAgentModels } from '../lib/agents'
 import { syncClaudeConversation } from '../lib/claude-sessions'
-import { Banner, Button, ConfirmDialog, Dialog, DialogBody, EmptyState, cx } from '@solera/ui'
+import { Banner, Button, ConfirmDialog, Dialog, DialogBody, EmptyState, Spinner, cx } from '@solera/ui'
 import {
   compactConversation,
   forkConversation,
@@ -1292,11 +1291,7 @@ export function ConversationPage() {
         <div className="relative flex min-h-0 flex-1 flex-col">
           {!placed && slowReplay ? (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-              <Loader
-                size={22}
-                className="animate-spin text-ink-faint"
-                aria-label={t('conversation.loading')}
-              />
+              <Spinner size={22} tone="faint" label={t('conversation.loading')} />
             </div>
           ) : null}
 

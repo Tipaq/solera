@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { useState } from 'react'
-import { DialogClose, IconButton, Modal } from '@solera/ui'
+import { DialogClose, EmptyState, IconButton, Modal } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
 import { SearchLine } from '../SearchLine'
 import { SuggestList } from '../SuggestList'
@@ -85,7 +85,7 @@ export function SettingsSearch({
       {!typed ? (
         <p className="px-4 py-3 text-xs text-ink-faint">{t('settingsPage.search.hint')}</p>
       ) : results.length === 0 ? (
-        <p className="px-4 py-6 text-center text-sm text-ink-faint">{t('settingsPage.search.empty', { query: query.trim() })}</p>
+        <EmptyState title={t('settingsPage.search.empty', { query: query.trim() })} />
       ) : (
         <SuggestList
           variant="inline"

@@ -1,9 +1,9 @@
-import { FileText, Loader, X } from 'lucide-react'
+import { FileText, X } from 'lucide-react'
 import { memo } from 'react'
 import type { AttachmentDto } from '@solera/protocol'
 import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
-import { IconButton, cx } from '@solera/ui'
+import { IconButton, Spinner, cx } from '@solera/ui'
 import { DraftImage } from './DraftImage'
 
 /**
@@ -63,7 +63,7 @@ export const AttachmentTray = memo(function AttachmentTray({
 
       {uploading > 0 ? (
         <span className="flex items-center gap-1.5 rounded-md border border-line bg-surface-high px-2 py-2 text-xs text-ink-faint">
-          <Loader size={14} className="animate-spin" />
+          <Spinner />
           {t('composer.attachments.uploading', { count: uploading })}
         </span>
       ) : null}

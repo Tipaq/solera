@@ -1,4 +1,4 @@
-import { Code, Contrast, Languages, Loader, Moon, Palette, Sun, TextQuote, Wrench } from 'lucide-react'
+import { Code, Contrast, Languages, Moon, Palette, Sun, TextQuote, Wrench } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { AppearanceControls } from '../components/AppearanceControls'
 import { AppearancePresets } from '../components/AppearancePresets'
@@ -8,7 +8,7 @@ import { ToolStyleControls } from '../components/ToolStyleControls'
 import { useAppearance } from '../lib/appearance'
 import { LOCALES, LOCALE_LABELS, setLocale, useLocale, usePendingLocale, useTranslate } from '../lib/i18n'
 import { THEMES, THEME_LABELS, useTheme, type Theme } from '../lib/theme'
-import { Card, CardBody, CardHeader, SegmentedControl, cx } from '@solera/ui'
+import { Card, CardBody, CardHeader, SegmentedControl, Spinner, cx } from '@solera/ui'
 import { SectionHeader } from '../components/settings/SectionHeader'
 
 const THEME_ICONS: Record<Theme, ReactNode> = {
@@ -62,7 +62,7 @@ export function AppearanceSection() {
               >
                 {/* Chaque langue dans la sienne : on cherche « Français » même quand
                     l'interface est en anglais. */}
-                {pending === option ? <Loader size={14} className="animate-spin" aria-hidden /> : null}
+                {pending === option ? <Spinner size={14} /> : null}
                 {LOCALE_LABELS[option]}
               </button>
             ))}

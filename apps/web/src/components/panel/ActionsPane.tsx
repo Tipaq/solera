@@ -1,8 +1,8 @@
 import { memo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, CalendarDays, LayoutGrid, List, Loader, Maximize2, Plus } from 'lucide-react'
-import { Button, PanelGroup, PanelNotice, PanelToolbar, Tooltip, panelToolClass } from '@solera/ui'
+import { ArrowUpRight, CalendarDays, LayoutGrid, List, Maximize2, Plus } from 'lucide-react'
+import { Button, EmptyLine, PanelGroup, PanelLoading, PanelNotice, PanelToolbar, Tooltip, panelToolClass } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
 import { newActionPanel, type ActionPanel } from '../../lib/action-panel'
 import { suggestionDraft, suggestionWhy, useActionSuggestions } from '../../lib/actions'
@@ -235,10 +235,7 @@ export const ActionsPane = memo(function ActionsPane({
 
         <div data-panel-actions-view={view} className="min-h-0 flex-1 overflow-y-auto pb-2">
           {data.isPending ? (
-            <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-ink-faint">
-              <Loader size={12} className="animate-spin" />
-              {t('actions.loading')}
-            </p>
+            <PanelLoading>{t('actions.loading')}</PanelLoading>
           ) : null}
           {empty ? <EmptyPane projectId={projectId} onSeed={(seed) => setPanel({ mode: 'edit', seed, back: null })} /> : null}
           {view === 'agenda' && !empty ? (
@@ -338,7 +335,7 @@ function EmptyPane({ projectId, onSeed }: { projectId: string; onSeed: (seed: Ed
   const suggestions = paneSuggestions(data)
   return (
     <section data-actions-empty className="flex flex-col gap-2 px-3 pt-3 pb-2">
-      <p className="text-sm text-ink-soft">{t('panel.actions.empty')}</p>
+      <EmptyLine>{t('panel.actions.empty')}</EmptyLine>
       {suggestions.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {suggestions.map((suggestion) => {

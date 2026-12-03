@@ -1,5 +1,4 @@
-import { PanelNotice, cx } from '@solera/ui'
-import { Loader } from 'lucide-react'
+import { PanelLoading, PanelNotice, cx } from '@solera/ui'
 import { memo, useEffect, useState } from 'react'
 import { MAX_TERMINALS_PER_PROJECT, type TerminalDto } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
@@ -111,10 +110,7 @@ export const TerminalsPane = memo(function TerminalsPane({
       ) : null}
 
       {isPending ? (
-        <p className="flex items-center gap-1.5 px-3 py-2 text-xs text-ink-faint">
-          <Loader size={11} className="animate-spin" />
-          {t('terminal.loading')}
-        </p>
+        <PanelLoading>{t('terminal.loading')}</PanelLoading>
       ) : null}
 
       {terminals?.length === 0 ? (

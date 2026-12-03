@@ -1,6 +1,6 @@
-import { Download, Loader, Share2, X } from 'lucide-react'
+import { Download, Share2, X } from 'lucide-react'
 import { useState } from 'react'
-import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
+import { Banner, Button, InlineLoading, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
 import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact, useArtifactText } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
@@ -84,10 +84,7 @@ export function ArtifactPane({ scope }: { scope: string }) {
           <iframe src={artifact.url} title={artifact.filename} className="min-h-0 w-full flex-1 border-0 bg-white" />
         ) : text ? (
           content.isPending ? (
-            <p className="flex items-center gap-1.5 px-4 py-3 text-xs text-ink-faint">
-              <Loader size={11} className="animate-spin" />
-              {t('artifact.loading')}
-            </p>
+            <InlineLoading className="px-4 py-3">{t('artifact.loading')}</InlineLoading>
           ) : content.error ? (
             <div className="p-3"><Banner>{t('artifact.loadFailed')}</Banner></div>
           ) : kind === 'markdown' ? (

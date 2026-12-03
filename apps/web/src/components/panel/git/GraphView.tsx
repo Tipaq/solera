@@ -1,8 +1,7 @@
-import { Loader } from 'lucide-react'
 import { useId, useRef, type ReactNode } from 'react'
 import { useTranslate } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner } from '@solera/ui'
+import { Banner, PanelEmpty, PanelLoading } from '@solera/ui'
 import { GraphHeader, GraphRow } from './GraphRows'
 import { RunHighlight, runColor, useHoveredRun, useRunHover, type RunHover } from './lanes'
 import type { MenuContext } from './menus'
@@ -65,10 +64,7 @@ export function GraphView({
       {header?.(nodes.length)}
 
       {isPending ? (
-        <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-          <Loader size={11} className="animate-spin" />
-          {t('git.graph.loading')}
-        </p>
+        <PanelLoading>{t('git.graph.loading')}</PanelLoading>
       ) : null}
 
       {error ? (
@@ -78,13 +74,11 @@ export function GraphView({
       ) : null}
 
       {data && data.nodes === null ? (
-        <p className="px-2.5 py-2 text-xs text-ink-faint">{t('changes.diff.notGitRepo')}</p>
+        <PanelEmpty>{t('changes.diff.notGitRepo')}</PanelEmpty>
       ) : null}
 
       {data?.nodes?.length === 0 ? (
-        <p className="px-2.5 py-2 text-xs text-ink-faint">
-          {data.filtered ? t('git.search.empty') : t('git.graph.empty')}
-        </p>
+        <PanelEmpty>{data.filtered ? t('git.search.empty') : t('git.graph.empty')}</PanelEmpty>
       ) : null}
 
       {nodes.length > 0 ? <HoverHeader lanes={data?.lanes ?? 1} runs={runs} hover={hover} onHead={headLoaded ? toHead : undefined} /> : null}

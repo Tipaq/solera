@@ -7,7 +7,7 @@ import { useCardNoteDraft } from '../../lib/card-drafts'
 import { useCurrentUser } from '../../lib/session'
 import { locale, translate, useTranslate } from '../../lib/i18n'
 import { AgentIcon } from '../AgentIcon'
-import { Button, IconButton, cx } from '@solera/ui'
+import { Button, EmptyLine, IconButton, InlineLoading, cx } from '@solera/ui'
 
 /**
  * Le fil d'une carte : les sessions qui l'ont prise, et ce qu'elles y ont laissé.
@@ -76,9 +76,9 @@ export function CardThread({
           ))}
         </ol>
       ) : isPending ? (
-        <p className="text-sm text-ink-faint">{t('board.card.notes.loading')}</p>
+        <InlineLoading>{t('board.card.notes.loading')}</InlineLoading>
       ) : (
-        <p className="text-sm text-ink-faint">{t('card.thread.none')}</p>
+        <EmptyLine>{t('card.thread.none')}</EmptyLine>
       )}
 
       <textarea

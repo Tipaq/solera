@@ -1,10 +1,10 @@
-import { ArrowLeft, Bot, Loader, MessagesSquare, MoreHorizontal, X } from 'lucide-react'
+import { ArrowLeft, Bot, MessagesSquare, MoreHorizontal, X } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { relativeDate } from '../../../lib/dates'
 import { pluralOf, locale, useTranslate } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, IconButton, cx } from '@solera/ui'
+import { Banner, IconButton, InlineLoading, cx } from '@solera/ui'
 import { FileDiff, DiffSectionTitle } from '../diff-parts'
 import { Ref } from './GraphRows'
 import { CommitMenu, type MenuContext } from './menus'
@@ -151,10 +151,7 @@ export function CommitDetail({
       {header}
 
       {isPending ? (
-        <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-          <Loader size={11} className="animate-spin" />
-          {t('changes.commits.diffLoading')}
-        </p>
+        <InlineLoading className="px-2.5 py-2">{t('changes.commits.diffLoading')}</InlineLoading>
       ) : null}
 
       {error ? (

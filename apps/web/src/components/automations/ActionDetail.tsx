@@ -20,7 +20,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
 import type { ProjectActionDto } from '@solera/protocol'
-import { Banner, Button, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
+import { Banner, Button, EmptyLine, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
 import { useActionRuns, useRunAction } from '../../lib/actions'
 import {
@@ -633,7 +633,7 @@ function Runs({ item, projectId, timeZone }: { item: Automation; projectId: stri
   // d'office — l'extrait d'une commande arrive après la liste (`useActionRuns`).
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
   const openRun = chosen === undefined ? firstOpenRun(item.runs) : chosen
-  if (item.runs.length === 0) return <p className="text-sm text-ink-faint">{t('actionDetail.runs.empty')}</p>
+  if (item.runs.length === 0) return <EmptyLine>{t('actionDetail.runs.empty')}</EmptyLine>
   const strip = stripOf(item.runs, t, lang, timeZone)
   return (
     <div className="flex flex-col gap-3">

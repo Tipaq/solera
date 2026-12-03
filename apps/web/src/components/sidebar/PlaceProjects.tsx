@@ -52,6 +52,7 @@ import { RenameInput } from './RenameInput'
 import { useRowMenu } from './row-menu'
 import {
   cx,
+  EmptyLine,
   IconButton,
   Menu,
   MenuItem,
@@ -174,7 +175,7 @@ export function PlaceProjects({ projects, conversations, onNavigate, onReorder }
   if (projects.length === 0 && free.length === 0) {
     return (
       <div className="px-2 pb-4">
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.projects.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.projects.empty')}</EmptyLine>
         <NewProjectRow onNavigate={onNavigate} />
       </div>
     )
@@ -568,7 +569,7 @@ function ProjectSessions({ conversations, projectId, onNavigate }: {
           le filet de couleur dit déjà. Le `+` qui créait une conversation est
           remonté sur la ligne du projet, où le survol l'offre. */}
       {sessions.length === 0 ? (
-        <p className="px-2.5 py-1 text-xs text-ink-faint">{t('shell.conversations.empty')}</p>
+        <EmptyLine className="px-2.5 py-1">{t('shell.conversations.empty')}</EmptyLine>
       ) : (
         <ul data-session-list data-cut={visible.length < sessions.length}>
           {visible.map((conversation) => (

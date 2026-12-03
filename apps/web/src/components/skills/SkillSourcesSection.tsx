@@ -13,7 +13,7 @@ import {
   useSkillSources,
   useUpdateSkillSource,
 } from '../../lib/skill-sources'
-import { Badge, Banner, Button, Card, CardBody, ConfirmDialog, Field, IconButton, Menu, MenuItem, MenuSeparator } from '@solera/ui'
+import { Badge, Banner, Button, Card, CardBody, ConfirmDialog, EmptyLine, Field, IconButton, InlineLoading, Menu, MenuItem, MenuSeparator } from '@solera/ui'
 import { CatalogDialog } from './CatalogDialog'
 
 const errorOf = (error: unknown): string | null => (error instanceof ApiRequestError ? error.message : null)
@@ -266,9 +266,9 @@ function SkillsShSearch({ onOpen }: { onOpen: (browsing: Browsing) => void }) {
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('skills.search.placeholder')}
         />
-        {isFetching ? <p className="text-xs text-ink-faint">{t('skills.search.loading')}</p> : null}
+        {isFetching ? <InlineLoading>{t('skills.search.loading')}</InlineLoading> : null}
         {data && settled.trim().length >= 2 && data.results.length === 0 && !isFetching ? (
-          <p className="text-xs text-ink-faint">{t('skills.search.empty')}</p>
+          <EmptyLine>{t('skills.search.empty')}</EmptyLine>
         ) : null}
         {data && settled.trim().length >= 2 ? (
           <ul className="flex flex-col gap-1">

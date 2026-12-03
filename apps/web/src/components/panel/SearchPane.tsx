@@ -1,11 +1,14 @@
-import { ChevronRight, Loader, Replace, Search, X } from 'lucide-react'
+import { ChevronRight, Replace, Search, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ConfirmDialog,
   IconButton,
+  PanelEmpty,
   PanelGroup,
+  PanelLoading,
   PanelNotice,
   PanelToolbar,
+  Spinner,
   TooltipButton,
   cx,
   panelGestureClass,
@@ -183,7 +186,7 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
             onClick={() => setConfirming(true)}
             className={cx(panelToolClass(), 'disabled:pointer-events-none disabled:opacity-45')}
           >
-            {replacing ? <Loader size={14} className="animate-spin" /> : null}
+            {replacing ? <Spinner /> : null}
             {t('panel.search.replace.all')}
           </button>
         </div>
@@ -210,14 +213,11 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!ready ? (
-          <p role="status" className="px-3 py-2 text-xs text-ink-faint">{t('panel.search.start')}</p>
+          <div role="status"><PanelEmpty>{t('panel.search.start')}</PanelEmpty></div>
         ) : pending ? (
-          <p role="status" className="flex items-center gap-1.5 px-3 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('panel.search.loading')}
-          </p>
+          <PanelLoading>{t('panel.search.loading')}</PanelLoading>
         ) : failed ? null : nameEntries.length === 0 && files.length === 0 ? (
-          <p role="status" className="px-3 py-2 text-xs text-ink-faint">{t('panel.search.empty')}</p>
+          <div role="status"><PanelEmpty>{t('panel.search.empty')}</PanelEmpty></div>
         ) : (
           <>
             {/* Trois fragments plutôt qu'une phrase à trous : « 1 résultats dans 1

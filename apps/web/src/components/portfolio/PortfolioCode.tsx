@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { EmptyLine } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
 import { CODE_SHOWN, type PortfolioTree } from '../../lib/portfolio-overview'
 import { AgentIcon } from '../AgentIcon'
@@ -26,7 +27,7 @@ export function PortfolioCode({ trees }: { trees: PortfolioTree[] }) {
       more={<MoreLink to="/projects/travail">{t('portfolio.overview.allWork')}</MoreLink>}
     >
       {trees.length === 0 ? (
-        <p className="text-sm text-ink-faint">{t('portfolio.overview.nothingRunning')}</p>
+        <EmptyLine>{t('portfolio.overview.nothingRunning')}</EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {trees.slice(0, CODE_SHOWN).map((tree) => (

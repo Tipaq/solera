@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { TreeChip } from '../code/TreeChip'
@@ -8,7 +8,7 @@ import { AskInbox } from '../inbox/AskInbox'
 import type { ActivityRow } from '../../lib/activity-rows'
 import type { TreeRow } from '../../lib/code-model'
 import { elapsed } from '../../lib/dates'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { useTranslate } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { MilestoneRef } from '../../lib/travail-model'
 
@@ -44,16 +44,16 @@ export function StateBoard({ model }: { model: StateBoardModel }) {
   return (
     <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-4 md:overflow-visible md:px-0">
       <Column title={t('travail.state.column.waiting')} count={model.inbox.length} dot="bg-caution">
-        {model.inbox.length > 0 ? <AskInbox items={model.inbox} bare /> : <Empty message="travail.state.empty.waiting" />}
+        {model.inbox.length > 0 ? <AskInbox items={model.inbox} bare /> : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.waiting')}</EmptyLine>}
       </Column>
       <Column title={t('travail.state.column.working')} count={model.working.length} dot="bg-accent">
-        {model.working.length > 0 ? cards(model.working, 'running') : <Empty message="travail.state.empty.working" />}
+        {model.working.length > 0 ? cards(model.working, 'running') : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.working')}</EmptyLine>}
       </Column>
       <Column title={t('travail.state.column.review')} count={model.review.length} dot="bg-accent/60">
-        {model.review.length > 0 ? cards(model.review, 'review') : <Empty message="travail.state.empty.review" />}
+        {model.review.length > 0 ? cards(model.review, 'review') : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.review')}</EmptyLine>}
       </Column>
       <Column title={t('travail.state.column.done')} count={model.done.length} dot="bg-positive">
-        {model.done.length > 0 ? cards(model.done, 'done') : <Empty message="travail.state.empty.done" />}
+        {model.done.length > 0 ? cards(model.done, 'done') : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.done')}</EmptyLine>}
       </Column>
     </div>
   )
@@ -70,11 +70,6 @@ function Column({ title, count, dot, children }: { title: string; count: number;
       <div className="flex min-w-0 flex-col gap-1.5">{children}</div>
     </section>
   )
-}
-
-function Empty({ message }: { message: MessageKey }) {
-  const t = useTranslate()
-  return <p className="px-1.5 py-2 text-xs text-ink-faint">{t(message)}</p>
 }
 
 const ICON_TONE: Record<Tone, string> = {

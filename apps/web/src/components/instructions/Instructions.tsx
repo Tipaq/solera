@@ -11,7 +11,7 @@ import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { useGlobalInstructions, useSaveGlobalInstructions } from '../../lib/instructions'
 import { useUserSettings } from '../../lib/user-settings'
 import { Markdown } from '../chat/Markdown'
-import { Banner, Button, SegmentedControl, Select } from '@solera/ui'
+import { Banner, Button, EmptyLine, SegmentedControl, Select } from '@solera/ui'
 
 /**
  * Éditeur d'une partie de consignes : du markdown, un aperçu, un bouton d'enregistrement.
@@ -69,7 +69,7 @@ export function MarkdownEditor({
           {text.trim() ? (
             <Markdown text={text} />
           ) : (
-            <p className="text-ink-faint">{t('instructions.empty')}</p>
+            <EmptyLine>{t('instructions.empty')}</EmptyLine>
           )}
         </div>
       ) : (

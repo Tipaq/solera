@@ -2,7 +2,7 @@ import { ArrowRight, CalendarClock, Flag, Play, SquareKanban } from 'lucide-reac
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { CardDto, CardLinkDto, ConversationStatus } from '@solera/protocol'
-import { Tooltip, cx } from '@solera/ui'
+import { EmptyLine, Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { Markdown } from '../chat/Markdown'
 import { STATE_DOT } from '../gantt/tones'
@@ -129,7 +129,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
 
         <Section title={t('cardSheet.sessions')} aside={sessions.length ? String(sessions.length) : undefined}>
           {sessions.length === 0 ? (
-            <p className="text-sm text-ink-faint">{t('cardSheet.sessions.empty')}</p>
+            <EmptyLine>{t('cardSheet.sessions.empty')}</EmptyLine>
           ) : (
             <ul className="flex flex-col">
               {sessions.map((session) => {
@@ -285,7 +285,7 @@ function Description({ text }: { text: string }) {
   const prose = descriptionProse(text)
   return (
     <Section title={t('cardSheet.description')}>
-      {prose ? <Markdown text={prose} /> : <p className="text-sm text-ink-faint">{t('cardSheet.description.empty')}</p>}
+      {prose ? <Markdown text={prose} /> : <EmptyLine>{t('cardSheet.description.empty')}</EmptyLine>}
     </Section>
   )
 }

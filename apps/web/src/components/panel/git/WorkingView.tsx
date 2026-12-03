@@ -4,7 +4,6 @@ import {
   Check,
   FileCode2,
   GitCommitHorizontal,
-  Loader,
   Minus,
   History,
   MoreHorizontal,
@@ -16,7 +15,7 @@ import type { DiffFileDto, GitStateDto } from '@solera/protocol'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, Menu, MenuItem, MenuSeparator, PanelGroup, PanelNotice, PanelStatusIcon, cx, panelGestureClass, panelRowClass } from '@solera/ui'
+import { Banner, Menu, MenuItem, MenuSeparator, PanelEmpty, PanelGroup, PanelLoading, PanelNotice, PanelStatusIcon, cx, panelGestureClass, panelRowClass } from '@solera/ui'
 import { useGitActions } from './actions'
 import { Notice } from './banners'
 import { LineStage } from './LineStage'
@@ -125,10 +124,7 @@ export function WorkingView({
         ) : null}
 
         {isPending ? (
-          <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('changes.diff.loading')}
-          </p>
+          <PanelLoading>{t('changes.diff.loading')}</PanelLoading>
         ) : null}
 
         {error ? (
@@ -138,7 +134,7 @@ export function WorkingView({
         ) : null}
 
         {data && data.branch === null && data.head === null ? (
-          <p className="px-2.5 py-2 text-xs text-ink-faint">{t('changes.diff.notGitRepo')}</p>
+          <PanelEmpty>{t('changes.diff.notGitRepo')}</PanelEmpty>
         ) : null}
 
         <Section
@@ -178,7 +174,7 @@ export function WorkingView({
         />
 
         {data && staged.length === 0 && unstaged.length === 0 ? (
-          <p className="px-2.5 py-3 text-xs text-ink-faint">{t('changes.diff.none')}</p>
+          <PanelEmpty>{t('changes.diff.none')}</PanelEmpty>
         ) : null}
 
         {data?.truncated ? (

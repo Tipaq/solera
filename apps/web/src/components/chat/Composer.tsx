@@ -1,7 +1,7 @@
 import { TooltipButton } from '@solera/ui'
 import { openSettings } from '../../lib/settings-dialog'
 import { useCanOpenSection } from '../settings/sections'
-import { ArrowUp, Clock, Loader2, Mic, Square } from 'lucide-react'
+import { ArrowUp, Clock, Mic, Square } from 'lucide-react'
 import {
   memo,
   useCallback,
@@ -40,7 +40,7 @@ import { useFileSuggestions } from '../../lib/files'
 import { useDictation, useSttEnabled } from '../../lib/stt'
 import { useTranslate } from '../../lib/i18n'
 import { matchCommands, matchSkills, type PickerEntry } from '../../lib/composer-tokens'
-import { ConfirmDialog, IconButton, cx } from '@solera/ui'
+import { ConfirmDialog, IconButton, Spinner, cx } from '@solera/ui'
 import { AttachmentTray } from './AttachmentTray'
 import { DictationStrip } from './DictationStrip'
 import { useAgentSettings } from './agent-settings'
@@ -1071,7 +1071,7 @@ export const Composer = memo(function Composer({
               )}
             >
               {dictation.state === 'transcribing' ? (
-                <Loader2 size={16} className="animate-spin" />
+                <Spinner size={16} />
               ) : (
                 <Mic size={16} />
               )}

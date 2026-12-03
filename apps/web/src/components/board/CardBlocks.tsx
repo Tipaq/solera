@@ -2,7 +2,7 @@ import { Plus, X } from 'lucide-react'
 import type { CardDto, CardLinkDto } from '@solera/protocol'
 import { useAddCardBlock, useRemoveCardBlock } from '../../lib/cards'
 import { useTranslate } from '../../lib/i18n'
-import { Button, IconButton } from '@solera/ui'
+import { Button, EmptyLine, IconButton } from '@solera/ui'
 import { CardChooser } from './CardChooser'
 import { ColumnDot } from './ColumnDot'
 
@@ -62,7 +62,7 @@ export function CardBlocks({
           />
         </div>
         {card.blocks.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('board.card.blocks.none')}</p>
+          <EmptyLine>{t('board.card.blocks.none')}</EmptyLine>
         ) : (
           <ul className="flex flex-col gap-0.5">
             {card.blocks.map((link) => (

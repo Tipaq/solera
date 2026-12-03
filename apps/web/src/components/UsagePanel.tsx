@@ -9,7 +9,7 @@ import { liveLabel, peekOf, resetMoment, useUsagePeek } from '../lib/usage-peek'
 import { useClaudeAccounts } from '../lib/claude-accounts'
 import { useCodexAccounts } from '../lib/codex-accounts'
 import { useAccountUsage, useRefreshUsage, type AccountUsageEntry, type UsageTarget } from '../lib/usage'
-import { Banner, Button, cx, Dialog, IconButton } from '@solera/ui'
+import { Banner, Button, cx, Dialog, EmptyLine, IconButton } from '@solera/ui'
 import { UsageBar, readAge } from './chat/UsageBar'
 
 /**
@@ -289,7 +289,7 @@ function UsageDialog({ agent, account, onOpenChange }: { agent?: AgentKind; acco
         {/* La liste des CLI arrive après le premier rendu : tant qu'elle manque, il n'y
             a pas encore de section à poser, et dire « aucun CLI » serait prématuré. */}
         {targets.length === 0 && !listing ? (
-          <p className="px-3 py-3.5 text-sm text-ink-faint">{t('usage.noAgent')}</p>
+          <EmptyLine className="px-3 py-3.5">{t('usage.noAgent')}</EmptyLine>
         ) : null}
       </div>
 

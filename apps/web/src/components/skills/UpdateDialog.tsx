@@ -4,7 +4,7 @@ import { parseUnifiedDiff } from '../../lib/diff'
 import { useTranslate } from '../../lib/i18n'
 import { shortCommit, useApplySkillUpdate, useSkillUpdate } from '../../lib/skill-sources'
 import { DiffHunks } from '../DiffHunks'
-import { Banner, Button, Dialog, DialogBody } from '@solera/ui'
+import { Banner, Button, Dialog, DialogBody, EmptyLine, InlineLoading } from '@solera/ui'
 
 /**
  * Ce qu'une mise à jour changerait, avant de l'appliquer : le skill installé à gauche,
@@ -47,8 +47,8 @@ export function UpdateDialog({
       <DialogBody>
         {modified ? <Banner tone="caution">{t('skills.update.overwrite')}</Banner> : null}
         {error instanceof Error ? <Banner>{error.message}</Banner> : null}
-        {isLoading ? <p className="text-sm text-ink-faint">{t('skills.files.loading')}</p> : null}
-        {data && files.length === 0 ? <p className="text-sm text-ink-faint">{t('skills.update.none')}</p> : null}
+        {isLoading ? <InlineLoading>{t('skills.files.loading')}</InlineLoading> : null}
+        {data && files.length === 0 ? <EmptyLine>{t('skills.update.none')}</EmptyLine> : null}
         {files.map((file) => (
           <details open key={file.path} className="my-3 overflow-hidden rounded-md border border-line">
             <summary className="cursor-pointer break-words border-b border-line bg-sunken px-3 py-2 font-mono text-xs">

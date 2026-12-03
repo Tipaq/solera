@@ -1,4 +1,5 @@
 import { Clock, FolderTree, Table2 } from 'lucide-react'
+import { EmptyLine } from '@solera/ui'
 import { useMemo, useState, type ReactNode } from 'react'
 import { AskInbox } from '../components/inbox/AskInbox'
 import { ProjectGroupHeader } from '../components/places/ProjectPip'
@@ -145,7 +146,7 @@ export function PortfolioTravailPage() {
             {view === 'moment' ? (
               journal ? <WorkMoments days={days} projects={byId} /> : null
             ) : code.pending ? null : nothing ? (
-              <p className="text-sm text-ink-faint">{t('portfolio.work.empty')}</p>
+              <EmptyLine>{t('portfolio.work.empty')}</EmptyLine>
             ) : view === 'tableau' ? (
               <section aria-label={t('portfolio.work.view.tableau')} className="flex flex-col">
                 <WorkTreeList trees={layout.trees} mode="table" />

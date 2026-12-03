@@ -1,7 +1,7 @@
 import { Check, ChevronRight, FilePlus2, Pencil, Trash2, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, type ProjectMemoryDto } from '@solera/protocol'
-import { Badge, Banner, Button, Field, cx } from '@solera/ui'
+import { Badge, Banner, Button, EmptyLine, Field, InlineLoading, cx } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { relativeDate, shortAge } from '../../lib/dates'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -55,7 +55,7 @@ export function MemoryPanel({ projectId }: { projectId: string }) {
   const { data } = useProjectMemory(projectId)
   const write = useWriteMemoryFile(projectId)
   const remove = useDeleteMemoryFile(projectId)
-  if (!data) return <p className="text-sm text-ink-faint">{t('memory.loading')}</p>
+  if (!data) return <InlineLoading>{t('memory.loading')}</InlineLoading>
   return (
     <MemoryNotes
       data={data}
@@ -157,7 +157,7 @@ export function MemoryNotes({ data, writes }: { data: ProjectMemoryDto; writes: 
       ) : null}
 
       {shown.length === 0 ? (
-        <p className="text-sm text-ink-faint">{t(notes.length === 0 ? 'memory.empty' : 'memory.noMatch')}</p>
+        <EmptyLine>{t(notes.length === 0 ? 'memory.empty' : 'memory.noMatch')}</EmptyLine>
       ) : (
         <ul className="flex flex-col divide-y divide-line border-y border-line">
           {shown.map((note) => (
