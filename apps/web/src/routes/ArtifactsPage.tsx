@@ -2,13 +2,16 @@ import { Download, ExternalLink, FileText, Package, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { ArtifactListItemDto } from '@solera/protocol'
-import { Banner, ConfirmDialog, EmptyState, IconButton } from '@solera/ui'
+import { Banner, ConfirmDialog, EmptyState, IconButton, Select } from '@solera/ui'
 import { PlaceBand } from '../components/places/PlaceShell'
 import { NO_PROJECT_FILTER, useArtifacts, useDeleteArtifact } from '../lib/artifact-list'
 import { downloadArtifact } from '../lib/artifacts'
 import { formatBytes } from '../lib/attachments'
 import { locale, useTranslate } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
+
+/** Radix refuse la chaîne vide comme valeur d'option : « tous » a donc la sienne. */
+const ALL_PROJECTS = '*'
 
 /**
  * Tous les fichiers que les agents ont livrés, projets confondus ou filtrés sur l'un.
@@ -47,22 +50,17 @@ export function ArtifactsPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PlaceBand icon={<Package size={16} className="text-ink-faint" />} title={t('artifacts.title')} />
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-        <label className="flex items-center gap-2 text-sm text-ink-soft">
-          {t('artifacts.filter.label')}
-          <select
-            value={project ?? ''}
-            onChange={(event) => choose(event.target.value)}
-            className="rounded-md border border-line bg-surface px-2 py-1 text-sm text-ink"
-          >
-            <option value="">{t('artifacts.filter.all')}</option>
-            <option value={NO_PROJECT_FILTER}>{t('artifacts.project.none')}</option>
-            {(projects ?? []).map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select
+          label={t('artifacts.filter.label')}
+          value={project ?? ALL_PROJECTS}
+          onChange={(value) => choose(value === ALL_PROJECTS ? '' : value)}
+          options={[
+            { value: ALL_PROJECTS, label: t('artifacts.filter.all') },
+            { value: NO_PROJECT_FILTER, label: t('artifacts.project.none') },
+            ...(projects ?? []).map((entry) => ({ value: entry.id, label: entry.name })),
+          ]}
+          className="w-full max-w-xs"
+        />
 
         {failed || remove.isError || isError ? <Banner tone="critical">{t('artifacts.error')}</Banner> : null}
 

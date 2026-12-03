@@ -120,7 +120,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
         )}
         <div ref={tabList} data-file-tabs className="flex min-w-0 flex-1 items-stretch gap-px overflow-x-auto">
           {paths.map((path, index) => (
-            <Tab
+            <EditorTab
               key={path}
               path={path}
               index={index}
@@ -213,7 +213,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
  * L'ordre d'ouverture ne dit rien de l'usage : on regroupe volontiers ce qui va
  * ensemble. Le clic du milieu ferme, comme dans un navigateur.
  */
-function Tab({
+function EditorTab({
   path,
   index,
   active,

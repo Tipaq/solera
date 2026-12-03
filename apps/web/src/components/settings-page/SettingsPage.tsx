@@ -159,6 +159,9 @@ export function SettingsPage({
 
       {/* ---------------------------------------------- menu, au téléphone */}
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2.5 md:hidden">
+        {/* Natif, et non le `Select` de l'UI : il est groupé par catégorie, ce que le
+            `Select` ne sait pas faire, et au téléphone — le seul endroit où il s'affiche —
+            le natif ouvre le sélecteur du système. */}
         <select
           aria-label={t('settingsPage.goTo')}
           value={active ?? ''}

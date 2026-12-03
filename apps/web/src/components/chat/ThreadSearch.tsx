@@ -1,9 +1,9 @@
-import { TooltipButton } from '@solera/ui'
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { IconButton } from '@solera/ui'
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { findRanges, supportsHighlight } from '../../lib/find-in-page'
 import { useTranslate } from '../../lib/i18n'
-import { cx } from '@solera/ui'
+import { SearchLine } from '../SearchLine'
 
 /** Noms des registres de surlignage, à tenir en accord avec `::highlight()` dans le CSS. */
 const ALL = 'sg-find'
@@ -137,63 +137,42 @@ export function ThreadSearch({
   }
 
   return (
-    <div
-      className={cx(
-        'surface sticky top-[var(--header-height)] z-10 flex shrink-0 items-center gap-2',
-        'border-b border-line px-3 py-1.5',
-      )}
-    >
-      <Search size={14} className="shrink-0 text-ink-faint" />
-      <input
-        ref={input}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            step(event.shiftKey ? -1 : 1)
-          }
-        }}
-        placeholder={t('thread.search.placeholder')}
-        className="h-8 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
-      />
-
-      <span className="shrink-0 text-xs text-ink-faint tabular-nums">
-        {loading
-          ? t('journal.history.loading')
-          : query.trim() === ''
-          ? ''
-          : count === 0
-            ? t('thread.search.noResults')
-            : t('thread.search.position', { index: index + 1, count })}
-      </span>
-
-      <TooltipButton
-        type="button"
-        onClick={() => step(-1)}
-        disabled={count === 0}
-        aria-label={t('thread.search.previous')}
-        className="flex size-7 shrink-0 items-center justify-center rounded text-ink-faint hover:text-ink disabled:opacity-40"
-      >
-        <ChevronUp size={14} />
-      </TooltipButton>
-      <TooltipButton
-        type="button"
-        onClick={() => step(1)}
-        disabled={count === 0}
-        aria-label={t('thread.search.next')}
-        className="flex size-7 shrink-0 items-center justify-center rounded text-ink-faint hover:text-ink disabled:opacity-40"
-      >
-        <ChevronDown size={14} />
-      </TooltipButton>
-      <TooltipButton
-        type="button"
-        onClick={onClose}
-        aria-label={t('thread.search.close')}
-        className="flex size-7 shrink-0 items-center justify-center rounded text-ink-faint hover:text-ink"
-      >
-        <X size={14} />
-      </TooltipButton>
-    </div>
+    <SearchLine
+      dense
+      inputRef={input}
+      value={query}
+      onChange={(event) => setQuery(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          step(event.shiftKey ? -1 : 1)
+        }
+      }}
+      label={t('thread.search.placeholder')}
+      placeholder={t('thread.search.placeholder')}
+      className="surface sticky top-[var(--header-height)] z-10"
+      trailing={
+        <>
+          <span className="shrink-0 text-xs text-ink-faint tabular-nums">
+            {loading
+              ? t('journal.history.loading')
+              : query.trim() === ''
+              ? ''
+              : count === 0
+                ? t('thread.search.noResults')
+                : t('thread.search.position', { index: index + 1, count })}
+          </span>
+          <IconButton size="sm" label={t('thread.search.previous')} onClick={() => step(-1)} disabled={count === 0}>
+            <ChevronUp size={14} />
+          </IconButton>
+          <IconButton size="sm" label={t('thread.search.next')} onClick={() => step(1)} disabled={count === 0}>
+            <ChevronDown size={14} />
+          </IconButton>
+          <IconButton size="sm" label={t('thread.search.close')} onClick={onClose}>
+            <X size={14} />
+          </IconButton>
+        </>
+      }
+    />
   )
 }

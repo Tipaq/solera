@@ -3,7 +3,7 @@ import type { BlameLineDto, DiffFileDto } from '@solera/protocol'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import { relativeDate, shortAge } from '../../../lib/dates'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, cx } from '@solera/ui'
+import { Banner, SegmentedControl, cx } from '@solera/ui'
 import { useBlame, useFileHistory } from './queries'
 import { splitPath } from '../../../lib/paths'
 
@@ -76,8 +76,16 @@ export function HistoryView({
             {dir && `${dir}/`}
           </span>
         </div>
-        <Tab on={!blame} onClick={() => onBlame(false)} label={t('git.history.commits')} />
-        <Tab on={blame} onClick={() => onBlame(true)} label={t('git.history.blame')} />
+        <SegmentedControl
+          label={t('git.history.view')}
+          value={blame ? 'blame' : 'commits'}
+          segments={[
+            { value: 'commits', label: t('git.history.commits') },
+            { value: 'blame', label: t('git.history.blame') },
+          ]}
+          onChange={(view) => onBlame(view === 'blame')}
+          className="shrink-0"
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -231,21 +239,6 @@ function Thread({
   )
 }
 
-function Tab({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={on}
-      className={cx(
-        'shrink-0 rounded-md px-2 py-1 text-micro font-medium',
-        on ? 'bg-accent text-on-accent' : 'text-ink-faint hover:bg-surface-high hover:text-ink',
-      )}
-    >
-      {label}
-    </button>
-  )
-}
 
 function Loading() {
   const t = useTranslate()

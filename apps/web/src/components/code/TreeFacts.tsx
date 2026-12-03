@@ -5,7 +5,7 @@ import { BEHIND_ALERT, PR_TONE, formatBytes, type TreeRow } from '../../lib/code
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 
 /** Un fait en signes, et sa phrase pour un lecteur d'écran : l'infobulle n'existe pas au doigt. */
-function Fact({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+function SignFact({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
     <span title={label}>
       <span aria-hidden className={className}>
@@ -32,29 +32,29 @@ export function TreeFacts({ tree, className }: { tree: TreeRow; className?: stri
       ) : null}
       {tree.root ? null : (
         <span className="inline-flex items-center gap-1">
-          <Fact label={t(`code.drift.ahead.${pluralOf(tree.ahead)}`, { count: tree.ahead })} className="inline-flex items-center">
+          <SignFact label={t(`code.drift.ahead.${pluralOf(tree.ahead)}`, { count: tree.ahead })} className="inline-flex items-center">
             <ArrowUp size={11} />
             {tree.ahead}
-          </Fact>
-          <Fact
+          </SignFact>
+          <SignFact
             label={t(`code.drift.behind.${pluralOf(tree.behind)}`, { count: tree.behind })}
             className={cx('inline-flex items-center', tree.behind > BEHIND_ALERT.tree && 'text-caution')}
           >
             <ArrowDown size={11} />
             {tree.behind}
-          </Fact>
+          </SignFact>
         </span>
       )}
       {tree.uncommitted > 0 ? (
-        <Fact label={t(`code.drift.dirty.${pluralOf(tree.uncommitted)}`, { count: tree.uncommitted })} className="text-caution">
+        <SignFact label={t(`code.drift.dirty.${pluralOf(tree.uncommitted)}`, { count: tree.uncommitted })} className="text-caution">
           ●{tree.uncommitted}
-        </Fact>
+        </SignFact>
       ) : null}
       {tree.sizeBytes !== null ? (
-        <Fact label={t('code.size')} className="inline-flex items-center gap-1">
+        <SignFact label={t('code.size')} className="inline-flex items-center gap-1">
           <HardDrive size={11} />
           {formatBytes(tree.sizeBytes, locale)}
-        </Fact>
+        </SignFact>
       ) : null}
     </span>
   )
