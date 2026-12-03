@@ -24,7 +24,6 @@ import {
   MAX_SCHEDULE_PROMPT_CHARS,
   MIN_CHECK_TIMEOUT_SECONDS,
   MIN_SCHEDULE_DURATION_MINUTES,
-  agentKindSchema,
   resolveActionUrl,
   type ActionSuggestion,
   type ScheduleCadence,
@@ -74,7 +73,8 @@ import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
 import { projectScope } from '../../lib/workspace-scope'
 import { useBranches } from '../../lib/worktrees'
 import { PlacementField } from './served/PlacementField'
-import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
+import { AGENT_LABELS } from '../AgentIcon'
+import { AgentPick } from '../AgentPick'
 import { AutonomousConfinementSelect } from '../Environment'
 import { useAgentSettings } from '../chat/agent-settings'
 import { CheckSection } from '../schedule/CheckSection'
@@ -324,22 +324,12 @@ export function ActionEditor({
             ) : (
               <>
                 <FieldRow label={t('actionEditor.field.cli')}>
-                  <span className="flex flex-wrap gap-1.5" role="group" aria-label={t('actionEditor.field.cli')}>
-                    {agentKindSchema.options.map((agent) => (
-                      <button
-                        key={agent}
-                        type="button"
-                        aria-pressed={state.agent === agent}
-                        onClick={() => set({ agent })}
-                        className={cx(
-                          'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm transition-colors',
-                          state.agent === agent ? 'border-accent bg-accent-wash/40 text-ink' : 'border-line text-ink-soft hover:border-line-strong hover:text-ink',
-                        )}
-                      >
-                        <AgentIcon agent={agent} size={13} /> {AGENT_LABELS[agent]}
-                      </button>
-                    ))}
-                  </span>
+                  <AgentPick
+                    label={t('actionEditor.field.cli')}
+                    agent={state.agent}
+                    onChange={(agent) => set({ agent })}
+                    className="flex flex-wrap"
+                  />
                 </FieldRow>
                 {catalogError ? <Banner tone="caution">{t('composer.catalog.unavailable')}</Banner> : null}
                 <div className="grid gap-4 @min-[30rem]/action:grid-cols-2">

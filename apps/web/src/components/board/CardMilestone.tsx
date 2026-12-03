@@ -17,6 +17,7 @@ import {
 } from '@solera/protocol'
 import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, IconButton, Menu, MenuRadioGroup, MenuRadioItem, Select } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
+import { AgentPick } from '../AgentPick'
 import { useAgentSettings } from '../chat/agent-settings'
 import { AutonomousConfinementSelect } from '../Environment'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
@@ -271,12 +272,7 @@ function LaunchDialog({ card, projectId, onClose }: { card: CardDto; projectId: 
         />
         {Number(concurrency) > MILESTONE_QUOTA_WARNING ? <Banner tone="caution">{t('milestone.quotaWarning', { count: Number(concurrency) })}</Banner> : null}
 
-        <Select
-          label={t('draft.cli.legend')}
-          value={agent}
-          onChange={setAgent}
-          options={agentKindSchema.options.map((value) => ({ value, label: AGENT_LABELS[value], icon: <AgentIcon agent={value} size={16} /> }))}
-        />
+        <AgentPick as="select" label={t('draft.cli.legend')} agent={agent} onChange={setAgent} />
         {catalogError ? <Banner tone="caution">{t('composer.catalog.unavailable')}</Banner> : null}
         {groups.map((group) => (
           <Select key={group.key} label={group.label} value={group.value} options={group.options} onChange={group.onChange} />
