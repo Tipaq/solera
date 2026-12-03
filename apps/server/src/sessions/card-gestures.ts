@@ -220,6 +220,26 @@ function rewriteDescription(db: Db, card: CardRow, description: string, note: st
   })
 }
 
+/** Qui signe une précision : la session par son titre. */
+const precisionAuthor = (title: string) => (title.trim() ? `session « ${title.trim()} »` : 'une session')
+
+/**
+ * La description de la carte une fois la précision ajoutée, ou un refus. Sans écrire :
+ * `update_cards` s'en sert pour tout valider avant son premier geste.
+ */
+export function planPrecision(card: Pick<CardRow, 'description'>, title: string, payload: Record<string, unknown>): { description: string; body: string } {
+  const body = typeof payload.text === 'string' ? payload.text.trim() : ''
+  if (!body) throw new Refusal('Le paramètre `text` est requis.')
+  if (body.length > MAX_PRECISION_CHARS) {
+    throw new Refusal(`Ajout trop long (${body.length} caractères, ${MAX_PRECISION_CHARS} au plus). Le détail va dans une note, ou dans un fichier du dépôt.`)
+  }
+  const description = appendCardPrecision(card.description, { day: today(), author: precisionAuthor(title), body })
+  if (description.length > DESCRIPTION_MAX) {
+    throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec add_card_note.')
+  }
+  return { description, body }
+}
+
 /**
  * Ajoute une précision à la description de sa carte, en fin, dans la section
  * « Précisions », datée et signée. Ce qui précède n'est pas touché.
@@ -230,17 +250,8 @@ export function appendOwnDescription(
   projectId: string,
   payload: Record<string, unknown>,
 ): string {
-  const body = typeof payload.text === 'string' ? payload.text.trim() : ''
-  if (!body) throw new Refusal('Le paramètre `text` est requis.')
-  if (body.length > MAX_PRECISION_CHARS) {
-    throw new Refusal(`Ajout trop long (${body.length} caractères, ${MAX_PRECISION_CHARS} au plus). Le détail va dans une note, ou dans un fichier du dépôt.`)
-  }
   const card = ownCard(db, requester, projectId)
-  const author = requester.title.trim() ? `session « ${requester.title.trim()} »` : 'une session'
-  const description = appendCardPrecision(card.description, { day: today(), author, body })
-  if (description.length > DESCRIPTION_MAX) {
-    throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec add_card_note.')
-  }
+  const { description, body } = planPrecision(card, requester.title, payload)
   const excerpt = clip(body, 200)
   rewriteDescription(db, card, description, `Description complétée, section « Précisions » :\n\n> ${excerpt.replace(/\n/g, '\n> ')}`, requester.id)
   syncCardReferences(db, card, description)
@@ -248,26 +259,19 @@ export function appendOwnDescription(
 }
 
 /**
- * Coche, décoche ou ajoute des sous-tâches à sa carte.
- *
- * Désignées par leur libellé et non par leur rang : l'agent les lit dans `read_card`,
- * où elles sont écrites, et un rang compté de tête serait faux à la première case
- * qu'une personne insère. Deux cases au même libellé se cochent dans l'ordre du texte.
+ * La description de la carte une fois les sous-tâches cochées, décochées ou ajoutées, ou
+ * un refus. Sans écrire, comme `planPrecision`.
  */
-export function editOwnSubtasks(
-  db: Db,
-  requester: ConversationRow,
-  projectId: string,
+export function planSubtaskEdit(
+  card: Pick<CardRow, 'number' | 'description'>,
   payload: Record<string, unknown>,
-): string {
+): { description: string; changed: string[]; add: string[] } {
   const check = labelList(payload.check, 'check')
   const uncheck = labelList(payload.uncheck, 'uncheck')
   const add = labelList(payload.add, 'add')
   if (check.length + uncheck.length + add.length === 0) {
     throw new Refusal('Donne au moins une sous-tâche dans `check`, `uncheck` ou `add`.')
   }
-  const card = ownCard(db, requester, projectId)
-
   let description = card.description
   const changed: string[] = []
   for (const [labels, checked] of [[check, true], [uncheck, false]] as const) {
@@ -291,6 +295,27 @@ export function editOwnSubtasks(
   }
   description = appendSubtasks(description, add)
   if (description.length > DESCRIPTION_MAX) throw new Refusal('La description dépasserait 20 000 caractères.')
+  return { description, changed, add }
+}
+
+/**
+ * Coche, décoche ou ajoute des sous-tâches à sa carte.
+ *
+ * Désignées par leur libellé et non par leur rang : l'agent les lit dans `read_card`,
+ * où elles sont écrites, et un rang compté de tête serait faux à la première case
+ * qu'une personne insère. Deux cases au même libellé se cochent dans l'ordre du texte.
+ */
+export function editOwnSubtasks(
+  db: Db,
+  requester: ConversationRow,
+  projectId: string,
+  payload: Record<string, unknown>,
+): string {
+  // Les paramètres d'abord : ils se refusent même sans carte.
+  const count = ['check', 'uncheck', 'add'].reduce((total, field) => total + labelList(payload[field], field).length, 0)
+  if (count === 0) throw new Refusal('Donne au moins une sous-tâche dans `check`, `uncheck` ou `add`.')
+  const card = ownCard(db, requester, projectId)
+  const { description, changed, add } = planSubtaskEdit(card, payload)
   if (description === card.description) return `Rien à changer : les sous-tâches de #${card.number} sont déjà dans cet état.`
 
   // Cocher se voit dans la barre d'avancement de la carte, et une note par case

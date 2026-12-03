@@ -85,7 +85,10 @@ export const sendSessionMessageTool = defineTool({
     const body = args.body.trim()
     const replyTo = args.reply_to?.trim() || null
     if (!to || !body) return toolText('Les paramètres `to` et `body` sont requis.', true)
-    if (to === BROADCAST) return broadcast(ctx.app.db, self, body)
+    if (to === BROADCAST) {
+      if (replyTo) return toolText('Une annonce ne répond à aucun message : retire `reply_to`, ou écris à la session qui te l’a envoyé.', true)
+      return broadcast(ctx.app.db, self, body)
+    }
     if (body.length > MAX_PEER_MESSAGE_CHARS) {
       return toolText(
         `Message trop long (${body.length} caractères, ${MAX_PEER_MESSAGE_CHARS} au plus). Résume, ou mets le détail dans un fichier et donne son chemin.`,

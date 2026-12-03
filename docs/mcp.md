@@ -78,7 +78,8 @@ lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne d
   `read_session_messages`) : un client hors session n'a pas de tour où être relancé ;
   `read_conversation` avec `wait_seconds` en tient lieu.
 - Les demandes qui attendent le clic d'une personne (`move_conversation`,
-  `update_cards`, `propose_cards`, `request_decision`) et `create_project` : en mode global,
+  `propose_cards`, `request_decision`), `update_cards`, qui en dépose ou range la carte
+  d'une session, et `create_project` : en mode global,
   l'appelant est cette personne. Les familles d'autorisation, qui bornent ce qu'un agent
   fait sans l'utilisateur, ne s'y appliquent donc pas : la barrière est la portée `mcp`
   du jeton.

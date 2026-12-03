@@ -4,9 +4,10 @@ import { cards, conversations } from '@solera/db'
 import { MAX_DRAFT_CARDS, cardColumnSchema, type CardColumn } from '@solera/protocol'
 import { globalVariant } from '../mcp/global.js'
 import { performRequest } from '../mcp/requests.js'
-import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpToolContext } from '../mcp/tools.js'
+import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
 import { AGENT_CARD_COLUMNS, AGENT_CARD_TARGETS, MAX_CARD_CHANGES } from '../sessions/agent-requests.js'
-import { MAX_PRECISION_CHARS, MAX_SUBTASKS, SUBTASK_LABEL_MAX } from '../sessions/card-gestures.js'
+import { MAX_PRECISION_CHARS, MAX_SUBTASKS, planPrecision, planSubtaskEdit, SUBTASK_LABEL_MAX } from '../sessions/card-gestures.js'
+import { Refusal } from '../sessions/refusal.js'
 
 /**
  * Les outils MCP qui écrivent sur le board, servis par le serveur (ADR 0004). Les bornes
@@ -195,12 +196,17 @@ type OwnGesture =
   | { kind: 'edit_subtasks'; payload: { check?: string[]; uncheck?: string[]; add?: string[] } }
   | { kind: 'append_card_description'; payload: { text: string } }
 
-/** La carte de la conversation : son numéro, et sa colonne, qui dit si elle se range seule. */
-function ownCardOf(ctx: McpToolContext): { number: number; column: CardColumn } | null {
+/**
+ * La carte de la conversation : son numéro, sa colonne, qui dit si elle se range seule, et
+ * de quoi valider les gestes sur sa description (`planSubtaskEdit`, `planPrecision`).
+ */
+type OwnCard = { number: number; column: CardColumn; description: string; sessionTitle: string }
+
+function ownCardOf(ctx: McpToolContext): OwnCard | null {
   if (ctx.caller.kind !== 'session') return null
   return (
     ctx.app.db
-      .select({ number: cards.number, column: cards.column })
+      .select({ number: cards.number, column: cards.column, description: cards.description, sessionTitle: conversations.title })
       .from(conversations)
       .innerJoin(cards, eq(cards.id, conversations.cardId))
       .where(eq(conversations.id, ctx.caller.grant.conversationId))
@@ -213,7 +219,7 @@ function ownCardOf(ctx: McpToolContext): { number: number; column: CardColumn } 
  * carte, la colonne quand ni l'arrivée ni le départ ne sont des verdicts, les sous-tâches
  * et les précisions. Le reste attend le clic d'une personne. Rend un refus en texte.
  */
-function splitUpdate(change: CardUpdate, own: { number: number; column: CardColumn } | null): { gestures: OwnGesture[]; filed: FiledChange | null } | string {
+function splitUpdate(change: CardUpdate, own: OwnCard | null): { gestures: OwnGesture[]; filed: FiledChange | null } | string {
   const number = change.card ?? own?.number
   if (number === undefined) {
     return "Cette conversation n'est rattachée à aucune carte : donne `card`, ou rattache-la avec link_card si une carte décrit ton travail."
@@ -332,14 +338,25 @@ export const updateCardsTool = defineTool({
     const own = ownCardOf(ctx)
     const gestures: OwnGesture[] = []
     const filed: FiledChange[] = []
+    const seen = new Set<number>()
     for (const change of changes) {
+      // Deux lignes sur la même carte feraient deux changements appliqués l'un après
+      // l'autre, ou contradictoires dans la même demande.
+      const number = change.card ?? own?.number
+      if (number !== undefined) {
+        if (seen.has(number)) return toolText(`La carte #${number} apparaît deux fois : regroupe ses changements sur une seule ligne.`, true)
+        seen.add(number)
+      }
       const split = splitUpdate(change, own)
       if (typeof split === 'string') return toolText(split, true)
       gestures.push(...split.gestures)
       if (split.filed) filed.push(split.filed)
     }
-    // Vérifié avant le premier geste : refuser la demande après coup laisserait la moitié
-    // de la liste appliquée.
+    // Tout se valide avant d'écrire, pour ne jamais laisser la liste appliquée à moitié :
+    // le droit de proposer, puis les gestes sur la description de sa carte, rejoués à
+    // blanc. La demande se dépose ensuite, avant les gestes : elle ne change rien tant
+    // qu'on n'a pas cliqué, et ses propres refus (une demande qui attend déjà, une
+    // clôture sans PR fusionnée…) arrêtent tout.
     if (filed.length > 0 && !grantedFamilies(ctx.caller, ctx.app).has('cardFiling')) {
       const cardsFiled = filed.map((change) => `#${change.card}`).join(', ')
       return toolText(
@@ -347,24 +364,42 @@ export const updateCardsTool = defineTool({
         true,
       )
     }
+    if (own) {
+      const draft = { number: own.number, description: own.description }
+      try {
+        for (const gesture of gestures) {
+          if (gesture.kind === 'edit_subtasks') draft.description = planSubtaskEdit(draft, gesture.payload).description
+          if (gesture.kind === 'append_card_description') draft.description = planPrecision(draft, own.sessionTitle, gesture.payload).description
+        }
+      } catch (error) {
+        if (error instanceof Refusal) {
+          const more = filed.length > 0 || gestures.length > 1
+          return toolText(more ? `${error.message} Rien n'a été changé.` : error.message, true)
+        }
+        throw error
+      }
+    }
 
     const lines: string[] = []
-    for (const gesture of gestures) {
-      const result = await performRequest(ctx, gesture.kind, gesture.payload)
-      const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
-      if (result.isError) {
-        return toolText([...lines, text, ...(filed.length > 0 || gestures.length > 1 ? ['Le reste n’a pas été fait.'] : [])].join('\n'), true)
-      }
-      lines.push(text)
-    }
     if (filed.length > 0) {
       const result = await performRequest(ctx, 'request_card_change', { changes: filed })
-      const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
-      return toolText([...lines, text].join('\n'), result.isError === true)
+      if (result.isError) return toolText(`${resultText(result)}${gestures.length > 0 ? ' Rien n’a été changé.' : ''}`, true)
+      lines.push(resultText(result))
+    }
+    for (const gesture of gestures) {
+      const result = await performRequest(ctx, gesture.kind, gesture.payload)
+      if (result.isError) {
+        // Ne reste ici qu'une course : une personne qui édite la carte au même moment.
+        const rest = gestures.length > 1 ? ['Le reste de ta carte n’a pas été changé.'] : []
+        return toolText([...lines, resultText(result), ...rest].join('\n'), true)
+      }
+      lines.push(resultText(result))
     }
     return toolText(lines.join('\n'))
   },
 })
+
+const resultText = (result: McpToolResult) => result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
 
 export const CARD_TOOLS = [updateCardsTool, createCardTool, linkCardTool, relateCardsTool, proposeCardsTool]
 

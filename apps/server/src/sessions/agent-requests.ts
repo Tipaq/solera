@@ -203,7 +203,7 @@ const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
 const PROJECTS_PER_HOUR = 1
 
 /**
- * Cartes qu'une seule demande de changement peut porter. L'outil `request_card_change`
+ * Cartes qu'une seule demande de changement peut porter. L'outil `update_cards`
  * (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Une liste existe pour le cas qui a ouvert la carte #54 — treize cartes finies restées
@@ -545,7 +545,7 @@ export class AgentRequests {
     const project = this.requireProject(request.projectId)
     // Après `requireProject`, à la différence des trois ci-dessus : une carte
     // appartient à un projet, et un fil libre n'a aucun board à proposer de ranger.
-    // C'est aussi pourquoi `request_card_change` n'entre pas dans `FREE_THREAD_TOOLS`.
+    // C'est aussi pourquoi `update_cards` n'est pas offert à un fil libre.
     if (request.kind === 'request_card_change') {
       return { text: await this.requestCardChange(request, requester, project, payload) }
     }
@@ -2222,9 +2222,9 @@ export class AgentRequests {
    *
    * La part de #66 « agir sur ce qui se réverse » : l'agent dit où en est son travail en
    * rangeant sa propre carte entre `AGENT_CARD_COLUMNS`. Tout le reste — un verdict, ou
-   * la carte d'une autre session — passe par `request_card_change`, et c'est pourquoi
-   * l'outil n'a pas de paramètre de numéro : il n'y a rien à valider sur une carte qu'il
-   * ne peut pas désigner.
+   * la carte d'une autre session — devient une demande `request_card_change`, et c'est
+   * `update_cards` qui trie : ce genre ne reçoit jamais de numéro de carte, il n'y a rien
+   * à valider sur une carte qu'il ne peut pas désigner.
    *
    * Dans le socle et non dans la famille `cardFiling` : le critère de
    * `packages/protocol/src/agent-config.ts` retient cette famille pour ce qui défait un

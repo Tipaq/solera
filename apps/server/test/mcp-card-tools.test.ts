@@ -227,7 +227,9 @@ test('update_cards : un geste sur sa carte et une demande sur une autre, dans le
     ],
   })
   assert.equal(result.isError, false, result.text)
-  const [moved, filed] = result.text.split('\n')
+  // La demande d'abord : ses refus arrêtent tout avant le premier geste.
+  const lines = result.text.split('\n')
+  const [filed, moved] = [lines[0], lines.at(-1)]
   assert.equal(moved, 'Carte #1 « Carte 1 » passée de « en cours » à « à vérifier ». Une note sur la carte le dit.')
   assert.equal(filed, 'Demande déposée pour #2 : vers « terminé ».')
   const board = h.board()
@@ -260,6 +262,34 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
   assert.match(noFiling.text, /ne peut pas proposer de changement sur #2 .* Rien n'a été changé\.$/)
   assert.deepEqual(h.board(), unchanged)
   assert.equal(h.db.select().from(agentRequests).all().length, 0)
+
+  // Une demande refusée par le service (une autre attend déjà) : ni la demande, ni
+  // le geste sur sa carte, et rien de ses sous-tâches ajouté deux fois si l'agent relance.
+  const author = h.served(scopes.author!)
+  const first = await author.call('update_cards', { changes: [{ card: 2, column: 'done', reason: 'Fusionnée.' }] })
+  assert.equal(first.isError, false, first.text)
+  const waiting = h.board()
+  const pending = await author.call('update_cards', {
+    changes: [{ column: 'review', subtasks: { add: ['Relire'] } }, { card: 3, column: 'abandoned', reason: 'Sans objet.' }],
+  })
+  assert.equal(pending.isError, true)
+  assert.match(pending.text, /déjà une proposition de changement de carte en attente.* Rien n’a été changé\.$/)
+  // Le refus reste tracé, tranché ; seule la première demande attend.
+  assert.deepEqual(h.board().cards, waiting.cards)
+  assert.deepEqual(h.board().awaiting.filter((row) => row.endsWith(':false')), ['request_card_change:false'])
+
+  // Un geste invalide sur sa carte (une sous-tâche inconnue) : la demande n'est pas déposée.
+  const unknown = await h.served(scopes.plain!).call('update_cards', { changes: [{ column: 'review', subtasks: { check: ['Inconnue'] } }] })
+  assert.equal(unknown.isError, true)
+  assert.match(unknown.text, /^Aucune sous-tâche « Inconnue » sur #1\./)
+  assert.deepEqual(h.board().cards, waiting.cards)
+
+  // La même carte deux fois : refusée, plutôt que deux déplacements à la suite.
+  const twice = await author.call('update_cards', { changes: [{ column: 'review' }, { card: 1, subtasks: { add: ['Relire'] } }] })
+  assert.equal(twice.isError, true)
+  assert.match(twice.text, /^La carte #1 apparaît deux fois/)
+  assert.deepEqual(h.board().cards, waiting.cards)
+  h.db.delete(agentRequests).run()
 
   // Seule sur sa carte, la même session range sans la famille.
   const own = await h.served(scopes.plain!).call('update_cards', { changes: [{ column: 'review' }] })

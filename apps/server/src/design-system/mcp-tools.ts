@@ -477,15 +477,21 @@ export const readComponentTool = defineTool({
     if (!id) return toolText('Le paramètre `id` est requis.', true)
     const paths = sessionPaths(ctx.caller)
     const [components, docs] = await Promise.all([designSystemManifest(ctx, paths, 'components'), designSystemManifest(ctx, paths, 'docs')])
-    if ('error' in components) return toolText(components.error, true)
-    const { ds, candidates } = await splitComponents(components, projectScope(ctx).projectId, ctx.signal)
-    const entries = [...ds, ...candidates]
-    const found = entries.find((entry) => entry.id === id) ?? entries.find((entry) => entry.name?.toLowerCase() === id.toLowerCase())
-    if (found) return toolText(await renderComponent(found))
-    // Sans manifeste de pages, le dire : « aucune page » laisserait croire que l'identifiant est faux.
-    if ('error' in docs) return toolText(`Aucun composant « ${id} » dans le design system, et ses pages ne se lisent pas. ${docs.error}`, true)
-    const page = Object.values(docs.data.docs ?? {}).find((entry) => entry.id === id)
-    if (!page) return toolText(`Aucun composant ni page « ${id} » dans le design system. list_components donne les identifiants.`, true)
+    // Chaque manifeste répond pour lui : une page se lit sans manifeste de composants, et
+    // inversement.
+    if (!('error' in components)) {
+      const { ds, candidates } = await splitComponents(components, projectScope(ctx).projectId, ctx.signal)
+      const entries = [...ds, ...candidates]
+      const found = entries.find((entry) => entry.id === id) ?? entries.find((entry) => entry.name?.toLowerCase() === id.toLowerCase())
+      if (found) return toolText(await renderComponent(found))
+    }
+    const page = 'error' in docs ? undefined : Object.values(docs.data.docs ?? {}).find((entry) => entry.id === id)
+    if (!page) {
+      if ('error' in components) return toolText(components.error, true)
+      // Sans manifeste de pages, le dire : « aucune page » laisserait croire que l'identifiant est faux.
+      if ('error' in docs) return toolText(`Aucun composant « ${id} » dans le design system, et ses pages ne se lisent pas. ${docs.error}`, true)
+      return toolText(`Aucun composant ni page « ${id} » dans le design system. list_components donne les identifiants.`, true)
+    }
     return toolText(clipped(`# ${page.title}\n\nSource : ${page.path}\n\n${page.content ?? ''}`, MAX_THREAD_CHARS))
   },
 })
