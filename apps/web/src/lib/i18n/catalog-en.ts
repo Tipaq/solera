@@ -1811,6 +1811,7 @@ export const en = {
   'git.file.history': 'File history',
   'git.file.blame': 'Blame',
   'git.history.pick': 'Open a file’s history from its menu, or pick one here.',
+  'git.history.view': 'History view',
   'git.history.commits': 'Commits',
   'git.history.blame': 'Blame',
   'git.history.count': '{commits} commits · {threads} threads',

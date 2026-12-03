@@ -1,6 +1,5 @@
-import { TooltipButton } from '@solera/ui'
 import { Bot, ChevronLeft, FileCode, FileText, GitCompare, Globe, Search, SquareKanban, SquareTerminal, X, Zap } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
 import type { BackgroundWork } from '../../lib/background'
 import type { EditTurn, TurnCheckpoint } from '../../lib/chat-fold'
@@ -33,6 +32,7 @@ import { useCards } from '../../lib/cards'
 import { toReviewCount } from '../../lib/project-pane'
 import { IconButton, cx } from '@solera/ui'
 import { ActionsPane } from './ActionsPane'
+import { PanelTabButton } from './PanelTabButton'
 import { useTeammates } from '../../lib/teammates'
 import { AgentsPane } from './AgentsPane'
 import { FilesPane } from './FilesPane'
@@ -584,17 +584,17 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
     <>
       {hasWorkspace ? (
         <>
-          <Tab icon={<FileCode size={15} />} label={t('panel.tab.files')} keepLabel={!band}
+          <PanelTabButton icon={<FileCode size={15} />} label={t('panel.tab.files')} keepLabel={!band}
             active={tab === 'files'} onSelect={() => setPanelTab('files')} />
-          <Tab icon={<Search size={15} />} label={t('panel.tab.search')} keepLabel={!band}
+          <PanelTabButton icon={<Search size={15} />} label={t('panel.tab.search')} keepLabel={!band}
             active={tab === 'search'} onSelect={() => setPanelTab('search')} />
           {hasGit ? (
-            <Tab icon={<GitCompare size={15} />} label={t('panel.tab.git')} keepLabel={!band}
+            <PanelTabButton icon={<GitCompare size={15} />} label={t('panel.tab.git')} keepLabel={!band}
               active={tab === 'git'} onSelect={() => setPanelTab('git')} />
           ) : null}
           {showRootViews ? (
             <>
-              <Tab icon={<SquareTerminal size={15} />} label={t('panel.tab.terminals')} keepLabel={!band}
+              <PanelTabButton icon={<SquareTerminal size={15} />} label={t('panel.tab.terminals')} keepLabel={!band}
                 active={tab === 'terminals'} onSelect={() => setPanelTab('terminals')} />
               {projectId ? <ActionsTab projectId={projectId} band={band} active={tab === 'actions'} /> : null}
             </>
@@ -604,11 +604,11 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
       {hasConversation ? (
         <>
           {hasWorkspace ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
-          <Tab icon={<Bot size={15} />} label={t('panel.tab.agents')} keepLabel={!band}
+          <PanelTabButton icon={<Bot size={15} />} label={t('panel.tab.agents')} keepLabel={!band}
             badge={agentBadge} active={tab === 'agents'} onSelect={() => setPanelTab('agents')} />
           {hasWorkspace ? (
-            <Tab icon={<SquareKanban size={15} />} label={t('panel.tab.project')} keepLabel={!band}
-              badge={projectBadge} badgeLabel={(label, count) => t('panel.tab.project.badge', { label, count })}
+            <PanelTabButton icon={<SquareKanban size={15} />} label={t('panel.tab.project')} keepLabel={!band}
+              badge={projectBadge} badgeLabel={t('panel.tab.project.badge', { label: t('panel.tab.project'), count: projectBadge })}
               badgeTone="caution" active={tab === 'project'} onSelect={() => setPanelTab('project')} />
           ) : null}
         </>
@@ -616,14 +616,14 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
       {hasWeb ? (
         <>
           {hasWorkspace || hasConversation ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
-          <Tab icon={<Globe size={15} />} label={t('panel.tab.web')} keepLabel={!band}
+          <PanelTabButton icon={<Globe size={15} />} label={t('panel.tab.web')} keepLabel={!band}
             active={tab === 'web'} onSelect={() => setPanelTab('web')} />
         </>
       ) : null}
       {hasArtifact ? (
         <>
           {hasWorkspace || hasConversation || hasWeb ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
-          <Tab icon={<FileText size={15} />} label={t('panel.tab.artifact')} keepLabel={!band}
+          <PanelTabButton icon={<FileText size={15} />} label={t('panel.tab.artifact')} keepLabel={!band}
             active={tab === 'artifact'} onSelect={() => setPanelTab('artifact')} />
         </>
       ) : null}
@@ -662,69 +662,9 @@ function ActionsTab({ projectId, band, active }: { projectId: string; band: bool
   const t = useTranslate()
   const badge = actionsTabBadge(useActionsStatus(projectId))
   return (
-    <Tab icon={<Zap size={15} />} label={t('panel.tab.actions')} keepLabel={!band}
+    <PanelTabButton icon={<Zap size={15} />} label={t('panel.tab.actions')} keepLabel={!band}
       badge={badge?.count} badgeTone={badge?.tone} active={active} onSelect={() => setPanelTab('actions')}
-      badgeLabel={badge ? (label, count) => t('panel.tab.actions.badge', { label, status: t(badge.countTitle, { count }) }) : undefined} />
+      badgeLabel={badge ? t('panel.tab.actions.badge', { label: t('panel.tab.actions'), status: t(badge.countTitle, { count: badge.count }) }) : undefined} />
   )
 }
 
-function Tab({
-  icon,
-  label,
-  active,
-  badge = 0,
-  badgeLabel,
-  badgeTone = 'accent',
-  keepLabel = false,
-  onSelect,
-}: {
-  icon: ReactNode
-  label: string
-  active: boolean
-  /** Décompte affiché sur l'onglet. Zéro n'affiche rien. */
-  badge?: number
-  /** Ce que le décompte compte, dit au lecteur d'écran. Par défaut, ce qui tourne. */
-  badgeLabel?: (label: string, count: number) => string
-  /** En `caution`, le décompte dit que quelqu'un attend ; en `running`, comme dans la
-      rangée d'un lieu, que quelque chose tourne tout seul. */
-  badgeTone?: 'accent' | 'caution' | 'running'
-  /** Garde son nom à l'étroit quand il est actif : le cas du panneau qui recouvre. */
-  keepLabel?: boolean
-  onSelect: () => void
-}) {
-  const t = useTranslate()
-  return (
-    <TooltipButton
-      type="button"
-      onClick={onSelect}
-      aria-pressed={active}
-      // Le nom reste porté par le bouton même quand il n'est plus écrit : une icône
-      // seule ne dit pas ce qu'elle ouvre, ni à l'œil ni à un lecteur d'écran.
-      aria-label={badge > 0 ? (badgeLabel ? badgeLabel(label, badge) : t('panel.tab.badge', { label, count: badge })) : label}
-      title={label}
-      className={cx(
-        'flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors md:h-8 md:min-w-0 pointer-coarse:h-11 pointer-coarse:min-w-11',
-        active ? 'bg-accent-wash text-ink' : 'text-ink-faint hover:text-ink',
-      )}
-    >
-      <span className="shrink-0">{icon}</span>
-      {/* Jamais cachés par principe : ils tombent quand la place manque, et tous à la
-          fois, pour que la rangée ne change pas de forme à chaque choix. */}
-      <span className={cx(keepLabel && active ? null : '@max-[38rem]:hidden')}>{label}</span>
-      {/* Le décompte, lui, ne se replie jamais : c'est ce qui signale une activité
-          dont on ne verrait sinon aucune trace, l'onglet étant fermé. */}
-      {badge > 0 ? (
-        <span className={cx(
-          'flex size-4 shrink-0 items-center justify-center rounded-full text-micro font-semibold',
-          badgeTone === 'caution'
-            ? 'bg-caution/12 text-caution'
-            : badgeTone === 'running'
-              ? 'bg-positive/12 text-positive'
-              : 'bg-accent text-accent-ink',
-        )}>
-          {badge}
-        </span>
-      ) : null}
-    </TooltipButton>
-  )
-}

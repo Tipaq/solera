@@ -1807,6 +1807,7 @@ export const fr: Catalog = {
   'git.file.history': 'Historique du fichier',
   'git.file.blame': 'Blâme',
   'git.history.pick': 'Ouvre l’historique d’un fichier depuis son menu, ou choisis-en un ici.',
+  'git.history.view': 'Vue de l’historique',
   'git.history.commits': 'Commits',
   'git.history.blame': 'Blâme',
   'git.history.count': '{commits} commits · {threads} fils',
