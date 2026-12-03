@@ -260,6 +260,12 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('turn.started') }),
   z.object({
     type: z.literal('turn.completed'),
+    /**
+     * Depuis #351, l'un de `completed`, `interrupted`, `failed`, `limit`, `refused`,
+     * `permission_denied`, pour les quatre CLI (`toStopReason` du serveur). Reste une
+     * chaîne : les tours journalisés avant gardent le mot natif de leur CLI (`success`,
+     * `end_turn`…), et les webhooks comme l'API v1 le relaient tel quel.
+     */
     stopReason: z.string(),
     costUsd: z.number(),
     inputTokens: z.number(),

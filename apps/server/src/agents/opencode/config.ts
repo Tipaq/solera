@@ -18,8 +18,11 @@ export interface LaunchInputs {
   mcpServers: McpServer[]
   /** Racines de plugin de la bibliothèque de skills ; leurs skills sont sous `skills/`. */
   skillRoots: string[]
-  /** Dossiers hors du répertoire de travail que l'agent lit sans demander. */
-  readableDirs: string[]
+  /**
+   * Dossiers hors du répertoire de travail ouverts sans demander, réglages compris
+   * (voir `extraDirectories`).
+   */
+  extraDirs: string[]
   /**
    * Un chemin de l'hôte tel que le CLI le voit : `/mnt/c/…` dans un dev container sous
    * Windows natif (#152). Les dossiers ci-dessus sont des chemins de l'hôte.
@@ -58,9 +61,9 @@ function toMcpEntry(server: McpServer): McpEntry {
  * générale d'opencode (demander hors du répertoire de travail) reste celle du poste,
  * Solera n'ouvre que ce qu'il fournit lui-même.
  */
-function toPermission({ config, skillRoots, readableDirs, inside }: LaunchInputs): PermissionConfig {
+function toPermission({ config, skillRoots, extraDirs, inside }: LaunchInputs): PermissionConfig {
   const { edit, bash, webfetch } = config.permissions
-  const external = [...config.additionalDirectories, ...skillRoots, ...readableDirs]
+  const external = [...extraDirs, ...skillRoots]
 
   return {
     ...(edit ? { edit } : {}),

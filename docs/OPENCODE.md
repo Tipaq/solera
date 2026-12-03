@@ -55,7 +55,7 @@ se changent à chaud.
 | Réglage Solera | Chez opencode |
 |---|---|
 | Modifications, commandes, accès web | `permission.edit`, `.bash`, `.webfetch` : `ask`, `allow`, `deny`, ou rien (la règle du poste) |
-| Répertoires supplémentaires, pièces jointes, mémoire, skills | `permission.external_directory`, un motif `dossier/**` en `allow` chacun |
+| Dossiers ouverts à l'agent (`extraDirectories` : réglages, worktrees, prototypes, mémoire, pièces jointes) et skills | `permission.external_directory`, un motif `dossier/**` en `allow` chacun |
 | Serveurs MCP du registre, serveur de Solera | `mcp.<nom>`, `local` ou `remote` ; `timeout: 180000` pour le serveur de Solera (voir plus bas) |
 | Bibliothèque de skills | `skills.paths` ; ils apparaissent parmi les commandes en `/` |
 | Consignes tenues dans SOLERA.md | `system` de chaque message ; `OPENCODE_DISABLE_PROJECT_CONFIG=1` masque `AGENTS.md` et `CLAUDE.md` du dépôt |
@@ -87,7 +87,10 @@ Réglages › Consignes du projet le dit dans « Ce que lit chaque CLI »
   suivante, sans passage par `idle`.
 - **Fin de tour** : `session.idle`, envoyé deux fois. À l'interruption il précède la
   clôture des outils en cours, et les demandes de permission restent dans la liste
-  d'opencode sans `permission.replied` : le runner clôt tout lui-même.
+  d'opencode sans `permission.replied`. Le runner ne leur répond donc pas : il les
+  marque réglées par opencode, puis la clôture commune des tours (`TurnGuard`) ferme
+  les outils ouverts et expire les demandes, à `session.idle` ou à l'échéance du
+  garde-fou si `idle` ne vient pas. Une interruption expire les demandes tout de suite.
 - **Fork** : `POST /session/{id}/fork` copie les messages qui précèdent `messageID`, lui
   exclu. Sans `messageID`, tout est copié.
 - **Commandes en `/`** : `POST /session/{id}/command`, qui ne répond qu'à la fin du tour.

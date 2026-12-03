@@ -374,6 +374,9 @@ type SoleraEvent =
   | { type: 'turn.started' }
   | { type: 'turn.completed';    stopReason: string; costUsd: number;
                                  inputTokens: number; outputTokens: number }
+                                 // stopReason : completed | interrupted | failed | limit
+                                 // | refused | permission_denied depuis #351 ; un tour
+                                 // plus ancien garde le mot natif de son CLI.
 
   // Contenu
   | { type: 'message.started';   messageId: string; role: 'user' | 'assistant' }

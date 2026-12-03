@@ -6,7 +6,7 @@ import { basename, dirname, join, posix } from 'node:path'
 import { spawn as spawnPty, type IPty } from 'node-pty'
 import { HOST_CONFINED_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs } from './backend.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, isWithin, realPathOf } from './paths.js'
@@ -127,7 +127,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
    * chemin que l'agent reçoit est celui de la copie. Une image envoyée en ligne n'a pas
    * besoin de chemin : le serveur la lit sur l'hôte.
    */
-  async shareAttachments<T extends { id: string; filename: string; path: string; inlineImage: boolean }>(
+  async shareAttachments<T extends SharedAttachment>(
     attachments: T[],
   ): Promise<T[]> {
     return Promise.all(

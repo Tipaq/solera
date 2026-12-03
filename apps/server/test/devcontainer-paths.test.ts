@@ -203,16 +203,16 @@ test("Codex : un fichier édité ou une image vue dans le conteneur sont ramené
 
 test("OpenCode : configuration en chemins du conteneur, permissions et éditions en chemins de l'hôte", () => {
   const config = toOpencodeConfig({
-    config: { agent: 'opencode', permissions: {}, additionalDirectories: ['/extra'] } as never,
+    config: { agent: 'opencode', permissions: {}, additionalDirectories: [] } as never,
     mcpServers: [],
     skillRoots: ['/skills/global'],
-    readableDirs: ['/attachments'],
+    extraDirs: ['/extra', '/attachments'],
     inside: mounted.pathInside,
   })
   assert.deepEqual(Object.keys(config.permission && typeof config.permission === 'object' ? (config.permission as { external_directory: object }).external_directory : {}), [
     '/mnt/c/extra/**',
-    '/mnt/c/skills/global/**',
     '/mnt/c/attachments/**',
+    '/mnt/c/skills/global/**',
   ])
   assert.deepEqual((config as { skills?: { paths: string[] } }).skills?.paths, ['/mnt/c/skills/global/skills'])
 
