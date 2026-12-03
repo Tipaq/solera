@@ -5,7 +5,7 @@ import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import type { ExecutionEnvironment, ForwardedPortDto } from '@solera/protocol'
+import type { ConfinedServices, ExecutionEnvironment, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -44,6 +44,7 @@ import {
   resolveContainerEnv,
   subPathOf,
   type PodDevcontainer,
+  type PodServices,
   type VolumeMount,
 } from './spec.js'
 
@@ -54,6 +55,8 @@ interface Project {
   workspacePath: string
   /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. */
   memoryLimit?: number | null
+  /** Les services docker-compose d'une session confinée (ADR 0001) ; absent : partagés, le défaut d'un projet. */
+  confinedServices?: ConfinedServices
 }
 
 /** Les réglages propres au cluster, lus de l'environnement du serveur, que le chart pose. */
@@ -233,7 +236,7 @@ export class PodEnvironments {
     if (confined) {
       // Le pod de la session démarre à l'`open` de son fournisseur : ici, on vérifie
       // seulement que le `devcontainer.json` donne une image qu'il sait démarrer.
-      refuseConfinedCompose((await this.devcontainerOf(project)).compose)
+      refuseSharedServices((await this.devcontainerOf(project)).compose, project)
       return
     }
     if (!this.available(project)) {
@@ -545,18 +548,33 @@ export class PodEnvironments {
   private async startEphemeral(spec: EphemeralPodSpec, log: (line: string) => void): Promise<PodEnvironment> {
     const project = spec.project
     let devcontainer: PodDevcontainer
+    let services: PodServices | null = null
     if (spec.environment.where === 'devcontainer') {
       if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
       const read = await this.devcontainerOf(project)
-      refuseConfinedCompose(read.compose)
+      refuseSharedServices(read.compose, project)
       devcontainer = read.devcontainer
+      // Une copie des services à la session (#380) : des volumes vides, rien du projet ni
+      // de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun port.
+      services = read.compose
+        ? podServicesOf(read.compose, {
+            mode: 'copy',
+            devImage: devcontainer.image,
+            workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
+            exists: existsSync,
+            devPorts: [],
+          })
+        : null
+      for (const note of services?.notes ?? []) log(note)
     } else {
       if (!this.settings.hostImage) throw new ContainerRefusal('devcontainer_failed', "Solera does not know its own image: it cannot confine on the host in this cluster.")
       devcontainer = { image: this.settings.hostImage, user: null, containerEnv: {}, remoteEnv: {}, forwardPorts: [], prebuilt: false }
     }
-    // La limite du projet (#310) vaut aussi pour chacun de ses pods confinés ; la réservation
-    // reste celle du chart, que le quota de solera-envs compte pod par pod.
-    const memory = devMemoryOf(project ? this.memoryBudgetOf(project) : Math.min(this.settings.memory.limit, this.settings.memory.max), [], this.settings.memory.request)
+    // La limite du projet (#310) vaut aussi pour chacun de ses pods confinés, services
+    // compris ; la réservation reste celle du chart, que le quota de solera-envs compte
+    // pod par pod.
+    const budget = project ? this.memoryBudgetOf(project) : Math.min(this.settings.memory.limit, this.settings.memory.max)
+    const memory = devMemoryOf(budget, services?.memoryLimits ?? [], this.settings.memory.request)
     const mounts = confinedMounts(spec.plan, { workspaceDir: this.settings.workspaceDir, dataDir: this.paths.data }, this.agents.root)
     for (const path of mounts.skipped) log(`Not mounted in the confined pod: ${path}`)
     await mkdir(this.agents.root, { recursive: true })
@@ -581,8 +599,10 @@ export class PodEnvironments {
       memory,
       workingDir: spec.cwd,
       confined: id,
+      services,
     })
     log(`Creating the confined pod ${name} from ${devcontainer.image} in ${this.namespace}`)
+    if (services && services.names.length > 0) log(`With its own copy of the docker-compose services: ${services.names.join(', ')}`)
     try {
       await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
     } catch (err) {
@@ -810,14 +830,16 @@ export class PodEnvironments {
 }
 
 /**
- * Les services docker-compose d'une session confinée (une copie à elle, ADR 0001) ne
- * sont pas encore dans son pod (#380) : la refuser plutôt que la lancer sans ses bases.
+ * Une session confinée dans le cluster n'a que la copie des services docker-compose
+ * (#380), dans son propre pod : partager ceux du pod du projet demanderait d'ouvrir un
+ * pod à l'autre, ce que la NetworkPolicy de `solera-envs` refuse. Le réglage du projet
+ * (« partagés », son défaut) refuse donc la session plutôt que de la lancer sans ses bases.
  */
-function refuseConfinedCompose(compose: DevcontainerCompose | null): void {
-  if (compose) {
+function refuseSharedServices(compose: DevcontainerCompose | null, project: Project): void {
+  if (compose && (project.confinedServices ?? 'shared') === 'shared') {
     throw new ContainerRefusal(
       'devcontainer_failed',
-      'This dev container starts docker-compose services, which a confined session cannot have in the cluster yet: run this session unconfined.',
+      `This dev container starts docker-compose services, and a confined session cannot share the project's in the cluster: choose "A copy per session" for its docker-compose services in the project settings, or run this session unconfined.`,
     )
   }
 }

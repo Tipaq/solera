@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
-import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
+import type { AgentKind, ConfinedServices, ExecutionEnvironment } from '@solera/protocol'
 import { removeEmptyFile } from '../confined/confined.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
@@ -85,8 +85,11 @@ export function confinedMounts(
 export interface EphemeralPodSpec {
   /** Le confinement demandé : l'hôte confiné (au lieu de bwrap) ou le dev container confiné. */
   environment: ExecutionEnvironment
-  /** Null pour un fil hors projet, confiné sur l'hôte. */
-  project: { id: string; workspacePath: string } | null
+  /**
+   * Null pour un fil hors projet, confiné sur l'hôte. Sa mémoire (#310) et ses services
+   * docker-compose (#380) : absents, ceux par défaut.
+   */
+  project: { id: string; workspacePath: string; memoryLimit?: number | null; confinedServices?: ConfinedServices } | null
   /** Ce que la session ou le terminal voit de Solera : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, au même chemin que dans Solera. */
