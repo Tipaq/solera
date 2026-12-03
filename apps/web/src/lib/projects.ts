@@ -9,7 +9,7 @@ import {
   type ProjectPrototypesDto,
 } from '@solera/protocol'
 import { ApiRequestError, api } from './api'
-import { translate, translateError } from './i18n'
+import { translate } from './i18n'
 
 const PROJECTS_KEY = ['projects']
 
@@ -217,28 +217,9 @@ export function useSetProjectImage() {
         )
       }
 
-      // `fetch` directement, comme pour les pièces jointes : le navigateur compose
-      // lui-même l'en-tête multipart, frontière comprise.
       const body = new FormData()
       body.append('file', image, file.name)
-      const response = await fetch(`/api/projects/${id}/image`, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        body,
-      })
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as {
-          error?: { code: string; message: string; params?: Record<string, string | number> }
-        } | null
-        const error = payload?.error
-        throw new ApiRequestError(
-          response.status,
-          error?.code ?? 'unknown',
-          error
-            ? translateError(error.code, error.message, error.params)
-            : translate('error.http', { status: response.status }),
-        )
-      }
+      await api.upload<void>(`/api/projects/${id}/image`, body, 'PUT')
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: PROJECTS_KEY }),
   })

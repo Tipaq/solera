@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TranscriptionDto } from '@solera/protocol'
-import { ApiRequestError } from './api'
+import { api } from './api'
 import { useAppSettings } from './app-settings'
-import { locale, translate, translateError } from './i18n'
+import { locale, translate } from './i18n'
 
 /**
  * Dictée vocale du composer : enregistrement dans le navigateur, transcription par le
@@ -30,29 +30,7 @@ async function postAudio(path: string, audio: Blob, projectId?: string): Promise
   // Le fichier en dernier : @fastify/multipart ne lit que les champs qui précèdent.
   body.append('file', audio, `dictation.${extension}`)
 
-  const response = await fetch(path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    body,
-  })
-
-  const text = await response.text()
-  const parsed: unknown = text ? JSON.parse(text) : null
-
-  if (!response.ok) {
-    const payload = parsed as {
-      error?: { code: string; message: string; params?: Record<string, string | number> }
-    } | null
-    const error = payload?.error
-    throw new ApiRequestError(
-      response.status,
-      error?.code ?? 'stt_failed',
-      error
-        ? translateError(error.code, error.message, error.params)
-        : translate('error.http', { status: response.status }),
-    )
-  }
-  return parsed
+  return api.upload<unknown>(path, body)
 }
 
 async function requestTranscription(audio: Blob, projectId?: string): Promise<string> {

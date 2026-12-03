@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
-import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact } from '../../lib/artifacts'
+import { artifactText, canShareFiles, downloadArtifact, isImageArtifact, shareArtifact } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
 import { formatBytes } from '../../lib/attachments'
 import { useTranslate } from '../../lib/i18n'
@@ -29,11 +29,7 @@ export function ArtifactPane({ scope }: { scope: string }) {
   const text = artifact !== null && (isTextArtifact(artifact) || kind !== 'none') && artifact.sizeBytes <= TEXT_LIMIT
   const content = useQuery({
     queryKey: ['artifact-text', artifact?.id],
-    queryFn: async () => {
-      const response = await fetch(artifact?.url ?? '', { credentials: 'same-origin' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return response.text()
-    },
+    queryFn: () => artifactText(artifact!),
     enabled: text,
     staleTime: Infinity,
     retry: false,
