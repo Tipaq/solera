@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react'
+import { useState, type MouseEvent } from 'react'
 
 /**
  * Le clic droit sur une ligne de la colonne ouvre son menu « ⋯ » : viser le bouton est
@@ -11,15 +11,16 @@ import type { MouseEvent } from 'react'
  *
  * Au doigt, rien : l'appui long y sert déjà au glissement, et le `⋯` y est toujours
  * visible. Dans un champ de renommage, le menu du navigateur garde son coller.
+ *
+ * `open` et `onOpenChange` vont au `Menu` du `⋯`, `onContextMenu` à la ligne.
  */
-export function openRowMenu(event: MouseEvent<HTMLElement>): void {
-  if (window.matchMedia('(pointer: coarse)').matches) return
-  if (event.target instanceof Element && event.target.closest('input, textarea')) return
-  const button = event.currentTarget.querySelector<HTMLElement>('[data-row-menu]')
-  if (!button) return
-  event.preventDefault()
-  button.focus()
-  // La flèche plutôt qu'Entrée : le déclencheur Radix l'entend comme « ouvrir », jamais
-  // comme « basculer », et un second clic droit ne referme pas le menu.
-  button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+export function useRowMenu() {
+  const [open, setOpen] = useState(false)
+  const onContextMenu = (event: MouseEvent<HTMLElement>) => {
+    if (window.matchMedia('(pointer: coarse)').matches) return
+    if (event.target instanceof Element && event.target.closest('input, textarea')) return
+    event.preventDefault()
+    setOpen(true)
+  }
+  return { open, onOpenChange: setOpen, onContextMenu }
 }

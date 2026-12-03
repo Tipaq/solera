@@ -21,7 +21,7 @@ import { AgentIcon } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
 import { SignalDot, StateDot } from '../chat/Signals'
 import { RenameInput } from './RenameInput'
-import { openRowMenu } from './row-menu'
+import { useRowMenu } from './row-menu'
 import { cx, IconButton, Menu, MenuItem, MenuSeparator } from '@solera/ui'
 
 /**
@@ -63,6 +63,7 @@ export const ConversationLine = memo(function ConversationLine({
   const [editing, setEditing] = useState(false)
   // Tenu ici et non dans le menu, qui démonte son contenu en se refermant.
   const arrange = useArrangeConversation(conversation)
+  const rowMenu = useRowMenu()
   // Le statut du socket prime sur celui de la liste, qui date de son chargement.
   const status = useLiveStatus(conversation.id) ?? conversation.status
   const background = useLiveBackground(conversation.id)
@@ -102,7 +103,7 @@ export const ConversationLine = memo(function ConversationLine({
 
   return (
     <li
-      onContextMenu={openRowMenu}
+      onContextMenu={rowMenu.onContextMenu}
       className={cx(
         // Au doigt, le ⋯ de 44 px touche le bord du conteneur : son centre tombe à
         // l'aplomb du × de la bande, du chevron des projets et des compteurs des lieux.
@@ -196,11 +197,12 @@ export const ConversationLine = memo(function ConversationLine({
         )}
 
         <Menu
+          open={rowMenu.open}
+          onOpenChange={rowMenu.onOpenChange}
           trigger={
             <IconButton
               label={t('shell.conversation.actions')}
               size="sm"
-              data-row-menu
               className="opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
             >
               <MoreHorizontal size={14} />

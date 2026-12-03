@@ -49,7 +49,7 @@ import { AllSessionsLine } from './AllSessionsLine'
 import { ConversationLine } from './ConversationLine'
 import { useSessionBudget } from './fit-budget'
 import { RenameInput } from './RenameInput'
-import { openRowMenu } from './row-menu'
+import { useRowMenu } from './row-menu'
 import {
   cx,
   IconButton,
@@ -348,6 +348,7 @@ function ProjectGroup({
       .map((entry) => threadState({ status: entry.status, busy: entry.running, unread: entry.unread })),
   )
   const [editing, setEditing] = useState(false)
+  const rowMenu = useRowMenu()
 
   /**
    * Seul l'en-tête sert de poignée : des listeners posés sur l'élément entier
@@ -383,7 +384,7 @@ function ProjectGroup({
         {...attributes}
         {...listeners}
         // Sur l'en-tête seul : les conversations dessous ont le leur.
-        onContextMenu={openRowMenu}
+        onContextMenu={rowMenu.onContextMenu}
         className="group flex h-11 items-center gap-0.5 rounded-md pr-1 text-ink transition-colors hover:bg-surface-high md:h-9 pointer-coarse:h-11 pointer-coarse:pr-0"
       >
         {editing ? (
@@ -463,8 +464,10 @@ function ProjectGroup({
           {/* Pour tout le monde, à la différence d'avant #51 : sa première entrée fait
               entrer dans le projet, et au doigt c'est le seul chemin. */}
           <Menu
+            open={rowMenu.open}
+            onOpenChange={rowMenu.onOpenChange}
             trigger={
-              <IconButton label={t('shell.project.actions', { name: project.name })} size="sm" data-row-menu>
+              <IconButton label={t('shell.project.actions', { name: project.name })} size="sm">
                 <MoreHorizontal size={14} />
               </IconButton>
             }
@@ -742,7 +745,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
         {project?.isOwner ? (
           <Menu
             trigger={
-              <IconButton label={t('shell.project.actions', { name })} size="sm" data-row-menu>
+              <IconButton label={t('shell.project.actions', { name })} size="sm">
                 <MoreHorizontal size={14} />
               </IconButton>
             }

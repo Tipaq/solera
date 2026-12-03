@@ -362,8 +362,8 @@ try {
     return route.fulfill({ status: 204 })
   })
   const busyRow = column.getByRole('link', { name: /Session de travail 1(?!\d)/ }).first().locator('xpath=ancestor::li[1]')
-  await busyRow.hover()
-  await busyRow.getByRole('button', { name: 'Actions de la conversation' }).click()
+  // Par le clic droit sur la ligne : il ouvre le même menu que le `⋯`, *Ranger* compris.
+  await busyRow.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Ranger…' }).click()
   await page.getByRole('menuitem', { name: /^Dans / }).first().click()
   const busy = page.getByRole('dialog', { name: 'Un tour est en cours' })
@@ -844,7 +844,7 @@ try {
   const touchFocus = touchColumn.locator('[data-project-focus]')
   await touchFocus.waitFor()
   await touchPage.waitForTimeout(400)
-  const rowMenus = touchColumn.locator('[data-session-list] [data-row-menu]')
+  const rowMenus = touchColumn.locator('[data-session-list] [aria-haspopup="menu"]')
   const rightColumn = [
     ...await centersFromRight(touchColumn.getByRole('button', { name: 'Fermer la navigation', exact: true })),
     ...await centersFromRight(touchFocus.getByRole('button', { name: /^Changer de projet/ })),
@@ -861,7 +861,7 @@ try {
     'pas d’épingle vide au doigt',
   )
   const overlaps = await touchColumn.locator('[data-session-list] > li').evaluateAll((rows) => rows.flatMap((row) => {
-    const menu = row.querySelector('[data-row-menu]')?.getBoundingClientRect()
+    const menu = row.querySelector('[aria-haspopup=menu]')?.getBoundingClientRect()
     return [...row.querySelectorAll('[role=img]')]
       .filter((dot) => menu && dot.getBoundingClientRect().right > menu.left)
       .map(() => row.textContent)
