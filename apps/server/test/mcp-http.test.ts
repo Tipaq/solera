@@ -14,8 +14,8 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerMcpRoutes } from '../src/http/v1/mcp.js'
 
 /**
- * Le pont HTTP du serveur MCP : un vrai process du serveur par session, derrière le
- * jeton d'API. Les outils eux-mêmes sont couverts dans `mcp-global.test.ts`.
+ * Le serveur MCP par HTTP, derrière le jeton d'API : sans état, la portée relue à
+ * chaque requête. Les outils eux-mêmes sont couverts dans `mcp-global.test.ts`.
  */
 
 async function harness(t: TestContext, scopes: ApiScope[] = ['mcp'], projectIds: string[] = []) {
@@ -46,33 +46,29 @@ async function harness(t: TestContext, scopes: ApiScope[] = ['mcp'], projectIds:
   t.after(() => app.close())
 
   let counter = 0
-  const post = (message: object, session?: string, auth = `Bearer ${secret}`) =>
-    app.inject({
-      method: 'POST', url: '/api/v1/mcp',
-      headers: { authorization: auth, ...(session ? { 'mcp-session-id': session } : {}) },
-      payload: message,
-    })
-  const call = async (session: string, name: string, args: object) => {
-    const response = await post({ jsonrpc: '2.0', id: ++counter, method: 'tools/call', params: { name, arguments: args } }, session)
+  const post = (message: object, auth = `Bearer ${secret}`) =>
+    app.inject({ method: 'POST', url: '/api/v1/mcp', headers: { authorization: auth }, payload: message })
+  const call = async (name: string, args: object) => {
+    const response = await post({ jsonrpc: '2.0', id: ++counter, method: 'tools/call', params: { name, arguments: args } })
     assert.equal(response.statusCode, 200, response.body)
     return response.json().result as { content: { text: string }[]; isError?: boolean }
   }
   const initialize = async () => {
     const response = await post({ jsonrpc: '2.0', id: ++counter, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } })
     assert.equal(response.statusCode, 200, response.body)
-    return response.headers['mcp-session-id'] as string
+    return response
   }
-  const remove = (session: string, auth = `Bearer ${secret}`) =>
-    app.inject({ method: 'DELETE', url: '/api/v1/mcp', headers: { authorization: auth, 'mcp-session-id': session } })
-  return { db, dir, app, post, call, initialize, remove }
+  return { db, dir, app, secret, post, call, initialize }
 }
 
-test('MCP HTTP : initialize ouvre une session au nom du compte, bornée à ce qu il voit', async (t) => {
+test('MCP HTTP : initialize répond au nom du compte, borné à ce qu il voit', async (t) => {
   const h = await harness(t)
-  const session = await h.initialize()
-  assert.ok(session)
+  const opened = await h.initialize()
+  assert.equal(opened.json().result.serverInfo.name, 'solera')
+  // Sans état : aucune session à présenter ensuite.
+  assert.equal(opened.headers['mcp-session-id'], undefined)
 
-  const listing = await h.post({ jsonrpc: '2.0', id: 'list', method: 'tools/list' }, session)
+  const listing = await h.post({ jsonrpc: '2.0', id: 'list', method: 'tools/list' })
   const names = (listing.json().result.tools as { name: string }[]).map((tool) => tool.name)
   assert.equal(names[0], 'list_projects')
   // Les outils de session restent ceux d'une session Solera, au nom du compte.
@@ -80,52 +76,55 @@ test('MCP HTTP : initialize ouvre une session au nom du compte, bornée à ce qu
   assert.ok(names.includes('reply_session'))
   assert.ok(!names.includes('notify_when_done'))
 
-  const projects = (await h.call(session, 'list_projects', {})).content[0]!.text
+  const projects = (await h.call('list_projects', {})).content[0]!.text
   assert.match(projects, /mine \(id mine\)/)
   assert.match(projects, /shared \(id shared\)/)
   assert.doesNotMatch(projects, /theirs/)
-  assert.equal((await h.call(session, 'list_cards', { project: 'theirs' })).isError, true)
+  assert.equal((await h.call('list_cards', { project: 'theirs' })).isError, true)
 
   // Une notification n'attend pas de réponse.
-  const notified = await h.post({ jsonrpc: '2.0', method: 'notifications/initialized' }, session)
+  const notified = await h.post({ jsonrpc: '2.0', method: 'notifications/initialized' })
   assert.equal(notified.statusCode, 202)
 
-  const created = await h.call(session, 'write_instructions', { project: 'mine', content: '# Mine' })
+  const created = await h.call('write_instructions', { project: 'mine', content: '# Mine' })
   assert.equal(created.isError, undefined, created.content[0]?.text)
-  assert.match((await h.call(session, 'read_instructions', { project: 'mine' })).content[0]!.text, /# Mine/)
+  assert.match((await h.call('read_instructions', { project: 'mine' })).content[0]!.text, /# Mine/)
 })
 
 test('MCP HTTP : la liste blanche du jeton restreint les projets', async (t) => {
   const h = await harness(t, ['mcp'], ['shared'])
-  const session = await h.initialize()
-  const projects = (await h.call(session, 'list_projects', {})).content[0]!.text
+  const projects = (await h.call('list_projects', {})).content[0]!.text
   assert.match(projects, /1 projet/)
   assert.match(projects, /shared/)
-  assert.equal((await h.call(session, 'list_cards', { project: 'mine' })).isError, true)
+  assert.equal((await h.call('list_cards', { project: 'mine' })).isError, true)
 })
 
-test('MCP HTTP : portée, session et corps sont exigés', async (t) => {
+test('MCP HTTP : portée et jeton sont exigés à chaque requête, pas une session', async (t) => {
   const h = await harness(t, ['projects:read'])
   const refused = await h.post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
   assert.equal(refused.statusCode, 403)
+  assert.equal((await h.post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).statusCode, 403)
 
   const scoped = await harness(t)
-  assert.equal((await scoped.post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).statusCode, 404)
-  assert.equal((await scoped.post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'nope')).statusCode, 404)
+  // Sans `initialize` d'abord : chaque requête se suffit.
+  const listed = await scoped.post({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  assert.equal(listed.statusCode, 200, listed.body)
   assert.equal((await scoped.post([{ jsonrpc: '2.0', id: 1, method: 'ping' }])).statusCode, 400)
-  assert.equal((await scoped.post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, undefined, 'Bearer wrong')).statusCode, 401)
-
-  const session = await scoped.initialize()
-  const other = await harness(t)
-  // Une session ne se présente qu'avec le jeton qui l'a ouverte.
-  assert.equal((await other.post({ jsonrpc: '2.0', id: 1, method: 'ping' }, session)).statusCode, 404)
-  assert.equal((await scoped.remove(session, 'Bearer wrong')).statusCode, 401)
+  assert.equal((await scoped.post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'Bearer wrong')).statusCode, 401)
+  // Un en-tête de session d'avant ne change rien.
+  const stale = await scoped.app.inject({
+    method: 'POST', url: '/api/v1/mcp',
+    headers: { authorization: `Bearer ${scoped.secret}`, 'mcp-session-id': 'old' },
+    payload: { jsonrpc: '2.0', id: 2, method: 'ping' },
+  })
+  assert.equal(stale.statusCode, 200, stale.body)
 })
 
-test('MCP HTTP : fermer la session, puis elle n existe plus', async (t) => {
+test('MCP HTTP : rien à fermer, GET et DELETE répondent 405', async (t) => {
   const h = await harness(t)
-  const session = await h.initialize()
-  assert.equal((await h.post({ jsonrpc: '2.0', id: 1, method: 'ping' }, session)).statusCode, 200)
-  assert.equal((await h.remove(session)).statusCode, 204)
-  assert.equal((await h.post({ jsonrpc: '2.0', id: 2, method: 'ping' }, session)).statusCode, 404)
+  for (const method of ['GET', 'DELETE'] as const) {
+    const response = await h.app.inject({ method, url: '/api/v1/mcp', headers: { authorization: `Bearer ${h.secret}` } })
+    assert.equal(response.statusCode, 405, method)
+    assert.equal((await h.app.inject({ method, url: '/api/v1/mcp', headers: { authorization: 'Bearer wrong' } })).statusCode, 401)
+  }
 })

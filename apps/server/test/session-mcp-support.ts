@@ -9,6 +9,7 @@ import type { Config } from '../src/config.js'
 import { registerAuthHooks } from '../src/http/auth-hooks.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerMcpRoutes } from '../src/http/v1/mcp.js'
+import type { McpTool } from '../src/mcp/tools.js'
 
 /**
  * Le chemin qu'emprunte le CLI d'une session pour joindre le serveur MCP de Solera :
@@ -28,8 +29,14 @@ export interface ListedTool {
   inputSchema: { properties: Record<string, { description?: string }>; required?: string[] }
 }
 
-/** L'application minimale : le garde et le pont, sans le reste du serveur. */
-export async function mcpApp(t: TestContext, db: Db, databasePath: string, tokens = new McpSessionTokens()) {
+/** L'application minimale : le garde et la route MCP, sans le reste du serveur. */
+export async function mcpApp(
+  t: TestContext,
+  db: Db,
+  databasePath: string,
+  tokens = new McpSessionTokens(),
+  tools?: readonly McpTool[],
+) {
   const app = Fastify()
   await app.register(cookie)
   const config = {
@@ -40,20 +47,20 @@ export async function mcpApp(t: TestContext, db: Db, databasePath: string, token
   } as unknown as Config
   registerAuthHooks(app, { db, config }, tokens)
   registerErrorHandler(app)
-  const bridge = registerMcpRoutes(app, { db, config }, tokens)
+  const mcp = registerMcpRoutes(app, { db, config }, tokens, tools)
   t.after(() => app.close())
-  return { app, tokens, bridge }
+  return { app, tokens, mcp }
 }
 
 /** Un client MCP qui présente un jeton, comme le fait un CLI. */
 export function mcpClient(app: FastifyInstance, token: string) {
   let counter = 0
-  let session: string | undefined
-  const post = (message: object, sessionId = session) =>
+  let initialized = false
+  const post = (message: object) =>
     app.inject({
       method: 'POST',
       url: '/api/v1/mcp',
-      headers: { authorization: `Bearer ${token}`, ...(sessionId ? { 'mcp-session-id': sessionId } : {}) },
+      headers: { authorization: `Bearer ${token}` },
       payload: { jsonrpc: '2.0', ...message },
     })
   const initialize = async () => {
@@ -63,11 +70,11 @@ export function mcpClient(app: FastifyInstance, token: string) {
       params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } },
     })
     assert.equal(response.statusCode, 200, response.body)
-    session = response.headers['mcp-session-id'] as string
-    return session
+    initialized = true
+    return response
   }
   const rpc = async (method: string, params?: object) => {
-    if (!session) await initialize()
+    if (!initialized) await initialize()
     const response = await post({ id: ++counter, method, ...(params ? { params } : {}) })
     assert.equal(response.statusCode, 200, response.body)
     return response.json().result
@@ -102,7 +109,7 @@ export function sessionScope(overrides: Partial<McpSessionScope> & { conversatio
 
 /** Un jeton émis pour cette portée, et le client qui le présente. */
 export async function sessionMcp(t: TestContext, db: Db, databasePath: string, scope: McpSessionScope) {
-  const { app, tokens, bridge } = await mcpApp(t, db, databasePath)
+  const { app, tokens, mcp } = await mcpApp(t, db, databasePath)
   const token = tokens.issue(scope.conversationId, scope)
-  return { app, tokens, bridge, token, ...mcpClient(app, token) }
+  return { app, tokens, mcp, token, ...mcpClient(app, token) }
 }

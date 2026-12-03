@@ -130,7 +130,7 @@ test('session : serveur coupé, ni entrée ni jeton', async (t) => {
   assert.equal(revoked, 0)
 })
 
-test('session : le jeton n ouvre que le pont MCP', async (t) => {
+test('session : le jeton n ouvre que la route MCP', async (t) => {
   const { db, dbPath } = await database(t)
   const { app, token, initialize } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
   for (const url of ['/api/projects', '/api/v1/tasks', '/api/v1/projects']) {
@@ -138,58 +138,52 @@ test('session : le jeton n ouvre que le pont MCP', async (t) => {
     assert.equal(response.statusCode, 403, url)
     assert.equal(response.json().error.code, 'session_token_outside_mcp')
   }
-
-  // Une session du pont ne se présente qu'avec le jeton qui l'a ouverte.
-  const session = await initialize()
-  const { secret } = createApiToken(db, {
-    userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
-  })
-  const stolen = await mcpClient(app, secret).post({ id: 1, method: 'ping' }, session)
-  assert.equal(stolen.statusCode, 404)
+  // Sans état : rien qu'un autre jeton pourrait présenter à sa place.
+  assert.equal((await initialize()).headers['mcp-session-id'], undefined)
 })
 
 test('session : révoqué, le jeton ne vaut plus rien et son process s arrête', async (t) => {
   const { db, dbPath } = await database(t)
-  const { tokens, bridge, token, post, initialize, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
-  const session = await initialize()
-  await rpc('ping')
+  const { tokens, mcp, token, post, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
   const owner = `session:${tokens.resolve(token)!.id}`
-  assert.ok(bridge.lookup(session, owner))
+  await rpc('ping')
+  assert.equal(mcp.relay.running(owner), false, 'ping ne lance pas l ancien serveur')
+  await rpc('tools/list')
+  assert.ok(mcp.relay.running(owner))
 
   // Détaché, il vaut encore pour le CLI qui finit de s'arrêter, mais un runner relancé
   // entre-temps en reçoit un autre.
   const revoke = tokens.detach('conv')
   const relaunched = tokens.issue('conv', sessionScope({ projectId: 'project', conversationId: 'conv' }))
   assert.notEqual(relaunched, token)
-  assert.equal((await post({ id: 2, method: 'ping' }, session)).statusCode, 200)
+  assert.equal((await post({ id: 2, method: 'tools/list' })).statusCode, 200)
 
   revoke()
   assert.equal(tokens.resolve(token), null)
-  assert.equal(bridge.lookup(session, owner), null, 'le process du pont est arrêté')
+  assert.equal(mcp.relay.running(owner), false, 'le process du relais est arrêté')
   assert.ok(tokens.resolve(relaunched), 'le jeton du runner relancé survit')
-  const refused = await post({ id: 3, method: 'ping' }, session)
+  const refused = await post({ id: 3, method: 'ping' })
   assert.equal(refused.statusCode, 401)
 })
 
-test('session : le délai d inactivité du pont ne vaut que pour les jetons d API', async (t) => {
+test('session : un process resté inactif s arrête, et repart au prochain appel', async (t) => {
   const { db, dbPath } = await database(t)
-  const { app, bridge, tokens, token, initialize, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
-  const session = await initialize()
+  const { app, mcp, tokens, token, toolNames } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
   const owner = `session:${tokens.resolve(token)!.id}`
-
   const { secret } = createApiToken(db, {
     userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
   })
   const external = mcpClient(app, secret)
-  const externalSession = await external.initialize()
+  await external.toolNames()
   const apiToken = db.select().from(apiTokens).all()[0]!
+  const before = await toolNames()
 
-  // Un long tour sans appel à `solera`, ou un runner au repos plus d'une demi-heure :
-  // le process de la session doit être encore là au prochain appel.
-  bridge.reap(Date.now() + 31 * 60 * 1000)
-  assert.ok(bridge.lookup(session, owner), 'la session du runner survit')
-  assert.equal(bridge.lookup(externalSession, apiToken.id), null, 'le client extérieur rouvrira')
-  await rpc('ping')
+  // Le client ne présente aucune session : arrêter le process ne lui retire rien.
+  mcp.relay.reap(Date.now() + 31 * 60 * 1000)
+  assert.equal(mcp.relay.running(owner), false)
+  assert.equal(mcp.relay.running(apiToken.id), false)
+  assert.deepEqual(await toolNames(), before)
+  assert.ok(mcp.relay.running(owner))
 })
 
 test('session : la portée suit le jeton, pas la requête', async (t) => {

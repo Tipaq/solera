@@ -27,7 +27,7 @@ session » plus bas.
 | `SOLERA_MCP_CONVERSATION` | conversation courante | idem | **absent** |
 | `SOLERA_MCP_USER` | — | — | compte au nom duquel écrire ; facultatif si la base n'a qu'un compte |
 | `SOLERA_MCP_MEMORY` | dossier de mémoire du projet | celui du compte | racine de la mémoire (`memory/` à côté de la base par défaut) ; vide, mémoire refusée |
-| `SOLERA_MCP_PROJECTS` | — | — | liste blanche d'identifiants, séparés par des virgules ; posée par le pont HTTP d'après le jeton |
+| `SOLERA_MCP_PROJECTS` | — | — | liste blanche d'identifiants, séparés par des virgules ; posée par le relais d'après le jeton |
 
 **Le mode global s'ouvre par un drapeau, jamais par l'absence de projet.** Une
 conversation sans projet est un *fil libre*, qui n'expose que la mémoire du compte et
@@ -111,21 +111,28 @@ d'elle, pas même son titre.
 
 `POST /api/v1/mcp`, transport « streamable HTTP » de MCP, derrière un jeton d'API qui
 porte la portée **`mcp`** (Réglages → API et MCP, « Créer un jeton MCP », qui affiche
-aussi le guide de branchement avec le jeton dedans). Le pont
-(`apps/server/src/http/v1/mcp.ts`) ne réimplémente aucun outil : chaque session HTTP est
-un process du serveur en mode global, au nom du compte du jeton et borné à la liste de
-projets du jeton s'il en a une, et chaque message JSON-RPC lui est transmis.
+aussi le guide de branchement avec le jeton dedans). Le serveur répond lui-même, avec le
+SDK officiel v2 (`apps/server/src/mcp/server.ts`, ADR 0004) : sans état, une instance
+par requête, la portée relue sur le jeton à chaque fois. Le jeton d'API ouvre le mode
+global, au nom du compte du jeton et borné à la liste de projets du jeton s'il en a une.
 
-- `initialize` ouvre la session et rend un en-tête `Mcp-Session-Id`, à présenter
-  ensuite ; sans lui, ou après trente minutes sans requête, `404` : le client
-  recommence par `initialize`. `DELETE` ferme la session.
-- Toujours une réponse JSON, jamais un flux SSE ; `GET` répond `405`.
-- Au plus quatre sessions par jeton ; au-delà, la plus ancienne est fermée.
+- Les clients 2026-07-28 (sans `initialize`) et 2025 (avec `initialize`) sont servis
+  sur la même route. Aucun `Mcp-Session-Id` n'est émis, et celui qu'un client présente
+  est ignoré ; `GET` et `DELETE` répondent `405`.
+- Réponse JSON, ou flux SSE quand le client l'accepte et qu'un message précède le
+  résultat. Un client qui n'accepte pas `text/event-stream` reçoit toujours du JSON.
+- Un en-tête `Origin` qui n'est pas celui d'une page de la machine est refusé (`403`) :
+  un CLI n'en envoie pas.
 - La mémoire suit l'interrupteur de l'instance `mcp.agentMemory`.
+
+Pendant le portage, un outil que le serveur ne sert pas encore lui-même part à l'ancien
+`solera-mcp.mjs` (`mcp/legacy-relay.ts`) : un process par jeton, lancé au premier appel
+qui en a besoin, arrêté à la révocation du jeton ou après trente minutes sans appel.
+`mcp/catalog.ts` liste les outils portés.
 
 L'adresse est celle par laquelle on ouvre Solera. Depuis un autre appareil, c'est
 l'adresse privée de l'instance, Tailscale d'ordinaire ([remote-access.md](remote-access.md)) :
-le pont n'ouvre aucun port de plus.
+la route n'ouvre aucun port de plus.
 
 Claude Code :
 
@@ -156,13 +163,14 @@ brouillons, état du design system), en reçoit un jeton `solera_mcp_…` de
 CLI (Claude, Codex, OpenCode, Grok) savent faire du MCP en HTTP streamable : il n'y a pas
 de passerelle stdio.
 
-- Le jeton n'ouvre que `/api/v1/mcp` (`403` ailleurs) et n'appartient à aucun compte : le
-  process que le pont lance sert la conversation, avec exactement les variables de la
-  colonne « Conversation » ou « Fil libre » ci-dessus (`sessionScopeEnv`).
+- Le jeton n'ouvre que `/api/v1/mcp` (`403` ailleurs) et n'appartient à aucun compte :
+  ses familles d'autorisation filtrent le catalogue, et le process du relais sert la
+  conversation avec exactement les variables de la colonne « Conversation » ou « Fil
+  libre » ci-dessus (`sessionScopeEnv`).
 - Le même jeton tant que la portée ne change pas, un autre sinon : les runners comparent
   les serveurs résolus pour décider d'une relance.
-- En mémoire seulement. Il est révoqué à l'arrêt du runner, et les process qu'il a
-  ouverts s'arrêtent avec lui ; un redémarrage du serveur les emporte tous.
+- En mémoire seulement. Il est révoqué à l'arrêt du runner, et le process du relais
+  qu'il a ouvert s'arrête avec lui ; un redémarrage du serveur les emporte tous.
 - L'adresse vient de `soleraUrlForAgents` (`instance/agent-url.ts`) : la boucle locale
   quand le serveur écoute partout, son adresse d'écoute sinon, ou `server.agent_url`
   (`SOLERA_AGENT_URL`) pour l'imposer. Un CLI dans un conteneur aura besoin de
@@ -185,13 +193,17 @@ claude mcp add --scope user solera \
 - `GLOBAL`, `selectProject`, `globalTools` et `callGlobalTool` dans `solera-mcp.mjs` : le
   projet est un état du process posé au début de chaque appel, et les appels sont
   traités un par un pour qu'ils ne se chevauchent pas.
-- `http/v1/mcp.ts` : le pont HTTP, un process par session, portée `mcp` des jetons d'API
-  ou portée d'une conversation pour les jetons de session.
+- `http/v1/mcp.ts` : la route, qui tire l'appelant du jeton de chaque requête (portée `mcp` des
+  jetons d'API, ou portée d'une conversation pour les jetons de session).
+- `mcp/server.ts` : le serveur MCP sur le SDK v2, qui sert les outils portés et relaie
+  les autres ; `mcp/tools.ts` : `defineTool` et les familles d'autorisation ;
+  `mcp/legacy-relay.ts` : le relais vers le `.mjs` ; `mcp/event-loop-watch.ts` : tout
+  blocage de la boucle au-delà de 100 ms est journalisé avec les outils en cours.
 - `agents/mcp-session-tokens.ts` et `http/auth-hooks.ts` : les jetons de session, et le
-  garde qui ne leur ouvre que le pont.
+  garde qui ne leur ouvre que la route MCP.
 - `agent_requests.user_id` (migration 0050) : une demande à conversation vide porte le
   compte pour qui agir ; `AgentRequests.handleGlobal` et `principal` en font un
   demandeur sans session.
-- Tests : `apps/server/test/mcp-global.test.ts`, `mcp-http.test.ts` et
-  `mcp-session.test.ts` ; `session-mcp-support.ts` fait passer les tests de portée
-  par le jeton et le pont.
+- Tests : `apps/server/test/mcp-global.test.ts`, `mcp-http.test.ts`,
+  `mcp-session.test.ts` et `mcp-server.test.ts` ; `session-mcp-support.ts` fait passer
+  les tests de portée par le jeton et la route.
