@@ -26,6 +26,7 @@ import {
   type McpServerStatus,
   type PlanFollowUpOption,
 } from '@solera/protocol'
+import { errorMessage } from '../../text.js'
 import { failedStatuses } from '../mcp-registry.js'
 import { sdkExecutable } from '../launch.js'
 import { claudeSpawner, type ClaudeSpawner } from './spawn.js'
@@ -365,7 +366,7 @@ export class ClaudeRunner implements AgentRunner {
               type: 'error',
               code: 'runner_failed',
               // La fin du stderr avec : c'est elle qui dit pourquoi le CLI est mort.
-              message: this.spawner ? this.spawner.explain(err).message : err instanceof Error ? err.message : String(err),
+              message: this.spawner ? this.spawner.explain(err).message : errorMessage(err),
               recoverable: false,
             },
       )
@@ -1082,7 +1083,7 @@ export class ClaudeRunner implements AgentRunner {
       // Un inventaire manquant ne justifie pas de faire tomber la session : la
       // conversation reste utilisable, seul l'écran d'état est en retard.
       process.stderr.write(
-        `[claude ${this.conversationId}] inventaire MCP indisponible : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[claude ${this.conversationId}] inventaire MCP indisponible : ${errorMessage(err)}\n`,
       )
     }
   }
@@ -1103,7 +1104,7 @@ export class ClaudeRunner implements AgentRunner {
       // Une liste manquante ne coûte que l'aide à la saisie : une commande tapée en
       // entier part quand même. Rien qui justifie de faire tomber la session.
       process.stderr.write(
-        `[claude ${this.conversationId}] commandes indisponibles : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[claude ${this.conversationId}] commandes indisponibles : ${errorMessage(err)}\n`,
       )
     }
   }

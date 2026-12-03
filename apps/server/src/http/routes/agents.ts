@@ -17,6 +17,7 @@ import type { CodexAccountHomes } from '../../codex-accounts/homes.js'
 import type { CodexAccountStore } from '../../codex-accounts/store.js'
 import type { GrokAccountHomes } from '../../grok-accounts/homes.js'
 import type { GrokAccountStore } from '../../grok-accounts/store.js'
+import { errorMessage } from '../../text.js'
 import { projectCwd } from '../../workspace.js'
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
@@ -41,7 +42,7 @@ function cliUnavailable(
 ): HttpError {
   return new HttpError(502, code, message, {
     label: adapter.label,
-    error: err instanceof Error ? err.message : String(err),
+    error: errorMessage(err),
   })
 }
 

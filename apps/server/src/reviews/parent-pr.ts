@@ -5,6 +5,7 @@ import type { CardBranchPrDto } from '@solera/protocol'
 import { addCardNote } from '../cards/notes.js'
 import type { AppContext } from '../http/context.js'
 import type { Notifications } from '../notifications/dispatcher.js'
+import { errorMessage } from '../text.js'
 import { defaultBase } from '../worktrees/assess.js'
 import type { Forge, PullRequest } from './forge.js'
 import { PullRequestNotReady, mergeReadyPullRequest } from './merge.js'
@@ -180,7 +181,7 @@ export class ParentPullRequests {
         )
       }
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
+      const reason = errorMessage(err)
       // La note ne part qu'au premier échec : la suivante tous les quarts d'heure ferait
       // d'une forge en panne un fil de bruit sur la carte.
       if (!this.retryAt.has(parent.id)) this.note(parent.id, `PR de \`${branch}\` vers \`${base}\` impossible à ouvrir : ${reason}`)

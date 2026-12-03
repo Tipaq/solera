@@ -14,6 +14,7 @@ import {
 } from '@solera/protocol'
 import { git, GIT_NETWORK_TIMEOUT_MS, GitError, gitMessage, gitResult } from '../git/exec.js'
 import { badRequest, conflict, notFound } from '../http/errors.js'
+import { errorMessage } from '../text.js'
 import { compatNotes } from './compat.js'
 import { parseSkillMarkdown } from './frontmatter.js'
 import { CURRENT_VERSION } from '../update/version.js'
@@ -241,7 +242,7 @@ export class SkillSources implements SourceCatalogReader {
       this.db.update(skillSources).set(next).where(eq(skillSources.id, row.id)).run()
       return next
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       this.db
         .update(skillSources)
         .set({ lastError: message, updatedAt: Date.now() })

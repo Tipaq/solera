@@ -1,6 +1,7 @@
 import type { FastifyError, FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
 import { GitError } from '../git/exec.js'
+import { errorMessage } from '../text.js'
 
 /**
  * Erreur destinée au client, sous la forme `{ code, params?, message }`.
@@ -37,7 +38,7 @@ export function describeHttpError(err: unknown): string {
   if (err instanceof HttpError) {
     return err.message.replace(/\{(\w+)\}/g, (_, key: string) => String(err.params?.[key] ?? key))
   }
-  return err instanceof Error ? err.message : String(err)
+  return errorMessage(err)
 }
 
 export const badRequest = (code: string, message: string, params?: Params) =>

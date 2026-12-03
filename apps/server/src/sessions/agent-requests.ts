@@ -87,7 +87,7 @@ import { moveConversation, planSessionCarry } from '../conversations/move.js'
 import { conversationVisibleTo, inProject } from '../conversations/scope.js'
 import type { EventLog } from '../events/event-log.js'
 import { readGitStatus } from '../git.js'
-import { DecisionRefusal, type DecisionDeposit, type Decisions } from '../decisions/decisions.js'
+import type { DecisionDeposit, Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
 import { describeHttpError, HttpError } from '../http/errors.js'
 import { Refusal } from './refusal.js'
@@ -2372,12 +2372,7 @@ export class AgentRequests {
     }
     const project = this.requireProject(requester.projectId)
     if (!this.decisions) throw new Refusal('Les décisions ne sont pas disponibles sur ce serveur.')
-    try {
-      return this.decisions.request(request, requester, project, payload, policy === 'auto')
-    } catch (err) {
-      if (err instanceof DecisionRefusal) throw new Refusal(err.message)
-      throw err
-    }
+    return this.decisions.request(request, requester, project, payload, policy === 'auto')
   }
 
   // --- actions -------------------------------------------------------------------

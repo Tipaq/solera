@@ -14,6 +14,7 @@ import {
 import { credentialEnv } from '../../git-credential/helper.js'
 import { impactOf, perform, readStashDetails, readWriteState, serialized, UndoJournal, type FailedBranch } from '../../git-write.js'
 import { requireVisibleProject } from '../../projects/scope.js'
+import { errorMessage } from '../../text.js'
 import { triageBranchCleanup } from '../../worktrees/branch-cleanup.js'
 import type { AppContext } from '../context.js'
 import { badRequest, conflict, forbidden } from '../errors.js'
@@ -244,7 +245,7 @@ export function registerGitActionRoutes(
         journal.record(repo, outcome.undo)
         failed = outcome.failed ?? []
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
+        const message = errorMessage(err)
         failed = deletable.map((name) => ({ name, message }))
       }
       const lost = new Set(failed.map((branch) => branch.name))

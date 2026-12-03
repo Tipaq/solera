@@ -7,6 +7,7 @@ import type {
   RequestId,
 } from '@solera/codex-bindings'
 import type { EnvironmentProvider } from '../../environments/provider.js'
+import { errorMessage } from '../../text.js'
 
 /**
  * Méthodes et paramètres tirés de l'union générée : un nom de méthode inexistant ou
@@ -174,7 +175,7 @@ export class CodexAppServerClient {
       this.write({
         jsonrpc: '2.0',
         id,
-        error: { code: err instanceof CodexRpcError ? err.code : -32000, message: err instanceof Error ? err.message : String(err) },
+        error: { code: err instanceof CodexRpcError ? err.code : -32000, message: errorMessage(err) },
       })
     }
   }

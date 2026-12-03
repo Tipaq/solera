@@ -10,6 +10,7 @@ import type { Config } from './config.js'
 import { HttpError, badRequest, notFound } from './http/errors.js'
 import { canSeeProject, requireVisibleProject } from './projects/scope.js'
 import { vaultRoot } from './settings/app-settings.js'
+import { errorMessage } from './text.js'
 import { directoryGone, markWorktreeGone, workingDirectoryMissing } from './worktrees/gone.js'
 
 /**
@@ -282,7 +283,7 @@ export async function createEntry(
   } catch (err) {
     throw new HttpError(400, 'create_failed', 'Could not create {name}: {reason}.', {
       name,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 
@@ -345,7 +346,7 @@ export async function writeUpload(
     if (onTooLarge()) tooLarge()
     throw new HttpError(400, 'upload_failed', 'Could not write {path}: {reason}.', {
       path: relativePath,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 }
@@ -380,7 +381,7 @@ export async function moveEntry(root: string, from: string, to: string): Promise
     throw new HttpError(400, 'move_failed', 'Could not move {from} to {to}: {reason}.', {
       from,
       to,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 }
@@ -459,7 +460,7 @@ export async function copyEntry(root: string, from: string, toParent: string): P
       }
       throw new HttpError(400, 'copy_failed', 'Could not copy {from}: {reason}.', {
         from,
-        reason: err instanceof Error ? err.message : String(err),
+        reason: errorMessage(err),
       })
     }
 
@@ -484,7 +485,7 @@ export async function deleteEntry(root: string, relativePath: string): Promise<v
   } catch (err) {
     throw new HttpError(400, 'delete_failed', 'Could not delete {path}: {reason}.', {
       path: relativePath,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 }
@@ -613,7 +614,7 @@ export async function listDirectory(root: string, relativePath: string): Promise
   } catch (err) {
     throw new HttpError(404, 'directory_unreadable', 'Directory {path} is unreadable: {reason}.', {
       path: relativePath,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 

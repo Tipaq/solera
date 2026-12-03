@@ -19,6 +19,7 @@ import { readProcessHost } from '../../services/ownership.js'
 import { processOrigins } from '../../services/origins.js'
 import { serviceProcessScanner, stopServiceProcess, type ServiceProcess } from '../../services/processes.js'
 import { readSystemLoad } from '../../services/system.js'
+import { errorMessage } from '../../text.js'
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
 import { requireUser } from '../require-user.js'
@@ -261,7 +262,7 @@ export function registerServiceRoutes(
     try {
       await controlEnvironment(scanned, action as ServiceEnvironmentAction)
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       throw new HttpError(409, 'service_environment_failed', message, { message })
     }
     inventory.invalidate()
@@ -339,7 +340,7 @@ export function registerServiceRoutes(
     try {
       await controlServiceApp(app.unit, action as ServiceAppAction)
     } catch (err) {
-      throw new HttpError(409, 'service_app_failed', `systemd refused: ${err instanceof Error ? err.message : String(err)}`)
+      throw new HttpError(409, 'service_app_failed', `systemd refused: ${errorMessage(err)}`)
     }
     return reply.status(202).send({ accepted: true })
   })

@@ -3,6 +3,7 @@ import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { claudeAccounts, type Db } from '@solera/db'
 import { claudeAccountName, claudeSecretKind, type ClaudeAccount, type ClaudeAccountKind } from '@solera/protocol'
 import { decryptValue, encryptValue } from '../secrets/cipher.js'
+import { errorMessage } from '../text.js'
 import type { ClaudeAccountGauges } from './gauges.js'
 
 /**
@@ -141,7 +142,7 @@ export class ClaudeAccountStore {
     } catch (err) {
       throw new Error(
         `Le secret du compte Claude « ${label} » n'a pas pu être déchiffré : ` +
-          `${err instanceof Error ? err.message : String(err)}. ` +
+          `${errorMessage(err)}. ` +
           'La clé de chiffrement ne correspond pas à la base, ou la ligne a été modifiée.',
       )
     }

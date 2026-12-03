@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import webpush from 'web-push'
 import { pushSubscriptions, type Db } from '@solera/db'
 import type { PushDeliveryDto, PushDeviceDto, PushPayload, PushServiceKind, PushTestDto } from '@solera/protocol'
+import { errorMessage } from '../text.js'
 
 /**
  * Notifications Web Push.
@@ -306,5 +307,5 @@ function pushFailureReason(err: unknown): string {
     }
     return body.trim().slice(0, 200)
   }
-  return (err instanceof Error ? err.message : String(err)).slice(0, 200)
+  return (errorMessage(err)).slice(0, 200)
 }

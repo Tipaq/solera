@@ -7,6 +7,7 @@ import {
 import { visibleProject } from '../projects/scope.js'
 import { TerminalError, type TerminalManager } from '../terminals/terminal-manager.js'
 import type { AppContext } from '../http/context.js'
+import { errorMessage } from '../text.js'
 
 /**
  * Socket du terminal, séparée de celle du journal.
@@ -55,7 +56,7 @@ export function registerTerminalHub(
         })
       } catch (err) {
         const code = err instanceof TerminalError ? err.code : 'terminal_unavailable'
-        send({ t: 'error', code, message: err instanceof Error ? err.message : String(err) })
+        send({ t: 'error', code, message: errorMessage(err) })
         socket.close()
         return
       }

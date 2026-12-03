@@ -16,6 +16,7 @@ import { createCard } from '../cards/create.js'
 import { recordCardMove } from '../cards/moves.js'
 import { setCardParent } from '../cards/tree.js'
 import { postSessionMessage } from '../sessions/messages.js'
+import { errorMessage } from '../text.js'
 import type { ExternalComment, ExternalIssue, IssueAdapter } from './adapter.js'
 import { repositoryOf } from './links.js'
 
@@ -141,7 +142,7 @@ export class IssueSources {
         .where(eq(issueSources.projectId, source.projectId))
         .run()
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       this.logger?.warn({ err, project: source.projectId }, 'lecture des issues en echec')
       this.db
         .update(issueSources)
@@ -320,7 +321,7 @@ export class IssueSources {
         .where(and(eq(cardIssues.cardId, link.cardId), eq(cardIssues.pending, pending)))
         .run()
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       this.logger?.warn({ err, card: link.cardId }, "ecriture de l'etat de l'issue en echec")
       this.retryAt.set(link.cardId, Date.now() + PUSH_RETRY_MS)
       this.db.update(cardIssues).set({ pushError: message }).where(eq(cardIssues.cardId, link.cardId)).run()

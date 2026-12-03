@@ -23,6 +23,7 @@ import {
 } from './git-rebase.js'
 import { git, GIT_NETWORK_TIMEOUT_MS, GitError } from './git/exec.js'
 import { fromPrefix, MAX_DIFF_BYTES, parseNumstat, PATCH_FLAGS, readPrefix, relativePatch } from './git.js'
+import { errorMessage } from './text.js'
 
 /**
  * Ce que la vue Git **écrit** dans le dépôt, et ce qu'elle doit savoir avant d'écrire.
@@ -688,7 +689,7 @@ export async function perform(
           await git(cwd, ['branch', '-D', name])
           deleted.push({ name, hash })
         } catch (err) {
-          failed.push({ name, message: err instanceof Error ? err.message : String(err) })
+          failed.push({ name, message: errorMessage(err) })
         }
       }
       if (deleted.length === 0) throw new GitError(failed[0]?.message ?? 'No branch was deleted.')
@@ -1001,7 +1002,7 @@ async function interrupted(
       await forgetMessages(cwd)
       throw err
     }
-    return err instanceof Error ? err.message : String(err)
+    return errorMessage(err)
   }
 }
 

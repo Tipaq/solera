@@ -9,6 +9,7 @@ import {
 import { repositoryOf } from '../../issues/links.js'
 import type { IssueSources } from '../../issues/service.js'
 import { requireVisibleProject } from '../../projects/scope.js'
+import { errorMessage } from '../../text.js'
 import type { AppContext } from '../context.js'
 import { badRequest, forbidden, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
@@ -140,7 +141,7 @@ export function registerIssueRoutes(app: FastifyInstance, ctx: AppContext, issue
         error: null,
       }
     } catch (err) {
-      return { comments: [], error: err instanceof Error ? err.message : String(err) }
+      return { comments: [], error: errorMessage(err) }
     }
   })
 }

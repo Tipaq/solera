@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { errorMessage } from '../../text.js'
 import { agentProcessEnv } from '../process-env.js'
 import {
   CLI_DEFAULT,
@@ -307,7 +308,7 @@ export class CodexRunner implements AgentRunner {
       onNotification: (method, params) => {
         try { this.translate(method, params) }
         catch (error) {
-          this.notice('translation_failed', `Impossible de lire l'événement Codex ${method} : ${error instanceof Error ? error.message : String(error)}`, 'warning', params)
+          this.notice('translation_failed', `Impossible de lire l'événement Codex ${method} : ${errorMessage(error)}`, 'warning', params)
         }
       },
       onServerRequest: (method, params, id) => this.handleServerRequest(method, params, id),
@@ -435,7 +436,7 @@ export class CodexRunner implements AgentRunner {
       // Sans inventaire, le composer ne propose rien et le reste de la conversation
       // fonctionne : rien qui justifie de faire tomber la session.
       process.stderr.write(
-        `[codex ${this.conversationId}] compétences indisponibles : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[codex ${this.conversationId}] compétences indisponibles : ${errorMessage(err)}\n`,
       )
     }
   }
@@ -496,7 +497,7 @@ export class CodexRunner implements AgentRunner {
       // Le thread reste utilisable sans son inventaire : seul l'écran d'état est en
       // retard, et la prochaine annonce de démarrage le rattrapera.
       process.stderr.write(
-        `[codex ${this.conversationId}] inventaire MCP indisponible : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[codex ${this.conversationId}] inventaire MCP indisponible : ${errorMessage(err)}\n`,
       )
     }
   }
@@ -1446,7 +1447,7 @@ export class CodexRunner implements AgentRunner {
       this.skillRoots = roots
     } catch (err) {
       process.stderr.write(
-        `[codex ${this.conversationId}] bibliothèque de skills indisponible : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[codex ${this.conversationId}] bibliothèque de skills indisponible : ${errorMessage(err)}\n`,
       )
     }
   }

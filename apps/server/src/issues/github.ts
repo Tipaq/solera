@@ -1,4 +1,5 @@
 import { gh, GhError } from '../git/gh.js'
+import { errorMessage } from '../text.js'
 import { IssueAdapterError, type ExternalComment, type ExternalIssue, type IssueAdapter } from './adapter.js'
 
 const PER_PAGE = 100
@@ -115,6 +116,6 @@ async function api(args: string[], token?: string): Promise<unknown> {
     if (err instanceof GhError && err.missing) {
       throw new IssueAdapterError("`gh` n'est pas installé sur la machine du serveur : Solera ne peut pas lire GitHub.")
     }
-    throw new IssueAdapterError(err instanceof Error ? err.message : String(err))
+    throw new IssueAdapterError(errorMessage(err))
   }
 }

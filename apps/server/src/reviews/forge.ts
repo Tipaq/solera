@@ -1,4 +1,5 @@
 import { gh, GhError } from '../git/gh.js'
+import { errorMessage } from '../text.js'
 import { countChecks, type RawPullRequest } from './pull-requests.js'
 
 
@@ -105,5 +106,5 @@ function forgeError(err: unknown, what: string): ForgeError {
   if (err instanceof GhError && err.missing) {
     return new ForgeError("`gh` n'est pas installé sur la machine du serveur : Solera ne peut pas parler à la forge.")
   }
-  return new ForgeError(`${what} : ${err instanceof Error ? err.message : String(err)}`)
+  return new ForgeError(`${what} : ${errorMessage(err)}`)
 }

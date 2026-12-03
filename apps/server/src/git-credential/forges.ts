@@ -1,4 +1,5 @@
 import type { GitForge, GitRepoDto } from '@solera/protocol'
+import { errorMessage } from '../text.js'
 
 /**
  * Ce que Solera sait demander à l'API d'une forge : qui est le titulaire d'un jeton, et
@@ -181,7 +182,7 @@ function offline(host: string, err: unknown, timeoutMs: number): ForgeTokenError
   // `fetch` enveloppe la vraie cause (ENOTFOUND, ECONNREFUSED, un certificat refusé)
   // dans un `TypeError: fetch failed` qui ne dit rien.
   const cause = err instanceof Error ? (err.cause as { code?: string; message?: string } | undefined) : undefined
-  const reason = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err))
+  const reason = cause?.code ?? cause?.message ?? (errorMessage(err))
   return new ForgeTokenError('git_forge_offline', 'Solera could not reach {host} ({reason}).', { host, reason })
 }
 

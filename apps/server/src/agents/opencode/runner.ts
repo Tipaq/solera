@@ -24,6 +24,7 @@ import type {
   Session,
   ToolPart,
 } from '@solera/opencode-bindings'
+import { errorMessage } from '../../text.js'
 import type {
   AgentRunner,
   ElicitationAnswer,
@@ -200,7 +201,7 @@ export class OpencodeRunner implements AgentRunner {
       onEvent: (event) => {
         try { this.translate(event) }
         catch (error) {
-          this.notice('translation_failed', `Impossible de lire l'événement opencode ${event.type} : ${error instanceof Error ? error.message : String(error)}`, 'warning', event)
+          this.notice('translation_failed', `Impossible de lire l'événement opencode ${event.type} : ${errorMessage(error)}`, 'warning', event)
         }
       },
       onReconnect: () => void this.resync(),
@@ -252,7 +253,7 @@ export class OpencodeRunner implements AgentRunner {
       const fallback = first ? listing.default[first.id] : undefined
       this.defaultModel = configured ?? (first && fallback ? `${first.id}/${fallback}` : null)
     } catch (err) {
-      process.stderr.write(`[opencode ${this.conversationId}] catalogue indisponible : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] catalogue indisponible : ${errorMessage(err)}\n`)
     }
   }
 
@@ -271,7 +272,7 @@ export class OpencodeRunner implements AgentRunner {
       this.lastMcpPayload = payload
       this.ctx.emit({ type: 'mcp.updated', servers })
     } catch (err) {
-      process.stderr.write(`[opencode ${this.conversationId}] inventaire MCP indisponible : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] inventaire MCP indisponible : ${errorMessage(err)}\n`)
     }
   }
 
@@ -288,7 +289,7 @@ export class OpencodeRunner implements AgentRunner {
       this.commandNames = new Set(commands.map((command) => command.name))
       this.ctx.emit({ type: 'commands.updated', commands })
     } catch (err) {
-      process.stderr.write(`[opencode ${this.conversationId}] commandes indisponibles : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] commandes indisponibles : ${errorMessage(err)}\n`)
     }
   }
 
@@ -779,7 +780,7 @@ export class OpencodeRunner implements AgentRunner {
     const server = this.server
     if (!server) return
     server.post(path, body).catch((err: unknown) => {
-      process.stderr.write(`[opencode ${this.conversationId}] réponse refusée sur ${path} : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] réponse refusée sur ${path} : ${errorMessage(err)}\n`)
     })
   }
 
@@ -889,7 +890,7 @@ export class OpencodeRunner implements AgentRunner {
       this.ctx.emit({
         type: 'error',
         code: 'turn_failed',
-        message: err instanceof Error ? err.message : String(err),
+        message: errorMessage(err),
         recoverable: true,
       })
       if (!this.turnActive) this.ctx.setStatus('idle')
@@ -928,7 +929,7 @@ export class OpencodeRunner implements AgentRunner {
       .catch((err: unknown) => {
         if (!this.server) return
         this.compacting = false
-        this.notice('compaction_failed', `La compaction a échoué : ${err instanceof Error ? err.message : String(err)}`, 'warning')
+        this.notice('compaction_failed', `La compaction a échoué : ${errorMessage(err)}`, 'warning')
         if (!this.turnActive) this.ctx.setStatus('idle')
       })
     return true
@@ -974,7 +975,7 @@ export class OpencodeRunner implements AgentRunner {
         return this.publishCommands()
       })
       .catch((err: unknown) => {
-        process.stderr.write(`[opencode ${this.conversationId}] relecture des skills impossible : ${err instanceof Error ? err.message : String(err)}\n`)
+        process.stderr.write(`[opencode ${this.conversationId}] relecture des skills impossible : ${errorMessage(err)}\n`)
       })
       .finally(() => { this.reloading = null })
     return this.reloading

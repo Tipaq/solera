@@ -2,6 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
 import type { InitializeRequest, InitializeResponse } from '@agentclientprotocol/sdk'
 import type { EnvironmentProvider } from '../../environments/provider.js'
+import { errorMessage } from '../../text.js'
 
 /**
  * Client JSON-RPC de l'Agent Client Protocol (ACP), sur stdio et délimité par des sauts
@@ -157,7 +158,7 @@ export class AcpClient {
         id,
         error: {
           code: err instanceof AcpRpcError ? err.code : -32603,
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         },
       })
     }

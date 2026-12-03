@@ -45,6 +45,7 @@ import { badRequest, conflict, HttpError } from '../http/errors.js'
 import type { Notifications } from '../notifications/dispatcher.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import { inheritedConfig } from '../conversations/config-inheritance.js'
+import { errorMessage } from '../text.js'
 import { createWorktree } from '../worktrees/create.js'
 import { deriveStatus, layerCards, type DerivedStatus } from './graph.js'
 
@@ -527,7 +528,7 @@ export class MilestoneRuns {
       this.sessions.statusBus.emit('lists', { conversationId: conversation.id })
       return null
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
+      const reason = errorMessage(err)
       this.ctx.db.update(milestoneRunCards).set({ launch: 'failed', error: reason, updatedAt: Date.now() }).where(where).run()
       this.note(run.cardId, null, `La carte #${card.number} n'a pas pu être lancée : ${reason}`)
       this.note(card.id, null, `Session non lancée par le jalon : ${reason}`)

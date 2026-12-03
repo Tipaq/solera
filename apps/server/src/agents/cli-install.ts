@@ -5,6 +5,7 @@ import {
   type AgentKind,
   type CliInstallStateDto,
 } from '@solera/protocol'
+import { errorMessage } from '../text.js'
 import { resolveBinary } from './cli-binary.js'
 import { launchOf } from './launch.js'
 
@@ -98,7 +99,7 @@ export class CliInstaller {
       this.onInstalled(kind)
       this.states.set(kind, { status: 'idle' })
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       this.states.set(kind, {
         status: 'failed',
         version,

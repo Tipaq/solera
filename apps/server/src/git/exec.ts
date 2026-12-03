@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
+import { errorMessage } from '../text.js'
 
 /**
  * Le seul endroit du serveur qui lance `git`.
@@ -70,7 +71,7 @@ export function gitMessage(err: unknown): string {
   if (err instanceof GitError) return err.message
   const stderr = (err as { stderr?: string }).stderr
   const stdout = (err as { stdout?: string }).stdout
-  const text = stderr?.trim() || stdout?.trim() || (err instanceof Error ? err.message : String(err))
+  const text = stderr?.trim() || stdout?.trim() || (errorMessage(err))
   return text.split('\n').filter(Boolean).slice(0, 4).join(' ').trim()
 }
 

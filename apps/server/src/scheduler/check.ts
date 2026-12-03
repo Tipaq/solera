@@ -12,7 +12,7 @@ import { agentProcessEnv } from '../agents/process-env.js'
 import { gitBash } from '../platform/shells.js'
 import { killTree } from '../platform/process-tree.js'
 import { serviceAppsAvailable } from '../services/apps.js'
-import { clip } from '../text.js'
+import { clip, errorMessage } from '../text.js'
 
 /** Ce qui finit une sortie coupée, sur sa propre ligne pour ne pas se lire comme elle. */
 const TRUNCATED = '\n[… tronqué]'
@@ -94,7 +94,7 @@ export async function runCheck(script: string, context: CheckContext): Promise<S
     try {
       command = checkCommand(script, file)
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
+      const reason = errorMessage(err)
       return { verdict: verdictOf(null, false), exitCode: null, timedOut: false, stdout: '', stderr: reason, durationMs: Date.now() - started }
     }
 

@@ -62,7 +62,7 @@ import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
 import { gitIdentityEnv } from '../git/exec.js'
-import { clip } from '../text.js'
+import { clip, errorMessage } from '../text.js'
 import { agentCwd, resolveMention } from '../workspace.js'
 import { conflict, describeHttpError, HttpError, notFound } from '../http/errors.js'
 import {
@@ -783,7 +783,7 @@ export class SessionManager {
       // en silence rendrait tout diagnostic impossible.
       process.stderr.write(
         `[push] notification non emise pour ${conversationId} : ${
-          err instanceof Error ? err.message : String(err)
+          errorMessage(err)
         }\n`,
       )
     }
@@ -1676,7 +1676,7 @@ export class SessionManager {
         this.log.append(conversationId, {
           type: 'error',
           code: err instanceof HttpError ? err.code : 'devcontainer_failed',
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
           recoverable: true,
         })
       },
@@ -2271,7 +2271,7 @@ export class SessionManager {
           type: 'checkpoint.completed',
           key: active.key,
           status: 'failed',
-          reason: err instanceof Error ? err.message : String(err),
+          reason: errorMessage(err),
           files: [],
           truncated: false,
           excluded: 0,
@@ -2518,7 +2518,7 @@ export class SessionManager {
       applied = await managed.runner.applyConfig(config)
       if (!applied) reason = 'the CLI cannot apply this change live'
     } catch (err) {
-      reason = err instanceof Error ? err.message : String(err)
+      reason = errorMessage(err)
     }
     if (applied) {
       // Un réglage revenu à une valeur applicable à chaud annule le redémarrage promis :
@@ -2560,7 +2560,7 @@ export class SessionManager {
       }
       managed.runner.reloadSkillLibrary().catch((err: unknown) => {
         process.stderr.write(
-          `[skills ${conversationId}] rechargement impossible : ${err instanceof Error ? err.message : String(err)}\n`,
+          `[skills ${conversationId}] rechargement impossible : ${errorMessage(err)}\n`,
         )
       })
     }

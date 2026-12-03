@@ -24,6 +24,7 @@ import type { EventLog } from '../../events/event-log.js'
 import { requireVisibleProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import { inheritedConfig } from '../../conversations/config-inheritance.js'
+import { errorMessage } from '../../text.js'
 import { agentCwd } from '../../workspace.js'
 import { samePath } from '../../agents/paths.js'
 import { badRequest, notFound } from '../errors.js'
@@ -92,7 +93,7 @@ export function registerClaudeSessionRoutes(
       throw badRequest(
         'sessions_unavailable',
         'Unable to list CLI sessions: {reason}.',
-        { reason: err instanceof Error ? err.message : String(err) },
+        { reason: errorMessage(err) },
       )
     }
 

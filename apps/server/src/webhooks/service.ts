@@ -11,6 +11,7 @@ import {
 import type { JournalEntry, TaskReplyBody, WebhookFailureReason, WebhookPayload } from '@solera/protocol'
 import type { EventLog, PromptKind } from '../events/event-log.js'
 import type { SessionManager } from '../sessions/session-manager.js'
+import { errorMessage } from '../text.js'
 
 /**
  * Livraison des webhooks de tâches, et surveillance des échéances de réponse.
@@ -451,7 +452,7 @@ export class WebhookService {
         }
         error = `HTTP ${response.status}`
       } catch (err) {
-        error = err instanceof Error ? err.message : String(err)
+        error = errorMessage(err)
       }
     }
 

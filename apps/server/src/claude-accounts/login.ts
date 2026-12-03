@@ -8,6 +8,7 @@ import { claudeSecretKind, type ClaudeAccount, type ClaudeLoginPurpose, type Cla
 import type { AgentAuth } from '../agents/auth.js'
 import type { CliLauncher } from '../agents/cli-binary.js'
 import { agentProcessEnv } from '../agents/process-env.js'
+import { errorMessage } from '../text.js'
 import type { ClaudeAccountGauges } from './gauges.js'
 import { addressesDiffer, type ClaudeIdentify } from './identity.js'
 import type { ClaudeAccountStore } from './store.js'
@@ -82,7 +83,7 @@ function failed(status: ClaudeLoginStatusDto, err: unknown): ClaudeLoginStatusDt
   if (err instanceof LoginRefusal) {
     return { ...status, state: 'failed', error: err.message, errorCode: err.code, errorParams: err.params }
   }
-  return { ...status, state: 'failed', error: err instanceof Error ? err.message : String(err), errorCode: undefined, errorParams: undefined }
+  return { ...status, state: 'failed', error: errorMessage(err), errorCode: undefined, errorParams: undefined }
 }
 
 interface Login {

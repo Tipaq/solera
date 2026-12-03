@@ -26,6 +26,7 @@ import type { AppContext } from '../http/context.js'
 import { postSessionMessage } from '../sessions/messages.js'
 import { Refusal } from '../sessions/refusal.js'
 import type { SessionManager } from '../sessions/session-manager.js'
+import { errorMessage } from '../text.js'
 import { resolveConversationCwd } from '../workspace.js'
 import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
@@ -122,7 +123,7 @@ export class Reviews {
     try {
       expected = await parentBranchFor(this.ctx.db, project, card.id)
     } catch (err) {
-      throw new Refusal(err instanceof Error ? err.message : String(err))
+      throw new Refusal(errorMessage(err))
     }
     if (expected && pr.base !== expected) {
       throw new Refusal(
@@ -436,7 +437,7 @@ export class Reviews {
         await this.forge.mergePullRequest(project.workspacePath, review.prNumber, review.reviewedSha ?? review.headSha, token)
       }
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
+      const reason = errorMessage(err)
       this.ctx.db.update(cardReviews).set({ state: 'merge_failed', updatedAt: Date.now() }).where(eq(cardReviews.id, review.id)).run()
       this.note(review.cardId, sender.id, `Fusion de ${tag} dans \`${review.base}\` impossible : ${reason}`)
       this.send(project.id, sender, author.id, [
