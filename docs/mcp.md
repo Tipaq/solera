@@ -53,6 +53,11 @@ si `SOLERA_MCP_GLOBAL` arrive avec un projet ou une conversation.
   note de provenance ; la session lancée appartient au compte et reçoit la mission nue,
   comme si elle avait été tapée dans Solera, à la racine du projet et sous Claude si
   `worktree` et `agent` sont omis.
+- Dans un projet partagé dont le compte n'est pas propriétaire, les droits sont ceux de
+  l'interface : il lit tout, crée des cartes, y laisse des notes, lance des sessions et
+  planifie des tâches, mais SOLERA.md (`write_instructions`, `edit_instructions`) et la
+  mémoire (`write_memory`, `delete_memory`) n'y sont écrits que par le propriétaire.
+  Ces quatre outils refusent : « projet partagé : seul son propriétaire y écrit ».
 
 ### Dialoguer avec une session
 

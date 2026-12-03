@@ -214,6 +214,6 @@ const GLOBAL_PART_WRITTEN = `${GLOBAL_PART} Écrire dans la partie globale est r
 /** En mode global, `project` dit la même chose que `scope`, qui disparaît. */
 export const INSTRUCTIONS_GLOBAL_TOOLS = [
   globalVariant(readInstructionsTool, { project: 'optional', omitted: GLOBAL_PART, drop: ['scope'] }),
-  globalVariant(editInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'] }),
-  globalVariant(writeInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'] }),
+  globalVariant(editInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'], writes: true }),
+  globalVariant(writeInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'], writes: true }),
 ]

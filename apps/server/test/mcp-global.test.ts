@@ -235,6 +235,41 @@ test('les écritures directes sont signées par le compte : note de carte, consi
   assert.match((await call('read_memory', { project: 'alpha' })).text, /du projet/)
 })
 
+test('dans un projet partagé, un membre lit et agit comme dans l’interface, mais SOLERA.md et la mémoire restent au propriétaire', async (t) => {
+  const { db, dir, call, client } = await harness(t)
+  db.insert(users).values({ id: 'guest', username: 'guest', displayName: 'Guest', passwordHash: '', createdAt: 2 }).run()
+  db.update(projects).set({ visibility: 'shared' }).where(eq(projects.id, 'alpha')).run()
+  db.insert(cards).values({ id: 'card-1', projectId: 'alpha', number: 1, title: 'Première carte', column: 'todo', createdBy: 'owner', createdAt: 1, updatedAt: 1 }).run()
+  await call('write_instructions', { project: 'alpha', content: 'Tests en français.' })
+  await call('write_memory', { project: 'alpha', file: 'port.md', content: 'Port 4242.' })
+  const guest = client('guest')
+
+  // Les lectures restent ouvertes.
+  assert.match((await guest.call('read_instructions', { project: 'alpha' })).text, /Tests en français/)
+  assert.match((await guest.call('read_memory', { project: 'alpha' })).text, /port\.md/)
+  assert.match((await guest.call('read_card', { project: 'alpha', number: 1 })).text, /Première carte/)
+
+  // SOLERA.md et la mémoire : `assertOwner`, comme leurs routes.
+  for (const [tool, args] of [
+    ['write_instructions', { content: 'Non.' }],
+    ['edit_instructions', { old_text: 'français', new_text: 'anglais' }],
+    ['write_memory', { file: 'port.md', content: 'Port 1.' }],
+    ['delete_memory', { file: 'port.md' }],
+  ] as const) {
+    const refused = await guest.call(tool, { project: 'alpha', ...args })
+    assert.equal(refused.isError, true, tool)
+    assert.match(refused.text, /partagé : seul son propriétaire y écrit/, tool)
+  }
+  assert.equal(db.select().from(instructions).where(eq(instructions.id, 'alpha')).get()!.content, 'Tests en français.')
+  assert.equal(await readFile(join(dir, 'memory', 'projects', 'alpha', 'port.md'), 'utf8'), 'Port 4242.')
+  // Sans projet, la mémoire de son propre compte reste à lui.
+  assert.ok(!(await guest.call('write_memory', { file: 'moi.md', content: 'Guest.' })).isError)
+
+  // Une note de carte, comme `POST /api/cards/:id/notes`, ne demande que de voir le projet.
+  assert.match((await guest.call('add_card_note', { project: 'alpha', card: 1, body: 'Vu.' })).text, /#1/)
+  assert.equal(db.select().from(cardNotes).where(eq(cardNotes.cardId, 'card-1')).get()!.userId, 'guest')
+})
+
 test('la mémoire refusée retire les trois outils, comme dans une session', async (t) => {
   const { tools } = await harness(t, false)
   assert.ok(!(await tools()).some((tool) => tool.name.endsWith('_memory')))
@@ -385,13 +420,17 @@ test('le service refuse à un compte ce qui ne vaut que pour une session, et ce 
   const decision = deposit('request_decision', 'alpha', { question: 'Oui ?' })
   const secret = deposit('create_card', 'secret', { title: 'Intrus' })
   const theirs = deposit('interrupt_session', null, { session: 'theirs' })
+  // Partagé, le projet d'un autre s'ouvre à une carte, comme `POST /api/projects/:id/cards`.
+  db.insert(projects).values({ id: 'shared', name: 'Partagé', workspacePath: '/x', ownerId: 'other', visibility: 'shared', createdAt: 1 }).run()
+  const shared = deposit('create_card', 'shared', { title: 'Bienvenue' })
   await requests.sweep()
 
   const result = (id: string) => db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
   assert.equal(result(decision).isError, true)
   assert.match(result(decision).result!, /n'existe que dans une session/)
   assert.equal(result(secret).isError, true)
-  assert.equal(db.select().from(cards).all().length, 0)
+  assert.equal(result(shared).isError, false)
+  assert.deepEqual(db.select({ projectId: cards.projectId }).from(cards).all(), [{ projectId: 'shared' }])
   assert.equal(result(theirs).isError, true)
   assert.match(result(theirs).result!, /à toi/)
 })

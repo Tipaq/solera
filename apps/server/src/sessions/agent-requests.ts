@@ -616,7 +616,9 @@ export class AgentRequests {
    *
    * Le serveur MCP a déjà borné le compte à ses projets ; le daemon revérifie ce que la
    * base seule peut garantir, à savoir que le compte voit le projet visé, comme le fait
-   * `loadProjectForToken` pour l'API. Les rangements et les décisions sont refusés : ce
+   * `loadProjectForToken` pour l'API. Voir suffit, comme dans l'interface : un membre
+   * d'un projet partagé y crée des cartes, y lance des sessions et y planifie des tâches
+   * sans en être propriétaire. Les rangements et les décisions sont refusés : ce
    * sont des propositions qui attendent le clic d'une personne, et l'appelant est cette
    * personne.
    */
