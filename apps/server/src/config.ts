@@ -175,6 +175,8 @@ export interface Paths {
   data: string
   database: string
   attachments: string
+  /** Contenu des artefacts que l'agent livre, rangé par empreinte. */
+  artifacts: string
   /**
    * Préfixe npm où Solera installe les CLI qu'il gère lui-même.
    *
@@ -240,6 +242,7 @@ function resolvePaths(): Paths {
     data,
     database: join(data, 'solera.db'),
     attachments: join(data, 'attachments'),
+    artifacts: join(data, 'artifacts'),
     agents: join(data, 'agents'),
     worktrees: join(data, 'worktrees'),
     threads: join(data, 'threads'),

@@ -31,7 +31,7 @@ import {
 } from '../../lib/agent-files'
 import { formatDuration } from '../../lib/automations'
 import type { BackgroundWork } from '../../lib/background'
-import type { EditTurn } from '../../lib/chat-fold'
+import type { EditTurn, ToolItem } from '../../lib/chat-fold'
 import { copyText } from '../../lib/clipboard'
 import { interruptConversation, sendMessage, stopBackgroundTask } from '../../lib/conversations'
 import { useLiveStatus } from '../../lib/conversation-status'
@@ -44,7 +44,7 @@ import { familyOf, familyWord } from '../../lib/session-works'
 import { subAgentLabel, type SubAgent } from '../../lib/subagents'
 import { teammateTone, type Teammate } from '../../lib/teammates'
 import { formatTokens } from '../../lib/tokens'
-import { buildRows } from '../../lib/tool-rows'
+import { buildRows, subAgentDeliveries } from '../../lib/tool-rows'
 import { useMediaQuery } from '../../lib/viewport'
 import { FamilyIcon, PortLink } from '../automations/session-works/parts'
 import { ChatThread } from '../chat/ChatThread'
@@ -116,6 +116,9 @@ export const AgentsPane = memo(function AgentsPane({
   const { running, done } = useMemo(() => agentGroups(agents, background), [agents, background])
   const doneCount = done.reduce((sum, node) => sum + 1 + node.descendants, 0)
   const written = useMemo(() => sessionFiles(editTurns, agents), [editTurns, agents])
+  // Le fil d'un sous-agent ne porte pas ceux de ses propres sous-agents : leurs
+  // livraisons se lisent dans les éléments de tous.
+  const deliveries = useMemo(() => subAgentDeliveries(agents.flatMap((entry) => entry.items)), [agents])
   const now = useNow(running.some((entry) => entry.kind === 'agent'))
   useEscapeLayer(selected !== null, clearSubAgent, pane)
   useEscapeLayer(work !== null, () => setOpenWork(null), pane)
@@ -127,6 +130,7 @@ export const AgentsPane = memo(function AgentsPane({
           key={selected.id}
           conversationId={conversationId}
           agent={selected}
+          deliveries={deliveries}
           canMessage={AGENT_CAPABILITIES[agent].relaySubAgentMessage}
           hasGit={hasGit}
           onOpenFile={onOpenFile}
@@ -485,12 +489,15 @@ type Notice = { tone: 'neutral' | 'critical'; text: string }
 function SubAgentDetail({
   conversationId,
   agent,
+  deliveries,
   canMessage,
   hasGit,
   onOpenFile,
 }: {
   conversationId: string
   agent: SubAgent
+  /** Les fichiers livrés sous chaque appel de spawn, sous-agents imbriqués compris. */
+  deliveries: ReadonlyMap<string, ToolItem[]>
   /** Le CLI de la session sait faire relayer un message à son sous-agent. */
   canMessage: boolean
   hasGit: boolean
@@ -500,7 +507,7 @@ function SubAgentDetail({
   const running = agent.status === 'running'
   const now = useNow(running)
   const wide = useMediaQuery('(min-width: 48rem)')
-  const rows = useMemo(() => buildRows(agent.items, agent.id, running), [agent.items, agent.id, running])
+  const rows = useMemo(() => buildRows(agent.items, agent.id, running, deliveries), [agent.items, agent.id, running, deliveries])
   const files = useMemo(() => filesOf(agent), [agent])
   const result = useMemo(() => resultOf(agent), [agent])
   const [showResult, setShowResult] = useState(false)

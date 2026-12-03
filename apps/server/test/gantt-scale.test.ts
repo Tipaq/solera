@@ -5,7 +5,7 @@ import { test } from 'node:test'
 // ce jour-là dure 25 h. Node relit `TZ` à chaque calcul de date.
 process.env.TZ = 'Europe/Paris'
 
-const { anchorsOf, arrowPoints, barOf, chainOf, daysOf, isoWeek, labelPlacement, monthsOf, scaleOf, weekLabelStep } =
+const { anchorsOf, arrowPoints, barOf, besideSide, chainOf, daysOf, isoWeek, labelPlacement, monthsOf, scaleOf, weekLabelStep } =
   await import('../../web/src/components/gantt/scale.js')
 
 const DAY = 86_400_000
@@ -188,6 +188,13 @@ test('gantt : le titre se loge dans la barre s’il y tient en entier, sinon à 
   // À droite, il sortirait de l'axe : il passe à gauche.
   assert.equal(labelPlacement({ ...base, left: 800, width: 60 }), 'right')
   assert.equal(labelPlacement({ ...base, left: 800, width: 60, overdue: 20 }), 'left')
+})
+
+test('gantt : un libellé à côté d’une barre ne sort pas de l’axe, même d’un pixel', () => {
+  // Le « 0 % » d'une jauge de jalon débordait de 0,95 px au téléphone : le conteneur
+  // défilait d'un pixel, et plus du tout quand une recherche masquait ce jalon.
+  assert.equal(besideSide(198.1, 22.8, 220), 'left')
+  assert.equal(besideSide(198.1, 21.9, 220), 'right')
 })
 
 test('gantt : en zoom mois, une étiquette de semaine sur n quand une semaine est trop étroite pour la sienne', () => {

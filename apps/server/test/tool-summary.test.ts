@@ -256,3 +256,36 @@ test('outils : une suite ne se clôt qu’au texte qui la suit ou à la fin du t
   assert.equal(spoken[0]!.kind === 'tool-group' && spoken[0]!.complete, true)
   assert.equal(buildRows([a], null, false)[0]!.kind === 'tool-group' && (buildRows([a], null, false)[0] as { complete: boolean }).complete, true)
 })
+
+test('outils : un fichier livré par un sous-agent remonte sous son appel, et sous ceux de ses ancêtres', async () => {
+  const { buildRows, subAgentDeliveries } = await import('../../web/src/lib/tool-rows.js')
+  const call = (id: string, name: string, parent: string | null, status: ToolItem['status'] = 'done'): ToolItem => ({ ...tool(name, {}), id, parentToolCallId: parent, status })
+  const outer = call('outer', 'Agent', null)
+  const inner = call('inner', 'Task', 'outer')
+  const pdf = call('pdf', 'mcp__solera__share_artifact', 'outer')
+  const deep = call('deep', 'solera/share_artifact', 'inner')
+  const pending = call('pending', 'mcp__solera__share_artifact', 'inner', 'running')
+  const read = call('read', 'Read', 'inner')
+  const items = [outer, inner, pdf, read, deep, pending, call('main', 'mcp__solera__share_artifact', null)]
+
+  const deliveries = subAgentDeliveries(items)
+  assert.deepEqual(deliveries.get('outer')?.map((entry) => entry.id), ['pdf', 'deep'])
+  assert.deepEqual(deliveries.get('inner')?.map((entry) => entry.id), ['deep'])
+  assert.equal(deliveries.size, 2, 'un partage du fil principal ou en cours ne remonte nulle part')
+
+  const main = buildRows(items, null, false)
+  const spawn = main.find((row) => row.kind === 'tool' && row.tool.id === 'outer')
+  assert.deepEqual(spawn?.kind === 'tool' && spawn.delivered.map((entry) => entry.id), ['pdf', 'deep'])
+  assert.ok(!main.some((row) => row.kind === 'tool-group' && row.tools.some((entry) => entry.id === 'pdf')), 'le partage lui-même reste dans le fil du sous-agent')
+
+  // Recalculé à chaque lot de deltas : sans livraison, la même référence, pour que ToolCall ne se redessine pas.
+  const bare = [call('solo', 'Agent', null)]
+  const [first] = buildRows(bare, null, false)
+  const [second] = buildRows(bare, null, false)
+  assert.ok(first?.kind === 'tool' && second?.kind === 'tool' && first.delivered === second.delivered)
+
+  // Le fil d'un sous-agent ne porte que ses propres éléments : la table vient d'ailleurs.
+  const own = buildRows([inner, pdf], 'outer', false, deliveries)
+  const nested = own.find((row) => row.kind === 'tool' && row.tool.id === 'inner')
+  assert.deepEqual(nested?.kind === 'tool' && nested.delivered.map((entry) => entry.id), ['deep'])
+})

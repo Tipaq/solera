@@ -60,3 +60,6 @@ export const ANettoyer: Story = { name: 'À nettoyer déplié', render: () => <V
 
 /** Le tiroir d'un arbre (T-11), ouvert : son verdict, ses gestes, ses faits, ses sessions et son historique. */
 export const Tiroir: Story = { name: 'Tiroir d’un arbre', render: () => <View opened="feat/175-travail" /> }
+
+/** Un arbre fusionné que le retrait automatique garde : le tiroir dit pourquoi (#316). */
+export const TiroirGarde: Story = { name: 'Tiroir d’un arbre fusionné gardé', render: () => <View opened="feat/158-reglages" /> }

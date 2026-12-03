@@ -25,6 +25,7 @@ export type SettingsSectionId =
   | 'consignes'
   | 'skills'
   | 'sessions'
+  | 'artefacts'
   | 'acces'
   | 'secrets'
   | 'savoir'

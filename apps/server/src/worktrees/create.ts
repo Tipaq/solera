@@ -59,6 +59,7 @@ export async function createWorktree(
     createdBy: userId,
     createdAt: Date.now(),
     removedAt: null,
+    revivedAt: null,
     cardId: cardId && ownCard(ctx, project, cardId) ? cardId : null,
   }
 
