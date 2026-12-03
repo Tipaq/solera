@@ -16,8 +16,10 @@ export function CardAttachments({ cardId, projectId }: { cardId: string; project
     if (!selected.length || upload.isPending) return
     setErrors([])
     upload.mutate(selected, {
+      // Le repli d'envoi nomme déjà le fichier ; une erreur du serveur ne le fait pas toujours.
       onSuccess: (failed) =>
-        setErrors(failed.map(({ name, message }) => `${name} : ${message ?? t('board.files.error')}`)),
+        setErrors(failed.map(({ name, message }) =>
+          message?.includes(name) ? message : `${name} : ${message ?? t('board.files.error')}`)),
     })
   }
   return (

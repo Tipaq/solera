@@ -17,7 +17,7 @@ export interface FailedUpload {
 export function useCardAttachments(cardId: string, projectId: string) {
   const client = useQueryClient()
   const endpoint = `/api/cards/${cardId}/attachments`
-  const key = ['card-attachments', cardId]
+  const key = queryKeys.cardAttachments(cardId)
   const files = useQuery({ queryKey: key, queryFn: () => api.get<AttachmentDto[]>(endpoint) })
   const refresh = async () => {
     await Promise.all([

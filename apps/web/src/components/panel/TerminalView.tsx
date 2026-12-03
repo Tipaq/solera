@@ -147,9 +147,9 @@ export function TerminalView({
       if (event.shiftKey && key === 'c') {
         const selection = terminal.getSelection()
         if (selection) {
-          // Le repli de `copyText` vole le focus le temps de la copie : le rendre au terminal.
-          void copyText(selection)
-          terminal.focus()
+          // Le repli de `copyText` vole le focus le temps de la copie : le rendre au terminal
+          // une fois la copie faite, le repli pouvant venir après un refus de `writeText`.
+          void copyText(selection).then(() => terminal.focus())
         }
         return false
       }
@@ -168,8 +168,7 @@ export function TerminalView({
     const onMouseUp = () => {
       const selection = terminal.getSelection()
       if (selection) {
-        void copyText(selection)
-        terminal.focus()
+        void copyText(selection).then(() => terminal.focus())
       }
     }
     parent.addEventListener('mouseup', onMouseUp)

@@ -107,7 +107,7 @@ export function SeededBoard({ children }: { children: ReactNode }) {
     client.setQueryData(queryKeys.me, { id: 'u1', username: 'tim', displayName: 'Tim', isAdmin: true })
     for (const entry of CARDS) {
       client.setQueryData(queryKeys.cardNotes(entry.id), entry.id === CURRENT.id ? NOTES : [])
-      client.setQueryData(['card-attachments', entry.id], [])
+      client.setQueryData(queryKeys.cardAttachments(entry.id), [])
       if (entry.issue) client.setQueryData(queryKeys.cardIssueComments(entry.id), ISSUE_COMMENTS)
     }
     return null

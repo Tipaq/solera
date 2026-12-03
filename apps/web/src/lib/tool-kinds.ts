@@ -7,7 +7,9 @@
  * main ailleurs, c'est en oublier un. Les outils de Solera se reconnaissent par
  * `isSoleraTool`.
  */
-export type ToolKind = 'write' | 'edit' | 'multiEdit' | 'notebook' | 'patch' | 'read' | 'search' | 'web' | 'shell'
+export type ToolKind =
+  | 'write' | 'edit' | 'multiEdit' | 'notebook' | 'patch'
+  | 'read' | 'search' | 'webSearch' | 'webFetch' | 'shell' | 'agent'
 
 const KINDS: Record<string, ToolKind> = {
   Write: 'write',
@@ -23,13 +25,22 @@ const KINDS: Record<string, ToolKind> = {
   LS: 'read',
   Glob: 'search',
   Grep: 'search',
-  WebFetch: 'web',
-  WebSearch: 'web',
+  WebFetch: 'webFetch',
+  WebSearch: 'webSearch',
   Bash: 'shell',
+  // Un sous-agent : `Task` est l'ancien nom d'`Agent` chez Claude Code.
+  Agent: 'agent',
+  Task: 'agent',
 }
 
 export function toolKind(name: string): ToolKind | null {
   return Object.hasOwn(KINDS, name) ? KINDS[name]! : null
+}
+
+/** Une recherche ou une lecture sur le web. */
+export function isWebTool(name: string): boolean {
+  const kind = toolKind(name)
+  return kind === 'webSearch' || kind === 'webFetch'
 }
 
 /** Un outil qui écrit des fichiers : son entrée dit ce qu'il change. */

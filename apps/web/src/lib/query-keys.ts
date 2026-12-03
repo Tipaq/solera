@@ -3,6 +3,10 @@ import type { AgentKind } from '@solera/protocol'
 /** Un segment de clé : un identifiant, ou rien tant qu'il n'est pas connu. */
 type Part = string | null | undefined
 
+/** Les familles que la vue Git lit pour une portée ; les clés de `queryKeys.git` en partent. */
+const GIT_OVERVIEW = ['git-graph', 'git-refs', 'git-state', 'git-stashes']
+const GIT_READS = [...GIT_OVERVIEW, 'git-conflicts', 'git-rebase-plan', 'git-file-history', 'git-blame']
+
 /**
  * Les clés du cache de react-query, en un seul endroit.
  *
@@ -14,10 +18,6 @@ type Part = string | null | undefined
  * Les clés propres à un seul module, jamais invalidées d'ailleurs (les comptes d'un CLI,
  * les jetons d'API…), restent à côté de leur requête.
  */
-/** Les familles que la vue Git lit pour une portée ; les clés de `queryKeys.git` en partent. */
-const GIT_OVERVIEW = ['git-graph', 'git-refs', 'git-state', 'git-stashes']
-const GIT_READS = [...GIT_OVERVIEW, 'git-conflicts', 'git-rebase-plan', 'git-file-history', 'git-blame']
-
 export const queryKeys = {
   me: ['auth', 'me'],
   instance: ['system', 'instance'],
@@ -64,6 +64,7 @@ export const queryKeys = {
     ofProject: (projectId: Part) => ['cards', projectId],
   },
   cardNotes: (cardId: Part) => ['card-notes', cardId],
+  cardAttachments: (cardId: Part) => ['card-attachments', cardId],
   cardRefinement: (cardId: Part) => ['card-refinement', cardId],
   cardIssueComments: (cardId: Part) => ['card-issue-comments', cardId],
   cardMentions: (projectId: Part, query: Part) => ['card-mentions', projectId, query],

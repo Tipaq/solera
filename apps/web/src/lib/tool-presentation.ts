@@ -2,7 +2,7 @@ import type { ToolPresentation } from '@solera/protocol'
 import type { ToolItem } from './chat-fold'
 import { translate, type MessageKey } from './i18n'
 import { outputText } from './tool-payload'
-import { isWriteTool, toolKind } from './tool-kinds'
+import { isWebTool, isWriteTool, toolKind } from './tool-kinds'
 
 /**
  * D'où vient un outil : du CLI lui-même, du serveur MCP de Solera, ou d'un autre
@@ -112,7 +112,7 @@ export function toolIntent(tool: ToolItem): ToolIntent {
   const origin = toolOrigin(tool.name, tool.presentation)
   if (origin.kind === 'solera') return /^(read|list|search|find|count)_/.test(origin.name) ? 'context' : 'change'
   const kind = toolKind(tool.name)
-  if (kind === 'read' || kind === 'search' || kind === 'web') return 'inspect'
+  if (kind === 'read' || kind === 'search' || isWebTool(tool.name)) return 'inspect'
   if (isWriteTool(tool.name)) return 'change'
   // Une commande quelconque n'est pas une vérification : seuls les mots qui la disent.
   const command = (tool.input as { command?: unknown } | null)?.command
