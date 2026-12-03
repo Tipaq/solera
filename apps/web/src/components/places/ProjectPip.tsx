@@ -9,7 +9,7 @@ import { ProjectAvatar } from '../ProjectAvatar'
  * et le portefeuille. Le projet s'y reconnaît à son avatar avant son nom.
  */
 
-type PipProject = Pick<ProjectDto, 'id' | 'name' | 'image' | 'color'>
+export type PipProject = Pick<ProjectDto, 'id' | 'name' | 'image' | 'color'>
 
 /**
  * La pastille d'un projet : son avatar et son nom, qui mène à sa page.

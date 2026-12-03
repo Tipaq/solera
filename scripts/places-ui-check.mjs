@@ -119,6 +119,10 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const shots = join(root, 'docs/audits/2026-10-12-pages-de-lieu')
+  // Les lignes de worktree, une capture par bloc et par densité (#384).
+  const lineShots = join(root, 'docs/audits/2026-12-03-ligne-de-worktree')
+  await mkdir(join(lineShots, 'ordinateur'), { recursive: true })
+  await mkdir(join(lineShots, 'telephone'), { recursive: true })
   await mkdir(shots, { recursive: true })
 
   /** Les abscisses que la gouttière aligne : le premier élément de la bande (l'avatar,
@@ -495,8 +499,9 @@ try {
   assert.ok((await code.boundingBox()).x + (await code.boundingBox()).width < (await actions.boundingBox()).x, 'Le code est à gauche de la pile')
   await radar.getByText('prête à fusionner', { exact: true }).waitFor()
   await radar.getByText(/^#42$/).waitFor()
-  await radar.getByText(new RegExp(`↓${quietTree.behind}`)).waitFor()
+  await radar.getByText(new RegExp(`^${quietTree.behind} commits? de retard sur la base$`)).waitFor()
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code.png') })
+  await code.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/4-apercu-graphe-compacte.png') })
 
   // A-4.7 : un clic n'importe où sur la ligne la déplie ; une ligne à la fois.
   const radarToggle = radar.getByRole('button', { name: 'feat/radar-prefetch', exact: true })
@@ -566,18 +571,17 @@ try {
   await rootGestures.getByRole('button', { name: /^Voir le diff/ }).click()
   await page.getByRole('tab', { name: 'Git', selected: true }).or(page.getByRole('button', { name: 'Git', pressed: true })).first().waitFor()
 
-  // Au téléphone : le graphe, le texte et le `⋯` ; la dérive passe au pied d'une ligne dépliée.
+  // Au téléphone : la ligne compacte garde sa hauteur, et son nom la place de se lire (#384).
   await page.goto(`${base}/p/${nimbus.id}`)
   await page.setViewportSize({ width: 390, height: 844 })
   await code.waitFor()
   await page.waitForTimeout(300)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Le graphe ne déborde pas à 390 px')
-  assert.equal(
-    await lineOfCode('feat/offline-cache').evaluate((line) => [...line.children].filter((cell) => cell.getBoundingClientRect().width > 0).length),
-    3,
-    'Au téléphone, trois cases : le graphe, le texte, le ⋯',
-  )
+  const phoneToggle = lineOfCode('feat/offline-cache').getByRole('button', { name: 'feat/offline-cache', exact: true })
+  assert.equal(Math.round((await phoneToggle.evaluate((node) => node.parentElement.closest('[class*="h-14"]').getBoundingClientRect().height))), 56, 'Au téléphone, la ligne garde 56 px')
+  assert.ok((await phoneToggle.boundingBox()).width >= 80, 'Au téléphone, le nom de la branche reste lisible')
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code-mobile.png') })
+  await code.screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/4-apercu-graphe-compacte.png') })
   await page.setViewportSize({ width: 1440, height: 900 })
 
   /*
@@ -652,6 +656,7 @@ try {
   const portfolioEvents = eventsRegion.locator('li')
   assert.ok((await portfolioEvents.count()) > 0 && (await portfolioEvents.count()) <= 8, 'Huit derniers événements au plus')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'portefeuille-apercu.png') })
+  await codeRegion.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/5-portefeuille-code-en-cours-compacte.png') })
   // Une carte mène à son projet.
   await projectsRegion.locator(`a[href="/p/${nimbus.id}"]`).click()
   await page.waitForURL(`**/p/${nimbus.id}`)
@@ -690,6 +695,7 @@ try {
   await folded.getByText(/^1 arbre fusionné/).waitFor()
   assert.equal(await nimbusGroup.locator(`a[href="/p/${nimbus.id}/travail?arbre=${encodeURIComponent(radarPath)}"]`).count(), 0, 'Le fusionné est replié')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'portefeuille-travail.png') })
+  await nimbusGroup.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/6-portefeuille-par-projet-pleine.png') })
 
   // « Nettoyer » ouvre le dialogue de Travail sur le projet, avec son plan réel ; on regarde sans nettoyer.
   const workToolbar = page.locator('[data-toolbar]')
@@ -726,11 +732,25 @@ try {
   await table.getByText('Projet', { exact: true }).waitFor()
   assert.equal(await table.locator('[data-work-tree]').count(), await table.locator('[data-work-tree]').filter({ hasText: 'Nimbus' }).count(), 'Chaque ligne nomme son projet')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'portefeuille-travail-tableau.png') })
+  await table.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/7-portefeuille-tableau-pleine.png') })
   await workToolbar.locator('[data-filter-chip]').filter({ hasText: 'Nimbus' }).getByRole('button', { name: 'Retirer ce filtre' }).click()
 
   // Un clic sur un arbre l'ouvre dans Travail de son projet.
   await table.locator(`[data-work-tree^="${nimbus.id}:"] a`).first().click()
   await page.waitForURL(new RegExp(`/p/${nimbus.id}/travail\\?arbre=`))
+  // Les lignes du portefeuille au téléphone, une capture par bloc (#384) : les pleines s'empilent.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${base}/projects/travail?vue=tableau`)
+  await table.locator('[data-work-tree]').first().waitFor()
+  await table.screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/7-portefeuille-tableau-pleine.png') })
+  await page.goto(`${base}/projects/travail?vue=projet`)
+  await nimbusGroup.locator('[data-work-tree]').first().waitFor()
+  await nimbusGroup.screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/6-portefeuille-par-projet-pleine.png') })
+  await page.goto(`${base}/projects`)
+  await codeRegion.waitFor()
+  await codeRegion.screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/5-portefeuille-code-en-cours-compacte.png') })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Le code en cours du portefeuille ne déborde pas à 390 px')
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.unroute('**/api/worktrees/status')
   await page.goto(`${base}/projects`)
   await portfolio.waitFor()

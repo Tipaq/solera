@@ -133,6 +133,10 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   const shots = join(root, 'docs/audits/2026-10-21-page-projet/portage')
   await mkdir(shots, { recursive: true })
+  // Les lignes de worktree, une capture par bloc et par densité (#384).
+  const lineShots = join(root, 'docs/audits/2026-12-03-ligne-de-worktree')
+  await mkdir(join(lineShots, 'ordinateur'), { recursive: true })
+  await mkdir(join(lineShots, 'telephone'), { recursive: true })
 
   // ─── La rangée v2 (#160) : Travail en deuxième ──────────────────────────────
   await page.goto(`${base}/p/${nimbus.id}`)
@@ -361,7 +365,7 @@ try {
 
   // ─── L'index, en filtre : un arbre, puis tous ──────────────────────────────
   const index = page.getByRole('navigation', { name: 'Index des arbres', exact: true })
-  await index.getByRole('button', { name: new RegExp(`^${short.replace(/[/.]/g, '\\$&')}`) }).click()
+  await index.getByRole('button', { name: branch, exact: true }).click()
   await page.waitForURL((url) => url.searchParams.get('arbre') === tree.path)
   await chips.first().waitFor()
   assert.deepEqual((await chips.allInnerTexts()).map((text) => text.replace(/\s+/g, ' ')), [`Arbre : ${short}`])
@@ -380,11 +384,11 @@ try {
   await page.goto(`${base}/p/${nimbus.id}/travail?vue=fil&fiche=${sheetCard.number}`)
   const sheet = page.getByRole('dialog').filter({ hasText: sheetCard.title })
   await sheet.waitFor()
-  await index.getByRole('button', { name: new RegExp(`^${short.replace(/[/.]/g, '\\$&')}`) }).waitFor()
+  await index.getByRole('button', { name: branch, exact: true }).waitFor()
   await page.evaluate((name) => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    ;[...document.querySelectorAll('nav[aria-label="Index des arbres"] button')].find((node) => node.textContent.trim().startsWith(name)).click()
-  }, short)
+    ;[...document.querySelectorAll('nav[aria-label="Index des arbres"] button')].find((node) => node.textContent.trim() === name).click()
+  }, branch)
   await page.waitForURL((url) => url.searchParams.get('arbre') === tree.path)
   assert.equal(new URL(page.url()).searchParams.get('fiche'), null, 'L’arbre s’écrit sur l’adresse courante, pas sur celle du dernier rendu')
   await sheet.waitFor({ state: 'hidden' })
@@ -495,7 +499,7 @@ try {
   // L'index défile au lieu de filtrer : l'adresse ne bouge pas, le couloir s'entoure d'accent.
   await index.getByRole('button', { name: /^Tous/ }).waitFor()
   await index.getByText('en haut', { exact: true }).waitFor()
-  await index.getByRole('button', { name: new RegExp(`^${escaped(short)}`) }).click()
+  await index.getByRole('button', { name: branch, exact: true }).click()
   await page.waitForFunction((name) => document.querySelector(`section[aria-label="${name}"]`)?.hasAttribute('data-highlight'), branch)
   assert.equal(new URL(page.url()).searchParams.has('arbre'), false, 'En Par arbre, l’index ne filtre pas')
   // Le couloir est à l'écran (il monte en haut quand la page est assez longue).
@@ -504,6 +508,8 @@ try {
     return box && box.top >= 0 && box.top < window.innerHeight - 40
   }, branch)
   await page.screenshot({ animations: 'disabled', path: join(shots, 't6-travail-par-arbre.png') })
+  await page.locator(`section[aria-label="${branch}"] > header`).screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/2-couloir-pleine-empilee.png') })
+  await page.getByRole('navigation', { name: 'Index des arbres', exact: true }).screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/3-index-compacte.png') })
 
   // ─── Le tiroir d'un arbre : l'en-tête du couloir l'ouvre ──────────────────
   await lane.getByRole('button', { name: branch, exact: true }).click()
@@ -578,6 +584,7 @@ try {
   await lane.waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Par arbre ne déborde pas à 390 px')
   await page.screenshot({ animations: 'disabled', path: join(shots, 't8-par-arbre-au-telephone.png') })
+  await lane.locator('header').screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/2-couloir-pleine-empilee.png') })
   await lane.getByRole('button', { name: branch, exact: true }).click()
   await page.getByRole('dialog', { name: `Arbre ${branch}`, exact: true }).waitFor()
   await page.waitForTimeout(300)

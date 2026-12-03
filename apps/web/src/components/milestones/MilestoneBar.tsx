@@ -1,11 +1,10 @@
 import { useRef } from 'react'
-import { cx } from '@solera/ui'
+import { HoverCard, cx } from '@solera/ui'
 import type { StatusOf } from '../../lib/card-state'
 import { formatDay } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { liveSessionCount, milestoneBar, type MilestoneBarGeometry } from '../../lib/milestone-horizon'
 import { maturityTooltip, type MilestoneEntry } from '../../lib/milestone-model'
-import { FloatingTip } from '../gantt/FloatingTip'
 import type { Scale } from '../gantt/scale'
 
 export const MILESTONE_BAR_H = 22
@@ -122,9 +121,9 @@ export function MilestoneBar({
         />
       ) : null}
       {hovered ? (
-        <FloatingTip anchor={anchor}>
+        <HoverCard anchor={anchor}>
           <MilestoneTip entry={entry} bar={bar} live={live} />
-        </FloatingTip>
+        </HoverCard>
       ) : null}
     </div>
   )
@@ -136,7 +135,7 @@ function MilestoneTip({ entry, bar, live }: { entry: MilestoneEntry; bar: Milest
   const due = entry.card.dueAt
   const added = entry.addedSinceLaunch.length
   return (
-    <div className="w-64 rounded-lg border border-line bg-surface p-2.5 text-xs shadow-lg">
+    <div className="text-xs">
       <p className="flex items-start gap-1.5 text-sm leading-snug font-medium text-ink">
         <span className="shrink-0 font-normal text-ink-faint tabular-nums">#{entry.card.number}</span>
         <span className="min-w-0">{entry.card.title}</span>

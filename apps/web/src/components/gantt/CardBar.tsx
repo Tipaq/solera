@@ -1,11 +1,10 @@
 import { useRef } from 'react'
 import type { CardDto } from '@solera/protocol'
-import { cx } from '@solera/ui'
+import { HoverCard, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { awaitsMe, cardState, isLate, lateDays, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
 import { formatDay } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
-import { FloatingTip } from './FloatingTip'
 import { BAR_PAD, LABEL_GAP, barOf, labelPlacement, type Scale } from './scale'
 import { CARD_DOT } from '../board/columns'
 import { STATE_BAR } from './tones'
@@ -160,9 +159,9 @@ export function CardBar({
         </span>
       ) : null}
       {hovered ? (
-        <FloatingTip anchor={anchor}>
+        <HoverCard anchor={anchor}>
           <CardTip card={card} now={now} statusOf={statusOf} />
-        </FloatingTip>
+        </HoverCard>
       ) : null}
     </div>
   )
@@ -176,7 +175,7 @@ function CardTip({ card, now, statusOf }: { card: CardDto; now: number; statusOf
   const late = lateBy > 0
   const live = liveSessions(card, statusOf)
   return (
-    <div className="surface w-64 rounded-lg border border-line p-2.5 text-xs shadow-pop">
+    <div className="text-xs">
       <p className="flex items-start gap-1.5 text-sm leading-snug font-medium text-ink">
         <span className="shrink-0 font-normal text-ink-faint tabular-nums">#{card.number}</span>
         <span className="min-w-0">{card.title}</span>
