@@ -112,7 +112,7 @@ type ExperimentalTurnStartParams = TurnStartParams & {
  * qu'une notification inconnue reste visible.
  */
 /** Délai accordé au CLI pour clore un tour interrompu avant de forcer `idle`. */
-const INTERRUPT_GRACE_MS = 15_000
+export const INTERRUPT_GRACE_MS = 15_000
 
 /**
  * Traduit un message et ses pièces jointes pour l'app-server. Les blocs journalisés
@@ -749,8 +749,7 @@ export class CodexRunner implements AgentRunner {
       case 'turn/completed': {
         const p = params as TurnCompletedNotification
         if (this.completedTurns.has(p.turn.id)) return
-        this.completedTurns.add(p.turn.id)
-        if (this.completedTurns.size > 64) this.completedTurns.delete(this.completedTurns.values().next().value!)
+        this.markTurnCompleted(p.turn.id)
         if (this.turnId && this.turnId !== p.turn.id) return
         this.turnId = null
         this.clearInterruptWatchdog()
@@ -1474,15 +1473,27 @@ export class CodexRunner implements AgentRunner {
     // file pendant que le tour interrompu se termine encore. Le garde-fou couvre le
     // cas où cette clôture ne vient jamais (approbation restée sans réponse, par
     // exemple) : sans lui, la conversation resterait occupée jusqu'à l'échéance
-    // d'inactivité et les messages suivants seraient mis en file pour rien.
+    // d'inactivité et les messages suivants seraient mis en file pour rien. Il clôt
+    // le tour comme `turn/completed` l'aurait fait : le fil web ne retombe que sur
+    // `turn.completed`, un simple passage à `idle` le laissait « en cours ».
     this.clearInterruptWatchdog()
     this.interruptWatchdog = setTimeout(() => {
+      this.interruptWatchdog = null
       if (this.turnId !== interrupted) return
       this.turnId = null
+      this.markTurnCompleted(interrupted)
+      this.reportedErrorTurn = null
       this.interactions.expireAll()
+      this.closeCutAnswers(undefined)
+      this.ctx.emit({ type: 'turn.completed', stopReason: 'interrupted', costUsd: 0, ...this.turnUsage.finish() })
       this.ctx.setStatus('idle')
     }, INTERRUPT_GRACE_MS)
     this.interruptWatchdog.unref()
+  }
+
+  private markTurnCompleted(id: string): void {
+    this.completedTurns.add(id)
+    if (this.completedTurns.size > 64) this.completedTurns.delete(this.completedTurns.values().next().value!)
   }
 
   private clearInterruptWatchdog(): void {

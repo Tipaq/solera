@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_CODEX_CONFIG, soleraEventSchema } from '@solera/protocol'
-import { CodexRunner } from '../src/agents/codex/runner.js'
+import { CodexRunner, INTERRUPT_GRACE_MS } from '../src/agents/codex/runner.js'
 import { runnerFixture, asyncMessage, context, done, fixture, itemEvent } from './codex-support.js'
 
 test('questions Astra interactives, non bloquantes et encore répondables après la fin du tour', async (t) => {
@@ -266,4 +266,29 @@ test('une réponse coupée sans item/completed est close avant la fin du tour', 
   // Un message ordinaire, clos par le CLI, ne l'est qu'une fois.
   await f.emit([itemEvent(answer('whole', ''), 'item/started'), delta('whole', 'ok'), itemEvent(answer('whole', 'ok')), done('turn-2')])
   assert.equal(f.events.filter((event) => event.type === 'message.completed' && event.messageId === 'whole').length, 1)
+})
+
+test('une interruption restée sans réponse referme le tour à l’échéance, comme les autres agents', async (t) => {
+  const f = await runnerFixture(t)
+  // Le tour reste ouvert sur une réponse en cours, et l'app-server n'acquittera pas son
+  // interruption.
+  await f.runner.send(`fixture:${JSON.stringify({
+    deafInterrupt: true, notifications: [itemEvent(answer('cut', ''), 'item/started'), delta('cut', 'partiel')],
+  })}`, [], [], [])
+  assert.equal(f.statuses.at(-1), 'running')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await f.runner.interrupt()
+  assert.equal(f.events.filter((event) => event.type === 'turn.completed').length, 0)
+  t.mock.timers.tick(INTERRUPT_GRACE_MS)
+  // Le web ne retombe que sur `turn.completed` : un simple passage à `idle` laissait
+  // le fil « en cours ».
+  const completed = f.events.filter((event) => event.type === 'turn.completed')
+  assert.equal(completed.length, 1)
+  assert.equal(completed[0]!.type === 'turn.completed' && completed[0]!.stopReason, 'interrupted')
+  // La réponse coupée se ferme avec le tour, avant lui : la clôture tardive sera ignorée.
+  const types = f.events.map((event) => (event.type === 'message.completed' ? `${event.role}:${event.messageId}` : event.type))
+  const closed = types.indexOf('assistant:cut')
+  assert.ok(closed !== -1 && closed < types.indexOf('turn.completed'))
+  assert.equal(f.statuses.at(-1), 'idle')
+  for (const event of f.events) soleraEventSchema.parse(event)
 })
