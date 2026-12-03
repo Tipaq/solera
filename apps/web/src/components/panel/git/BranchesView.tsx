@@ -15,7 +15,7 @@ import {
 import type { RefSectionDto } from '@solera/protocol'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, PanelEmpty, PanelGroup, PanelStatusIcon, cx, panelRowClass } from '@solera/ui'
+import { Banner, Button, PanelEmpty, PanelGroup, PanelStatusIcon, cx, panelRowClass } from '@solera/ui'
 import { useGitActions } from './actions'
 import { DragLive, useKeyboardDrag, type KeyboardDrag } from './drag'
 import { BranchMenu, type MenuContext } from './menus'
@@ -215,31 +215,15 @@ function Proposal({ drop, onClose }: { drop: Drop; onClose: () => void }) {
       {/* « Fusionner » amène `from` dans la courante ; « Rebaser » rejoue la courante
           par-dessus `from`. Les deux verbes de T6, et les deux entrées du menu d'une
           branche — mot pour mot, pour que le raccourci n'apprenne rien de faux. */}
-      <button
-        type="button"
-        disabled={frozen}
-        onClick={() => choose('merge')}
-        className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-on-accent disabled:opacity-45"
-      >
-        <GitMerge size={13} />
+      <Button type="button" size="tool" className="shrink-0" disabled={frozen} onClick={() => choose('merge')} icon={<GitMerge size={13} />}>
         {t('git.drag.branch.merge')}
-      </button>
-      <button
-        type="button"
-        disabled={frozen}
-        onClick={() => choose('rebase')}
-        className="flex shrink-0 items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface disabled:opacity-45"
-      >
-        <RotateCcw size={13} />
+      </Button>
+      <Button type="button" variant="secondary" size="tool" className="shrink-0" disabled={frozen} onClick={() => choose('rebase')} icon={<RotateCcw size={13} />}>
         {t('git.drag.branch.rebase')}
-      </button>
-      <button
-        type="button"
-        onClick={onClose}
-        className="shrink-0 px-1 text-micro text-ink-faint hover:text-ink"
-      >
+      </Button>
+      <Button type="button" variant="ghost" size="row" className="shrink-0" onClick={onClose}>
         {t('git.drag.escape')}
-      </button>
+      </Button>
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronDown, Play, ShieldQuestion, SquareTerminal } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Menu, MenuItem, MenuLabel, Switch, cx } from '@solera/ui'
+import { Button, Menu, MenuItem, MenuLabel, Switch, buttonClass, cx, type ButtonSize } from '@solera/ui'
 import { launchTrees, picksTree, primaryGestureOf, type Automation } from '../../lib/automations'
 import { conversationPath } from '../../lib/conversation-route'
 import { useTranslate } from '../../lib/i18n'
@@ -27,21 +27,8 @@ const HEIGHT: Record<GestureSize, string> = {
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-accent'
 
-/** Un geste secondaire de même forme que « Lancer » : Terminal, Session ↗, Ouvrir ↗. */
-export const quietGestureClass = (size: GestureSize = 'tile') =>
-  cx(
-    'inline-flex shrink-0 items-center gap-1 rounded-md px-2 text-xs text-ink-soft transition-colors hover:bg-surface-high hover:text-ink',
-    FOCUS,
-    HEIGHT[size],
-  )
-
-/** Un geste principal à bordure, de la forme de « Lancer » : Reprendre, Lancer maintenant. */
-export const outlineGestureClass = (size: GestureSize = 'tile') =>
-  cx(
-    'inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-high',
-    FOCUS,
-    HEIGHT[size],
-  )
+/** La taille de `Button` d'un geste secondaire : Terminal, Session ↗, Ouvrir ↗. */
+const BUTTON_SIZE: Record<GestureSize, ButtonSize> = { tile: 'tool', row: 'row' }
 
 /** Où part le lancement direct, quand ce n'est pas la racine : l'arbre de la conversation. */
 export interface LaunchHere {
@@ -209,7 +196,7 @@ export function ActionGesture({
           <ServiceSwitch on={on} label={item.label} onToggle={onToggleService} withText={size === 'tile'} />
           {on ? serve : null}
           {live?.kind === 'service' && live.href ? (
-            <WebLink href={live.href} className={cx(quietGestureClass(size), 'ml-auto')}>
+            <WebLink href={live.href} className={cx(buttonClass({ variant: 'ghost', size: BUTTON_SIZE[size] }), 'ml-auto shrink-0')}>
               {t('launcher.gesture.open')} <ArrowUpRight size={12} aria-hidden />
             </WebLink>
           ) : null}
@@ -218,13 +205,13 @@ export function ActionGesture({
     }
     case 'terminal':
       return (
-        <button type="button" onClick={onTerminal} className={quietGestureClass(size)}>
-          <SquareTerminal size={12} aria-hidden /> {t('launcher.gesture.terminal')}
-        </button>
+        <Button type="button" variant="ghost" size={BUTTON_SIZE[size]} onClick={onTerminal} className="shrink-0" icon={<SquareTerminal size={12} aria-hidden />}>
+          {t('launcher.gesture.terminal')}
+        </Button>
       )
     case 'session':
       return live?.kind === 'run' && live.conversationId ? (
-        <Link to={conversationPath({ id: live.conversationId, projectId: item.projectId })} className={quietGestureClass(size)}>
+        <Link to={conversationPath({ id: live.conversationId, projectId: item.projectId })} className={cx(buttonClass({ variant: 'ghost', size: BUTTON_SIZE[size] }), 'shrink-0')}>
           {t('launcher.gesture.session')} <ArrowUpRight size={12} aria-hidden />
         </Link>
       ) : null

@@ -1,9 +1,8 @@
 import { ArrowUpRight, MoreHorizontal, Square } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, cx } from '@solera/ui'
+import { Button, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, buttonClass, cx } from '@solera/ui'
 import { useTranslate } from '../../../lib/i18n'
 import { seedFromWork, type SessionWork } from '../../../lib/session-works'
-import { quietGestureClass } from '../ActionGestures'
 import { TILE_BOX } from '../LauncherGroup'
 import { PortLink, SessionPill, WorkIcon, useWorkText, type WorkGestures } from './parts'
 
@@ -66,19 +65,22 @@ export function SessionWorkTile({ projectId, work, gestures }: { projectId: stri
 
       <footer className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         {work.port ? (
-          <PortLink port={work.port} label={t('sessionWorks.gesture.open', { port: work.port })} className={cx(quietGestureClass(), 'border border-line text-ink')} />
+          <PortLink port={work.port} label={t('sessionWorks.gesture.open', { port: work.port })} className={cx(buttonClass({ variant: 'secondary', size: 'tool' }), 'shrink-0')} />
         ) : work.stop ? (
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="tool"
             onClick={stop}
             disabled={stopping}
             aria-label={t('sessionWorks.gesture.stopNamed', { name })}
-            className={cx(quietGestureClass(), 'border border-line text-ink disabled:pointer-events-none disabled:opacity-45')}
+            className="shrink-0"
+            icon={<Square size={10} fill="currentColor" aria-hidden />}
           >
-            <Square size={10} fill="currentColor" aria-hidden /> {t('sessionWorks.gesture.stop')}
-          </button>
+            {t('sessionWorks.gesture.stop')}
+          </Button>
         ) : (
-          <Link to={sessionHref} className={quietGestureClass()}>
+          <Link to={sessionHref} className={cx(buttonClass({ variant: 'ghost', size: 'tool' }), 'shrink-0')}>
             {t('launcher.gesture.session')} <ArrowUpRight size={12} aria-hidden />
           </Link>
         )}

@@ -1,10 +1,9 @@
 import { Square, Wand2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { Button, IconButton } from '@solera/ui'
+import { Button, IconButton, buttonClass, cx } from '@solera/ui'
 import { useTranslate } from '../../../lib/i18n'
 import { familyWord, seedFromWork, type SessionWork } from '../../../lib/session-works'
 import { AgentIcon } from '../../AgentIcon'
-import { quietGestureClass } from '../ActionGestures'
 import { FamilyIcon, PortLink, useWorkText, type WorkGestures } from './parts'
 
 /**
@@ -35,7 +34,7 @@ export function SessionWorkRow({ projectId, work, gestures }: { projectId: strin
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-1">
         {work.port ? (
-          <PortLink port={work.port} label={t('launcher.gesture.open')} className={quietGestureClass()} />
+          <PortLink port={work.port} label={t('launcher.gesture.open')} className={cx(buttonClass({ variant: 'ghost', size: 'tool' }), 'shrink-0')} />
         ) : null}
         <Button
           size="sm"

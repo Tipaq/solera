@@ -81,13 +81,9 @@ export function CommitDetail({
             context={menus}
             row={identity}
             trigger={
-              <button
-                type="button"
-                aria-label={t('git.menu.commit.label', { subject: data.subject })}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-surface-high hover:text-ink"
-              >
+              <IconButton type="button" size="sm" label={t('git.menu.commit.label', { subject: data.subject })}>
                 <MoreHorizontal size={15} />
-              </button>
+              </IconButton>
             }
           />
         ) : (
