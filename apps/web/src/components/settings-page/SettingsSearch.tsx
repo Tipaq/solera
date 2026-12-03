@@ -1,7 +1,8 @@
-import { Search, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useState } from 'react'
 import { DialogClose, IconButton, Modal } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
+import { SearchLine } from '../SearchLine'
 import { SuggestList } from '../SuggestList'
 import { searchSettings } from './search'
 import type { SettingItem } from './SettingRow'
@@ -50,39 +51,37 @@ export function SettingsSearch({
       aria-describedby={undefined}
       className="surface fixed top-[12vh] left-1/2 z-50 flex w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line shadow-pop"
     >
-      <div className="flex h-12 items-center gap-2.5 border-b border-line pr-2 pl-4">
-        <Search size={16} className="shrink-0 text-ink-faint" />
-        <input
-          autoFocus
-          type="search"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setCursor(0)
-          }}
-          aria-label={t('settingsPage.search.title')}
-          onKeyDown={(event) => {
-            // Sur le champ seulement : Entrée sur ✕ ferme, elle n'ouvre pas un résultat.
-            if (event.key === 'ArrowDown') {
-              event.preventDefault()
-              setCursor((value) => Math.min(value + 1, results.length - 1))
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault()
-              setCursor((value) => Math.max(value - 1, 0))
-            } else if (event.key === 'Enter' && results[cursor]) {
-              event.preventDefault()
-              pick(results[cursor]!)
-            }
-          }}
-          placeholder={t('settingsPage.search.placeholder')}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint [&::-webkit-search-cancel-button]:hidden"
-        />
-        <DialogClose asChild>
-          <IconButton label={t('settingsPage.search.close')} size="sm">
-            <X size={15} />
-          </IconButton>
-        </DialogClose>
-      </div>
+      <SearchLine
+        autoFocus
+        type="search"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value)
+          setCursor(0)
+        }}
+        label={t('settingsPage.search.title')}
+        onKeyDown={(event) => {
+          // Sur le champ seulement : Entrée sur ✕ ferme, elle n'ouvre pas un résultat.
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setCursor((value) => Math.min(value + 1, results.length - 1))
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setCursor((value) => Math.max(value - 1, 0))
+          } else if (event.key === 'Enter' && results[cursor]) {
+            event.preventDefault()
+            pick(results[cursor]!)
+          }
+        }}
+        placeholder={t('settingsPage.search.placeholder')}
+        trailing={
+          <DialogClose asChild>
+            <IconButton label={t('settingsPage.search.close')} size="sm">
+              <X size={15} />
+            </IconButton>
+          </DialogClose>
+        }
+      />
       {!typed ? (
         <p className="px-4 py-3 text-xs text-ink-faint">{t('settingsPage.search.hint')}</p>
       ) : results.length === 0 ? (

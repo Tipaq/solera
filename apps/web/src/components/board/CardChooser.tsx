@@ -1,9 +1,10 @@
-import { Search, SquareKanban } from 'lucide-react'
+import { SquareKanban } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import type { CardDto, CardLinkDto } from '@solera/protocol'
 import { useCards } from '../../lib/cards'
 import { useTranslate } from '../../lib/i18n'
 import { Popover, cx } from '@solera/ui'
+import { SearchLine } from '../SearchLine'
 import { columnLabel } from './columns'
 
 const RESULT_LIMIT = 12
@@ -67,16 +68,14 @@ export function CardChooser({
       trigger={trigger}
       className="w-80 max-w-[90vw]"
     >
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-        <Search size={14} className="shrink-0 text-ink-faint" />
-        <input
-          autoFocus
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('board.card.chooser.search')}
-          className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
-        />
-      </div>
+      <SearchLine
+        dense
+        autoFocus
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        label={t('board.card.chooser.search')}
+        placeholder={t('board.card.chooser.search')}
+      />
       {!query.trim() && suggestedLabel && results.length > 0 ? (
         <p className="px-3 pt-2 text-meta tracking-wide text-ink-faint uppercase">
           {suggestedLabel}
