@@ -178,6 +178,8 @@ export class PodEnvironments {
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
   private managedStore: ManagedDevcontainers | null = null
+  /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
+  deleteTimeoutMs = 60_000
 
   constructor(
     private readonly api: KubeApi,
@@ -374,10 +376,17 @@ export class PodEnvironments {
     return join(this.paths.data, SERVICE_DATA_ROOT, projectId)
   }
 
-  /** Les services du pod du projet ont-ils gardé des données ? */
+  /** Les services du pod du projet ont-ils écrit dans leurs volumes ? Des dossiers vides n'en sont pas. */
   hasServiceData(projectId: string): boolean {
     try {
-      return readdirSync(this.serviceDataDir(projectId)).length > 0
+      const root = this.serviceDataDir(projectId)
+      return readdirSync(root).some((volume) => {
+        try {
+          return readdirSync(join(root, volume)).length > 0
+        } catch {
+          return false
+        }
+      })
     } catch {
       return false
     }
@@ -391,8 +400,7 @@ export class PodEnvironments {
     if (this.starting.has(project.id)) return Promise.reject(new ContainerRefusal('devcontainer_failed', 'This pod is starting: reset its data once it has started.'))
     const pending = (async () => {
       this.forget(project.id)
-      await this.delete(this.podName(project.id))
-      await rm(this.serviceDataDir(project.id), { recursive: true, force: true })
+      await this.eraseServiceData(project.id)
       return this.start(project, () => undefined, undefined)
     })().finally(() => this.starting.delete(project.id))
     this.starting.set(project.id, pending)
@@ -403,8 +411,7 @@ export class PodEnvironments {
   async removeProject(projectId: string): Promise<void> {
     await this.starting.get(projectId)?.catch(() => undefined)
     this.forget(projectId)
-    await this.delete(this.podName(projectId))
-    await rm(this.serviceDataDir(projectId), { recursive: true, force: true })
+    await this.eraseServiceData(projectId)
   }
 
   /** Les ports du pod d'un projet publiés sur le tailnet ; vide sans aperçu ou sans pod. */
@@ -909,11 +916,29 @@ export class PodEnvironments {
     return this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
   }
 
-  /** Supprime un pod et attend qu'il ait disparu : son nom se réutilise tout de suite. */
-  private async delete(name: string): Promise<void> {
+  /**
+   * Supprime un pod et attend qu'il ait disparu : son nom se réutilise tout de suite.
+   * Rend false si, à l'échéance, il est encore là.
+   */
+  private async delete(name: string, timeoutMs = 60_000): Promise<boolean> {
     await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
-    const deadline = Date.now() + 60_000
-    while (Date.now() < deadline && (await this.get(name))) await new Promise((resolve) => setTimeout(resolve, 500))
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      if (!(await this.get(name))) return true
+      if (Date.now() >= deadline) return false
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
+
+  /**
+   * Supprime le pod d'un projet puis efface les volumes de ses services. Refusé tant
+   * que le pod existe : ses services écriraient encore dans les dossiers effacés.
+   */
+  private async eraseServiceData(projectId: string): Promise<void> {
+    if (!(await this.delete(this.podName(projectId), this.deleteTimeoutMs))) {
+      throw new ContainerRefusal('devcontainer_failed', 'The pod of this project is still being removed: its services\' data was not erased. Try again in a moment.')
+    }
+    await rm(this.serviceDataDir(projectId), { recursive: true, force: true })
   }
 }
 

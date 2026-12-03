@@ -50,16 +50,20 @@ Where the numbers come from (`services/environments.ts`):
   process entries rooted at the pids `ConfinedEnvironment` launched. Disk is the
   size of its private home and tmp.
 
-Actions (`POST /api/services/environments/:id/stop|restart|rebuild`): a dev
+Actions (`POST /api/services/environments/:id/stop|restart|rebuild|reset-data`): a dev
 container can be stopped, restarted (`docker stop`/`restart`, compose companions
 included) and rebuilt (`devcontainer up --remove-existing-container`, in the
 background; the row shows *starting*). Its log (`GET …/log`) is the last
 `devcontainer up` Solera ran, then the tail of `docker logs`. Before any of these,
 the sessions running in it are terminated and its terminals' shells killed (their
 tabs stay): a session restarts on its next message, and Solera re-runs `up` for it.
-Stopping a sandbox stops its session or terminal. The page asks for confirmation
-when someone uses the environment (Solera sessions and terminals, VS Code if
-attached), and always before a rebuild.
+Stopping a sandbox stops its session or terminal. In a cluster, the pod of a project
+whose docker-compose services wrote to their named volumes (`service-data/<project>`
+in Solera's data) also offers `reset-data`: the pod is removed, those volumes are
+erased once it is gone (refused if it is still there), and the pod is recreated.
+Docker volumes are never touched. The page asks for confirmation when someone uses
+the environment (Solera sessions and terminals, VS Code if attached), and always
+before a rebuild or a data reset.
 
 From a session, the environment pill in the header links to
 `/services?environment=<id>&session=<id>`, which scrolls to and highlights the row.
