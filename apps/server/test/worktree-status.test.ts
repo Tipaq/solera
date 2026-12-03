@@ -10,6 +10,7 @@ import { cards, conversationPaths, conversations, openDatabase, projects, runMig
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { EventLog } from '../src/events/event-log.js'
 import { touchedPaths } from '../src/events/touched-paths.js'
+import { gitVersionAtLeast } from '../src/git/exec.js'
 import { assessWorktree, branchFacts, defaultBase, listWorktrees, looseBranches, parseWorktreeList } from '../src/worktrees/assess.js'
 import { backfillCommandPaths } from '../src/worktrees/backfill.js'
 import { WorktreeCleanup } from '../src/worktrees/cleanup.js'
@@ -247,7 +248,9 @@ test('git antérieur à 2.40 : le non commité se juge par le stash entier, sans
   commitAll(pending, 'p')
   write(pending, 'README.md', 'base 2\n')
   assert.equal((await assess(repo, pending, legacy)).state, 'dirty')
-  assert.equal((await assess(repo, pending)).state, 'unmerged', 'le chemin moderne sait que la modification est déjà dans la base')
+  if (await gitVersionAtLeast(2, 40)) {
+    assert.equal((await assess(repo, pending)).state, 'unmerged', 'le chemin moderne sait que la modification est déjà dans la base')
+  } else t.diagnostic('git antérieur à 2.40 : le chemin moderne n’est pas vérifié ici')
 })
 
 test('introuvable : dossier disparu, entrée prunable', async (t) => {
@@ -627,8 +630,10 @@ test('les branches distantes seules : sans locale, HEAD et base exclues, fusion 
   assert.equal(remote.head, git(repo, 'rev-parse', 'origin/distante'))
 })
 
+const aheadBehind = await gitVersionAtLeast(2, 41)
 for (const legacyGit of [false, true]) {
-  test(`les faits d'une branche sans arbre : date, avance, retard, trois derniers commits${legacyGit ? ' (git antérieur à 2.41)' : ''}`, async (t) => {
+  const skip = !legacyGit && !aheadBehind && '`%(ahead-behind)` demande git 2.41'
+  test(`les faits d'une branche sans arbre : date, avance, retard, trois derniers commits${legacyGit ? ' (git antérieur à 2.41)' : ''}`, { skip }, async (t) => {
     const { repo } = withRemote(t)
     const branches = await looseBranches(repo, 'main', new Set(['main']))
     const facts = await branchFacts(repo, 'main', branches, { legacyGit })
