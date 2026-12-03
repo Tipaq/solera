@@ -1,8 +1,7 @@
 import { IdCard } from 'lucide-react'
 import type { AgentAuthDto, AgentConfig, UsagePeekDto } from '@solera/protocol'
 import { Button, ChoiceList, cx } from '@solera/ui'
-import { useCodexAccounts } from '../../lib/codex-accounts'
-import { useGrokAccounts } from '../../lib/grok-accounts'
+import { useDeviceAccounts } from '../../lib/device-accounts'
 import { useTranslate } from '../../lib/i18n'
 import { openSettings } from '../../lib/settings-dialog'
 import { peekOf, peekSummary } from '../../lib/usage-peek'
@@ -49,8 +48,8 @@ export function DraftAccount({
   const { groups } = useAgentSettings({ config, onConfigChange: onChange, disabled })
   // Déjà en cache pour les réglages du composer : pour ne pas dire « aucun compte »
   // pendant que la liste arrive, et pour savoir s'il en reste un de prêt.
-  const codexAccounts = useCodexAccounts(config.agent === 'codex')
-  const grokAccounts = useGrokAccounts(config.agent === 'grok')
+  const codexAccounts = useDeviceAccounts('codex', config.agent === 'codex')
+  const grokAccounts = useDeviceAccounts('grok', config.agent === 'grok')
   // OpenCode n'emprunte aucun compte : ses fournisseurs se règlent dans son propre CLI.
   if (config.agent === 'opencode') return null
 

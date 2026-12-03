@@ -12,14 +12,13 @@ import { useTranslate } from '../lib/i18n'
 import { useCurrentUser } from '../lib/session'
 import { useSettingsDialog } from '../lib/settings-dialog'
 import { ClaudeAccountsSettingsPage } from './ClaudeAccountsSettingsPage'
-import { CodexAccountsSettingsPage } from './CodexAccountsSettingsPage'
-import { GrokAccountsSettingsPage } from './GrokAccountsSettingsPage'
+import { DeviceAccountsSettingsPage } from './DeviceAccountsSettingsPage'
 
 /** Les CLI qui savent emprunter un autre abonnement ; opencode n'en a pas. */
 const EXTRA_ACCOUNTS: Partial<Record<AgentKind, () => ReactNode>> = {
   claude: () => <ClaudeAccountsSettingsPage bare />,
-  codex: () => <CodexAccountsSettingsPage bare />,
-  grok: () => <GrokAccountsSettingsPage bare />,
+  codex: () => <DeviceAccountsSettingsPage agent="codex" bare />,
+  grok: () => <DeviceAccountsSettingsPage agent="grok" bare />,
 }
 
 /**

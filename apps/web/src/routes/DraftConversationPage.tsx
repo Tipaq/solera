@@ -31,8 +31,7 @@ import {
   versionMismatch,
 } from '../lib/agents'
 import { useClaudeAccounts } from '../lib/claude-accounts'
-import { useCodexAccounts } from '../lib/codex-accounts'
-import { useGrokAccounts } from '../lib/grok-accounts'
+import { useDeviceAccounts } from '../lib/device-accounts'
 import { usageAccountOf } from '../lib/usage'
 import { useUsagePeek } from '../lib/usage-peek'
 import { useClaudeSessions, useImportClaudeSession } from '../lib/claude-sessions'
@@ -75,8 +74,8 @@ const NO_INTERRUPT = () => {}
  */
 function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
   const { data: claude } = useClaudeAccounts()
-  const { data: codex } = useCodexAccounts()
-  const { data: grok } = useGrokAccounts()
+  const { data: codex } = useDeviceAccounts('codex')
+  const { data: grok } = useDeviceAccounts('grok')
   // Mémoïsé : les défauts du brouillon en dépendent, et une liste neuve à chaque rendu
   // changerait la configuration du composer.
   return useMemo(() => ({

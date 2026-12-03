@@ -3,8 +3,7 @@ import { Badge, Card, CardBody, CardHeader, EmptyState } from '@solera/ui'
 import { Bot } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { ClaudeAccountsSettingsPage } from '../../routes/ClaudeAccountsSettingsPage'
-import { CodexAccountsSettingsPage } from '../../routes/CodexAccountsSettingsPage'
-import { GrokAccountsSettingsPage } from '../../routes/GrokAccountsSettingsPage'
+import { DeviceAccountsSettingsPage } from '../../routes/DeviceAccountsSettingsPage'
 import { unavailableReason, useAgentAvailability, versionMismatch } from '../../lib/agents'
 import { useTranslate } from '../../lib/i18n'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
@@ -17,8 +16,8 @@ import { StepTitle, Why, useCommit, useGate, type StepProps } from './shell'
  */
 const ACCOUNTS: Partial<Record<AgentKind, ComponentType>> = {
   claude: ClaudeAccountsSettingsPage,
-  codex: CodexAccountsSettingsPage,
-  grok: GrokAccountsSettingsPage,
+  codex: () => <DeviceAccountsSettingsPage agent="codex" />,
+  grok: () => <DeviceAccountsSettingsPage agent="grok" />,
 }
 
 /**

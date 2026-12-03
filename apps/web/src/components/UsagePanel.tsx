@@ -7,7 +7,7 @@ import { useAgentAuth, useAgentAvailability } from '../lib/agents'
 import { openSettings } from '../lib/settings-dialog'
 import { liveLabel, peekOf, resetMoment, useUsagePeek } from '../lib/usage-peek'
 import { useClaudeAccounts } from '../lib/claude-accounts'
-import { useCodexAccounts } from '../lib/codex-accounts'
+import { useDeviceAccounts } from '../lib/device-accounts'
 import { useAccountUsage, useRefreshUsage, type AccountUsageEntry, type UsageTarget } from '../lib/usage'
 import { Banner, Button, cx, Dialog, EmptyLine, IconButton } from '@solera/ui'
 import { UsageBar, readAge } from './chat/UsageBar'
@@ -211,7 +211,7 @@ function UsageDialog({ agent, account, onOpenChange }: { agent?: AgentKind; acco
     [auth],
   )
   const { data: claudeList } = useClaudeAccounts(installed.includes('claude'))
-  const { data: codexList } = useCodexAccounts(installed.includes('codex'))
+  const { data: codexList } = useDeviceAccounts('codex', installed.includes('codex'))
 
   // Les comptes supplémentaires qui ont une jauge, chacun en section : un abonnement
   // de plus a sa propre limite, et c'est elle qu'on vient lire avant de choisir sur
