@@ -1,5 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import { RefreshCw, X } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
 import type { AgentAuthDto, AgentKind, UsageLiveWindowDto } from '@solera/protocol'
 import { AGENT_LABELS, AgentIcon } from './AgentIcon'
@@ -10,7 +9,7 @@ import { liveLabel, peekOf, resetMoment, useUsagePeek } from '../lib/usage-peek'
 import { useClaudeAccounts } from '../lib/claude-accounts'
 import { useCodexAccounts } from '../lib/codex-accounts'
 import { useAccountUsage, useRefreshUsage, type AccountUsageEntry, type UsageTarget } from '../lib/usage'
-import { Banner, Button, IconButton, cx } from '@solera/ui'
+import { Banner, Button, cx, Dialog, IconButton } from '@solera/ui'
 import { UsageBar, readAge } from './chat/UsageBar'
 
 /**
@@ -193,7 +192,8 @@ function LoggedOutSection({ agent, onNavigate }: { agent: AgentKind; onNavigate:
  * montré, même absent de la liste des disponibles — il vient d'une conversation qui
  * tourne avec lui, et refuser d'en lire la consommation serait incompréhensible.
  */
-function UsageDialog({ agent, account, onClose }: { agent?: AgentKind; account: string | null; onClose: () => void }) {
+function UsageDialog({ agent, account, onOpenChange }: { agent?: AgentKind; account: string | null; onOpenChange: (open: boolean) => void }) {
+  const onClose = () => onOpenChange(false)
   const t = useTranslate()
   const { data: availability, isPending: listing } = useAgentAvailability()
   const { data: auth } = useAgentAuth()
@@ -257,11 +257,11 @@ function UsageDialog({ agent, account, onClose }: { agent?: AgentKind; account: 
   const busy = isFetching || refresh.isPending
 
   return (
-    <>
-      <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 pt-safe">
-        <Dialog.Title className="flex-1 text-sm font-semibold">
-          {t('usage.account.title')}
-        </Dialog.Title>
+    <Dialog
+      open
+      onOpenChange={onOpenChange}
+      title={t('usage.account.title')}
+      actions={
         <IconButton
           label={t('usage.refresh')}
           onClick={() => refresh.mutate()}
@@ -269,13 +269,9 @@ function UsageDialog({ agent, account, onClose }: { agent?: AgentKind; account: 
         >
           <RefreshCw size={16} className={cx(busy && 'animate-spin')} />
         </IconButton>
-        <Dialog.Close asChild>
-          <IconButton label={t('usage.close')}>
-            <X size={16} />
-          </IconButton>
-        </Dialog.Close>
-      </header>
-
+      }
+      width="form"
+    >
       <div className="min-h-0 flex-1 overflow-y-auto pb-safe">
         {entries.map((entry) => (
           <UsageSection
@@ -307,7 +303,7 @@ function UsageDialog({ agent, account, onClose }: { agent?: AgentKind; account: 
           {t('usage.readAt', { age: readAge(fetchedAt) })}
         </footer>
       )}
-    </>
+    </Dialog>
   )
 }
 
@@ -324,24 +320,7 @@ export function UsagePanel({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        {/* Monté à l'ouverture, démonté à la fermeture par le portail de Radix : c'est
-            ce qui fait qu'ouvrir relit, sans dépendre d'une durée de fraîcheur côté
-            client. */}
-        <Dialog.Content
-          className={cx(
-            'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
-            'inset-0 border-0',
-            'sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[90dvh] sm:w-[min(26rem,92vw)]',
-            'sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg sm:border',
-          )}
-        >
-          <UsageDialog agent={agent} account={account} onClose={() => onOpenChange(false)} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  )
+  // Monté à l'ouverture, démonté à la fermeture : c'est ce qui fait qu'ouvrir relit,
+  // sans dépendre d'une durée de fraîcheur côté client.
+  return open ? <UsageDialog agent={agent} account={account} onOpenChange={onOpenChange} /> : null
 }

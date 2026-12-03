@@ -1,8 +1,7 @@
 import { Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import * as Dialog from '@radix-ui/react-dialog'
-import { IconButton, cx, useMediaQuery } from '@solera/ui'
+import { IconButton, Modal, cx, useMediaQuery } from '@solera/ui'
 import { formatBytes } from '../../lib/attachments'
 import { rawFileUrl } from '../../lib/files-io'
 import { useTranslate } from '../../lib/i18n'
@@ -71,56 +70,46 @@ export function ImageView({ scope, path }: { scope: string; path: string }) {
  * zoom ni glissement, une capture d'écran rendue par un outil restait une vignette.
  * Fermer rend la main au fil, à l'endroit exact où on l'avait laissé.
  */
-export function ImageLightbox({ src, name, onClose }: {
+export function ImageLightbox({ src, name, open = true, onOpenChange, trigger }: {
   src: string
   /** Ce que la réglette affiche : un nom de fichier, ou à défaut le texte alternatif. */
   name: string
-  onClose: () => void
-}) {
-  return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
-      <LightboxContent src={src} name={name} onClose={onClose} />
-    </Dialog.Root>
-  )
-}
-
-/**
- * Le contenu de la visionneuse, à poser dans un `Dialog.Root`.
- *
- * Séparé pour qu'une vignette puisse en être le `Dialog.Trigger` : c'est à lui que
- * Radix rend le focus à la fermeture. Sans déclencheur, il retombait sur la page.
- *
- * Une vraie boîte de dialogue : le focus y entre, le fil derrière devient inerte, et
- * Échap ne ferme qu'elle — sans s'arrêter là, il fermait aussi la recherche du fil,
- * qui écoute la même touche sur la fenêtre.
- */
-export function LightboxContent({ src, name, onClose }: {
-  src: string
-  name: string
-  onClose: () => void
+  /** Omis quand la visionneuse n'est montée qu'ouverte. */
+  open?: boolean
+  onOpenChange: (open: boolean) => void
+  /**
+   * La vignette qui l'ouvre : c'est à elle que Radix rend le focus à la fermeture. Sans
+   * déclencheur, il retombait sur la page.
+   */
+  trigger?: ReactNode
 }) {
   const t = useTranslate()
+  // Une vraie boîte de dialogue : le focus y entre, le fil derrière devient inerte, et
+  // Échap ne ferme qu'elle — sans s'arrêter là, il fermait aussi la recherche du fil,
+  // qui écoute la même touche sur la fenêtre.
   return (
-    <Dialog.Portal>
-      <Dialog.Content
-        aria-describedby={undefined}
-        onEscapeKeyDown={(event) => event.stopPropagation()}
-        // Le focus va à la boîte elle-même et non au premier bouton : « Réduire » ouvrait
-        // son infobulle par-dessus l'image à chaque ouverture.
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          ;(event.currentTarget as HTMLElement | null)?.focus()
-        }}
-        // Rendue dans l'arbre React de qui l'ouvre, à travers un portail : ses clics
-        // remonteraient sinon jusqu'aux gestionnaires du fil — le clic du Markdown,
-        // le pli d'une carte d'outil.
-        onClick={(event) => event.stopPropagation()}
-        className="fixed inset-0 z-[60] flex bg-sunken outline-none"
-      >
-        <Dialog.Title className="sr-only">{t('editor.image.fullscreen', { path: name })}</Dialog.Title>
-        <Viewer src={src} path={name} fullscreen standalone onFullscreen={(value) => { if (!value) onClose() }} />
-      </Dialog.Content>
-    </Dialog.Portal>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={trigger}
+      scrim={false}
+      title={t('editor.image.fullscreen', { path: name })}
+      aria-describedby={undefined}
+      onEscapeKeyDown={(event) => event.stopPropagation()}
+      // Le focus va à la boîte elle-même et non au premier bouton : « Réduire » ouvrait
+      // son infobulle par-dessus l'image à chaque ouverture.
+      onOpenAutoFocus={(event) => {
+        event.preventDefault()
+        ;(event.currentTarget as HTMLElement | null)?.focus()
+      }}
+      // Rendue dans l'arbre React de qui l'ouvre, à travers un portail : ses clics
+      // remonteraient sinon jusqu'aux gestionnaires du fil — le clic du Markdown,
+      // le pli d'une carte d'outil.
+      onClick={(event) => event.stopPropagation()}
+      className="fixed inset-0 z-[60] flex bg-sunken outline-none"
+    >
+      <Viewer src={src} path={name} fullscreen standalone onFullscreen={(value) => { if (!value) onOpenChange(false) }} />
+    </Modal>
   )
 }
 

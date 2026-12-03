@@ -1,8 +1,6 @@
 import { TooltipButton } from '@solera/ui'
-import * as Dialog from '@radix-ui/react-dialog'
 import {
   ArrowDown,
-  X,
   FolderTree,
   GaugeCircle,
   GitBranch,
@@ -41,7 +39,7 @@ import { useClaudeAccounts } from '../lib/claude-accounts'
 import { UsageSummary } from '../components/chat/UsageSummary'
 import { useAgentModels } from '../lib/agents'
 import { syncClaudeConversation } from '../lib/claude-sessions'
-import { Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
+import { Banner, Button, ConfirmDialog, Dialog, DialogBody, EmptyState, cx } from '@solera/ui'
 import {
   compactConversation,
   forkConversation,
@@ -1110,145 +1108,133 @@ export function ConversationPage() {
           )}
         </HeaderBand>
 
-        <Dialog.Root open={metaOpen} onOpenChange={setMetaOpen}>
-          <Dialog.Portal>
-            <Dialog.Overlay className="scrim z-40" />
-            <Dialog.Content
-              aria-describedby={undefined}
-              className="surface fixed top-1/2 left-1/2 z-50 max-h-[90dvh] w-[min(30rem,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-line p-4 shadow-pop"
-            >
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <Dialog.Title className="text-sm font-semibold">{t('conversation.meta.details')}</Dialog.Title>
-                <Dialog.Close asChild>
-                  <IconButton label={t('common.close')}><X size={16} /></IconButton>
-                </Dialog.Close>
-              </div>
-              <p className="mb-3 break-words text-sm text-ink-soft">{conversation.title}</p>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
-                <Meta title={AGENT_LABELS[conversation.agent]}>
-                  {stream.state.model ?? AGENT_LABELS[conversation.agent]}
-                </Meta>
+        <Dialog open={metaOpen} onOpenChange={setMetaOpen} title={t('conversation.meta.details')} width="form">
+          <DialogBody>
+            <p className="mb-3 break-words text-sm text-ink-soft">{conversation.title}</p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+              <Meta title={AGENT_LABELS[conversation.agent]}>
+                {stream.state.model ?? AGENT_LABELS[conversation.agent]}
+              </Meta>
 
-                <Meta
-                  icon={worktree ? <GitBranch size={11} /> : <FolderTree size={11} />}
-                  title={
-                    worktree
-                      ? t('conversation.meta.worktree', { name: worktree.name })
-                      : t('conversation.meta.projectFolder')
-                  }
-                >
-                  {worktree ? worktree.name : t('conversation.meta.project')}
-                  {placeBranch ? ` · ${placeBranch}` : null}
-                </Meta>
+              <Meta
+                icon={worktree ? <GitBranch size={11} /> : <FolderTree size={11} />}
+                title={
+                  worktree
+                    ? t('conversation.meta.worktree', { name: worktree.name })
+                    : t('conversation.meta.projectFolder')
+                }
+              >
+                {worktree ? worktree.name : t('conversation.meta.project')}
+                {placeBranch ? ` · ${placeBranch}` : null}
+              </Meta>
 
-                {/* À côté de l'arbre qu'elle fait quitter. Un arbre disparu a déjà son
-                    issue, le bandeau à la place du composer. */}
-                {worktree && isOwner && !conversation.worktreeGone ? (
-                  <ReturnToRootAction
-                    key={conversationId}
-                    conversationId={conversationId}
-                    agent={conversation.agent}
-                    worktreeName={worktree.name}
-                    running={stream.status === 'running' || stream.status === 'awaiting_input'}
-                  />
-                ) : null}
-
-                {/* Une branche dit d'où elle vient : sans ça, deux fils presque identiques
-                    dans la sidebar sont impossibles à distinguer. Le lien disparaît si
-                    l'originale a été supprimée, la référence devenant orpheline. */}
-                {origin ? (
-                  <Link
-                    to={conversationPath(origin)}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
-                    title={t('conversation.meta.branchOf', { title: origin.title })}
-                  >
-                    <GitBranch size={11} />
-                    <span className="max-w-32 truncate">{origin.title}</span>
-                  </Link>
-                ) : null}
-
-                {/* Une suite dit quel fil elle continue, et avec quel CLI il était mené :
-                    c'est ce qui explique que l'agent connaisse un travail que ce fil ne
-                    montre pas. */}
-                {continued ? (
-                  <Link
-                    to={conversationPath(continued)}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
-                    title={t('conversation.meta.continues', { title: continued.title, agent: AGENT_LABELS[continued.agent] })}
-                  >
-                    <AgentIcon agent={continued.agent} size={10} />
-                    <span className="max-w-32 truncate">{continued.title}</span>
-                  </Link>
-                ) : null}
-
-                {/* Le chemin de retour vers le chantier : depuis une session, on remonte
-                    au travail qu'elle traite. Il ouvre la vue *Projet* du panneau plutôt
-                    que le board, pour lire la carte sans quitter la session — et ferme ce
-                    dialogue, qui sans ça masquerait le panneau qu'on vient d'ouvrir. */}
-                {conversation.card ? (
-                  <button
-                    type="button"
-                    onClick={() => { setMetaOpen(false); setPanelTab('project'); setPanelOpen(true) }}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
-                    title={t('conversation.meta.card', { title: conversation.card.title })}
-                  >
-                    <SquareKanban size={11} />
-                    <span>#{conversation.card.number}</span>
-                  </button>
-                ) : null}
-
-                {/* Une conversation lancée par l'API se dit en toutes lettres : on peut y
-                    écrire comme dans une autre, mais un agent distant la pilote aussi, et
-                    découvrir un tour qu'on n'a pas demandé sans savoir d'où il vient est
-                    la pire façon de l'apprendre. */}
-                {/* Pas un `Meta` : ceux-ci sont en chasse fixe et tronqués à 10rem, ce qui
-                    couperait la phrase au milieu. Elle se lit entière ou ne sert à rien. */}
-                {conversation.origin ? (
-                  <span className="flex min-w-0 items-center gap-1 rounded-full bg-accent-wash px-1.5 py-0.5 text-accent">
-                    <Terminal size={11} />
-                    {t('conversation.meta.apiControlled', { label: conversation.origin.label })}
-                  </span>
-                ) : null}
-
-                {/* Ce que l'agent d'une suite sait de sa source : le bloc tel qu'il
-                    l'a reçu, pour vérifier ce qui lui manque avant de le lui redire. */}
-                {handoff.data ? (
-                  <details className="basis-full text-xs">
-                    <summary className="cursor-pointer text-ink-soft">
-                      {t('conversation.meta.handoff')} ·{' '}
-                      {t('conversation.meta.handoffSize', {
-                        kilobytes: Math.max(1, Math.round(handoff.data.bytes / 1000)),
-                        budget: Math.round(handoff.data.budgetTokens / 1000),
-                      })}
-                    </summary>
-                    <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-sunken p-2 text-[0.6875rem] whitespace-pre-wrap text-ink-soft">
-                      {handoff.data.text}
-                    </pre>
-                  </details>
-                ) : null}
-
-                {/* Tout vient du fold : le journal est la seule source d'affichage (I2),
-                    et lui seul porte le détail des tokens de cache. */}
-                {/* La consommation appartient au compte et non au fil : elle a quitté
-                    la barre, où elle se répétait d'une conversation à l'autre. Son
-                    détail s'ouvre depuis le résumé qui la porte déjà ici. */}
-                <Button variant="ghost" size="sm" icon={<GaugeCircle size={14} />} onClick={() => setUsageOpen(true)}>
-                  {t('conversation.usage.label')}
-                </Button>
-
-                <UsageSummary
-                  account={billingAccount}
-                  rateLimit={stream.state.rateLimit}
-                  costUsd={stream.state.costUsd}
-                  inputTokens={stream.state.inputTokens}
-                  outputTokens={stream.state.outputTokens}
-                  cacheCreationTokens={stream.state.cacheCreationTokens}
-                  cacheReadTokens={stream.state.cacheReadTokens}
+              {/* À côté de l'arbre qu'elle fait quitter. Un arbre disparu a déjà son
+                  issue, le bandeau à la place du composer. */}
+              {worktree && isOwner && !conversation.worktreeGone ? (
+                <ReturnToRootAction
+                  key={conversationId}
+                  conversationId={conversationId}
+                  agent={conversation.agent}
+                  worktreeName={worktree.name}
+                  running={stream.status === 'running' || stream.status === 'awaiting_input'}
                 />
-              </div>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+              ) : null}
+
+              {/* Une branche dit d'où elle vient : sans ça, deux fils presque identiques
+                  dans la sidebar sont impossibles à distinguer. Le lien disparaît si
+                  l'originale a été supprimée, la référence devenant orpheline. */}
+              {origin ? (
+                <Link
+                  to={conversationPath(origin)}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
+                  title={t('conversation.meta.branchOf', { title: origin.title })}
+                >
+                  <GitBranch size={11} />
+                  <span className="max-w-32 truncate">{origin.title}</span>
+                </Link>
+              ) : null}
+
+              {/* Une suite dit quel fil elle continue, et avec quel CLI il était mené :
+                  c'est ce qui explique que l'agent connaisse un travail que ce fil ne
+                  montre pas. */}
+              {continued ? (
+                <Link
+                  to={conversationPath(continued)}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
+                  title={t('conversation.meta.continues', { title: continued.title, agent: AGENT_LABELS[continued.agent] })}
+                >
+                  <AgentIcon agent={continued.agent} size={10} />
+                  <span className="max-w-32 truncate">{continued.title}</span>
+                </Link>
+              ) : null}
+
+              {/* Le chemin de retour vers le chantier : depuis une session, on remonte
+                  au travail qu'elle traite. Il ouvre la vue *Projet* du panneau plutôt
+                  que le board, pour lire la carte sans quitter la session — et ferme ce
+                  dialogue, qui sans ça masquerait le panneau qu'on vient d'ouvrir. */}
+              {conversation.card ? (
+                <button
+                  type="button"
+                  onClick={() => { setMetaOpen(false); setPanelTab('project'); setPanelOpen(true) }}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
+                  title={t('conversation.meta.card', { title: conversation.card.title })}
+                >
+                  <SquareKanban size={11} />
+                  <span>#{conversation.card.number}</span>
+                </button>
+              ) : null}
+
+              {/* Une conversation lancée par l'API se dit en toutes lettres : on peut y
+                  écrire comme dans une autre, mais un agent distant la pilote aussi, et
+                  découvrir un tour qu'on n'a pas demandé sans savoir d'où il vient est
+                  la pire façon de l'apprendre. */}
+              {/* Pas un `Meta` : ceux-ci sont en chasse fixe et tronqués à 10rem, ce qui
+                  couperait la phrase au milieu. Elle se lit entière ou ne sert à rien. */}
+              {conversation.origin ? (
+                <span className="flex min-w-0 items-center gap-1 rounded-full bg-accent-wash px-1.5 py-0.5 text-accent">
+                  <Terminal size={11} />
+                  {t('conversation.meta.apiControlled', { label: conversation.origin.label })}
+                </span>
+              ) : null}
+
+              {/* Ce que l'agent d'une suite sait de sa source : le bloc tel qu'il
+                  l'a reçu, pour vérifier ce qui lui manque avant de le lui redire. */}
+              {handoff.data ? (
+                <details className="basis-full text-xs">
+                  <summary className="cursor-pointer text-ink-soft">
+                    {t('conversation.meta.handoff')} ·{' '}
+                    {t('conversation.meta.handoffSize', {
+                      kilobytes: Math.max(1, Math.round(handoff.data.bytes / 1000)),
+                      budget: Math.round(handoff.data.budgetTokens / 1000),
+                    })}
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-sunken p-2 text-[0.6875rem] whitespace-pre-wrap text-ink-soft">
+                    {handoff.data.text}
+                  </pre>
+                </details>
+              ) : null}
+
+              {/* Tout vient du fold : le journal est la seule source d'affichage (I2),
+                  et lui seul porte le détail des tokens de cache. */}
+              {/* La consommation appartient au compte et non au fil : elle a quitté
+                  la barre, où elle se répétait d'une conversation à l'autre. Son
+                  détail s'ouvre depuis le résumé qui la porte déjà ici. */}
+              <Button variant="ghost" size="sm" icon={<GaugeCircle size={14} />} onClick={() => setUsageOpen(true)}>
+                {t('conversation.usage.label')}
+              </Button>
+
+              <UsageSummary
+                account={billingAccount}
+                rateLimit={stream.state.rateLimit}
+                costUsd={stream.state.costUsd}
+                inputTokens={stream.state.inputTokens}
+                outputTokens={stream.state.outputTokens}
+                cacheCreationTokens={stream.state.cacheCreationTokens}
+                cacheReadTokens={stream.state.cacheReadTokens}
+              />
+            </div>
+          </DialogBody>
+        </Dialog>
 
         {/* La même modale que celle du menu du compte, ouverte sur le CLI de ce fil :
             deux portes vers un écran qui n'a qu'un contenu, et celle-ci arrive là où la

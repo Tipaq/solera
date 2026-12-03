@@ -1,5 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowUpRight, GitBranch, Pause, Play, Rocket, Square, X } from 'lucide-react'
+import { ArrowUpRight, GitBranch, Pause, Play, Rocket, Square } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -16,7 +15,7 @@ import {
   type MilestoneRunCardDto,
   type MilestoneRunDto,
 } from '@solera/protocol'
-import { Badge, Banner, Button, IconButton, Menu, MenuRadioGroup, MenuRadioItem, Select } from '@solera/ui'
+import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, IconButton, Menu, MenuRadioGroup, MenuRadioItem, Select } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
 import { useAgentSettings } from '../chat/agent-settings'
 import { AutonomousConfinementSelect } from '../Environment'
@@ -212,102 +211,88 @@ function LaunchDialog({ card, projectId, onClose }: { card: CardDto; projectId: 
   }
 
   return (
-    <Dialog.Root open onOpenChange={(next) => { if (!next && !launch.isPending) onClose() }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="surface fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col rounded-t-xl border border-line shadow-pop sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[min(640px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
-        >
-          <header className="flex items-center justify-between border-b border-line px-5 py-4">
-            <Dialog.Title className="text-lg font-semibold">{t('milestone.dialog.title', { number: card.number })}</Dialog.Title>
-            <IconButton label={t('common.close')} disabled={launch.isPending} onClick={onClose}>
-              <X size={16} />
-            </IconButton>
-          </header>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose() }} title={t('milestone.dialog.title', { number: card.number })} dismissible={!launch.isPending}>
 
-          <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-5 sm:p-6">
-            {planError ? <Banner tone="critical">{planError.message}</Banner> : null}
-            {plan ? <p className="text-sm text-ink-soft">{t('milestone.dialog.intro', { branch: plan.branch })}</p> : null}
-            {plan && plan.cycle.length > 0 ? (
-              <Banner tone="critical">{t('milestone.dialog.cycle', { cards: plan.cycle.map((n) => `#${n}`).join(', ') })}</Banner>
-            ) : null}
-            {sections.map((section) =>
-              section.cards.length === 0 ? null : (
-                <div key={section.key} className="flex flex-col gap-1.5">
-                  <h3 className="text-xs font-medium text-ink-faint">{t(section.key, { count: section.cards.length })}</h3>
-                  <ul className="flex flex-col gap-1">
-                    {section.cards.map((entry) => (
-                      <li key={entry.cardId} className="flex min-w-0 items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-sm text-ink">
-                          <span className="text-ink-faint tabular-nums">#{entry.number}</span> {entry.title}
-                          {entry.status === 'waiting' ? <span className="text-xs text-ink-faint"> · {waitingOn(t, entry.blockedBy)}</span> : null}
-                          {entry.excludedReason ? <span className="text-xs text-ink-faint"> · {t(`milestone.excluded.${entry.excludedReason}`)}</span> : null}
-                        </span>
-                        {entry.status === 'ready' || entry.status === 'waiting' ? (
-                          <Menu trigger={
-                            <Button size="sm" variant="ghost" icon={<AgentIcon agent={overrides[entry.cardId] ?? agent} size={14} decorative />}>
-                              {overrides[entry.cardId] ? AGENT_LABELS[overrides[entry.cardId]!] : t('milestone.dialog.sameCli')}
-                            </Button>
-                          }>
-                            <MenuRadioGroup
-                              value={overrides[entry.cardId] ?? ''}
-                              onValueChange={(value) =>
-                                setOverrides((current) => {
-                                  const next = { ...current }
-                                  const parsed = agentKindSchema.safeParse(value)
-                                  if (parsed.success) next[entry.cardId] = parsed.data
-                                  else delete next[entry.cardId]
-                                  return next
-                                })
-                              }
-                            >
-                              <MenuRadioItem value="">{t('milestone.dialog.sameCli')}</MenuRadioItem>
-                              {agentKindSchema.options.map((kind) => (
-                                <MenuRadioItem key={kind} value={kind}>{AGENT_LABELS[kind]}</MenuRadioItem>
-                              ))}
-                            </MenuRadioGroup>
-                          </Menu>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ),
-            )}
+      <DialogBody className="gap-5">
+        {planError ? <Banner tone="critical">{planError.message}</Banner> : null}
+        {plan ? <p className="text-sm text-ink-soft">{t('milestone.dialog.intro', { branch: plan.branch })}</p> : null}
+        {plan && plan.cycle.length > 0 ? (
+          <Banner tone="critical">{t('milestone.dialog.cycle', { cards: plan.cycle.map((n) => `#${n}`).join(', ') })}</Banner>
+        ) : null}
+        {sections.map((section) =>
+          section.cards.length === 0 ? null : (
+            <div key={section.key} className="flex flex-col gap-1.5">
+              <h3 className="text-xs font-medium text-ink-faint">{t(section.key, { count: section.cards.length })}</h3>
+              <ul className="flex flex-col gap-1">
+                {section.cards.map((entry) => (
+                  <li key={entry.cardId} className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm text-ink">
+                      <span className="text-ink-faint tabular-nums">#{entry.number}</span> {entry.title}
+                      {entry.status === 'waiting' ? <span className="text-xs text-ink-faint"> · {waitingOn(t, entry.blockedBy)}</span> : null}
+                      {entry.excludedReason ? <span className="text-xs text-ink-faint"> · {t(`milestone.excluded.${entry.excludedReason}`)}</span> : null}
+                    </span>
+                    {entry.status === 'ready' || entry.status === 'waiting' ? (
+                      <Menu trigger={
+                        <Button size="sm" variant="ghost" icon={<AgentIcon agent={overrides[entry.cardId] ?? agent} size={14} decorative />}>
+                          {overrides[entry.cardId] ? AGENT_LABELS[overrides[entry.cardId]!] : t('milestone.dialog.sameCli')}
+                        </Button>
+                      }>
+                        <MenuRadioGroup
+                          value={overrides[entry.cardId] ?? ''}
+                          onValueChange={(value) =>
+                            setOverrides((current) => {
+                              const next = { ...current }
+                              const parsed = agentKindSchema.safeParse(value)
+                              if (parsed.success) next[entry.cardId] = parsed.data
+                              else delete next[entry.cardId]
+                              return next
+                            })
+                          }
+                        >
+                          <MenuRadioItem value="">{t('milestone.dialog.sameCli')}</MenuRadioItem>
+                          {agentKindSchema.options.map((kind) => (
+                            <MenuRadioItem key={kind} value={kind}>{AGENT_LABELS[kind]}</MenuRadioItem>
+                          ))}
+                        </MenuRadioGroup>
+                      </Menu>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ),
+        )}
 
-            <Select
-              label={t('milestone.concurrency')}
-              value={concurrency}
-              onChange={setConcurrency}
-              options={CONCURRENCY_OPTIONS.map((value) => ({ value, label: value }))}
-            />
-            {Number(concurrency) > MILESTONE_QUOTA_WARNING ? <Banner tone="caution">{t('milestone.quotaWarning', { count: Number(concurrency) })}</Banner> : null}
+        <Select
+          label={t('milestone.concurrency')}
+          value={concurrency}
+          onChange={setConcurrency}
+          options={CONCURRENCY_OPTIONS.map((value) => ({ value, label: value }))}
+        />
+        {Number(concurrency) > MILESTONE_QUOTA_WARNING ? <Banner tone="caution">{t('milestone.quotaWarning', { count: Number(concurrency) })}</Banner> : null}
 
-            <Select
-              label={t('draft.cli.legend')}
-              value={agent}
-              onChange={setAgent}
-              options={agentKindSchema.options.map((value) => ({ value, label: AGENT_LABELS[value], icon: <AgentIcon agent={value} size={16} /> }))}
-            />
-            {catalogError ? <Banner tone="caution">{t('composer.catalog.unavailable')}</Banner> : null}
-            {groups.map((group) => (
-              <Select key={group.key} label={group.label} value={group.value} options={group.options} onChange={group.onChange} />
-            ))}
-            {environments ? (
-              <AutonomousConfinementSelect value={confined} inherited={environments.autonomousConfined} onChange={setConfined} />
-            ) : null}
-            {launch.isError ? <Banner tone="critical">{launch.error.message}</Banner> : null}
-          </div>
+        <Select
+          label={t('draft.cli.legend')}
+          value={agent}
+          onChange={setAgent}
+          options={agentKindSchema.options.map((value) => ({ value, label: AGENT_LABELS[value], icon: <AgentIcon agent={value} size={16} /> }))}
+        />
+        {catalogError ? <Banner tone="caution">{t('composer.catalog.unavailable')}</Banner> : null}
+        {groups.map((group) => (
+          <Select key={group.key} label={group.label} value={group.value} options={group.options} onChange={group.onChange} />
+        ))}
+        {environments ? (
+          <AutonomousConfinementSelect value={confined} inherited={environments.autonomousConfined} onChange={setConfined} />
+        ) : null}
+        {launch.isError ? <Banner tone="critical">{launch.error.message}</Banner> : null}
+      </DialogBody>
 
-          <footer className="flex justify-end gap-2 border-t border-line px-5 py-4">
-            <Button variant="ghost" disabled={launch.isPending} onClick={onClose}>{t('board.card.cancel')}</Button>
-            <Button icon={<Rocket size={14} />} disabled={blocked || launch.isPending} onClick={submit}>
-              {t(launch.isPending ? 'milestone.launching' : 'milestone.launch')}
-            </Button>
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <DialogFooter>
+        <Button variant="ghost" disabled={launch.isPending} onClick={onClose}>{t('board.card.cancel')}</Button>
+        <Button icon={<Rocket size={14} />} disabled={blocked || launch.isPending} onClick={submit}>
+          {t(launch.isPending ? 'milestone.launching' : 'milestone.launch')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   )
 }

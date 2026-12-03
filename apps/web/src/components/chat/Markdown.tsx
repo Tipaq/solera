@@ -170,7 +170,7 @@ export function Markdown({
         }
         return <MarkdownHtml key={key} html={segment.html} onClick={onClick} />
       })}
-      {viewing ? <ImageLightbox src={viewing.src} name={viewing.name} onClose={() => setViewing(null)} /> : null}
+      {viewing ? <ImageLightbox src={viewing.src} name={viewing.name} onOpenChange={(open) => { if (!open) setViewing(null) }} /> : null}
     </div>
   )
 }
