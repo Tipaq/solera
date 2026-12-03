@@ -1,6 +1,6 @@
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { constants, tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -15,7 +15,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
  *
  * Sous Linux, c'est le verrou que les sessions prenaient déjà à la main, `flock
  * /tmp/solera-heavy.lock` : un script et une commande préfixée s'attendent l'un l'autre.
- * Le process se relance sous `flock`, qui tient le verrou jusqu'à sa sortie. Sans
+ * Le script ouvre le fichier verrou et le fait verrouiller par `flock <fd>` : le verrou
+ * appartient à ce descripteur, donc au process node, et tombe avec lui, quelle que soit
+ * la façon dont il meurt. Sans
  * `flock` (macOS, Windows), un dossier créé atomiquement dans le dossier temporaire tient
  * lieu de verrou, avec le pid de son détenteur pour reprendre celui d'un process mort.
  *
@@ -30,16 +32,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 const LOCK_FILE = '/tmp/solera-heavy.lock'
 const LOCK_DIR = join(tmpdir(), 'solera-heavy.lock.d')
 
-/**
- * Attend son tour, puis rend la main avec le verrou tenu jusqu'à la sortie du process.
- * Sous Linux, le process courant ne fait que relancer le script sous `flock` et sortir
- * avec son code : rien de ce qui suit l'appel ne s'exécute dans le premier process.
- */
+/** Attend son tour, puis rend la main avec le verrou tenu jusqu'à la sortie du process. */
 export async function holdHeavyLock() {
   const state = process.env.SOLERA_HEAVY_LOCK
   if (state === 'held' || state === 'off' || process.env.CI) return
-  if (hasFlock()) return heldByAncestor() ? undefined : reexecUnderFlock()
-  await takeLockDir()
+  if (!hasFlock()) await takeLockDir()
+  else if (!heldByAncestor()) takeFlock()
   process.env.SOLERA_HEAVY_LOCK = 'held'
 }
 
@@ -72,16 +70,16 @@ function waiting(where) {
   console.error(`En attente de la file des tâches lourdes (${where}) : une autre vérification tourne.`)
 }
 
-async function reexecUnderFlock() {
-  if (spawnSync('flock', ['-n', LOCK_FILE, 'true'], { stdio: 'ignore' }).status !== 0) waiting(LOCK_FILE)
-  const child = spawn('flock', [LOCK_FILE, process.execPath, ...process.execArgv, ...process.argv.slice(1)], {
-    stdio: 'inherit',
-    env: { ...process.env, SOLERA_HEAVY_LOCK: 'held' },
-  })
-  // Le relais du signal suffit : l'enfant fait son propre ménage (cleanup.mjs).
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
-  const [code, signal] = await new Promise((resolve) => child.on('exit', (...args) => resolve(args)))
-  process.exit(code ?? 128 + (constants.signals[signal] ?? 0))
+function takeFlock() {
+  // Ouvert sans être fermé : le verrou vit autant que ce descripteur, c'est-à-dire que
+  // le process. Node l'ouvre en O_CLOEXEC, les enfants n'en héritent pas.
+  // Tué pendant l'attente, le script laisse ce `flock` attendre : il prend le verrou à son
+  // tour, sort aussitôt, et le rend.
+  const fd = openSync(LOCK_FILE, 'a')
+  const flock = (...args) => spawnSync('flock', [...args, '3'], { stdio: ['ignore', 'ignore', 'inherit', fd] }).status
+  if (flock('-n', '-x') === 0) return
+  waiting(LOCK_FILE)
+  if (flock('-x') !== 0) throw new Error(`flock ${LOCK_FILE} a échoué`)
 }
 
 async function takeLockDir() {
@@ -96,7 +94,7 @@ async function takeLockDir() {
       if (error.code !== 'EEXIST') throw error
     }
     if (!holderAlive()) {
-      rmSync(LOCK_DIR, { recursive: true, force: true })
+      reclaim()
       continue
     }
     if (!announced) waiting(LOCK_DIR)
@@ -105,13 +103,18 @@ async function takeLockDir() {
   }
 }
 
-function holderAlive() {
+function holderAlive(dir = LOCK_DIR) {
   let pid
   try {
-    pid = Number(readFileSync(join(LOCK_DIR, 'pid'), 'utf8'))
+    pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
   } catch {
-    // Le détenteur vient de créer le dossier et n'a pas encore écrit son pid.
-    return true
+    // Le détenteur vient de créer le dossier et n'a pas encore écrit son pid, ou il est
+    // mort entre les deux : au-delà de dix secondes, c'est la seconde.
+    try {
+      return Date.now() - statSync(dir).mtimeMs < 10_000
+    } catch {
+      return false
+    }
   }
   try {
     process.kill(pid, 0)
@@ -119,4 +122,27 @@ function holderAlive() {
   } catch (error) {
     return error.code === 'EPERM'
   }
+}
+
+/**
+ * Reprend le verrou d'un process mort. Deux attentes peuvent le voir mort en même temps :
+ * le renommage, atomique, n'en laisse passer qu'une, et si le dossier déplacé est en fait
+ * celui d'un détenteur vivant arrivé entre-temps, il retourne à sa place.
+ */
+function reclaim() {
+  const stale = `${LOCK_DIR}.${process.pid}`
+  try {
+    renameSync(LOCK_DIR, stale)
+  } catch {
+    return
+  }
+  if (holderAlive(stale)) {
+    try {
+      renameSync(stale, LOCK_DIR)
+      return
+    } catch {
+      // Un autre a pris la place : le détenteur déplacé garde son process, pas la file.
+    }
+  }
+  rmSync(stale, { recursive: true, force: true })
 }

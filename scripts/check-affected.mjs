@@ -40,6 +40,10 @@ function guessBase() {
 }
 
 const flag = process.argv.indexOf('--base')
+if (flag !== -1 && !process.argv[flag + 1]) {
+  console.error('Usage : pnpm check:affected [--base <ref>]')
+  process.exit(1)
+}
 const base = flag === -1 ? (process.env.SOLERA_BASE ?? guessBase()) : process.argv[flag + 1]
 const mergeBase = git('merge-base', base, 'HEAD')
 console.log(`Base : ${base} (${mergeBase.slice(0, 8)})`)
@@ -66,4 +70,4 @@ if (changed.size) {
   lint = run('pnpm', ['exec', 'eslint', '--no-warn-ignored', ...changed])
 }
 
-process.exit(turbo || lint ? 1 : 0)
+process.exit(turbo === 0 && lint === 0 ? 0 : 1)
