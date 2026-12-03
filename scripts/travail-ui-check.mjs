@@ -384,11 +384,11 @@ try {
   await page.goto(`${base}/p/${nimbus.id}/travail?vue=fil&fiche=${sheetCard.number}`)
   const sheet = page.getByRole('dialog').filter({ hasText: sheetCard.title })
   await sheet.waitFor()
-  await index.getByRole('button', { name: new RegExp(`^${short.replace(/[/.]/g, '\\$&')}`) }).waitFor()
+  await index.getByRole('button', { name: branch, exact: true }).waitFor()
   await page.evaluate((name) => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    ;[...document.querySelectorAll('nav[aria-label="Index des arbres"] button')].find((node) => node.textContent.trim().startsWith(name)).click()
-  }, short)
+    ;[...document.querySelectorAll('nav[aria-label="Index des arbres"] button')].find((node) => node.textContent.trim() === name).click()
+  }, branch)
   await page.waitForURL((url) => url.searchParams.get('arbre') === tree.path)
   assert.equal(new URL(page.url()).searchParams.get('fiche'), null, 'L’arbre s’écrit sur l’adresse courante, pas sur celle du dernier rendu')
   await sheet.waitFor({ state: 'hidden' })
@@ -499,7 +499,7 @@ try {
   // L'index défile au lieu de filtrer : l'adresse ne bouge pas, le couloir s'entoure d'accent.
   await index.getByRole('button', { name: /^Tous/ }).waitFor()
   await index.getByText('en haut', { exact: true }).waitFor()
-  await index.getByRole('button', { name: new RegExp(`^${escaped(short)}`) }).click()
+  await index.getByRole('button', { name: branch, exact: true }).click()
   await page.waitForFunction((name) => document.querySelector(`section[aria-label="${name}"]`)?.hasAttribute('data-highlight'), branch)
   assert.equal(new URL(page.url()).searchParams.has('arbre'), false, 'En Par arbre, l’index ne filtre pas')
   // Le couloir est à l'écran (il monte en haut quand la page est assez longue).

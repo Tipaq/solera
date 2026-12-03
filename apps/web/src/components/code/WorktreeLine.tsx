@@ -21,8 +21,9 @@ import { REASON_TONE, VerdictDot, verdictReason } from './VerdictDot'
  *
  * - `full`, les tableaux et le couloir : tous les faits, en colonnes (`grid`) au-delà de
  *   `md`, en rangée sous le nom au téléphone et dans un couloir (`stacked`) ;
- * - `compact`, les listes étroites — l'index de Travail, le graphe et le code en cours
- *   de l'Aperçu : le nom et la raison, puis les agents, la PR et la dérive en signes.
+ * - `compact`, les listes — l'index de Travail, le graphe et le code en cours de
+ *   l'Aperçu : le nom et la raison, puis les agents, la PR et la dérive en signes, que
+ *   la ligne tait quand elle a moins de 20 rem (l'index).
  *
  * Toute la ligne ouvre l'arbre, par un lien ou un bouton étiré sur son nom. En `full`
  * dans un projet, la carte, les sessions et la PR restent des liens à part, posés
@@ -189,10 +190,11 @@ export function WorktreeLine({
 
   if (compact) {
     return (
-      <div className={cx('relative flex min-w-0 items-center gap-3', className)}>
+      // `@container` : sous 20 rem (l'index de Travail), les faits se taisent, le nom et la raison gardent la place.
+      <div className={cx('@container relative flex min-w-0 items-center gap-3', className)}>
         {project ? <ProjectPip project={project} plain className="w-36 shrink-0" /> : null}
         <div className="min-w-0 flex-1">{identity}</div>
-        <span className="flex shrink-0 items-center gap-2 text-xs text-ink-faint">
+        <span className="hidden shrink-0 items-center gap-2 text-xs text-ink-faint @xs:flex">
           <Agents sessions={tree.sessions} />
           {/* Le numéro seul, sans lien : la ligne en est déjà un. */}
           {tree.pr ? <PrBadge pr={tree.pr} compact /> : null}

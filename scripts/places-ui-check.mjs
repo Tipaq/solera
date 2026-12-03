@@ -499,7 +499,7 @@ try {
   assert.ok((await code.boundingBox()).x + (await code.boundingBox()).width < (await actions.boundingBox()).x, 'Le code est à gauche de la pile')
   await radar.getByText('prête à fusionner', { exact: true }).waitFor()
   await radar.getByText(/^#42$/).waitFor()
-  await radar.getByText(new RegExp(`↓${quietTree.behind}`)).waitFor()
+  await radar.getByText(new RegExp(`^${quietTree.behind} commits? de retard sur la base$`)).waitFor()
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code.png') })
   await code.screenshot({ animations: 'disabled', path: join(lineShots, 'ordinateur/4-apercu-graphe-compacte.png') })
 
@@ -571,17 +571,15 @@ try {
   await rootGestures.getByRole('button', { name: /^Voir le diff/ }).click()
   await page.getByRole('tab', { name: 'Git', selected: true }).or(page.getByRole('button', { name: 'Git', pressed: true })).first().waitFor()
 
-  // Au téléphone : le graphe, le texte et le `⋯` ; la dérive passe au pied d'une ligne dépliée.
+  // Au téléphone : la ligne compacte garde sa hauteur, et son nom la place de se lire (#384).
   await page.goto(`${base}/p/${nimbus.id}`)
   await page.setViewportSize({ width: 390, height: 844 })
   await code.waitFor()
   await page.waitForTimeout(300)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Le graphe ne déborde pas à 390 px')
-  assert.equal(
-    await lineOfCode('feat/offline-cache').evaluate((line) => [...line.children].filter((cell) => cell.getBoundingClientRect().width > 0).length),
-    3,
-    'Au téléphone, trois cases : le graphe, le texte, le ⋯',
-  )
+  const phoneToggle = lineOfCode('feat/offline-cache').getByRole('button', { name: 'feat/offline-cache', exact: true })
+  assert.equal(Math.round((await phoneToggle.evaluate((node) => node.parentElement.closest('[class*="h-14"]').getBoundingClientRect().height))), 56, 'Au téléphone, la ligne garde 56 px')
+  assert.ok((await phoneToggle.boundingBox()).width >= 80, 'Au téléphone, le nom de la branche reste lisible')
   await code.screenshot({ animations: 'disabled', path: join(shots, 'apercu-code-mobile.png') })
   await code.screenshot({ animations: 'disabled', path: join(lineShots, 'telephone/4-apercu-graphe-compacte.png') })
   await page.setViewportSize({ width: 1440, height: 900 })
