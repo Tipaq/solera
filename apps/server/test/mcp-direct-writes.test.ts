@@ -248,11 +248,15 @@ test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) 
   )
 
   // read_session_messages : l'échange, et les reçus marqués lus des deux côtés.
+  // Des horodatages distincts, dans l'ordre que l'ancien serveur a rendu : `note` avant
+  // `out`. Deux `Date.now()` séparés tombaient tantôt sur la même milliseconde, tantôt non,
+  // et l'ordre rendu changeait d'un passage à l'autre.
   h.db.delete(sessionMessages).run()
+  const now = Date.now()
   h.db.insert(sessionMessages).values([
-    { id: 'in', projectId: 'project', fromConversationId: 'busy', toConversationId: 'author', kind: 'message', body: 'Tu as fini ?', createdAt: Date.now() - 5 * 60_000 },
-    { id: 'out', projectId: 'project', fromConversationId: 'author', toConversationId: 'busy', kind: 'message', body: 'Oui.', replyTo: 'in', createdAt: Date.now() },
-    { id: 'note', projectId: 'project', fromConversationId: 'idle', toConversationId: 'author', kind: 'broadcast', body: 'Redémarrage.', createdAt: Date.now(), deliveredAt: Date.now(), deliveredVia: 'steer' },
+    { id: 'in', projectId: 'project', fromConversationId: 'busy', toConversationId: 'author', kind: 'message', body: 'Tu as fini ?', createdAt: now - 5 * 60_000 },
+    { id: 'out', projectId: 'project', fromConversationId: 'author', toConversationId: 'busy', kind: 'message', body: 'Oui.', replyTo: 'in', createdAt: now },
+    { id: 'note', projectId: 'project', fromConversationId: 'idle', toConversationId: 'author', kind: 'broadcast', body: 'Redémarrage.', createdAt: now - 1, deliveredAt: now, deliveredVia: 'steer' },
   ]).run()
   const read = await sameCall(author, 'read_session_messages', {})
   assert.match(read.text, /\[reçu de busy « Session busy », il y a 5 min, retenu, lu à l'instant\] id in/)
