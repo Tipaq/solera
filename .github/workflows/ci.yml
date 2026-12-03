@@ -27,8 +27,9 @@ jobs:
       # Idem pour OpenCode : le script lance un `opencode serve` jetable pour lire son OpenAPI.
       - run: npm install --global opencode-ai@1.19.3
       - run: pnpm opencode:types:check
-      - run: pnpm typecheck
-      - run: pnpm test
+      # Turborepo directement : `pnpm typecheck` se limite à une tâche à la fois pour la
+      # mémoire des machines partagées (#387), un runner a la sienne.
+      - run: pnpm exec turbo run typecheck test --concurrency=4
       - run: pnpm lint
       - run: pnpm build
       # Hors de `pnpm build` : le catalogue ne part dans aucune release, et un
