@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DEFAULT_CODEX_CONFIG, soleraEventSchema } from '@solera/protocol'
 import { CodexRunner, INTERRUPT_GRACE_MS } from '../src/agents/codex/runner.js'
@@ -291,4 +293,14 @@ test('une interruption restée sans réponse referme le tour à l’échéance, 
   assert.ok(closed !== -1 && closed < types.indexOf('turn.completed'))
   assert.equal(f.statuses.at(-1), 'idle')
   for (const event of f.events) soleraEventSchema.parse(event)
+})
+
+test('une image collée part par son contenu : le CLI ne voit pas toujours le dossier des pièces jointes (#338)', async (t) => {
+  const f = await runnerFixture(t)
+  const path = join(f.cwd, 'capture.png')
+  await writeFile(path, 'png')
+  const image = { id: 'a1', filename: 'capture.png', mimeType: 'image/png', sizeBytes: 3, path, inlineImage: true }
+  await f.runner.send(`fixture:${JSON.stringify({ notifications: [done()], requests: [] })}`, [image], [], [])
+  const turn = (await f.records()).find((record) => record.method === 'turn/start')!
+  assert.deepEqual(turn.params.input.at(-1), { type: 'image', url: 'data:image/png;base64,cG5n' })
 })
