@@ -1,5 +1,4 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowUpRight, X } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MAX_DECISION_ANSWER_CHARS, type DecisionDto, type DecisionStatus } from '@solera/protocol'
@@ -7,7 +6,7 @@ import { conversationPath } from '../../lib/conversation-route'
 import { decisionDue, openDecision, useAnswerDecision, useDecision, useOpenDecision } from '../../lib/decisions'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
-import { Banner, Button, ChoiceList, IconButton, cx } from '@solera/ui'
+import { Banner, Button, ChoiceList, cx, Dialog } from '@solera/ui'
 import { decisionContext, decisionOption, decisionQuestion } from './decision-text'
 
 export const DECISION_STATUS_LABELS: Record<DecisionStatus, MessageKey> = {
@@ -31,39 +30,27 @@ export function DecisionDialog() {
   const { data: decision, isError } = useDecision(id)
 
   return (
-    <Dialog.Root open={id !== null} onOpenChange={(next) => { if (!next) openDecision(null) }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="surface fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col rounded-t-xl border border-line shadow-pop sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[min(640px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
-        >
-          <header className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-accent">
-                {t(decision ? DECISION_STATUS_LABELS[decision.status] : 'decision.status.pending')}
-              </p>
-              <Dialog.Title className="mt-1 text-heading font-semibold text-ink">
-                {decision
-                  ? decisionQuestion(decision.question, decision.worktree?.branch, t)
-                  : isError
-                    ? t('decision.dialog.missing')
-                    : '…'}
-              </Dialog.Title>
-              {decision ? (
-                <p className="mt-1 truncate text-xs text-ink-faint">
-                  {[decision.projectName, decision.conversationTitle].filter(Boolean).join(' · ')}
-                </p>
-              ) : null}
-            </div>
-            <IconButton label={t('common.close')} onClick={() => openDecision(null)}>
-              <X size={16} />
-            </IconButton>
-          </header>
-          {decision ? <DecisionBody key={decision.id} decision={decision} /> : null}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog
+      open={id !== null}
+      onOpenChange={(next) => { if (!next) openDecision(null) }}
+      eyebrow={
+        <span className="text-accent">
+          {t(decision ? DECISION_STATUS_LABELS[decision.status] : 'decision.status.pending')}
+        </span>
+      }
+      title={
+        decision
+          ? decisionQuestion(decision.question, decision.worktree?.branch, t)
+          : isError
+            ? t('decision.dialog.missing')
+            : '…'
+      }
+      description={
+        decision ? [decision.projectName, decision.conversationTitle].filter(Boolean).join(' · ') : undefined
+      }
+    >
+      {decision ? <DecisionBody key={decision.id} decision={decision} /> : null}
+    </Dialog>
   )
 }
 

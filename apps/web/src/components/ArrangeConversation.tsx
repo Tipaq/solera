@@ -1,9 +1,8 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import { FilePlus2, FileText, FolderPlus, Search, SquareLibrary } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { Button, MenuItem, MenuSeparator, MenuSub, cx, useUiLabels } from '@solera/ui'
+import { Button, cx, DialogClose, DialogDescription, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ApiRequestError } from '../lib/api'
@@ -292,45 +291,41 @@ export function ArrangeRefusalDialog({
   const retryable = refusal && refusal.kind !== 'other' ? refusal : null
 
   return (
-    <Dialog.Root open={refusal !== null} onOpenChange={(open) => !open && !stopping && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          className={cx(
-            'surface fixed top-1/2 left-1/2 z-50 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2',
-            'flex flex-col gap-3 rounded-lg border border-line p-4 shadow-pop',
-          )}
-        >
-          <Dialog.Title className="text-heading font-semibold tracking-tight">
-            {refusal?.kind === 'other' ? t('arrange.refused.title') : t('arrange.busy.title')}
-          </Dialog.Title>
-          <Dialog.Description className="text-sm text-ink-soft">
-            {refusal?.kind === 'busy'
-              ? t('arrange.busy.body')
-              : refusal?.kind === 'stuck'
-                ? t('arrange.busy.stuck')
-                : refusal?.message}
-          </Dialog.Description>
+    <Modal
+      open={refusal !== null}
+      onOpenChange={(open) => !open && !stopping && onClose()}
+      title={refusal?.kind === 'other' ? t('arrange.refused.title') : t('arrange.busy.title')}
+      titleClassName="text-heading font-semibold tracking-tight"
+      className={cx(
+        'surface fixed top-1/2 left-1/2 z-50 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2',
+        'flex flex-col gap-3 rounded-lg border border-line p-4 shadow-pop',
+      )}
+    >
+      <DialogDescription className="text-sm text-ink-soft">
+        {refusal?.kind === 'busy'
+          ? t('arrange.busy.body')
+          : refusal?.kind === 'stuck'
+            ? t('arrange.busy.stuck')
+            : refusal?.message}
+      </DialogDescription>
 
-          <div className="mt-1 flex flex-wrap justify-end gap-2">
-            <Dialog.Close asChild>
-              <Button variant="ghost" disabled={stopping}>
-                {retryable ? labels.cancel : t('arrange.refused.close')}
-              </Button>
-            </Dialog.Close>
-            {retryable ? (
-              <Button
-                variant="primary"
-                disabled={stopping}
-                onClick={() => onStopAndMove(retryable.projectId)}
-              >
-                {stopping ? t('arrange.busy.stopping') : t('arrange.busy.stop')}
-              </Button>
-            ) : null}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      <div className="mt-1 flex flex-wrap justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="ghost" disabled={stopping}>
+            {retryable ? labels.cancel : t('arrange.refused.close')}
+          </Button>
+        </DialogClose>
+        {retryable ? (
+          <Button
+            variant="primary"
+            disabled={stopping}
+            onClick={() => onStopAndMove(retryable.projectId)}
+          >
+            {stopping ? t('arrange.busy.stopping') : t('arrange.busy.stop')}
+          </Button>
+        ) : null}
+      </div>
+    </Modal>
   )
 }
 
@@ -458,59 +453,51 @@ export function ProjectPickerDialog({
     : projects
 
   return (
-    <Dialog.Root
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next) setQuery('')
         onOpenChange(next)
       }}
+      title={title}
+      titleClassName="border-b border-line px-4 py-3 text-sm font-medium pt-safe"
+      aria-describedby={undefined}
+      className={cx(
+        'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
+        'inset-0 border-0',
+        'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(28rem,92vw)]',
+        'sm:-translate-x-1/2 sm:rounded-xl sm:border',
+      )}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className={cx(
-            'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
-            'inset-0 border-0',
-            'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(28rem,92vw)]',
-            'sm:-translate-x-1/2 sm:rounded-xl sm:border',
-          )}
-        >
-          <Dialog.Title className="border-b border-line px-4 py-3 text-sm font-medium pt-safe">
-            {title}
-          </Dialog.Title>
+      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3">
+        <Search size={16} className="shrink-0 text-ink-faint" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t('arrange.search.placeholder')}
+          className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-ink-faint"
+        />
+      </div>
 
-          <div className="flex shrink-0 items-center gap-2 border-b border-line px-3">
-            <Search size={16} className="shrink-0 text-ink-faint" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('arrange.search.placeholder')}
-              className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-ink-faint"
-            />
-          </div>
+      <div className={cx('min-h-0 flex-1 overflow-y-auto p-1', !footer && 'pb-safe')}>
+        {matches.map((project) => (
+          <PickerRow
+            key={project.id}
+            icon={<ProjectAvatar project={project} className="size-4" />}
+            onClick={() => onPick(project.id)}
+          >
+            {project.name}
+          </PickerRow>
+        ))}
+        {matches.length === 0 ? (
+          <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
+            {t('arrange.search.empty')}
+          </p>
+        ) : null}
+      </div>
 
-          <div className={cx('min-h-0 flex-1 overflow-y-auto p-1', !footer && 'pb-safe')}>
-            {matches.map((project) => (
-              <PickerRow
-                key={project.id}
-                icon={<ProjectAvatar project={project} className="size-4" />}
-                onClick={() => onPick(project.id)}
-              >
-                {project.name}
-              </PickerRow>
-            ))}
-            {matches.length === 0 ? (
-              <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
-                {t('arrange.search.empty')}
-              </p>
-            ) : null}
-          </div>
-
-          {footer ? <div className="shrink-0 border-t border-line p-1 pb-safe">{footer}</div> : null}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      {footer ? <div className="shrink-0 border-t border-line p-1 pb-safe">{footer}</div> : null}
+    </Modal>
   )
 }

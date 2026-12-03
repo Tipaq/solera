@@ -250,7 +250,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
         </div>
       )}
 
-      {viewing ? <ImageLightbox src={viewing.src} name={viewing.name} onClose={() => setViewing(null)} /> : null}
+      {viewing ? <ImageLightbox src={viewing.src} name={viewing.name} onOpenChange={(open) => { if (!open) setViewing(null) }} /> : null}
     </div>
   )
 })

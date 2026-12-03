@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { cx } from '@solera/ui'
 import { useTranslate } from '../lib/i18n'
-import * as Dialog from '@radix-ui/react-dialog'
-import { LightboxContent } from './panel/ImageView'
+import { ImageLightbox } from './panel/ImageView'
 
 /**
  * Une image du fil qui s'ouvre dans la visionneuse au clic.
@@ -37,8 +36,12 @@ export function ImageThumbnail({ src, name, alt, className, loading, width, heig
       ? { width: Math.min(width, (maxHeight * width) / height), height: 'auto', aspectRatio: `${width} / ${height}` }
       : undefined
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
+    <ImageLightbox
+      src={src}
+      name={name}
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
         <button type="button" title={t('editor.image.open')} className="block max-w-full cursor-zoom-in rounded-md">
           <img
             src={src}
@@ -51,8 +54,7 @@ export function ImageThumbnail({ src, name, alt, className, loading, width, heig
             className={cx('rounded-md border border-line object-contain', className)}
           />
         </button>
-      </Dialog.Trigger>
-      {open ? <LightboxContent src={src} name={name} onClose={() => setOpen(false)} /> : null}
-    </Dialog.Root>
+      }
+    />
   )
 }

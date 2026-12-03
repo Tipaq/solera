@@ -1,6 +1,5 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import * as Popover from '@radix-ui/react-popover'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { cloneElement, isValidElement, useEffect, useRef, useState, type DOMAttributes, type ReactNode, type RefObject } from 'react'
+import { Modal, Popover } from '@solera/ui'
 import type { MessageKey, MessageParams } from '../../lib/i18n'
 import { useMediaQuery } from '../../lib/viewport'
 
@@ -267,10 +266,19 @@ export function SettingsSurface({ label, trigger, children, inputRef, disabled, 
     setOpen(false)
     onOpenChange?.(false)
   }
-  const triggerEvents = {
-    onPointerDown: () => { wasTyping.current = document.activeElement === inputRef.current },
-    onKeyDown: () => { wasTyping.current = false },
-  }
+  // Posés sur le déclencheur que l'appelant fournit, sans écraser ses propres gestionnaires.
+  const armed = isValidElement<DOMAttributes<HTMLElement>>(trigger)
+    ? cloneElement(trigger, {
+        onPointerDown: (event) => {
+          trigger.props.onPointerDown?.(event)
+          wasTyping.current = document.activeElement === inputRef.current
+        },
+        onKeyDown: (event) => {
+          trigger.props.onKeyDown?.(event)
+          wasTyping.current = false
+        },
+      })
+    : trigger
   const onOpenAutoFocus = (event: Event) => {
     event.preventDefault()
     // Le panneau est lu sur la cible de l'événement, que Radix émet dessus, et non sur
@@ -301,38 +309,40 @@ export function SettingsSurface({ label, trigger, children, inputRef, disabled, 
   }
 
   return sheet ? (
-    <Dialog.Root open={open} onOpenChange={changeOpen}>
-      <Dialog.Trigger asChild {...triggerEvents}>{trigger}</Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content ref={content} aria-describedby={undefined} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}
-          className="surface fixed inset-x-0 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-line shadow-pop"
-          style={{
-            bottom: 'max(0px, calc(100dvh - var(--sg-app-height, 100dvh) - var(--sg-viewport-top, 0px)))',
-            maxHeight: 'min(85dvh, calc(var(--sg-app-height, 100dvh) - 1rem))',
-          }}
-        >
-          <div aria-hidden className="mx-auto mt-2 h-1 w-8 shrink-0 rounded-full bg-line-strong" />
-          <Dialog.Title className="sr-only">{label}</Dialog.Title>
-          {children(close)}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Modal
+      open={open}
+      onOpenChange={changeOpen}
+      trigger={armed}
+      title={label}
+      ref={content}
+      aria-describedby={undefined}
+      onOpenAutoFocus={onOpenAutoFocus}
+      onCloseAutoFocus={onCloseAutoFocus}
+      className="surface fixed inset-x-0 z-50 flex flex-col overflow-hidden rounded-t-xl border-t border-line shadow-pop"
+      style={{
+        bottom: 'max(0px, calc(100dvh - var(--sg-app-height, 100dvh) - var(--sg-viewport-top, 0px)))',
+        maxHeight: 'min(85dvh, calc(var(--sg-app-height, 100dvh) - 1rem))',
+      }}
+    >
+      <div aria-hidden className="mx-auto mt-2 h-1 w-8 shrink-0 rounded-full bg-line-strong" />
+      {children(close)}
+    </Modal>
   ) : (
-    <Popover.Root open={open} onOpenChange={changeOpen}>
-      <Popover.Trigger asChild {...triggerEvents}>{trigger}</Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content ref={content} side="top" align={align ?? (quick ? 'start' : 'end')} sideOffset={8} collisionPadding={12}
-          aria-label={label} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}
-          // Une seule largeur pour les deux menus du composer : ils montrent les mêmes
-          // lignes, et la plus large donnait au « + » l'allure d'un panneau alors que
-          // ce sont quatre entrées.
-          className="surface z-50 flex w-[min(22rem,var(--radix-popover-content-available-width))] flex-col overflow-hidden rounded-xl border border-line shadow-pop outline-none"
-          style={{ maxHeight: 'var(--radix-popover-content-available-height)' }}
-        >
-          {children(close)}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+    <Popover
+      open={open}
+      onOpenChange={changeOpen}
+      trigger={armed}
+      label={label}
+      side="top"
+      align={align ?? (quick ? 'start' : 'end')}
+      onOpenAutoFocus={onOpenAutoFocus}
+      onCloseAutoFocus={onCloseAutoFocus}
+      // Une seule largeur pour les deux menus du composer : ils montrent les mêmes
+      // lignes, et la plus large donnait au « + » l'allure d'un panneau alors que
+      // ce sont quatre entrées.
+      className="w-[min(22rem,var(--radix-popover-content-available-width))]"
+    >
+      {children(close)}
+    </Popover>
   )
 }
