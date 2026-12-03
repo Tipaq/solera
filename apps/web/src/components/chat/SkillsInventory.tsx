@@ -1,4 +1,4 @@
-import { MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub, SwitchRow } from '@solera/ui'
+import { Field, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub, SwitchRow } from '@solera/ui'
 import { openSettings } from '../../lib/settings-dialog'
 import { BookOpen, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -67,11 +67,8 @@ export function SkillsInventory({ projectId, config, skills, commands, library: 
   return <>
     <SettingsHeading title={t('composer.skills.title')} onBack={onBack} onClose={onClose} />
     <div className="shrink-0 px-4 pt-1 pb-3">
-      <label className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3">
-        <Search size={16} className="shrink-0 text-ink-faint" />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t('composer.skills.search')}
-          placeholder={t('composer.skills.search')} className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none" />
-      </label>
+      <Field icon={<Search size={16} />} hideLabel label={t('composer.skills.search')} value={search}
+        onChange={(event) => setSearch(event.target.value)} placeholder={t('composer.skills.search')} />
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
       {librarySetting ? <LibrarySwitch group={librarySetting} /> : null}

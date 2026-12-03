@@ -31,8 +31,7 @@ import { useTranslate } from '../../lib/i18n'
 import { isMarkdownPath, setMarkdownView, useMarkdownView } from '../../lib/markdown-view'
 import { Markdown } from '../chat/Markdown'
 import { FileLinkContext } from '../../lib/file-links'
-import { Banner, Button, Menu, MenuItem, MenuSeparator, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
-import { IconTool, iconToolClass } from '../toolbar/OneLineToolbar'
+import { Banner, Button, IconButton, Menu, MenuItem, MenuSeparator, PanelToolbar, cx } from '@solera/ui'
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
 import { ImageView } from './ImageView'
 import { MediaView } from './MediaView'
@@ -104,7 +103,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
           {treeOpen ? null : (
             // `px-1.5` : le bouton se pose où il est dans la rangée des onglets.
             <PanelToolbar className="px-1.5">
-              <IconTool label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconTool>
+              <IconButton type="button" size="tool" label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconButton>
             </PanelToolbar>
           )}
           <p className="px-4 py-8 text-center text-sm text-ink-faint">{t('editor.empty')}</p>
@@ -115,12 +114,12 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
       <div className="flex h-12 shrink-0 items-stretch border-b border-line">
         {treeOpen ? null : (
           <span className="flex shrink-0 items-center px-1.5">
-            <IconTool label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconTool>
+            <IconButton type="button" size="tool" label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconButton>
           </span>
         )}
         <div ref={tabList} data-file-tabs className="flex min-w-0 flex-1 items-stretch gap-px overflow-x-auto">
           {paths.map((path, index) => (
-            <Tab
+            <EditorTab
               key={path}
               path={path}
               index={index}
@@ -137,19 +136,17 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
         </div>
 
         <span className="flex shrink-0 items-center gap-0.5 border-l border-line px-1.5">
-        {active ? <IconTool
+        {active ? <IconButton
+          type="button"
+          size="tool"
           label={t(drafts.includes(active) ? 'editor.download.saved' : 'editor.download', { path: active })}
           onClick={() => downloadFile(scope, active)}
-        ><Download size={14} /></IconTool> : null}
+        ><Download size={14} /></IconButton> : null}
         <Menu
           trigger={
-            <TooltipButton
-              type="button"
-              aria-label={t('editor.tabs.actions')}
-              className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
-            >
+            <IconButton type="button" size="tool" label={t('editor.tabs.actions')}>
               <MoreHorizontal size={14} />
-            </TooltipButton>
+            </IconButton>
           }
         >
           {/* La liste des fichiers ouverts a quitté ce menu : la rangée les montre
@@ -213,7 +210,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
  * L'ordre d'ouverture ne dit rien de l'usage : on regroupe volontiers ce qui va
  * ensemble. Le clic du milieu ferme, comme dans un navigateur.
  */
-function Tab({
+function EditorTab({
   path,
   index,
   active,
@@ -418,7 +415,7 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
         </div>
         {dirty ? <p>{t(persisted ? 'editor.drafts.kept' : 'editor.drafts.memory')}</p> : null}
         <div className="flex flex-wrap items-center justify-end gap-1">
-          {isMarkdown && view === 'preview' ? null : <IconTool label={t('editor.find')} onClick={() => editor.current?.find()}><Search size={14} /></IconTool>}
+          {isMarkdown && view === 'preview' ? null : <IconButton type="button" size="tool" label={t('editor.find')} onClick={() => editor.current?.find()}><Search size={14} /></IconButton>}
           {isMarkdown ? <Button size="sm" variant="ghost" icon={view === 'preview' ? <Code2 size={14} /> : <Eye size={14} />}
             onClick={() => setMarkdownView(view === 'preview' ? 'source' : 'preview')}>
             {t(view === 'preview' ? 'editor.markdown.source' : 'editor.markdown.preview')}

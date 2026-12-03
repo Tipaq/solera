@@ -4,7 +4,7 @@ import type { LineSelection } from '@solera/protocol'
 import type { DiffFile } from '../../../lib/diff'
 import { highlight, languageFromPath, useHighlighterReady } from '../../../lib/highlight'
 import { useTranslate } from '../../../lib/i18n'
-import { cx } from '@solera/ui'
+import { Button, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 
 /**
@@ -160,19 +160,10 @@ export function LineStage({
           n'apprendrait qu'à ne plus le regarder. */}
       {total > 0 ? (
         <div className="flex items-center justify-end gap-2 border-t border-line/60 px-2.5 py-1.5">
-          <button
-            type="button"
-            onClick={() => setPicked({})}
-            className="rounded px-1.5 py-1 text-micro text-ink-faint hover:text-ink"
-          >
+          <Button type="button" variant="ghost" size="row" onClick={() => setPicked({})}>
             {t('git.lines.clear')}
-          </button>
-          <button
-            type="button"
-            disabled={frozen}
-            onClick={apply}
-            className="rounded-md bg-accent px-2 py-1 text-micro font-medium text-on-accent disabled:opacity-45"
-          >
+          </Button>
+          <Button type="button" size="row" disabled={frozen} onClick={apply}>
             {t(
               staged
                 ? total === 1
@@ -183,7 +174,7 @@ export function LineStage({
                   : 'git.lines.stage',
               { count: total },
             )}
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

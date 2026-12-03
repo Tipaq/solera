@@ -6,8 +6,9 @@ import { fileIconUrl } from '../../lib/file-icons'
 import { useCurrentUser } from '../../lib/session'
 import { useFileSearch } from '../../lib/tree'
 import { useTranslate } from '../../lib/i18n'
-import { Button, cx, DialogDescription, IconButton, Modal } from '@solera/ui'
+import { Button, DialogDescription, IconButton, Modal } from '@solera/ui'
 import { baseName } from '../../lib/paths'
+import { SuggestList } from '../SuggestList'
 
 /** Ouverture au clavier dans le workspace courant, jamais dans un autre projet. */
 export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect }: {
@@ -25,7 +26,6 @@ export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect 
   const [settled, setSettled] = useState('')
   const [active, setActive] = useState(0)
   const selected = useRef<string | null>(null)
-  const list = useRef<HTMLDivElement>(null)
   const id = useId()
   const trimmed = query.trim()
   const searching = trimmed.length >= 2
@@ -47,10 +47,6 @@ export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect 
     : recent.filter((path) => path.toLowerCase().includes(trimmed.toLowerCase()))
   const index = Math.min(active, Math.max(entries.length - 1, 0))
   const pending = searching && (settled !== trimmed || result.isPending)
-
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [index, entries.length])
 
   const choose = (path: string | undefined) => {
     if (!path) return
@@ -102,15 +98,14 @@ export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect 
         }} />
       <IconButton label={t('editor.quickOpen.close')} onClick={() => onOpenChange(false)}><X size={16} /></IconButton>
     </div>
-    <div ref={list} id={id} role="listbox" aria-label={t('editor.quickOpen.results')} className="min-h-0 overflow-y-auto px-2 pb-2">
-      {entries.map((path, entryIndex) => <div key={path} id={`${id}-${entryIndex}`} role="option" aria-label={path} aria-selected={entryIndex === index}
-        onMouseDown={(event) => event.preventDefault()} onClick={() => choose(path)}
-        className={cx('flex min-h-12 cursor-pointer items-center gap-2 rounded-lg px-3 py-2', entryIndex === index ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-surface-high')}>
+    <SuggestList id={id} variant="inline" items={entries} active={index} itemKey={(path) => path} optionLabel={(path) => path} label={t('editor.quickOpen.results')}
+      className="min-h-0 px-2 pb-2" onPick={choose} onHover={setActive}>
+      {(path) => <>
         <img src={fileIconUrl(baseName(path), false)} alt="" className="size-4 shrink-0" />
         <span className="min-w-0 flex-1"><span className="block truncate text-sm">{baseName(path)}</span><span className="block truncate text-xs text-ink-faint">{path}</span></span>
         {drafts.includes(path) ? <span className="text-xs text-ink-faint">{t('editor.tab.unsaved')}</span> : null}
-      </div>)}
-    </div>
+      </>}
+    </SuggestList>
     {pending ? <p role="status" className="flex items-center gap-2 px-4 pb-3 text-sm text-ink-faint"><Loader size={14} className="animate-spin" />{t('editor.quickOpen.loading')}</p>
       : searching && result.isError ? <div role="alert" className="px-4 pb-3 text-sm text-critical">{t('editor.quickOpen.error')} <Button size="sm" variant="ghost" onClick={() => void result.refetch()}>{t('editor.retry')}</Button></div>
       : entries.length === 0 ? <p role="status" className="px-4 pb-3 text-sm text-ink-faint">{t(searching ? 'editor.quickOpen.empty' : 'editor.quickOpen.start')}</p> : null}

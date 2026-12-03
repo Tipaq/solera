@@ -13,7 +13,6 @@ import {
   Plug,
   Plus,
   RotateCw,
-  Search,
   Settings,
   ShieldQuestion,
   Square,
@@ -45,6 +44,7 @@ import { projectScope } from '../lib/workspace-scope'
 import { visibleSections } from './settings/sections'
 import { AgentIcon } from './AgentIcon'
 import { cx, IconButton, Modal } from '@solera/ui'
+import { SearchLine } from './SearchLine'
 import { splitPath } from '../lib/paths'
 
 /**
@@ -746,29 +746,31 @@ export function CommandPalette({
       )}
       onKeyDown={onKeyDown}
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-safe">
-        <Search size={16} className="shrink-0 text-ink-faint" />
-        <input
-          autoFocus
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setExpanded(null)
-          }}
-          placeholder={t('palette.placeholder')}
-          className="h-12 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
-        />
-        {(searching && isFetching) || (fileTerm && filesFetching) ? (
-          <Loader size={16} className="shrink-0 animate-spin text-ink-faint" />
-        ) : null}
+      <SearchLine
+        autoFocus
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value)
+          setExpanded(null)
+        }}
+        label={t('search.title')}
+        placeholder={t('palette.placeholder')}
+        className="pt-safe"
+        trailing={
+          <>
+            {(searching && isFetching) || (fileTerm && filesFetching) ? (
+              <Loader size={16} className="shrink-0 animate-spin text-ink-faint" />
+            ) : null}
 
-        {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
-            voile à toucher à côté, donc rien pour en sortir sans ce bouton. Inutile
-            au-delà, où les deux gestes existent. */}
-        <IconButton label={t('search.close')} className="sm:hidden" onClick={close}>
-          <X size={16} />
-        </IconButton>
-      </div>
+            {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
+                voile à toucher à côté, donc rien pour en sortir sans ce bouton. Inutile
+                au-delà, où les deux gestes existent. */}
+            <IconButton label={t('search.close')} className="sm:hidden" onClick={close}>
+              <X size={16} />
+            </IconButton>
+          </>
+        }
+      />
 
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-safe">
         {groups.map((group) => (

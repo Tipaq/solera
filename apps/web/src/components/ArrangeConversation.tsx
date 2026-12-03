@@ -3,6 +3,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { Button, cx, Dialog, DialogBody, DialogClose, DialogFooter, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
+import { SearchLine } from './SearchLine'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ApiRequestError } from '../lib/api'
@@ -471,16 +472,13 @@ export function ProjectPickerDialog({
         'sm:-translate-x-1/2 sm:rounded-xl sm:border',
       )}
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3">
-        <Search size={16} className="shrink-0 text-ink-faint" />
-        <input
-          autoFocus
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('arrange.search.placeholder')}
-          className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-ink-faint"
-        />
-      </div>
+      <SearchLine
+        autoFocus
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        label={t('arrange.search.placeholder')}
+        placeholder={t('arrange.search.placeholder')}
+      />
 
       <div className={cx('min-h-0 flex-1 overflow-y-auto p-1', !footer && 'pb-safe')}>
         {matches.map((project) => (

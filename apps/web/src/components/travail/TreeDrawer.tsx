@@ -1,5 +1,4 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
 import { Badge, Button, cx } from '@solera/ui'
@@ -15,6 +14,7 @@ import { JOURNAL_KIND_LABELS } from '../../lib/journal'
 import type { ServedMark } from '../../lib/served'
 import type { LaneRail } from './Lane'
 import { useTreeActions } from './useTreeActions'
+import { Fact, FactList } from '../Facts'
 
 /** La teinte de l'état d'une session vivante. */
 const SESSION_TEXT: Record<SessionTone, string> = { running: 'text-ink-soft', awaiting: 'text-caution', broken: 'text-critical' }
@@ -115,7 +115,7 @@ function TreeBody({
         ))}
       </div>
 
-      <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+      <FactList layout="aligned">
         {tree.card ? (
           <Fact label={t('travail.drawer.card')}>
             <CardRef projectId={projectId} card={{ ...tree.card, milestone: null }} size="sm" />
@@ -164,7 +164,7 @@ function TreeBody({
             {tree.path}
           </code>
         </Fact>
-      </dl>
+      </FactList>
 
       <section className="flex flex-col gap-2">
         <h3 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{t('travail.drawer.sessionsEvents')}</h3>
@@ -233,14 +233,6 @@ function TreeBody({
   )
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-ink-faint">{label}</dt>
-      <dd className="flex min-w-0 items-center">{children}</dd>
-    </>
-  )
-}
 
 /** La PR d'un arbre : « #n » et le badge de son état, un lien vers la forge quand on en a l'adresse. */
 function PrFact({ pr }: { pr: NonNullable<TreeRow['pr']> }) {
