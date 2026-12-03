@@ -315,12 +315,17 @@ function Attribution({ entry }: { entry: Attributed }) {
  * actions à droite, et tout ce qui est technique — PID, dossier, ligne de commande
  * entière, journal — replié sous « Détails ».
  */
-function Row({ dot, icon, name, fullName, ports, badges, meta, actions, details, indent = false }: {
+function Row({ dot, icon, name, fullName, ports, linkPorts = true, badges, meta, actions, details, indent = false }: {
   dot?: string
   icon?: ReactNode
   name: ReactNode
   fullName: string
   ports: number[]
+  /**
+   * Les ports en liens vers `localhost` : vrai pour ce qui écoute sur l'hôte. Ceux d'un
+   * environnement (conteneur non relayé, pod) n'y sont pas joignables : pastilles inertes.
+   */
+  linkPorts?: boolean
   /** D'autres pastilles de port : celles qu'un dev container sert sur l'hôte. */
   badges?: ReactNode
   meta: ReactNode[]
@@ -340,7 +345,11 @@ function Row({ dot, icon, name, fullName, ports, badges, meta, actions, details,
             {ports.length || badges ? (
               <span className="flex shrink-0 gap-1" aria-label={t('services.ports')}>
                 {badges}
-                {ports.map((port) => <Badge key={port} tone="accent"><PortLink port={port} className="inline-flex items-center gap-0.5 hover:underline" /></Badge>)}
+                {ports.map((port) => (
+                  <Badge key={port} tone="accent">
+                    {linkPorts ? <PortLink port={port} className="inline-flex items-center gap-0.5 hover:underline" /> : `:${port}`}
+                  </Badge>
+                ))}
               </span>
             ) : null}
           </div>
@@ -604,6 +613,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
       <section aria-label={`${kind} ${environment.name ?? environment.projectName ?? ''}`}>
         <ul>
           <Row
+            linkPorts={false}
             dot={state.dot}
             icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : HOST_CONFINED_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
             name={<span className="font-sans font-medium">{kind}{environment.name ? <span className="font-mono font-normal text-ink-soft"> · {environment.name}</span> : null}</span>}
@@ -704,6 +714,7 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
     <Badge tone="accent">
       <PortLink
         port={port.hostPort}
+        href={`${port.protocol}://localhost:${port.hostPort}`}
         label={<span title={port.label ?? undefined}>{port.remapped || port.host ? `${name} → localhost:${port.hostPort}` : name}</span>}
         className="inline-flex items-center gap-0.5 hover:underline"
       />

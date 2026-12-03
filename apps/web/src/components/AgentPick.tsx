@@ -21,6 +21,7 @@ export function AgentPick({
   onChange: (agent: AgentKind) => void
   label: string
   as?: 'segments' | 'list' | 'select'
+  /** Les segments et la liste déroulante ; la liste prend toute la largeur, sans réglage. */
   className?: string
 }) {
   if (as === 'list') {
@@ -38,7 +39,7 @@ export function AgentPick({
       label: AGENT_LABELS[value],
       icon: <AgentIcon agent={value} size={16} />,
     }))
-    return <Select label={label} value={agent} options={options} onChange={onChange} />
+    return <Select label={label} value={agent} options={options} onChange={onChange} className={className} />
   }
   return (
     <SegmentedControl<AgentKind>

@@ -61,7 +61,7 @@ export function PortfolioRunningNow({
                 className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-lg border border-line px-3 py-2 text-left text-sm transition-colors hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <span aria-hidden className="size-2 shrink-0 rounded-full bg-positive motion-safe:animate-pulse" />
-                {entry.kind === 'action' ? <NatureIcon nature={natureOf(entry.item)} size={13} /> : <SquareTerminal size={13} aria-hidden className="shrink-0 text-ink-faint" />}
+                {entry.kind === 'action' ? <NatureIcon nature={natureOf(entry.item)} size={13} decorative /> : <SquareTerminal size={13} aria-hidden className="shrink-0 text-ink-faint" />}
                 <span className="min-w-0 truncate font-medium">{label}</span>
                 {text ? <span className="min-w-0 shrink-[2] truncate text-xs text-ink-faint">{text}</span> : null}
                 {project ? <ProjectPip project={project} plain className="shrink-0" /> : null}

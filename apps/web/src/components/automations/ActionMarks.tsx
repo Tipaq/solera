@@ -26,9 +26,14 @@ export const STATE_TEXT: Record<StateTone, string> = {
 }
 
 /** Le CLI d'un agent, un serveur pour un service, un terminal pour une commande. */
-export function NatureIcon({ nature, size = 15 }: { nature: Nature; size?: number }) {
+export function NatureIcon({ nature, size = 15, decorative = false }: {
+  nature: Nature
+  size?: number
+  /** Le nom est écrit à côté : l'icône du CLI se tait. */
+  decorative?: boolean
+}) {
   if (nature.what === 'agent') {
-    return nature.agent ? <AgentIcon agent={nature.agent} size={size} /> : <Bot size={size} className="text-ink-soft" aria-hidden />
+    return nature.agent ? <AgentIcon agent={nature.agent} size={size} decorative={decorative} /> : <Bot size={size} className="text-ink-soft" aria-hidden />
   }
   const Icon = nature.kind === 'service' ? Server : SquareTerminal
   return <Icon size={size} className="text-ink-soft" aria-hidden />
