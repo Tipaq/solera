@@ -97,7 +97,7 @@ import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
 /** Un message ecrit pendant un tour, en attente de la fin de celui-ci. */
-interface QueuedMessage {
+interface TurnQueueEntry {
   queueId: string
   clientMessageId: string
   text: string
@@ -242,7 +242,7 @@ export class SessionManager {
    * à un redémarrage, et le journal porte déjà de quoi le clore proprement à la
    * reprise (voir `expireQueuedMessages`).
    */
-  private readonly queues = new Map<string, QueuedMessage[]>()
+  private readonly queues = new Map<string, TurnQueueEntry[]>()
   private readonly checkpoints = new Map<string, ActiveCheckpoint>()
   /** Les recréations d'arbre en cours, par worktree : deux envois n'en lancent qu'une. */
   private readonly revivals = new Map<string, Promise<RevivedWorktree | null>>()

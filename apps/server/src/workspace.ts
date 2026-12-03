@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { eq } from 'drizzle-orm'
 import { conversations, projects, worktrees, type ConversationRow, type Db } from '@solera/db'
-import { MAX_UPLOAD_BYTES, type SchedulePlace, type TreeEntryDto } from '@solera/protocol'
+import { MAX_UPLOAD_BYTES, type SchedulePlace, type TreeEntryDto, type WorkspaceScopeKind } from '@solera/protocol'
 import type { Config } from './config.js'
 import { HttpError, badRequest, notFound } from './http/errors.js'
 import { canSeeProject, requireVisibleProject } from './projects/scope.js'
@@ -104,6 +104,13 @@ export function worktreeWorkspace(db: Db, worktreeId: string, userId: string): s
   return worktree.path
 }
 
+/** Le répertoire de chaque portée du panneau, pour ce compte. */
+export const WORKSPACE_OF: Record<WorkspaceScopeKind, (db: Db, id: string, userId: string) => string> = {
+  conversation: conversationWorkspace,
+  project: projectWorkspace,
+  worktree: worktreeWorkspace,
+}
+
 /**
  * Dossier visé par le brouillon d'une conversation : le worktree s'il en désigne un,
  * le workspace du projet sinon.
@@ -124,6 +131,11 @@ export function projectCwd(
 
   const worktree = db.select().from(worktrees).where(eq(worktrees.id, worktreeId)).get()
   if (!worktree || worktree.projectId !== projectId || worktree.removedAt) {
+    throw notFound('worktree_not_found', 'Worktree not found.')
+  }
+  // Parti par git sans que Solera l'ait encore constaté : retiré de même, et marqué.
+  if (directoryGone(worktree.path)) {
+    markWorktreeGone(db, worktree.id)
     throw notFound('worktree_not_found', 'Worktree not found.')
   }
   return worktree.path

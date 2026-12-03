@@ -4,6 +4,7 @@ import {
   CARD_CLOSED_COLUMNS,
   type CardCloseKeptReason,
   type CardCloseOutcome,
+  type CardColumn,
   type WorktreeStatusDto,
   type WorktreeStatusListDto,
 } from '@solera/protocol'
@@ -23,11 +24,11 @@ const NETWORK_TIMEOUT_MS = 60_000
 /** Les statuts d'une session qui travaille : rien de ce qu'elle utilise ne se retire. */
 const BUSY = ['running', 'awaiting_input'] as const
 
-/** Les deux colonnes où une clôture range la carte. */
-export type CloseTarget = 'done' | 'abandoned'
+/** Les deux colonnes où une clôture range la carte : `CARD_CLOSED_COLUMNS`. */
+export type CloseTarget = Extract<CardColumn, 'done' | 'abandoned'>
 
 export function isCloseTarget(value: unknown): value is CloseTarget {
-  return value === 'done' || value === 'abandoned'
+  return CARD_CLOSED_COLUMNS.includes(value as CardColumn)
 }
 
 /** Ce que la demande montre avant le clic. */

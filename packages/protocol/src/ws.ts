@@ -12,6 +12,13 @@ import type { InAppNotification } from './notifications.js'
 /** Au-delà, l'explorateur déplié coûte plus de veilles que la machine n'en accorde. */
 export const MAX_WATCHED_PATHS = 200
 
+/**
+ * Les portées d'un répertoire de travail que le panneau montre : celui d'un fil, d'un
+ * projet, ou d'un worktree sans session (carte #169).
+ */
+export const workspaceScopeSchema = z.enum(['conversation', 'project', 'worktree'])
+export type WorkspaceScopeKind = z.infer<typeof workspaceScopeSchema>
+
 export const clientMessageSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('subscribe'),
@@ -34,7 +41,7 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
      * répertoire suivi est alors le workspace du projet plutôt que celui d'un fil ; et
      * sur un arbre sans session (portée `worktree`, carte #169), son dossier.
      */
-    scope: z.enum(['conversation', 'project', 'worktree']),
+    scope: workspaceScopeSchema,
     id: z.string(),
     // Borné parce que chaque dossier coûte une veille inotify, ressource comptée par
     // utilisateur sur la machine hôte.
@@ -149,7 +156,7 @@ export type ServerMessage =
    * du panneau, un éditeur hors de Solera, une autre conversation sur le même
    * worktree.
    */
-  | { t: 'tree-changed'; scope: 'conversation' | 'project' | 'worktree'; id: string; path: string }
+  | { t: 'tree-changed'; scope: WorkspaceScopeKind; id: string; path: string }
   /**
    * Le retard dépasse CATCHUP_THRESHOLD : le client doit recharger par la route REST
    * paginée plutôt que de recevoir le delta sur le socket.
