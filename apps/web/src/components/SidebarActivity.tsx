@@ -13,7 +13,7 @@ import { threadState } from '../lib/signals'
 import { ActivityDialog, activityGroups, entryFilter, type ActivityFilter } from './activity/ActivityDialog'
 import { accordText, forYouTitle } from './activity/ForYouItem'
 import { ProjectAvatar } from './ProjectAvatar'
-import { StateDot } from './chat/Signals'
+import { rowDotState, StateDot } from './chat/Signals'
 import { EmptyLine, cx } from '@solera/ui'
 
 /** Jamais plus, quelle que soit la hauteur : la colonne ne doit pas devenir la file. */
@@ -300,8 +300,9 @@ function ActivityLine({ entry, project, onNavigate }: {
   project?: ProjectDto
   onNavigate: () => void
 }) {
+  const t = useTranslate()
   const display = useDisplaySettings()
-  const state = threadState({ status: entry.status, busy: entry.running, unread: entry.unread })
+  const state = rowDotState(threadState({ status: entry.status, busy: entry.running, unread: entry.unread }))
 
   return (
     <li>
@@ -318,6 +319,7 @@ function ActivityLine({ entry, project, onNavigate }: {
         <span className={cx('min-w-0 flex-1 truncate', entry.unread && 'font-medium text-ink')}>
           {entry.conversation.title}
         </span>
+        {entry.unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
         {display.sessionAge ? (
           <span className="shrink-0 text-meta tabular-nums text-ink-faint">
             {shortAge(entry.settledAt || entry.conversation.updatedAt)}

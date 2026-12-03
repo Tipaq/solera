@@ -2,7 +2,7 @@ import { parseSessionLimit, type SessionLimit } from './sidebar-budget'
 import { createStoredRecord, createStoredStore, flag } from './storage'
 
 /**
- * Ce que la colonne de gauche montre : les lieux décrochables, et trois détails.
+ * Ce que la colonne de gauche montre : les lieux décrochables, et quatre détails.
  *
  * Un magasin local plutôt qu'un réglage de compte, comme l'apparence : c'est une
  * préférence d'écran, et celui qui travaille sur deux postes n'a pas la même place sur
@@ -22,10 +22,12 @@ export type DisplayKey =
   | 'activity'
   | 'sessionAge'
   | 'projectDot'
+  | 'searchEntry'
 
 /**
- * Tout est allumé au départ : un réglage d'affichage se découvre en retirant ce qu'on
- * ne veut pas, pas en devinant ce qui manque.
+ * Tout est allumé au départ, sauf ce que `OFF_BY_DEFAULT` éteint : un réglage
+ * d'affichage se découvre en retirant ce qu'on ne veut pas, pas en devinant ce qui
+ * manque.
  */
 const KEYS: Record<DisplayKey, string> = {
   knowledge: 'solera.display.knowledge',
@@ -35,16 +37,27 @@ const KEYS: Record<DisplayKey, string> = {
   activity: 'solera.display.activity',
   sessionAge: 'solera.display.sessionAge',
   projectDot: 'solera.display.projectDot',
+  searchEntry: 'solera.display.searchEntry',
 }
+
+/**
+ * L'entrée *Rechercher* du haut de la colonne (#369) : Ctrl K ouvre la même palette,
+ * et elle ne servait qu'à prendre une ligne. Au doigt, elle reste affichée quelle que
+ * soit la valeur, faute de clavier (`Sidebar`).
+ */
+const OFF_BY_DEFAULT = new Set<DisplayKey>(['searchEntry'])
+
+const fallback = (name: DisplayKey) => !OFF_BY_DEFAULT.has(name)
 
 const display = createStoredRecord<DisplayKey, boolean>({
   keys: KEYS,
-  // Seul un « 0 » explicite éteint : une valeur absente vaut allumé, et une valeur
-  // abîmée ne doit pas faire disparaître un lieu sans que personne l'ait demandé.
-  read: flag.read(true),
+  // Seule la valeur contraire au défaut, écrite en toutes lettres, compte : une valeur
+  // absente vaut le défaut, et une valeur abîmée ne doit pas faire disparaître un lieu
+  // sans que personne l'ait demandé.
+  read: (raw, name) => flag.read(fallback(name))(raw),
   // Le défaut ne laisse rien derrière lui : revenir à l'état d'origine doit rendre le
   // stockage à ce qu'il était, sinon un défaut changé plus tard ne s'appliquerait pas.
-  write: (value) => (value ? null : flag.write(value)),
+  write: (value, name) => (value === fallback(name) ? null : flag.write(value)),
 })
 
 export const setDisplay = (name: DisplayKey, value: boolean): void => display.set({ [name]: value })

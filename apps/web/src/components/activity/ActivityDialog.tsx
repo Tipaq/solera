@@ -11,7 +11,7 @@ import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
+import { rowDotState, StateDot } from '../chat/Signals'
 import { ForYouItem, ForYouSettled } from './ForYouItem'
 
 /** Les quatre filtres de la modale, dans l'ordre de ce qu'ils réclament. */
@@ -302,7 +302,7 @@ function SessionRow({ entry, project, onNavigate }: {
     : entry.status === 'error' ? t('shell.overview.error')
       : entry.status === 'interrupted' ? t('shell.overview.interrupted')
         : entry.settledAt ? t('shell.overview.done') : null
-  const state = threadState({ status: entry.status, busy: entry.running, unread: entry.unread })
+  const dot = rowDotState(threadState({ status: entry.status, busy: entry.running, unread: entry.unread }))
 
   return (
     <li>
@@ -332,7 +332,7 @@ function SessionRow({ entry, project, onNavigate }: {
         </span>
         {/* Le point dit l'état en couleur ; le texte, plus précis, reste ce qu'entend un
             lecteur d'écran. */}
-        {state ? <StateDot state={state} labelled={!label} /> : null}
+        {dot ? <StateDot state={dot} labelled={!label} /> : null}
         {label ? <span className="sr-only">{label}</span> : null}
       </NavLink>
     </li>

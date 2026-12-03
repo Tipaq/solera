@@ -811,6 +811,7 @@ export const fr: Catalog = {
   'shell.conversations.empty': 'Aucune conversation',
   'shell.conversation.pin': 'Épingler en haut',
   'shell.conversation.unpin': 'Détacher',
+  'shell.conversation.pinned': 'Épinglé',
   'shell.conversation.archive': 'Archiver',
   'shell.conversation.unarchive': 'Désarchiver',
   'shell.conversation.actions':
@@ -3722,8 +3723,6 @@ export const fr: Catalog = {
   'thread.search.previous': 'Occurrence précédente',
   'thread.search.next': 'Occurrence suivante',
   'thread.search.close': 'Fermer la recherche',
-  'turn.nav.previous': 'Tour précédent',
-  'turn.nav.next': 'Tour suivant',
 
   // Commun
   'common.select.placeholder': 'Choisir...',
@@ -5050,6 +5049,8 @@ export const fr: Catalog = {
   'display.detail.sessionAge.description': "« 4 min » sur la ligne d'un fil qui tourne",
   'display.detail.projectDot': 'Puce du projet',
   'display.detail.projectDot.description': 'la pastille de couleur du projet sur un fil',
+  'display.detail.searchEntry': 'Rechercher',
+  'display.detail.searchEntry.description': "l'entrée en haut de la colonne ; Ctrl K ouvre la même recherche, et au doigt elle reste affichée",
   'palette.placeholder': 'Chercher ou lancer une commande…',
   'palette.more': '{count} de plus',
   'palette.group.resume': 'Reprendre',

@@ -106,9 +106,18 @@ try {
     const real = await (await context.request.get(`${base}/api/conversations/${hero.id}`)).json()
     return route.fulfill({ json: { ...real, worktreeGone: false } })
   })
-  await page.route('**/api/conversations', async (route) => {
+  // Un second fil disparu, au repos : dans la colonne, l'anneau ne se voit que sur un
+  // fil sans état actif, et la démo laisse le premier au travail (#354).
+  const resting = conversations.find((entry) => entry.title === 'Migrate icons to Lucide')
+  // Toutes les listes, celle du projet comprise, qui nourrit l'arbre de la colonne.
+  const lists = /\/api\/(projects\/[^/]+\/)?conversations(\?.*)?$/
+  await page.route(lists, async (route) => {
     const entries = await (await route.fetch()).json()
-    return route.fulfill({ json: entries.map((entry) => entry.id === hero.id ? { ...entry, worktreeGone: gone } : entry) })
+    return route.fulfill({
+      json: entries.map((entry) => entry.id === hero.id ? { ...entry, worktreeGone: gone }
+        : entry.id === resting.id ? { ...entry, worktreeGone: true }
+          : entry),
+    })
   })
   await page.goto(base + heroPath)
   const goneNotice = page.locator('[data-worktree-gone]')
@@ -123,7 +132,13 @@ try {
   await goneNotice.screenshot({ path: join(shots, 'worktree-gone-notice.png') })
   // Claude reprend sa session à la racine : la seconde ligne le dit, lisible au doigt.
   assert.match(await goneNotice.innerText(), /reprend la même session/)
-  await page.locator('[data-worktree-gone-marker]').first().waitFor()
+  // La colonne le dit par la pastille, en anneau, sur le fil au repos ; sur le fil au
+  // travail, l'état actif l'emporte.
+  const restingRow = page.locator('[data-session-list] > li').filter({ has: page.locator(`a[href$="/c/${resting.id}"]`) }).first()
+  await restingRow.locator('[data-worktree-gone-marker]').waitFor()
+  const heroRow = page.locator('[data-session-list] > li').filter({ has: page.locator(`a[href$="/c/${hero.id}"]`) }).first()
+  assert.equal(await heroRow.locator('[data-worktree-gone-marker]').count(), 0, "l'état actif l'emporte sur l'anneau")
+  await restingRow.screenshot({ path: join(shots, 'worktree-gone-row.png') })
   await page.getByRole('button', { name: 'Ouvrir le panneau', exact: true }).click()
   const gonePanel = page.getByLabel('Panneau du workspace', { exact: true })
   await gonePanel.getByRole('button', { name: 'Agent', exact: true }).waitFor()
@@ -137,7 +152,7 @@ try {
   await page.locator('textarea').waitFor()
   await page.unroute(heroUrl)
   await page.unroute(`${heroUrl}/project-root`)
-  await page.unroute('**/api/conversations')
+  await page.unroute(lists)
   console.log('OK : worktree disparu, bandeau au-dessus du composer, Archiver et Continuer à la racine.')
 
   // Un arbre vivant : la session se ramène à la racine depuis les détails, et l'arbre

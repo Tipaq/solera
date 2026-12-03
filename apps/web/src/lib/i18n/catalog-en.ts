@@ -821,6 +821,7 @@ export const en = {
   'shell.conversations.empty': 'No conversations',
   'shell.conversation.pin': 'Pin to top',
   'shell.conversation.unpin': 'Unpin',
+  'shell.conversation.pinned': 'Pinned',
   'shell.conversation.archive': 'Archive',
   'shell.conversation.unarchive': 'Unarchive',
   'shell.conversation.actions': 'Conversation actions',
@@ -3727,8 +3728,6 @@ export const en = {
   'thread.search.previous': 'Previous match',
   'thread.search.next': 'Next match',
   'thread.search.close': 'Close search',
-  'turn.nav.previous': 'Previous turn',
-  'turn.nav.next': 'Next turn',
 
   // Commun
   'common.select.placeholder': 'Choose...',
@@ -5057,6 +5056,8 @@ export const en = {
   'display.detail.sessionAge.description': "'4 min' on the line of a thread that is running",
   'display.detail.projectDot': 'Project dot',
   'display.detail.projectDot.description': "the project's colour dot on a thread",
+  'display.detail.searchEntry': 'Search',
+  'display.detail.searchEntry.description': "the entry at the top of the sidebar; Ctrl K opens the same search, and on touch screens it stays visible",
   'palette.placeholder': 'Search, or run a command...',
   'palette.more': '{count} more',
   'palette.group.resume': 'Resume',
