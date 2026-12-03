@@ -49,7 +49,7 @@ const run = (command, args, env = {}) =>
   spawnSync(command, args, { cwd: root, stdio: 'inherit', shell: process.platform === 'win32', env: { ...process.env, ...env } })
     .status
 
-const turbo = run('pnpm', ['exec', 'turbo', 'run', 'typecheck', 'test', '--affected', '--concurrency=2', '--output-logs=errors-only'], {
+const turbo = run('pnpm', ['exec', 'turbo', 'run', 'typecheck', 'test', '--affected', '--concurrency=1', '--output-logs=errors-only'], {
   TURBO_SCM_BASE: mergeBase,
   TURBO_SCM_HEAD: 'HEAD',
 })
