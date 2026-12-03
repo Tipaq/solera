@@ -84,6 +84,8 @@ export function BoardPage() {
     if (legacy === null) return
     write(
       (current) => {
+        // Déjà réécrite : un effet rejoué (mode strict) refermerait la fiche.
+        if (!current.has(LEGACY_EDITOR_PARAM)) return current
         const next = withSheet(current, sheetNumber(current, LEGACY_EDITOR_PARAM))
         next.delete(LEGACY_EDITOR_PARAM)
         return next
