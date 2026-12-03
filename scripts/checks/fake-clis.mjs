@@ -11,8 +11,9 @@ import { join } from 'node:path'
  * l'assistant, puis le `result`. Hors protocole, il répond à `--version` et à
  * `auth status` comme un CLI connecté.
  *
- * Chaque message reçu est ajouté à `$FAKE_CLAUDE_LOG` s'il est posé : c'est là qu'une
- * suite vérifie ce que le serveur a envoyé, puisque la réponse, elle, est jouée.
+ * Ses arguments, puis chaque message reçu, sont ajoutés à `$FAKE_CLAUDE_LOG` s'il est
+ * posé : c'est là qu'une suite vérifie ce que le serveur a envoyé, puisque la réponse,
+ * elle, est jouée, et qu'elle y trouve le jeton MCP de la session.
  * `$FAKE_CLAUDE_TURN_MS` retient le `result` d'autant : un tour instantané ne laisse pas
  * à l'écran le temps de montrer qu'il tourne.
  */
@@ -36,6 +37,7 @@ const turnMs = Number(process.env.FAKE_CLAUDE_TURN_MS ?? 0)
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
 const log = (line) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, line + '\\n') }
 const usage = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+log(JSON.stringify({ argv: args }))
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   if (!line.trim()) return

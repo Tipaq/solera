@@ -23,7 +23,7 @@ import type { AgentRegistry } from '../src/agents/registry.js'
 import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import type { Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
-import { PORTED_TOOLS } from '../src/mcp/catalog.js'
+import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-support.js'
@@ -86,7 +86,7 @@ async function harness(t: TestContext) {
   const config = { paths: { worktrees: join(dir, 'worktrees') }, mcp: { decisions: false, cardFiling: true } } as unknown as Config
   const requests = new AgentRequests({ db, config }, sessions, {} as AgentRegistry, new EventLog(db))
   const tokens = new McpSessionTokens()
-  const { app } = await mcpApp(t, db, dbPath, tokens, PORTED_TOOLS, { agentRequests: requests })
+  const { app } = await mcpApp(t, db, dbPath, tokens, MCP_TOOLS, { agentRequests: requests })
 
   const served = (scope: McpSessionScope) => {
     const client = mcpClient(app, tokens.issue(scope.conversationId, scope))

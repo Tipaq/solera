@@ -11,9 +11,8 @@ import type { SessionManager } from '../sessions/session-manager.js'
 /**
  * Les outils MCP de Solera tels que le serveur les sert lui-même (ADR 0004).
  *
- * Un outil se déclare dans son domaine, avec `defineTool`, et rejoint `PORTED_TOOLS`
- * dans `catalog.ts`. Tant qu'un outil n'y est pas, l'appel d'une session part à l'ancien
- * `solera-mcp.mjs` par le relais (`legacy-relay.ts`), sous le même nom.
+ * Un outil se déclare dans son domaine, avec `defineTool`, et rejoint `MCP_TOOLS`
+ * dans `catalog.ts`.
  *
  * Les schémas sont en zod 4, comme le SDK MCP v2 l'exige, importé sous le nom `zod4` :
  * le reste du serveur reste en zod 3, et les deux ne doivent pas se mélanger.
@@ -24,12 +23,7 @@ import type { SessionManager } from '../sessions/session-manager.js'
  * 2026-07-28 ne connaît plus.
  */
 export type McpCaller =
-  | {
-      kind: 'session'
-      grant: McpSessionGrant
-      /** Le secret du jeton, que l'ancien `.mjs` présente pour remettre un artefact. */
-      secret: string
-    }
+  | { kind: 'session'; grant: McpSessionGrant }
   | { kind: 'global'; token: ApiTokenRow; user: UserRow }
 
 /**
@@ -39,12 +33,7 @@ export type McpCaller =
  */
 export type McpFamily = 'soleraMcp' | 'agentMemory' | 'projectFiling' | 'cardFiling' | 'decisions' | 'proposeCards'
 
-/** Le propriétaire des process du relais : le jeton d'une session. */
-export function sessionOwner(grantId: string): string {
-  return `session:${grantId}`
-}
-
-/** Les familles que le jeton ouvre, comme `offered` les lit dans le `.mjs`. */
+/** Les familles que le jeton ouvre. */
 export function grantedFamilies(caller: McpCaller, ctx: AppContext): Set<McpFamily> {
   const families = new Set<McpFamily>(['soleraMcp'])
   if (caller.kind === 'global') {
@@ -67,8 +56,8 @@ export type McpToolResult = CallToolResult
 
 /**
  * Les services du serveur que les outils appellent. Facultatifs, comme dans les tests qui
- * ne montent que la route : un outil privé du sien répond comme l'ancien `.mjs` quand le
- * daemon ne tournait pas.
+ * ne montent que la route : un outil privé du sien répond que le service ne tourne
+ * peut-être pas (`NOT_ANSWERED`, `requests.ts`).
  */
 export interface McpServices {
   agentRequests?: AgentRequests
@@ -106,8 +95,7 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
   mode?: McpMode
   /**
    * Ce que la famille ne dit pas : un outil sans objet pour cet appelant (un fil libre,
-   * une session de revue) n'est ni listé ni servi. Retiré plutôt que refusé à l'appel,
-   * comme le faisait `offered` dans le `.mjs`.
+   * une session de revue) n'est ni listé ni servi. Retiré plutôt que refusé à l'appel.
    */
   offered?: (caller: McpCaller, app: AppContext) => boolean
   /**
@@ -128,8 +116,8 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
 
 /**
  * Ce qu'un paramètre annonce au modèle, quand il accepte plus large que ce qu'il dit :
- * le schéma de l'ancien `.mjs`, que le portage garde (#359), sur un zod qui laisse le
- * handler refuser avec ses propres mots.
+ * le schéma qu'annonçait l'ancien serveur MCP, que le portage a gardé (#359), sur un zod
+ * qui laisse le handler refuser avec ses propres mots.
  */
 const LISTED_AS = new WeakMap<z.core.$ZodType, z.core.JSONSchema.BaseSchema>()
 
@@ -164,7 +152,7 @@ export const toolText = (text: string, isError = false): McpToolResult =>
 /** Ce que `tools/list` annonce d'un outil. */
 export type ListedTool = Tool
 
-/** Les outils portés, filtrés par appelant et par famille. */
+/** Les outils du serveur, filtrés par appelant et par famille. */
 export class McpToolCatalog {
   private readonly byKey = new Map<string, McpTool>()
 
@@ -174,11 +162,6 @@ export class McpToolCatalog {
       if (this.byKey.has(key)) throw new Error(`Outil MCP déclaré deux fois : ${tool.name}`)
       this.byKey.set(key, tool)
     }
-  }
-
-  /** Porté pour cet appelant, ouvert ou non : un outil porté ne part plus au relais. */
-  has(name: string, mode: McpMode): boolean {
-    return this.byKey.has(keyOf(mode, name))
   }
 
   /** L'outil, si les familles du jeton l'ouvrent et qu'il a un objet pour l'appelant. */
@@ -224,7 +207,7 @@ export function jsonSchemaOf(schema: z.ZodObject): ListedTool['inputSchema'] {
 /**
  * Retire du schéma ce que zod y ajoute sans que l'outil l'ait dit : les bornes d'un
  * entier sûr, et le détail des clés d'un objet libre. Le modèle lit le schéma que l'outil
- * a écrit, le même que celui de l'ancien `.mjs`.
+ * a écrit, le même qu'annonçait l'ancien serveur MCP.
  */
 function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodTypes; jsonSchema: z.core.JSONSchema.BaseSchema }): void {
   if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum
@@ -233,6 +216,8 @@ function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodType
     delete jsonSchema.propertyNames
     delete jsonSchema.additionalProperties
   }
+  // Un `catch` laisse au handler le refus d'une valeur absente : rien à annoncer par défaut.
+  if (zodSchema._zod.def.type === 'catch') delete jsonSchema.default
   // Un `looseObject`, qui laisse au service le refus d'une clé de trop.
   const extra = jsonSchema.additionalProperties
   if (typeof extra === 'object' && Object.keys(extra).length === 0) delete jsonSchema.additionalProperties

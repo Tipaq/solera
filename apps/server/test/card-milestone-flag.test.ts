@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +16,7 @@ import { writeCardParent } from '../src/cards/tree.js'
 import type { Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerCardRoutes } from '../src/http/routes/cards.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 
 /**
  * Le drapeau « jalon » d'une carte (#183) : cochable à la main sur une
@@ -55,16 +55,8 @@ async function harness(t: TestContext) {
   const row = (id: string) => db.select().from(cards).where(eq(cards.id, id)).get()!
 
   /** Appelle un outil du serveur MCP sur la base du test, et rend son texte. */
-  const mcp = (name: string, args: Record<string, unknown>): string => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project' },
-      encoding: 'utf8',
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n',
-      timeout: 10000,
-    })
-    assert.equal(run.status, 0, run.stderr)
-    return JSON.parse(run.stdout.trim().split('\n').at(-1)!).result.content[0].text as string
-  }
+  const session = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'c' }))
+  const mcp = async (name: string, args: Record<string, unknown>): Promise<string> => (await session.call(name, args)).text
 
   return { app, db, create, patch, read, flagOf, row, mcp }
 }
@@ -229,11 +221,11 @@ test('list_cards et read_card disent « jalon »', async (t) => {
   const idea = await create({ title: 'Idée de jalon', milestone: true })
   const plain = await create({ title: 'Carte ordinaire' })
 
-  const list = mcp('list_cards', {})
+  const list = await mcp('list_cards', {})
   const line = (number: number) => list.split('\n').find((text) => text.startsWith(`- #${number} `)) ?? ''
   assert.match(line(idea.number), /jalon/)
   assert.doesNotMatch(line(plain.number), /jalon/)
 
-  assert.match(mcp('read_card', { number: idea.number }), /jalon/i)
-  assert.doesNotMatch(mcp('read_card', { number: plain.number }), /jalon/i)
+  assert.match(await mcp('read_card', { number: idea.number }), /jalon/i)
+  assert.doesNotMatch(await mcp('read_card', { number: plain.number }), /jalon/i)
 })

@@ -8,7 +8,7 @@ import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
 
 /**
  * Les outils MCP qui lancent, nomment et pilotent des sessions, servis par le serveur
- * (ADR 0004). Noms, paramètres et textes sont ceux de l'ancien `solera-mcp.mjs`.
+ * (ADR 0004). Noms, paramètres et textes sont ceux de l'ancien serveur MCP.
  */
 
 const AGENTS = ['claude', 'codex', 'opencode', 'grok'] as const
@@ -110,7 +110,7 @@ const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions
 
 /**
  * La session visée, si elle est au compte et que le jeton l'atteint : sinon le refus, dans
- * les mots du `.mjs`. Le service revérifie le propriétaire.
+ * les mots de l'ancien serveur MCP. Le service revérifie le propriétaire.
  */
 function ownSession(ctx: McpToolContext, id: string) {
   const { caller } = ctx

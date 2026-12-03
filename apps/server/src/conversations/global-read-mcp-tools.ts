@@ -16,7 +16,7 @@ import { clipped, readConversationTool, renderThread, sessionId, type ThreadConv
  */
 
 /** Plus long qu'un tour de parole, plus court que le délai d'une requête HTTP d'un client. */
-const MAX_WAIT_SECONDS = 100
+export const MAX_WAIT_SECONDS = 100
 
 /**
  * Un message vient souvent d'être envoyé : le statut ne passe à `running` qu'après un

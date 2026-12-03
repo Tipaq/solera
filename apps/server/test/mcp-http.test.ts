@@ -5,9 +5,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
-import { apiTokens, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
+import { conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { ApiScope } from '@solera/protocol'
-import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import { bearerSecret, createApiToken, resolveApiToken } from '../src/auth/api-tokens.js'
 import type { Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
@@ -42,7 +41,7 @@ async function harness(t: TestContext, scopes: ApiScope[] = ['mcp'], projectIds:
   })
   registerErrorHandler(app)
   const config = { paths: { database: dbPath, memory: join(dir, 'memory') }, mcp: { agentMemory: true } } as unknown as Config
-  const mcp = registerMcpRoutes(app, { db, config }, new McpSessionTokens())
+  registerMcpRoutes(app, { db, config })
   t.after(() => app.close())
 
   let counter = 0
@@ -58,7 +57,7 @@ async function harness(t: TestContext, scopes: ApiScope[] = ['mcp'], projectIds:
     assert.equal(response.statusCode, 200, response.body)
     return response
   }
-  return { db, dir, app, mcp, secret, post, call, initialize }
+  return { db, dir, app, secret, post, call, initialize }
 }
 
 test('MCP HTTP : initialize répond au nom du compte, borné à ce qu il voit', async (t) => {
@@ -142,7 +141,5 @@ test('MCP HTTP : deux clients d un même jeton ne s attendent pas', async (t) =>
   const quick = await h.call('list_projects', {})
   assert.match(quick.content[0]!.text, /mine/)
   assert.ok(Date.now() - started < 3000, 'list_projects n a pas attendu read_conversation')
-  const tokenId = h.db.select().from(apiTokens).all()[0]!.id
-  assert.equal(h.mcp.relay.running(tokenId), 0, 'le mode global ne lance aucun process')
   assert.match((await slow).content[0]!.text, /Toujours au travail/)
 })

@@ -9,10 +9,10 @@ import { isNotNull } from 'drizzle-orm'
 import { projects, type Db } from '@solera/db'
 
 /**
- * Ce que le serveur MCP lit pour joindre le Storybook d'un design system.
+ * Ce que les outils MCP du design system lisent pour joindre son Storybook.
  *
- * Un fichier et non un appel : le `.mjs` n'a que la base et le disque, aucun port vers
- * le daemon (voir l'en-tête de `solera-mcp.mjs`). Le daemon écrit, le MCP lit.
+ * Un fichier, que la portée du jeton désigne (`designSystemState`) : le daemon l'écrit,
+ * `design-system/mcp-tools.ts` le relit à chaque appel.
  */
 export interface StorybookState {
   path: string
@@ -306,7 +306,7 @@ export class StorybookSupervisor {
 
 /**
  * Le module que charge la ligne du DS, selon qu'on tourne sur les sources ou sur le
- * bundle : même logique que le serveur MCP (`agents/mcp-builtin.ts`).
+ * bundle : même logique que le helper de credentials (`git-credential/helper.ts`).
  */
 function resolveHook(): string {
   const candidates = [

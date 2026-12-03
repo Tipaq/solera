@@ -5,7 +5,7 @@ import { defineTool, projectSession, toolText } from '../mcp/tools.js'
 
 /**
  * Les outils MCP des worktrees d'un projet, servis par le serveur (ADR 0004). Noms,
- * paramètres et textes sont ceux de l'ancien `solera-mcp.mjs`. Le `git` qu'ils lancent
+ * paramètres et textes sont ceux de l'ancien serveur MCP. Le `git` qu'ils lancent
  * est asynchrone, dans `createWorktree` et `WorktreeStatusService`.
  */
 
@@ -16,8 +16,10 @@ export const createWorktreeTool = defineTool({
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
+    // Absente, elle reçoit le refus du handler plutôt que celui de zod.
     branch: z
       .string()
+      .catch('')
       .describe(
         "Nom de la branche, qui nomme aussi l'arbre : lettres, chiffres, . _ - /, par exemple `fix/titre-tronque`. Une branche existante est reprise telle quelle ; un worktree Solera du même nom est rendu sans être recréé.",
       ),

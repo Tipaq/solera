@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
-import { agentRequests, conversations, projectActions, scheduledTasks, users, worktrees } from '@solera/db'
+import { agentRequests, users } from '@solera/db'
 import { createAction } from '../src/actions/actions.js'
 import type { Config } from '../src/config.js'
-import { PORTED_TOOLS } from '../src/mcp/catalog.js'
+import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import type { AgentRequests } from '../src/sessions/agent-requests.js'
-import { git, harness, reviewer, sameCall, sameCatalog } from './mcp-side-by-side.js'
+import { harness, reviewer, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -63,8 +62,7 @@ test('outils de session portés : les mêmes réponses que par agent_requests', 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author', projectFiling: true, decisions: true }))
 
   // rename_session : le titre posé, puis les refus.
-  const resetTitle = () => h.db.update(conversations).set({ title: 'Session author' }).where(eq(conversations.id, 'author')).run()
-  assert.match((await sameCall(author, 'rename_session', { title: 'Titre neuf' }, resetTitle)).text, /Titre neuf/)
+  assert.match((await sameCall(author, 'rename_session', { title: 'Titre neuf' })).text, /Titre neuf/)
   await sameCall(author, 'rename_session', { title: '   ' })
   await sameCall(author, 'rename_session', { title: 'x'.repeat(61) })
 
@@ -72,11 +70,11 @@ test('outils de session portés : les mêmes réponses que par agent_requests', 
   await sameCall(author, 'list_models', {})
   await sameCall(author, 'list_models', { agent: 'codex' })
 
-  // start_session : une session lancée de chaque côté, et le refus d'une mission vide.
+  // start_session : une session lancée, et le refus d'une mission vide.
   const launched = await sameCall(author, 'start_session', { prompt: 'Corriger le titre tronqué.', title: 'Titre tronqué' })
   assert.match(launched.text, /Session lancée : « Titre tronqué », id <id>/)
   const rows = h.db.select().from(agentRequests).where(eq(agentRequests.kind, 'start_session')).all()
-  assert.equal(rows.length, 2, 'la ligne du lancement reste, pour la chaîne et la cadence')
+  assert.equal(rows.length, 1, 'la ligne du lancement reste, pour la chaîne et la cadence')
   assert.ok(rows.every((row) => row.launchedConversationId && row.settledAt && !row.isError))
   await sameCall(author, 'start_session', { prompt: '  ' })
   await sameCall(author, 'start_session', { prompt: 'x'.repeat(20001) })
@@ -113,18 +111,13 @@ test('mode global : les gestes sur une session rendent les mêmes réponses', as
   await sameCall(h.global, 'send_session_message', { to: 'busy', body: 'Reprends la carte 3.' })
   await sameCall(h.global, 'send_session_message', { to: 'idle', body: ' ' })
   await sameCall(h.global, 'reply_session', { session: 'idle' })
-  assert.deepEqual(h.gestures, [
-    'interrupt busy',
-    'interrupt busy',
-    'steer busy Reprends la carte 3.',
-    'steer busy Reprends la carte 3.',
-  ])
+  assert.deepEqual(h.gestures, ['interrupt busy', 'steer busy Reprends la carte 3.'])
 })
 
 test('un outil porté rend la main à son délai quand le service tarde, et à l abandon du client', async (t) => {
   const h = await harness(t)
   h.conversation('author')
-  const tool = PORTED_TOOLS.find((entry) => entry.name === 'start_session')!
+  const tool = MCP_TOOLS.find((entry) => entry.name === 'start_session')!
   let release: () => void = () => {}
   const slow = {
     perform: () =>
@@ -136,7 +129,6 @@ test('un outil porté rend la main à son délai quand le service tarde, et à l
   const caller = {
     kind: 'session' as const,
     grant: { id: 'g', conversationId: 'author', scope: sessionScope({ projectId: 'project', conversationId: 'author' }) },
-    secret: '',
   }
   const pending = tool.handler({ prompt: 'Mission' }, { caller, app: { db: h.db, config: {} as Config }, services: { agentRequests: slow }, signal: abort.signal })
   abort.abort()
@@ -148,7 +140,7 @@ test('un outil porté rend la main à son délai quand le service tarde, et à l
 
 test('un appel déjà abandonné ne lance rien et rend la main tout de suite', async (t) => {
   const h = await harness(t)
-  const tool = PORTED_TOOLS.find((entry) => entry.name === 'request_review')!
+  const tool = MCP_TOOLS.find((entry) => entry.name === 'request_review')!
   let performed = 0
   const counting = {
     perform: async () => {
@@ -161,7 +153,6 @@ test('un appel déjà abandonné ne lance rien et rend la main tout de suite', a
   const caller = {
     kind: 'session' as const,
     grant: { id: 'g', conversationId: 'author', scope: sessionScope({ projectId: 'project', conversationId: 'author' }) },
-    secret: '',
   }
   const started = Date.now()
   const result = await tool.handler({ pr: '12' }, { caller, app: { db: h.db, config: {} as Config }, services: { agentRequests: counting }, signal: abort.signal })
@@ -176,8 +167,8 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
 
   // La boucle d'événements pendant les appels servis : le git et les attentes y sont
-  // asynchrones, aucun ne doit la tenir (ADR 0004). Et aucune ligne d'`agent_requests`,
-  // que seul l'ancien `.mjs` écrit pour ces genres.
+  // asynchrones, aucun ne doit la tenir (ADR 0004). Et aucune ligne d'`agent_requests` :
+  // ces genres n'attendent personne.
   const loop = monitorEventLoopDelay({ resolution: 10 })
   let worst = { name: '', ms: 0 }
   const rowCount = () => h.db.select().from(agentRequests).all().length
@@ -196,23 +187,16 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
     }
   }
 
-  // create_worktree : une branche neuve de chaque côté, puis un arbre qui existe déjà.
-  const path = join(h.dir, 'worktrees', 'project', 'feat__mcp')
-  const forget = () => {
-    git(h.repo, 'worktree', 'remove', '--force', path)
-    git(h.repo, 'branch', '-D', 'feat/mcp')
-    h.db.delete(worktrees).run()
-  }
+  // create_worktree : une branche neuve, puis un arbre qui existe déjà.
   assert.match((await sameCall(author, 'list_worktrees', {})).text, /Aucun worktree/)
-  assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' }, forget)).text, /Branche neuve, partie de main/)
+  assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /Branche neuve, partie de main/)
   assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /existait déjà/)
   await sameCall(author, 'create_worktree', { branch: ' ' })
   await sameCall(author, 'create_worktree', { branch: 'feat/autre', base: '--orphan' })
   assert.match((await sameCall(author, 'list_worktrees', {})).text, /`feat\/mcp`/)
 
-  // register_action : une création de chaque côté, une modification, les refus du service.
-  const dropNew = () => h.db.delete(projectActions).where(eq(projectActions.label, 'Tests')).run()
-  const created = await sameCall(author, 'register_action', { label: 'Tests', kind: 'task', command: 'pnpm test' }, dropNew)
+  // register_action : une création, une modification, les refus du service.
+  const created = await sameCall(author, 'register_action', { label: 'Tests', kind: 'task', command: 'pnpm test' })
   assert.match(created.text, /proposée/)
   const action = createAction(h.db, 'project', { label: 'Serveur', kind: 'task', command: 'exit 0' }, null)
   await sameCall(author, 'register_action', { id: action.id, label: 'Serveur de dev' })
@@ -227,17 +211,14 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   await sameCall(author, 'run_action', { id: 'fantome' })
   await sameCall(author, 'run_action', { id: ' ' })
 
-  // remove_action : supprimée d'un côté, remise pour l'autre.
-  const current = h.db.select().from(projectActions).where(eq(projectActions.id, action.id)).get()!
-  const restore = () => h.db.insert(projectActions).values(current).run()
-  await sameCall(author, 'remove_action', { id: action.id }, restore)
+  // remove_action : supprimée, puis un identifiant vide.
+  await sameCall(author, 'remove_action', { id: action.id })
   await sameCall(author, 'remove_action', { id: ' ' })
-  assert.deepEqual(h.gestures, ['run', 'run', 'forget', 'forget'])
+  assert.deepEqual(h.gestures, ['run', 'forget'])
 
-  // schedule_task : une tâche de chaque côté, puis les refus.
-  const dropTasks = () => h.db.delete(scheduledTasks).run()
+  // schedule_task : une tâche, puis les refus.
   const task = { name: 'Veille', prompt: 'Vérifie les versions des CLI.', cron: '0 9 * * 1' }
-  assert.match((await sameCall(author, 'schedule_task', task, dropTasks)).text, /Veille/)
+  assert.match((await sameCall(author, 'schedule_task', task)).text, /Veille/)
   await sameCall(author, 'schedule_task', { ...task, cron: undefined, every_minutes: 5 })
   await sameCall(author, 'schedule_task', { ...task, cron: undefined, on_demand: false })
   await sameCall(author, 'schedule_task', { ...task, name: ' ' })

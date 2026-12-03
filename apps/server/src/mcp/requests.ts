@@ -3,8 +3,7 @@ import type { AgentRequestRow } from '@solera/db'
 import { toolText, type McpCaller, type McpToolContext, type McpToolResult } from './tools.js'
 
 /**
- * Combien de temps un outil attend que sa demande soit traitée, repris du `.mjs`
- * (`REQUEST_WAIT_MS`) pour les genres portés.
+ * Combien de temps un outil attend que sa demande soit traitée.
  *
  * Lancer une session démarre un CLI, et parfois un worktree avant lui ; lire une PR passe
  * par la forge. Passé ce délai, l'agent apprend que la demande court toujours plutôt que
@@ -30,13 +29,16 @@ const WAIT_MS: Partial<Record<AgentRequestRow['kind'], number>> = {
 }
 const DEFAULT_WAIT_MS = 15000
 
-/** Le texte de l'ancien `.mjs` quand le daemon ne répondait pas : rien ne le sert ici. */
+/** La plus longue de ces attentes, que le délai donné aux CLI doit dépasser. */
+export const LONGEST_REQUEST_WAIT_MS = Math.max(DEFAULT_WAIT_MS, ...Object.values(WAIT_MS))
+
+/** Quand le service manque, ou tarde au-delà du délai de l'outil. */
 export const NOT_ANSWERED = "Solera n'a pas répondu à temps : le service ne tourne peut-être pas. Réessaie plus tard."
 
 const START_PENDING =
   "Solera n'a pas encore fini de lancer la session (le CLI met du temps à démarrer, ou le service ne tourne pas). Ne relance pas la demande : vérifie avec list_sessions dans un moment."
 
-/** Qui demande, tel que le `.mjs` l'écrivait dans la ligne. */
+/** Qui demande. */
 export function originOf(caller: McpCaller, projectId?: string | null): AgentRequestOrigin {
   return caller.kind === 'session'
     ? { conversationId: caller.grant.conversationId, projectId: caller.grant.scope.projectId, userId: null }
@@ -46,9 +48,8 @@ export function originOf(caller: McpCaller, projectId?: string | null): AgentReq
 /**
  * Traite une demande d'agent par le service, sans la table ni son balayage (ADR 0004).
  *
- * Rend la main au délai de l'ancien outil, ou dès que le client abandonne l'appel : la
- * demande, elle, va à son terme, comme quand le daemon la traitait après que le `.mjs` eut
- * cessé d'attendre.
+ * Rend la main au délai de l'outil, ou dès que le client abandonne l'appel : la demande,
+ * elle, va à son terme.
  */
 export async function performRequest(
   ctx: McpToolContext,

@@ -13,7 +13,7 @@ import { describeActivity, isWorking, WORKING_SQL, type Activity } from './activ
 /**
  * Ce que font les autres sessions du projet, servi par le serveur (ADR 0004) :
  * `list_sessions`, `find_file_edits` et `count_active_sessions`, avec les noms,
- * paramètres et textes de l'ancien `.mjs`.
+ * paramètres et textes de l'ancien serveur MCP.
  */
 
 /**
@@ -40,7 +40,7 @@ const FILES_PER_SESSION = 8
 
 const WEEK_MINUTES = 60 * 24 * 7
 
-/** Un entier tel que le `.mjs` l'annonçait, qui retombe sur son défaut s'il n'en est pas un. */
+/** Un entier tel que l'ancien serveur MCP l'annonçait, qui retombe sur son défaut s'il n'en est pas un. */
 const integer = (description: string) => listedAs(z.number().describe(description), { type: 'integer' }).optional()
 
 /** Une fenêtre en minutes, entre une minute et une semaine. */

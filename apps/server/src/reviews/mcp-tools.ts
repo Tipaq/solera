@@ -31,7 +31,7 @@ export const requestReviewTool = defineTool({
   family: 'soleraMcp',
   offered: (caller, app) => projectSession(caller) && !isReviewer(caller, app),
   schema: z.object({
-    // Un numéro nu passe aussi, comme avec l'ancien `.mjs` : le schéma annonce une chaîne.
+    // Un numéro nu passe aussi, comme avec l'ancien serveur MCP : le schéma annonce une chaîne.
     pr: listedAs(z.union([z.string(), z.number()]).describe('Le numéro de la PR, ou son URL, tels que `gh pr create` les rend.'), {
       type: 'string',
     }),

@@ -27,3 +27,5 @@ Rien ne change pour les quatre CLI ni pour un client distant : même URL, même 
 - **Un process MCP partagé.** Un plantage coupe tout le monde, et l'état global du projet sérialise les appels de toutes les sessions, sans rien retirer du code en double.
 
 Sources et mesures : `docs/research/2026-12-03-mcp-dans-le-serveur.md`, notes de la carte #356.
+
+Mesuré après la suppression (#365, 2026-12-03, serveur construit, 10 sessions, pod chargé) : plus aucun process MCP. Le serveur passe de 213 Mo au repos à 232 Mo avec 10 sessions et 100 appels, contre 60 à 68 Mo par session avant. `list_models` répond en 25 ms et `list_worktrees` en 1,9 ms (médianes), contre 407 et 608 ms par `agent_requests`. `read_card` prend 7 ms de bout en bout par HTTP.

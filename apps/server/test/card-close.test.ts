@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import {
   agentRequests,
   cardNotes,
@@ -150,13 +150,17 @@ async function harness(t: TestContext) {
   registerConversationRoutes(app, ctx, log, sessions, {} as AgentRegistry, {} as AttachmentStore, {} as WebhookService, closure)
   t.after(() => app.close())
 
+  /**
+   * L'appel de l'outil, traité tout de suite. La demande attend un clic : sa ligne est
+   * écrite, et c'est son id que la route décide. Deux appels peuvent tomber dans la même
+   * milliseconde : on retrouve la ligne née de l'appel plutôt que la plus récente.
+   */
   const propose = async (from: string, changes: Record<string, unknown>[]) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId: 'project', conversationId: from, kind: 'request_card_change', payload: JSON.stringify({ changes }), createdAt: Date.now() })
-      .run()
-    await requests.sweep()
-    return { id, row: db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()! }
+    const ids = () => db.select({ id: agentRequests.id }).from(agentRequests)
+      .where(and(eq(agentRequests.conversationId, from), eq(agentRequests.kind, 'request_card_change'))).all().map((r) => r.id)
+    const before = new Set(ids())
+    const outcome = await requests.perform({ conversationId: from, projectId: 'project', userId: null }, 'request_card_change', { changes })
+    return { id: ids().find((candidate) => !before.has(candidate))!, ...outcome }
   }
   const decide = (from: string, requestId: string) =>
     app.inject({ method: 'POST', url: `/api/conversations/${from}/card-filings/${requestId}`, payload: { decision: 'accepted' } })
@@ -180,9 +184,9 @@ test('une PR non fusionnée : la clôture est refusée au dépôt', async (t) =>
   h.session('author', c.id, wt.id)
   h.pr(10, 'feat/ouverte', wt.head(), 'OPEN')
 
-  const { row } = await h.propose('author', [{ card: c.number, close: true, reason: 'Fini.' }])
-  assert.equal(row.isError, true)
-  assert.match(row.result ?? '', /n'est pas fusionnée/)
+  const { isError, text } = await h.propose('author', [{ card: c.number, close: true, reason: 'Fini.' }])
+  assert.equal(isError, true)
+  assert.match(text, /n'est pas fusionnée/)
   assert.equal(h.columnOf(c.id), 'review')
 })
 
@@ -195,8 +199,8 @@ test('PR fusionnée : un clic termine la carte, archive ses sessions, retire l�
   h.session('earlier', c.id, null)
   h.pr(11, 'feat/livree', wt.head())
 
-  const { id, row } = await h.propose('author', [{ card: c.number, close: true, reason: 'PR #11 fusionnée, vérifiée en dev.' }])
-  assert.equal(row.isError, false, row.result ?? '')
+  const { id, isError, text } = await h.propose('author', [{ card: c.number, close: true, reason: 'PR #11 fusionnée, vérifiée en dev.' }])
+  assert.equal(isError, false, text)
   const requested = h.lastEvent('author', 'card_filing.requested') as { cards: { toColumn?: string; close?: unknown }[] }
   assert.equal(requested.cards[0]?.toColumn, 'done')
   assert.deepEqual(requested.cards[0]?.close, { conversations: 3, worktrees: ['feat/livree'], abandon: [], branch: null })
@@ -243,8 +247,8 @@ test('rien ne se perd : non commité, commits non poussés ou session au travail
   h.pr(22, 'feat/occupee', busy.head())
   h.session('busy', c.id, busy.id, 'running')
 
-  const { id, row } = await h.propose('late', [{ card: c.number, close: true, reason: 'Tout est fusionné.' }])
-  assert.equal(row.isError, false, row.result ?? '')
+  const { id, isError, text } = await h.propose('late', [{ card: c.number, close: true, reason: 'Tout est fusionné.' }])
+  assert.equal(isError, false, text)
   const response = await h.decide('late', id)
   assert.equal(response.statusCode, 200, response.body)
 
@@ -274,8 +278,8 @@ test('une parente dont des enfants restent ouvertes : la demande les nomme, le c
   h.session('child', open.id, wt.id)
   h.session('lead', parent.id, null)
 
-  const { id, row } = await h.propose('lead', [{ card: parent.number, close: true, reason: '#3 ne se fera pas.' }])
-  assert.equal(row.isError, false, row.result ?? '')
+  const { id, isError, text } = await h.propose('lead', [{ card: parent.number, close: true, reason: '#3 ne se fera pas.' }])
+  assert.equal(isError, false, text)
   const requested = h.lastEvent('lead', 'card_filing.requested') as { cards: { close: { abandon: { number: number }[]; branch: string | null; worktrees: string[] } }[] }
   assert.deepEqual(requested.cards[0]?.close.abandon.map((child) => child.number), [open.number])
   assert.deepEqual(requested.cards[0]?.close.worktrees, ['feat/enfant'])
@@ -313,12 +317,12 @@ test('une parente close une fois sa PR vers main fusionnée : sa branche part, e
 
   h.pr(30, 'jalon/1-carte-1', head, 'OPEN')
   const refused = await h.propose('lead', [{ card: parent.number, close: true, reason: 'Toutes les enfants sont livrées.' }])
-  assert.equal(refused.row.isError, true)
-  assert.match(refused.row.result ?? '', /PR #30/)
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /PR #30/)
 
   h.pr(30, 'jalon/1-carte-1', head)
-  const { id, row } = await h.propose('lead', [{ card: parent.number, close: true, reason: 'PR #30 fusionnée dans main.' }])
-  assert.equal(row.isError, false, row.result ?? '')
+  const { id, isError, text } = await h.propose('lead', [{ card: parent.number, close: true, reason: 'PR #30 fusionnée dans main.' }])
+  assert.equal(isError, false, text)
   const response = await h.decide('lead', id)
   assert.equal(response.statusCode, 200, response.body)
   assert.equal(git(h.repo, 'branch', '--list', 'jalon/1-carte-1'), '')
@@ -331,7 +335,7 @@ test('close refuse une colonne autre que terminé ou abandonné', async (t) => {
   const h = await harness(t)
   const c = h.card('in_progress')
   h.session('author', c.id, null)
-  const { row } = await h.propose('author', [{ card: c.number, close: true, column: 'review', reason: 'Fini.' }])
-  assert.equal(row.isError, true)
-  assert.match(row.result ?? '', /terminé|abandonné/)
+  const { isError, text } = await h.propose('author', [{ card: c.number, close: true, column: 'review', reason: 'Fini.' }])
+  assert.equal(isError, true)
+  assert.match(text, /terminé|abandonné/)
 })

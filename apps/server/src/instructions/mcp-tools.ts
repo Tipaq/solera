@@ -7,8 +7,8 @@ import { readInstructions, resolveInstructionsMode, rewriteInstructions } from '
 
 /**
  * `read_instructions`, `edit_instructions` et `write_instructions`, servis par le serveur
- * (ADR 0004). Mêmes noms, paramètres et textes que l'ancien `.mjs` ; l'écriture passe par
- * `rewriteInstructions`, la même transaction que lui.
+ * (ADR 0004). Mêmes noms, paramètres et textes que l'ancien serveur MCP ; l'écriture passe
+ * par `rewriteInstructions`, dans une transaction.
  */
 
 const SCOPE_DESCRIPTION =

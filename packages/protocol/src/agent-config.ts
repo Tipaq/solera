@@ -113,9 +113,9 @@ export function allowsRequest(policy: AgentRequestPolicy): boolean {
  * les paie aussi ; son plafond d'instance est seulement allumé par défaut (voir son
  * schéma).
  *
- * `FREE_THREAD_TOOLS` (`apps/server/src/mcp/solera-mcp.mjs`) n'est **pas** une famille et
- * n'a rien à faire dans un écran de réglages : c'est la liste des outils qui ont encore
- * un objet quand il n'y a pas de projet.
+ * Le `offered` d'un outil (`apps/server/src/mcp/tools.ts`, `projectSession` le plus souvent)
+ * n'est **pas** une famille et n'a rien à faire dans un écran de réglages : c'est lui qui
+ * dit si l'outil a encore un objet quand il n'y a pas de projet.
  */
 
 /**

@@ -6,7 +6,7 @@ import { jsonSchemaOf, listed, toolText, type ListedTool, type McpCaller, type M
 /**
  * Le mode global (`docs/mcp.md`) : un client hors session, derrière un jeton d'API de
  * portée `mcp`, au nom du compte du jeton. Le projet n'est plus un état du process qu'il
- * fallait sérialiser, comme dans l'ancien `.mjs` : c'est un paramètre de l'appel,
+ * fallait sérialiser, comme dans l'ancien serveur MCP : c'est un paramètre de l'appel,
  * résolu et vérifié contre le jeton à chaque fois.
  */
 
@@ -138,7 +138,7 @@ export function globalVariant<S extends z.ZodObject>(base: McpTool<S>, options: 
   }
 }
 
-/** Le schéma annoncé, réécrit d'après celui de la session comme le faisait le `.mjs` (`forGlobal`). */
+/** Le schéma annoncé, réécrit d'après celui de l'outil de session. */
 function announced<S extends z.ZodObject>(base: McpTool<S>, options: GlobalVariant<S>): ListedTool['inputSchema'] {
   const session = listed(base).inputSchema
   const json = (schema: z.ZodType) => jsonSchemaOf(z.object({ value: schema })).properties!.value!

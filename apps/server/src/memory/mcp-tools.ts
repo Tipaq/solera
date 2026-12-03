@@ -10,7 +10,7 @@ import { deleteMemoryFile, indexMemoryNote, projectMemoryDir, writeMemoryFile } 
 /**
  * `read_memory`, `write_memory` et `delete_memory`, servis par le serveur (ADR 0004). Le
  * dossier est celui que la portée du jeton désigne (`McpSessionScope.memoryDir`), lu et
- * écrit sur l'hôte comme le faisait le `.mjs`.
+ * écrit sur l'hôte.
  */
 
 const FILE_DESCRIPTION =

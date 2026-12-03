@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -214,28 +213,22 @@ test('une demande venue d’un fil libre est reconnue, `project_id` nul des deux
     {} as AgentRegistry,
   )
 
-  const ask = async (kind: 'create_card' | 'list_models', payload: object) => {
-    const id = randomUUID()
-    db.insert(agentRequests).values({
-      id, projectId: null, conversationId: 'free', kind, payload: JSON.stringify(payload), createdAt: Date.now(),
-    }).run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
-  }
+  const ask = (kind: 'create_card' | 'list_models', payload: Record<string, unknown>) =>
+    requests.perform({ conversationId: 'free', projectId: null, userId: null }, kind, payload)
 
-  // Le refus dit *pourquoi*, et c'est tout le test : sans `isNull` dans le préambule de
-  // `handle()`, `project_id = NULL` ne rendrait aucune ligne et le daemon répondrait
+  // Le refus dit *pourquoi*, et c'est tout le test : sans `inProject` dans le préambule de
+  // `dispatch()`, `project_id = NULL` ne rendrait aucune ligne et l'outil répondrait
   // « la session qui demande n'existe plus », à une session bien vivante.
   const card = await ask('create_card', { title: 'Une carte sans board' })
   assert.equal(card.isError, true)
-  assert.match(card.result ?? '', /n’appartient à aucun projet|n'appartient à aucun projet/)
-  assert.doesNotMatch(card.result ?? '', /n’existe plus|n'existe plus/)
+  assert.match(card.text, /n’appartient à aucun projet|n'appartient à aucun projet/)
+  assert.doesNotMatch(card.text, /n’existe plus|n'existe plus/)
 
   // Et le projet n'est réclamé que par les genres qui en ont un besoin propre, au lieu
   // d'être exigé de tous par le préambule.
   const models = await ask('list_models', {})
   assert.equal(models.isError, true)
-  assert.match(models.result ?? '', /aucun projet/)
+  assert.match(models.text, /aucun projet/)
 })
 
 test('un déplacement accordé s’applique au premier balayage où la conversation se tait', async (t) => {

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,6 +24,7 @@ import type { SessionManager } from '../src/sessions/session-manager.js'
 import { AgentRequests, LAUNCHES_PER_HOUR, matchEffort, matchModel } from '../src/sessions/agent-requests.js'
 import { adoptSessionTitle, sessionTitleReminder } from '../src/conversations/title.js'
 import { Environments } from '../src/environments/environments.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 const model = (value: string, displayName: string, efforts: string[], isDefault = false): AgentModelDto => ({
   value,
@@ -90,22 +90,12 @@ async function harness(t: TestContext) {
   const config = { paths: { worktrees: join(dir, 'worktrees') } } as unknown as Config
   const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
 
-  /** Appelle un outil sur le vrai serveur MCP, pendant que le daemon balaie. */
-  const mcp = async (from: string, name: string, args: object) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: from },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
+  const { app, tokens } = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests, bus: sessions.statusBus })
 
-    const deadline = Date.now() + 10000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 50))
-    }
-    child.kill()
-    return JSON.parse(stdout).result as { content: { text: string }[]; isError?: boolean }
+  /** Appelle un outil sur le serveur MCP, avec le jeton de la session `from`. */
+  const mcp = async (from: string, name: string, args: object) => {
+    const token = tokens.issue(from, sessionScope({ projectId: 'project', conversationId: from }))
+    return mcpClient(app, token).call(name, args)
   }
 
   return { db, conversation, mcp, sent, statusBus, titleEvents }

@@ -8,10 +8,9 @@ hors de Solera : un Claude Code sur un portable, une app de bureau, un assistant
 téléphone. Il sert alors toute l'instance, au nom d'un compte, et c'est la façon de
 lire et piloter ses sessions de loin.
 
-Le serveur de Solera le sert lui-même par HTTP, derrière un jeton (ADR 0004). Pendant le
-portage, les outils pas encore repris partent à l'ancien `apps/server/src/mcp/solera-mcp.mjs`,
-qui parle en stdio et lit la base SQLite directement ; lancé à la main sur la machine, il
-fait confiance à qui peut le lancer.
+Le serveur de Solera le sert lui-même, par HTTP et derrière un jeton (ADR 0004) : les
+outils appellent ses services, dans son process, comme le font ses routes. Il n'y a ni
+process MCP à part, ni lancement en stdio.
 
 **Les sessions de Solera le joignent elles aussi par HTTP**, jamais en le lançant
 (ADR 0001, carte #138). Le CLI ne reçoit qu'une URL et un jeton de session ; c'est le
@@ -21,21 +20,18 @@ session » plus bas.
 
 ## Trois portées
 
-| Variable | Conversation | Fil libre | Mode global |
-|---|---|---|---|
-| `SOLERA_MCP_DB` | chemin de `solera.db` | idem | idem |
-| `SOLERA_MCP_GLOBAL` | — | — | **`1`** |
-| `SOLERA_MCP_PROJECT` | projet servi | vide | **absent** |
-| `SOLERA_MCP_CONVERSATION` | conversation courante | idem | **absent** |
-| `SOLERA_MCP_USER` | — | — | compte au nom duquel écrire ; facultatif si la base n'a qu'un compte |
-| `SOLERA_MCP_MEMORY` | dossier de mémoire du projet | celui du compte | racine de la mémoire (`memory/` à côté de la base par défaut) ; vide, mémoire refusée |
-| `SOLERA_MCP_PROJECTS` | — | — | liste blanche d'identifiants, séparés par des virgules ; posée par le relais d'après le jeton |
+Le jeton présenté à chaque requête dit laquelle :
 
-**Le mode global s'ouvre par un drapeau, jamais par l'absence de projet.** Une
-conversation sans projet est un *fil libre*, qui n'expose que la mémoire du compte et
-la partie globale de SOLERA.md. Déduire le mode global d'une variable absente ouvrirait
-toute l'instance à une session lancée avec un oubli ; le serveur refuse donc de démarrer
-si `SOLERA_MCP_GLOBAL` arrive avec un projet ou une conversation.
+| Portée | Jeton | Ce qu'elle sert |
+|---|---|---|
+| Conversation | jeton de session `solera_mcp_…` | le projet et la conversation de la session, filtrés par ses familles d'autorisation |
+| Fil libre | jeton de session d'une conversation sans projet | la mémoire du compte et la partie globale de SOLERA.md |
+| Mode global | jeton d'API de portée `mcp` | les projets que voit le compte du jeton, bornés par sa liste blanche |
+
+**Le mode global s'ouvre par un jeton d'API, jamais par l'absence de projet.** Une
+conversation sans projet est un *fil libre*. Déduire le mode global d'un projet absent
+ouvrirait toute l'instance à une session lancée avec un oubli : un jeton de session ne
+sert jamais le catalogue global.
 
 ## Ce que voit un client global
 
@@ -91,9 +87,8 @@ lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne d
   `request_review` et `submit_review`) ou une vue Web à côté du fil (les outils du
   design system).
 
-Les gestes qui passent par le daemon restent soumis à ses gardes : au plus six
-lancements par heure et par compte pour tout ce qui vient hors session, et le daemon
-doit tourner, sinon la demande expire.
+Les gestes qui lancent ou planifient restent soumis aux gardes du serveur : au plus six
+lancements par heure et par compte pour tout ce qui vient hors session.
 
 ## Citer une session
 
@@ -134,12 +129,8 @@ global, au nom du compte du jeton et borné à la liste de projets du jeton s'il
   Tailscale depuis un autre appareil, est refusé.
 - La mémoire suit l'interrupteur de l'instance `mcp.agentMemory`.
 
-Pendant le portage, un outil qu'une session appelle et que le serveur ne sert pas encore
-lui-même part à l'ancien `solera-mcp.mjs` (`mcp/legacy-relay.ts`) : un process par jeton
-de session, lancé au premier appel qui en a besoin, arrêté à la révocation du jeton ou
-après trente minutes sans appel. Le mode global, lui, est tout entier servi par le
-serveur (#364) et ne lance aucun process.
-`mcp/catalog.ts` liste les outils portés. Un outil se déclare pour un appelant, session ou
+`mcp/catalog.ts` liste les outils (`MCP_TOOLS`), chacun déclaré dans son domaine avec
+`defineTool`. Un outil se déclare pour un appelant, session ou
 jeton d'API (`mode` de `defineTool`) : `GLOBAL_TOOLS` donne le catalogue d'un jeton
 d'API, dans l'ordre de sa liste. La plupart y sont la variante de l'outil de session
 (`globalVariant`, `mcp/global.ts`) : même nom et même famille, le paramètre `project`
@@ -148,22 +139,22 @@ est résolu parmi ceux que le jeton atteint (`visibleProjects`, les deux filtres
 `loadProjectForToken`) à chaque appel, avant le handler, qui le lit dans `ctx.project`.
 Aucun état ne passe d'un appel à l'autre : deux clients du même jeton ne s'attendent pas.
 
-Les outils qui passaient par `agent_requests` appellent `AgentRequests.perform`, le même
-traitement que le balayage, sans attendre celui-ci (`mcp/requests.ts`). La ligne n'est
-écrite que pour les genres que la base relit après coup : les demandes qui attendent un
-clic, les lancements (chaîne et cadence) et les projets déclarés (cadence). L'outil rend
-la main au délai qu'avait l'ancien `.mjs` (90 s pour `start_session` et
-`request_review`) ou quand le client abandonne l'appel ; le traitement, lui, va à son
-terme.
+Les gestes qui lancent, planifient ou demandent un clic appellent
+`AgentRequests.perform`, qui les traite tout de suite (`mcp/requests.ts`). La table
+`agent_requests` ne garde que ce que la base relit après coup : les demandes qui
+attendent une personne (rangements, changements de cartes, brouillons, décisions), les
+lancements (chaîne et cadence) et les projets déclarés (cadence). Elle ne sert plus de
+relais : personne ne la relit pour y trouver un appel à traiter. Son balayage ne fait que
+le ménage : appliquer un rangement accordé quand la conversation se tait, faire échoir
+une décision, fusionner une PR au vert. Une demande qu'un arrêt du serveur a laissée en
+cours est fermée au démarrage. L'outil rend la main à son délai (90 s pour
+`start_session` et `request_review`) ou quand le client abandonne l'appel ; le
+traitement, lui, va à son terme.
 
-Les outils qui écrivent sur le board (`cards/mcp-tools.ts`) ne laissent de ligne que pour
-`request_card_change` et `propose_cards`, qui attendent un clic. Leurs définitions ont
-quitté le `.mjs`, sauf `create_card`, que son ancien mode global garde jusqu'à sa
-suppression (#365).
-Les outils qui écrivaient en SQL brut appellent les services du serveur : SOLERA.md
-(`instructions/store.ts`), la mémoire (`memory/store.ts`), l'image du projet, les
-artefacts (`ArtifactStore`, sans repasser par la route d'envoi), les notes de carte et la
-messagerie entre sessions (`sessions/messages.ts`). Un fichier que l'agent désigne
+Les autres écritures appellent les services du serveur et annoncent ce qu'elles
+changent, comme une route : SOLERA.md (`instructions/store.ts`), la mémoire
+(`memory/store.ts`), l'image du projet, les artefacts (`ArtifactStore`), les notes de
+carte et la messagerie entre sessions (`sessions/messages.ts`). Un fichier que l'agent désigne
 (`set_project_image`, `share_artifact`) se lit sur l'hôte dans le handler, avec la
 traduction des lecteurs montés d'une session en conteneur sous Windows (`mcp/paths.ts`).
 Un message déposé, lu ou une surveillance posée préviennent `session-relay.ts`, qui
@@ -205,29 +196,16 @@ CLI (Claude, Codex, OpenCode, Grok) savent faire du MCP en HTTP streamable : il 
 de passerelle stdio.
 
 - Le jeton n'ouvre que `/api/v1/mcp` (`403` ailleurs) et n'appartient à aucun compte :
-  ses familles d'autorisation filtrent le catalogue, et le process du relais sert la
-  conversation avec exactement les variables de la colonne « Conversation » ou « Fil
-  libre » ci-dessus (`sessionScopeEnv`).
+  ses familles d'autorisation filtrent le catalogue, et sa portée (`McpSessionScope`,
+  `agents/mcp-builtin.ts`) désigne la conversation servie.
 - Le même jeton tant que la portée ne change pas, un autre sinon : les runners comparent
   les serveurs résolus pour décider d'une relance.
-- En mémoire seulement. Il est révoqué à l'arrêt du runner, et le process du relais
-  qu'il a ouvert s'arrête avec lui ; un redémarrage du serveur les emporte tous.
+- En mémoire seulement. Il est révoqué à l'arrêt du runner ; un redémarrage du serveur
+  les emporte tous.
 - L'adresse vient de `soleraUrlForAgents` (`instance/agent-url.ts`) : la boucle locale
   quand le serveur écoute partout, son adresse d'écoute sinon, ou `server.agent_url`
   (`SOLERA_AGENT_URL`) pour l'imposer. Un CLI dans un conteneur aura besoin de
   l'adresse de l'hôte : c'est là qu'elle s'ajoutera.
-
-## En stdio, sur la machine
-
-Le `.mjs` dépend de `better-sqlite3` compilé pour le Node du daemon : à lancer avec le
-même `node`. Dans une installation par le script Linux, la release courante est sous
-`~/.local/share/solera/app/current`.
-
-```bash
-claude mcp add --scope user solera \
-  -e SOLERA_MCP_GLOBAL=1 -e SOLERA_MCP_DB=$HOME/.local/share/solera/solera.db \
-  -- node $HOME/.local/share/solera/app/current/server/mcp/solera-mcp.mjs
-```
 
 ## Dans le code
 
@@ -236,24 +214,20 @@ claude mcp add --scope user solera \
   `list_projects` est dans `projects/mcp-tools.ts`, la lecture d'une session avec son
   état et `wait_seconds` dans `conversations/global-read-mcp-tools.ts`, qui attend
   l'annonce de statut de la session (`statusBus`) plutôt que de la sonder.
-- `GLOBAL`, `selectProject`, `globalTools` et `callGlobalTool` dans `solera-mcp.mjs` :
-  l'ancien mode global, en stdio, où le projet était un état du process ; il ne sert
-  plus qu'au lancement à la main, jusqu'à #365.
 - `http/v1/mcp.ts` : la route, qui tire l'appelant du jeton de chaque requête (portée `mcp` des
   jetons d'API, ou portée d'une conversation pour les jetons de session).
-- `mcp/server.ts` : le serveur MCP sur le SDK v2, qui sert les outils portés et relaie
-  les autres ; `mcp/tools.ts` : `defineTool` et les familles d'autorisation ;
-  `mcp/legacy-relay.ts` : le relais vers le `.mjs` ; `mcp/event-loop-watch.ts` : tout
-  blocage de la boucle au-delà de 100 ms est journalisé avec les outils en cours.
+- `mcp/server.ts` : le serveur MCP sur le SDK v2 ; `mcp/tools.ts` : `defineTool` et les
+  familles d'autorisation ; `mcp/catalog.ts` : le catalogue ;
+  `mcp/event-loop-watch.ts` : tout blocage de la boucle au-delà de 100 ms est journalisé
+  avec les outils en cours.
 - `agents/mcp-session-tokens.ts` et `http/auth-hooks.ts` : les jetons de session, et le
   garde qui ne leur ouvre que la route MCP.
 - `agent_requests.user_id` (migration 0050) : une demande à conversation vide porte le
   compte pour qui agir ; `AgentRequests.handleGlobal` et `principal` en font un
   demandeur sans session.
-- Tests : `apps/server/test/mcp-global.test.ts` (le mode global par le serveur, et ses
-  réponses comparées à l'ancien `.mjs`), `mcp-http.test.ts`,
+- Tests : `apps/server/test/mcp-global.test.ts`, `mcp-http.test.ts`,
   `mcp-session.test.ts` et `mcp-server.test.ts` ; `session-mcp-support.ts` fait passer
-  les tests de portée par le jeton et la route. `mcp-session-tools.test.ts` compare les
-  outils portés à l'ancien `.mjs`, catalogue et réponses, portée par portée ;
-  `mcp-card-tools.test.ts` compare les outils de cartes à ce qu'il rendait, figé dans
-  `test/fixtures/mcp-card-tools-legacy.json` avant le retrait de leurs définitions.
+  les tests de portée par le jeton et la route. Les outils sont comparés, catalogue et
+  réponses, à ce que rendait l'ancien `solera-mcp.mjs`, retiré en #365 : ses réponses
+  sont figées dans `test/fixtures/mcp-legacy-responses.json` (relues par
+  `mcp-legacy-responses.ts`) et `test/fixtures/mcp-card-tools-legacy.json`.

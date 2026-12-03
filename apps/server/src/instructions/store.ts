@@ -15,9 +15,9 @@ import {
 /**
  * SOLERA.md : lecture, écriture, et ce qu'on en injecte aux CLI.
  *
- * Le contenu vit en base, une ligne `global` et une par projet. Les outils MCP y écrivent
- * par `rewriteInstructions` (`instructions/mcp-tools.ts`) ; le `.mjs` le lit encore pour
- * `read_instructions`, et doit rester d'accord sur la résolution du mode.
+ * Le contenu vit en base, une ligne `global` et une par projet. Les outils MCP le lisent
+ * par `readInstructions` et y écrivent par `rewriteInstructions` (`instructions/mcp-tools.ts`),
+ * avec la même résolution du mode que les routes.
  */
 
 const GLOBAL_INSTRUCTIONS_ID = 'global'
