@@ -26,6 +26,7 @@ import { createApiToken } from '../src/auth/api-tokens.js'
 import type { Config } from '../src/config.js'
 import { Environments } from '../src/environments/environments.js'
 import { EventLog } from '../src/events/event-log.js'
+import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import { PORTED_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
@@ -39,8 +40,10 @@ import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-
  */
 
 const ENTRY = fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))
+// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
+const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
 const ported = (mode: 'session' | 'global') =>
-  new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode).map((tool) => tool.name))
+  new Set(PORTED_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode && !CARDS.has(tool.name)).map((tool) => tool.name))
 
 const model = (value: string, efforts: string[], isDefault = false): AgentModelDto => ({
   value,
