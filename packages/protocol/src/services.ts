@@ -135,7 +135,8 @@ export type ServiceEnvironmentEngine = 'docker' | 'kubernetes' | 'bwrap' | 'seat
 
 export type ServiceEnvironmentState = 'starting' | 'running' | 'stopped' | 'failed'
 
-export type ServiceEnvironmentAction = 'stop' | 'restart' | 'rebuild'
+/** `reset-data` : effacer les volumes des services docker-compose du pod d'un projet (#386), puis le recréer. */
+export type ServiceEnvironmentAction = 'stop' | 'restart' | 'rebuild' | 'reset-data'
 
 /** Une session de Solera qui tourne dans l'environnement. */
 export interface ServiceEnvironmentSession {
@@ -192,6 +193,8 @@ export interface ServiceEnvironmentDto {
   canStop: boolean
   canRestart: boolean
   canRebuild: boolean
+  /** Le pod d'un projet dont les services docker-compose ont gardé des données (#386). */
+  canResetData: boolean
   hasLog: boolean
 }
 

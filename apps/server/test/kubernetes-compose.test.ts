@@ -231,6 +231,68 @@ test("un dossier de l'hôte hors du projet, absent, ou dans une copie de session
   assert.ok(copied.flatMap((container) => container.volumeMounts).every((mount) => mount.name.startsWith('svc-vol-')))
 })
 
+test('les volumes nommés des services partagés vivent dans solera-data, ceux d\'une copie restent jetables (#386)', () => {
+  const compose = selectServices(
+    parseCompose(
+      [
+        {
+          path: '/w/p/c.yml',
+          content:
+            'services:\n  dev:\n    image: node:22\n  db:\n    image: postgres:16-alpine\n    volumes: [pgdata:/var/lib/postgresql/data, /anon]\n  backup:\n    image: alpine\n    volumes: [pgdata:/backup:ro]\n',
+        },
+      ],
+      {},
+      '/w/p',
+    ),
+    'dev',
+    null,
+  )
+  const plan = { devImage: 'node:22', workspace: { root: '/w', project: '/w/p' }, exists: () => true, devPorts: [], persist: { subPath: 'service-data/p1' } }
+  const shared = podServicesOf(compose, { ...plan, mode: 'shared' })
+  const [db, backup] = shared.containers as { volumeMounts: unknown[] }[]
+  // Le dossier final du volume, partagé entre les services qui le citent ; un volume anonyme reste jetable.
+  assert.deepEqual(db!.volumeMounts, [
+    { name: 'data', mountPath: '/var/lib/postgresql/data', subPath: 'service-data/p1/pgdata' },
+    { name: 'svc-vol-0', mountPath: '/anon', subPath: 'data' },
+  ])
+  assert.deepEqual(backup!.volumeMounts, [{ name: 'data', mountPath: '/backup', subPath: 'service-data/p1/pgdata', readOnly: true }])
+  assert.deepEqual(shared.persisted, ['service-data/p1/pgdata'])
+  assert.deepEqual(shared.volumes, [{ name: 'svc-vol-0', emptyDir: {} }])
+
+  // Le pod monte le volume de données même sans autre montage : ses services en ont besoin.
+  const manifest = podManifest({
+    name: 'solera-env-x',
+    namespace: 'solera-envs',
+    projectId: 'p1',
+    instance: 'abcd1234',
+    devcontainer: { image: 'node:22', prebuilt: false, user: null, containerEnv: {}, remoteEnv: {}, forwardPorts: [] },
+    workspace: { claim: 'solera-workspace', mounts: [] },
+    data: { claim: 'solera-data', mounts: [] },
+    memory: { request: '512Mi', limit: '4Gi' },
+    services: shared,
+  }) as { spec: { volumes: { name: string; persistentVolumeClaim?: { claimName: string } }[] } }
+  assert.deepEqual(manifest.spec.volumes.find((volume) => volume.name === 'data'), { name: 'data', persistentVolumeClaim: { claimName: 'solera-data' } })
+
+  // Une copie de session (#380) ignore `persist` : rien de partagé, rien de gardé.
+  const copy = podServicesOf(compose, { ...plan, mode: 'copy' })
+  assert.deepEqual(copy.persisted, [])
+  assert.ok((copy.containers as { volumeMounts: { name: string }[] }[]).flatMap((container) => container.volumeMounts).every((mount) => mount.name.startsWith('svc-vol-')))
+})
+
+test('un nom de volume qui ne fait pas un dossier sûr reste jetable, et se dit', () => {
+  const compose = selectServices(
+    parseCompose([{ path: '/w/p/c.yml', content: 'services:\n  dev:\n    image: node:22\n  db:\n    image: x\n    volumes: [{ type: volume, source: "..", target: /d }]\n' }], {}, '/w/p'),
+    'dev',
+    null,
+  )
+  const services = podServicesOf(compose, {
+    mode: 'shared', devImage: 'node:22', workspace: { root: '/w', project: '/w/p' }, exists: () => true, devPorts: [], persist: { subPath: 'service-data/p1' },
+  })
+  assert.deepEqual(services.persisted, [])
+  assert.deepEqual((services.containers[0] as { volumeMounts: unknown[] }).volumeMounts, [{ name: 'svc-vol-0', mountPath: '/d', subPath: 'data' }])
+  assert.ok(services.notes.some((note) => note.includes('"..') && note.includes('starts empty')))
+})
+
 test("les ports des services ne se publient pas d'eux-mêmes ; forwardPorts peut nommer un service", () => {
   const { configPath, configuration } = syncwaveProject()
   const compose = devcontainerComposeOf(configuration, configPath)

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Container, FileText, Hammer, Play, RotateCw, Server, ShieldCheck, Square, SquareTerminal, Unplug, X } from 'lucide-react'
+import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Container, Eraser, FileText, Hammer, Play, RotateCw, Server, ShieldCheck, Square, SquareTerminal, Unplug, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
@@ -109,7 +109,7 @@ export function ServicesPage() {
   const act = (environment: ServiceEnvironmentDto, action: ServiceEnvironmentAction) => {
     // Rien à prévenir : personne ne s'en sert, et l'action ne détruit rien.
     const used = environment.sessions.length + environment.terminals.length > 0 || environment.vscodeAttached
-    if (used || action === 'rebuild') setConfirming({ environment, action })
+    if (used || action === 'rebuild' || action === 'reset-data') setConfirming({ environment, action })
     else operate.mutate({ id: environment.id, action })
   }
 
@@ -642,6 +642,9 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
                   </Button>
                 ) : null}
                 {environment.canRebuild ? action('rebuild', <Hammer size={13} />, 'services.environment.rebuild', t('services.environment.rebuildHint')) : null}
+                {environment.canResetData
+                  ? action('reset-data', <Eraser size={13} />, 'services.environment.resetData', t('services.environment.resetDataHint'))
+                  : null}
                 {environment.canRestart
                   ? action('restart', environment.state === 'running' ? <RotateCw size={13} /> : <Play size={13} />, 'services.environment.restart')
                   : null}
@@ -790,9 +793,11 @@ function EnvironmentConfirm({ environment, action, onCancel, onConfirm }: {
   const t = useTranslate()
   const title: MessageKey = environment.kind === 'sandbox' ? 'services.environment.confirm.sandbox'
     : action === 'stop' ? 'services.environment.confirm.stop'
-      : action === 'restart' ? 'services.environment.confirm.restart' : 'services.environment.confirm.rebuild'
+      : action === 'restart' ? 'services.environment.confirm.restart'
+        : action === 'reset-data' ? 'services.environment.confirm.resetData' : 'services.environment.confirm.rebuild'
   const label: MessageKey = action === 'stop' ? 'services.environment.stop'
-    : action === 'restart' ? 'services.environment.restart' : 'services.environment.rebuild'
+    : action === 'restart' ? 'services.environment.restart'
+      : action === 'reset-data' ? 'services.environment.resetData' : 'services.environment.rebuild'
   const users = [
     ...environment.sessions.map((session) => t('services.environment.confirm.sessionUser', { title: session.title || t('services.environment.session') })),
     ...environment.terminals.map((terminal) => t('services.environment.confirm.terminalUser', { title: terminal.title })),
@@ -808,6 +813,7 @@ function EnvironmentConfirm({ environment, action, onCancel, onConfirm }: {
       onConfirm={onConfirm}
     >
       {action === 'rebuild' ? <p>{t('services.environment.confirm.rebuildLoss')}</p> : null}
+      {action === 'reset-data' ? <p>{t('services.environment.confirm.resetDataLoss')}</p> : null}
       {users.length ? (
         <>
           <p>{t('services.environment.confirm.users')}</p>

@@ -303,7 +303,7 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
       // n'a rien à voir des projets.
       volumes: [
         ...(plan.workspace.mounts.length > 0 ? [{ name: 'workspace', persistentVolumeClaim: { claimName: plan.workspace.claim } }] : []),
-        ...(plan.data.mounts.length > 0 ? [{ name: 'data', persistentVolumeClaim: { claimName: plan.data.claim } }] : []),
+        ...(plan.data.mounts.length > 0 || (services?.persisted.length ?? 0) > 0 ? [{ name: 'data', persistentVolumeClaim: { claimName: plan.data.claim } }] : []),
         ...(services?.volumes ?? []),
       ],
     },
@@ -334,9 +334,20 @@ export interface PodServices {
   byContainer: Record<string, ServiceContainerInfo>
   /** La limite de mémoire de chaque service, en octets : le dev container reçoit le reste du budget du pod (#310). */
   memoryLimits: number[]
+  /**
+   * Les dossiers des volumes nommés gardés dans `solera-data` (#386), relatifs à sa
+   * racine : Solera les crée avant le pod, au nom de l'uid 1000.
+   */
+  persisted: string[]
   /** Ce que le pod ne reprend pas du fichier compose, à dire dans le journal. */
   notes: string[]
 }
+
+/** Le premier dossier de `solera-data` où vivent les volumes des services partagés (#386). */
+export const SERVICE_DATA_ROOT = 'service-data'
+
+/** Un nom de volume compose qui fait un nom de dossier sûr : ni `/`, ni `..`. */
+const VOLUME_DIR = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
 
 /** Où et comment traduire les services d'un dev container docker-compose. */
 export interface ServicesPlan {
@@ -354,6 +365,12 @@ export interface ServicesPlan {
   exists: (path: string) => boolean
   /** Les ports du dev container (`forwardPorts`) : un service qui prend le même ne démarrera pas. */
   devPorts: number[]
+  /**
+   * Seulement en `shared` : le dossier du projet dans `solera-data`, sous
+   * `SERVICE_DATA_ROOT`, où ses volumes nommés survivent au pod (#386). Sans lui, ce
+   * sont des `emptyDir`.
+   */
+  persist?: { subPath: string }
 }
 
 /**
@@ -363,12 +380,14 @@ export interface ServicesPlan {
  * de pod voisin : la NetworkPolicy de `solera-envs` n'ouvre pas un pod à l'autre.
  *
  * Chaque conteneur suit le profil restricted, sous l'uid 1000 du pod : le `user` du
- * fichier compose n'est pas repris, une image qui exige root ne démarrera pas. Les
- * volumes, nommés ou anonymes, sont des `emptyDir` : ils vivent autant que le pod, et
- * un volume nommé se partage entre les services qui le citent. Un conteneur
- * d'initialisation y crée chaque dossier au nom de l'uid 1000, pour qu'un Postgres
- * puisse le passer en 0700. Un dossier de l'hôte n'est monté que s'il est dans le
- * projet, et seulement pour les services partagés.
+ * fichier compose n'est pas repris, une image qui exige root ne démarrera pas. Un
+ * volume nommé des services partagés se monte depuis `solera-data` (`persist`, #386) :
+ * il survit au pod, comme un volume Docker, jusqu'à ce qu'on le réinitialise. Les
+ * autres, anonymes ou d'une copie de session, sont des `emptyDir` : ils vivent autant
+ * que le pod. Un volume nommé se partage entre les services qui le citent. Un conteneur
+ * d'initialisation crée dans chaque `emptyDir` un dossier au nom de l'uid 1000, pour
+ * qu'un Postgres puisse le passer en 0700. Un dossier de l'hôte n'est monté que s'il est
+ * dans le projet, et seulement pour les services partagés.
  */
 export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan): PodServices {
   const notes: string[] = []
@@ -379,6 +398,8 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
   const containers: Record<string, unknown>[] = []
   const byContainer: Record<string, ServiceContainerInfo> = {}
   const memoryLimits: number[] = []
+  const persist = plan.mode === 'shared' ? (plan.persist ?? null) : null
+  const persisted = new Map<string, string>()
   if (compose.dev.volumes.length > 0) {
     notes.push(`The volumes of the docker-compose service "${compose.dev.name}" are not mounted: the pod mounts the project itself, at the same path as in Solera.`)
   }
@@ -406,6 +427,16 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
               : `${volume.source}, mounted by "${service.name}", is outside the project: it starts empty in the pod.`,
           )
         }
+      }
+      if (persist && volume.type === 'volume' && volume.source) {
+        if (VOLUME_DIR.test(volume.source)) {
+          // Le dossier final, jamais un parent : l'admission de solera-envs le veut (#307).
+          const subPath = `${persist.subPath}/${volume.source}`
+          persisted.set(volume.source, subPath)
+          mounts.push({ name: 'data', mountPath: volume.target, subPath, ...(volume.readOnly ? { readOnly: true } : {}) })
+          continue
+        }
+        notes.push(`The volume "${volume.source}" of "${service.name}" has a name Solera cannot keep as a folder: it starts empty with each pod.`)
       }
       const name = emptyDir(volume)
       mounts.push({ name, mountPath: volume.target, ...(prepared.includes(name) ? { subPath: 'data' } : {}), ...(volume.readOnly ? { readOnly: true } : {}) })
@@ -461,7 +492,17 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
     }
   }
   notes.push(...portClashes(compose.services, plan.devPorts))
-  return { names: compose.services.map((service) => service.name), containers, initContainers, volumes, hostAliases, byContainer, memoryLimits, notes }
+  return {
+    names: compose.services.map((service) => service.name),
+    containers,
+    initContainers,
+    volumes,
+    hostAliases,
+    byContainer,
+    memoryLimits,
+    persisted: [...persisted.values()],
+    notes,
+  }
 }
 
 /**

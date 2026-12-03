@@ -130,9 +130,12 @@ A docker-compose dev container runs in one pod: the image of its `service`, and 
 other services (`runServices`, else all without a profile) as containers next to it,
 each reachable by its service name on the loopback. Solera reads the compose files
 itself, with the `.env` beside the first one. A service that builds its image is
-refused. Services run as uid 1000 like the rest of the pod; their volumes are
-`emptyDir`, kept as long as the pod; a folder of the project can be bind-mounted, one
-outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
+refused. Services run as uid 1000 like the rest of the pod. Their named volumes live
+in the data volume, under `service-data/<project>/<volume>`, and survive the pod like
+Docker volumes: the admission rules of `solera-envs` must allow the `service-data`
+prefix. Services resets them (« Reset data »), and they go with the project. Anonymous
+volumes are `emptyDir`, kept as long as the pod; a folder of the project can be
+bind-mounted, one outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
 1Gi by default: count them in the namespace quota. They share the pod's network, so
 two of them on the same port clash: the start log says so. Every container of the pod
 restarts when it exits, so a one-shot service (`restart: "no"`) runs again and again;

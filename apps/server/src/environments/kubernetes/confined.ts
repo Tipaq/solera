@@ -28,6 +28,8 @@ export const DATA_SUBPATH_ROOTS = new Set([
   // server-infra#80 : le dossier d'un fil hors projet, et les prototypes d'un projet sur un DS.
   'threads',
   'prototypes',
+  // Les volumes nommés des services compose partagés du pod d'un projet (#386).
+  'service-data',
 ])
 
 /** Ce que le pod confiné monte des deux volumes, et ce qu'il ne peut pas voir. */
