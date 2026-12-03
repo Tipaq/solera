@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto, ProjectDto } from '@solera/protocol'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import { ProjectAvatar } from '../ProjectAvatar'
 import { elapsed } from '../../lib/dates'
 import { useTranslate } from '../../lib/i18n'
@@ -59,7 +59,7 @@ export function RecentEventsView({
   return (
     <OverviewSection title={t('project.overview.events.title')} more={more}>
       {entries.length === 0 ? (
-        <p className="text-sm text-ink-faint">{t('project.overview.events.empty', { count: days })}</p>
+        <EmptyLine>{t('project.overview.events.empty', { count: days })}</EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {entries.map((entry) => {

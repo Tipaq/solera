@@ -1,9 +1,9 @@
-import { Grid3x3, Loader, Maximize2 } from 'lucide-react'
+import { Grid3x3, Maximize2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../lib/i18n'
 import { ModelViewer, type ModelStats } from '../../lib/model-viewer'
 import type { WorkspaceScope } from '../../lib/workspace-scope'
-import { Banner, Button, IconButton } from '@solera/ui'
+import { Banner, Button, IconButton, Spinner } from '@solera/ui'
 
 /**
  * Modèle 3D du workspace, dans une scène WebGL. Chargé à la demande par l'éditeur :
@@ -49,7 +49,7 @@ export function ModelView({ scope, path }: { scope: WorkspaceScope; path: string
       <div className="relative min-h-0 min-w-0 flex-1 bg-canvas">
         <div ref={host} className="absolute inset-0 overflow-hidden" />
         {state.status === 'loading' ? <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-ink-faint">
-          <Loader size={22} className="animate-spin" aria-label={t('editor.model.loading')} />
+          <Spinner size={22} label={t('editor.model.loading')} />
         </div> : null}
         {state.status === 'error' ? <div className="absolute inset-x-0 top-0 p-3">
           <Banner>{t('editor.model.error')} {state.message}</Banner>

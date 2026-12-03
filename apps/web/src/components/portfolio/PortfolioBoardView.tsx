@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { CardColumn } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
 import { doneCut, listRows, openColumn, type LaneMode, type PortfolioEntry, type PortfolioLane } from '../../lib/portfolio-board'
 import { isOpen } from '../../lib/card-state'
 import { useTranslate } from '../../lib/i18n'
@@ -108,7 +108,7 @@ function LaneKanban({
               <div className="flex items-center gap-2 px-1 text-xs font-medium text-ink-soft">
                 {columnLabel(column)} <span className="tabular-nums text-ink-faint">{total}</span>
               </div>
-              {shown.length === 0 ? <p className="px-1 py-2 text-xs text-ink-faint">{t('board.column.quietEmpty')}</p> : null}
+              {shown.length === 0 ? <EmptyLine className="px-1 py-2">{t('board.column.quietEmpty')}</EmptyLine> : null}
               {shown.map((entry) => (
                 <div key={entry.card.id} className="flex flex-col gap-1">
                   {mode !== 'project' ? <ProjectPip project={entry.project} className="px-1" /> : null}

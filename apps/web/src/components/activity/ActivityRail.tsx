@@ -2,7 +2,7 @@ import { ChevronDown, Diamond } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { JOURNAL_FAMILY_OF, type AgentKind, type JournalEntryDto, type JournalFamily, type MilestoneRunDto } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, InlineLoading, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneTag } from '../code/MilestoneChip'
 import { AskInbox } from '../inbox/AskInbox'
@@ -125,16 +125,16 @@ export function ActivityRail({
               </div>
             </section>
           ) : model.narrowed && model.inbox.length === 0 ? (
-            <Quiet className={INDENT}>{t('activityRail.noLive')}</Quiet>
+            <EmptyLine className={INDENT}>{t('activityRail.noLive')}</EmptyLine>
           ) : null}
         </li>
 
         {model.days.length === 0 ? (
           <li className="relative pb-6">
             <RailHead label={t('activityRail.before')} />
-            <Quiet className={cx('pt-2', INDENT)}>
+            <EmptyLine className={cx('pt-2', INDENT)}>
               {model.narrowed ? t('activityRail.noHistory') : t('activityRail.quiet', { count: model.journalDays })}
-            </Quiet>
+            </EmptyLine>
           </li>
         ) : (
           model.days.map((day) => (
@@ -190,10 +190,6 @@ function RailHead({ label, pulse = false }: { label: string; pulse?: boolean }) 
       <h2 className="text-xs font-semibold text-ink-soft first-letter:uppercase">{label}</h2>
     </div>
   )
-}
-
-function Quiet({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx('text-sm text-ink-faint', className)}>{children}</p>
 }
 
 /**
@@ -362,7 +358,7 @@ function Older({ model }: { model: RailModel }) {
   }, [can, load, loading])
 
   let content: ReactNode
-  if (loading) content = <span className="text-xs text-ink-faint">{t('activityRail.loading')}</span>
+  if (loading) content = <InlineLoading>{t('activityRail.loading')}</InlineLoading>
   else if (!can) content = <span className="text-xs text-ink-faint">{t('activityRail.start')}</span>
   else
     content = (

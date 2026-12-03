@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowRight, BookOpen, Container, ExternalLink, Globe, Loader, MonitorPlay, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Container, ExternalLink, Globe, MonitorPlay, RotateCw, X } from 'lucide-react'
 import { memo, Component, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { sanitizeReaderTree, type ReaderElement } from '@solera/protocol'
-import { Banner, Button, IconButton, PanelToolbar, cx, iconButtonClass, panelToolClass } from '@solera/ui'
+import { Banner, Button, IconButton, InlineLoading, PanelToolbar, cx, iconButtonClass, panelToolClass } from '@solera/ui'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import {
   closeWeb,
@@ -113,7 +113,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
           </IconButton>
         </span>
         <IconButton type="button" size="tool" label={t('web.reload')} onClick={reload}>
-          {page.isFetching ? <Loader size={14} className="animate-spin" /> : <RotateCw size={14} />}
+          <RotateCw size={14} className={cx(page.isFetching && 'animate-spin')} />
         </IconButton>
         <form onSubmit={submit} className="min-w-0 flex-1">
           <label className={cx(toolbarFieldClass(), 'transition-colors')}>
@@ -209,10 +209,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto pb-safe">
           {page.isPending ? (
-            <p className="flex items-center gap-1.5 px-4 py-3 text-xs text-ink-faint">
-              <Loader size={11} className="animate-spin" />
-              {t('web.loading')}
-            </p>
+            <InlineLoading className="px-4 py-3">{t('web.loading')}</InlineLoading>
           ) : null}
           {page.error ? (
             <div className="flex flex-col gap-2 p-3">

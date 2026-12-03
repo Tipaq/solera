@@ -15,7 +15,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CARD_CLOSED_COLUMNS, type CardColumn } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
 import {
   LANE_DONE_SHOWN,
   columnSlice,
@@ -193,7 +193,7 @@ function Column({
             {t('board.column.seeAll', { count: total })}
           </Button>
         ) : null}
-        {total === 0 ? <p className="px-2 py-1 text-meta text-ink-faint/70">{t('board.column.quietEmpty')}</p> : null}
+        {total === 0 ? <EmptyLine className="px-2 py-1">{t('board.column.quietEmpty')}</EmptyLine> : null}
       </div>
     </section>
   )

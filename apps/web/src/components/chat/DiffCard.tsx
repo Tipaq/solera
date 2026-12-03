@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import type { DiffItem } from '../../lib/chat-fold'
 import { useTranslate } from '../../lib/i18n'
 import { useEventBody } from '../../lib/tool-output'
+import { InlineLoading } from '@solera/ui'
 
 /**
  * Le diff d'un tour. Un patch volumineux reste au serveur, et ne se demande qu'à
@@ -43,7 +44,7 @@ function RemotePatch({ item, conversationId }: { item: DiffItem; conversationId:
       </p>
     )
   }
-  if (!body.data) return <p className="mt-2 text-ink-faint">{t('journal.content.loading')}</p>
+  if (!body.data) return <InlineLoading className="mt-2">{t('journal.content.loading')}</InlineLoading>
   return <PatchText patch={body.data.value} />
 }
 

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Bot, Check, Loader } from 'lucide-react'
+import { AlertTriangle, Bot, Check } from 'lucide-react'
 import type { ConflictFileDto } from '@solera/protocol'
 import { api } from '../../../lib/api'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, cx } from '@solera/ui'
+import { Banner, PanelEmpty, PanelLoading, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 import { useConflicts } from './queries'
 import { baseName } from '../../../lib/paths'
@@ -117,10 +117,7 @@ export function ConflictsView({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {isPending ? (
-          <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('changes.diff.loading')}
-          </p>
+          <PanelLoading>{t('changes.diff.loading')}</PanelLoading>
         ) : null}
         {error ? (
           <div className="p-2">
@@ -128,7 +125,7 @@ export function ConflictsView({
           </div>
         ) : null}
         {!isPending && files.length === 0 ? (
-          <p className="px-2.5 py-3 text-xs text-ink-faint">{t('git.conflicts.none')}</p>
+          <PanelEmpty>{t('git.conflicts.none')}</PanelEmpty>
         ) : null}
 
         {file ? (

@@ -2,7 +2,7 @@ import { Columns3, Hand, List, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { agentKindSchema, type CardColumn, type CardDto } from '@solera/protocol'
-import { Button, EmptyState } from '@solera/ui'
+import { Button, EmptyState, InlineLoading } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../components/AgentIcon'
 import { CardPanel } from '../components/board/CardPanel'
 import { GestureView } from '../components/board/GestureView'
@@ -117,7 +117,7 @@ export function BoardPage() {
   const setCreating = (open: boolean) => writeParams((next) => (open ? next.set(NEW_PARAM, '1') : next.delete(NEW_PARAM)))
 
   if (!projectId) return null
-  if (isPending) return <p className="p-6 text-sm text-ink-faint">{t('board.loading')}</p>
+  if (isPending) return <InlineLoading className="p-6">{t('board.loading')}</InlineLoading>
   if (isError)
     return (
       <div role="alert" className="p-6">

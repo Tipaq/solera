@@ -8,6 +8,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  EmptyLine,
   IconButton,
   SegmentedControl,
   SwitchRow,
@@ -177,7 +178,7 @@ function Devices() {
       />
       <CardBody>
         {data.devices.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('push.devices.none')}</p>
+          <EmptyLine>{t('push.devices.none')}</EmptyLine>
         ) : (
           <ul className="flex flex-col divide-y divide-line">
             {data.devices.map((device) => (

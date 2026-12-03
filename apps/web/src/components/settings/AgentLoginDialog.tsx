@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { AccountAgentKind, AgentAvailabilityDto, ClaudeLoginStatusDto } from '@solera/protocol'
-import { Banner, Button, Dialog, DialogBody } from '@solera/ui'
+import { Banner, Button, Dialog, DialogBody, InlineLoading } from '@solera/ui'
 import {
   useAgentDeviceLogin,
   useCancelAgentLogin,
@@ -98,7 +98,7 @@ export function AgentLoginDialog({
             </div>
           </>
         ) : !started ? (
-          <p className="text-sm text-ink-faint">{t('agentLogin.starting')}</p>
+          <InlineLoading>{t('agentLogin.starting')}</InlineLoading>
         ) : started.agent === 'claude' ? (
           <ClaudeLogin key={started.status.loginId} initial={started.status} label={label} onClose={close} onDone={done} />
         ) : (

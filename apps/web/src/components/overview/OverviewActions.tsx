@@ -1,6 +1,6 @@
 import { ArrowUpRight, ShieldQuestion, SquareTerminal } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import type { Automation } from '../../lib/automations'
 import { useAutomations } from '../../lib/automations-query'
 import { conversationPath } from '../../lib/conversation-route'
@@ -31,10 +31,9 @@ export function OverviewActionsView({ projectId, items, now }: { projectId: stri
   return (
     <OverviewSection title={t('project.overview.actions.title')} caps>
       {shown.length === 0 ? (
-        <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-ink-faint">
-          <span>{t(total === 0 ? 'project.overview.actions.empty' : 'project.overview.actions.quiet')}</span>
-          <MoreLink to={actionsTabPath(projectId)}>{t('project.overview.actions.tab')}</MoreLink>
-        </p>
+        <EmptyLine action={<MoreLink to={actionsTabPath(projectId)}>{t('project.overview.actions.tab')}</MoreLink>}>
+          {t(total === 0 ? 'project.overview.actions.empty' : 'project.overview.actions.quiet')}
+        </EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {shown.map((item) => {

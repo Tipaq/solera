@@ -11,7 +11,6 @@ import {
   GitPullRequest,
   Layers,
   Link2,
-  Loader,
   MessageSquareText,
   Play,
   Plus,
@@ -30,11 +29,12 @@ import {
   PanelNotice,
   PanelStatusIcon,
   PanelToolbar,
+  Spinner,
+  type StatusTone,
   cx,
   panelGestureClass,
   panelRowClass,
   panelToolClass,
-  type StatusTone,
 } from '@solera/ui'
 import { useLiveConversations } from '../../lib/activity'
 import { recentNotes } from '../../lib/card-sheet'
@@ -248,7 +248,7 @@ function ActivityRow({ session }: { session: ProjectPaneSession }) {
   return (
     <div className="flex h-11 items-center gap-2.5 border-b border-line px-3 md:h-9" role="status">
       {session.running
-        ? <Loader size={13} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden />
+        ? <Spinner size={13} tone="accent" />
         : <span aria-hidden className="ml-1 size-2 shrink-0 rounded-full bg-line-strong" />}
       <span className="min-w-0 flex-1 truncate text-xs text-ink-soft">
         <span className="font-medium text-ink">{session.running ? t('panel.project.running') : t('panel.project.idle')}</span>

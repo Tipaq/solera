@@ -2,7 +2,7 @@ import { Archive, ArchiveRestore, CheckSquare, ChevronDown, Columns3, FolderTree
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { AgentKind } from '@solera/protocol'
-import { Banner, Button, ConfirmDialog, IconButton, SegmentedControl, cx } from '@solera/ui'
+import { Banner, Button, ConfirmDialog, EmptyLine, IconButton, InlineLoading, SegmentedControl, cx } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../components/AgentIcon'
 import { useGuardedArchive } from '../components/ArchiveRequestsDialog'
 import { AskInbox } from '../components/inbox/AskInbox'
@@ -250,13 +250,11 @@ export function SessionsPage() {
     </DisplayMenu>
   )
 
-  const empty = pending
-    ? t('sessionsPage.empty.loading')
-    : filtered > 0 || query.search.trim()
-      ? t('sessionsPage.empty.noMatch')
-      : query.scope === 'archivees'
-        ? t('sessionsPage.empty.noArchived')
-        : t('sessionsPage.empty.none')
+  const empty = filtered > 0 || query.search.trim()
+    ? t('sessionsPage.empty.noMatch')
+    : query.scope === 'archivees'
+      ? t('sessionsPage.empty.noArchived')
+      : t('sessionsPage.empty.none')
 
   const fold = (key: string) => setFolded((current) => toggled(current, key))
 
@@ -309,7 +307,7 @@ export function SessionsPage() {
               {selection.failure ? <Banner>{selection.failure}</Banner> : null}
               {view === 'liste' && query.scope === 'actives' && !selection.on ? <AskInbox items={inbox} /> : null}
               {shown.length === 0 ? (
-                <p className="text-sm text-ink-faint">{empty}</p>
+                pending ? <InlineLoading>{t('sessionsPage.empty.loading')}</InlineLoading> : <EmptyLine>{empty}</EmptyLine>
               ) : view === 'etat' ? (
                 <StateColumns rows={shown} selection={selection.lines} unfolded={unfolded} onUnfold={(key) => setUnfolded((current) => toggled(current, key))} />
               ) : view === 'projet' ? (
@@ -559,7 +557,7 @@ function StateColumns({ rows, selection, unfolded, onUnfold }: {
           <section key={column.key} className="flex min-w-0 flex-col">
             <SectionTitle size="group" count={column.rows.length}>{t(COLUMN[column.key])}</SectionTitle>
             {column.rows.length === 0 ? (
-              <p className="py-2 text-xs text-ink-faint">{t('sessionsPage.empty.column')}</p>
+              <EmptyLine className="py-2">{t('sessionsPage.empty.column')}</EmptyLine>
             ) : (
               <ul className="flex flex-col divide-y divide-line border-y border-line">
                 {(all ? column.rows : column.rows.slice(0, COLUMN_LIMIT)).map((row) => <SessionLine key={row.id} row={row} compact {...selectionProps(row, selection)} />)}

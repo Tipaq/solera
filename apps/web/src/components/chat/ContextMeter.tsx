@@ -3,7 +3,7 @@ import {
   type ContextBreakdown,
   type ContextEntry,
 } from '@solera/protocol'
-import { ConfirmDialog, cx } from '@solera/ui'
+import { ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { memo, useState } from 'react'
 import type { ContextState } from '../../lib/chat-fold'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
@@ -434,13 +434,13 @@ export const ContextButton = memo(function ContextButton({ context, model, onCom
               Et l'axe se teste en positif : un axe que ce bundle ne connaît pas encore
               retombe sur la phrase, il ne se fait pas déstructurer comme des jetons. */}
           {context.breakdown == null ? (
-            <p className="text-meta text-ink-faint">{t('composer.context.noBreakdown')}</p>
+            <EmptyLine>{t('composer.context.noBreakdown')}</EmptyLine>
           ) : context.breakdown.axis === 'categories' ? (
             <CategoriesDetail breakdown={context.breakdown} windowTokens={context.maxTokens} />
           ) : context.breakdown.axis === 'tokens' ? (
             <TokensDetail breakdown={context.breakdown} windowTokens={context.maxTokens} />
           ) : (
-            <p className="text-meta text-ink-faint">{t('composer.context.noBreakdown')}</p>
+            <EmptyLine>{t('composer.context.noBreakdown')}</EmptyLine>
           )}
         </div>
 

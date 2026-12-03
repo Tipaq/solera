@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, GripVertical, Loader, Lock, Play } from 'lucide-react'
+import { ChevronDown, GripVertical, Lock, Play } from 'lucide-react'
 import type { GitStateDto, RebaseCommitDto, RebaseStep, RebaseVerb } from '@solera/protocol'
 import { useTranslate, type MessageKey, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Button, Menu, MenuItem, cx } from '@solera/ui'
+import { Button, EmptyLine, InlineLoading, Menu, MenuItem, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 import { DragLive, moved, useKeyboardDrag } from './drag'
 import { useRebasePlan } from './queries'
@@ -193,16 +193,13 @@ export function RebaseView({
 
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
         {plan.isPending ? (
-          <p className="flex items-center gap-1.5 px-1 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('git.graph.loading')}
-          </p>
+          <InlineLoading className="px-1 py-2">{t('git.graph.loading')}</InlineLoading>
         ) : null}
 
         {!plan.isPending && commits.length === 0 ? (
-          <p className="px-1 py-2 text-xs text-ink-faint">
+          <EmptyLine className="px-1 py-2">
             {plan.data?.onto ? t('git.rebase.empty') : t('git.rebase.noOntoHint')}
-          </p>
+          </EmptyLine>
         ) : null}
 
         {commits.map((commit) => {

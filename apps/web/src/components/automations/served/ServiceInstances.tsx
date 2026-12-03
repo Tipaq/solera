@@ -1,6 +1,6 @@
 import { ArrowUpRight, ExternalLink } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { Badge, cx } from '@solera/ui'
+import { Badge, EmptyLine, cx } from '@solera/ui'
 import { useTranslate } from '../../../lib/i18n'
 import type { ServedInstance, TreeRef } from '../../../lib/served'
 import { ServedLine } from './ServedLine'
@@ -25,7 +25,7 @@ export function ServiceInstances<T extends NamedTree>({
   className?: string
 }) {
   const t = useTranslate()
-  if (instances.length === 0) return <p className={cx('text-xs text-ink-faint', className)}>{t('served.instances.empty')}</p>
+  if (instances.length === 0) return <EmptyLine className={className}>{t('served.instances.empty')}</EmptyLine>
   return (
     <ul className={cx('flex flex-col divide-y divide-line', className)} aria-label={t('served.instances.label')}>
       {instances.map((instance) => {

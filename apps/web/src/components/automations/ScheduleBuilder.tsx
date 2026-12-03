@@ -1,7 +1,7 @@
 import { Check, ChevronDown } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { ScheduleCadence } from '@solera/protocol'
-import { Menu, MenuRadioGroup, MenuRadioItem, MenuSeparator, MonthGrid, Popover, TimePicker, cx } from '@solera/ui'
+import { EmptyLine, Menu, MenuRadioGroup, MenuRadioItem, MenuSeparator, MonthGrid, Popover, TimePicker, cx } from '@solera/ui'
 import { formatDateTime } from '../../lib/automations'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import {
@@ -547,7 +547,7 @@ function Preview({ cadence, sentence, clock }: { cadence: ScheduleCadence | null
               ))}
             </ol>
           ) : (
-            <span className="text-xs text-ink-faint">{t('scheduleRule.preview.none')}</span>
+            <EmptyLine>{t('scheduleRule.preview.none')}</EmptyLine>
           )}
           <span className="mt-2 text-meta text-ink-faint">{t('scheduleRule.preview.timeZone', { zone: timeZone })}</span>
         </div>

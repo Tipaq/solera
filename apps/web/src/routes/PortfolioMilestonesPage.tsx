@@ -1,4 +1,5 @@
 import { CalendarRange, Compass } from 'lucide-react'
+import { EmptyLine } from '@solera/ui'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Zoom } from '../components/gantt/scale'
 import { PortfolioGantt } from '../components/portfolio/PortfolioGantt'
@@ -146,7 +147,7 @@ export function PortfolioMilestonesPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {groups.length === 0 ? (
-          <p className="p-4 text-sm text-ink-faint md:p-6">{t('portfolio.milestones.empty')}</p>
+          <EmptyLine className="p-4 md:p-6">{t('portfolio.milestones.empty')}</EmptyLine>
         ) : view === 'horizon' ? (
           <PortfolioHorizon groups={groups} now={now} />
         ) : (

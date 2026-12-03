@@ -1,7 +1,7 @@
 import { Columns3, List, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button, Menu, MenuItem, MenuLabel } from '@solera/ui'
+import { Button, EmptyLine, Menu, MenuItem, MenuLabel } from '@solera/ui'
 import { PortfolioBoardView, type PortfolioView } from '../components/portfolio/PortfolioBoardView'
 import { PortfolioToolbar } from '../components/portfolio/PortfolioToolbar'
 import { ProjectPip } from '../components/places/ProjectPip'
@@ -137,9 +137,11 @@ export function PortfolioTableauPage() {
       />
       <div data-portfolio-board className="min-h-0 flex-1 overflow-auto">
         {empty ? (
-          <p role="status" className="px-4 pt-4 text-sm text-ink-faint md:px-6">
-            {t(narrowed ? 'board.noResults' : 'portfolio.board.empty')}
-          </p>
+          <div role="status">
+            <EmptyLine className="px-4 pt-4 md:px-6">
+              {t(narrowed ? 'board.noResults' : 'portfolio.board.empty')}
+            </EmptyLine>
+          </div>
         ) : (
           <PortfolioBoardView lanes={lanes} mode={mode} view={view} onOpen={(entry) => navigate(portfolioHref(entry, { search: params, statusOf }))} />
         )}

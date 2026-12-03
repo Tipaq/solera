@@ -2,7 +2,7 @@ import { Plus, X } from 'lucide-react'
 import type { CardDto } from '@solera/protocol'
 import { useAddCardRelation, useRemoveCardRelation } from '../../lib/cards'
 import { useTranslate } from '../../lib/i18n'
-import { Button, IconButton } from '@solera/ui'
+import { Button, EmptyLine, IconButton } from '@solera/ui'
 import { BlockList, LinkButton } from './CardBlocks'
 import { CardChooser } from './CardChooser'
 
@@ -99,7 +99,7 @@ export function CardRelated({
           />
         </div>
         {card.related.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('board.card.related.none')}</p>
+          <EmptyLine>{t('board.card.related.none')}</EmptyLine>
         ) : (
           <ul className="flex flex-col gap-0.5">
             {card.related.map((link) => (

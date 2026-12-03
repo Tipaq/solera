@@ -1,4 +1,4 @@
-import { Banner } from '@solera/ui'
+import { Banner, InlineLoading } from '@solera/ui'
 import { svgDataUrl } from '../../lib/artifact-render'
 import { useTranslate } from '../../lib/i18n'
 import { useMermaidSvg } from '../../lib/mermaid'
@@ -16,6 +16,6 @@ export function MermaidDiagram({ code, name }: { code: string; name: string }) {
       </div>
     )
   }
-  if (!svg.data) return <p className="p-3 text-xs text-ink-faint">{t('artifact.loading')}</p>
+  if (!svg.data) return <InlineLoading className="p-3">{t('artifact.loading')}</InlineLoading>
   return <img src={svgDataUrl(svg.data)} alt={name} className="m-auto max-h-full max-w-full object-contain" />
 }

@@ -1,7 +1,7 @@
 import { ArrowUpRight, FileDiff, GitBranchPlus, GitPullRequest, MessageSquare, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Button, ConfirmDialog, cx } from '@solera/ui'
+import { Button, ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { lineGestures, statusOfLine, type LineGesture, type LineStatus, type TreeRow } from '../../lib/code-model'
 import { elapsed } from '../../lib/dates'
 import { useTranslate, pluralOf } from '../../lib/i18n'
@@ -77,7 +77,7 @@ export function CodeGraph({
   }, [notice])
   const say = (text: string, critical = false) => setNotice({ text, critical, at: Date.now() })
 
-  if (lines.length === 0) return <p className="text-sm text-ink-faint">{t('project.overview.code.empty')}</p>
+  if (lines.length === 0) return <EmptyLine>{t('project.overview.code.empty')}</EmptyLine>
 
   const root = lines.find((line) => line.root)
   const trees = lines.filter((line) => !line.root)

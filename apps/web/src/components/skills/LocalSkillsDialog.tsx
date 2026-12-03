@@ -5,7 +5,7 @@ import { skillNameSchema, type LibrarySkillScope, type LocalSkillDto } from '@so
 import { ApiRequestError } from '../../lib/api'
 import { useTranslate } from '../../lib/i18n'
 import { useAdoptLocalSkill, useLocalSkills } from '../../lib/skill-library'
-import { Badge, Banner, Button, Dialog, DialogBody, EmptyState } from '@solera/ui'
+import { Badge, Banner, Button, Dialog, DialogBody, EmptyState, InlineLoading } from '@solera/ui'
 import { NameField } from './SkillDialog'
 import { originLabel } from './SkillList'
 
@@ -36,7 +36,7 @@ export function LocalSkillsDialog({
       <DialogBody className="gap-3">
         <p className="text-sm text-ink-faint">{t('skills.local.description')}</p>
         {isLoading ? (
-          <p className="text-sm text-ink-faint">{t('skills.local.loading')}</p>
+          <InlineLoading>{t('skills.local.loading')}</InlineLoading>
         ) : skills.length === 0 ? (
           <EmptyState icon={<HardDrive size={22} />} title={t('skills.local.empty')} />
         ) : (

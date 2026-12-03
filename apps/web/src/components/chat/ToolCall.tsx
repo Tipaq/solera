@@ -11,7 +11,6 @@ import {
   Image,
   ListChecks,
   ListTodo,
-  Loader,
   Pencil,
   Search,
   SquareTerminal,
@@ -25,7 +24,7 @@ import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { showSubAgent } from '../../lib/panel'
 import { useEventBody, useToolOutput } from '../../lib/tool-output'
 import { readableView } from '../tools/registry'
-import { cx } from '@solera/ui'
+import { InlineLoading, Spinner, cx } from '@solera/ui'
 import { HighlightedCode } from './HighlightedCode'
 import { ArtifactBlock } from './ArtifactBlock'
 import { ScheduleApprovalStrip } from './ScheduleApprovalStrip'
@@ -71,7 +70,7 @@ const TOOL_ICONS: Record<string, ReactNode> = {
  * n'existe pas.
  */
 export function ToolStatusIcon({ status }: { status: ToolItem['status'] }) {
-  if (status === 'running') return <Loader size={14} className="shrink-0 animate-spin text-accent" />
+  if (status === 'running') return <Spinner tone="accent" />
   if (status === 'failed') return <CircleAlert size={14} className="shrink-0 text-critical" />
   if (status === 'interrupted') return <CircleSlash size={14} className="shrink-0 text-ink-faint" />
   return <CircleCheck size={14} className="shrink-0 text-positive" />
@@ -147,10 +146,7 @@ function OutputSlot({
 
   if (!ready) {
     return (
-      <p className="flex items-center gap-1.5 text-meta text-ink-faint">
-        <Loader size={11} className="animate-spin" />
-        {t('toolcall.output.loading')}
-      </p>
+      <InlineLoading>{t('toolcall.output.loading')}</InlineLoading>
     )
   }
 
@@ -410,7 +406,7 @@ function ToolDetail({
           {inputBody.error.message || t('journal.content.error')}
         </p>
       ) : null}
-      {!inputReady && !inputBody.error ? <p className="text-xs text-ink-faint">{t('journal.content.loading')}</p> : null}
+      {!inputReady && !inputBody.error ? <InlineLoading>{t('journal.content.loading')}</InlineLoading> : null}
       {readable ? <ViewSwitch raw={raw} onChange={setRaw} /> : null}
 
       {readable && !raw ? (

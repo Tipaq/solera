@@ -1,5 +1,5 @@
-import { Button, PanelToolbar, TooltipButton, cx, panelToolClass, type StatusTone } from '@solera/ui'
-import { Loader, Plus, SquareTerminal, X } from 'lucide-react'
+import { Button, PanelToolbar, Spinner, type StatusTone, TooltipButton, cx, panelToolClass } from '@solera/ui'
+import { Plus, SquareTerminal, X } from 'lucide-react'
 import { MAX_TERMINALS_PER_PROJECT, type TerminalDto } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
 import { terminalDir, terminalTone } from '../../lib/terminal-tabs'
@@ -101,7 +101,7 @@ export function TerminalsLine({
           title={full ? t('terminal.max', { max: MAX_TERMINALS_PER_PROJECT }) : t('terminal.new')}
           className={cx(panelToolClass(), 'aria-disabled:cursor-default aria-disabled:opacity-40')}
         >
-          {opening ? <Loader size={14} className="animate-spin" /> : <Plus size={14} />}
+          {opening ? <Spinner /> : <Plus size={14} />}
         </TooltipButton>
       </PanelToolbar>
     </div>
@@ -141,7 +141,7 @@ export function TerminalsEmpty({
       </div>
       <Button
         size="sm"
-        icon={opening ? <Loader size={14} className="animate-spin" /> : <Plus size={14} />}
+        icon={opening ? <Spinner /> : <Plus size={14} />}
         disabled={opening}
         onClick={onNew}
       >

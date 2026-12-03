@@ -1,4 +1,4 @@
-import { Loader, Search, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useEditorDraftPaths } from '../../lib/editor-documents'
 import { useEditorTabs } from '../../lib/editor-tabs'
@@ -6,7 +6,7 @@ import { fileIconUrl } from '../../lib/file-icons'
 import { useCurrentUser } from '../../lib/session'
 import { useFileSearch } from '../../lib/tree'
 import { useTranslate } from '../../lib/i18n'
-import { Button, DialogDescription, IconButton, Modal } from '@solera/ui'
+import { Button, DialogDescription, EmptyLine, IconButton, InlineLoading, Modal } from '@solera/ui'
 import { baseName } from '../../lib/paths'
 import { SuggestList } from '../SuggestList'
 
@@ -106,9 +106,9 @@ export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect 
         {drafts.includes(path) ? <span className="text-xs text-ink-faint">{t('editor.tab.unsaved')}</span> : null}
       </>}
     </SuggestList>
-    {pending ? <p role="status" className="flex items-center gap-2 px-4 pb-3 text-sm text-ink-faint"><Loader size={14} className="animate-spin" />{t('editor.quickOpen.loading')}</p>
+    {pending ? <InlineLoading className="px-4 pb-3">{t('editor.quickOpen.loading')}</InlineLoading>
       : searching && result.isError ? <div role="alert" className="px-4 pb-3 text-sm text-critical">{t('editor.quickOpen.error')} <Button size="sm" variant="ghost" onClick={() => void result.refetch()}>{t('editor.retry')}</Button></div>
-      : entries.length === 0 ? <p role="status" className="px-4 pb-3 text-sm text-ink-faint">{t(searching ? 'editor.quickOpen.empty' : 'editor.quickOpen.start')}</p> : null}
+      : entries.length === 0 ? <div role="status"><EmptyLine className="px-4 pb-3">{t(searching ? 'editor.quickOpen.empty' : 'editor.quickOpen.start')}</EmptyLine></div> : null}
     <p className="border-t border-line px-4 py-2 text-xs text-ink-faint">{t(searching && result.data?.truncated ? 'editor.quickOpen.truncated' : 'editor.quickOpen.keys')}</p>
   </Modal>
 }

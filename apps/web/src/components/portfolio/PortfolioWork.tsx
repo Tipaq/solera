@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto, ProjectDto } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
 import { formatBytes } from '../../lib/code-model'
 import { shortAge } from '../../lib/dates'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -173,7 +173,7 @@ function dayTitle(at: number, lang: string): string {
 export function WorkMoments({ days, projects }: { days: JournalDay[]; projects: ReadonlyMap<string, WorkProject> }) {
   const t = useTranslate()
   const lang = useLocale()
-  if (days.length === 0) return <p className="text-sm text-ink-faint">{t('portfolio.work.emptyPeriod')}</p>
+  if (days.length === 0) return <EmptyLine>{t('portfolio.work.emptyPeriod')}</EmptyLine>
   const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' })
   return (
     <div className="flex flex-col gap-5">

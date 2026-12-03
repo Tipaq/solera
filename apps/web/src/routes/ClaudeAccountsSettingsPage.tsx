@@ -12,6 +12,7 @@ import {
   ConfirmDialog,
   EmptyState,
   Field,
+  InlineLoading,
 } from '@solera/ui'
 import { ClaudeCodeSteps } from '../components/settings/LoginSteps'
 import { ListHeading, SectionHeader } from '../components/settings/SectionHeader'
@@ -267,7 +268,7 @@ function GuidedLogin({
               </div>
             </>
           ) : (
-            <p className="text-sm text-ink-faint">{t('claudeAccounts.guided.starting')}</p>
+            <InlineLoading>{t('claudeAccounts.guided.starting')}</InlineLoading>
           )
         ) : status.state === 'done' ? (
           <>
