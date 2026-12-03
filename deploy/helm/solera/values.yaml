@@ -103,7 +103,6 @@ config: ""
   # Exemple :
   # config: |
   #   [limits]
-  #   max_concurrent_sessions = 3
   #   session_idle_timeout_min = 30
   #
   #   [retention]
@@ -117,9 +116,10 @@ extraEnv: []
 
 # --- Ressources ----------------------------------------------------------------
 # Une session Claude coûte 400 à 500 Mo de RSS et les process agents sont des
-# enfants du serveur : ils comptent dans la limite du conteneur. La limite doit
-# donc couvrir le daemon (~110 Mo) plus max_concurrent_sessions sessions.
-# Dépasser la limite mémoire d'un conteneur, c'est un OOMKill sans préavis.
+# enfants du serveur : ils comptent dans la limite du conteneur. Solera lit cette
+# limite (son cgroup) et refuse une session de plus quand il n'en reste plus de quoi
+# la loger, après avoir arrêté les sessions au repos. Le pic d'un build lancé par un
+# agent n'est pas prévu : dépasser la limite, c'est un OOMKill sans préavis.
 resources:
   requests:
     cpu: 100m
@@ -148,8 +148,12 @@ environments:
   namespace: solera-envs
   # Réservation et limite de chaque pod de projet. La réservation se pose
   # toujours : sans elle, l'API reprend la limite et le quota s'épuise vite.
+  # La limite est celle d'un projet qui n'a rien réglé ; ses réglages la changent,
+  # jusqu'à memoryMax, le plafond par conteneur du LimitRange du namespace. Elle
+  # couvre tout le pod : le dev container reçoit ce que ses services lui laissent.
   memoryRequest: 512Mi
   memoryLimit: 4Gi
+  memoryMax: 8Gi
   # L'aperçu des serveurs de dev sur le tailnet (#309) : un Service LoadBalancer de
   # l'opérateur Tailscale par pod, `<projet>-dev` sur le tailnet, en TCP brut. Il
   # faut l'opérateur dans le cluster, et le tag dans les tagOwners de l'ACL, possédé

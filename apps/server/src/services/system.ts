@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { availableParallelism, loadavg } from 'node:os'
 import type { SystemLoadDto } from '@solera/protocol'
+import { readMemoryBudget } from '../platform/memory.js'
 
 /**
  * La charge de la machine, lue dans `/proc` : de quoi dire, à côté des services, si un
- * de plus tient encore.
+ * de plus tient encore. La mémoire est celle du cgroup du serveur quand il en a une plus
+ * basse (son pod, son conteneur) : c'est elle qui fait tomber Solera, pas celle du nœud.
  *
  * Le CPU ne se lit qu'entre deux mesures : `/proc/stat` cumule les temps depuis le
  * démarrage. La mesure précédente est gardée ici ; la toute première attend un court
@@ -34,7 +36,7 @@ export async function readSystemLoad(): Promise<SystemLoadDto> {
     previous = await sampleCpu()
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
-  const [current, memory] = await Promise.all([sampleCpu(), readFile('/proc/meminfo', 'utf8')])
+  const [current, memory, budget] = await Promise.all([sampleCpu(), readFile('/proc/meminfo', 'utf8'), readMemoryBudget()])
   const elapsed = current.total - previous.total
   const cpu = elapsed > 0 ? Math.min(1, Math.max(0, (current.busy - previous.busy) / elapsed)) : null
   previous = current
@@ -43,8 +45,9 @@ export async function readSystemLoad(): Promise<SystemLoadDto> {
     cpu,
     cores: availableParallelism(),
     load: [one ?? 0, five ?? 0, fifteen ?? 0],
-    memoryTotal: meminfo(memory, 'MemTotal'),
-    memoryAvailable: meminfo(memory, 'MemAvailable'),
+    memoryTotal: budget.total,
+    memoryAvailable: budget.available,
+    memoryLimited: budget.limited,
     swapTotal: meminfo(memory, 'SwapTotal'),
     swapFree: meminfo(memory, 'SwapFree'),
   }

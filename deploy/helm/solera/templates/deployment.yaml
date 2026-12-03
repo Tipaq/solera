@@ -119,6 +119,8 @@ spec:
               value: {{ .Values.environments.memoryRequest | quote }}
             - name: SOLERA_ENVS_MEMORY_LIMIT
               value: {{ .Values.environments.memoryLimit | quote }}
+            - name: SOLERA_ENVS_MEMORY_MAX
+              value: {{ .Values.environments.memoryMax | quote }}
             # L'hôte confiné tourne dans un pod sur l'image de Solera (#312) : bwrap
             # n'a pas d'espaces de noms utilisateur dans le cluster.
             - name: SOLERA_ENVS_HOST_IMAGE

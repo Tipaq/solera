@@ -4,7 +4,14 @@ import test from 'node:test'
 import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { mountedHomes, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
-import { podDevcontainerOf, podManifest, podNameOf, resolveContainerEnv, subPathOf } from '../src/environments/kubernetes/spec.js'
+import {
+  githubRepositoryOf,
+  podDevcontainerOf,
+  podManifest,
+  podNameOf,
+  resolveContainerEnv,
+  subPathOf,
+} from '../src/environments/kubernetes/spec.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import { podState } from '../src/services/environments.js'
 
@@ -29,11 +36,10 @@ test('un devcontainer.json à image toute faite donne son image, son utilisateur
   assert.deepEqual(resolveContainerEnv(config.remoteEnv, { PATH: '/usr/bin' }), { PATH: `/usr/bin:${WORKSPACE}/bin`, NAME: 'shop' })
 })
 
-test("ce qui construit une image ou compose des services est refusé avec ce qu'il faut faire", () => {
+test("ce qui construit une image est refusé avec ce qu'il faut faire", () => {
   for (const config of [
     { build: { dockerfile: 'Dockerfile' } },
     { image: 'node:22', features: { 'ghcr.io/devcontainers/features/python:1': {} } },
-    { dockerComposeFile: 'compose.yml', service: 'app' },
     {},
   ]) {
     assert.throws(
@@ -46,13 +52,51 @@ test("ce qui construit une image ou compose des services est refusé avec ce qu'
   assert.equal(podDevcontainerOf({ image: 'node:22', features: {} }, WORKSPACE).image, 'node:22')
 })
 
+test("une image préconstruite se lit dans customizations.solera.image, et le refus dit quoi ajouter au dépôt", () => {
+  const builds = { build: { dockerfile: 'Dockerfile' }, features: { 'ghcr.io/devcontainers/features/python:1': {} }, remoteUser: 'vscode' }
+  const prebuilt = podDevcontainerOf({ ...builds, customizations: { solera: { image: ' ghcr.io/tipaq/shop-devcontainer ' } } }, WORKSPACE)
+  assert.equal(prebuilt.image, 'ghcr.io/tipaq/shop-devcontainer')
+  assert.equal(prebuilt.prebuilt, true)
+  assert.equal(prebuilt.user, 'vscode')
+  // Elle prévaut sur `image`, que Docker garde pour lui.
+  assert.equal(podDevcontainerOf({ image: 'node:22', customizations: { solera: { image: 'ghcr.io/a/b' } } }, WORKSPACE).image, 'ghcr.io/a/b')
+
+  const refusal = (config: unknown, source: Parameters<typeof podDevcontainerOf>[2]) => {
+    try {
+      podDevcontainerOf(config, WORKSPACE, source)
+    } catch (err) {
+      assert.ok(err instanceof ContainerRefusal && err.code === 'devcontainer_prebuild')
+      return err.message
+    }
+    assert.fail('pas de refus')
+  }
+  const fromRepo = refusal(builds, { managed: false, githubRepository: 'Tipaq/Shop' })
+  assert.match(fromRepo, /\.github\/workflows\/devcontainer\.yml/)
+  assert.match(fromRepo, /docs\/devcontainer-prebuild\.md/)
+  assert.ok(fromRepo.includes('"customizations": { "solera": { "image": "ghcr.io/tipaq/shop-devcontainer" } }'), fromRepo)
+  assert.match(refusal(builds, { managed: false, githubRepository: null }), /ghcr\.io\/<owner>\/<repo>-devcontainer/)
+  // Celui que Solera garde n'est vu d'aucune CI : on propose une image toute faite.
+  const managed = refusal({ image: 'node:22', features: { x: {} } }, { managed: true, githubRepository: 'Tipaq/Shop' })
+  assert.match(managed, /adds features/)
+  assert.match(managed, /mcr\.microsoft\.com\/devcontainers/)
+  assert.doesNotMatch(managed, /\.github\/workflows/)
+})
+
+test('le dépôt GitHub se lit dans l’URL du remote, en https comme en ssh', () => {
+  assert.equal(githubRepositoryOf('https://github.com/Tipaq/solera.git\n'), 'Tipaq/solera')
+  assert.equal(githubRepositoryOf('https://x-access-token:abc@github.com/Tipaq/solera'), 'Tipaq/solera')
+  assert.equal(githubRepositoryOf('git@github.com:Tipaq/my.repo.git'), 'Tipaq/my.repo')
+  assert.equal(githubRepositoryOf('ssh://git@github.com/Tipaq/solera.git'), 'Tipaq/solera')
+  assert.equal(githubRepositoryOf('https://gitlab.com/Tipaq/solera.git'), null)
+})
+
 test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte les volumes que par sous-chemin', () => {
   const manifest = podManifest({
     name: podNameOf('abcd1234', 'p1'),
     namespace: 'solera-envs',
     projectId: 'p1',
     instance: 'abcd1234',
-    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000] },
+    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000], prebuilt: false },
     workspace: { claim: 'solera-workspace', mounts: [{ subPath: 'shop', mountPath: WORKSPACE, readOnly: false }] },
     data: {
       claim: 'solera-data',

@@ -11,7 +11,7 @@ import { mcpServerNameSchema, mcpTransportSchema, type McpServer } from './mcp.j
 import { projectInstructionsModeSchema, type InstructionsMode } from './instructions.js'
 import { configLayerPatchSchema, type ConfigLayer, type ConfigOverrides } from './config-layers.js'
 import { MAX_SKILLS_PER_MESSAGE } from './skills.js'
-import { confinedServicesSchema, executionEnvironmentSchema, type ExecutionEnvironment } from './environments.js'
+import { confinedServicesSchema, executionEnvironmentSchema, POD_MEMORY_MIN, type ExecutionEnvironment } from './environments.js'
 import { splitModeSchema } from './refinement.js'
 
 export const conversationStatusSchema = z.enum([
@@ -180,6 +180,11 @@ export const updateProjectBodySchema = z
     confinedServices: confinedServicesSchema,
     /** Les sessions autonomes confinées quand leur lancement ne dit rien (#146). */
     autonomousConfined: z.boolean(),
+    /**
+     * La mémoire du pod du projet dans Kubernetes, en octets (#310) ; `null` revient au
+     * défaut. Le plafond, celui du namespace, se vérifie côté serveur.
+     */
+    podMemoryLimit: z.number().int().min(POD_MEMORY_MIN).nullable(),
     /** Le cap, en une phrase ; vide ou `null` le retire. */
     cap: z
       .string()

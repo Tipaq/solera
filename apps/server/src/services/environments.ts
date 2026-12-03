@@ -17,7 +17,7 @@ import { DevcontainerEnvironment } from '../environments/devcontainer/environmen
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { isConfinedPod, podReady, projectOfPod, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
+import { devStatus, FAILING, isConfinedPod, podReady, projectOfPod, servicesOfPod, servicesTrouble, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { listeningSockets } from './processes.js'
 
@@ -47,6 +47,8 @@ export interface ScannedEnvironment {
   vscodeAttached: boolean
   cpu: number | null
   memoryBytes: number | null
+  /** La limite qui fait tomber l'environnement : celle du conteneur `dev` d'un pod (#310). */
+  memoryLimitBytes: number | null
   diskBytes: number | null
   imageBytes: number | null
   ports: number[]
@@ -192,9 +194,9 @@ export function podState(
 ): { state: ServiceEnvironmentState; error: string | null } {
   if (solera.starting) return { state: 'starting', error: null }
   if (!pod || pod.metadata.deletionTimestamp) return solera.failure ? { state: 'failed', error: solera.failure } : { state: 'stopped', error: null }
-  if (podReady(pod)) return { state: 'running', error: null }
-  const waiting = pod.status?.containerStatuses?.[0]?.state?.waiting
-  if (pod.status?.phase === 'Failed' || (waiting?.reason && /BackOff|Err|Invalid/.test(waiting.reason))) {
+  if (podReady(pod)) return { state: 'running', error: servicesTrouble(pod) }
+  const waiting = devStatus(pod)?.state?.waiting
+  if (pod.status?.phase === 'Failed' || (waiting?.reason && FAILING.test(waiting.reason))) {
     return { state: 'failed', error: solera.failure ?? waiting?.message ?? waiting?.reason ?? pod.status?.phase ?? null }
   }
   return { state: 'starting', error: null }
@@ -343,12 +345,13 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: null,
         imageBytes: null,
         ports: [],
         forwardedPorts: pods.forwardedPorts(project.id),
         startedAt: pod?.status?.startTime ? Date.parse(pod.status.startTime) || null : null,
-        companions: [],
+        companions: pod ? servicesOfPod(pod) : [],
         containerIds: pod ? [name] : [],
         pids: [],
         owner: null,
@@ -356,6 +359,7 @@ export class EnvironmentInventory {
       if (podReady(pod)) {
         const usage = await pods.usage(name).catch(() => null)
         entry.memoryBytes = usage?.memoryBytes ?? null
+        entry.memoryLimitBytes = usage?.memoryLimitBytes ?? null
         entry.ports = usage ? listeningPorts(usage.tcp) : []
       }
       entries.push(entry)
@@ -407,6 +411,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: main ? sum([main, ...companions].map((container) => container.writableBytes)) : null,
         imageBytes: main?.imageBytes ?? null,
         ports: [],
@@ -469,6 +474,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: main ? sum([main, ...companions].map((container) => container.writableBytes)) : null,
         imageBytes: main?.imageBytes ?? null,
         ports: [],
@@ -584,6 +590,7 @@ export class EnvironmentInventory {
                   vscodeAttached: false,
                   cpu: null,
                   memoryBytes: usage?.memoryBytes ?? null,
+                  memoryLimitBytes: usage?.memoryLimitBytes ?? null,
                   diskBytes: null,
                   imageBytes: null,
                   ports: usage ? listeningPorts(usage.tcp) : [],
@@ -607,6 +614,7 @@ export class EnvironmentInventory {
                 vscodeAttached: false,
                 cpu: null,
                 memoryBytes: null,
+                memoryLimitBytes: null,
                 diskBytes: environment.privateRoot ? await this.directorySize(environment.privateRoot) : null,
                 imageBytes: null,
                 ports: [],

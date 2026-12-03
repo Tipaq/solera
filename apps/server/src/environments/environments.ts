@@ -120,7 +120,7 @@ export class Environments {
       throw new EnvironmentUnavailableError(environment, 'Only a project session can run in a dev container.')
     }
     try {
-      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath }, need, environment.confined)
+      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) }, need, environment.confined)
       else await this.devcontainers!.prepare({ id: projectId, workspacePath }, need, environment.confined)
     } catch (err) {
       throw unavailable(environment, err)
@@ -167,14 +167,15 @@ export class Environments {
     }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && this.pods && projectId && scope) {
       const workspacePath = this.workspaceOf(projectId)
-      if (workspacePath !== null) return this.pods.ephemeral(environment, { id: projectId, workspacePath }, scope, agent)
+      if (workspacePath !== null) return this.pods.ephemeral(environment, { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) }, scope, agent)
     }
     if (sameEnvironment(environment, DEVCONTAINER_CONFINED_ENVIRONMENT) && !this.pods && this.devcontainers && projectId && scope) {
       return this.devcontainers.ephemeral(projectId, scope, this.confinedServicesOf(projectId))
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope && this.confinesHostInPod()) {
       const workspacePath = projectId ? this.workspaceOf(projectId) : null
-      return this.pods!.ephemeral(environment, projectId && workspacePath !== null ? { id: projectId, workspacePath } : null, scope, agent)
+      const project = projectId && workspacePath !== null ? { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) } : null
+      return this.pods!.ephemeral(environment, project, scope, agent)
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope) {
       const native = this.confinement()
@@ -264,6 +265,11 @@ export class Environments {
   /** L'environnement d'un terminal, à préparer avant `forTerminal`. */
   terminalEnvironment(projectId: string, conversationId: string | null): ExecutionEnvironment {
     return conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+  }
+
+  /** La mémoire du pod réglée dans le projet (#310) ; null : le défaut du chart. */
+  podMemoryOf(projectId: string): number | null {
+    return this.db.select({ limit: projects.podMemoryLimit }).from(projects).where(eq(projects.id, projectId)).get()?.limit ?? null
   }
 
   private workspaceOf(projectId: string): string | null {
