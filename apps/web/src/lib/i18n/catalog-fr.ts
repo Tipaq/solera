@@ -4643,7 +4643,6 @@ export const fr: Catalog = {
   "actionEditor.badge.new": "nouvelle",
   "actionEditor.badge.edit": "modification",
   "actionEditor.titleNew": "Nouvelle action",
-  "actionEditor.label": "Éditer une action",
   "actionEditor.step.what": "Quoi",
   "actionEditor.step.whatHint": "Ce que le bouton lance.",
   "actionEditor.step.when": "Quand",

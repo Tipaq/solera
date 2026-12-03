@@ -95,8 +95,8 @@ import { useElementSize } from '../../lib/element-size'
  * - les deux étapes sont des blocs numérotés, chacun avec son choix principal en cartes.
  *
  * L'état, ses erreurs et ce qu'il enregistre sont dans `lib/action-editor.ts` ; ici, le
- * rendu et les requêtes. Rendu dans un tiroir (`ActionEditorDrawer`) ou à la place de la
- * liste dans le panneau (`ActionChromeProvider inline`).
+ * rendu et les requêtes. Rendu à la place de la liste dans le panneau
+ * (`ActionChromeProvider inline`).
  */
 
 /** Un exemple se lit comme un exemple : pâle et penché, jamais comme une valeur. */

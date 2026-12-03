@@ -4650,7 +4650,6 @@ export const en = {
   'actionEditor.badge.new': "new",
   'actionEditor.badge.edit': "editing",
   'actionEditor.titleNew': "New action",
-  'actionEditor.label': "Edit an action",
   'actionEditor.step.what': "What",
   'actionEditor.step.whatHint': "What the button runs.",
   'actionEditor.step.when': "When",
