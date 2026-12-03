@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Container, ExternalLink, Globe, Monito
 import { memo, Component, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { sanitizeReaderTree, type ReaderElement } from '@solera/protocol'
-import { Banner, Button, InlineLoading, PanelToolbar, cx, panelGestureClass, panelToolClass } from '@solera/ui'
+import { Banner, Button, IconButton, InlineLoading, PanelToolbar, cx, iconButtonClass, panelToolClass } from '@solera/ui'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import {
   closeWeb,
@@ -16,7 +16,7 @@ import {
   useWebPage,
   useWebPane,
 } from '../../lib/web-pane'
-import { iconToolClass, toolbarFieldClass } from '../toolbar/OneLineToolbar'
+import { toolbarFieldClass } from '../toolbar/OneLineToolbar'
 import { ImageLightbox } from './ImageView'
 import { queryKeys } from '../../lib/query-keys'
 
@@ -104,17 +104,17 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
       {/* La barre d'adresse est la ligne d'outils commune : l'adresse y tient la place du
           titre, au format de la recherche ; les gestes à la hauteur des autres outils. */}
       <PanelToolbar>
-        <Gesture label={t('web.back')} disabled={pane.index === 0} onClick={() => stepWeb(scope, -1)}>
+        <IconButton type="button" size="tool" label={t('web.back')} disabled={pane.index === 0} onClick={() => stepWeb(scope, -1)}>
           <ArrowLeft size={15} />
-        </Gesture>
+        </IconButton>
         <span className="hidden @min-[24rem]:flex">
-          <Gesture label={t('web.forward')} disabled={pane.index >= pane.history.length - 1} onClick={() => stepWeb(scope, 1)}>
+          <IconButton type="button" size="tool" label={t('web.forward')} disabled={pane.index >= pane.history.length - 1} onClick={() => stepWeb(scope, 1)}>
             <ArrowRight size={15} />
-          </Gesture>
+          </IconButton>
         </span>
-        <Gesture label={t('web.reload')} onClick={reload}>
+        <IconButton type="button" size="tool" label={t('web.reload')} onClick={reload}>
           <RotateCw size={14} className={cx(page.isFetching && 'animate-spin')} />
-        </Gesture>
+        </IconButton>
         <form onSubmit={submit} className="min-w-0 flex-1">
           <label className={cx(toolbarFieldClass(), 'transition-colors')}>
             <Globe size={14} className="shrink-0" />
@@ -146,13 +146,13 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
           rel="noopener noreferrer"
           title={t('web.external')}
           aria-label={t('web.external')}
-          className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
+          className={iconButtonClass({ size: 'tool' })}
         >
           <ExternalLink size={14} />
         </a>
-        <Gesture label={t('web.close')} onClick={() => closeWeb(scope)}>
+        <IconButton type="button" size="tool" label={t('web.close')} onClick={() => closeWeb(scope)}>
           <X size={15} />
-        </Gesture>
+        </IconButton>
       </PanelToolbar>
 
       {forwarded ? (
@@ -251,27 +251,6 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
     </div>
   )
 })
-
-/** Un geste de la ligne d'adresse, à la hauteur des autres outils (`Button size="sm"`). */
-function Gesture({ label, disabled, onClick, children }: {
-  label: string
-  disabled?: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={label}
-      aria-label={label}
-      className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
-    >
-      {children}
-    </button>
-  )
-}
 
 /**
  * Le texte lu, inséré nœud par nœud.

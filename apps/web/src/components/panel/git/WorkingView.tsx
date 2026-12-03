@@ -15,7 +15,7 @@ import type { DiffFileDto, GitStateDto } from '@solera/protocol'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, Menu, MenuItem, MenuSeparator, PanelEmpty, PanelGroup, PanelLoading, PanelNotice, PanelStatusIcon, cx, panelGestureClass, panelRowClass } from '@solera/ui'
+import { Banner, Button, IconButton, Menu, MenuItem, MenuSeparator, PanelEmpty, PanelGroup, PanelLoading, PanelNotice, PanelStatusIcon, cx, panelGestureClass, panelRowClass } from '@solera/ui'
 import { useGitActions } from './actions'
 import { Notice } from './banners'
 import { LineStage } from './LineStage'
@@ -208,27 +208,25 @@ export function WorkingView({
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
+          <Button
             type="button"
+            size="tool"
             disabled={frozen || summary.trim().length === 0 || (staged.length === 0 && !amend)}
             onClick={() => commit(false)}
-            className={cx(
-              'flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-on-accent',
-              'disabled:opacity-45',
-            )}
+            icon={<GitCommitHorizontal size={14} />}
           >
-            <GitCommitHorizontal size={14} />
             {t(pluralOf(staged.length) === 'one' ? 'git.commit.doOne' : 'git.commit.do', { count: staged.length })}
-          </button>
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="tool"
             disabled={frozen || summary.trim().length === 0 || (staged.length === 0 && !amend)}
             onClick={() => commit(true)}
-            className="rounded-md border border-line px-2.5 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-high disabled:opacity-45"
           >
             {t('git.commit.andPush')}
-          </button>
+          </Button>
 
           <span className="flex-1" />
 
@@ -396,13 +394,14 @@ function Section({
               <Menu
                 align="end"
                 trigger={
-                  <button
+                  <IconButton
                     type="button"
-                    aria-label={t('git.file.menu', { path: file.path })}
-                    className="flex size-5 shrink-0 items-center justify-center rounded text-ink-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                    size="sm"
+                    label={t('git.file.menu', { path: file.path })}
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                   >
                     <MoreHorizontal size={13} />
-                  </button>
+                  </IconButton>
                 }
               >
                 <MenuItem

@@ -175,17 +175,18 @@ export function RebaseView({
             // Éteint tant qu'une ligne est tenue au clavier : `steps` suit l'ordre
             // prévisualisé, et un clic à la souris lancerait un ordre que personne
             // n'a encore posé.
-            <button
+            <Button
               type="button"
+              size="tool"
+              className="shrink-0"
               disabled={frozen || steps.length === 0 || drag.held !== null}
               onClick={() =>
                 plan.data?.onto && run({ kind: 'rebase-start', onto: plan.data.onto.ref, plan: steps })
               }
-              className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-on-accent disabled:opacity-45"
+              icon={<Play size={13} />}
             >
-              <Play size={13} />
               {t('git.rebase.run')}
-            </button>
+            </Button>
           ) : null
         }
       />
@@ -332,13 +333,9 @@ function Header({
     <div className="flex shrink-0 items-center gap-2 border-b border-line px-2.5 py-2">
       <p className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{title}</p>
       {action}
-      <button
-        type="button"
-        onClick={onClose}
-        className="shrink-0 rounded-md border border-line px-2 py-1 text-micro font-medium text-ink-soft hover:bg-surface-high"
-      >
+      <Button type="button" variant="secondary" size="row" className="shrink-0" onClick={onClose}>
         {t('git.rebase.close')}
-      </button>
+      </Button>
     </div>
   )
 }

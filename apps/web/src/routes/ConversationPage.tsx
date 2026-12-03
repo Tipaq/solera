@@ -1,4 +1,4 @@
-import { TooltipButton } from '@solera/ui'
+import { IconButton } from '@solera/ui'
 import {
   ArrowDown,
   FolderTree,
@@ -1412,21 +1412,20 @@ export function ConversationPage() {
         <div className="relative shrink-0">
           {placed && !stuckToBottom ? (
             <>
-              <TooltipButton
+              <IconButton
                 type="button"
+                variant="float"
+                size="tool"
+                label={t('conversation.scroll.bottom')}
                 onClick={() => {
                   const node = scroller.current
                   if (node) scrollToBottom(node)
                   setStuckToBottom(true)
                 }}
-                className={cx(
-                  'absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2',
-                  'surface rounded-full border border-line p-2 text-ink-soft shadow-float',
-                )}
-                aria-label={t('conversation.scroll.bottom')}
+                className="absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2"
               >
                 <ArrowDown size={16} />
-              </TooltipButton>
+              </IconButton>
 
               <div className="absolute right-3 bottom-full z-10 mb-2">
                 <TurnNav count={turns.length} onStep={step} />

@@ -85,6 +85,7 @@ import {
   ConfirmDialog,
   ContextMenu,
   ContextMenuItem,
+  IconButton,
   ContextMenuSeparator,
   Menu,
   MenuItem,
@@ -94,7 +95,6 @@ import {
   cx,
   panelGestureClass,
 } from '@solera/ui'
-import { IconTool } from '../toolbar/OneLineToolbar'
 import { baseName } from '../../lib/paths'
 import { queryKeys } from '../../lib/query-keys'
 
@@ -528,10 +528,10 @@ export function FileTree({
         {/* Les créations visent le dossier de l'entrée désignée, la racine à défaut :
             l'infobulle le nomme, puisque la cible change sans que le bouton bouge. */}
         <span className="hidden shrink-0 gap-1.5 @min-[13rem]:flex">
-          <IconTool label={newFileLabel} onClick={() => startDraft('file')}><FilePlus2 size={14} /></IconTool>
-          <IconTool label={newFolderLabel} onClick={() => startDraft('directory')}><FolderPlus size={14} /></IconTool>
+          <IconButton type="button" size="tool" label={newFileLabel} onClick={() => startDraft('file')}><FilePlus2 size={14} /></IconButton>
+          <IconButton type="button" size="tool" label={newFolderLabel} onClick={() => startDraft('directory')}><FolderPlus size={14} /></IconButton>
         </span>
-        <IconTool label={t('panel.tree.hide')} onClick={onCollapse}><PanelLeftClose size={14} /></IconTool>
+        <IconButton type="button" size="tool" label={t('panel.tree.hide')} onClick={onCollapse}><PanelLeftClose size={14} /></IconButton>
       </PanelToolbar>
 
       {banner}

@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
-import { cx } from '@solera/ui'
+import { Button, cx } from '@solera/ui'
 import { natureOf, stateSentence, whenWords, type Automation } from '../../lib/automations'
 import { locale, useTranslate } from '../../lib/i18n'
-import { ActionGesture, quietGestureClass } from './ActionGestures'
+import { ActionGesture } from './ActionGestures'
 import { ActionBlock, ActionBody, ActionChromeProvider, ActionFooter, ActionHeader, Chip } from './ActionSheet'
 import { AGENT, NOW, PROPOSED, SERVICE_ON, SeededWorktrees } from './automation-fixtures'
 
@@ -26,7 +26,7 @@ function Sheet({ item, review = false }: { item: Automation; review?: boolean })
         <p className="text-sm text-ink-soft">{sentence.text}</p>
         <ActionBlock
           title={t('actionDetail.block.what')}
-          aside={<button type="button" className={quietGestureClass('row')}>{t('launcher.gesture.terminal')}</button>}
+          aside={<Button type="button" variant="ghost" size="row" className="shrink-0">{t('launcher.gesture.terminal')}</Button>}
         >
           <code className="rounded-md bg-surface-high/60 px-2.5 py-2 font-mono text-xs text-ink">
             {item.what === 'agent' ? item.prompt : `$ ${item.command}`}
@@ -37,7 +37,7 @@ function Sheet({ item, review = false }: { item: Automation; review?: boolean })
         </ActionBlock>
       </ActionBody>
       <ActionFooter
-        left={<button type="button" className={quietGestureClass()}>{t('launcher.gesture.terminal')}</button>}
+        left={<Button type="button" variant="ghost" size="tool" className="shrink-0">{t('launcher.gesture.terminal')}</Button>}
         right={<ActionGesture item={item} onReview={ignore} onToggleService={ignore} onTerminal={ignore} onLaunch={ignore} />}
       />
     </>

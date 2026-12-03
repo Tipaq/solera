@@ -18,7 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { GitStateDto } from '@solera/protocol'
-import { Menu, MenuItem, MenuSeparator, PanelToolbar, Popover, cx, panelToolClass } from '@solera/ui'
+import { Menu, MenuItem, MenuSeparator, PanelToolbar, Popover, buttonClass, cx, panelToolClass } from '@solera/ui'
 import { useTranslate, type MessageKey, pluralOf } from '../../../lib/i18n'
 import { useGitActions } from './actions'
 import { NameDialog } from './menus'
@@ -341,8 +341,4 @@ function Gesture({
 }
 
 const gestureClass = (primary: boolean, disabled: boolean) =>
-  cx(
-    'inline-flex h-11 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium md:h-9 pointer-coarse:h-11',
-    'focus-visible:outline-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-45',
-    primary && !disabled ? 'bg-accent text-on-accent' : 'text-ink-soft hover:bg-surface-high hover:text-ink',
-  )
+  cx(buttonClass({ variant: primary && !disabled ? 'primary' : 'ghost', size: 'tool' }), 'shrink-0')

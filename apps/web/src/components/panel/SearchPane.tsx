@@ -22,7 +22,7 @@ import { fileIconUrl } from '../../lib/file-icons'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useDebounced } from '../../lib/search'
 import { useFileSearch } from '../../lib/tree'
-import { iconToolClass, toolbarFieldClass } from '../toolbar/OneLineToolbar'
+import { toolbarFieldClass } from '../toolbar/OneLineToolbar'
 import { FilterMenu, MenuCheck, MenuHeading } from '../toolbar/ToolbarMenus'
 import {
   EMPTY_CRITERIA,
@@ -162,7 +162,7 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
           aria-label={t(replaceOpen ? 'panel.search.replace.hide' : 'panel.search.replace.show')}
           aria-expanded={replaceOpen}
           onClick={() => setReplaceOpen((value) => !value)}
-          className={cx(panelToolClass(replaceOpen), iconToolClass)}
+          className={cx(panelToolClass(replaceOpen), 'justify-center min-w-11 md:min-w-9 pointer-coarse:min-w-11')}
         >
           <Replace size={14} />
         </TooltipButton>
