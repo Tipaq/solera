@@ -30,6 +30,12 @@ import { PORTED_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { harness as sideBySide, sameCall } from './mcp-side-by-side.js'
+import cookie from '@fastify/cookie'
+import Fastify from 'fastify'
+import type { WebhookService } from '../src/webhooks/service.js'
+import { registerAuthHooks } from '../src/http/auth-hooks.js'
+import { registerErrorHandler } from '../src/http/errors.js'
+import { registerV1Routes } from '../src/http/v1/index.js'
 import { mcpApp, mcpClient } from './session-mcp-support.js'
 
 /**
@@ -204,7 +210,7 @@ test('les écritures directes sont signées par le compte : note de carte, consi
   assert.equal(note.userId, 'owner')
   assert.equal(note.conversationId, null)
   assert.equal((await call('add_card_note', { project: 'alpha', card: 9, body: 'x' })).isError, true)
-  assert.match((await call('add_card_note', { project: 'alpha', body: 'x' })).text, /Aucune carte #\?/)
+  assert.match((await call('add_card_note', { project: 'alpha', body: 'x' })).text, /`card` est requis/)
 
   // Sans projet, la partie globale ; avec, celle du projet.
   await call('write_instructions', { content: 'Répondre court.' })
@@ -280,6 +286,26 @@ test('read_conversation pose l’état en tête, sollicitation comprise, et se l
   // Un fil libre d'un autre compte n'existe pas pour celui-ci.
   conversation('their-thread', { projectId: null, userId: 'other' })
   assert.equal((await call('read_conversation', { id: 'their-thread' })).isError, true)
+})
+
+test('l’API publique monte le mode global avec le journal : l’état en tête vient de lui', async (t) => {
+  const { db, log, conversation } = await harness(t)
+  conversation('s', { status: 'awaiting_input' })
+  log.append('s', { type: 'permission.requested', requestId: 'perm-1', toolName: 'Bash', input: {}, suggestions: [] })
+
+  // Le chemin de production, `registerV1Routes`, et non des services posés à la main.
+  const app = Fastify()
+  await app.register(cookie)
+  const config = { paths: { database: '', memory: '' }, mcp: { agentMemory: false }, server: { port: 0 }, sessionCookie: 'solera_session_test' } as unknown as Config
+  const sessions = { statusBus: new EventEmitter(), mcpTokens: new McpSessionTokens() } as unknown as SessionManager
+  registerAuthHooks(app, { db, config }, sessions.mcpTokens)
+  registerErrorHandler(app)
+  registerV1Routes(app, { db, config }, log, sessions, {} as AgentRegistry, {} as WebhookService)
+  t.after(() => app.close())
+  const { secret } = createApiToken(db, {
+    userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
+  })
+  assert.match((await mcpClient(app, secret).call('read_conversation', { id: 's' })).text, /request_id perm-1/)
 })
 
 test('read_conversation avec wait_seconds rend la main à l’annonce de fin du tour, sans sonder', async (t) => {
@@ -390,7 +416,6 @@ test('mode global : les mêmes réponses que l’ancien serveur, outil par outil
   await sameCall(h.global, 'count_active_sessions', {})
   assert.match((await sameCall(h.global, 'read_conversation', { id: 'idle' })).text, /\[q\] Argon2 \? Options : « Oui : Plus sûr »/)
   await sameCall(h.global, 'read_conversation', { id: 'fantome' })
-  await sameCall(h.global, 'add_card_note', { project: 'projet', body: 'Sans carte.' })
   await sameCall(h.global, 'add_card_note', { project: 'projet', card: 7, body: 'Carte absente.' })
   await sameCall(h.global, 'start_session', { project: 'projet', prompt: ' ' })
   await sameCall(h.global, 'create_card', { project: 'projet', title: ' ' })

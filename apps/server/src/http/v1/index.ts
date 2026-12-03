@@ -32,5 +32,5 @@ export function registerV1Routes(
   registerDiscoveryRoutes(app, ctx, registry)
   registerProjectCreationRoutes(app, ctx)
   registerTaskRoutes(app, ctx, log, sessions, registry, webhooks)
-  registerMcpRoutes(app, ctx, sessions.mcpTokens, undefined, { agentRequests, bus: sessions.statusBus, artifacts })
+  registerMcpRoutes(app, ctx, sessions.mcpTokens, undefined, { agentRequests, bus: sessions.statusBus, artifacts, log })
 }

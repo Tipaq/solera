@@ -84,14 +84,16 @@ function nextStatus(ctx: McpToolContext, id: string, ms: number): Promise<void> 
 async function waitForSession(ctx: McpToolContext, id: string, seconds: number): Promise<{ row: SessionRow | null; timedOut: boolean }> {
   const deadline = Date.now() + seconds * 1000
   const grace = Date.now() + GRACE_MS
+  const settled = (current: SessionRow) => !isWorking(current) || current.status === 'awaiting_input'
   let row = visibleSession(ctx, id)
   while (row && Date.now() < deadline && !ctx.signal.aborted) {
-    if ((!isWorking(row) || row.status === 'awaiting_input') && Date.now() >= grace) return { row, timedOut: false }
+    if (settled(row) && Date.now() >= grace) return { row, timedOut: false }
     // Pendant la grâce, un statut déjà au repos se relit à son terme : il n'annoncera rien.
     await nextStatus(ctx, id, (isWorking(row) ? deadline : Math.min(grace, deadline)) - Date.now())
     row = visibleSession(ctx, id)
   }
-  return { row, timedOut: Boolean(row) }
+  // Passée au repos pile à l'échéance : elle a fini, ce n'est pas un délai dépassé.
+  return { row, timedOut: row !== null && !settled(row) }
 }
 
 /** Ce que la sollicitation porte, lu sans présumer de son genre. */

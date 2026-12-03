@@ -81,4 +81,9 @@ export const addCardNoteGlobalTool = globalVariant(addCardNoteTool, {
     card: listedAs(z.number().describe("Numéro de la carte, tel qu'il s'écrit après le `#`."), { type: 'integer' }).optional(),
   },
   required: ['card'],
+  // Refusé avec ses mots plutôt que par le schéma : hors session, pas de carte par défaut.
+  handler: (args, ctx) =>
+    args.card === undefined
+      ? toolText('Le paramètre `card` est requis : le numéro de la carte, sans le `#`.', true)
+      : addCardNoteTool.handler(args, ctx),
 })
