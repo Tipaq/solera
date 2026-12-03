@@ -183,7 +183,7 @@ export function ActivityDialog({
       <div className="min-h-0 overflow-y-auto p-2">
         {empty ? (
           <div role="status">
-            <EmptyLine className="px-2 py-8">
+            <EmptyLine className="justify-center px-2 py-8">
               {t(filter === 'forYou' ? 'forYou.empty'
                 : filter === 'running' ? 'shell.activity.empty.running'
                   : filter === 'unread' ? 'shell.activity.empty.unread' : 'shell.overview.quiet')}

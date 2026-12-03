@@ -1,7 +1,7 @@
 import { ExternalLink } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import type { ClaudeLoginStatusDto } from '@solera/protocol'
-import { Banner, Button, Field } from '@solera/ui'
+import { Banner, Button, Field, InlineLoading } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { loginError, useSubmitClaudeLoginCode } from '../../lib/claude-accounts'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
@@ -50,7 +50,7 @@ export function ClaudeCodeSteps({
               <ExternalLink size={14} />
             </a>
           ) : (
-            <span className="text-ink-faint">{t('claudeAccounts.guided.starting')}</span>
+            <InlineLoading>{t('claudeAccounts.guided.starting')}</InlineLoading>
           )}
         </li>
         <li>{t('claudeAccounts.guided.step.authorize')}</li>

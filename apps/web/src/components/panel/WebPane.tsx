@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Container, ExternalLink, Globe, Monito
 import { memo, Component, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { sanitizeReaderTree, type ReaderElement } from '@solera/protocol'
-import { Banner, Button, InlineLoading, PanelToolbar, Spinner, cx, panelGestureClass, panelToolClass } from '@solera/ui'
+import { Banner, Button, InlineLoading, PanelToolbar, cx, panelGestureClass, panelToolClass } from '@solera/ui'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import {
   closeWeb,
@@ -113,7 +113,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
           </Gesture>
         </span>
         <Gesture label={t('web.reload')} onClick={reload}>
-          {page.isFetching ? <Spinner /> : <RotateCw size={14} />}
+          <RotateCw size={14} className={cx(page.isFetching && 'animate-spin')} />
         </Gesture>
         <form onSubmit={submit} className="min-w-0 flex-1">
           <label className={cx(toolbarFieldClass(), 'transition-colors')}>
