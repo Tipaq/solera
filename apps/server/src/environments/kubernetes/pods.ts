@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import type { ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
@@ -20,6 +22,7 @@ import {
   bytesOfQuantity,
   devMemoryOf,
   INSTANCE_LABEL,
+  githubRepositoryOf,
   podDevcontainerOf,
   podManifest,
   podNameOf,
@@ -32,6 +35,8 @@ import {
   type VolumeMount,
 } from './spec.js'
 
+
+const run = promisify(execFile)
 interface Project {
   id: string
   workspacePath: string
@@ -118,6 +123,9 @@ const START_TIMEOUT_MS = 10 * 60 * 1000
 const JOURNAL_LINES = 400
 /** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
 const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPull', 'CreateContainerConfigError', 'CreateContainerError', 'CrashLoopBackOff'])
+
+/** Une image préconstruite introuvable : la CI ne l'a pas encore poussée, ou son paquet est privé. */
+const PULL_HINT = 'Check that the CI workflow has pushed it, and that its ghcr package is public: the cluster pulls without credentials.'
 
 /**
  * Les pods d'environnement des projets (ADR 0002, #308) : un par projet, partagé par
@@ -366,7 +374,10 @@ export class PodEnvironments {
     } catch (err) {
       throw new ContainerRefusal('devcontainer_failed', `${configPath} cannot be read: ${(err as Error).message}`)
     }
-    const devcontainer = podDevcontainerOf(configuration, project.workspacePath)
+    const devcontainer = podDevcontainerOf(configuration, project.workspacePath, {
+      managed: configPath !== devcontainerConfigOf(project.workspacePath),
+      githubRepository: await githubRepositoryOfWorkspace(project.workspacePath),
+    })
     const name = this.podName(project.id)
     let existing = await this.get(name)
     if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
@@ -400,7 +411,7 @@ export class PodEnvironments {
         log(`This pod runs with ${running} of memory, and the project now asks for ${wanted}: restart it from Services to apply it.`)
       }
     }
-    const ready = await this.waitReady(name, log)
+    const ready = await this.waitReady(name, log, devcontainer.prebuilt)
     this.homes.set(project.id, mountedHomes(ready))
     const uid = ready.metadata.uid
     const pod: RunningPod = {
@@ -444,7 +455,7 @@ export class PodEnvironments {
   }
 
   /** Attend que le conteneur soit prêt ; lève dès qu'il est coincé (image introuvable, configuration refusée). */
-  private async waitReady(name: string, log: (line: string) => void): Promise<PodObject> {
+  private async waitReady(name: string, log: (line: string) => void, prebuilt: boolean): Promise<PodObject> {
     const deadline = Date.now() + START_TIMEOUT_MS
     let said = ''
     while (Date.now() < deadline) {
@@ -459,7 +470,8 @@ export class PodEnvironments {
         said = line
       }
       if (waiting?.reason && STUCK.has(waiting.reason)) {
-        throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${line}`)
+        const pull = prebuilt && waiting.reason === 'ImagePullBackOff' ? ` ${PULL_HINT}` : ''
+        throw new ContainerRefusal('devcontainer_failed', `The pod cannot start: ${line}${pull}`)
       }
       if (pod.status?.phase === 'Failed' || state?.terminated) {
         const terminated = state?.terminated
@@ -592,4 +604,14 @@ function kubeMessage(err: unknown): string {
     return `Kubernetes answered ${err.status}${err.reason ? ` ${err.reason}` : ''}: ${err.message}`
   }
   return (err as Error).message
+}
+
+/** Le dépôt GitHub du remote `origin`, pour nommer l'image préconstruite ; null sans lui. */
+async function githubRepositoryOfWorkspace(workspacePath: string): Promise<string | null> {
+  try {
+    const { stdout } = await run('git', ['-C', workspacePath, 'remote', 'get-url', 'origin'], { timeout: 5_000 })
+    return githubRepositoryOf(stdout)
+  } catch {
+    return null
+  }
 }
