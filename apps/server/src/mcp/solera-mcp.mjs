@@ -271,16 +271,6 @@ const REQUEST_WAIT_MS = {
   // Le temps que le daemon valide et dépose la demande, pas celui que l'utilisateur met
   // à l'accorder : l'outil rend la main dès que la demande est posée.
   move_conversation: 15000,
-  // Une clôture (#69) juge les worktrees de la carte et lit sa PR sur la forge avant de
-  // déposer : quelques secondes de git et un appel à `gh`.
-  request_card_change: 60000,
-  move_card: 15000,
-  append_card_description: 15000,
-  edit_subtasks: 15000,
-  promote_subtask: 15000,
-  link_card: 15000,
-  relate_cards: 15000,
-  propose_cards: 15000,
   rename_session: 15000,
   request_decision: 15000,
   // Lire la PR sur la forge, puis démarrer le CLI de la session de revue.

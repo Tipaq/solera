@@ -14,6 +14,9 @@ const WAIT_MS: Partial<Record<AgentRequestRow['kind'], number>> = {
   start_session: 90000,
   request_review: 90000,
   list_models: 30000,
+  // Une clôture (#69) juge les worktrees de la carte et lit sa PR sur la forge avant de
+  // déposer : quelques secondes de git et un appel à `gh`.
+  request_card_change: 60000,
   // Mode global : remettre un message peut démarrer le CLI d'une session au repos.
   message_session: 30000,
 }

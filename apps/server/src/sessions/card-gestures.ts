@@ -48,7 +48,7 @@ export const DESCRIPTION_MAX = 20_000
 export const MAX_PRECISION_CHARS = 4000
 /** Une sous-tâche est un petit pas ; au-delà de quelques dizaines, c'est des cartes. */
 export const MAX_SUBTASKS = 30
-const SUBTASK_LABEL_MAX = 300
+export const SUBTASK_LABEL_MAX = 300
 /** Liens « bloque » qu'une création peut poser d'un coup. */
 const MAX_CARD_LINKS = 20
 
