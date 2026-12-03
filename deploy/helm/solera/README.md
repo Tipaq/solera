@@ -123,6 +123,15 @@ quota, network policy and admission rules that keep agents from reaching more.
 A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
 in CI and name it in `image`.
 
+A docker-compose dev container runs in one pod: the image of its `service`, and the
+other services (`runServices`, else all without a profile) as containers next to it,
+each reachable by its service name on the loopback. Solera reads the compose files
+itself, with the `.env` beside the first one. A service that builds its image is
+refused. Services run as uid 1000 like the rest of the pod; their volumes are
+`emptyDir`, kept as long as the pod; a folder of the project can be bind-mounted, one
+outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
+1Gi by default: count them in the namespace quota.
+
 With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
 each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine
 `<project>-dev`, raw TCP so that HMR WebSockets pass. Ports from `forwardPorts` and

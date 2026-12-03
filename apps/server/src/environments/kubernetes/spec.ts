@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
+import type { PortsConfig } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import type { ComposeService, DevcontainerCompose } from './compose.js'
 
 /** Les labels qui désignent un pod d'environnement, son instance de Solera et son projet. */
 export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by'
@@ -26,14 +28,15 @@ export interface PodDevcontainer {
 
 /**
  * Ce que le fournisseur « pod » sait démarrer d'un `devcontainer.json` (ADR 0002) : une
- * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) ou compose
- * (`dockerComposeFile`) se préconstruit en CI ; le cluster ne fait que tirer l'image.
+ * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) se
+ * préconstruit en CI ; le cluster ne fait que tirer l'image. Sous docker-compose,
+ * l'image et l'environnement sont ceux du service du dev container (`devService`, #311).
  *
  * `workspaceFolder` n'est pas lu : le projet se monte au même chemin que dans Solera,
  * pour que les liens git de ses worktrees restent valides (ADR 0002). Un
  * `devcontainer.json` qui écrit `/workspaces/<nom>` en dur ne le trouvera pas là.
  */
-export function podDevcontainerOf(configuration: unknown, workspacePath: string): PodDevcontainer {
+export function podDevcontainerOf(configuration: unknown, workspacePath: string, devService: ComposeService | null = null): PodDevcontainer {
   const config = (configuration ?? {}) as Record<string, unknown>
   const prebuild = 'Build its image in CI (devcontainers/ci) and name it in "image": the cluster only pulls images, it does not build them.'
   if (config.build !== undefined || config.dockerFile !== undefined) {
@@ -42,20 +45,18 @@ export function podDevcontainerOf(configuration: unknown, workspacePath: string)
   if (isNonEmpty(config.features)) {
     throw new ContainerRefusal('devcontainer_prebuild', `This devcontainer.json adds features to its image. ${prebuild}`)
   }
-  if (config.dockerComposeFile !== undefined) {
-    throw new ContainerRefusal(
-      'devcontainer_prebuild',
-      'This devcontainer.json starts docker-compose services, which the cluster does not run yet: give it an "image" without "dockerComposeFile".',
-    )
+  if (config.dockerComposeFile !== undefined && !devService) {
+    throw new ContainerRefusal('devcontainer_failed', 'The docker-compose services of this devcontainer.json have not been read.')
   }
-  if (typeof config.image !== 'string' || config.image.trim() === '') {
+  const image = devService ? devService.image : typeof config.image === 'string' ? config.image.trim() : ''
+  if (!image) {
     throw new ContainerRefusal('devcontainer_prebuild', 'This devcontainer.json names no "image" for the pod.')
   }
   const user = typeof config.remoteUser === 'string' ? config.remoteUser : typeof config.containerUser === 'string' ? config.containerUser : null
   return {
-    image: config.image.trim(),
+    image,
     user,
-    containerEnv: substitutedEnv(config.containerEnv, workspacePath),
+    containerEnv: { ...devService?.environment, ...substitutedEnv(config.containerEnv, workspacePath) },
     remoteEnv: substitutedEnv(config.remoteEnv, workspacePath),
     forwardPorts: (Array.isArray(config.forwardPorts) ? config.forwardPorts : []).filter(
       (port): port is number => Number.isInteger(port) && (port as number) > 0 && (port as number) < 65536,
@@ -115,6 +116,8 @@ export interface PodPlan {
   workspace: { claim: string; mount: VolumeMount }
   data: { claim: string; mounts: VolumeMount[] }
   memory: { request: string; limit: string }
+  /** Les services docker-compose qui tournent dans le pod, à côté du dev container (#311). */
+  services?: PodServices | null
 }
 
 /**
@@ -146,6 +149,7 @@ export function subPathOf(root: string, dir: string): string | null {
  * tout de suite sur SIGTERM, comme celui que crée `devcontainer up`.
  */
 export function podManifest(plan: PodPlan): Record<string, unknown> {
+  const services = plan.services ?? null
   const labels = {
     [MANAGED_BY_LABEL]: 'solera',
     [INSTANCE_LABEL]: plan.instance,
@@ -192,11 +196,186 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
           },
           volumeMounts: [mount('workspace', plan.workspace.mount), ...plan.data.mounts.map((entry) => mount('data', entry))],
         },
+        ...(services?.containers ?? []),
       ],
+      ...(services && services.initContainers.length > 0 ? { initContainers: services.initContainers } : {}),
+      ...(services && services.hostAliases.length > 0 ? { hostAliases: [{ ip: '127.0.0.1', hostnames: services.hostAliases }] } : {}),
       volumes: [
         { name: 'workspace', persistentVolumeClaim: { claimName: plan.workspace.claim } },
         { name: 'data', persistentVolumeClaim: { claimName: plan.data.claim } },
+        ...(services?.volumes ?? []),
       ],
     },
+  }
+}
+
+/** Ce que tout conteneur d'un pod d'environnement porte : le profil restricted. */
+const RESTRICTED_CONTAINER = {
+  allowPrivilegeEscalation: false,
+  runAsNonRoot: true,
+  capabilities: { drop: ['ALL'] },
+}
+
+/** La mémoire d'un service compose sans `mem_limit`, et ce qu'il réserve au plus. */
+const SERVICE_MEMORY_LIMIT = 1024 ** 3
+const SERVICE_MEMORY_REQUEST = 128 * 1024 ** 2
+
+/** Les services docker-compose d'un pod, traduits en conteneurs et volumes (#311). */
+export interface PodServices {
+  /** Les services, dans l'ordre : leurs noms pour le journal et pour Services. */
+  names: string[]
+  containers: Record<string, unknown>[]
+  initContainers: Record<string, unknown>[]
+  volumes: Record<string, unknown>[]
+  /** Les noms des services, qui mènent tous au pod : ils partagent son réseau. */
+  hostAliases: string[]
+  /** Ce que le pod ne reprend pas du fichier compose, à dire dans le journal. */
+  notes: string[]
+}
+
+/** Où et comment traduire les services d'un dev container docker-compose. */
+export interface ServicesPlan {
+  /**
+   * `shared` : les services du pod du projet, partagés par ses sessions, et ses dossiers
+   * montés depuis le projet. `copy` : la copie d'une session, que des volumes vides,
+   * comme la copie docker-compose de l'ADR 0001.
+   */
+  mode: 'shared' | 'copy'
+  /** L'image du dev container : elle prépare les dossiers des volumes, sans rien tirer de plus. */
+  devImage: string
+  /** Le volume des projets : sa racine dans Solera, et le dossier du projet, seul montable. */
+  workspace: { root: string; project: string }
+  /** Le dossier de l'hôte existe-t-il ? Un dossier absent devient un volume vide. */
+  exists: (path: string) => boolean
+}
+
+/**
+ * Les services docker-compose d'un dev container, en conteneurs du même pod que lui
+ * (ADR 0002, #311). Ils partagent son réseau : chaque nom de service mène à la boucle
+ * locale (`hostAliases`), et `db:5432` se joint comme sous compose. Pas de Service, pas
+ * de pod voisin : la NetworkPolicy de `solera-envs` n'ouvre pas un pod à l'autre.
+ *
+ * Chaque conteneur suit le profil restricted, sous l'uid 1000 du pod : le `user` du
+ * fichier compose n'est pas repris, une image qui exige root ne démarrera pas. Les
+ * volumes, nommés ou anonymes, sont des `emptyDir` : ils vivent autant que le pod, et
+ * un volume nommé se partage entre les services qui le citent. Un conteneur
+ * d'initialisation y crée chaque dossier au nom de l'uid 1000, pour qu'un Postgres
+ * puisse le passer en 0700. Un dossier de l'hôte n'est monté que s'il est dans le
+ * projet, et seulement pour les services partagés.
+ */
+export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan): PodServices {
+  const notes: string[] = []
+  const volumes: Record<string, unknown>[] = []
+  const prepared: string[] = []
+  const named = new Map<string, string>()
+  const usedNames = new Set([POD_CONTAINER])
+  const containers: Record<string, unknown>[] = []
+  if (compose.dev.volumes.length > 0) {
+    notes.push(`The volumes of the docker-compose service "${compose.dev.name}" are not mounted: the pod mounts the project itself, at the same path as in Solera.`)
+  }
+  const emptyDir = (volume: ComposeService['volumes'][number]) => {
+    if (volume.type === 'volume' && volume.source && named.has(volume.source)) return named.get(volume.source)!
+    const name = `svc-vol-${volumes.length}`
+    volumes.push({ name, emptyDir: volume.type === 'tmpfs' ? { medium: 'Memory' } : {} })
+    if (volume.type !== 'tmpfs') prepared.push(name)
+    if (volume.type === 'volume' && volume.source) named.set(volume.source, name)
+    return name
+  }
+  for (const service of compose.services) {
+    const mounts: Record<string, unknown>[] = []
+    for (const volume of service.volumes) {
+      if (volume.type === 'bind' && volume.source) {
+        const inProject = !posix.relative(plan.workspace.project, volume.source).startsWith('..') && subPathOf(plan.workspace.root, volume.source)
+        if (plan.mode === 'shared' && inProject && plan.exists(volume.source)) {
+          mounts.push({ name: 'workspace', mountPath: volume.target, subPath: inProject, ...(volume.readOnly ? { readOnly: true } : {}) })
+          continue
+        }
+        if (plan.mode === 'shared') {
+          notes.push(
+            inProject
+              ? `${volume.source}, mounted by "${service.name}", does not exist: it starts empty.`
+              : `${volume.source}, mounted by "${service.name}", is outside the project: it starts empty in the pod.`,
+          )
+        }
+      }
+      const name = emptyDir(volume)
+      mounts.push({ name, mountPath: volume.target, ...(prepared.includes(name) ? { subPath: 'data' } : {}), ...(volume.readOnly ? { readOnly: true } : {}) })
+    }
+    if (service.user && !['1000', '1000:1000', 'node'].includes(service.user)) {
+      notes.push(`"${service.name}" asks for the user ${service.user}; it runs as uid ${POD_UID}, like the rest of the pod.`)
+    }
+    const limit = service.memoryBytes ?? SERVICE_MEMORY_LIMIT
+    containers.push({
+      name: containerNameOf(service.name, usedNames),
+      image: service.image,
+      imagePullPolicy: 'IfNotPresent',
+      ...(service.entrypoint ? { command: service.entrypoint } : {}),
+      ...(service.command ? { args: service.command } : {}),
+      ...(service.workingDir ? { workingDir: service.workingDir } : {}),
+      env: Object.entries(service.environment).map(([name, value]) => ({ name, value })),
+      resources: {
+        requests: { memory: quantityOf(Math.min(limit, SERVICE_MEMORY_REQUEST)) },
+        limits: { memory: quantityOf(limit) },
+      },
+      securityContext: RESTRICTED_CONTAINER,
+      volumeMounts: mounts,
+    })
+  }
+  const initContainers =
+    prepared.length === 0
+      ? []
+      : [
+          {
+            name: 'prepare-volumes',
+            image: plan.devImage,
+            imagePullPolicy: 'IfNotPresent',
+            command: ['/bin/sh', '-c', 'for dir in "$@"; do mkdir -p "$dir/data"; done', 'prepare', ...prepared.map((name) => `/volumes/${name}`)],
+            resources: { requests: { memory: '32Mi' }, limits: { memory: '64Mi' } },
+            securityContext: RESTRICTED_CONTAINER,
+            volumeMounts: prepared.map((name) => ({ name, mountPath: `/volumes/${name}` })),
+          },
+        ]
+  const hostAliases: string[] = []
+  for (const service of [compose.dev, ...compose.services]) {
+    for (const host of [service.name, ...service.aliases]) {
+      if (hostAliases.includes(host) || host === 'localhost') continue
+      if (DNS_SUBDOMAIN.test(host) && host.length <= 253) hostAliases.push(host)
+      else notes.push(`"${host}" is not a valid host name in Kubernetes: it does not lead to "${service.name}" in the pod.`)
+    }
+  }
+  return { names: compose.services.map((service) => service.name), containers, initContainers, volumes, hostAliases, notes }
+}
+
+const DNS_SUBDOMAIN = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/
+
+/** Le nom d'un conteneur de service : une étiquette DNS, unique dans le pod. */
+function containerNameOf(service: string, used: Set<string>): string {
+  const base = `svc-${service.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`.slice(0, 58).replace(/-+$/, '')
+  let name = base
+  for (let i = 2; used.has(name); i++) name = `${base}-${i}`
+  used.add(name)
+  return name
+}
+
+/** Des octets en quantité Kubernetes, en Mi quand ils tombent juste. */
+function quantityOf(bytes: number): string {
+  return bytes % 1024 ** 2 === 0 ? `${bytes / 1024 ** 2}Mi` : String(bytes)
+}
+
+/**
+ * Les ports du dev container, ses services compris : un `forwardPorts` qui nomme un
+ * service (`db:5432`) vise le pod, qui porte son réseau. Les ports que les services
+ * ouvrent ne se publient pas d'eux-mêmes, comme sous Docker où ils restent dans leurs
+ * conteneurs : seulement si `forwardPorts` les nomme.
+ */
+export function podPortsConfig(config: PortsConfig, compose: DevcontainerCompose | null): PortsConfig {
+  if (!compose) return config
+  const hosts = new Set([compose.dev, ...compose.services].flatMap((service) => [service.name, ...service.aliases]))
+  const forward = config.forward.map((entry) => (hosts.has(entry.host) ? { ...entry, host: 'localhost' } : entry))
+  const servicePorts = new Set(compose.services.flatMap((service) => service.ports))
+  return {
+    ...config,
+    forward,
+    attributes: [{ match: (port) => servicePorts.has(port), attributes: { onAutoForward: 'ignore' } }, ...config.attributes],
   }
 }

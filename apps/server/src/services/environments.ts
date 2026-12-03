@@ -16,7 +16,7 @@ import type { Devcontainers } from '../environments/devcontainer/containers.js'
 import { DevcontainerEnvironment } from '../environments/devcontainer/environment.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { podReady, projectOfPod, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
+import { devStatus, podReady, projectOfPod, servicesOfPod, servicesTrouble, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { listeningSockets } from './processes.js'
 
@@ -191,8 +191,8 @@ export function podState(
 ): { state: ServiceEnvironmentState; error: string | null } {
   if (solera.starting) return { state: 'starting', error: null }
   if (!pod || pod.metadata.deletionTimestamp) return solera.failure ? { state: 'failed', error: solera.failure } : { state: 'stopped', error: null }
-  if (podReady(pod)) return { state: 'running', error: null }
-  const waiting = pod.status?.containerStatuses?.[0]?.state?.waiting
+  if (podReady(pod)) return { state: 'running', error: servicesTrouble(pod) }
+  const waiting = devStatus(pod)?.state?.waiting
   if (pod.status?.phase === 'Failed' || (waiting?.reason && /BackOff|Err|Invalid/.test(waiting.reason))) {
     return { state: 'failed', error: solera.failure ?? waiting?.message ?? waiting?.reason ?? pod.status?.phase ?? null }
   }
@@ -346,7 +346,7 @@ export class EnvironmentInventory {
         ports: [],
         forwardedPorts: pods.forwardedPorts(project.id),
         startedAt: pod?.status?.startTime ? Date.parse(pod.status.startTime) || null : null,
-        companions: [],
+        companions: pod ? servicesOfPod(pod) : [],
         containerIds: pod ? [name] : [],
         pids: [],
         owner: null,
