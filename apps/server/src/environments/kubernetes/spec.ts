@@ -12,6 +12,23 @@ export const PROJECT_LABEL = 'solera.dev/project'
 /** Le conteneur du pod, celui où tout se lance. */
 export const POD_CONTAINER = 'dev'
 
+/** Le préfixe des conteneurs de services docker-compose, et celui qui prépare leurs volumes (#311). */
+export const SERVICE_CONTAINER_PREFIX = 'svc-'
+export const PREPARE_CONTAINER = 'prepare-volumes'
+
+/**
+ * L'annotation d'un pod qui dit, par conteneur, le service compose qu'il porte et s'il
+ * est ponctuel : Services la relit, le nom du conteneur n'étant qu'une version assainie.
+ */
+export const SERVICES_ANNOTATION = 'solera.dev/services'
+
+/** Ce que l'annotation dit d'un conteneur de service. */
+export interface ServiceContainerInfo {
+  service: string
+  /** `restart: "no"` ou `on-failure` : sorti, il redémarre en boucle sans être en panne. */
+  oneShot: boolean
+}
+
 /** L'utilisateur des pods : celui à qui appartiennent les fichiers des volumes de Solera. */
 export const POD_UID = 1000
 
@@ -164,7 +181,12 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
   return {
     apiVersion: 'v1',
     kind: 'Pod',
-    metadata: { name: plan.name, namespace: plan.namespace, labels },
+    metadata: {
+      name: plan.name,
+      namespace: plan.namespace,
+      labels,
+      ...(services && services.containers.length > 0 ? { annotations: { [SERVICES_ANNOTATION]: JSON.stringify(services.byContainer) } } : {}),
+    },
     spec: {
       automountServiceAccountToken: false,
       enableServiceLinks: false,
@@ -229,6 +251,8 @@ export interface PodServices {
   volumes: Record<string, unknown>[]
   /** Les noms des services, qui mènent tous au pod : ils partagent son réseau. */
   hostAliases: string[]
+  /** Le service de chaque conteneur, pour l'annotation du pod. */
+  byContainer: Record<string, ServiceContainerInfo>
   /** Ce que le pod ne reprend pas du fichier compose, à dire dans le journal. */
   notes: string[]
 }
@@ -247,6 +271,8 @@ export interface ServicesPlan {
   workspace: { root: string; project: string }
   /** Le dossier de l'hôte existe-t-il ? Un dossier absent devient un volume vide. */
   exists: (path: string) => boolean
+  /** Les ports du dev container (`forwardPorts`) : un service qui prend le même ne démarrera pas. */
+  devPorts: number[]
 }
 
 /**
@@ -270,6 +296,7 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
   const named = new Map<string, string>()
   const usedNames = new Set([POD_CONTAINER])
   const containers: Record<string, unknown>[] = []
+  const byContainer: Record<string, ServiceContainerInfo> = {}
   if (compose.dev.volumes.length > 0) {
     notes.push(`The volumes of the docker-compose service "${compose.dev.name}" are not mounted: the pod mounts the project itself, at the same path as in Solera.`)
   }
@@ -304,9 +331,16 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
     if (service.user && !['1000', '1000:1000', 'node'].includes(service.user)) {
       notes.push(`"${service.name}" asks for the user ${service.user}; it runs as uid ${POD_UID}, like the rest of the pod.`)
     }
+    if (service.oneShot) {
+      notes.push(
+        `"${service.name}" runs once (restart: no or on-failure); in the pod every container restarts when it exits, so it runs again and again, with a growing delay.`,
+      )
+    }
     const limit = service.memoryBytes ?? SERVICE_MEMORY_LIMIT
+    const containerName = containerNameOf(service.name, usedNames)
+    byContainer[containerName] = { service: service.name, oneShot: service.oneShot }
     containers.push({
-      name: containerNameOf(service.name, usedNames),
+      name: containerName,
       image: service.image,
       imagePullPolicy: 'IfNotPresent',
       ...(service.entrypoint ? { command: service.entrypoint } : {}),
@@ -326,7 +360,7 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
       ? []
       : [
           {
-            name: 'prepare-volumes',
+            name: PREPARE_CONTAINER,
             image: plan.devImage,
             imagePullPolicy: 'IfNotPresent',
             command: ['/bin/sh', '-c', 'for dir in "$@"; do mkdir -p "$dir/data"; done', 'prepare', ...prepared.map((name) => `/volumes/${name}`)],
@@ -343,14 +377,29 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
       else notes.push(`"${host}" is not a valid host name in Kubernetes: it does not lead to "${service.name}" in the pod.`)
     }
   }
-  return { names: compose.services.map((service) => service.name), containers, initContainers, volumes, hostAliases, notes }
+  notes.push(...portClashes(compose.services, plan.devPorts))
+  return { names: compose.services.map((service) => service.name), containers, initContainers, volumes, hostAliases, byContainer, notes }
+}
+
+/**
+ * Les ports que deux conteneurs du pod se disputent : ils partagent son réseau, et le
+ * second à écouter échoue. Seuls les ports que le fichier compose déclare se voient.
+ */
+function portClashes(services: ComposeService[], devPorts: number[]): string[] {
+  const owners = new Map<number, string[]>()
+  const claim = (port: number, owner: string) => owners.set(port, [...(owners.get(port) ?? []), owner])
+  for (const port of new Set(devPorts)) claim(port, 'the dev container')
+  for (const service of services) for (const port of new Set(service.ports)) claim(port, `"${service.name}"`)
+  return [...owners]
+    .filter(([, list]) => list.length > 1)
+    .map(([port, list]) => `${list.join(' and ')} all use port ${port}, and share the pod's network: only one of them can listen on it.`)
 }
 
 const DNS_SUBDOMAIN = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/
 
 /** Le nom d'un conteneur de service : une étiquette DNS, unique dans le pod. */
 function containerNameOf(service: string, used: Set<string>): string {
-  const base = `svc-${service.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`.slice(0, 58).replace(/-+$/, '')
+  const base = `${SERVICE_CONTAINER_PREFIX}${service.toLowerCase().replace(/[^a-z0-9-]+/g, '-')}`.slice(0, 58).replace(/-+$/, '')
   let name = base
   for (let i = 2; used.has(name); i++) name = `${base}-${i}`
   used.add(name)

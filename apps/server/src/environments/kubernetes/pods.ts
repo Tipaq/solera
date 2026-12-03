@@ -25,6 +25,10 @@ import {
   podServicesOf,
   POD_CONTAINER,
   POD_UID,
+  PREPARE_CONTAINER,
+  SERVICE_CONTAINER_PREFIX,
+  SERVICES_ANNOTATION,
+  type ServiceContainerInfo,
   PROJECT_LABEL,
   resolveContainerEnv,
   subPathOf,
@@ -74,7 +78,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
 
 /** Ce que l'API dit d'un pod, réduit à ce qu'on lit. */
 export interface PodObject {
-  metadata: { name: string; uid?: string; labels?: Record<string, string>; deletionTimestamp?: string }
+  metadata: { name: string; uid?: string; labels?: Record<string, string>; annotations?: Record<string, string>; deletionTimestamp?: string }
   spec?: { containers?: { name?: string; volumeMounts?: { subPath?: string }[] }[] }
   status?: {
     phase?: string
@@ -92,6 +96,7 @@ export interface ContainerStatus {
     waiting?: { reason?: string; message?: string }
     terminated?: { reason?: string; exitCode?: number; message?: string }
   }
+  lastState?: { terminated?: { exitCode?: number } }
 }
 
 /** Le délai laissé au premier démarrage, tirage de l'image compris. */
@@ -350,6 +355,7 @@ export class PodEnvironments {
             devImage: devcontainer.image,
             workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
             exists: existsSync,
+            devPorts: devcontainer.forwardPorts,
           })
         : null
       for (const note of services?.notes ?? []) log(note)
@@ -567,23 +573,47 @@ export function stuckService(pod: PodObject): string | null {
     if (status.name === POD_CONTAINER) continue
     const waiting = status.state?.waiting
     if (waiting?.reason && STUCK.has(waiting.reason) && (blocking || waiting.reason !== 'CrashLoopBackOff')) {
-      return `${serviceOfContainer(status.name ?? '')}: ${waiting.reason}${waiting.message ? `: ${waiting.message}` : ''}`
+      return `${serviceOfContainer(pod, status.name ?? '')}: ${waiting.reason}${waiting.message ? `: ${waiting.message}` : ''}`
     }
   }
   return null
 }
 
-/** Ce qui ne va pas dans les services compose d'un pod prêt : un service qui redémarre en boucle, par exemple. */
+/** Les raisons d'attente d'un conteneur en panne, pour Services. */
+export const FAILING = /BackOff|Err|Invalid/
+
+/**
+ * Ce qui ne va pas dans les services compose d'un pod prêt : un service qui redémarre en
+ * boucle, par exemple. Un service ponctuel sorti sans erreur n'est pas en panne : il ne
+ * fait que relancer son travail.
+ */
 export function servicesTrouble(pod: PodObject): string | null {
-  const troubled = (pod.status?.containerStatuses ?? []).filter(
-    (status) => status.name !== POD_CONTAINER && status.state?.waiting?.reason && /BackOff|Err|Invalid/.test(status.state.waiting.reason),
-  )
-  return troubled.length === 0 ? null : troubled.map((status) => `${serviceOfContainer(status.name ?? '')}: ${status.state!.waiting!.reason}`).join('; ')
+  const info = servicesInfoOf(pod)
+  const troubled = (pod.status?.containerStatuses ?? []).filter((status) => {
+    const reason = status.state?.waiting?.reason
+    if (status.name === POD_CONTAINER || !reason || !FAILING.test(reason)) return false
+    return !(info[status.name ?? '']?.oneShot && reason === 'CrashLoopBackOff' && status.lastState?.terminated?.exitCode === 0)
+  })
+  return troubled.length === 0 ? null : troubled.map((status) => `${serviceOfContainer(pod, status.name ?? '')}: ${status.state!.waiting!.reason}`).join('; ')
 }
 
 /** Le nom d'un conteneur, dit comme le service qu'il porte. */
-function serviceOfContainer(name: string): string {
-  return name === 'prepare-volumes' ? 'the preparation of the docker-compose volumes' : `the docker-compose service ${name.replace(/^svc-/, '')}`
+function serviceOfContainer(pod: PodObject, name: string): string {
+  return name === PREPARE_CONTAINER ? 'the preparation of the docker-compose volumes' : `the docker-compose service ${serviceName(pod, name)}`
+}
+
+/** Le nom compose d'un conteneur de service, d'après l'annotation du pod, sinon son nom sans préfixe. */
+function serviceName(pod: PodObject, container: string): string {
+  return servicesInfoOf(pod)[container]?.service ?? container.replace(new RegExp(`^${SERVICE_CONTAINER_PREFIX}`), '')
+}
+
+function servicesInfoOf(pod: PodObject): Record<string, ServiceContainerInfo> {
+  try {
+    const parsed = JSON.parse(pod.metadata.annotations?.[SERVICES_ANNOTATION] ?? '{}') as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, ServiceContainerInfo>) : {}
+  } catch {
+    return {}
+  }
 }
 
 /** Les services compose d'un `devcontainer.json`, lus sans Docker ; null s'il n'en a pas. */
@@ -595,7 +625,7 @@ function composeOf(configuration: unknown, configPath: string): DevcontainerComp
 /** Les services compose d'un pod, d'après ses conteneurs : pour Services. */
 export function servicesOfPod(pod: PodObject): string[] {
   return (pod.spec?.containers ?? []).flatMap((container) =>
-    container.name && container.name !== POD_CONTAINER ? [container.name.replace(/^svc-/, '')] : [],
+    container.name && container.name !== POD_CONTAINER ? [serviceName(pod, container.name)] : [],
   )
 }
 

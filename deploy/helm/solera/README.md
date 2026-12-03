@@ -130,7 +130,11 @@ itself, with the `.env` beside the first one. A service that builds its image is
 refused. Services run as uid 1000 like the rest of the pod; their volumes are
 `emptyDir`, kept as long as the pod; a folder of the project can be bind-mounted, one
 outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
-1Gi by default: count them in the namespace quota.
+1Gi by default: count them in the namespace quota. They share the pod's network, so
+two of them on the same port clash: the start log says so. Every container of the pod
+restarts when it exits, so a one-shot service (`restart: "no"`) runs again and again;
+Services does not count it as failing while it exits cleanly. A change to the compose
+files, like one to the image, is picked up when the pod is restarted from Services.
 
 With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
 each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine

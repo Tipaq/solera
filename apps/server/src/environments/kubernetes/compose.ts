@@ -31,7 +31,12 @@ export interface ComposeService {
   entrypoint: string[] | null
   /** `command`, devenu ses arguments. */
   command: string[] | null
+  /** `env_file` puis `environment` : le second passe toujours au-dessus, quel que soit le fichier qui le dit. */
   environment: Record<string, string>
+  /** Ce que disent les `env_file`, à part tant que les fichiers se fusionnent. */
+  envFile: Record<string, string>
+  /** `restart: "no"` ou `on-failure` : un service ponctuel, qui sort une fois son travail fait. */
+  oneShot: boolean
   workingDir: string | null
   user: string | null
   volumes: ComposeVolume[]
@@ -59,6 +64,9 @@ export interface DevcontainerCompose {
  */
 export function devcontainerComposeOf(configuration: unknown, configPath: string): DevcontainerCompose {
   const files = composeFilesOf(configuration, configPath)
+  if (files.length === 0) {
+    throw new ContainerRefusal('devcontainer_failed', 'The "dockerComposeFile" of this devcontainer.json names no file: give it the path of a docker-compose file, or a list of them.')
+  }
   const { service, runServices } = (configuration ?? {}) as { service?: unknown; runServices?: unknown }
   if (typeof service !== 'string' || service === '') {
     throw new ContainerRefusal('devcontainer_failed', 'This devcontainer.json names docker-compose files but no "service" to run the dev container in.')
@@ -112,7 +120,9 @@ export function selectServices(all: Map<string, ComposeService>, service: string
 /**
  * Les services de fichiers docker-compose, fusionnés dans l'ordre comme le fait compose :
  * une valeur simple remplace la précédente, l'environnement et les alias s'ajoutent, un
- * volume remplace celui qui a la même cible.
+ * volume remplace celui qui a la même cible. `environment` passe au-dessus de
+ * `env_file` une fois tout fusionné, même quand un fichier suivant n'ajoute qu'un
+ * `env_file`.
  */
 export function parseCompose(files: { path: string; content: string }[], env: Record<string, string>, directory: string): Map<string, ComposeService> {
   const services = new Map<string, ComposeService>()
@@ -135,6 +145,10 @@ export function parseCompose(files: { path: string; content: string }[], env: Re
       services.set(name, known ? mergeService(known, next, raw) : next)
     }
   }
+  for (const service of services.values()) {
+    service.environment = { ...service.envFile, ...service.environment }
+    service.envFile = {}
+  }
   return services
 }
 
@@ -145,7 +159,9 @@ function serviceOf(name: string, raw: Record<string, unknown>, directory: string
     build: raw.build !== undefined && raw.build !== null,
     entrypoint: commandOf(raw.entrypoint),
     command: commandOf(raw.command),
-    environment: { ...envFilesOf(raw.env_file, directory, name), ...environmentOf(raw.environment) },
+    environment: environmentOf(raw.environment),
+    envFile: envFilesOf(raw.env_file, directory, name),
+    oneShot: raw.restart === 'no' || raw.restart === false || (typeof raw.restart === 'string' && raw.restart.startsWith('on-failure')),
     workingDir: typeof raw.working_dir === 'string' ? raw.working_dir : null,
     user: typeof raw.user === 'string' || typeof raw.user === 'number' ? String(raw.user) : null,
     volumes: [...volumesOf(raw.volumes, directory, file), ...tmpfsOf(raw.tmpfs)],
@@ -171,6 +187,8 @@ function mergeService(base: ComposeService, next: ComposeService, raw: Record<st
     entrypoint: 'entrypoint' in raw ? next.entrypoint : base.entrypoint,
     command: 'command' in raw ? next.command : base.command,
     environment: { ...base.environment, ...next.environment },
+    envFile: { ...base.envFile, ...next.envFile },
+    oneShot: 'restart' in raw ? next.oneShot : base.oneShot,
     workingDir: 'working_dir' in raw ? next.workingDir : base.workingDir,
     user: 'user' in raw ? next.user : base.user,
     volumes,

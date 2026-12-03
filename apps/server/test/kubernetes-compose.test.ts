@@ -142,7 +142,7 @@ test('Syncwave : le dev container prend l\'image et l\'environnement de son serv
 test('Syncwave : les services deviennent des conteneurs restricted du pod, joignables par leur nom, volumes vides préparés pour l\'uid 1000', () => {
   const { dir, configPath, configuration } = syncwaveProject()
   const compose = devcontainerComposeOf(configuration, configPath)
-  const services = podServicesOf(compose, { mode: 'shared', devImage: 'node:22', workspace: { root: tmpdir(), project: dir }, exists: () => true })
+  const services = podServicesOf(compose, { mode: 'shared', devImage: 'node:22', workspace: { root: tmpdir(), project: dir }, exists: () => true, devPorts: [3000] })
   assert.deepEqual(services.names, ['postgres', 'redis', 'minio'])
   assert.deepEqual(services.hostAliases, ['workspace', 'postgres', 'redis', 'minio'])
   // `syncwave_postgres` n'est pas un nom d'hôte valide dans Kubernetes : on le dit.
@@ -208,7 +208,7 @@ test("un dossier de l'hôte hors du projet, absent, ou dans une copie de session
     'dev',
     null,
   )
-  const plan = { devImage: 'node:22', workspace: { root: '/w', project: '/w/p' }, exists: (path: string) => path !== '/w/p/missing' }
+  const plan = { devImage: 'node:22', workspace: { root: '/w', project: '/w/p' }, exists: (path: string) => path !== '/w/p/missing', devPorts: [] }
   const shared = podServicesOf(compose, { ...plan, mode: 'shared' })
   const [a, b] = shared.containers as { volumeMounts: { name: string; subPath?: string; mountPath: string }[] }[]
   assert.deepEqual(a!.volumeMounts.map((mount) => [mount.name, mount.mountPath]), [
@@ -259,6 +259,8 @@ test("l'état d'un pod à services suit son dev container ; un service en échec
   }
   assert.equal(podReady(pod), true)
   assert.deepEqual(servicesOfPod(pod), ['postgres'])
+  // L'annotation du pod rend le nom compose, que le nom du conteneur assainit.
+  assert.deepEqual(servicesOfPod({ ...pod, metadata: { name: 'x', annotations: { 'solera.dev/services': '{"svc-postgres":{"service":"Post_gres","oneShot":false}}' } } }), ['Post_gres'])
   assert.equal(stuckService(pod), null)
   assert.equal(servicesTrouble(pod), 'the docker-compose service postgres: CrashLoopBackOff')
   const pulling: PodObject = {
@@ -268,4 +270,60 @@ test("l'état d'un pod à services suit son dev container ; un service en échec
   assert.equal(stuckService(pulling), 'the docker-compose service postgres: ImagePullBackOff: nope')
   const preparing: PodObject = { ...pod, status: { phase: 'Pending', initContainerStatuses: [{ name: 'prepare-volumes', state: { waiting: { reason: 'CrashLoopBackOff' } } }] } }
   assert.match(stuckService(preparing) ?? '', /preparation of the docker-compose volumes/)
+})
+
+test("environment passe au-dessus d'env_file même quand un fichier suivant n'ajoute qu'un env_file", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'compose-env-'))
+  writeFileSync(join(dir, 'base.env'), 'A=from-base-file\nB=from-base-file\n')
+  writeFileSync(join(dir, 'extra.env'), 'A=from-extra-file\nC=from-extra-file\n')
+  const db = parseCompose(
+    [
+      { path: join(dir, 'c.yml'), content: 'services:\n  db:\n    image: x\n    env_file: base.env\n    environment: { A: from-environment }\n' },
+      { path: join(dir, 'o.yml'), content: 'services:\n  db:\n    env_file: [extra.env]\n' },
+    ],
+    {},
+    dir,
+  ).get('db')!
+  assert.deepEqual(db.environment, { A: 'from-environment', B: 'from-base-file', C: 'from-extra-file' })
+})
+
+test("un dockerComposeFile qui ne nomme aucun fichier est refusé en disant quoi faire", () => {
+  for (const dockerComposeFile of [[], 42]) {
+    assert.throws(
+      () => devcontainerComposeOf({ dockerComposeFile, service: 'dev' }, '/p/.devcontainer/devcontainer.json'),
+      (err: unknown) => err instanceof ContainerRefusal && /names no file/.test(err.message),
+    )
+  }
+})
+
+test("un service ponctuel se dit au journal et n'est pas en panne quand il sort sans erreur ; un port disputé se dit", () => {
+  const compose = selectServices(
+    parseCompose(
+      [{ path: '/p/c.yml', content: 'services:\n  dev:\n    image: node:22\n  init:\n    image: minio/mc\n    restart: "no"\n  a:\n    image: nginx\n    expose: [80, 3000]\n  b:\n    image: httpd\n    ports: ["8080:80"]\n' }],
+      {},
+      '/p',
+    ),
+    'dev',
+    null,
+  )
+  const services = podServicesOf(compose, { mode: 'shared', devImage: 'node:22', workspace: { root: '/', project: '/p' }, exists: () => true, devPorts: [3000] })
+  assert.equal(compose.services[0]!.oneShot, true)
+  assert.ok(services.notes.some((note) => note.includes('"init" runs once')))
+  assert.ok(services.notes.some((note) => note.includes('"a" and "b" all use port 80')))
+  assert.ok(services.notes.some((note) => note.includes('the dev container and "a" all use port 3000')))
+  assert.deepEqual(services.byContainer['svc-init'], { service: 'init', oneShot: true })
+  const annotations = { 'solera.dev/services': JSON.stringify(services.byContainer) }
+  const pod = (exitCode: number, name = 'svc-init'): PodObject => ({
+    metadata: { name: 'x', annotations },
+    status: {
+      phase: 'Running',
+      containerStatuses: [
+        { name: 'dev', ready: true, state: {} },
+        { name, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode } } },
+      ],
+    },
+  })
+  assert.equal(servicesTrouble(pod(0)), null)
+  assert.equal(servicesTrouble(pod(1)), 'the docker-compose service init: CrashLoopBackOff')
+  assert.equal(servicesTrouble(pod(0, 'svc-a')), 'the docker-compose service a: CrashLoopBackOff')
 })
