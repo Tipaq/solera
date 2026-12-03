@@ -1,4 +1,4 @@
-/** Ce que la fin de stderr garde, comme le SDK de Claude pour un processus qu'il lance. */
+/** Ce que la fin de stderr garde : de quoi lire les dernières lignes d'une trace de pile. */
 const STDERR_TAIL_CHARS = 4_000
 
 /**

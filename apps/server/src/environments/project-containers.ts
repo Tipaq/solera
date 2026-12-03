@@ -94,10 +94,11 @@ export class ProjectStartups<T> {
   /**
    * Un démarrage qui remplace le conteneur (reconstruction, redémarrage) : refusé
    * pendant un autre, qui le recréerait aussitôt ou garderait pour prêt un conteneur
-   * supprimé sous lui.
+   * supprimé sous lui. Le refus est levé tout de suite, pas rendu en promesse : l'appelant
+   * lance le démarrage sans l'attendre, et un rejet passerait pour un succès.
    */
   replace(projectId: string, busy: string, start: () => Promise<T>): Promise<T> {
-    if (this.starting.has(projectId)) return Promise.reject(new ContainerRefusal('devcontainer_failed', busy))
+    if (this.starting.has(projectId)) throw new ContainerRefusal('devcontainer_failed', busy)
     return this.join(projectId, start)
   }
 

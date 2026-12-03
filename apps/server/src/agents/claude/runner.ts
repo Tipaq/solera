@@ -191,6 +191,8 @@ export class ClaudeRunner implements AgentRunner {
    * `error_during_execution`, le même mot qu'une panne.
    */
   private interruptRequested = false
+  /** L'appel qui a lancé chaque tâche de fond encore en cours : il survit au tour. */
+  private readonly backgroundCalls = new Map<string, string>()
   /** Suit les changements appliqués à chaud, contrairement à `ctx.config` qui est figé. */
   private config: ClaudeConfig
   /**
@@ -426,7 +428,10 @@ export class ClaudeRunner implements AgentRunner {
     if (!this.turnOpen) return
 
     this.turnOpen = false
-    this.turn.complete({ stopReason: this.interruptRequested ? 'interrupted' : 'completed' })
+    this.turn.complete({
+      stopReason: this.interruptRequested ? 'interrupted' : 'completed',
+      background: this.backgroundCalls.values(),
+    })
     this.ctx.setStatus('idle')
   }
 
@@ -505,6 +510,7 @@ export class ClaudeRunner implements AgentRunner {
           return
         }
         if (message.subtype === 'task_started') {
+          if (message.tool_use_id) this.backgroundCalls.set(message.task_id, message.tool_use_id)
           this.ctx.emit(
             {
               type: 'task.started',
@@ -536,6 +542,7 @@ export class ClaudeRunner implements AgentRunner {
           return
         }
         if (message.subtype === 'task_notification') {
+          this.backgroundCalls.delete(message.task_id)
           this.ctx.emit(
             {
               type: 'task.completed',
@@ -771,6 +778,7 @@ export class ClaudeRunner implements AgentRunner {
             cacheReadTokens: message.usage.cache_read_input_tokens,
           },
           raw: message,
+          background: this.backgroundCalls.values(),
         })
         this.turnOpen = false
         this.ctx.setStatus('idle')

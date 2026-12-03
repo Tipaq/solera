@@ -92,12 +92,19 @@ export class TurnGuard {
   readonly context: RunnerContext
   readonly interactions: PendingInteractions
   private readonly openTools = new Map<string, { startedAt: number; parent: string | null }>()
+  /**
+   * Les appels que la clôture a fermés d'office. Un résultat qui arrive ensuite (un
+   * hook de Codex, l'appel d'un sous-agent qui finit après le tour) n'est plus émis :
+   * le fil a déjà clos l'appel, il le verrait se terminer deux fois.
+   */
+  private readonly aborted = new Set<string>()
   private timer: NodeJS.Timeout | null = null
 
   constructor(ctx: RunnerContext, private readonly graceMs = TURN_CLOSE_GRACE_MS) {
     this.context = {
       ...ctx,
       emit: (event, raw) => {
+        if (event.type === 'tool.completed' && this.aborted.has(event.toolCallId)) return
         this.observe(event)
         ctx.emit(event, raw)
       },
@@ -164,6 +171,8 @@ export class TurnGuard {
         isError: true,
         durationMs: Date.now() - startedAt,
       })
+      this.aborted.add(toolCallId)
+      if (this.aborted.size > 256) this.aborted.delete(this.aborted.values().next().value!)
     }
   }
 

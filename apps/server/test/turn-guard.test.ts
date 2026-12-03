@@ -108,7 +108,7 @@ test('les démarrages d’un projet : un seul à la fois, journalisé, et un rem
 
   const first = startups.ensure('p', async () => true, start)
   const second = startups.ensure('p', async () => true, start)
-  await assert.rejects(startups.replace('p', 'busy', start), /busy/)
+  assert.throws(() => startups.replace('p', 'busy', start), /busy/)
   assert.equal(startups.status('p').starting, true)
   release('container')
   assert.equal(await first, 'container')
@@ -138,4 +138,13 @@ test('la mort d’un CLI se raconte pareil pour tous : fin de stderr, panne sans
     'runner_failed', false, 'codex app-server stopped unexpectedly (code 1): first\nsecond\nthird',
   ])
   assert.equal(events.at(-1)?.type, 'session.ended')
+})
+
+test('un résultat qui arrive après la clôture d’un appel fermé d’office n’est plus émis', () => {
+  const { ctx, events } = context()
+  const guard = new TurnGuard(ctx)
+  guard.context.emit(started('hook'))
+  guard.complete({ stopReason: 'completed' })
+  guard.context.emit({ type: 'tool.completed', toolCallId: 'hook', output: 'late', isError: false, durationMs: 5 })
+  assert.equal(events.filter((event) => event.type === 'tool.completed').length, 1)
 })
