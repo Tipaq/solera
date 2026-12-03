@@ -8,6 +8,7 @@ import {
   type SoleraEvent,
   type TaskPendingDto,
 } from '@solera/protocol'
+import { serverLog } from '../logger.js'
 import { indexConversation, indexMessage } from '../search/search-index.js'
 import {
   advanceIndex,
@@ -323,7 +324,7 @@ export class EventLog {
       })
     } catch (err) {
       // Rien n'a été diffusé ni écrit : le journal reste cohérent, sans ces fragments.
-      console.error('Écriture des fragments de flux impossible', conversationId, err)
+      serverLog().error({ err, conversationId }, 'écriture des fragments de flux impossible')
       return
     }
 

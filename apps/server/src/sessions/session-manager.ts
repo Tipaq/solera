@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
+import { serverLog } from '../logger.js'
 import { processOrigins } from '../services/origins.js'
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import {
@@ -868,7 +869,7 @@ export class SessionManager {
         if (this.worktreeGone(conversationId)) return
       }
     } catch (err) {
-      console.warn(`[sessions] file de ${conversationId} abandonnée :`, err)
+      serverLog().warn({ err, conversationId }, 'sessions : file abandonnée')
       this.queues.delete(conversationId)
       return
     }
@@ -1085,7 +1086,7 @@ export class SessionManager {
         homes.bringSession(home, sessionId, sources)
       }
     } catch (err) {
-      console.warn(`[sessions] copie de la session ${sessionId} vers ${home} impossible :`, err)
+      serverLog().warn({ err, sessionId, home }, 'sessions : copie de la session impossible')
     }
   }
 
@@ -1937,7 +1938,7 @@ export class SessionManager {
     try {
       revived = await pending
     } catch (err) {
-      console.warn(`[sessions] worktree de ${conversation.id} non recréé :`, err instanceof Error ? err.message : err)
+      serverLog().warn({ err, conversationId: conversation.id }, 'sessions : worktree non recréé')
       return conversation
     }
     if (!revived) return this.loadConversation(conversation.id)
@@ -2233,7 +2234,7 @@ export class SessionManager {
       await captureSnapshot(cwd, checkpointRef(conversation.id, key, 'before'))
     } catch (err) {
       if (!(err instanceof CheckpointError && err.code === 'checkpoint_not_repository')) {
-        console.warn(`[checkpoints] capture avant le tour impossible (${conversation.id}) :`, err)
+        serverLog().warn({ err, conversationId: conversation.id }, 'checkpoints : capture avant le tour impossible')
       }
       return
     }
@@ -2278,7 +2279,7 @@ export class SessionManager {
       }
     })().catch((err: unknown) => {
       // La conversation a pu être supprimée pendant la capture : plus de journal où écrire.
-      console.warn(`[checkpoints] capture après le tour perdue (${conversationId}) :`, err)
+      serverLog().warn({ err, conversationId }, 'checkpoints : capture après le tour perdue')
     })
   }
 
@@ -2319,7 +2320,7 @@ export class SessionManager {
     try {
       await copyCheckpoints(this.workingDirectory(toId), fromId, toId)
     } catch (err) {
-      console.warn(`[checkpoints] copie au fork impossible (${fromId} -> ${toId}) :`, err)
+      serverLog().warn({ err, fromId, toId }, 'checkpoints : copie au fork impossible')
     }
   }
 
@@ -2329,7 +2330,7 @@ export class SessionManager {
     try {
       await deleteCheckpoints(this.workingDirectory(conversationId), conversationId)
     } catch (err) {
-      console.warn(`[checkpoints] nettoyage impossible (${conversationId}) :`, err)
+      serverLog().warn({ err, conversationId }, 'checkpoints : nettoyage impossible')
     }
   }
 
@@ -2636,7 +2637,7 @@ export class SessionManager {
     const revokeMcpTokens = this.mcpTokens.detach(conversationId)
     await managed.runner.stop()
     await managed.environment.close().catch((err) => {
-      console.warn(`[sessions] fermeture de l'environnement de ${conversationId} impossible :`, err)
+      serverLog().warn({ err, conversationId }, "sessions : fermeture de l'environnement impossible")
     })
     revokeMcpTokens()
     // Après l'arrêt : le CLI ne publiera plus de liste par-dessus celle qu'on écrit, et

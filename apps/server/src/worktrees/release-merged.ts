@@ -5,6 +5,7 @@ import { appSettings, conversations, permissionRequests, sessionMessages, worktr
 import type { WorktreeKeepReason, WorktreeState, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
 import { SOLERA_WORKTREE_LOCK, worktreeLock } from '../git.js'
 import { git, gitLine } from '../git/exec.js'
+import { serverLog } from '../logger.js'
 import { pendingRequests } from '../sessions/request-lifecycle.js'
 import { HttpError } from '../http/errors.js'
 import type { WorktreeCleanup } from './cleanup.js'
@@ -116,7 +117,7 @@ export function watchMergedWorktrees(
 
 function hold(holds: ReleaseHolds, tree: WorktreeStatusDto, reasons: WorktreeKeepReason[], detail = ''): void {
   if (holds.set(tree.path, reasons)) {
-    console.info(`[worktrees] ${tree.name} ${tree.state === 'merged' ? 'fusionné' : 'recréé et vide'}, gardé : ${reasons.join(', ')}${detail}.`)
+    serverLog().info(`worktrees : ${tree.name} ${tree.state === 'merged' ? 'fusionné' : 'recréé et vide'}, gardé : ${reasons.join(', ')}${detail}.`)
   }
 }
 
@@ -147,7 +148,7 @@ async function release(
     })
     holds.set(tree.path, [])
     if (result?.removed) {
-      console.info(`[worktrees] ${tree.name} retiré : ${tree.state === 'merged' ? 'branche fusionnée' : 'arbre recréé resté vide'}.`)
+      serverLog().info(`worktrees : ${tree.name} retiré : ${tree.state === 'merged' ? 'branche fusionnée' : 'arbre recréé resté vide'}.`)
     }
   } catch (err) {
     // Un refus de `run` dit une raison de garder l'arbre comme une autre : affichée, et
@@ -156,7 +157,7 @@ async function release(
     const refused = REFUSALS[code ?? '']
     if (refused) return hold(holds, tree, [refused])
     if (holds.set(tree.path, ['unreadable'])) {
-      console.warn(`[worktrees] ${tree.name} non retiré :`, err instanceof Error ? err.message : err)
+      serverLog().warn({ err }, `worktrees : ${tree.name} non retiré`)
     }
   }
 }

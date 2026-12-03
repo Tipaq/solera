@@ -3,6 +3,7 @@ import { openDatabase, projects } from '@solera/db'
 import { UNKNOWN_AUTH } from './agents/auth.js'
 import { createAgentRegistry } from './agents/registry.js'
 import { purgeIdempotencyKeys } from './auth/api-tokens.js'
+import { bindServerLog } from './logger.js'
 import { WebhookService } from './webhooks/service.js'
 import { purgeExpiredSessions } from './auth/sessions.js'
 import { loadConfig } from './config.js'
@@ -217,6 +218,7 @@ async function main(): Promise<void> {
     pullRequests,
     agentRequests,
   )
+  bindServerLog(app.log)
   push.setLogger(app.log)
   if (orphans > 0) app.log.info({ orphans }, 'pieces jointes orphelines supprimees')
   // Les comptes Claude d'avant les adresses retrouvent la leur sans retarder le démarrage,
