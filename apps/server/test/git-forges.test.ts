@@ -10,9 +10,9 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, runMigrations, users } from '@solera/db'
 import { tokenCreationUrl, type GitCredentialListDto, type GitRepoListDto } from '@solera/protocol'
-import { RepoCatalog } from '../src/git-credentials/catalog.js'
-import { ForgeClient, type ApiBase } from '../src/git-credentials/forges.js'
-import { GitCredentialStore } from '../src/git-credentials/store.js'
+import { RepoCatalog } from '../src/git-credential/catalog.js'
+import { ForgeClient, type ApiBase } from '../src/git-credential/forges.js'
+import { GitCredentialStore } from '../src/git-credential/store.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerGitCredentialRoutes } from '../src/http/routes/git-credentials.js'
 import { encryptValue, loadOrCreateKey } from '../src/secrets/cipher.js'
@@ -92,7 +92,7 @@ async function harness(t: TestContext, options: { apiBase?: ApiBase; timeoutMs?:
   runMigrations(db, MIGRATIONS)
   db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
 
-  const store = new GitCredentialStore(db, loadOrCreateKey(dir))
+  const store = new GitCredentialStore(db, loadOrCreateKey(join(dir, 'secret.key')))
   const client = new ForgeClient({
     apiBase:
       options.apiBase ??
@@ -291,7 +291,7 @@ test('les accès d’avant le choix de la forge restent lisibles, leur forge dé
   const dir = await mkdtemp(join(tmpdir(), 'solera-forges-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'solera.db')
-  const key = loadOrCreateKey(dir)
+  const key = loadOrCreateKey(join(dir, 'secret.key'))
 
   const first = openDatabase(file)
   runMigrations(first.db, await migrationsBefore(dir, '0067_acces_git_par_forge'))

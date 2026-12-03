@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { EventEmitter } from 'node:events'
 import { isAbsolute } from 'node:path'
+import { serverLog } from '../logger.js'
 import { processOrigins } from '../services/origins.js'
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import {
@@ -27,6 +26,7 @@ import {
   type ConversationStatus,
   type CliRequestKind,
   type SoleraEvent,
+  type TaskReplyBody,
 } from '@solera/protocol'
 import type { OutgoingNotification } from '../notifications/dispatcher.js'
 import type { AgentRegistry } from '../agents/registry.js'
@@ -50,20 +50,19 @@ import { userGrokHome, type GrokAccountHomes } from '../grok-accounts/homes.js'
 import type { GrokAccountStore } from '../grok-accounts/store.js'
 import type {
   AgentRunner,
-  ElicitationAnswer,
   OutgoingAttachment,
   OutgoingMention,
-  PermissionDecision,
-  PlanReview,
-  QuestionAnswer,
   RunnerContext,
 } from '../agents/types.js'
 import type { Config } from '../config.js'
 import type { EventLog } from '../events/event-log.js'
+import { ServerBus } from '../events/server-bus.js'
 import { conversationMetrics } from '../conversations/metrics.js'
 import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
+import { gitIdentityEnv } from '../git/exec.js'
+import { clip, errorMessage } from '../text.js'
 import { agentCwd, resolveMention } from '../workspace.js'
 import { conflict, describeHttpError, HttpError, notFound } from '../http/errors.js'
 import {
@@ -97,7 +96,7 @@ import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
 /** Un message ecrit pendant un tour, en attente de la fin de celui-ci. */
-interface QueuedMessage {
+interface TurnQueueEntry {
   queueId: string
   clientMessageId: string
   text: string
@@ -217,16 +216,15 @@ const REQUEST_KINDS: Partial<Record<SoleraEvent['type'], CliRequestKind>> = {
 
 /** Ce qu'un CLI attend, en une ligne : l'outil et sa cible, ou la question posée. */
 function requestDetail(event: SoleraEvent): string | null {
-  const clip = (text: string) => (text.length > 160 ? `${text.slice(0, 160)}…` : text)
   if (event.type === 'permission.requested') {
     const input = (event.input ?? {}) as Record<string, unknown>
     const target = [input.command, input.file_path, input.path, input.url, input.pattern].find(
       (value) => typeof value === 'string',
     )
-    return clip(target ? `${event.toolName} : ${String(target)}` : event.toolName)
+    return clip(target ? `${event.toolName} : ${String(target)}` : event.toolName, 160)
   }
-  if (event.type === 'question.requested') return event.questions[0] ? clip(event.questions[0].question) : null
-  if (event.type === 'elicitation.requested') return clip(`${event.serverName} : ${event.message}`)
+  if (event.type === 'question.requested') return event.questions[0] ? clip(event.questions[0].question, 160) : null
+  if (event.type === 'elicitation.requested') return clip(`${event.serverName} : ${event.message}`, 160)
   return null
 }
 
@@ -242,7 +240,7 @@ export class SessionManager {
    * à un redémarrage, et le journal porte déjà de quoi le clore proprement à la
    * reprise (voir `expireQueuedMessages`).
    */
-  private readonly queues = new Map<string, QueuedMessage[]>()
+  private readonly queues = new Map<string, TurnQueueEntry[]>()
   private readonly checkpoints = new Map<string, ActiveCheckpoint>()
   /** Les recréations d'arbre en cours, par worktree : deux envois n'en lancent qu'une. */
   private readonly revivals = new Map<string, Promise<RevivedWorktree | null>>()
@@ -254,7 +252,7 @@ export class SessionManager {
    */
   private notifier: ConversationNotifier | null = null
   private storybooks: StorybookSupervisor | null = null
-  readonly statusBus = new EventEmitter()
+  readonly statusBus = new ServerBus()
   /**
    * Les jetons qui ouvrent le serveur MCP de Solera aux runners vivants : émis au
    * lancement, révoqués à l'arrêt. La route MCP les lit pour savoir qui lui parle.
@@ -271,7 +269,6 @@ export class SessionManager {
     private readonly codexAccounts: { store: CodexAccountStore; homes: CodexAccountHomes },
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
-    this.statusBus.setMaxListeners(200)
     this.environments = new Environments(
       db,
       new Devcontainers(config.paths, config.server),
@@ -784,7 +781,7 @@ export class SessionManager {
       // en silence rendrait tout diagnostic impossible.
       process.stderr.write(
         `[push] notification non emise pour ${conversationId} : ${
-          err instanceof Error ? err.message : String(err)
+          errorMessage(err)
         }\n`,
       )
     }
@@ -870,7 +867,7 @@ export class SessionManager {
         if (this.worktreeGone(conversationId)) return
       }
     } catch (err) {
-      console.warn(`[sessions] file de ${conversationId} abandonnée :`, err)
+      serverLog().warn({ err, conversationId }, 'sessions : file abandonnée')
       this.queues.delete(conversationId)
       return
     }
@@ -1087,7 +1084,7 @@ export class SessionManager {
         homes.bringSession(home, sessionId, sources)
       }
     } catch (err) {
-      console.warn(`[sessions] copie de la session ${sessionId} vers ${home} impossible :`, err)
+      serverLog().warn({ err, sessionId, home }, 'sessions : copie de la session impossible')
     }
   }
 
@@ -1266,7 +1263,7 @@ export class SessionManager {
       prototypesDir,
       transcripts: claudeTranscripts(this.config.paths, conversation),
       processEnv: {
-        ...processOrigins(this.config.paths.data).environment(projectId, conversationId),
+        ...processOrigins(this.config.paths.processOrigins).environment(projectId, conversationId),
         // Dit à Claude Code que c'est un hôte local qui l'a planifié, et non une
         // personne qui l'a ouvert (sondé sur 2.1.291). Les autres CLI l'ignorent.
         ...(conversation.scheduleId && conversation.agent === 'claude'
@@ -1677,7 +1674,7 @@ export class SessionManager {
         this.log.append(conversationId, {
           type: 'error',
           code: err instanceof HttpError ? err.code : 'devcontainer_failed',
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
           recoverable: true,
         })
       },
@@ -1698,11 +1695,7 @@ export class SessionManager {
       mkdirSync(home, { recursive: true })
       env.CLAUDE_CONFIG_DIR = environment.pathInside(home)
     }
-    const name = gitConfigValue(cwd, 'user.name')
-    const email = gitConfigValue(cwd, 'user.email')
-    if (name) Object.assign(env, { GIT_AUTHOR_NAME: name, GIT_COMMITTER_NAME: name })
-    if (email) Object.assign(env, { GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email })
-    return env
+    return { ...env, ...gitIdentityEnv(cwd) }
   }
 
   private async startRunner(conversationId: string): Promise<AgentRunner> {
@@ -1943,7 +1936,7 @@ export class SessionManager {
     try {
       revived = await pending
     } catch (err) {
-      console.warn(`[sessions] worktree de ${conversation.id} non recréé :`, err instanceof Error ? err.message : err)
+      serverLog().warn({ err, conversationId: conversation.id }, 'sessions : worktree non recréé')
       return conversation
     }
     if (!revived) return this.loadConversation(conversation.id)
@@ -2239,7 +2232,7 @@ export class SessionManager {
       await captureSnapshot(cwd, checkpointRef(conversation.id, key, 'before'))
     } catch (err) {
       if (!(err instanceof CheckpointError && err.code === 'checkpoint_not_repository')) {
-        console.warn(`[checkpoints] capture avant le tour impossible (${conversation.id}) :`, err)
+        serverLog().warn({ err, conversationId: conversation.id }, 'checkpoints : capture avant le tour impossible')
       }
       return
     }
@@ -2276,7 +2269,7 @@ export class SessionManager {
           type: 'checkpoint.completed',
           key: active.key,
           status: 'failed',
-          reason: err instanceof Error ? err.message : String(err),
+          reason: errorMessage(err),
           files: [],
           truncated: false,
           excluded: 0,
@@ -2284,7 +2277,7 @@ export class SessionManager {
       }
     })().catch((err: unknown) => {
       // La conversation a pu être supprimée pendant la capture : plus de journal où écrire.
-      console.warn(`[checkpoints] capture après le tour perdue (${conversationId}) :`, err)
+      serverLog().warn({ err, conversationId }, 'checkpoints : capture après le tour perdue')
     })
   }
 
@@ -2325,7 +2318,7 @@ export class SessionManager {
     try {
       await copyCheckpoints(this.workingDirectory(toId), fromId, toId)
     } catch (err) {
-      console.warn(`[checkpoints] copie au fork impossible (${fromId} -> ${toId}) :`, err)
+      serverLog().warn({ err, fromId, toId }, 'checkpoints : copie au fork impossible')
     }
   }
 
@@ -2335,7 +2328,7 @@ export class SessionManager {
     try {
       await deleteCheckpoints(this.workingDirectory(conversationId), conversationId)
     } catch (err) {
-      console.warn(`[checkpoints] nettoyage impossible (${conversationId}) :`, err)
+      serverLog().warn({ err, conversationId }, 'checkpoints : nettoyage impossible')
     }
   }
 
@@ -2406,40 +2399,36 @@ export class SessionManager {
     if (status === 'running' || status === 'awaiting_input') this.setStatus(conversationId, 'interrupted')
   }
 
-  resolvePermission(conversationId: string, requestId: string, decision: PermissionDecision): boolean {
+  /**
+   * Répond à une sollicitation ouverte d'une session : permission, question, plan ou
+   * élicitation. Faux si personne n'attend plus : la session s'est arrêtée, ou la
+   * demande a déjà sa réponse. Le seul chemin de réponse, que le clic vienne de
+   * l'interface, d'un appelant de l'API, d'un agent ou d'une échéance dépassée.
+   *
+   * `decidedBy` est l'id d'un compte (`permission_requests` référence `users.id`), ou
+   * null quand personne n'a décidé.
+   */
+  async reply(conversationId: string, requestId: string, reply: TaskReplyBody, decidedBy: string | null): Promise<boolean> {
     const managed = this.runners.get(conversationId)
     if (!managed) return false
-    const resolved = managed.runner.resolvePermission(requestId, decision)
-    if (resolved) this.touch(conversationId)
-    return resolved
-  }
-
-  async answerQuestion(conversationId: string, requestId: string, answer: QuestionAnswer): Promise<boolean> {
-    const managed = this.runners.get(conversationId)
-    if (!managed) return false
-    const answered = await managed.runner.answerQuestion(requestId, answer)
-    if (answered) this.touch(conversationId)
-    return answered
-  }
-
-  resolveElicitation(
-    conversationId: string,
-    requestId: string,
-    answer: ElicitationAnswer,
-  ): boolean {
-    const managed = this.runners.get(conversationId)
-    if (!managed) return false
-    const resolved = managed.runner.resolveElicitation(requestId, answer)
-    if (resolved) this.touch(conversationId)
-    return resolved
-  }
-
-  reviewPlan(conversationId: string, requestId: string, review: PlanReview): boolean {
-    const managed = this.runners.get(conversationId)
-    if (!managed) return false
-    const reviewed = managed.runner.reviewPlan(requestId, review)
-    if (reviewed) this.touch(conversationId)
-    return reviewed
+    const { runner } = managed
+    let done: boolean
+    switch (reply.kind) {
+      case 'permission':
+        done = runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
+        break
+      case 'question':
+        done = await runner.answerQuestion(requestId, { status: reply.status, answers: reply.answers, decidedBy })
+        break
+      case 'plan':
+        done = runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
+        break
+      case 'elicitation':
+        done = runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
+        break
+    }
+    if (done) this.touch(conversationId)
+    return done
   }
 
   hasPendingPermission(conversationId: string, requestId: string): boolean {
@@ -2527,7 +2516,7 @@ export class SessionManager {
       applied = await managed.runner.applyConfig(config)
       if (!applied) reason = 'the CLI cannot apply this change live'
     } catch (err) {
-      reason = err instanceof Error ? err.message : String(err)
+      reason = errorMessage(err)
     }
     if (applied) {
       // Un réglage revenu à une valeur applicable à chaud annule le redémarrage promis :
@@ -2569,7 +2558,7 @@ export class SessionManager {
       }
       managed.runner.reloadSkillLibrary().catch((err: unknown) => {
         process.stderr.write(
-          `[skills ${conversationId}] rechargement impossible : ${err instanceof Error ? err.message : String(err)}\n`,
+          `[skills ${conversationId}] rechargement impossible : ${errorMessage(err)}\n`,
         )
       })
     }
@@ -2646,7 +2635,7 @@ export class SessionManager {
     const revokeMcpTokens = this.mcpTokens.detach(conversationId)
     await managed.runner.stop()
     await managed.environment.close().catch((err) => {
-      console.warn(`[sessions] fermeture de l'environnement de ${conversationId} impossible :`, err)
+      serverLog().warn({ err, conversationId }, "sessions : fermeture de l'environnement impossible")
     })
     revokeMcpTokens()
     // Après l'arrêt : le CLI ne publiera plus de liste par-dessus celle qu'on écrit, et
@@ -2688,15 +2677,6 @@ function accountEnvInside(accountEnv: Record<string, string>, environment: Envir
       name === 'CODEX_HOME' || name === 'GROK_HOME' ? [name, environment.pathInside(value)] : [name, value],
     ),
   )
-}
-
-/** Une valeur de `git config` lue dans un dépôt de l'hôte (local, global, includeIf), ou null. */
-function gitConfigValue(cwd: string, key: string): string | null {
-  try {
-    return execFileSync('git', ['config', '--get', key], { cwd, encoding: 'utf8', timeout: 5_000 }).trim() || null
-  } catch {
-    return null
-  }
 }
 
 /** Ce que l'agent d'un arbre recréé doit savoir avant de reprendre (carte #304). */

@@ -33,7 +33,7 @@ export interface RewriteReport {
   conflicts: string[]
 }
 
-export function emptyReport(): RewriteReport {
+function emptyReport(): RewriteReport {
   return { changes: [], conflicts: [] }
 }
 
@@ -42,7 +42,7 @@ function escapeRegExp(text: string): string {
 }
 
 /** Normalise les correspondances : sans barre finale, la plus longue d'abord. */
-export function normalizeMappings(mappings: PathMapping[]): PathMapping[] {
+function normalizeMappings(mappings: PathMapping[]): PathMapping[] {
   const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
   const out = mappings.map((m) => ({ from: trim(m.from), to: trim(m.to) }))
   for (const m of out) {
@@ -188,7 +188,7 @@ function looksLikeText(buffer: Buffer): boolean {
 }
 
 /** Réécrit un fichier texte. Vrai s'il a changé (ou changerait, à blanc). */
-export function rewriteFile(path: string, mappings: PathMapping[], options: { dryRun?: boolean } = {}): boolean {
+function rewriteFile(path: string, mappings: PathMapping[], options: { dryRun?: boolean } = {}): boolean {
   const buffer = readFileSync(path)
   if (!looksLikeText(buffer)) return false
   const before = buffer.toString('utf8')
@@ -202,7 +202,7 @@ export function rewriteFile(path: string, mappings: PathMapping[], options: { dr
  * Réécrit les fichiers d'une arborescence qui passent le filtre. Les liens symboliques ne
  * sont pas suivis, et un dossier absent ne compte pour rien.
  */
-export function rewriteTree(
+function rewriteTree(
   root: string,
   mappings: PathMapping[],
   options: { dryRun?: boolean; include?: (path: string) => boolean } = {},
@@ -306,7 +306,7 @@ export function renameClaudeProjectDirs(
  * réécrit `.git/worktrees/<nom>/gitdir` et le fichier `.git` de chaque worktree.
  * Les chemins sont les nouveaux, déjà réécrits en base.
  */
-export function repairGitWorktrees(repo: string, worktrees: string[], options: { dryRun?: boolean } = {}): RewriteReport {
+function repairGitWorktrees(repo: string, worktrees: string[], options: { dryRun?: boolean } = {}): RewriteReport {
   const report = emptyReport()
   if (!existsSync(join(repo, '.git'))) return report
   const present = worktrees.filter((p) => existsSync(join(p, '.git')))
@@ -323,7 +323,7 @@ export function repairGitWorktrees(repo: string, worktrees: string[], options: {
   return report
 }
 
-export function mergeReports(...reports: RewriteReport[]): RewriteReport {
+function mergeReports(...reports: RewriteReport[]): RewriteReport {
   return {
     changes: reports.flatMap((r) => r.changes),
     conflicts: reports.flatMap((r) => r.conflicts),
@@ -403,7 +403,7 @@ export interface RelocationTargets {
   /** La base de Solera, déjà ouverte. */
   sqlite: SqliteHandle
   /** Les dossiers de Solera, tels que la config les donne. */
-  paths: Pick<Paths, 'data' | 'memory' | 'claudeAccounts' | 'codexAccounts' | 'grokAccounts'>
+  paths: Pick<Paths, 'data' | 'memory' | 'claudeAccounts' | 'codexAccounts' | 'grokAccounts' | 'terminals' | 'designSystems'>
   /** Le home de l'utilisateur du service, où vivent `.claude`, `.codex` et `.grok`. */
   home: string
   /** `$XDG_DATA_HOME`, où opencode range sa base. */
@@ -438,7 +438,7 @@ export function relocateInstance(
   // Fichiers de Solera : terminaux, mémoire, design systems, homes des comptes CLI.
   // `terminals` et `design-systems` n'ont pas d'entrée dans la config : leurs
   // propriétaires (terminal-manager, main) les posent sous `data`.
-  for (const dir of [join(paths.data, 'terminals'), paths.memory, join(paths.data, 'design-systems')]) {
+  for (const dir of [paths.terminals, paths.memory, paths.designSystems]) {
     reports.push(rewriteTree(dir, mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
   }
 

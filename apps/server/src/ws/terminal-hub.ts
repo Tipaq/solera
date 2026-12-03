@@ -4,9 +4,10 @@ import {
   terminalClientMessageSchema,
   type TerminalServerMessage,
 } from '@solera/protocol'
+import { visibleProject } from '../projects/scope.js'
 import { TerminalError, type TerminalManager } from '../terminals/terminal-manager.js'
 import type { AppContext } from '../http/context.js'
-import { visibleProject } from '../projects/scope.js'
+import { errorMessage } from '../text.js'
 
 /**
  * Socket du terminal, séparée de celle du journal.
@@ -31,7 +32,7 @@ export function registerTerminalHub(
       }
 
       const projectId = request.params.id
-      if (!visibleProject(ctx, projectId, user.id)) {
+      if (!visibleProject(ctx.db, projectId, user.id)) {
         socket.close(4404, 'not_found')
         return
       }
@@ -55,7 +56,7 @@ export function registerTerminalHub(
         })
       } catch (err) {
         const code = err instanceof TerminalError ? err.code : 'terminal_unavailable'
-        send({ t: 'error', code, message: err instanceof Error ? err.message : String(err) })
+        send({ t: 'error', code, message: errorMessage(err) })
         socket.close()
         return
       }

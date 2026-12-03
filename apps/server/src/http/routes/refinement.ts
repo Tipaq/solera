@@ -4,6 +4,7 @@ import { cards, projects } from '@solera/db'
 import type { CardRefinementDetailDto } from '@solera/protocol'
 import { readRefinementDetail } from '../../cards/refinement.js'
 import type { EventLog } from '../../events/event-log.js'
+import { canSeeProject } from '../../projects/scope.js'
 import type { AppContext } from '../context.js'
 import { notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
@@ -24,7 +25,7 @@ export function registerRefinementRoutes(app: FastifyInstance, ctx: AppContext, 
     const project = card
       ? ctx.db.select({ ownerId: projects.ownerId, visibility: projects.visibility }).from(projects).where(eq(projects.id, card.projectId)).get()
       : undefined
-    if (!project || (project.ownerId !== user.id && project.visibility !== 'shared')) {
+    if (!project || !canSeeProject(project, user.id)) {
       throw notFound('card_not_found', 'Card not found.')
     }
     return readRefinementDetail(ctx.db, log, id)

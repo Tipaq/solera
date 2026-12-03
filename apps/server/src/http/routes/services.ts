@@ -10,6 +10,7 @@ import type {
 } from '@solera/protocol'
 import { eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
+import { canSeeProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
 import { controlServiceApp, scanServiceApps, type ServiceApp } from '../../services/apps.js'
@@ -18,6 +19,7 @@ import { readProcessHost } from '../../services/ownership.js'
 import { processOrigins } from '../../services/origins.js'
 import { serviceProcessScanner, stopServiceProcess, type ServiceProcess } from '../../services/processes.js'
 import { readSystemLoad } from '../../services/system.js'
+import { errorMessage } from '../../text.js'
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
 import { requireUser } from '../require-user.js'
@@ -28,7 +30,7 @@ export function registerServiceRoutes(
   sessions: SessionManager,
   terminals: TerminalManager,
 ): void {
-  const origins = processOrigins(ctx.config.paths.data)
+  const origins = processOrigins(ctx.config.paths.processOrigins)
   const devcontainers = sessions.environments.devcontainers
   const pods = sessions.environments.pods
   const inventory = new EnvironmentInventory({
@@ -78,7 +80,7 @@ export function registerServiceRoutes(
       // Une conversation sans projet appartient à qui l'a ouverte : ce qu'elle lance est
       // à lui, et n'est pas une origine inconnue réservée à l'admin.
       const free = !project && conversation?.projectId === null && conversation.userId === userId
-      if (!free && (project ? project.ownerId !== userId && project.visibility !== 'shared' : !isAdmin)) return null
+      if (!free && (project ? !canSeeProject(project, userId) : !isAdmin)) return null
       const linked = conversation && conversation.projectId === (project?.id ?? null) ? conversation : null
       return { project: project ?? null, conversation: linked ?? null }
     }
@@ -260,7 +262,7 @@ export function registerServiceRoutes(
     try {
       await controlEnvironment(scanned, action as ServiceEnvironmentAction)
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       throw new HttpError(409, 'service_environment_failed', message, { message })
     }
     inventory.invalidate()
@@ -338,7 +340,7 @@ export function registerServiceRoutes(
     try {
       await controlServiceApp(app.unit, action as ServiceAppAction)
     } catch (err) {
-      throw new HttpError(409, 'service_app_failed', `systemd refused: ${err instanceof Error ? err.message : String(err)}`)
+      throw new HttpError(409, 'service_app_failed', `systemd refused: ${errorMessage(err)}`)
     }
     return reply.status(202).send({ accepted: true })
   })

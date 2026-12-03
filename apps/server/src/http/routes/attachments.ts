@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { cards, projects } from '@solera/db'
+import { canSeeProject } from '../../projects/scope.js'
 import type { AppContext } from '../context.js'
 import type { FastifyInstance } from 'fastify'
 import { MAX_ATTACHMENT_BYTES, type AttachmentDto } from '@solera/protocol'
@@ -52,7 +53,7 @@ export function registerAttachmentRoutes(app: FastifyInstance, store: Attachment
       const project = ctx.db.select({ ownerId: projects.ownerId, visibility: projects.visibility })
         .from(cards).innerJoin(projects, eq(cards.projectId, projects.id))
         .where(eq(cards.id, row.cardId)).get()
-      if (!project || (project.ownerId !== user.id && project.visibility !== 'shared')) {
+      if (!project || !canSeeProject(project, user.id)) {
         throw notFound('attachment_not_found', 'Attachment not found.')
       }
     } else if (row.userId !== user.id) throw forbidden('attachment_forbidden', 'This attachment is not yours.')

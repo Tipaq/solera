@@ -1,13 +1,10 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
 import {
   agentRequests,
   cardBlocks,
-  cardNotes,
   cards,
   conversations,
   projects,
-  sessionMessages,
   writeTransaction,
   type AgentRequestRow,
   type Db,
@@ -18,10 +15,13 @@ import { isCloseTarget, type CardClosure } from '../cards/close.js'
 import { syncCardReferences } from '../cards/create.js'
 import { createDraftCards, type DraftCreation } from '../cards/drafts.js'
 import { recordCardMove } from '../cards/moves.js'
+import { addCardNote } from '../cards/notes.js'
 import { resolveParent, writeCardParent } from '../cards/tree.js'
 import type { Config } from '../config.js'
 import type { EventLog } from '../events/event-log.js'
+import { canSeeProject } from '../projects/scope.js'
 import { DESCRIPTION_MAX, subtaskLabels, subtasksAddedNote } from './card-gestures.js'
+import { postSessionMessage } from './messages.js'
 import {
   describeCardFilingOutcome,
   describeDraftOutcome,
@@ -109,7 +109,7 @@ export function acceptFiling(
     .from(projects)
     .where(eq(projects.id, filing.projectId))
     .get()
-  if (!destination || (destination.ownerId !== userId && destination.visibility !== 'shared')) {
+  if (!destination || !canSeeProject(destination, userId)) {
     return impossible('project_not_found')
   }
 
@@ -270,13 +270,7 @@ export async function acceptCardFiling(
         tx.update(cards).set({ description, updatedAt: now }).where(eq(cards.id, card.id)).run()
         // La note de `edit_subtasks`, au nom de la personne qui a accordé et rattachée au
         // fil qui a proposé : c'est l'historique de la description.
-        tx.insert(cardNotes)
-          .values({
-            id: randomUUID(), cardId: card.id, conversationId, userId,
-            body: subtasksAddedNote(added),
-            createdAt: now,
-          })
-          .run()
+        addCardNote(tx, { cardId: card.id, conversationId, userId, body: subtasksAddedNote(added), at: now })
       }
       if (proposed.dueAt) tx.update(cards).set({ dueAt: proposed.dueAt.to, updatedAt: now }).where(eq(cards.id, card.id)).run()
       for (const target of proposed.blocks ?? []) {
@@ -385,24 +379,20 @@ export function acceptDraft(
       const result = createDraftCards(db, { projectId: input.projectId, userId, conversationId, draft })
       if (!close('created', { ...result, draft })) throw new AlreadyDecided()
       if (!input.automatic) {
-        db.insert(sessionMessages)
-          .values({
-            id: randomUUID(),
-            projectId: input.projectId,
-            fromConversationId: conversationId,
-            toConversationId: conversationId,
-            kind: 'cards',
-            body: [
+        postSessionMessage(db, {
+          projectId: input.projectId,
+          from: conversationId,
+          to: conversationId,
+          kind: 'cards',
+          body: [
               'Ton brouillon de cartes a été validé et créé.',
               result.parent ? `Parente : #${result.parent.number} « ${result.parent.title} ».` : null,
               ...result.created.map((card) => `- #${card.number} « ${card.title} »`),
             ]
               .filter((line) => line !== null)
               .join('\n'),
-            replyTo: row.id,
-            createdAt: Date.now(),
-          })
-          .run()
+          replyTo: row.id,
+        })
       }
       return result
     })

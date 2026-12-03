@@ -33,7 +33,7 @@ import {
   type ScheduledTaskDto,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { TaskScheduler, buildRunPrompt } from '../src/scheduler/task-scheduler.js'
 import { runCheck } from '../src/scheduler/check.js'
@@ -97,7 +97,7 @@ async function harness(t: TestContext) {
     }),
   } as unknown as AgentRegistry
   const config = {
-    paths: { worktrees: join(dir, 'worktrees'), data: join(dir, 'data'), threads: join(dir, 'threads') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), threads: join(dir, 'threads') },
     server: { publicUrl: 'https://solera.example/' },
     vault: { path: '' },
   } as unknown as Config
@@ -105,7 +105,7 @@ async function harness(t: TestContext) {
   const scheduler = new TaskScheduler({ db, config }, sessions, registry, log)
   // Le vrai nettoyage du chantier, sans terminal ouvert : c'est par lui qu'un tir rend son arbre (#249).
   const noTerminals = { underCwd: () => [], close: () => undefined } as unknown as TerminalManager
-  scheduler.setCleanup(new WorktreeCleanup(db, join(dir, 'data'), new WorktreeStatusService(db, log, async () => []), noTerminals, sessions))
+  scheduler.setCleanup(new WorktreeCleanup(db, join(dir, 'data', 'process-origins'), new WorktreeStatusService(db, log, async () => []), noTerminals, sessions))
 
   const task = (cadence: ScheduleCadence, overlapPolicy: ScheduleOverlapPolicy = 'skip', maxDurationMinutes = 30) =>
     createScheduledTask(

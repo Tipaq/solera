@@ -8,10 +8,10 @@ import {
   readImportMarker,
   writeMemoryFile,
 } from '../../memory/store.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import type { AppContext } from '../context.js'
-import { badRequest, forbidden, notFound } from '../errors.js'
+import { badRequest, forbidden } from '../errors.js'
 import { requireUser } from '../require-user.js'
-import { visibleProject } from '../../projects/scope.js'
 
 /**
  * La mémoire d'un projet, lue et corrigée depuis l'interface.
@@ -21,12 +21,6 @@ import { visibleProject } from '../../projects/scope.js'
  * serveur MCP.
  */
 export function registerMemoryRoutes(app: FastifyInstance, ctx: AppContext): void {
-  const requireProject = (projectId: string, user: UserRow): ProjectRow => {
-    const project = visibleProject(ctx, projectId, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    return project
-  }
-
   const assertOwner = (project: ProjectRow, user: UserRow): void => {
     if (project.ownerId !== user.id) {
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
@@ -44,7 +38,7 @@ export function registerMemoryRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.get('/api/projects/:id/memory', async (request): Promise<ProjectMemoryDto> => {
     const user = requireUser(request)
-    const project = requireProject((request.params as { id: string }).id, user)
+    const project = requireVisibleProject(ctx.db, (request.params as { id: string }).id, user.id)
     const dir = dirOf(project)
     return {
       dir,
@@ -56,7 +50,7 @@ export function registerMemoryRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.put('/api/projects/:id/memory/:file', async (request, reply) => {
     const user = requireUser(request)
-    const project = requireProject((request.params as { id: string }).id, user)
+    const project = requireVisibleProject(ctx.db, (request.params as { id: string }).id, user.id)
     assertOwner(project, user)
     const body = writeMemoryFileBodySchema.parse(request.body)
     await writeMemoryFile(dirOf(project), requireFile(request.params), body.content)
@@ -65,7 +59,7 @@ export function registerMemoryRoutes(app: FastifyInstance, ctx: AppContext): voi
 
   app.delete('/api/projects/:id/memory/:file', async (request, reply) => {
     const user = requireUser(request)
-    const project = requireProject((request.params as { id: string }).id, user)
+    const project = requireVisibleProject(ctx.db, (request.params as { id: string }).id, user.id)
     assertOwner(project, user)
     const keepIndexLine = (request.query as { index?: string }).index === 'keep'
     await deleteMemoryFile(dirOf(project), requireFile(request.params), keepIndexLine)

@@ -20,7 +20,7 @@ import {
 import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import type { McpSessionScope } from '../src/agents/mcp-builtin.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { conversationVisibleTo, inProject } from '../src/conversations/scope.js'
 import { EventLog } from '../src/events/event-log.js'
 import { HttpError } from '../src/http/errors.js'
@@ -82,7 +82,7 @@ test('un fil libre n’a pas de répertoire de travail, mais l’agent tourne qu
   // Un dossier à lui, vide et créé à la demande : le home donnerait la machine entière
   // à lire à un agent dont l'interface annonce qu'il n'a pas de dossier.
   const threads = join(dir, 'threads')
-  const config = { paths: { threads, data: join(dir, 'data') }, vault: { path: '' } } as never
+  const config = { paths: { ...dataPaths(join(dir, 'data')), threads }, vault: { path: '' } } as never
   const cwd = agentCwd(db, config, free)
   assert.equal(cwd, join(threads, 'free'))
   assert.ok(existsSync(cwd))

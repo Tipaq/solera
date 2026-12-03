@@ -310,7 +310,7 @@ export function passedEnv(env: NodeJS.ProcessEnv | undefined, host: NodeJS.Proce
 }
 
 /** Un shell de l'hôte devient le shell de connexion du conteneur ; un CLI apporté par Solera reste lui-même. */
-export function containerCommand(command: string, container: Pick<RunningContainer, 'loginShell' | 'agents'>): string {
+function containerCommand(command: string, container: Pick<RunningContainer, 'loginShell' | 'agents'>): string {
   return SHELLS.has(binaryName(command)) && !container.agents.has(binaryName(command)) ? container.loginShell : command
 }
 

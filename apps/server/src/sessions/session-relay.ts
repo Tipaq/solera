@@ -1,6 +1,5 @@
 import { and, asc, count, desc, eq, gt, isNotNull, isNull, ne } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
-import { randomUUID } from 'node:crypto'
 import {
   conversations,
   events,
@@ -11,6 +10,7 @@ import {
 } from '@solera/db'
 import { formatSessionMessage } from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
+import { postSessionMessage } from './messages.js'
 import type { SessionManager } from './session-manager.js'
 
 /**
@@ -383,18 +383,13 @@ export class SessionRelay {
           ? 'Cette session a été archivée.'
           : this.doneBody(watch.targetConversationId, target.status)
 
-      this.db
-        .insert(sessionMessages)
-        .values({
-          id: randomUUID(),
-          projectId: watch.projectId,
-          fromConversationId: watch.targetConversationId,
-          toConversationId: watch.watcherConversationId,
-          kind: 'done',
-          body,
-          createdAt: Date.now(),
-        })
-        .run()
+      postSessionMessage(this.db, {
+        projectId: watch.projectId,
+        from: watch.targetConversationId,
+        to: watch.watcherConversationId,
+        kind: 'done',
+        body,
+      })
       fire()
     }
   }

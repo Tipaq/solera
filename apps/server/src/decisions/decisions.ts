@@ -1,14 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import type { EventEmitter } from 'node:events'
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
-  cardNotes,
   cards,
   conversations,
   projects,
-  sessionMessages,
   users,
   type AgentRequestRow,
   type ConversationRow,
@@ -30,10 +26,14 @@ import {
   type DecisionPayload,
   type DecisionWorktreeDto,
 } from '@solera/protocol'
+import { addCardNote } from '../cards/notes.js'
+import type { ServerBus } from '../events/server-bus.js'
 import type { EventLog } from '../events/event-log.js'
 import type { AppContext } from '../http/context.js'
 import { HttpError } from '../http/errors.js'
 import type { Notifications } from '../notifications/dispatcher.js'
+import { postSessionMessage } from '../sessions/messages.js'
+import { Refusal } from '../sessions/refusal.js'
 import { tellOutcome } from '../sessions/request-lifecycle.js'
 
 /**
@@ -53,9 +53,6 @@ import { tellOutcome } from '../sessions/request-lifecycle.js'
  */
 
 const HOUR_MS = 3_600_000
-
-/** Refus adressé à l'agent : le texte lui est rendu tel quel. */
-export class DecisionRefusal extends Error {}
 
 /**
  * Une décision déposée : le texte rendu à l'agent, et l'annonce à qui doit trancher.
@@ -79,7 +76,7 @@ function stamp(ms: number): string {
 }
 
 /** La charge réécrite au dépôt ; une ligne d'avant la normalisation se relit vide. */
-export function readDecisionPayload(raw: string): DecisionPayload {
+function readDecisionPayload(raw: string): DecisionPayload {
   const value = JSON.parse(raw) as Partial<DecisionPayload>
   return {
     question: typeof value.question === 'string' ? value.question : '',
@@ -119,7 +116,7 @@ export class Decisions {
     private readonly ctx: AppContext,
     private readonly log: EventLog,
     /** Le bus du gestionnaire de sessions, que le hub WebSocket écoute. */
-    private readonly bus: EventEmitter,
+    private readonly bus: Pick<ServerBus, 'emit'>,
     /** Absent dans les tests qui n'en parlent pas : rien ne part alors. */
     private readonly notifications?: DecisionNotifier,
   ) {}
@@ -159,15 +156,15 @@ export class Decisions {
     automatic = false,
   ): DecisionDeposit {
     const question = typeof payload.question === 'string' ? payload.question.trim() : ''
-    if (!question) throw new DecisionRefusal('Le paramètre `question` est requis.')
+    if (!question) throw new Refusal('Le paramètre `question` est requis.')
     if (question.length > MAX_DECISION_QUESTION_CHARS) {
-      throw new DecisionRefusal(
+      throw new Refusal(
         `Question trop longue (${question.length} caractères, ${MAX_DECISION_QUESTION_CHARS} au plus) : mets le détail dans \`context\`.`,
       )
     }
     const context = typeof payload.context === 'string' ? payload.context.trim() : ''
     if (context.length > MAX_DECISION_CONTEXT_CHARS) {
-      throw new DecisionRefusal(`Contexte trop long (${MAX_DECISION_CONTEXT_CHARS} caractères au plus).`)
+      throw new Refusal(`Contexte trop long (${MAX_DECISION_CONTEXT_CHARS} caractères au plus).`)
     }
     const options = Array.isArray(payload.options)
       ? [
@@ -180,15 +177,15 @@ export class Decisions {
         ]
       : []
     if (options.length > MAX_DECISION_OPTIONS) {
-      throw new DecisionRefusal(`${MAX_DECISION_OPTIONS} choix au plus.`)
+      throw new Refusal(`${MAX_DECISION_OPTIONS} choix au plus.`)
     }
     if (options.some((option) => option.length > MAX_DECISION_OPTION_CHARS)) {
-      throw new DecisionRefusal(`Un choix tient en ${MAX_DECISION_OPTION_CHARS} caractères au plus.`)
+      throw new Refusal(`Un choix tient en ${MAX_DECISION_OPTION_CHARS} caractères au plus.`)
     }
     const fallback =
       typeof payload.default === 'string' && payload.default.trim() ? payload.default.trim() : null
     if (fallback && !options.includes(fallback)) {
-      throw new DecisionRefusal('`default` doit reprendre exactement l’un des `options`.')
+      throw new Refusal('`default` doit reprendre exactement l’un des `options`.')
     }
 
     // Pas d'échéance imposée (#119) : certaines décisions ne doivent pas avoir de fin.
@@ -219,7 +216,7 @@ export class Decisions {
       )
       .get()
     if (waiting) {
-      throw new DecisionRefusal(
+      throw new Refusal(
         `Refusé : une demande de décision attend déjà sa réponse (« ${readDecisionPayload(waiting.payload).question} »). Une seule à la fois : termine ton tour, la réponse t'arrivera en message.`,
       )
     }
@@ -675,19 +672,15 @@ export class Decisions {
         ].join('\n'),
       )
     } else if (requester && requester.projectId) {
-      this.ctx.db
-        .insert(sessionMessages)
-        .values({
-          id: randomUUID(),
-          projectId: requester.projectId,
-          fromConversationId: requester.id,
-          toConversationId: requester.id,
-          kind: 'decision',
-          body: this.message(payload, answer),
-          replyTo: row.id,
-          createdAt: now,
-        })
-        .run()
+      postSessionMessage(this.ctx.db, {
+        projectId: requester.projectId,
+        from: requester.id,
+        to: requester.id,
+        kind: 'decision',
+        body: this.message(payload, answer),
+        replyTo: row.id,
+        at: now,
+      })
       this.noteOnCard(requester, `Décision : ${payload.question}\n→ ${describeOutcome(payload, answer)}`, answer.userId ?? null)
     }
 
@@ -730,17 +723,7 @@ export class Decisions {
     if (!requester.cardId) return
     const card = this.ctx.db.select({ id: cards.id }).from(cards).where(eq(cards.id, requester.cardId)).get()
     if (!card) return
-    this.ctx.db
-      .insert(cardNotes)
-      .values({
-        id: randomUUID(),
-        cardId: card.id,
-        conversationId: requester.id,
-        userId,
-        body,
-        createdAt: Date.now(),
-      })
-      .run()
+    addCardNote(this.ctx.db, { cardId: card.id, conversationId: requester.id, userId, body })
   }
 
   /** Notification et toast : une décision attend, c'est tout l'intérêt de la prévenir. */

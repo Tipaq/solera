@@ -5,10 +5,12 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { eq } from 'drizzle-orm'
 import { conversations, projects, worktrees, type ConversationRow, type Db } from '@solera/db'
-import { MAX_UPLOAD_BYTES, type SchedulePlace, type TreeEntryDto } from '@solera/protocol'
+import { MAX_UPLOAD_BYTES, type SchedulePlace, type TreeEntryDto, type WorkspaceScopeKind } from '@solera/protocol'
 import type { Config } from './config.js'
 import { HttpError, badRequest, notFound } from './http/errors.js'
+import { canSeeProject, requireVisibleProject } from './projects/scope.js'
 import { vaultRoot } from './settings/app-settings.js'
+import { errorMessage } from './text.js'
 import { directoryGone, markWorktreeGone, workingDirectoryMissing } from './worktrees/gone.js'
 
 /**
@@ -45,7 +47,7 @@ export function conversationWorkspace(db: Db, conversationId: string, userId: st
 
   if (!row) throw notFound('conversation_not_found', 'Conversation not found.')
   if (row.conversation.projectId === null) throw noWorkspace()
-  if (row.ownerId !== userId && row.visibility !== 'shared') {
+  if (!canSeeProject(row, userId)) {
     throw notFound('conversation_not_found', 'Conversation not found.')
   }
   const cwd = resolveConversationCwd(db, row.conversation)
@@ -73,11 +75,7 @@ export function noWorkspace(): HttpError {
  * `conversationWorkspace` pour le panneau en vue projet, où aucun fil n'existe.
  */
 export function projectWorkspace(db: Db, projectId: string, userId: string): string {
-  const row = db.select().from(projects).where(eq(projects.id, projectId)).get()
-  if (!row || (row.ownerId !== userId && row.visibility !== 'shared')) {
-    throw notFound('project_not_found', 'Project not found.')
-  }
-  return row.workspacePath
+  return requireVisibleProject(db, projectId, userId).workspacePath
 }
 
 /**
@@ -95,7 +93,7 @@ export function worktreeWorkspace(db: Db, worktreeId: string, userId: string): s
     .innerJoin(projects, eq(projects.id, worktrees.projectId))
     .where(eq(worktrees.id, worktreeId))
     .get()
-  if (!row || (row.ownerId !== userId && row.visibility !== 'shared')) {
+  if (!row || !canSeeProject(row, userId)) {
     throw notFound('worktree_not_found', 'Worktree not found.')
   }
   const { worktree } = row
@@ -105,6 +103,13 @@ export function worktreeWorkspace(db: Db, worktreeId: string, userId: string): s
     throw workingDirectoryMissing(worktree.path)
   }
   return worktree.path
+}
+
+/** Le répertoire de chaque portée du panneau, pour ce compte. */
+export const WORKSPACE_OF: Record<WorkspaceScopeKind, (db: Db, id: string, userId: string) => string> = {
+  conversation: conversationWorkspace,
+  project: projectWorkspace,
+  worktree: worktreeWorkspace,
 }
 
 /**
@@ -127,6 +132,11 @@ export function projectCwd(
 
   const worktree = db.select().from(worktrees).where(eq(worktrees.id, worktreeId)).get()
   if (!worktree || worktree.projectId !== projectId || worktree.removedAt) {
+    throw notFound('worktree_not_found', 'Worktree not found.')
+  }
+  // Parti par git sans que Solera l'ait encore constaté : retiré de même, et marqué.
+  if (directoryGone(worktree.path)) {
+    markWorktreeGone(db, worktree.id)
     throw notFound('worktree_not_found', 'Worktree not found.')
   }
   return worktree.path
@@ -273,7 +283,7 @@ export async function createEntry(
   } catch (err) {
     throw new HttpError(400, 'create_failed', 'Could not create {name}: {reason}.', {
       name,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 
@@ -336,7 +346,7 @@ export async function writeUpload(
     if (onTooLarge()) tooLarge()
     throw new HttpError(400, 'upload_failed', 'Could not write {path}: {reason}.', {
       path: relativePath,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 }
@@ -371,7 +381,7 @@ export async function moveEntry(root: string, from: string, to: string): Promise
     throw new HttpError(400, 'move_failed', 'Could not move {from} to {to}: {reason}.', {
       from,
       to,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 }
@@ -450,7 +460,7 @@ export async function copyEntry(root: string, from: string, toParent: string): P
       }
       throw new HttpError(400, 'copy_failed', 'Could not copy {from}: {reason}.', {
         from,
-        reason: err instanceof Error ? err.message : String(err),
+        reason: errorMessage(err),
       })
     }
 
@@ -475,7 +485,7 @@ export async function deleteEntry(root: string, relativePath: string): Promise<v
   } catch (err) {
     throw new HttpError(400, 'delete_failed', 'Could not delete {path}: {reason}.', {
       path: relativePath,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 }
@@ -604,7 +614,7 @@ export async function listDirectory(root: string, relativePath: string): Promise
   } catch (err) {
     throw new HttpError(404, 'directory_unreadable', 'Directory {path} is unreadable: {reason}.', {
       path: relativePath,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: errorMessage(err),
     })
   }
 

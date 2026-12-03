@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process'
 import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, parse, relative, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { lockWorktreeForSolera } from '../../git.js'
+import { gitLine, gitVersionAtLeast } from '../../git/exec.js'
 import { hostPathOf } from './paths.js'
-
-const run = promisify(execFile)
 
 /**
  * Les liens d'un worktree, rendus relatifs (#151).
@@ -40,7 +37,8 @@ export async function relativizeWorktreeLinks(repo: string): Promise<void> {
   if (!common) return
   const admin = join(common, 'worktrees')
   const entries = await readdir(admin, { withFileTypes: true }).catch(() => [])
-  const backLinks = await readsRelativeBackLinks()
+  // Git lit un lien retour relatif à partir de 2.48 ; un plus ancien croirait le worktree périmé.
+  const backLinks = await gitVersionAtLeast(2, 48)
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const adminDir = join(admin, entry.name)
@@ -98,29 +96,7 @@ function onHost(link: string): string {
 }
 
 async function commonDir(repo: string): Promise<string | null> {
-  try {
-    const { stdout } = await run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      cwd: repo,
-      timeout: 10_000,
-      windowsHide: true,
-    })
-    return stdout.trim() || null
-  } catch {
-    return null
-  }
-}
-
-let relativeBackLinks: Promise<boolean> | null = null
-
-/** Git lit un lien retour relatif à partir de 2.48 ; un plus ancien croirait le worktree périmé. */
-function readsRelativeBackLinks(): Promise<boolean> {
-  relativeBackLinks ??= run('git', ['--version'], { timeout: 10_000, windowsHide: true })
-    .then(({ stdout }) => {
-      const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(stdout) ?? []).slice(1).map(Number)
-      return major > 2 || (major === 2 && minor >= 48)
-    })
-    .catch(() => false)
-  return relativeBackLinks
+  return gitLine(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
 }
 
 async function isFile(path: string): Promise<boolean> {

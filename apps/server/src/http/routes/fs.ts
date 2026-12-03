@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { browseQuerySchema, mkdirBodySchema, type FsEntryDto, type FsListingDto } from '@solera/protocol'
+import { errorMessage } from '../../text.js'
 import { badRequest, conflict, forbidden, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
@@ -137,7 +138,7 @@ export function registerFsRoutes(app: FastifyInstance): void {
     } catch (err) {
       throw badRequest('create_failed', 'Could not create {name}: {reason}.', {
         name: body.name,
-        reason: err instanceof Error ? err.message : String(err),
+        reason: errorMessage(err),
       })
     }
 

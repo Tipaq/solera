@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { and, count, eq, gte, inArray, isNull } from 'drizzle-orm'
 import {
   cardMoves,
@@ -20,6 +18,8 @@ import {
   type JournalEntryDto,
   type JournalRunStatus,
 } from '@solera/protocol'
+import { git, gitLine } from './git/exec.js'
+import { clip } from './text.js'
 
 /**
  * Le Journal, assemblé à la lecture depuis les sept endroits où la matière vit déjà.
@@ -35,8 +35,6 @@ import {
  * base, git et le disque, et qu'une route doit rester la couche qui vérifie des droits
  * et sérialise — pas celle qui orchestre sept lectures.
  */
-
-const run = promisify(execFile)
 
 /**
  * Plus court que celui de la vue Git : ici le `git log` est borné par une fenêtre de
@@ -77,7 +75,7 @@ function firstLine(body: string): string {
     .map((raw) => raw.replace(/^[\s>#*-]*(?:\[[ x]\]\s*)?/, '').trim())
     .find((raw) => raw.length > 0)
   if (!line) return ''
-  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line
+  return clip(line, TITLE_MAX)
 }
 
 /**
@@ -363,18 +361,11 @@ async function readMerges(
 ): Promise<JournalEntryDto[] | null> {
   let stdout: string
   try {
-    const result = await run(
-      'git',
-      [
-        'log',
-        '--merges',
-        '--first-parent',
-        `--since=${new Date(since).toISOString()}`,
-        `--format=${LOG_FORMAT}`,
-      ],
-      { cwd: project.workspacePath, timeout: GIT_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024 },
+    stdout = await git(
+      project.workspacePath,
+      ['log', '--merges', '--first-parent', `--since=${new Date(since).toISOString()}`, `--format=${LOG_FORMAT}`],
+      { timeout: GIT_TIMEOUT_MS },
     )
-    stdout = result.stdout
   } catch {
     return null
   }
@@ -454,15 +445,8 @@ function cardsByBranch(db: Db, projectId: string, branches: string[]): Map<strin
 async function countCommits(cwd: string, hashes: string[]): Promise<Map<string, number>> {
   const counted = await Promise.all(
     hashes.map(async (hash) => {
-      try {
-        const { stdout } = await run('git', ['rev-list', '--count', `${hash}^1..${hash}^2`], {
-          cwd,
-          timeout: GIT_TIMEOUT_MS,
-        })
-        return [hash, Number(stdout.trim())] as const
-      } catch {
-        return [hash, Number.NaN] as const
-      }
+      const count = await gitLine(cwd, ['rev-list', '--count', `${hash}^1..${hash}^2`], { timeout: GIT_TIMEOUT_MS })
+      return [hash, count === null ? Number.NaN : Number(count)] as const
     }),
   )
   return new Map(counted.filter(([, total]) => Number.isFinite(total)))

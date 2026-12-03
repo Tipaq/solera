@@ -50,7 +50,7 @@ export function claudeIdentity(cli: CliLauncher): ClaudeIdentify {
   }
 }
 
-export function emailFrom(stdout: string): string | null {
+function emailFrom(stdout: string): string | null {
   try {
     const parsed = JSON.parse(stdout) as { loggedIn?: unknown; email?: unknown }
     if (parsed.loggedIn !== true || typeof parsed.email !== 'string' || !parsed.email.includes('@')) return null

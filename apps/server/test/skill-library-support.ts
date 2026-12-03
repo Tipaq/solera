@@ -8,7 +8,7 @@ import multipart from '@fastify/multipart'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerSkillLibraryRoutes } from '../src/http/routes/skill-library.js'
 import { registerSkillSourceRoutes } from '../src/http/routes/skill-sources.js'
@@ -52,7 +52,7 @@ export async function http(t: TestContext, version = 'dev') {
   registerErrorHandler(app)
   const config = {
     skills: { library: true },
-    paths: { skillLibrary: h.root, skillSourcesCache: join(h.dir, 'sources'), data: h.dir, database: join(h.dir, 'test.sqlite') },
+    paths: { ...dataPaths(h.dir), skillLibrary: h.root, skillSourcesCache: join(h.dir, 'sources'), database: join(h.dir, 'test.sqlite') },
   } as Config
   registerSkillLibraryRoutes(app, { db: h.db, config }, h.library)
   registerSkillSourceRoutes(app, { db: h.db, config }, h.library, h.sources)

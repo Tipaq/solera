@@ -24,6 +24,7 @@ import {
   type SoleraEvent,
   type ToolPresentation,
 } from '@solera/protocol'
+import { errorMessage } from '../../text.js'
 import { AcpClient, AcpRpcError } from '../acp/client.js'
 import { CLIENT_INFO } from '../codex/client-info.js'
 import type { PendingInteractions } from '../interactions.js'
@@ -279,7 +280,7 @@ export class GrokRunner implements AgentRunner {
       onNotification: (method, params) => {
         try { this.onNotification(method, params) }
         catch (error) {
-          this.notice('translation_failed', `Impossible de lire la notification Grok ${method} : ${error instanceof Error ? error.message : String(error)}`, 'warning', params)
+          this.notice('translation_failed', `Impossible de lire la notification Grok ${method} : ${errorMessage(error)}`, 'warning', params)
         }
       },
       onRequest: (method, params) => this.onRequest(method, params),
@@ -960,7 +961,7 @@ export class GrokRunner implements AgentRunner {
       this.ctx.emit({
         type: 'error',
         code: 'turn_failed',
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
         recoverable: true,
       })
       this.endTurn('failed', undefined, null, turn)
@@ -1057,7 +1058,7 @@ export class GrokRunner implements AgentRunner {
       (err: unknown) => {
         if (!this.client) return
         this.compacting = null
-        this.notice('compaction_failed', `La compaction a échoué : ${err instanceof Error ? err.message : String(err)}`, 'warning')
+        this.notice('compaction_failed', `La compaction a échoué : ${errorMessage(err)}`, 'warning')
         settle()
       },
     )
@@ -1117,7 +1118,7 @@ export class GrokRunner implements AgentRunner {
   async reloadSkillLibrary(): Promise<void> {
     if (!this.client) return
     await this.client.request('_x.ai/plugins/reload', { sessionId: this.sessionId }).catch((err: unknown) => {
-      process.stderr.write(`[grok ${this.conversationId}] relecture des skills impossible : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[grok ${this.conversationId}] relecture des skills impossible : ${errorMessage(err)}\n`)
     })
   }
 

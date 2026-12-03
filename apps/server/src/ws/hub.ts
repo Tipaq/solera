@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
-import type { Db } from '@solera/db'
 import {
   CATCHUP_THRESHOLD,
   HEARTBEAT_INTERVAL_MS,
   clientMessageSchema,
   type ServerMessage,
+  type WorkspaceScopeKind,
 } from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
 import type { Notifications } from '../notifications/dispatcher.js'
@@ -14,74 +14,9 @@ import type { AppContext } from '../http/context.js'
 import { canReadConversation } from '../conversations/scope.js'
 import { readConversationState } from '../conversations/state.js'
 import { watchDirectory } from '../tree-watch.js'
-import { conversationWorkspace, projectWorkspace, resolveInside, worktreeWorkspace } from '../workspace.js'
+import { resolveInside, WORKSPACE_OF } from '../workspace.js'
 
-/**
- * Routes dont le succès change ce que la sidebar des autres onglets affiche.
- *
- * Le socket ne poussait que des statuts : une session supprimée, renommée ou rangée
- * depuis un onglet restait affichée dans les autres jusqu'au rechargement. Une session
- * créée ailleurs, elle, finissait par apparaître, mais seulement parce que son premier
- * statut trahissait un identifiant inconnu.
- *
- * Toutes changent la liste pour tout le monde. Il y avait une seconde portée, `personal`,
- * qui ne prévenait que les onglets du compte appelant — elle n'existait que pour les
- * favoris, qui ont quitté la colonne, et avec eux leurs routes. Le curseur de lecture
- * n'y figure pas : il avance toutes les deux secondes pendant un tour, et chaque onglet
- * relirait la liste à ce rythme.
- *
- * Le planificateur et les webhooks créent sans passer par une route : le premier statut
- * de la session suffit alors à la révéler.
- */
-export const LIST_ROUTES = new Set([
-  'POST /api/projects/:id/conversations',
-  // Les fils libres : ouvrir, et ranger après coup. Sans elles, un fil né dans un onglet
-  // ou rangé depuis le téléphone restait là où il était dans les autres.
-  'POST /api/conversations',
-  'POST /api/conversations/:id/project',
-  'POST /api/v1/projects/:id/tasks',
-  'POST /api/projects/:id/claude-sessions/:sessionId/import',
-  'POST /api/conversations/:id/fork',
-  'PATCH /api/conversations/:id',
-  'DELETE /api/conversations/:id',
-  'POST /api/projects',
-  'POST /api/projects/order',
-  'PATCH /api/projects/:id',
-  'DELETE /api/projects/:id',
-  'POST /api/projects/:id/schedules',
-  'PATCH /api/schedules/:id',
-  'DELETE /api/schedules/:id',
-  'POST /api/schedules/:id/run',
-  'POST /api/schedules/:id/check/approve',
-  'POST /api/projects/:id/actions',
-  'PATCH /api/actions/:id',
-  'POST /api/actions/:id/approve',
-  'DELETE /api/actions/:id',
-  // Un rangement de carte accordé : la liste des conversations porte la colonne de la
-  // carte rattachée, et le board d'un autre onglet la montre aussi.
-  'POST /api/conversations/:id/card-filings/:requestId',
-])
-
-/**
- * Les routes qui tranchent une demande d'agent attendant une personne : la section
- * « À décider » des autres onglets se relit. La réponse à une décision n'y est pas, le
- * module des décisions le signale lui-même, comme le daemon pour les dépôts.
- */
-export const AWAITING_ROUTES = new Set([
-  'POST /api/conversations/:id/filings/:requestId',
-  'POST /api/conversations/:id/card-filings/:requestId',
-])
-
-type TreeScope = 'conversation' | 'project' | 'worktree'
-
-/** Le dossier suivi par l'explorateur, par portée : les résolveurs des routes du panneau. */
-const WORKSPACE_OF: Record<TreeScope, (db: Db, id: string, userId: string) => string> = {
-  conversation: conversationWorkspace,
-  project: projectWorkspace,
-  worktree: worktreeWorkspace,
-}
-
-const NOT_FOUND: Record<TreeScope, { code: string; message: string }> = {
+const NOT_FOUND: Record<WorkspaceScopeKind, { code: string; message: string }> = {
   conversation: { code: 'conversation_not_found', message: 'Conversation not found.' },
   project: { code: 'project_not_found', message: 'Project not found.' },
   worktree: { code: 'worktree_not_found', message: 'Worktree not found.' },
@@ -233,7 +168,7 @@ class Connection {
    * d'une conversation dont aucune session ne tourne. Le droit de lecture est revérifié
    * à chaque déclaration, comme pour le statut, plutôt que retenu du premier appel.
    */
-  watchTree(scope: TreeScope, id: string, paths: string[]): void {
+  watchTree(scope: WorkspaceScopeKind, id: string, paths: string[]): void {
     // Les trois portées partagent la même table : leurs identifiants ne peuvent pas se
     // confondre, mais la clé le dit quand même.
     const key = `${scope}:${id}`
@@ -391,28 +326,26 @@ export async function registerWebSocketHub(
     },
   })
 
-  sessions.statusBus.on('status', (update: StatusBroadcast) => {
+  sessions.statusBus.on('status', (update) => {
     for (const connection of connections) connection.notifyStatus(update)
   })
 
-  // Les listes que le daemon change de son côté : une carte ou un projet créés par un
-  // agent, une conversation rangée. `lists-changed` ne vient que d'un hook indexé sur des
-  // URL de routes, que le daemon ne traverse pas.
-  sessions.statusBus.on('lists', ({ conversationId }: { conversationId: string }) => {
+  // Une liste a changé, par une route ou par le daemon : une conversation créée ou rangée,
+  // un projet, une tâche planifiée, une action. Tous les onglets relisent, ou seulement
+  // ceux qui peuvent lire le fil nommé. Le curseur de lecture n'émet pas : il avance
+  // toutes les deux secondes pendant un tour, et chaque onglet relirait à ce rythme.
+  sessions.statusBus.on('lists', ({ conversationId }) => {
     for (const connection of connections) connection.notifyListsChanged(conversationId)
   })
 
   // Une demande qui attend une personne a été déposée ou close : décision, rangement.
-  sessions.statusBus.on('awaiting', ({ userIds }: { userIds: string[] }) => {
+  sessions.statusBus.on('awaiting', ({ userIds }) => {
     for (const connection of connections) connection.notifyAwaiting(userIds)
   })
 
-  sessions.statusBus.on(
-    'title',
-    ({ conversationId, title }: { conversationId: string; title: string }) => {
-      for (const connection of connections) connection.notifyTitle(conversationId, title)
-    },
-  )
+  sessions.statusBus.on('title', ({ conversationId, title }) => {
+    for (const connection of connections) connection.notifyTitle(conversationId, title)
+  })
 
   app.get('/api/ws', { websocket: true }, (socket, request) => {
     // Le hook d'authentification a déjà résolu la session à partir du cookie.
@@ -461,21 +394,6 @@ export async function registerWebSocketHub(
       connection.close()
       connections.delete(connection)
     })
-  })
-
-  // Posé après les routes et pourtant appliqué à toutes : Fastify assemble les hooks
-  // d'une route au démarrage, pas à sa déclaration.
-  app.addHook('onResponse', async (request, reply) => {
-    const route = `${request.method} ${request.routeOptions.url}`
-    // Avant le filtre des erreurs : un rangement de cartes devenu impossible répond 400
-    // et n'en est pas moins clos. Tous les onglets, et non ceux de l'appelant : relire
-    // une liste qui n'a pas bougé ne coûte qu'une requête.
-    if (AWAITING_ROUTES.has(route)) {
-      for (const connection of connections) connection.notifyAwaiting(null)
-    }
-    if (reply.statusCode >= 400) return
-    if (!LIST_ROUTES.has(route)) return
-    for (const connection of connections) connection.notifyListsChanged()
   })
 
   // Sur mobile, un socket tué par la mise en veille reste ouvert côté serveur sans

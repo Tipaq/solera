@@ -1,4 +1,5 @@
 import type { SoleraEvent } from '@solera/protocol'
+import { serverLog } from '../logger.js'
 import type { RunnerContext } from './types.js'
 
 type ErrorEvent = Extract<SoleraEvent, { type: 'error' }>
@@ -23,7 +24,7 @@ export function journalDeath(ctx: Pick<RunnerContext, 'emit'>, error: ErrorEvent
     if (error) ctx.emit(error)
     ctx.emit({ type: 'session.ended', reason: 'interrupted' })
   } catch (err) {
-    console.error('solera: fin de session non journalisée', err)
+    serverLog().error({ err }, 'fin de session non journalisée')
   }
 }
 

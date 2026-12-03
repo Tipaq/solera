@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { TerminalDto } from '@solera/protocol'
 import { ActionRunner, createAction } from '../src/actions/actions.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { hostEnvironment } from '../src/environments/host.js'
 import { Environments } from '../src/environments/environments.js'
 import { registerErrorHandler } from '../src/http/errors.js'
@@ -35,7 +35,7 @@ async function harness(t: TestContext) {
   }).run()
 
   const config = {
-    paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
   } as unknown as Config
   const managers: TerminalManager[] = []

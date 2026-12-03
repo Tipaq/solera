@@ -71,7 +71,7 @@ export async function listNotePaths(root: string): Promise<string[]> {
 }
 
 /** Le chemin d'une note tel que l'index le nomme : relatif, en séparateurs posix. */
-export function toVaultPath(root: string, absolute: string): string {
+function toVaultPath(root: string, absolute: string): string {
   return relative(root, absolute).split(sep).join(posix.sep)
 }
 

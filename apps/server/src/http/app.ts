@@ -51,9 +51,9 @@ import type { ClaudeIdentify } from '../claude-accounts/identity.js'
 import { registerCodexAccountRoutes } from './routes/codex-accounts.js'
 import { registerGrokAccountRoutes } from './routes/grok-accounts.js'
 import { CloneJobs } from '../clone-jobs.js'
-import { RepoCatalog } from '../git-credentials/catalog.js'
-import { ForgeClient } from '../git-credentials/forges.js'
-import type { GitCredentialStore } from '../git-credentials/store.js'
+import { RepoCatalog } from '../git-credential/catalog.js'
+import { ForgeClient } from '../git-credential/forges.js'
+import type { GitCredentialStore } from '../git-credential/store.js'
 import type { ClaudeAccountStore } from '../claude-accounts/store.js'
 import type { ClaudeLoginService } from '../claude-accounts/login.js'
 import type { CodexAccountHomes } from '../codex-accounts/homes.js'
@@ -181,7 +181,7 @@ export async function buildApp(
 
   registerHealthRoutes(app)
   registerAuthRoutes(app, ctx)
-  registerProjectRoutes(app, ctx, attachments, new CloneJobs(), terminals, registry, sessions.environments)
+  registerProjectRoutes(app, ctx, attachments, new CloneJobs(), terminals, registry, sessions.environments, sessions.statusBus)
   registerConversationRoutes(app, ctx, log, sessions, registry, attachments, webhooks, cardClosure)
   registerCheckpointRoutes(app, ctx, sessions)
   registerSessionMessageRoutes(app, ctx, relay)

@@ -9,7 +9,7 @@ import { launchOf } from '../../agents/launch.js'
 const run = promisify(execFile)
 
 /** La version de `@devcontainers/cli` que Solera installe quand le poste n'en a pas. */
-export const DEVCONTAINER_CLI = { package: '@devcontainers/cli', version: '0.90.0' }
+const DEVCONTAINER_CLI = { package: '@devcontainers/cli', version: '0.90.0' }
 
 /** Un `up` qui construit une image peut durer : au-delà, on le dit perdu. */
 const UP_TIMEOUT_MS = 30 * 60 * 1000
@@ -63,7 +63,7 @@ interface InspectedContainer {
   Mounts?: Array<{ Type?: string; Source?: string; Destination?: string }> | null
 }
 
-export function containerDescriptionOf(inspected: InspectedContainer): ContainerDescription {
+function containerDescriptionOf(inspected: InspectedContainer): ContainerDescription {
   const env: Record<string, string> = {}
   for (const entry of inspected.Config?.Env ?? []) {
     const at = entry.indexOf('=')
@@ -81,7 +81,7 @@ export function containerDescriptionOf(inspected: InspectedContainer): Container
 }
 
 /** Docker ou le CLI `devcontainer` manque : on dit quoi installer. */
-export class ToolMissingError extends Error {
+class ToolMissingError extends Error {
   constructor(
     readonly tool: 'docker' | 'devcontainer',
     message: string,

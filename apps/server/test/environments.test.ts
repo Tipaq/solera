@@ -24,7 +24,7 @@ import { OpencodeServer } from '../src/agents/opencode/server.js'
 import type { RunnerContext } from '../src/agents/types.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
@@ -218,7 +218,7 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  registerProjectRoutes(app, { db, config: { paths: { data: dir } } as Config }, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager)
+  registerProjectRoutes(app, { db, config: { paths: dataPaths(dir) } as Config }, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager)
   t.after(() => app.close())
 
   const read = await app.inject({ method: 'GET', url: '/api/projects/project/environments' })
@@ -248,7 +248,7 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
       request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
     })
     registerErrorHandler(scoped)
-    registerProjectRoutes(scoped, { db, config: { paths: { data: dir } } as Config }, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager, undefined, new Environments(db, null, confinement))
+    registerProjectRoutes(scoped, { db, config: { paths: dataPaths(dir) } as Config }, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager, undefined, new Environments(db, null, confinement))
     t.after(() => scoped.close())
     db.update(projects).set({ environmentWhere: 'devcontainer', autonomousConfined: false }).run()
     return scoped.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: HOST_ENVIRONMENT, autonomousConfined: true } })
@@ -379,7 +379,7 @@ test("la détection d'un CLI se fait dans l'environnement", async (t) => {
 test('un terminal se lance par le pty du fournisseur', async (t) => {
   const { dir } = await database(t)
   const terminals = new TerminalManager({
-    paths: { data: join(dir, 'data'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
   } as unknown as Config)
   t.after(() => terminals.shutdown())

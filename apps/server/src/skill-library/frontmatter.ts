@@ -19,7 +19,7 @@ export interface SkillMarkdown {
   body: string
 }
 
-export class SkillMarkdownError extends Error {
+class SkillMarkdownError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'SkillMarkdownError'
@@ -50,7 +50,7 @@ export function parseSkillMarkdown(text: string): SkillMarkdown {
  * officiels. Elle n'appartient pas au corps, que `parseSkillMarkdown` rend sans elle :
  * relire puis réécrire un skill n'en ajoute donc pas une à chaque passage.
  */
-export function serializeSkillMarkdown(document: Document, body: string): string {
+function serializeSkillMarkdown(document: Document, body: string): string {
   // `lineWidth: 0` : une description longue reste sur une ligne au lieu d'être pliée en
   // bloc, ce qui la garde lisible pour qui ouvre le fichier à la main.
   const frontmatter = document.toString({ lineWidth: 0 })

@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import webpush from 'web-push'
 import { pushSubscriptions, type Db } from '@solera/db'
 import type { PushDeliveryDto, PushDeviceDto, PushPayload, PushServiceKind, PushTestDto } from '@solera/protocol'
+import { errorMessage } from '../text.js'
 
 /**
  * Notifications Web Push.
@@ -19,8 +19,6 @@ import type { PushDeliveryDto, PushDeviceDto, PushPayload, PushServiceKind, Push
  * reviendrait à n'être lu par personne. Qui reçoit quoi, d'un toast ou d'une
  * notification système, se décide en amont, dans `notifications/dispatcher.ts`.
  */
-
-const KEYS_FILE = 'vapid.json'
 
 /**
  * Sujet VAPID de repli. Le protocole exige un `mailto:` ou une URL par lequel le service
@@ -68,8 +66,7 @@ interface VapidKeys {
 }
 
 /** Lit la paire de clés de l'instance, en la créant au premier démarrage. */
-function loadOrCreateKeys(dataDir: string): VapidKeys {
-  const path = join(dataDir, KEYS_FILE)
+function loadOrCreateKeys(path: string): VapidKeys {
 
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<VapidKeys>
@@ -112,11 +109,12 @@ export class PushService {
 
   constructor(
     private readonly db: Db,
-    dataDir: string,
+    /** `paths.vapidKeys` */
+    keysPath: string,
     /** `server.publicUrl` : sujet préféré au repli quand l'abonnement n'en a pas. */
     private readonly publicUrl = '',
   ) {
-    this.keys = loadOrCreateKeys(dataDir)
+    this.keys = loadOrCreateKeys(keysPath)
     this.publicKey = this.keys.publicKey
   }
 
@@ -309,5 +307,5 @@ function pushFailureReason(err: unknown): string {
     }
     return body.trim().slice(0, 200)
   }
-  return (err instanceof Error ? err.message : String(err)).slice(0, 200)
+  return (errorMessage(err)).slice(0, 200)
 }
