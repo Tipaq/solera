@@ -96,7 +96,7 @@ export class Environments {
       throw new EnvironmentUnavailableError(environment, 'Only a project session can run in a dev container.')
     }
     try {
-      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath }, need, environment.confined)
+      if (this.pods) await this.pods.prepare({ id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) }, need, environment.confined)
       else await this.devcontainers!.prepare({ id: projectId, workspacePath }, need, environment.confined)
     } catch (err) {
       throw unavailable(environment, err)
@@ -226,6 +226,11 @@ export class Environments {
   /** L'environnement d'un terminal, à préparer avant `forTerminal`. */
   terminalEnvironment(projectId: string, conversationId: string | null): ExecutionEnvironment {
     return conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+  }
+
+  /** La mémoire du pod réglée dans le projet (#310) ; null : le défaut du chart. */
+  podMemoryOf(projectId: string): number | null {
+    return this.db.select({ limit: projects.podMemoryLimit }).from(projects).where(eq(projects.id, projectId)).get()?.limit ?? null
   }
 
   private workspaceOf(projectId: string): string | null {

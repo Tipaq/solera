@@ -98,9 +98,15 @@ export interface SystemLoadDto {
   cores: number
   /** Charge moyenne sur 1, 5 et 15 minutes, au sens de `uptime`. */
   load: [number, number, number]
+  /** La machine, ou la limite du cgroup du serveur (son pod, son conteneur) si elle est plus basse. */
   memoryTotal: number
-  /** Ce que le noyau peut rendre sans swapper (`MemAvailable`), pas seulement le libre. */
+  /**
+   * Ce que le noyau peut rendre sans swapper (`MemAvailable`), pas seulement le libre ;
+   * sous une limite de cgroup, ce qui en reste, cache de fichiers inactif compris.
+   */
   memoryAvailable: number
+  /** `memoryTotal` est la limite du conteneur de Solera, pas la machine. */
+  memoryLimited: boolean
   swapTotal: number
   swapFree: number
 }
@@ -167,6 +173,11 @@ export interface ServiceEnvironmentDto {
   /** Comme pour un processus : part d'un cœur. Null tant qu'on ne l'a pas mesurée. */
   cpu: number | null
   memoryBytes: number | null
+  /**
+   * La limite au-delà de laquelle il tombe, quand il en a une : celle du conteneur `dev`
+   * du pod d'un projet (#310), à laquelle `memoryBytes` se compare. Null sinon.
+   */
+  memoryLimitBytes: number | null
   /** Ce qu'il a écrit : la couche du conteneur, ou le home et le tmp privés du bac à sable. */
   diskBytes: number | null
   /** L'image sur laquelle le conteneur est construit, partagée avec d'autres. */
@@ -193,6 +204,17 @@ export function environmentServiceId(
 ): string {
   if (target.kind === 'devcontainer') return `devcontainer:${target.projectId}`
   return 'conversationId' in target ? `sandbox:session:${target.conversationId}` : `sandbox:terminal:${target.terminalId}`
+}
+
+/**
+ * La part de sa limite au-delà de laquelle un environnement est près de tomber : celle
+ * de l'alerte `ContainerMemoryNearLimit` du cluster (85 %), pour que Services prévienne
+ * en même temps qu'elle.
+ */
+export const MEMORY_NEAR_LIMIT = 0.85
+
+export function nearMemoryLimit(used: number | null, limit: number | null): boolean {
+  return used !== null && limit !== null && limit > 0 && used >= limit * MEMORY_NEAR_LIMIT
 }
 
 /** Le journal d'un environnement : son dernier démarrage, puis la sortie du conteneur. */

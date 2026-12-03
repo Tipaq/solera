@@ -228,7 +228,12 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     choices: new Environments(db).choices('project'),
     suggested: null,
     autonomousConfined: false,
+    // Hors d'un cluster, pas de pod : le réglage de sa mémoire se cache, et se refuse.
+    podMemory: null,
   })
+  const podMemory = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { podMemoryLimit: 2 * 1024 ** 3 } })
+  assert.equal(podMemory.statusCode, 409)
+  assert.equal(podMemory.json<{ error: { code: string } }>().error.code, 'pod_memory_outside_cluster')
 
   const host = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: HOST_ENVIRONMENT } })
   assert.equal(host.statusCode, 200, host.body)

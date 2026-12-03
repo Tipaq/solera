@@ -75,7 +75,16 @@ export interface ProjectEnvironmentsDto {
    * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas (#146) ?
    */
   autonomousConfined: boolean
+  /**
+   * La mémoire du pod du projet, quand Solera tourne dans Kubernetes (#310) : celle que
+   * le projet a réglée (null : le défaut), le défaut et le plafond, en octets. Null hors
+   * d'un cluster : le réglage n'y a pas d'objet, et se cache.
+   */
+  podMemory: { limit: number | null; default: number; max: number } | null
 }
+
+/** La plus petite mémoire qu'un projet peut donner à son pod : de quoi loger une session. */
+export const POD_MEMORY_MIN = 512 * 1024 ** 2
 
 /**
  * Le `devcontainer.json` d'un projet, tel que ses réglages le montrent (#143) : celui du

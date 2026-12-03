@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `pod_memory_limit` integer;

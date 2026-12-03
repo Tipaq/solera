@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
+import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
 import { containerHomes, managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
@@ -16,10 +17,13 @@ import { KubeApi, KubeError } from './api.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
+  bytesOfQuantity,
+  devMemoryOf,
   INSTANCE_LABEL,
   podDevcontainerOf,
   podManifest,
   podNameOf,
+  POD_CONTAINER,
   POD_UID,
   PROJECT_LABEL,
   resolveContainerEnv,
@@ -31,6 +35,8 @@ import {
 interface Project {
   id: string
   workspacePath: string
+  /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. */
+  memoryLimit?: number | null
 }
 
 /** Les réglages propres au cluster, lus de l'environnement du serveur, que le chart pose. */
@@ -42,7 +48,12 @@ export interface PodSettings {
   workspaceDir: string
   workspaceClaim: string
   dataClaim: string
-  memory: { request: string; limit: string }
+  /**
+   * La mémoire des pods, en octets (#310) : ce que le conteneur `dev` réserve au plus, la
+   * limite d'un projet qui n'a rien réglé, et la plus haute qu'un projet peut demander,
+   * celle du LimitRange du namespace.
+   */
+  memory: { request: number; limit: number; max: number }
   /**
    * Le tag Tailscale des aperçus (#309) ; null sans aperçu sur le tailnet. Il doit
    * figurer dans les tagOwners de l'ACL, au nom de l'opérateur.
@@ -63,15 +74,22 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     workspaceDir: env.SOLERA_ENVS_WORKSPACE_DIR || join(homedir(), 'workspace'),
     workspaceClaim: 'solera-workspace',
     dataClaim: 'solera-data',
-    memory: { request: env.SOLERA_ENVS_MEMORY_REQUEST || '512Mi', limit: env.SOLERA_ENVS_MEMORY_LIMIT || '4Gi' },
+    memory: podMemorySettingsOf(env),
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
   }
+}
+
+/** La mémoire des pods selon le chart ; une valeur illisible prend son défaut, et la limite ne dépasse pas le plafond. */
+function podMemorySettingsOf(env: NodeJS.ProcessEnv): PodSettings['memory'] {
+  const read = (value: string | undefined, fallback: string) => bytesOfQuantity(value || fallback) ?? bytesOfQuantity(fallback)!
+  const max = read(env.SOLERA_ENVS_MEMORY_MAX, '8Gi')
+  return { request: read(env.SOLERA_ENVS_MEMORY_REQUEST, '512Mi'), limit: Math.min(read(env.SOLERA_ENVS_MEMORY_LIMIT, '4Gi'), max), max }
 }
 
 /** Ce que l'API dit d'un pod, réduit à ce qu'on lit. */
 export interface PodObject {
   metadata: { name: string; uid?: string; labels?: Record<string, string>; deletionTimestamp?: string }
-  spec?: { containers?: { volumeMounts?: { subPath?: string }[] }[] }
+  spec?: { containers?: { name?: string; volumeMounts?: { subPath?: string }[]; resources?: { limits?: { memory?: string } } }[] }
   status?: {
     phase?: string
     startTime?: string
@@ -84,6 +102,15 @@ export interface PodObject {
     }[]
   }
 }
+
+/** La limite, l'usage et `memory.stat` du cgroup du conteneur, puis ses sockets, séparés par `---`. */
+const USAGE_SCRIPT = [
+  'c=/sys/fs/cgroup',
+  'if [ -f $c/memory.current ]; then l=$c/memory.max u=$c/memory.current s=$c/memory.stat',
+  'else l=$c/memory/memory.limit_in_bytes u=$c/memory/memory.usage_in_bytes s=$c/memory/memory.stat; fi',
+  'cat $l 2>/dev/null; echo ---; cat $u 2>/dev/null; echo ---; cat $s 2>/dev/null; echo ---',
+  'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null',
+].join('\n')
 
 /** Le délai laissé au premier démarrage, tirage de l'image compris. */
 const START_TIMEOUT_MS = 10 * 60 * 1000
@@ -144,6 +171,16 @@ export class PodEnvironments {
 
   podName(projectId: string): string {
     return podNameOf(this.instance, projectId)
+  }
+
+  /** La mémoire qu'un projet peut donner à son pod : son défaut et son plafond, en octets (#310). */
+  get memory(): { default: number; max: number } {
+    return { default: this.settings.memory.limit, max: this.settings.memory.max }
+  }
+
+  /** Le budget du pod d'un projet : son réglage, ramené au plafond, sinon le défaut du chart. */
+  private memoryBudgetOf(project: Project): number {
+    return Math.min(project.memoryLimit ?? this.settings.memory.limit, this.settings.memory.max)
   }
 
   /** Le projet a-t-il un `devcontainer.json`, le sien ou celui de Solera ? */
@@ -268,17 +305,22 @@ export class PodEnvironments {
     }
   }
 
-  /** La mémoire du conteneur (cgroup v2, sinon v1) et ses tables de sockets, pour Services. */
-  async usage(podName: string): Promise<{ memoryBytes: number | null; tcp: string }> {
+  /**
+   * La mémoire du conteneur `dev` (cgroup v2, sinon v1) et ses tables de sockets, pour
+   * Services et pour l'admission d'une session (#310). La mémoire est celle de travail,
+   * cache de fichiers inactif retiré, comme le kubelet la compte. Les conteneurs des
+   * services du pod ont leur propre cgroup : ils n'y figurent pas.
+   */
+  async usage(podName: string): Promise<{ memoryBytes: number | null; memoryLimitBytes: number | null; tcp: string }> {
     const result = await new PodEnvironment(this.bareRunning(podName), this.api).exec({
       command: '/bin/sh',
-      args: ['-c', 'cat /sys/fs/cgroup/memory.current 2>/dev/null || cat /sys/fs/cgroup/memory/memory.usage_in_bytes; echo ---; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null'],
+      args: ['-c', USAGE_SCRIPT],
       cwd: '/',
       timeoutMs: 10_000,
     })
-    const [memory = '', tcp = ''] = result.stdout.split('---\n')
-    const bytes = Number(memory.trim())
-    return { memoryBytes: Number.isFinite(bytes) && memory.trim() ? bytes : null, tcp }
+    const [limit = '', current = '', stat = '', tcp = ''] = result.stdout.split('---\n')
+    const memory = cgroupMemoryOf(limit, current, stat)
+    return { memoryBytes: memory?.workingSet ?? null, memoryLimitBytes: memory?.limit ?? null, tcp }
   }
 
   private async ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
@@ -342,7 +384,7 @@ export class PodEnvironments {
         devcontainer,
         workspace: { claim: this.settings.workspaceClaim, mount: this.workspaceMount(project) },
         data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
-        memory: this.settings.memory,
+        memory: devMemoryOf(this.memoryBudgetOf(project), [], this.settings.memory.request),
       })
       log(`Creating the pod ${name} from ${devcontainer.image} in ${this.namespace}`)
       try {
@@ -352,6 +394,11 @@ export class PodEnvironments {
       }
     } else {
       log(`Using the pod ${name}, already in ${this.namespace}`)
+      const running = existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.resources?.limits?.memory
+      const wanted = devMemoryOf(this.memoryBudgetOf(project), [], this.settings.memory.request).limit
+      if (running && bytesOfQuantity(running) !== bytesOfQuantity(wanted)) {
+        log(`This pod runs with ${running} of memory, and the project now asks for ${wanted}: restart it from Services to apply it.`)
+      }
     }
     const ready = await this.waitReady(name, log)
     this.homes.set(project.id, mountedHomes(ready))
