@@ -5,7 +5,8 @@ import { rename, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import type { IDisposable, IPty } from 'node-pty'
-import type { ExecutionEnvironment } from '@solera/protocol'
+import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { withoutHostBindings } from '../confined/plan.js'
 import { binaryName, containerCommandLine, LOOPBACK_HOSTS, passedEnv } from '../devcontainer/environment.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import type { ExecStream, KubeApi } from './api.js'
@@ -54,13 +55,20 @@ const LAUNCHER = '. "$0" && rm -f "$0" && echo $$ >"$1" && cd "$2" || exit 127; 
  * Partagé par toutes les sessions non confinées du projet : `close` ne fait rien.
  */
 export class PodEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = { where: 'devcontainer', confined: false }
+  readonly environment: ExecutionEnvironment
 
   constructor(
     private readonly pod: RunningPod,
     private readonly api: KubeApi,
     private readonly host: NodeJS.ProcessEnv = process.env,
-  ) {}
+    /**
+     * Le pod d'une session confinée (#312) : son environnement, et pas une variable qui
+     * mène à l'hôte (agent SSH, `XDG_*`, `CLAUDE_CONFIG_DIR`), même posée par Solera.
+     */
+    private readonly confined: ExecutionEnvironment | null = null,
+  ) {
+    this.environment = confined ?? DEVCONTAINER_ENVIRONMENT
+  }
 
   get podName(): string {
     return this.pod.name
@@ -229,7 +237,8 @@ export class PodEnvironment implements EnvironmentProvider {
     const id = randomUUID()
     const envFile = `/tmp/solera-${id}.env`
     const pidFile = `/tmp/solera-${id}.pid`
-    const env = { ...this.pod.env, ...passedEnv(request.env, this.host) }
+    const passed = passedEnv(request.env, this.host)
+    const env = { ...this.pod.env, ...(this.confined ? withoutHostBindings(passed) : passed) }
     const cwd = request.cwd ?? this.pod.workspace
     // La commande telle qu'elle tourne : un shell de l'hôte devient celui du pod.
     const command = containerCommandLine(request, tty, this.pod)

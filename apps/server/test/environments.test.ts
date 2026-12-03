@@ -29,6 +29,7 @@ import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
 import { Environments } from '../src/environments/environments.js'
+import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import { hostEnvironment } from '../src/environments/host.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
 import { registerErrorHandler } from '../src/http/errors.js'
@@ -133,6 +134,44 @@ test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a u
   assert.throws(() => environments.assertAvailable('project', { where: 'devcontainer', confined: true }), EnvironmentUnavailableError)
   assert.deepEqual(environments.ofProject('project'), HOST_ENVIRONMENT)
   assert.deepEqual(environments.ofProject('disparu'), HOST_ENVIRONMENT)
+})
+
+test("dans le cluster, une session confinée a son pod : dev container comme hôte, bwrap absent ou non (#312)", async (t) => {
+  const { db, dir } = await database(t)
+  const made: unknown[][] = []
+  const noted: unknown[] = []
+  const pods = (confinesHost: boolean) =>
+    ({
+      confinesHost,
+      available: () => true,
+      ephemeral: (...args: unknown[]) => {
+        made.push(args)
+        return { environment: args[0] }
+      },
+      prepareHostConfined: (need: unknown) => noted.push(need),
+    }) as unknown as PodEnvironments
+  const noBwrap = () => ({ unavailable: { code: 'confinement_userns' } }) as NativeConfinement
+  const scope = { workspaces: [dir], writable: [], readable: [], homeLinks: [], env: {} }
+
+  const environments = new Environments(db, null, noBwrap, pods(true))
+  assert.deepEqual(environments.choices('project'), [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT, DEVCONTAINER, DEVCONTAINER_CONFINED])
+  environments.assertAvailable('project', HOST_CONFINED_ENVIRONMENT)
+  assert.equal(environments.needsPreparation(HOST_CONFINED_ENVIRONMENT), true)
+  await environments.prepare(HOST_CONFINED_ENVIRONMENT, 'project', { cwd: dir })
+  assert.equal(noted.length, 1)
+  const agent = { kind: 'claude', binary: 'claude', version: '2.1.0' } as const
+  environments.provider(HOST_CONFINED_ENVIRONMENT, scope, 'project', agent)
+  environments.provider(DEVCONTAINER_CONFINED, scope, 'project')
+  // Le CLI passe au pod de la session qui l'a préparé, et à lui seul : rien pour un terminal.
+  assert.deepEqual(made.map(([environment, project, , passed]) => [environment, (project as { id: string } | null)?.id, passed]), [
+    [HOST_CONFINED_ENVIRONMENT, 'project', agent],
+    [DEVCONTAINER_CONFINED, 'project', undefined],
+  ])
+
+  // Sans l'image de Solera, l'hôte confiné reste à bwrap, qui dit pourquoi il manque.
+  const withoutImage = new Environments(db, null, noBwrap, pods(false))
+  assert.equal(withoutImage.needsPreparation(HOST_CONFINED_ENVIRONMENT), false)
+  assert.throws(() => withoutImage.assertAvailable('project', HOST_CONFINED_ENVIRONMENT), EnvironmentUnavailableError)
 })
 
 test('un terminal suit la session qui l’ouvre, et hors session le projet', async (t) => {

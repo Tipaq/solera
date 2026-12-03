@@ -8,6 +8,8 @@ import type { ComposeService, DevcontainerCompose } from './compose.js'
 export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by'
 export const INSTANCE_LABEL = 'solera.dev/instance'
 export const PROJECT_LABEL = 'solera.dev/project'
+/** Le pod éphémère d'une session ou d'un terminal confiné (#312), et son identifiant. */
+export const CONFINED_LABEL = 'solera.dev/confined'
 
 /** Le conteneur du pod, celui où tout se lance. */
 export const POD_CONTAINER = 'dev'
@@ -31,6 +33,16 @@ export interface ServiceContainerInfo {
 
 /** L'utilisateur des pods : celui à qui appartiennent les fichiers des volumes de Solera. */
 export const POD_UID = 1000
+
+/**
+ * Ce que ce serveur confine dans des pods (#312), d'après les variables que le chart
+ * pose : le dev container confiné dès qu'il tourne dans un cluster (sauf
+ * `SOLERA_ENVS=off`), l'hôte confiné s'il connaît aussi sa propre image.
+ */
+export function confinesInPods(env: NodeJS.ProcessEnv = process.env): { devcontainer: boolean; host: boolean } {
+  const inCluster = env.SOLERA_ENVS !== 'off' && !!env.KUBERNETES_SERVICE_HOST
+  return { devcontainer: inCluster, host: inCluster && !!env.SOLERA_ENVS_HOST_IMAGE }
+}
 
 /** Ce qu'un pod d'environnement lit de son `devcontainer.json`. */
 export interface PodDevcontainer {
@@ -177,16 +189,21 @@ export interface VolumeMount {
   readOnly: boolean
 }
 
-/** Ce qu'il faut pour écrire le pod d'un projet. */
+/** Ce qu'il faut pour écrire le pod d'un projet, ou celui d'une session confinée. */
 export interface PodPlan {
   name: string
   namespace: string
-  projectId: string
+  /** Null pour le pod confiné d'un fil hors projet. */
+  projectId: string | null
   instance: string
   devcontainer: PodDevcontainer
-  workspace: { claim: string; mount: VolumeMount }
+  workspace: { claim: string; mounts: VolumeMount[] }
   data: { claim: string; mounts: VolumeMount[] }
   memory: { request: string; limit: string }
+  /** Le dossier où le conteneur démarre ; le premier montage du volume des projets par défaut. */
+  workingDir?: string
+  /** L'identifiant du pod éphémère d'une session confinée (#312) ; absent pour le pod d'un projet. */
+  confined?: string
   /** Les services docker-compose qui tournent dans le pod, à côté du dev container (#311). */
   services?: PodServices | null
 }
@@ -224,7 +241,8 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
   const labels = {
     [MANAGED_BY_LABEL]: 'solera',
     [INSTANCE_LABEL]: plan.instance,
-    [PROJECT_LABEL]: plan.projectId,
+    ...(plan.projectId ? { [PROJECT_LABEL]: plan.projectId } : {}),
+    ...(plan.confined ? { [CONFINED_LABEL]: plan.confined } : {}),
   }
   const mount = (volume: string, entry: VolumeMount) => ({
     name: volume,
@@ -244,7 +262,9 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
     spec: {
       automountServiceAccountToken: false,
       enableServiceLinks: false,
-      restartPolicy: 'Always',
+      // Le pod d'une session confinée ne redémarre pas : son home et son tmp privés
+      // seraient perdus en silence, et Solera ne le retrouverait pas pour autant.
+      restartPolicy: plan.confined ? 'Never' : 'Always',
       terminationGracePeriodSeconds: 5,
       securityContext: {
         runAsNonRoot: true,
@@ -261,7 +281,7 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
           // autres restent en cache, sans dépendre du registre à chaque démarrage.
           ...(plan.devcontainer.prebuilt ? {} : { imagePullPolicy: 'IfNotPresent' }),
           command: ['/bin/sh', '-c', 'echo Container started; trap "exit 0" TERM INT; while :; do sleep 86400 & wait $!; done'],
-          workingDir: plan.workspace.mount.mountPath,
+          workingDir: plan.workingDir ?? plan.workspace.mounts[0]?.mountPath ?? '/',
           env: Object.entries(plan.devcontainer.containerEnv).map(([name, value]) => ({ name, value })),
           ports: plan.devcontainer.forwardPorts.map((port) => ({ containerPort: port, protocol: 'TCP' })),
           resources: {
@@ -273,15 +293,17 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
             runAsNonRoot: true,
             capabilities: { drop: ['ALL'] },
           },
-          volumeMounts: [mount('workspace', plan.workspace.mount), ...plan.data.mounts.map((entry) => mount('data', entry))],
+          volumeMounts: [...plan.workspace.mounts.map((entry) => mount('workspace', entry)), ...plan.data.mounts.map((entry) => mount('data', entry))],
         },
         ...(services?.containers ?? []),
       ],
       ...(services && services.initContainers.length > 0 ? { initContainers: services.initContainers } : {}),
       ...(services && services.hostAliases.length > 0 ? { hostAliases: [{ ip: '127.0.0.1', hostnames: services.hostAliases }] } : {}),
+      // Un volume sans montage reste hors du pod : le pod confiné d'un fil hors projet
+      // n'a rien à voir des projets.
       volumes: [
-        { name: 'workspace', persistentVolumeClaim: { claimName: plan.workspace.claim } },
-        { name: 'data', persistentVolumeClaim: { claimName: plan.data.claim } },
+        ...(plan.workspace.mounts.length > 0 ? [{ name: 'workspace', persistentVolumeClaim: { claimName: plan.workspace.claim } }] : []),
+        ...(plan.data.mounts.length > 0 ? [{ name: 'data', persistentVolumeClaim: { claimName: plan.data.claim } }] : []),
         ...(services?.volumes ?? []),
       ],
     },

@@ -97,7 +97,7 @@ test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte le
     projectId: 'p1',
     instance: 'abcd1234',
     devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000], prebuilt: false },
-    workspace: { claim: 'solera-workspace', mount: { subPath: 'shop', mountPath: WORKSPACE, readOnly: false } },
+    workspace: { claim: 'solera-workspace', mounts: [{ subPath: 'shop', mountPath: WORKSPACE, readOnly: false }] },
     data: {
       claim: 'solera-data',
       mounts: [

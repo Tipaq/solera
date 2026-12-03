@@ -86,12 +86,13 @@ import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import type { ConfinementScope } from '../environments/confined/plan.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { Environments, environmentOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
-import { Devcontainers } from '../environments/devcontainer/containers.js'
+import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
@@ -276,11 +277,12 @@ export class SessionManager {
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
     this.statusBus.setMaxListeners(200)
-    this.environments = new Environments(
-      db,
-      new Devcontainers(config.paths, config.server),
-      nativeConfinement,
-      PodEnvironments.inCluster(config.paths, config.server),
+    const pods = PodEnvironments.inCluster(config.paths, config.server)
+    this.environments = new Environments(db, new Devcontainers(config.paths, config.server), nativeConfinement, pods)
+    // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
+    pods?.sweepEphemeral().then(
+      (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
+      (err: unknown) => console.warn('[environments] ménage des pods confinés impossible :', err),
     )
   }
 
@@ -289,6 +291,9 @@ export class SessionManager {
    * d'environnement, partagée avec les routes et les actions.
    */
   readonly environments: Environments
+
+  /** Le CLI préparé pour chaque conversation, que son pod confiné apporte à l'ouverture (#312). */
+  private readonly preparedAgents = new Map<string, NonNullable<ContainerNeed['agent']>>()
 
   /**
    * Au démarrage, aucune conversation ne peut légitimement être en cours : les
@@ -1100,7 +1105,9 @@ export class SessionManager {
     conversation: ConversationRow,
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
-    return conversation.environmentConfined ? sessionScope({ agent: conversation.agent, ...input }) : undefined
+    return conversation.environmentConfined
+      ? sessionScope({ agent: conversation.agent, transcripts: claudeTranscripts(this.config.paths, conversation), ...input })
+      : undefined
   }
 
   /**
@@ -1112,7 +1119,9 @@ export class SessionManager {
   private visibleAttachments(conversationId: string, attachments: OutgoingAttachment[]): Promise<OutgoingAttachment[]> {
     const environment = this.runners.get(conversationId)?.environment
     if (!environment || attachments.length === 0) return Promise.resolve(attachments)
-    if (environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer) return environment.shareAttachments(attachments)
+    if (environment instanceof ConfinedEnvironment || environment instanceof EphemeralContainer || environment instanceof EphemeralPod) {
+      return environment.shareAttachments(attachments)
+    }
     return Promise.resolve(
       attachments.map((attachment) =>
         attachment.inlineImage ? attachment : { ...attachment, path: environment.pathInside(attachment.path) },
@@ -1128,7 +1137,9 @@ export class SessionManager {
    */
   private sessionCli(conversation: ConversationRow, scope?: ConfinementScope): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
-    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId)
+    // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
+    // `prepareEnvironment` pour cette conversation seulement.
+    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId, this.preparedAgents.get(conversation.id))
     // Résolu ici, une seule fois, plutôt que dans chaque runner : Codex passe cette
     // valeur à `spawn`, qui consulte le PATH mais ignore le préfixe où Solera installe
     // les CLI qu'il gère. Un runner qui recevrait le nom nu manquerait donc les
@@ -1601,11 +1612,12 @@ export class SessionManager {
    */
   private async prepareEnvironment(conversation: ConversationRow): Promise<void> {
     const environment = environmentOf(conversation)
-    if (environment.where !== 'devcontainer') return
+    // Le dev container, et dans le cluster l'hôte confiné, qui tourne dans un pod (#312).
+    if (!this.environments.needsPreparation(environment)) return
     const config = parseAgentConfig(conversation.config)
     // Le conteneur n'a pas la connexion du terminal de l'hôte : seul le jeton d'un
-    // compte de Solera y traverse.
-    if (config.agent === 'claude' && !config.account) {
+    // compte de Solera y traverse. Confinée sur l'hôte, la portée le dit elle-même.
+    if (environment.where === 'devcontainer' && config.agent === 'claude' && !config.account) {
       throw new HttpError(
         409,
         'devcontainer_claude_account',
@@ -1617,9 +1629,11 @@ export class SessionManager {
     const version =
       (status.found && status.version) || PREFERRED_CLI_RELEASES[conversation.agent].version
     const notices = this.startupNotices(conversation.id, 'devcontainer_starting')
+    const agent = { kind: conversation.agent, binary: adapter.binary, version }
+    this.preparedAgents.set(conversation.id, agent)
     try {
       await this.environments.prepare(environment, conversation.projectId, {
-        agent: { kind: conversation.agent, binary: adapter.binary, version },
+        agent,
         cwd: this.resolveCwd(conversation),
         onLog: notices.onLog,
         userId: conversation.userId,

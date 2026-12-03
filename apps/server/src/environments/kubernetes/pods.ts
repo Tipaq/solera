@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import type { ForwardedPortDto } from '@solera/protocol'
+import type { ExecutionEnvironment, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -15,12 +15,17 @@ import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.j
 import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
+import type { ConfinementScope } from '../confined/plan.js'
+import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
+import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
+  CONFINED_LABEL,
+  confinesInPods,
   devMemoryOf,
   INSTANCE_LABEL,
   githubRepositoryOf,
@@ -71,6 +76,12 @@ export interface PodSettings {
    * figurer dans les tagOwners de l'ACL, au nom de l'opérateur.
    */
   previewTag: string | null
+  /**
+   * L'image de Solera, celle des pods d'une session confinée sur l'hôte (#312) : bwrap
+   * n'a pas d'espaces de noms utilisateur dans le cluster. Null : l'hôte confiné reste
+   * à bwrap.
+   */
+  hostImage: string | null
 }
 
 /**
@@ -79,7 +90,7 @@ export interface PodSettings {
  * moteur des dev containers.
  */
 export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
-  if (env.SOLERA_ENVS === 'off' || !env.KUBERNETES_SERVICE_HOST) return null
+  if (!confinesInPods(env).devcontainer) return null
   return {
     namespace: env.SOLERA_ENVS_NAMESPACE || 'solera-envs',
     soleraUrl: (env.SOLERA_ENVS_SOLERA_URL || `http://solera.${KubeApi.ownNamespace() ?? 'solera'}.svc:${server.port}`).replace(/\/+$/, ''),
@@ -88,6 +99,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     dataClaim: 'solera-data',
     memory: podMemorySettingsOf(env),
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
+    hostImage: confinesInPods(env).host ? env.SOLERA_ENVS_HOST_IMAGE! : null,
   }
 }
 
@@ -217,14 +229,12 @@ export class PodEnvironments {
    * `ContainerRefusal`, avec sa raison, quand il ne peut pas servir.
    */
   async prepare(project: Project, need: ContainerNeed, confined: boolean): Promise<void> {
+    refuseOtherAgents(need)
     if (confined) {
-      throw new ContainerRefusal('devcontainer_failed', 'Confined sessions do not run in Kubernetes pods yet: run this session unconfined.')
-    }
-    if (need.agent && need.agent.kind !== 'claude') {
-      throw new ContainerRefusal(
-        'devcontainer_failed',
-        `Only Claude sessions run in a Kubernetes pod for now: the ${need.agent.kind} CLI keeps its accounts in a folder the pod does not mount yet.`,
-      )
+      // Le pod de la session démarre à l'`open` de son fournisseur : ici, on vérifie
+      // seulement que le `devcontainer.json` donne une image qu'il sait démarrer.
+      refuseConfinedCompose((await this.devcontainerOf(project)).compose)
+      return
     }
     if (!this.available(project)) {
       throw new ContainerRefusal(
@@ -251,6 +261,48 @@ export class PodEnvironments {
         )
       }
     }
+  }
+
+  /** L'hôte confiné passe par un pod plutôt que par bwrap : Solera connaît son image. */
+  get confinesHost(): boolean {
+    return this.settings.hostImage !== null
+  }
+
+  /** Avant une session ou un terminal confiné sur l'hôte : refuse un agent que les pods ne portent pas. */
+  prepareHostConfined(need: ContainerNeed): void {
+    refuseOtherAgents(need)
+  }
+
+  /**
+   * Le pod d'une session ou d'un terminal confiné (#312), à démarrer par son `open` : sur
+   * l'image du dev container du projet, ou celle de Solera pour l'hôte confiné.
+   */
+  ephemeral(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
+    return new EphemeralPod(this.ephemeralLauncher, {
+      environment,
+      project,
+      agent: agent ?? null,
+      plan: ephemeralPlan(scope),
+      cwd: scope.workspaces[0]!,
+    })
+  }
+
+  private readonly ephemeralLauncher: EphemeralPodLauncher = {
+    start: (spec, onLog) => this.startEphemeral(spec, onLog),
+    remove: (podName) => this.removeEphemeral(podName),
+  }
+
+  /**
+   * Supprime les pods confinés de cette instance : au démarrage du serveur, ceux qu'un
+   * serveur arrêté a laissés. Une seule réplique de Solera tourne sur ses données (le
+   * volume est ReadWriteOnce) : aucun n'a plus de propriétaire. Rend leur nombre.
+   */
+  async sweepEphemeral(): Promise<number> {
+    const selector = encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)
+    const list = await this.api.request<{ items: PodObject[] }>('GET', `/api/v1/namespaces/${this.namespace}/pods?labelSelector=${selector}`)
+    const orphans = list?.items ?? []
+    await Promise.all(orphans.map((pod) => this.removeEphemeral(pod.metadata.name)))
+    return orphans.length
   }
 
   /** Le fournisseur d'un projet dont le pod a été préparé. */
@@ -377,7 +429,8 @@ export class PodEnvironments {
     }
   }
 
-  private async startPod(project: Project, log: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+  /** Le `devcontainer.json` du projet, lu, et ce qu'un pod en prend. Lève s'il manque ou ne se lit pas. */
+  private async devcontainerOf(project: Project): Promise<{ configuration: unknown; compose: DevcontainerCompose | null; devcontainer: PodDevcontainer }> {
     const configPath = this.configPathOf(project)
     if (!configPath) throw new ContainerRefusal('devcontainer_missing', `${project.workspacePath} has no devcontainer.json.`)
     let configuration: unknown
@@ -396,6 +449,11 @@ export class PodEnvironments {
       },
       compose?.dev ?? null,
     )
+    return { configuration, compose, devcontainer }
+  }
+
+  private async startPod(project: Project, log: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    const { configuration, compose, devcontainer } = await this.devcontainerOf(project)
     const name = this.podName(project.id)
     let existing = await this.get(name)
     if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
@@ -421,7 +479,7 @@ export class PodEnvironments {
         projectId: project.id,
         instance: this.instance,
         devcontainer,
-        workspace: { claim: this.settings.workspaceClaim, mount: this.workspaceMount(project) },
+        workspace: { claim: this.settings.workspaceClaim, mounts: [this.workspaceMount(project)] },
         data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
         memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
         services,
@@ -476,6 +534,137 @@ export class PodEnvironments {
       })
     }
     return pod
+  }
+
+  /**
+   * Démarre le pod d'une session confinée. Avant qu'aucune commande n'y tourne, chaque
+   * montage est comparé, par son inode, au dossier que Solera voit au même chemin : le
+   * kubelet suit les liens symboliques d'un sous-chemin, et un lien posé par un autre
+   * agent entre la vérification et la création ouvrirait un autre dossier du volume.
+   */
+  private async startEphemeral(spec: EphemeralPodSpec, log: (line: string) => void): Promise<PodEnvironment> {
+    const project = spec.project
+    let devcontainer: PodDevcontainer
+    if (spec.environment.where === 'devcontainer') {
+      if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
+      const read = await this.devcontainerOf(project)
+      refuseConfinedCompose(read.compose)
+      devcontainer = read.devcontainer
+    } else {
+      if (!this.settings.hostImage) throw new ContainerRefusal('devcontainer_failed', "Solera does not know its own image: it cannot confine on the host in this cluster.")
+      devcontainer = { image: this.settings.hostImage, user: null, containerEnv: {}, remoteEnv: {}, forwardPorts: [], prebuilt: false }
+    }
+    // La limite du projet (#310) vaut aussi pour chacun de ses pods confinés ; la réservation
+    // reste celle du chart, que le quota de solera-envs compte pod par pod.
+    const memory = devMemoryOf(project ? this.memoryBudgetOf(project) : Math.min(this.settings.memory.limit, this.settings.memory.max), [], this.settings.memory.request)
+    const mounts = confinedMounts(spec.plan, { workspaceDir: this.settings.workspaceDir, dataDir: this.paths.data }, this.agents.root)
+    for (const path of mounts.skipped) log(`Not mounted in the confined pod: ${path}`)
+    await mkdir(this.agents.root, { recursive: true })
+    const all = [...mounts.workspace, ...mounts.data]
+    // Les chemins de la portée sont déjà réels ; un lien posé depuis se voit ici.
+    for (const mount of all) {
+      const source = mount.mountPath === AGENTS_MOUNT ? this.agents.root : mount.mountPath
+      if (realpathSync(source) !== source) {
+        throw new ContainerRefusal('devcontainer_unconfined', `${source} goes through a symbolic link: it cannot be mounted in a confined pod.`)
+      }
+    }
+    const id = randomUUID()
+    const name = `solera-confined-${this.instance}-${id.slice(0, 8)}`
+    const manifest = podManifest({
+      name,
+      namespace: this.namespace,
+      projectId: project?.id ?? null,
+      instance: this.instance,
+      devcontainer: { ...devcontainer, forwardPorts: [] },
+      workspace: { claim: this.settings.workspaceClaim, mounts: mounts.workspace },
+      data: { claim: this.settings.dataClaim, mounts: mounts.data },
+      memory,
+      workingDir: spec.cwd,
+      confined: id,
+    })
+    log(`Creating the confined pod ${name} from ${devcontainer.image} in ${this.namespace}`)
+    try {
+      await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
+    } catch (err) {
+      throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+    }
+    try {
+      await this.waitReady(name, log, devcontainer.prebuilt)
+      const pod: RunningPod = {
+        name,
+        namespace: this.namespace,
+        workspace: spec.cwd,
+        loginShell: '/bin/sh',
+        env: {},
+        agents: new Map(),
+        soleraUrl: this.settings.soleraUrl,
+      }
+      await this.verifyMounts(pod, all.map((mount) => ({ inside: mount.mountPath, source: mount.mountPath === AGENTS_MOUNT ? this.agents.root : mount.mountPath })))
+      await this.probe(pod, devcontainer, log)
+      // Sans utilisateur à l'uid 1000 dans l'image, un home privé dans le tmp du pod.
+      pod.env.HOME ||= '/tmp/solera-home'
+      pod.env = { ...pod.env, ...spec.plan.env }
+      await this.linkHome(pod, spec.plan.homeLinks)
+      const agent = spec.agent
+      if (agent) {
+        const inside = await this.agents.ensure(agent.kind, agent.version, await this.target(pod)).catch((err: Error) => {
+          throw new ContainerRefusal('devcontainer_failed', `The Linux ${agent.kind} CLI ${agent.version} could not be fetched for the pod: ${err.message}`)
+        })
+        pod.agents.set(binaryName(agent.binary), inside)
+      }
+      return new PodEnvironment(pod, this.api, process.env, spec.environment)
+    } catch (err) {
+      await this.removeEphemeral(name).catch(() => undefined)
+      if (err instanceof ContainerRefusal) throw err
+      throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+    }
+  }
+
+  /** Supprime un pod confiné, sans attendre qu'il ait disparu : son nom ne resservira pas. */
+  private async removeEphemeral(podName: string): Promise<void> {
+    await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, undefined, { missingOk: true })
+  }
+
+  /**
+   * Chaque montage du pod est-il bien le dossier que Solera a vérifié ? L'inode vu dans
+   * le pod doit être celui que Solera lit au même chemin. Lève sinon, pod supprimé par
+   * l'appelant, avant qu'une commande de l'agent y tourne.
+   */
+  private async verifyMounts(pod: RunningPod, mounts: { inside: string; source: string }[]): Promise<void> {
+    const result = await new PodEnvironment(pod, this.api).exec({
+      command: '/bin/sh',
+      // Le premier mot de `ls -di` : l'inode, que `stat` n'a pas sous la même forme partout.
+      args: ['-c', 'for p do i=$(ls -di -- "$p" 2>/dev/null) || i=-; i="${i#"${i%%[! ]*}"}"; echo "${i%% *}"; done', 'verify', ...mounts.map((mount) => mount.inside)],
+      cwd: '/',
+      timeoutMs: 30_000,
+    })
+    const inodes = result.stdout.trim().split('\n').map((line) => line.trim())
+    mounts.forEach((mount, index) => {
+      const expected = String(lstatSync(mount.source).ino)
+      if (inodes[index] !== expected) {
+        throw new ContainerRefusal(
+          'devcontainer_unconfined',
+          `The confined pod does not see ${mount.source} at ${mount.inside} (inode ${inodes[index] || 'none'}, expected ${expected}): a symbolic link was swapped in while it started.`,
+        )
+      }
+    })
+  }
+
+  /** Les liens du home privé vers les dossiers montés : transcripts, consignes de l'utilisateur. */
+  private async linkHome(pod: RunningPod, links: ConfinementScope['homeLinks']): Promise<void> {
+    if (links.length === 0) return
+    const result = await new PodEnvironment(pod, this.api).exec({
+      command: '/bin/sh',
+      args: [
+        '-c',
+        'h="$0"; mkdir -p "$h" || exit 1; while [ $# -gt 1 ]; do mkdir -p "$h/$(dirname "$1")" && ln -sfn "$2" "$h/$1" || exit 1; shift 2; done',
+        pod.env.HOME!,
+        ...links.flatMap((link) => [link.path, link.target]),
+      ],
+      cwd: '/',
+      timeoutMs: 30_000,
+    })
+    if (result.code !== 0) throw new ContainerRefusal('devcontainer_failed', `The private home of the confined pod could not be set up: ${result.stderr.trim()}`)
   }
 
   /** Les tables de sockets d'un pod, pour l'aperçu. */
@@ -620,6 +809,32 @@ export class PodEnvironments {
   }
 }
 
+/**
+ * Les services docker-compose d'une session confinée (une copie à elle, ADR 0001) ne
+ * sont pas encore dans son pod (#380) : la refuser plutôt que la lancer sans ses bases.
+ */
+function refuseConfinedCompose(compose: DevcontainerCompose | null): void {
+  if (compose) {
+    throw new ContainerRefusal(
+      'devcontainer_failed',
+      'This dev container starts docker-compose services, which a confined session cannot have in the cluster yet: run this session unconfined.',
+    )
+  }
+}
+
+/**
+ * Les pods ne portent encore que Claude : Codex et Grok gardent leurs comptes dans un
+ * dossier qu'un pod ne monte pas, OpenCode n'a pas de compte isolé.
+ */
+function refuseOtherAgents(need: ContainerNeed): void {
+  if (need.agent && need.agent.kind !== 'claude') {
+    throw new ContainerRefusal(
+      'devcontainer_failed',
+      `Only Claude sessions run in a Kubernetes pod for now: the ${need.agent.kind} CLI keeps its accounts in a folder the pod does not mount yet.`,
+    )
+  }
+}
+
 /** Le pod tourne et son conteneur est prêt. */
 export function podReady(pod: PodObject | null): boolean {
   return !!pod && !pod.metadata.deletionTimestamp && pod.status?.phase === 'Running' && devStatus(pod)?.ready === true
@@ -710,6 +925,11 @@ export function mountedHomes(pod: PodObject): Set<string> {
     if (match) homes.add(match[1]!)
   }
   return homes
+}
+
+/** Le pod d'une session ou d'un terminal confiné (#312), pas celui d'un projet. */
+export function isConfinedPod(pod: PodObject): boolean {
+  return pod.metadata.labels?.[CONFINED_LABEL] !== undefined
 }
 
 /** Le projet d'un pod, d'après son label. */

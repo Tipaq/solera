@@ -181,8 +181,8 @@ test('Syncwave : les services deviennent des conteneurs restricted du pod, joign
     projectId: 'p1',
     instance: 'abcd1234',
     devcontainer: podDevcontainerOf(configuration, dir, undefined, compose.dev),
-    workspace: { claim: 'solera-workspace', mount: { subPath: 'syncwave', mountPath: dir, readOnly: false } },
-    data: { claim: 'solera-data', mounts: [] },
+    workspace: { claim: 'solera-workspace', mounts: [{ subPath: 'syncwave', mountPath: dir, readOnly: false }] },
+    data: { claim: 'solera-data', mounts: [{ subPath: 'worktrees/p1', mountPath: '/data/worktrees/p1', readOnly: false }] },
     memory: { request: '512Mi', limit: '4Gi' },
     services,
   }) as { spec: { containers: { name: string }[]; initContainers: unknown[]; hostAliases: unknown; volumes: { name: string }[] } }
