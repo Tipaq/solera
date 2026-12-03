@@ -9,7 +9,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { ProjectMemoryDto } from '@solera/protocol'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerMemoryRoutes } from '../src/http/routes/memory.js'
 import {
@@ -45,7 +45,7 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  registerMemoryRoutes(app, { db, config: { paths: { data: dir, memory: root } } as Config })
+  registerMemoryRoutes(app, { db, config: { paths: { ...dataPaths(dir), memory: root } } as Config })
   t.after(() => app.close())
 
   const memoryDir = projectMemoryDir(root, 'project')

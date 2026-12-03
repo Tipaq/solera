@@ -403,7 +403,7 @@ export interface RelocationTargets {
   /** La base de Solera, déjà ouverte. */
   sqlite: SqliteHandle
   /** Les dossiers de Solera, tels que la config les donne. */
-  paths: Pick<Paths, 'data' | 'memory' | 'claudeAccounts' | 'codexAccounts' | 'grokAccounts'>
+  paths: Pick<Paths, 'data' | 'memory' | 'claudeAccounts' | 'codexAccounts' | 'grokAccounts' | 'terminals' | 'designSystems'>
   /** Le home de l'utilisateur du service, où vivent `.claude`, `.codex` et `.grok`. */
   home: string
   /** `$XDG_DATA_HOME`, où opencode range sa base. */
@@ -438,7 +438,7 @@ export function relocateInstance(
   // Fichiers de Solera : terminaux, mémoire, design systems, homes des comptes CLI.
   // `terminals` et `design-systems` n'ont pas d'entrée dans la config : leurs
   // propriétaires (terminal-manager, main) les posent sous `data`.
-  for (const dir of [join(paths.data, 'terminals'), paths.memory, join(paths.data, 'design-systems')]) {
+  for (const dir of [paths.terminals, paths.memory, paths.designSystems]) {
     reports.push(rewriteTree(dir, mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
   }
 

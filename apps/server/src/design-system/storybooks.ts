@@ -346,11 +346,6 @@ function loadsSoleraModule(path: string): boolean {
   return false
 }
 
-/** La racine des prototypes, sous les données de l'instance. */
-export function prototypesRoot(dataDirectory: string): string {
-  return join(dataDirectory, 'prototypes')
-}
-
 /** Le dossier des prototypes d'un DS : un par DS, sous la racine. */
 export function prototypesOfDesignSystem(prototypesDirectory: string, path: string): string {
   return join(prototypesDirectory, key(path))

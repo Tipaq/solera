@@ -50,9 +50,12 @@ export interface CheckContext {
   timeoutMs: number
 }
 
-/** Le dossier d'état d'une tâche, sous les données de Solera et jamais dans le dépôt. */
-export function checkStateDir(dataDir: string, taskId: string): string {
-  return join(dataDir, 'schedule-state', taskId)
+/**
+ * Le dossier d'état d'une tâche, sous les données de Solera (`paths.scheduleState`) et
+ * jamais dans le dépôt.
+ */
+export function checkStateDir(scheduleState: string, taskId: string): string {
+  return join(scheduleState, taskId)
 }
 
 export function verdictOf(exitCode: number | null, timedOut: boolean): ScheduleCheckVerdict {

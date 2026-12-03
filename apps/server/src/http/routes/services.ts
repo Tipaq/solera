@@ -29,7 +29,7 @@ export function registerServiceRoutes(
   sessions: SessionManager,
   terminals: TerminalManager,
 ): void {
-  const origins = processOrigins(ctx.config.paths.data)
+  const origins = processOrigins(ctx.config.paths.processOrigins)
   const devcontainers = sessions.environments.devcontainers
   const pods = sessions.environments.pods
   const inventory = new EnvironmentInventory({

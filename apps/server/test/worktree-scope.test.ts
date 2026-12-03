@@ -15,6 +15,7 @@ import { registerFileRoutes } from '../src/http/routes/files.js'
 import { registerGitActionRoutes } from '../src/http/routes/git-actions.js'
 import { registerGitViewRoutes } from '../src/http/routes/git-views.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
+import { dataPaths } from '../src/config.js'
 
 /**
  * La portée « worktree » du panneau (S5) et le diff d'une branche avec la base (S6),
@@ -84,7 +85,7 @@ async function harness(t: TestContext) {
   app.addHook('onRequest', async (request) => {
     request.user = db.select().from(users).where(eq(users.id, userId)).get()
   })
-  const ctx = { db, config: { paths: { data: dir, database: join(dir, 'test.sqlite') } } } as never
+  const ctx = { db, config: { paths: { ...dataPaths(dir), database: join(dir, 'test.sqlite') } } } as never
   registerGitViewRoutes(app, ctx)
   registerGitActionRoutes(app, ctx, status)
   registerFileRoutes(app, ctx)

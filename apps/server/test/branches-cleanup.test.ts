@@ -14,6 +14,7 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerGitActionRoutes } from '../src/http/routes/git-actions.js'
 import type { MergedPullRequest } from '../src/worktrees/landed.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
+import { dataPaths } from '../src/config.js'
 
 /**
  * Supprimer en lot les branches fusionnées (S8, #170) : le serveur rejuge « fusionnée »
@@ -106,7 +107,7 @@ async function harness(t: TestContext) {
   app.addHook('onRequest', async (request) => {
     request.user = db.select().from(users).where(eq(users.id, userId)).get()
   })
-  registerGitActionRoutes(app, { db, config: { paths: { data: dir, database: join(dir, 'test.sqlite') } } } as never, status)
+  registerGitActionRoutes(app, { db, config: { paths: { ...dataPaths(dir), database: join(dir, 'test.sqlite') } } } as never, status)
   t.after(() => app.close())
 
   const clean = (names: string[]) =>

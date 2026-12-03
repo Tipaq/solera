@@ -8,7 +8,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { ClientMessage, PushPayload, ServerMessage } from '@solera/protocol'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import type { EventLog } from '../src/events/event-log.js'
 import { Notifications, type PushSender } from '../src/notifications/dispatcher.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
@@ -33,7 +33,7 @@ async function database(t: TestContext) {
     status: 'running', createdAt: 1, updatedAt: 1,
   }).run()
 
-  return { dir, db, ctx: { db, config: { paths: { data: dir } } as Config } }
+  return { dir, db, ctx: { db, config: { paths: dataPaths(dir) } as Config } }
 }
 
 /** Le compte vient d'un en-tête : le hook d'authentification réel lit un cookie. */

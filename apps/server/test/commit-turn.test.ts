@@ -13,6 +13,7 @@ import { captureSnapshot, checkpointRef, copyCheckpoints } from '../src/checkpoi
 import { EventLog } from '../src/events/event-log.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerGitViewRoutes } from '../src/http/routes/git-views.js'
+import { dataPaths } from '../src/config.js'
 
 /**
  * Commit → tour (S4, #171) : le tour qui a produit un commit se lit dans les points de
@@ -94,7 +95,7 @@ async function harness(t: TestContext) {
   app.addHook('onRequest', async (request) => {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
-  registerGitViewRoutes(app, { db, config: { paths: { data: dir, database: join(dir, 'test.sqlite') } } } as never)
+  registerGitViewRoutes(app, { db, config: { paths: { ...dataPaths(dir), database: join(dir, 'test.sqlite') } } } as never)
   t.after(() => app.close())
 
   const turnOf = async (hash: string, base = '/api/projects/project') => {

@@ -75,7 +75,7 @@ export function registerProjectBackgroundRoutes(
 function defaultScan(ctx: AppContext): ScanBackgroundProcesses {
   return async () => {
     if (process.platform !== 'linux') return null
-    const scanned = await serviceProcessScanner(processOrigins(ctx.config.paths.data)).scan()
+    const scanned = await serviceProcessScanner(processOrigins(ctx.config.paths.processOrigins)).scan()
     return scanned.map((entry) => ({
       id: entry.id, kind: entry.kind, conversationId: entry.origin?.conversationId ?? null,
       command: entry.command, startedAt: entry.startedAt,

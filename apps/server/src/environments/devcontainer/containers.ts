@@ -4,7 +4,6 @@ import type { Server as HttpServer } from 'node:http'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { AgentKind, ConfinedServices, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
-import { prototypesRoot } from '../../design-system/storybooks.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
 import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
 import { alive } from '../confined/confined.js'
@@ -111,7 +110,7 @@ export class Devcontainers {
   private parts() {
     this.lazy ??= {
       tools: new DevcontainerTools(this.paths.agents),
-      agents: new ContainerAgents(join(this.paths.data, 'container-agents')),
+      agents: new ContainerAgents(this.paths.containerAgents),
     }
     return this.lazy
   }
@@ -404,10 +403,10 @@ export class Devcontainers {
       this.paths.attachments,
       this.paths.memory,
       this.paths.skillLibrary,
-      prototypesRoot(this.paths.data),
+      this.paths.prototypes,
       this.paths.codexAccounts,
       this.paths.grokAccounts,
-      containerHomes(this.paths),
+      this.paths.containerHomes,
     ]
     for (const dir of [...same, this.agents.root]) await mkdir(dir, { recursive: true })
     const mounts: Mount[] = [{ source: this.agents.root, target: AGENTS_MOUNT }]
@@ -460,7 +459,7 @@ export class Devcontainers {
     const composeProject = project.labels['com.docker.compose.project'] ?? null
     let composeCopy: string | null = null
     let ports: PortForwarder | null = null
-    const dir = join(this.paths.data, 'ephemeral', id)
+    const dir = join(this.paths.ephemeral, id)
     try {
       const runArgs = ['--label', `${INSTANCE_LABEL}=${this.instance}`, '--label', `${PID_LABEL}=${process.pid}`]
       const network = project.networks[0]
@@ -685,13 +684,8 @@ export function targetArch(machine: string): LinuxTarget['arch'] | null {
 }
 
 /** Les `devcontainer.json` gardés par Solera, un dossier par projet. */
-export function managedDevcontainers(paths: Pick<Paths, 'data'>): ManagedDevcontainers {
-  return new ManagedDevcontainers(join(paths.data, 'devcontainers'))
-}
-
-/** Les configurations des CLI lancés dans un conteneur (`CLAUDE_CONFIG_DIR`), par utilisateur. */
-export function containerHomes(paths: Paths): string {
-  return join(paths.data, 'container-homes')
+export function managedDevcontainers(paths: Pick<Paths, 'devcontainers'>): ManagedDevcontainers {
+  return new ManagedDevcontainers(paths.devcontainers)
 }
 
 /** Ce qui ne décrit que le shell de la sonde, pas l'utilisateur. */

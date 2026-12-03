@@ -1,13 +1,12 @@
 import { join } from 'node:path'
 import type { ConversationRow } from '@solera/db'
 import type { Paths } from '../../config.js'
-import { containerHomes } from '../../environments/devcontainer/containers.js'
 import { containerPathOf } from '../../environments/devcontainer/paths.js'
 import { hostTranscripts, type TranscriptHome } from './transcript.js'
 
 /** Le `CLAUDE_CONFIG_DIR` des sessions Claude d'un utilisateur dans un dev container, en chemin de l'hôte. */
 export function containerClaudeHome(paths: Paths, userId: string): string {
-  return join(containerHomes(paths), userId, 'claude')
+  return join(paths.containerHomes, userId, 'claude')
 }
 
 /**

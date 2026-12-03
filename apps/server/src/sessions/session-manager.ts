@@ -1264,7 +1264,7 @@ export class SessionManager {
       prototypesDir,
       transcripts: claudeTranscripts(this.config.paths, conversation),
       processEnv: {
-        ...processOrigins(this.config.paths.data).environment(projectId, conversationId),
+        ...processOrigins(this.config.paths.processOrigins).environment(projectId, conversationId),
         // Dit à Claude Code que c'est un hôte local qui l'a planifié, et non une
         // personne qui l'a ouvert (sondé sur 2.1.291). Les autres CLI l'ignorent.
         ...(conversation.scheduleId && conversation.agent === 'claude'

@@ -1,5 +1,4 @@
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { openDatabase, projects } from '@solera/db'
 import { UNKNOWN_AUTH } from './agents/auth.js'
 import { createAgentRegistry } from './agents/registry.js'
@@ -45,7 +44,7 @@ import { loadOrCreateKey } from './secrets/cipher.js'
 import { SecretStore } from './secrets/store.js'
 import { SessionManager } from './sessions/session-manager.js'
 import { TerminalManager } from './terminals/terminal-manager.js'
-import { linkedDesignSystems, prototypesRoot, StorybookSupervisor } from './design-system/storybooks.js'
+import { linkedDesignSystems, StorybookSupervisor } from './design-system/storybooks.js'
 import { VaultIndex } from './vault/index-service.js'
 import { backfillCommandPaths } from './worktrees/backfill.js'
 import { backfillConfigLayers } from './conversations/config-backfill.js'
@@ -78,7 +77,7 @@ async function main(): Promise<void> {
   registry.usageLedger.seed(db)
   // La clé vit à côté de la base, pas dedans : c'est ce qui fait qu'une base copiée
   // seule ne livre pas les secrets qu'elle contient.
-  const encryptionKey = loadOrCreateKey(config.paths.data)
+  const encryptionKey = loadOrCreateKey(config.paths.secretKey)
   const secrets = new SecretStore(db, encryptionKey)
   const gitCredentials = new GitCredentialStore(db, encryptionKey)
   const claudeGauges = new ClaudeAccountGauges(config.paths.claudeAccounts)
@@ -98,8 +97,8 @@ async function main(): Promise<void> {
   const grokLogin = new GrokLoginService(grokAccounts.homes, grokAccounts.store, registry.adapter('grok').cli)
   const sessions = new SessionManager(db, log, config, registry, secrets, claudeAccounts, codexAccounts, grokAccounts)
   const storybooks = new StorybookSupervisor({
-    directory: join(config.paths.data, 'design-systems'),
-    prototypesDirectory: prototypesRoot(config.paths.data),
+    directory: config.paths.designSystems,
+    prototypesDirectory: config.paths.prototypes,
     inUse: (path) => sessions.designSystemInUse(path),
     linked: () => linkedDesignSystems(db),
   })
@@ -124,7 +123,7 @@ async function main(): Promise<void> {
   // Les fichiers téléversés puis jamais envoyés s'accumuleraient sinon sans limite.
   const orphans = await attachments.purgeOrphans()
 
-  const push = new PushService(db, config.paths.data, config.server.publicUrl)
+  const push = new PushService(db, config.paths.vapidKeys, config.server.publicUrl)
   // Toast sur l'appareil où l'application est visible, notification système ailleurs ;
   // le hub WebSocket lui dira qui regarde quoi.
   const notifications = new Notifications(db, push)
@@ -149,7 +148,7 @@ async function main(): Promise<void> {
   // Nettoyer un chantier ferme ses terminaux et range ses sessions. C'est un geste de la
   // vue Chantiers : une fusion ne le propose plus dans « À décider », réservé à ce qu'un
   // agent demande à une personne, et les propositions d'avant sont retirées ici.
-  const worktreeCleanup = new WorktreeCleanup(db, config.paths.data, worktreeStatus, terminals, sessions)
+  const worktreeCleanup = new WorktreeCleanup(db, config.paths.processOrigins, worktreeStatus, terminals, sessions)
   tasks.setCleanup(worktreeCleanup)
   decisions.retireWorktreeProposals()
   // Une fusion détectée passe en « Terminé » les cartes des sessions qui vivaient dans l'arbre.

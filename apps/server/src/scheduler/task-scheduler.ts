@@ -243,7 +243,7 @@ export class TaskScheduler {
     const update = (patch: Partial<ScheduledRunRow>) =>
       this.ctx.db.update(scheduledRuns).set(patch).where(eq(scheduledRuns.id, run.id)).run()
     try {
-      const stateDir = checkStateDir(this.ctx.config.paths.data, task.id)
+      const stateDir = checkStateDir(this.ctx.config.paths.scheduleState, task.id)
       // Le script joue où le tir s'ouvrira : la racine du projet, le vault, le dossier de
       // données. Sans projet ni lieu, dans son dossier d'état : il n'y a rien d'autre où le poser.
       const placeDir = this.placeDirectoryOf(task)

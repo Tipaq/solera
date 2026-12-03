@@ -60,7 +60,7 @@ import { hasNativeConfinement } from '../../environments/confined/native.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
 import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
-import { listCandidates, prototypesOfDesignSystem, prototypesRoot } from '../../design-system/storybooks.js'
+import { listCandidates, prototypesOfDesignSystem } from '../../design-system/storybooks.js'
 
 export function registerProjectRoutes(
   app: FastifyInstance,
@@ -543,7 +543,7 @@ export function registerProjectRoutes(
     const project = await loadVisibleProject(id, user.id)
     if (!project.designSystemPath) return { directory: null, candidates: [] }
     const directory = join(
-      prototypesOfDesignSystem(prototypesRoot(ctx.config.paths.data), project.designSystemPath),
+      prototypesOfDesignSystem(ctx.config.paths.prototypes, project.designSystemPath),
       project.id,
     )
     return { directory, candidates: await listCandidates(directory) }

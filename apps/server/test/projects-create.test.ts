@@ -8,7 +8,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, runMigrations, users } from '@solera/db'
 import { slugifyProjectName, type ProjectDto } from '@solera/protocol'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import { registerUserSettingsRoutes } from '../src/http/routes/user-settings.js'
@@ -30,7 +30,7 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  const ctx = { db, config: { paths: { data: dir } } as Config }
+  const ctx = { db, config: { paths: dataPaths(dir) } as Config }
   // Seule la création de projet est exercée : les autres collaborateurs ne sont jamais appelés.
   registerProjectRoutes(app, ctx, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager)
   registerUserSettingsRoutes(app, ctx)

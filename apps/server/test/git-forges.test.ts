@@ -92,7 +92,7 @@ async function harness(t: TestContext, options: { apiBase?: ApiBase; timeoutMs?:
   runMigrations(db, MIGRATIONS)
   db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
 
-  const store = new GitCredentialStore(db, loadOrCreateKey(dir))
+  const store = new GitCredentialStore(db, loadOrCreateKey(join(dir, 'secret.key')))
   const client = new ForgeClient({
     apiBase:
       options.apiBase ??
@@ -291,7 +291,7 @@ test('les accès d’avant le choix de la forge restent lisibles, leur forge dé
   const dir = await mkdtemp(join(tmpdir(), 'solera-forges-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'solera.db')
-  const key = loadOrCreateKey(dir)
+  const key = loadOrCreateKey(join(dir, 'secret.key'))
 
   const first = openDatabase(file)
   runMigrations(first.db, await migrationsBefore(dir, '0067_acces_git_par_forge'))

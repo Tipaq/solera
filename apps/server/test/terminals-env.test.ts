@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { hostEnvironment } from '../src/environments/host.js'
 import { TerminalManager } from '../src/terminals/terminal-manager.js'
 
@@ -11,7 +11,7 @@ import { TerminalManager } from '../src/terminals/terminal-manager.js'
 async function runInTerminal(t: import('node:test').TestContext, command: string, env?: Record<string, string>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'solera-terminals-env-'))
   const config = {
-    paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
   } as unknown as Config
   const terminals = new TerminalManager(config)

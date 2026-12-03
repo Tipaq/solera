@@ -20,7 +20,7 @@ import { ActionRunner, approveAction, createAction, loadAction, rejectAction, up
 import { CommandScheduler } from '../src/actions/scheduled.js'
 import { runDetached, type DetachedCommand, type DetachedResult } from '../src/scheduler/detached.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { Environments } from '../src/environments/environments.js'
 import { EventLog } from '../src/events/event-log.js'
 import { registerErrorHandler } from '../src/http/errors.js'
@@ -57,7 +57,7 @@ async function harness(t: TestContext) {
   }).run()
 
   const config = {
-    paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
     server: { publicUrl: 'https://solera.example/' },
   } as unknown as Config

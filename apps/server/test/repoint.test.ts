@@ -19,6 +19,7 @@ import {
   users,
   worktrees,
 } from '@solera/db'
+import { dataPaths } from '../src/config.js'
 import { transcriptFolderName } from '../src/agents/claude/transcript.js'
 import {
   checkRelocation,
@@ -78,13 +79,7 @@ function targetsOf(sqlite: SqliteHandle, home: string): RelocationTargets {
     sqlite,
     home,
     xdgDataHome: join(home, '.local/share'),
-    paths: {
-      data,
-      memory: join(data, 'memory'),
-      claudeAccounts: join(data, 'claude-accounts'),
-      codexAccounts: join(data, 'codex-accounts'),
-      grokAccounts: join(data, 'grok-accounts'),
-    },
+    paths: dataPaths(data),
   }
 }
 

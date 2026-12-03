@@ -143,7 +143,7 @@ export class TerminalManager {
   private readonly flushTimer: NodeJS.Timeout
 
   constructor(private readonly config: Config) {
-    this.storeDir = join(config.paths.data, 'terminals')
+    this.storeDir = config.paths.terminals
     mkdirSync(this.storeDir, { recursive: true })
     this.restore()
 
@@ -263,7 +263,7 @@ export class TerminalManager {
       env: withManagedPath(
         {
           ...(agentProcessEnv() as Record<string, string>),
-          ...processOrigins(this.config.paths.data).environment(projectId, null),
+          ...processOrigins(this.config.paths.processOrigins).environment(projectId, null),
           ...run?.env,
           TERM: 'xterm-256color',
         },

@@ -557,7 +557,7 @@ export class ActionRunner {
     const states = new Map<string, ServiceStates>()
     const services = rows.filter((row) => row.kind === 'service')
     if (services.length === 0 || !(await this.units.available())) return states
-    const apps = await this.units.scan(processOrigins(this.config.paths.data))
+    const apps = await this.units.scan(processOrigins(this.config.paths.processOrigins))
     const byUnit = new Map<string, ServiceUnitState>(apps.map((app) => [app.unit, app]))
     const trees = this.projectTrees([...new Set(services.map((row) => row.projectId))])
     await Promise.all(services.map(async (row) => {
@@ -712,7 +712,7 @@ export class ActionRunner {
     const base = await this.placedBase(row, requested)
     const cwd = await this.cwdFor(row.subdir, base)
     const command = args.length > 0 ? `${row.command} ${args.map(shellQuote).join(' ')}` : row.command
-    const origin = processOrigins(this.config.paths.data).environment(row.projectId, conversationId)
+    const origin = processOrigins(this.config.paths.processOrigins).environment(row.projectId, conversationId)
 
     // Un service tourne sous systemd, sur l'hôte : lancé depuis un environnement confiné,
     // il en sortirait. Il passe alors par un terminal, que l'environnement confine.
@@ -770,7 +770,7 @@ export class ActionRunner {
     env: Record<string, string>,
   ): Promise<ProjectActionRunResult> {
     const unit = this.instanceUnit(row, base)
-    const apps = await this.units.scan(processOrigins(this.config.paths.data))
+    const apps = await this.units.scan(processOrigins(this.config.paths.processOrigins))
     const current = apps.find((app) => app.unit === unit)
     if (current && SERVICE_RUNNING.includes(current.state)) {
       if (current.cwd === cwd) return { terminal: null, service: await this.instanceState(row, unit), alreadyRunning: true }
@@ -805,7 +805,7 @@ export class ActionRunner {
     }
     const base = await this.placedBase(row, root)
     const cwd = await this.cwdFor(row.subdir, base)
-    const origin = processOrigins(this.config.paths.data).environment(row.projectId, null)
+    const origin = processOrigins(this.config.paths.processOrigins).environment(row.projectId, null)
     try {
       const result = await this.startUnit(row, base, cwd, origin, false)
       return result.alreadyRunning ? null : cwd
@@ -838,7 +838,7 @@ export class ActionRunner {
       title: attempt.title ?? attempt.command.split('\n')[0]!.trim().slice(0, MAX_TRY_TITLE_CHARS),
       actionId: null,
       trialOf: userId,
-      env: processOrigins(this.config.paths.data).environment(projectId, conversationId),
+      env: processOrigins(this.config.paths.processOrigins).environment(projectId, conversationId),
     })
   }
 
@@ -923,7 +923,7 @@ export class ActionRunner {
    */
   async forget(row: ProjectActionRow): Promise<void> {
     if (row.kind !== 'service' || !(await this.units.available())) return
-    const instances = (await this.units.scan(processOrigins(this.config.paths.data)))
+    const instances = (await this.units.scan(processOrigins(this.config.paths.processOrigins)))
       .filter((app) => instanceKey(row.id, app.unit) !== null)
       .map((app) => app.unit)
     await Promise.all(
@@ -943,7 +943,7 @@ export class ActionRunner {
       .where(and(eq(projectActions.kind, 'service'), eq(projectActions.placement, 'per-worktree')))
       .all()
     if (rows.length === 0 || !(await this.units.available())) return
-    const apps = (await this.units.scan(processOrigins(this.config.paths.data))).filter((app) => SERVICE_RUNNING.includes(app.state))
+    const apps = (await this.units.scan(processOrigins(this.config.paths.processOrigins))).filter((app) => SERVICE_RUNNING.includes(app.state))
     const trees = this.projectTrees([...new Set(rows.map((row) => row.projectId))])
     for (const row of rows) {
       const worktreeKeys = new Set(

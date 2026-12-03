@@ -176,7 +176,7 @@ export function registerScheduleRoutes(
     // Un tir en vol n'a plus de tâche pour le borner : il s'arrête avec elle.
     await Promise.all(running.map((conversationId) => sessions.terminate(conversationId)))
     // Ce que sa vérification gardait d'un tir à l'autre ne sert plus à personne.
-    await rm(checkStateDir(ctx.config.paths.data, id), { recursive: true, force: true })
+    await rm(checkStateDir(ctx.config.paths.scheduleState, id), { recursive: true, force: true })
     return reply.status(204).send()
   })
 
@@ -207,7 +207,7 @@ export function registerScheduleRoutes(
       projectId: project.id,
       cwd: project.workspacePath,
       // Sans tâche, un dossier vide : l'essai le copie sans jamais y écrire.
-      stateDir: checkStateDir(ctx.config.paths.data, task?.id ?? '_draft'),
+      stateDir: checkStateDir(ctx.config.paths.scheduleState, task?.id ?? '_draft'),
       firedAt: Date.now(),
       trigger: 'test',
       previous: task ? previousRun(task.id) : null,
@@ -227,7 +227,7 @@ export function registerScheduleRoutes(
     if (task && (task.scope !== body.scope || task.projectId !== (project?.id ?? null))) {
       throw notFound('schedule_not_found', 'Scheduled task not found.')
     }
-    const stateDir = checkStateDir(ctx.config.paths.data, task?.id ?? '_draft')
+    const stateDir = checkStateDir(ctx.config.paths.scheduleState, task?.id ?? '_draft')
     return runCheck(body.script, {
       taskId: task?.id ?? '',
       taskName: task?.name ?? '',

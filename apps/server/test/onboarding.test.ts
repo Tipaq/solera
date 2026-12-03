@@ -9,7 +9,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, runMigrations, users } from '@solera/db'
 import type { InstanceInfo, UserSettingsDto } from '@solera/protocol'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerAuthRoutes } from '../src/http/routes/auth.js'
 import { registerSystemRoutes } from '../src/http/routes/system.js'
@@ -26,7 +26,7 @@ async function harness(t: TestContext) {
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
   t.after(() => sqlite.close())
 
-  const config = { paths: { data: dir }, sessionCookie: 'solera_session' } as unknown as Config
+  const config = { paths: dataPaths(dir), sessionCookie: 'solera_session' } as unknown as Config
   const ctx = { db, config }
 
   const app = Fastify()

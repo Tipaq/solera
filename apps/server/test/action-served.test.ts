@@ -11,7 +11,7 @@ import { openDatabase, projects, runMigrations, users, worktrees } from '@solera
 import type { ProjectActionDto, ProjectActionRunResult } from '@solera/protocol'
 import { ActionRunner, actionUnit, createAction } from '../src/actions/actions.js'
 import { treeOf } from '../src/actions/served.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { registerErrorHandler } from '../src/http/errors.js'
@@ -74,7 +74,7 @@ async function harness(t: TestContext) {
   db.insert(worktrees).values({ id: 'wt', projectId: 'project', name: 'feat/vue', path: tree, baseRef: 'main', createdBy: 'owner', createdAt: 1 }).run()
 
   const config = {
-    paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
   } as unknown as Config
   const terminals = new TerminalManager(config)
