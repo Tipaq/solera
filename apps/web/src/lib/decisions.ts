@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AwaitingRequestDto, DecisionDto } from '@solera/protocol'
+import type { AwaitingRequestListDto, DecisionDto } from '@solera/protocol'
 import { api } from './api'
 import { formatAgo } from './loops'
 import { translate } from './i18n'
@@ -20,7 +20,7 @@ import { queryKeys } from './query-keys'
 export function useAwaiting() {
   return useQuery({
     queryKey: queryKeys.awaiting,
-    queryFn: async () => (await api.get<{ requests: AwaitingRequestDto[] }>('/api/awaiting')).requests,
+    queryFn: async () => (await api.get<AwaitingRequestListDto>('/api/awaiting')).requests,
     staleTime: 15_000,
     refetchInterval: 60_000,
   })

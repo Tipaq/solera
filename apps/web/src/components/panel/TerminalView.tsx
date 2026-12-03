@@ -7,6 +7,7 @@ import '@xterm/xterm/css/xterm.css'
 import { translate, useTranslate } from '../../lib/i18n'
 import { terminalSocketUrl } from '../../lib/terminal-output'
 import { useTerminalsReload } from '../../lib/terminals'
+import { copyText } from '../../lib/clipboard'
 
 /**
  * Un terminal, relié à son pty par la socket dédiée.
@@ -33,29 +34,6 @@ const RESIZE_DEBOUNCE_MS = 120
  * échoue alors en silence, `FitAddon` refuse de proposer des dimensions, et le
  * terminal reste figé à sa taille de départ quelle que soit la largeur disponible.
  */
-/**
- * Écrit dans le presse-papiers, y compris hors contexte sécurisé.
- *
- * Le repli passe par un textarea hors écran et `execCommand('copy')`, qui reste le
- * seul chemin en HTTP et fonctionne tant qu'on est dans un geste utilisateur. Il vole
- * le focus le temps de la copie : l'appelant doit le rendre au terminal.
- */
-function copyText(text: string) {
-  if (navigator.clipboard) {
-    void navigator.clipboard.writeText(text)
-    return
-  }
-  const scratch = document.createElement('textarea')
-  scratch.value = text
-  scratch.setAttribute('readonly', '')
-  scratch.style.position = 'fixed'
-  scratch.style.opacity = '0'
-  document.body.append(scratch)
-  scratch.select()
-  document.execCommand('copy')
-  scratch.remove()
-}
-
 function readTokens(root: HTMLElement) {
   const styles = getComputedStyle(root)
   const token = (name: string) => styles.getPropertyValue(name).trim()
@@ -168,7 +146,8 @@ export function TerminalView({
       if (event.shiftKey && key === 'c') {
         const selection = terminal.getSelection()
         if (selection) {
-          copyText(selection)
+          // Le repli de `copyText` vole le focus le temps de la copie : le rendre au terminal.
+          void copyText(selection)
           terminal.focus()
         }
         return false
@@ -188,7 +167,7 @@ export function TerminalView({
     const onMouseUp = () => {
       const selection = terminal.getSelection()
       if (selection) {
-        copyText(selection)
+        void copyText(selection)
         terminal.focus()
       }
     }

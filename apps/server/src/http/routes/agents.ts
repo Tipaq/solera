@@ -7,7 +7,7 @@ import {
   type AgentAuthListDto,
   type AgentKind,
   type ProjectCommandsDto,
-  type UsagePeekDto,
+  type UsagePeekListDto,
 } from '@solera/protocol'
 import { UNKNOWN_AUTH } from '../../agents/auth.js'
 import type { CliInstaller } from '../../agents/cli-install.js'
@@ -163,7 +163,7 @@ export function registerAgentRoutes(
    * `/api/agents/:agent/usage` qui coûte un process. Seuls la connexion du CLI et les
    * comptes de l'utilisateur y figurent.
    */
-  app.get('/api/agents/usage/peek', async (request): Promise<{ entries: UsagePeekDto[] }> => {
+  app.get('/api/agents/usage/peek', async (request): Promise<UsagePeekListDto> => {
     const user = requireUser(request)
     return { entries: registry.usageLedger.peek((agent, account) => ownsAccount(agent, user.id, account)) }
   })

@@ -4,6 +4,7 @@ import type { BackgroundWork } from './background'
 import type { ChatItem, EditTurn } from './chat-fold'
 import { familyOf, portIn, seedFromWork } from './session-works'
 import type { SubAgent } from './subagents'
+import { fields } from './tool-payload'
 
 /**
  * Ce que l'onglet **Agent** du panneau lit du journal (`actions.md`, PAG-1 à PAG-7) : ce
@@ -33,23 +34,19 @@ function lines(value: unknown): number {
   return typeof value === 'string' && value.length > 0 ? value.split('\n').length : 0
 }
 
-function field(input: unknown, key: string): unknown {
-  return typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[key] : undefined
-}
-
 /** Le +/− qu'un appel d'écriture demande, quand son entrée le dit. */
 function delta(name: string, input: unknown): { added: number; removed: number } | null {
-  if (name === 'Write' || name === 'write') return { added: lines(field(input, 'content')), removed: 0 }
-  if (name === 'Edit' || name === 'edit') return { added: lines(field(input, 'new_string')), removed: lines(field(input, 'old_string')) }
+  if (name === 'Write' || name === 'write') return { added: lines(fields(input)?.content), removed: 0 }
+  if (name === 'Edit' || name === 'edit') return { added: lines(fields(input)?.new_string), removed: lines(fields(input)?.old_string) }
   if (name === 'MultiEdit') {
-    const edits = field(input, 'edits')
+    const edits = fields(input)?.edits
     if (!Array.isArray(edits)) return null
     return edits.reduce<{ added: number; removed: number }>(
-      (sum, edit) => ({ added: sum.added + lines(field(edit, 'new_string')), removed: sum.removed + lines(field(edit, 'old_string')) }),
+      (sum, edit) => ({ added: sum.added + lines(fields(edit)?.new_string), removed: sum.removed + lines(fields(edit)?.old_string) }),
       { added: 0, removed: 0 },
     )
   }
-  if (name === 'NotebookEdit') return { added: lines(field(input, 'new_source')), removed: 0 }
+  if (name === 'NotebookEdit') return { added: lines(fields(input)?.new_source), removed: 0 }
   return null
 }
 
@@ -57,7 +54,7 @@ function writtenPath(item: Extract<ChatItem, { kind: 'tool' }>): string | null {
   const declared = item.presentation?.paths
   const writes = WRITE_TOOLS.has(item.name) || (declared !== undefined && declared.length > 0 && /write|edit|patch/i.test(item.name))
   if (!writes) return null
-  const direct = field(item.input, 'file_path') ?? field(item.input, 'notebook_path') ?? field(item.input, 'path')
+  const direct = fields(item.input)?.file_path ?? fields(item.input)?.notebook_path ?? fields(item.input)?.path
   if (typeof direct === 'string' && direct) return direct
   return declared?.[0] ?? null
 }

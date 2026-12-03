@@ -1,4 +1,5 @@
 import { isSpawnTool } from '@solera/protocol'
+import { text } from './tool-payload'
 import { activityOf, type ChatItem, type ChatState, type TaskState, type ToolItem } from './chat-fold'
 
 /**
@@ -50,17 +51,11 @@ export interface SubAgent {
   address: string | null
 }
 
-function field(input: unknown, key: string): string {
-  if (typeof input !== 'object' || input === null) return ''
-  const value = (input as Record<string, unknown>)[key]
-  return typeof value === 'string' ? value : ''
-}
-
 /** Le texte d'une sortie d'outil, qu'elle arrive en chaîne ou en blocs de contenu. */
 function outputText(output: unknown): string {
   if (typeof output === 'string') return output
   if (!Array.isArray(output)) return ''
-  return output.map((block) => field(block, 'text')).join('\n')
+  return output.map((block) => text(block, 'text') ?? '').join('\n')
 }
 
 /** L'`agentId` que Claude Code écrit dans le résultat d'un appel `Agent`, pour le reprendre. */
@@ -102,8 +97,8 @@ export function buildSubAgents(items: ChatItem[], tasks: ChatState['tasks']): Su
     const cutShort = task?.outcome === 'stopped' && item.status === 'done'
     byId.set(item.id, {
       id: item.id,
-      type: field(item.input, 'subagent_type') || item.name,
-      description: field(item.input, 'description'),
+      type: text(item.input, 'subagent_type') ?? item.name,
+      description: text(item.input, 'description') ?? '',
       status: backgrounded ? 'running' : cutShort ? 'interrupted' : item.status,
       startedAt: item.ts,
       // La durée de l'appel n'est celle du travail que tant qu'il l'attend.
@@ -114,9 +109,9 @@ export function buildSubAgents(items: ChatItem[], tasks: ChatState['tasks']): Su
       totalTokens: task?.totalTokens ?? 0,
       parentId: item.parentToolCallId,
       // `effort` pour Claude Code, `reasoning_effort` pour les CLI qui suivent l'API d'OpenAI.
-      model: field(item.input, 'model') || null,
-      effort: field(item.input, 'effort') || field(item.input, 'reasoning_effort') || null,
-      address: agentIdIn(item.output) ?? (field(item.input, 'name') || null),
+      model: text(item.input, 'model'),
+      effort: text(item.input, 'effort') ?? text(item.input, 'reasoning_effort'),
+      address: agentIdIn(item.output) ?? text(item.input, 'name'),
     })
   }
 
