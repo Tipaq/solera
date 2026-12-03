@@ -143,6 +143,6 @@ const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partag
 
 export const MEMORY_GLOBAL_TOOLS = [
   globalVariant(readMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
-  globalVariant(writeMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
-  globalVariant(deleteMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
+  globalVariant(writeMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY, writes: true }),
+  globalVariant(deleteMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY, writes: true }),
 ]

@@ -15,6 +15,7 @@ export type GlobalCaller = Extract<McpCaller, { kind: 'global' }>
 export interface VisibleProject {
   id: string
   name: string
+  ownerId: string | null
 }
 
 /**
@@ -26,7 +27,7 @@ export function visibleProjects(ctx: Pick<McpToolContext, 'app'>, caller: Global
   const allowed = allowedProjectIds(caller.token)
   return ctx.app.db
     .all<VisibleProject>(sql`
-      SELECT id, name FROM projects
+      SELECT id, name, owner_id AS ownerId FROM projects
       WHERE archived_at IS NULL AND (owner_id = ${caller.user.id} OR visibility = 'shared')
       ORDER BY position, name`)
     .filter((row) => allowed.length === 0 || allowed.includes(row.id))
@@ -43,13 +44,13 @@ export function globalCaller(ctx: Pick<McpToolContext, 'caller'>): GlobalCaller 
  * identifiant, par nom exact, sinon par nom approchant s'il n'y en a qu'un : deviner
  * entre deux serait écrire dans le mauvais projet.
  */
-export function resolveProject(ctx: Pick<McpToolContext, 'app' | 'caller'>, wanted: string): { id: string } | { refusal: string } {
+export function resolveProject(ctx: Pick<McpToolContext, 'app' | 'caller'>, wanted: string): VisibleProject | { refusal: string } {
   const rows = visibleProjects(ctx, globalCaller(ctx))
   const lower = wanted.toLowerCase()
   let found = rows.filter((row) => row.id === wanted)
   if (found.length === 0) found = rows.filter((row) => row.name.toLowerCase() === lower)
   if (found.length === 0) found = rows.filter((row) => row.name.toLowerCase().includes(lower))
-  if (found.length === 1) return { id: found[0]!.id }
+  if (found.length === 1) return found[0]!
   return {
     refusal:
       found.length === 0
@@ -81,6 +82,12 @@ export interface GlobalVariant<S extends z.ZodObject> {
   replace?: Record<string, z.ZodType>
   /** Requis en plus de ceux de la session, annoncés juste après `project`. */
   required?: string[]
+  /**
+   * L'outil écrit dans le projet là où l'interface exige d'en être propriétaire
+   * (`assertOwner` des routes de consignes et de mémoire) : voir le projet, partagé, ne
+   * suffit pas. Un `project` omis vise ce qui n'appartient qu'au compte, et passe.
+   */
+  writes?: boolean
   /** Le handler, quand celui de la session ne vaut pas tel quel sans session. */
   handler?: (args: z.output<S> & Record<string, unknown>, ctx: McpToolContext) => ReturnType<McpTool['handler']>
 }
@@ -118,6 +125,9 @@ export function globalVariant<S extends z.ZodObject>(base: McpTool<S>, options: 
         if (wanted) {
           const found = resolveProject(ctx, wanted)
           if ('refusal' in found) return toolText(found.refusal, true)
+          if (options.writes && found.ownerId !== globalCaller(ctx).user.id) {
+            return toolText(`Projet « ${found.name} » partagé : seul son propriétaire y écrit. Les lectures restent ouvertes.`, true)
+          }
           scoped = { ...ctx, project: found.id }
         } else if (options.project === 'required') {
           return toolText("Le paramètre `project` est requis : le nom ou l'identifiant d'un projet, voir list_projects.", true)
