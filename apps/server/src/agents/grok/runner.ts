@@ -32,6 +32,7 @@ import { failedStatuses } from '../mcp-registry.js'
 import { describeOutgoingMessage } from '../outgoing.js'
 import { fileUrlInside, toWorkspacePath } from '../paths.js'
 import { agentProcessEnv } from '../process-env.js'
+import { allExtraDirectories, extraDirectories } from '../extra-directories.js'
 import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { ToolDurations } from '../tool-durations.js'
 import type {
@@ -190,6 +191,8 @@ export class GrokRunner implements AgentRunner {
   private launchedMcp = ''
   private readonly ctx: RunnerContext
   private readonly turn: TurnGuard
+  /** Le texte de projet à jour, à joindre au premier message d'une session reprise. */
+  private resumedRules: string | null = null
   private readonly interactions: PendingInteractions
   private readonly durations = new ToolDurations()
 
@@ -284,6 +287,12 @@ export class GrokRunner implements AgentRunner {
     })
 
     const init = await this.client.initialize(CLIENT_INFO)
+    // Ce que l'ACP rend optionnel, et que Grok 0.x n'annonce pas : les envoyer sans
+    // l'annonce serait refusé (`additionalDirectories` à la reprise) ou ignoré.
+    const capabilities = init.agentCapabilities?.sessionCapabilities
+    const directories = capabilities?.additionalDirectories
+      ? { additionalDirectories: allExtraDirectories(extraDirectories(this.ctx, this.config)).map((dir) => this.ctx.environment.pathInside(dir)) }
+      : {}
     this.readModels(fields(fields(init._meta).modelState))
 
     const flags = permissionFlags(this.config.permissionMode)
@@ -301,27 +310,35 @@ export class GrokRunner implements AgentRunner {
 
     let session: NewSessionResponse | ResumeSessionResponse
     let sessionId: string
+    // Le texte de projet (SOLERA.md, mémoire, transfert) est relu à chaque lancement,
+    // reprise comprise, comme chez les autres CLI.
+    const rules = this.ctx.projectOverview(this.config)
     if (this.ctx.resumeSessionId) {
       // `session/resume` et non `session/load` : la seconde rejoue tout l'historique en
-      // `session/update`, que le journal a déjà. Elle refuse `additionalDirectories`.
+      // `session/update`, que le journal a déjà.
       session = await this.client.request<ResumeSessionResponse>('session/resume', {
         sessionId: this.ctx.resumeSessionId,
         cwd: this.ctx.environment.pathInside(this.ctx.cwd),
         mcpServers,
+        ...directories,
+        ...(rules && capabilities?.systemPrompt
+          ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: rules }] } }
+          : {}),
         _meta: meta,
       }, SESSION_OPEN_TIMEOUT_MS)
       sessionId = this.ctx.resumeSessionId
+      // Sans `systemPrompt`, une reprise garde le prompt système enregistré à la
+      // création : le texte à jour part avec le premier message.
+      this.resumedRules = rules && !capabilities?.systemPrompt ? rules : null
     } else {
-      // Le texte de projet (SOLERA.md, mémoire, transfert) part en `rules`, que Grok
-      // ajoute à son prompt système dans un bloc `<human_rules>`. Lu à la création
-      // seulement : une reprise garde le prompt système enregistré avec la session.
-      // Le champ `systemPrompt` de l'ACP, lui, est ignoré (sondé).
-      const rules = this.ctx.projectOverview(this.config)
+      // `rules`, que Grok ajoute à son prompt système dans un bloc `<human_rules>`. Le
+      // champ `systemPrompt` de l'ACP, lui, est ignoré (sondé).
       const created = await this.client.request<NewSessionResponse>('session/new', {
         // Le dossier tel que le CLI le voit : `/mnt/c/…` dans un dev container sous
         // Windows natif (#152). Le process, lui, est lancé par l'environnement, qui traduit.
         cwd: this.ctx.environment.pathInside(this.ctx.cwd),
         mcpServers,
+        ...directories,
         _meta: {
           ...meta,
           ...(rules ? { rules } : {}),
@@ -887,6 +904,10 @@ export class GrokRunner implements AgentRunner {
   private promptBlocks(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[]): AcpContentBlock[] {
     const { promptText } = describeOutgoingMessage(text, attachments, this.ctx.sessionReferenceContext?.(text, this.appliedConfig))
     const blocks: AcpContentBlock[] = []
+    if (this.resumedRules) {
+      blocks.push({ type: 'text', text: resumedRulesText(this.resumedRules) })
+      this.resumedRules = null
+    }
     if (promptText) blocks.push({ type: 'text', text: promptText })
     for (const mention of mentions) {
       blocks.push({ type: 'resource_link', name: mention.relativePath, uri: fileUrlInside(this.ctx.environment, mention.path) })
@@ -1131,4 +1152,12 @@ function toolOutput(track: ToolTrack): unknown {
     }
   }
   return track.rawOutput ?? ''
+}
+
+/**
+ * Le texte de projet joint au premier message d'une reprise. Il dit qu'il remplace
+ * celui du prompt système : SOLERA.md ou la mémoire ont pu changer depuis la création.
+ */
+function resumedRulesText(rules: string): string {
+  return `<human_rules_update>\nThe project rules below are current and supersede the human_rules from the start of this session.\n\n${rules}\n</human_rules_update>`
 }

@@ -75,6 +75,7 @@ import type {
 import type { PendingInteractions } from '../interactions.js'
 import { TurnGuard, toStopReason } from '../turn.js'
 import { describeOutgoingMessage, inlineImageDataUrl } from '../outgoing.js'
+import { extraDirectories } from '../extra-directories.js'
 import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { ToolDurations } from '../tool-durations.js'
 import { failedStatuses } from '../mcp-registry.js'
@@ -106,6 +107,14 @@ import { describeWindow } from './quota.js'
 type ExperimentalTurnStartParams = TurnStartParams & {
   collaborationMode?: CollaborationMode | null
 }
+
+/**
+ * La seule consigne propre à Codex, ajoutée au texte de projet commun. Ses outils de
+ * question (`request_user_input`, et sa variante asynchrone) sont optionnels pour le
+ * modèle, qui liste sinon ses choix en prose ; Claude, OpenCode et Grok posent leurs
+ * questions par leur outil sans qu'on le leur demande.
+ */
+const STRUCTURED_QUESTIONS_HINT = 'Solera displays structured user questions as interactive forms. When asking the user to choose or clarify, use the available request_user_input or request_user_input_async tool instead of listing choices in a plain message. Never treat a suggested option as a submitted answer.'
 
 /**
  * Traduit un message et ses pièces jointes pour l'app-server. Les blocs journalisés
@@ -278,14 +287,10 @@ export class CodexRunner implements AgentRunner {
       case 'workspace-write':
         return {
           type: 'workspaceWrite',
-          // Les prototypes du design system lié vivent hors du workspace (carte #63).
-          // Les worktrees où la session travaille hors de son cwd, relus à chaque tour :
-          // un arbre créé en cours de session s'ouvre au suivant.
-          writableRoots: [
-            ...this.config.additionalDirectories,
-            ...(this.ctx.prototypesDir ? [this.ctx.prototypesDir] : []),
-            ...(this.ctx.workTrees?.() ?? []),
-          ].map(this.inside),
+          // Les dossiers communs aux CLI, relus à chaque tour : un worktree créé en cours
+          // de session s'ouvre au suivant. Seuls ceux qu'on écrit : le bac à sable de
+          // Codex lit partout, les pièces jointes comprises.
+          writableRoots: extraDirectories(this.ctx, this.config).writable.map(this.inside),
           networkAccess: this.config.webSearch,
           excludeTmpdirEnvVar: false,
           excludeSlashTmp: false,
@@ -340,10 +345,8 @@ export class CodexRunner implements AgentRunner {
     // `developer_instructions` nul que le mode de collaboration porte à chaque tour ne
     // l'efface pas. Repassé au `thread/resume` par le même raisonnement que la
     // configuration MCP.
-    const developerInstructions = [
-      this.ctx.projectOverview(this.config),
-      'Solera displays structured user questions as interactive forms. When asking the user to choose or clarify, use the available request_user_input or request_user_input_async tool instead of listing choices in a plain message. Never treat a suggested option as a submitted answer.',
-    ].filter(Boolean).join('\n\n')
+    const developerInstructions = [this.ctx.projectOverview(this.config), STRUCTURED_QUESTIONS_HINT]
+      .filter(Boolean).join('\n\n')
 
     const started = this.ctx.resumeSessionId
       ? await this.client.call<ThreadStartResponse, 'thread/resume'>('thread/resume', {

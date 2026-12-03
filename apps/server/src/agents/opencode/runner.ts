@@ -40,6 +40,7 @@ import { failedStatuses } from '../mcp-registry.js'
 import { describeOutgoingMessage, inlineImageDataUrl } from '../outgoing.js'
 import { fileUrlInside } from '../paths.js'
 import { agentProcessEnv } from '../process-env.js'
+import { allExtraDirectories, extraDirectories } from '../extra-directories.js'
 import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { fromOpencodeMcpStatus, sameLaunchConfig, toOpencodeConfig } from './config.js'
 import { describeSessionError, isAbort, type SessionError } from './errors.js'
@@ -157,20 +158,14 @@ export class OpencodeRunner implements AgentRunner {
 
   private launchConfig(config: OpencodeConfig): { launch: Config; servers: McpServer[]; failures: McpServerStatus[] } {
     const resolved = this.ctx.resolveMcpServers(config)
-    const memoryDir = this.ctx.memoryDir(config)
     return {
       launch: toOpencodeConfig({
         config,
         mcpServers: resolved.servers,
         skillRoots: this.ctx.skillRoots(config),
-        // Les pièces jointes, la mémoire du projet et les prototypes du design system
-        // lié vivent hors du répertoire de travail : sans règle, opencode demanderait la
-        // permission d'y accéder.
-        readableDirs: [
-          this.ctx.attachmentsRoot,
-          ...(memoryDir ? [memoryDir] : []),
-          ...(this.ctx.prototypesDir ? [this.ctx.prototypesDir] : []),
-        ],
+        // Les dossiers communs aux CLI vivent hors du répertoire de travail : sans
+        // règle, opencode demanderait la permission d'y accéder.
+        extraDirs: allExtraDirectories(extraDirectories(this.ctx, config)),
         inside: (path) => this.ctx.environment.pathInside(path),
       }),
       servers: resolved.servers,

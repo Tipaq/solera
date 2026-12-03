@@ -34,6 +34,7 @@ import { agentProcessEnv } from '../process-env.js'
 import type { PendingInteractions } from '../interactions.js'
 import { TurnGuard, toStopReason } from '../turn.js'
 import { describeOutgoingMessage } from '../outgoing.js'
+import { allExtraDirectories, extraDirectories } from '../extra-directories.js'
 import { journalDeath, reportUnexpectedExit } from '../session-close.js'
 import { toWorkspacePath } from '../paths.js'
 import { ToolDurations } from '../tool-durations.js'
@@ -267,17 +268,12 @@ export class ClaudeRunner implements AgentRunner {
         // Le SDK exige cet opt-in en plus du mode : ne pas dépendre de la tolérance du
         // binaire installé, qui peut changer d'une mise à jour à l'autre.
         allowDangerouslySkipPermissions: config.permissionMode === 'bypassPermissions',
-        // Les pièces jointes sont stockées hors du workspace : sans ce dossier
-        // autorisé, l'agent se verrait refuser la lecture des fichiers qu'on lui joint.
-        // Même raison pour les fichiers annexes des skills de la bibliothèque.
-        // Les worktrees créés par la session hors de son cwd : lus au lancement, un arbre
-        // créé en cours de route ne compte qu'à la relance du CLI.
+        // Les dossiers communs aux CLI (`extraDirectories`), plus les fichiers annexes
+        // des skills de la bibliothèque. Lus au lancement : un worktree créé en cours de
+        // route ne compte qu'à la relance du CLI.
         additionalDirectories: [
-          ...config.additionalDirectories.map(inside),
-          inside(this.ctx.attachmentsRoot),
-          ...(this.ctx.prototypesDir ? [inside(this.ctx.prototypesDir)] : []),
+          ...allExtraDirectories(extraDirectories(this.ctx, config)).map(inside),
           ...library.additionalDirectories,
-          ...(this.ctx.workTrees?.() ?? []).map(inside),
         ],
         plugins: library.plugins,
         // Transmis en mémoire, à chaque lancement. Rien n'en est écrit dans
