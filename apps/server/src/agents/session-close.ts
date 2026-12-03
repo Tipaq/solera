@@ -30,11 +30,15 @@ export function journalDeath(ctx: Pick<RunnerContext, 'emit'>, error: ErrorEvent
 /**
  * Le process du CLI est mort sans qu'on le lui demande : clore ce qui attend une
  * réponse, passer en erreur pour que le gestionnaire libère la session, et le dire au
- * journal avec la fin de stderr, qui dit pourquoi. Le prochain message repartira en
- * reprise : la panne est donc rattrapable.
+ * journal avec la fin de stderr, qui dit pourquoi.
+ *
+ * La panne est marquée sans retour : la session est morte avec son process, et ses
+ * travaux de fond avec elle. C'est ce qui fait refermer au fil son tour, ses outils et
+ * ses tâches de fond même si la fin de session manque au journal. Le prochain message
+ * repartira en reprise, dans un nouveau process.
  *
  * Chaque runner en avait sa copie, et elles avaient dérivé : la fin de stderr n'était
- * jointe que par Grok, et Claude marquait la panne irrattrapable.
+ * jointe que par Grok, et seul Claude marquait la panne sans retour.
  */
 export function reportUnexpectedExit(
   ctx: Pick<RunnerContext, 'emit' | 'setStatus'>,
@@ -49,7 +53,7 @@ export function reportUnexpectedExit(
     type: 'error',
     code: 'runner_failed',
     message,
-    recoverable: true,
+    recoverable: false,
   })
 }
 

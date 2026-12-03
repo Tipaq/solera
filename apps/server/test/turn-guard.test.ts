@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_CODEX_CONFIG } from '@solera/protocol'
 import { extraDirectories } from '../src/agents/extra-directories.js'
+import { reportUnexpectedExit, unexpectedExitMessage } from '../src/agents/session-close.js'
 import { toStopReason, TurnGuard, TURN_CLOSE_GRACE_MS } from '../src/agents/turn.js'
 import { ProjectStartups } from '../src/environments/project-containers.js'
 import { context } from './codex-support.js'
@@ -121,4 +122,20 @@ test('les démarrages d’un projet : un seul à la fois, journalisé, et un rem
   assert.deepEqual(startups.startupLog('p'), ['no image'])
   startups.forget('p')
   assert.equal(startups.status('p').failure, null)
+})
+
+test('la mort d’un CLI se raconte pareil pour tous : fin de stderr, panne sans retour, fin de session', () => {
+  const { ctx, events, statuses } = context()
+  const guard = new TurnGuard(ctx)
+  guard.interactions.requestPermission({ toolName: 'Bash', input: {} }, () => undefined)
+
+  reportUnexpectedExit(ctx, guard, unexpectedExitMessage('codex app-server', 1, 'boot\nfirst\nsecond\nthird\n'))
+
+  assert.equal(statuses.at(-1), 'error')
+  assert.ok(events.some((event) => event.type === 'permission.resolved'))
+  const error = events.find((event) => event.type === 'error')
+  assert.deepEqual(error?.type === 'error' && [error.code, error.recoverable, error.message], [
+    'runner_failed', false, 'codex app-server stopped unexpectedly (code 1): first\nsecond\nthird',
+  ])
+  assert.equal(events.at(-1)?.type, 'session.ended')
 })
