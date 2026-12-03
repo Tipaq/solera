@@ -162,6 +162,16 @@ export const STATE_LABEL = {
 } as const satisfies Record<ThreadState, string>
 
 /**
+ * Ce qu'une ligne de fil montre en point : tout sauf le non-lu, que dit déjà le titre
+ * en gras (#354). Le point plein reste à ce qui demande un geste, *attend* et *erreur*,
+ * et le point qui pulse à *en cours*. Les résumés d'un groupe (un projet replié, un lieu)
+ * n'ont pas de titre à mettre en gras : eux gardent le point du non-lu.
+ */
+export function rowDotState(state: ThreadState | null): Exclude<ThreadState, 'unread'> | null {
+  return state === 'unread' ? null : state
+}
+
+/**
  * L'état d'un fil en un point, selon la charte de `threadState` : le seul rendu de la
  * colonne pour *en cours*, *attend*, *erreur* et *non lu*. Mêmes couleurs que les
  * familles de `SignalDot` — le non-lu, qui n'est pas un signal, prend l'encre.

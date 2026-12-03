@@ -11,7 +11,7 @@ import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
+import { rowDotState, StateDot } from '../chat/Signals'
 import { ForYouItem, ForYouSettled } from './ForYouItem'
 
 /** Les quatre filtres de la modale, dans l'ordre de ce qu'ils réclament. */
@@ -302,7 +302,7 @@ function SessionRow({ entry, project, onNavigate }: {
     : entry.status === 'error' ? t('shell.overview.error')
       : entry.status === 'interrupted' ? t('shell.overview.interrupted')
         : entry.settledAt ? t('shell.overview.done') : null
-  const state = threadState({ status: entry.status, busy: entry.running, unread: entry.unread })
+  const dot = rowDotState(threadState({ status: entry.status, busy: entry.running, unread: entry.unread }))
 
   return (
     <li>
@@ -318,6 +318,8 @@ function SessionRow({ entry, project, onNavigate }: {
         <span className={cx('min-w-0 flex-1 truncate text-sm text-ink', entry.unread && 'font-medium')}>
           {entry.conversation.title}
         </span>
+        {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
+        {entry.unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
         <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-soft sm:flex">
           <ProjectAvatar project={project} className="size-3" />
           <span className="truncate">
@@ -332,7 +334,7 @@ function SessionRow({ entry, project, onNavigate }: {
         </span>
         {/* Le point dit l'état en couleur ; le texte, plus précis, reste ce qu'entend un
             lecteur d'écran. */}
-        {state ? <StateDot state={state} labelled={!label} /> : null}
+        {dot ? <StateDot state={dot} labelled={!label} /> : null}
         {label ? <span className="sr-only">{label}</span> : null}
       </NavLink>
     </li>
