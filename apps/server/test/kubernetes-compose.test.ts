@@ -326,6 +326,14 @@ test("un service ponctuel se dit au journal et n'est pas en panne quand il sort 
   assert.equal(servicesTrouble(pod(0)), null)
   assert.equal(servicesTrouble(pod(1)), 'the docker-compose service init: CrashLoopBackOff')
   assert.equal(servicesTrouble(pod(0, 'svc-a')), 'the docker-compose service a: CrashLoopBackOff')
+  // Dans un pod qui ne redémarre rien (pod confiné, #380), un service sorti l'est pour de bon.
+  const ended = (name: string, exitCode: number): PodObject => ({
+    metadata: { name: 'x', annotations },
+    status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }, { name, state: { terminated: { exitCode, reason: exitCode ? 'Error' : 'Completed' } } }] },
+  })
+  assert.equal(servicesTrouble(ended('svc-init', 0)), null)
+  assert.equal(servicesTrouble(ended('svc-init', 2)), 'the docker-compose service init: exited with code 2 (Error)')
+  assert.equal(servicesTrouble(ended('svc-a', 0)), 'the docker-compose service a: exited with code 0 (Completed)')
 })
 
 test('le dev container reçoit le budget du pod moins les limites des services (#310)', () => {

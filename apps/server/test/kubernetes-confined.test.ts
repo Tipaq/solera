@@ -14,7 +14,7 @@ import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import type { ExecOptions, ExecStream, KubeApi } from '../src/environments/kubernetes/api.js'
 import { confinedMounts } from '../src/environments/kubernetes/confined.js'
 import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { isConfinedPod, PodEnvironments, podSettingsOf, type PodObject } from '../src/environments/kubernetes/pods.js'
+import { isConfinedPod, PodEnvironments, podSettingsOf, type ContainerStatus, type PodObject } from '../src/environments/kubernetes/pods.js'
 import { podManifest } from '../src/environments/kubernetes/spec.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
@@ -171,7 +171,7 @@ test("une variable qui mène à l'hôte ne passe pas dans un pod confiné, même
 })
 
 /** Un cluster joué d'avance : le pod créé est aussitôt prêt, ses `exec` répondent selon le script. */
-function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => string) {
+function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => string, services: ContainerStatus[] = []) {
   const created: Record<string, unknown>[] = []
   const deleted: string[] = []
   const { exec, calls } = fakeExec((command) => {
@@ -194,7 +194,12 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
         return null
       }
       const name = path.split('/').at(-1)!
-      return { metadata: { name }, status: { phase: 'Running', containerStatuses: [{ ready: true, state: {} }] } }
+      const pod = created.find((manifest) => (manifest.metadata as { name: string }).name === name)
+      return {
+        metadata: { name, annotations: pod?.metadata && (pod.metadata as { annotations?: unknown }).annotations },
+        spec: pod?.spec,
+        status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }, ...services] },
+      }
     },
   } as unknown as KubeApi
   const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_HOST_IMAGE: 'solera:1' }, { port: 7517 })!
@@ -255,7 +260,11 @@ test("une session confinée en copie a ses propres services dans son pod : des v
   const v = volumes()
   t.after(v.cleanup)
   composeProject(v)
-  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
+  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino), [
+    { name: 'svc-db', state: { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } } },
+    // Ponctuel : sorti sans erreur, il a fait son travail.
+    { name: 'svc-cache', state: { terminated: { exitCode: 0, reason: 'Completed' } } },
+  ])
   const project = { id: 'p1', workspacePath: v.repo, confinedServices: 'copy' as const }
   await cluster.pods.prepare(project, { cwd: v.tree }, true)
   const lines: string[] = []
@@ -276,23 +285,36 @@ test("une session confinée en copie a ses propres services dans son pod : des v
   assert.ok(serviceVolumes.every((volume) => volume.emptyDir && !volume.persistentVolumeClaim))
   assert.ok(lines.some((line) => line.includes('init.sql') && line.includes('starts empty')))
   assert.ok(lines.some((line) => line.includes('own copy of the docker-compose services: db, cache')))
+  assert.ok(!lines.some((line) => line.includes('cannot be reached')))
   // Le pod d'une copie ne redémarre rien : un service ponctuel n'y tourne qu'une fois.
   assert.ok(!lines.some((line) => line.includes('runs once')))
   await provider.close()
 })
 
-test("une session confinée sur les services partagés du projet est refusée dans le cluster, avant qu'aucun pod ne soit créé", async (t) => {
+test("une session confinée sur les services partagés du projet prend sa copie dans le cluster, et le journal le dit", async (t) => {
   const v = volumes()
   t.after(v.cleanup)
   composeProject(v)
-  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
-  // Le défaut d'un projet : les services partagés.
+  const running = { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } }
+  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino), [
+    { name: 'svc-db', state: running },
+    { name: 'svc-cache', state: running },
+  ])
+  // Le défaut d'un projet, puis le réglage écrit : les services partagés.
   for (const project of [{ id: 'p1', workspacePath: v.repo }, { id: 'p1', workspacePath: v.repo, confinedServices: 'shared' as const }]) {
-    const refused = (err: unknown) => err instanceof ContainerRefusal && /cannot share the project's in the cluster/.test(err.message) && /A copy per session/.test(err.message)
-    await assert.rejects(cluster.pods.prepare(project, { cwd: v.tree }, true), refused)
-    await assert.rejects(cluster.pods.ephemeral(DEVCONTAINER_CONFINED_ENVIRONMENT, project, terminalScope(v.tree)).open(), refused)
+    await cluster.pods.prepare(project, { cwd: v.tree }, true)
+    const lines: string[] = []
+    const provider = cluster.pods.ephemeral(DEVCONTAINER_CONFINED_ENVIRONMENT, project, terminalScope(v.tree))
+    await provider.open((line) => lines.push(line))
+    assert.ok(lines.some((line) => line.includes('shared docker-compose services cannot be reached from a confined pod')))
+    await provider.close()
   }
-  assert.equal(cluster.created.length, 0)
+  const manifests = cluster.created as ConfinedManifest[]
+  assert.equal(manifests.length, 2)
+  for (const { spec } of manifests) {
+    assert.deepEqual(spec.containers.map((container) => container.name), ['dev', 'svc-db', 'svc-cache'])
+    assert.ok(spec.containers.slice(1).flatMap((container) => container.volumeMounts).every((mount) => mount.name.startsWith('svc-vol-')))
+  }
 })
 
 test("sans docker-compose, le réglage des services ne change rien au pod confiné", async (t) => {
@@ -308,4 +330,21 @@ test("sans docker-compose, le réglage des services ne change rien au pod confin
   assert.equal(manifest!.spec.containers[0]!.resources.limits.memory, '4096Mi')
   assert.equal(manifest!.spec.hostAliases, undefined)
   await provider.close()
+})
+
+test("un service de la copie qui sort au démarrage refuse la session et supprime son pod : il ne serait pas relancé", async (t) => {
+  const v = volumes()
+  t.after(v.cleanup)
+  composeProject(v)
+  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino), [
+    { name: 'svc-db', state: { terminated: { exitCode: 1, reason: 'Error' } } },
+    { name: 'svc-cache', state: { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } } },
+  ])
+  const provider = cluster.pods.ephemeral(DEVCONTAINER_CONFINED_ENVIRONMENT, { id: 'p1', workspacePath: v.repo, confinedServices: 'copy' }, terminalScope(v.tree))
+  await assert.rejects(
+    provider.open(),
+    (err: unknown) => err instanceof ContainerRefusal && err.message.includes('the docker-compose service db: exited with code 1 (Error)'),
+  )
+  assert.equal(cluster.deleted.length, 1)
+  assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('getent passwd')), 'rien ne doit tourner dans un pod refusé')
 })

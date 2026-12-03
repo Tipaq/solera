@@ -21,6 +21,7 @@ import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { hostEnvironment } from './host.js'
 import type { PodEnvironments } from './kubernetes/pods.js'
+import type { PodProject } from './kubernetes/confined.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
 
 /** Les deux colonnes d'une ligne de `projects` ou de `conversations`. */
@@ -255,7 +256,7 @@ export class Environments {
   }
 
   /** Ce que le fournisseur « pod » lit d'un projet : sa mémoire (#310), ses services en confiné (#380). */
-  private podProjectOf(projectId: string, workspacePath: string): { id: string; workspacePath: string; memoryLimit: number | null; confinedServices: ConfinedServices } {
+  private podProjectOf(projectId: string, workspacePath: string): PodProject {
     return { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId), confinedServices: this.confinedServicesOf(projectId) }
   }
 

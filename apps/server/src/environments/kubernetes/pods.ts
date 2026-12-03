@@ -5,7 +5,7 @@ import { mkdir, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import type { ConfinedServices, ExecutionEnvironment, ForwardedPortDto } from '@solera/protocol'
+import type { ExecutionEnvironment, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -19,7 +19,7 @@ import type { ConfinementScope } from '../confined/plan.js'
 import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
-import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec } from './confined.js'
+import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
@@ -45,19 +45,13 @@ import {
   subPathOf,
   type PodDevcontainer,
   type PodServices,
+  type ServicesPlan,
   type VolumeMount,
 } from './spec.js'
 
 
 const run = promisify(execFile)
-interface Project {
-  id: string
-  workspacePath: string
-  /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. */
-  memoryLimit?: number | null
-  /** Les services docker-compose d'une session confinée (ADR 0001) ; absent : partagés, le défaut d'un projet. */
-  confinedServices?: ConfinedServices
-}
+type Project = PodProject
 
 /** Les réglages propres au cluster, lus de l'environnement du serveur, que le chart pose. */
 export interface PodSettings {
@@ -131,6 +125,7 @@ export interface ContainerStatus {
   ready?: boolean
   state?: {
     waiting?: { reason?: string; message?: string }
+    running?: { startedAt?: string }
     terminated?: { reason?: string; exitCode?: number; message?: string }
   }
   lastState?: { terminated?: { exitCode?: number } }
@@ -146,6 +141,15 @@ const USAGE_SCRIPT = [
 
 /** Le délai laissé au premier démarrage, tirage de l'image compris. */
 const START_TIMEOUT_MS = 10 * 60 * 1000
+
+/**
+ * La copie des services d'une session confinée (#380) : le temps qu'un service doit
+ * tenir avant que la session démarre, et ce qu'on l'attend au plus. Son pod ne
+ * redémarre rien : un service qui sort dans ces secondes-là (image qui exige root, base
+ * qui refuse son dossier) refuse la session plutôt que la laisser sans ses bases.
+ */
+const SERVICES_SETTLE_MS = 3_000
+const SERVICES_TIMEOUT_MS = 2 * 60 * 1000
 /** Ce qu'on garde du journal d'un démarrage. */
 const JOURNAL_LINES = 400
 /** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
@@ -236,7 +240,7 @@ export class PodEnvironments {
     if (confined) {
       // Le pod de la session démarre à l'`open` de son fournisseur : ici, on vérifie
       // seulement que le `devcontainer.json` donne une image qu'il sait démarrer.
-      refuseSharedServices((await this.devcontainerOf(project)).compose, project)
+      await this.devcontainerOf(project)
       return
     }
     if (!this.available(project)) {
@@ -466,16 +470,7 @@ export class PodEnvironments {
     }
     if (!existing) {
       const homes = await this.homesFor(userId)
-      const services = compose
-        ? podServicesOf(compose, {
-            mode: 'shared',
-            devImage: devcontainer.image,
-            workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
-            exists: existsSync,
-            devPorts: devcontainer.forwardPorts,
-          })
-        : null
-      for (const note of services?.notes ?? []) log(note)
+      const services = this.servicesOf(compose, 'shared', project, devcontainer, log)
       const manifest = podManifest({
         name,
         namespace: this.namespace,
@@ -552,20 +547,15 @@ export class PodEnvironments {
     if (spec.environment.where === 'devcontainer') {
       if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
       const read = await this.devcontainerOf(project)
-      refuseSharedServices(read.compose, project)
       devcontainer = read.devcontainer
       // Une copie des services à la session (#380) : des volumes vides, rien du projet ni
-      // de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun port.
-      services = read.compose
-        ? podServicesOf(read.compose, {
-            mode: 'copy',
-            devImage: devcontainer.image,
-            workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
-            exists: existsSync,
-            devPorts: [],
-          })
-        : null
-      for (const note of services?.notes ?? []) log(note)
+      // de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun port. Ceux du
+      // pod du projet lui sont injoignables (la NetworkPolicy de `solera-envs` n'ouvre pas
+      // un pod à l'autre) : le réglage « partagés » prend aussi la copie, et le dit.
+      if (read.compose && (project.confinedServices ?? 'shared') === 'shared') {
+        log("The project's shared docker-compose services cannot be reached from a confined pod: this session gets its own copy of them.")
+      }
+      services = this.servicesOf(read.compose, 'copy', project, { ...devcontainer, forwardPorts: [] }, log)
     } else {
       if (!this.settings.hostImage) throw new ContainerRefusal('devcontainer_failed', "Solera does not know its own image: it cannot confine on the host in this cluster.")
       devcontainer = { image: this.settings.hostImage, user: null, containerEnv: {}, remoteEnv: {}, forwardPorts: [], prebuilt: false }
@@ -610,6 +600,7 @@ export class PodEnvironments {
     }
     try {
       await this.waitReady(name, log, devcontainer.prebuilt)
+      if (services && services.containers.length > 0) await this.waitServices(name, log)
       const pod: RunningPod = {
         name,
         namespace: this.namespace,
@@ -638,6 +629,26 @@ export class PodEnvironments {
       if (err instanceof ContainerRefusal) throw err
       throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
     }
+  }
+
+  /** Les services docker-compose d'un pod, et ce que le pod n'en reprend pas, au journal. */
+  private servicesOf(
+    compose: DevcontainerCompose | null,
+    mode: ServicesPlan['mode'],
+    project: Project,
+    devcontainer: PodDevcontainer,
+    log: (line: string) => void,
+  ): PodServices | null {
+    if (!compose) return null
+    const services = podServicesOf(compose, {
+      mode,
+      devImage: devcontainer.image,
+      workspace: { root: this.settings.workspaceDir, project: project.workspacePath },
+      exists: existsSync,
+      devPorts: devcontainer.forwardPorts,
+    })
+    for (const note of services.notes) log(note)
+    return services
   }
 
   /** Supprime un pod confiné, sans attendre qu'il ait disparu : son nom ne resservira pas. */
@@ -737,6 +748,35 @@ export class PodEnvironments {
     throw new ContainerRefusal('devcontainer_failed', `The pod ${name} was not ready after ${START_TIMEOUT_MS / 60_000} minutes.`)
   }
 
+  /**
+   * Attend que la copie des services d'un pod confiné tienne : chaque service tourne
+   * depuis quelques secondes, ou, ponctuel, est sorti sans erreur. Lève dès qu'un service
+   * est en panne : le pod ne le redémarrera pas. Passé le délai, la session démarre et
+   * le journal dit ceux qui démarrent encore.
+   */
+  private async waitServices(name: string, log: (line: string) => void): Promise<void> {
+    const deadline = Date.now() + SERVICES_TIMEOUT_MS
+    let pending: string[] = []
+    while (Date.now() < deadline) {
+      const pod = await this.get(name)
+      if (!pod) throw new ContainerRefusal('devcontainer_failed', `The pod ${name} disappeared while starting.`)
+      const trouble = servicesTrouble(pod) ?? stuckService(pod)
+      if (trouble) throw new ContainerRefusal('devcontainer_failed', `This session's copy of the docker-compose services cannot start: ${trouble}.`)
+      const info = servicesInfoOf(pod)
+      const statuses = new Map((pod.status?.containerStatuses ?? []).map((status) => [status.name, status]))
+      pending = (pod.spec?.containers ?? []).flatMap((container) => {
+        if (!container.name || container.name === POD_CONTAINER) return []
+        const state = statuses.get(container.name)?.state
+        const startedAt = Date.parse(state?.running?.startedAt ?? '')
+        const settled = (!Number.isNaN(startedAt) && Date.now() - startedAt >= SERVICES_SETTLE_MS) || (info[container.name]?.oneShot && state?.terminated?.exitCode === 0)
+        return settled ? [] : [serviceName(pod, container.name)]
+      })
+      if (pending.length === 0) return
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
+    log(`These docker-compose services are still starting: ${pending.join(', ')}.`)
+  }
+
   /** Le shell de l'utilisateur, son environnement de connexion, et `remoteEnv` résolu dessus. */
   private async probe(pod: RunningPod, devcontainer: PodDevcontainer, log: (line: string) => void): Promise<void> {
     const bare = new PodEnvironment(pod, this.api)
@@ -830,21 +870,6 @@ export class PodEnvironments {
 }
 
 /**
- * Une session confinée dans le cluster n'a que la copie des services docker-compose
- * (#380), dans son propre pod : partager ceux du pod du projet demanderait d'ouvrir un
- * pod à l'autre, ce que la NetworkPolicy de `solera-envs` refuse. Le réglage du projet
- * (« partagés », son défaut) refuse donc la session plutôt que de la lancer sans ses bases.
- */
-function refuseSharedServices(compose: DevcontainerCompose | null, project: Project): void {
-  if (compose && (project.confinedServices ?? 'shared') === 'shared') {
-    throw new ContainerRefusal(
-      'devcontainer_failed',
-      `This dev container starts docker-compose services, and a confined session cannot share the project's in the cluster: choose "A copy per session" for its docker-compose services in the project settings, or run this session unconfined.`,
-    )
-  }
-}
-
-/**
  * Les pods ne portent encore que Claude : Codex et Grok gardent leurs comptes dans un
  * dossier qu'un pod ne monte pas, OpenCode n'a pas de compte isolé.
  */
@@ -893,17 +918,26 @@ export const FAILING = /BackOff|Err|Invalid/
 
 /**
  * Ce qui ne va pas dans les services compose d'un pod prêt : un service qui redémarre en
- * boucle, par exemple. Un service ponctuel sorti sans erreur n'est pas en panne : il ne
- * fait que relancer son travail.
+ * boucle, par exemple, ou qui est sorti, ce qui dans un pod confiné (#380) est pour de
+ * bon. Un service ponctuel sorti sans erreur n'est pas en panne : il a fait son travail,
+ * ou ne fait que le relancer.
  */
 export function servicesTrouble(pod: PodObject): string | null {
   const info = servicesInfoOf(pod)
-  const troubled = (pod.status?.containerStatuses ?? []).filter((status) => {
+  const troubles = (pod.status?.containerStatuses ?? []).flatMap((status) => {
+    if (status.name === POD_CONTAINER) return []
+    const oneShot = info[status.name ?? '']?.oneShot ?? false
     const reason = status.state?.waiting?.reason
-    if (status.name === POD_CONTAINER || !reason || !FAILING.test(reason)) return false
-    return !(info[status.name ?? '']?.oneShot && reason === 'CrashLoopBackOff' && status.lastState?.terminated?.exitCode === 0)
+    const ended = status.state?.terminated
+    let trouble: string | null = null
+    if (reason && FAILING.test(reason)) {
+      trouble = oneShot && reason === 'CrashLoopBackOff' && status.lastState?.terminated?.exitCode === 0 ? null : reason
+    } else if (ended && !(oneShot && ended.exitCode === 0)) {
+      trouble = `exited with code ${ended.exitCode ?? '?'}${ended.reason ? ` (${ended.reason})` : ''}`
+    }
+    return trouble ? [`${serviceOfContainer(pod, status.name ?? '')}: ${trouble}`] : []
   })
-  return troubled.length === 0 ? null : troubled.map((status) => `${serviceOfContainer(pod, status.name ?? '')}: ${status.state!.waiting!.reason}`).join('; ')
+  return troubles.length === 0 ? null : troubles.join('; ')
 }
 
 /** Le nom d'un conteneur, dit comme le service qu'il porte. */
