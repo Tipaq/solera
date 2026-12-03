@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DEFAULT_OPENCODE_CONFIG, soleraEventSchema, type McpServer } from '@solera/protocol'
 import { OpencodeRunner } from '../src/agents/opencode/runner.js'
@@ -341,4 +343,15 @@ test('l’intitulé change indépendamment des arguments et survit à une clôtu
   assert.equal(changes[0]!.presentation?.title, 'Afficher le salut')
   assert.deepEqual(changes[0]!.input, { command: 'echo hi' })
   for (const event of f.events) soleraEventSchema.parse(event)
+})
+
+test('une image collée part par son contenu : le CLI ne voit pas toujours le dossier des pièces jointes (#338)', async (t) => {
+  const f = await runnerFixture(t)
+  const path = join(f.cwd, 'capture.png')
+  await writeFile(path, 'png')
+  const image = { id: 'a1', filename: 'capture.png', mimeType: 'image/png', sizeBytes: 3, path, inlineImage: true }
+  await f.runner.send(`fixture:${JSON.stringify({ events: [busy(), idle()] })}`, [image], [])
+  await until(() => f.count('turn.completed') === 1)
+  const prompt = (await f.records()).find((record) => record.path.endsWith('/prompt_async'))!
+  assert.deepEqual(prompt.body.parts.at(-1), { type: 'file', mime: 'image/png', filename: 'capture.png', url: 'data:image/png;base64,cG5n' })
 })

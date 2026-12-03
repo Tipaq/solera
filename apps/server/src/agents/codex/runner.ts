@@ -73,7 +73,7 @@ import type {
   RunnerContext,
 } from '../types.js'
 import { PendingInteractions } from '../interactions.js'
-import { describeOutgoingMessage } from '../outgoing.js'
+import { describeOutgoingMessage, inlineImageDataUrl } from '../outgoing.js'
 import { journalDeath } from '../session-close.js'
 import { ToolDurations } from '../tool-durations.js'
 import { failedStatuses } from '../mcp-registry.js'
@@ -118,19 +118,19 @@ const INTERRUPT_GRACE_MS = 15_000
  * Traduit un message et ses pièces jointes pour l'app-server. Les blocs journalisés
  * viennent du module commun.
  *
- * Codex accepte un chemin local pour les images (`localImage`), là où Claude exige du
- * base64 : c'est le protocole de chacun qui décide, pas une préférence de Solera.
- * Ces chemins sont lus par le CLI : `inside` les lui donne tels qu'il les voit (#152).
+ * Les images partent par leur contenu, en URL `data:`, pas en `localImage` : le CLI ne
+ * voit pas toujours le dossier des pièces jointes (#338). Les mentions sont des chemins
+ * lus par le CLI : `inside` les lui donne tels qu'il les voit (#152).
  * Les compétences gardent le leur, que le CLI a lui-même publié.
  */
-function buildUserInput(
+async function buildUserInput(
   text: string,
   attachments: OutgoingAttachment[],
   mentions: OutgoingMention[],
   skills: Map<string, string>,
   inside: (path: string) => string,
   referenceContext?: string | null,
-): { blocks: ContentBlock[]; input: UserInput[] } {
+): Promise<{ blocks: ContentBlock[]; input: UserInput[] }> {
   const { blocks, promptText } = describeOutgoingMessage(text, attachments, referenceContext)
   const input: UserInput[] = []
 
@@ -152,7 +152,7 @@ function buildUserInput(
 
   for (const attachment of attachments) {
     if (attachment.inlineImage) {
-      input.push({ type: 'localImage', path: inside(attachment.path) })
+      input.push({ type: 'image', url: await inlineImageDataUrl(attachment) })
     }
   }
 
@@ -1259,7 +1259,7 @@ export class CodexRunner implements AgentRunner {
   ): Promise<void> {
     if (!this.client || !this.threadId) throw new Error('La session Codex n\'est pas démarrée.')
 
-    const { blocks, input } = buildUserInput(
+    const { blocks, input } = await buildUserInput(
       text,
       attachments,
       mentions,
@@ -1350,7 +1350,7 @@ export class CodexRunner implements AgentRunner {
   ): Promise<boolean> {
     if (!this.client || !this.threadId || !this.turnId) return false
 
-    const { blocks, input } = buildUserInput(
+    const { blocks, input } = await buildUserInput(
       text,
       attachments,
       mentions,

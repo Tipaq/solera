@@ -36,7 +36,7 @@ import type {
 } from '../types.js'
 import { PendingInteractions } from '../interactions.js'
 import { failedStatuses } from '../mcp-registry.js'
-import { describeOutgoingMessage } from '../outgoing.js'
+import { describeOutgoingMessage, inlineImageDataUrl } from '../outgoing.js'
 import { fileUrlInside } from '../paths.js'
 import { agentProcessEnv } from '../process-env.js'
 import { journalDeath } from '../session-close.js'
@@ -807,11 +807,12 @@ export class OpencodeRunner implements AgentRunner {
   /**
    * Corps d'un message pour opencode.
    *
-   * Images et fichiers mentionnés partent en parts `file` désignées par une URL
-   * `file://` : opencode lit lui-même le fichier, comme son TUI le fait pour un `@`.
-   * Les autres pièces jointes restent un chemin dans le texte.
+   * Images et fichiers mentionnés partent en parts `file`. Un fichier mentionné est
+   * désigné par une URL `file://` : opencode le lit lui-même, comme son TUI pour un `@`.
+   * Une image part par son contenu, en URL `data:` : le dossier des pièces jointes
+   * n'est pas toujours visible du CLI (#338). Les autres restent un chemin dans le texte.
    */
-  private promptBody(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[]): PromptBody {
+  private async promptBody(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[]): Promise<PromptBody> {
     const parts: PromptPart[] = []
     if (text) parts.push({ type: 'text', text })
     for (const mention of mentions) {
@@ -828,7 +829,7 @@ export class OpencodeRunner implements AgentRunner {
         type: 'file',
         mime: attachment.mimeType,
         filename: attachment.filename,
-        url: fileUrlInside(this.ctx.environment, attachment.path),
+        url: await inlineImageDataUrl(attachment),
       })
     }
 
@@ -864,7 +865,7 @@ export class OpencodeRunner implements AgentRunner {
     }
 
     try {
-      await this.server.post(`/session/${this.sessionId}/prompt_async`, this.promptBody(promptText, attachments, mentions))
+      await this.server.post(`/session/${this.sessionId}/prompt_async`, await this.promptBody(promptText, attachments, mentions))
     } catch (error) {
       if (!this.turnActive && this.server) this.ctx.setStatus('idle')
       throw error
@@ -906,7 +907,7 @@ export class OpencodeRunner implements AgentRunner {
     if (!this.server || !this.sessionId || !this.turnActive) return false
 
     const { blocks, promptText } = describeOutgoingMessage(text, attachments, this.ctx.sessionReferenceContext?.(text, this.appliedConfig))
-    await this.server.post(`/session/${this.sessionId}/prompt_async`, this.promptBody(promptText, attachments, mentions))
+    await this.server.post(`/session/${this.sessionId}/prompt_async`, await this.promptBody(promptText, attachments, mentions))
     this.ctx.emit({ type: 'message.completed', messageId: randomUUID(), role: 'user', blocks, parentToolCallId: null })
     return true
   }

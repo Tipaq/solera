@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import type { ContentBlock } from '@solera/protocol'
 import type { OutgoingAttachment } from './types.js'
 
@@ -56,4 +57,14 @@ export function describeOutgoingMessage(
   }
 
   return { blocks, promptText }
+}
+
+/**
+ * Une image en ligne, en URL `data:`, lue sur le disque du serveur. Son chemin n'est pas
+ * forcément lisible par le CLI : confiné ou dans un conteneur, il ne voit pas le dossier
+ * des pièces jointes (#338). L'envoyer par son contenu vaut partout.
+ */
+export async function inlineImageDataUrl(attachment: OutgoingAttachment): Promise<string> {
+  const data = await readFile(attachment.path)
+  return `data:${attachment.mimeType};base64,${data.toString('base64')}`
 }

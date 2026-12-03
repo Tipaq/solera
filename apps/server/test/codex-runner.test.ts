@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DEFAULT_CODEX_CONFIG, soleraEventSchema } from '@solera/protocol'
 import { CodexRunner } from '../src/agents/codex/runner.js'
@@ -266,4 +268,14 @@ test('une réponse coupée sans item/completed est close avant la fin du tour', 
   // Un message ordinaire, clos par le CLI, ne l'est qu'une fois.
   await f.emit([itemEvent(answer('whole', ''), 'item/started'), delta('whole', 'ok'), itemEvent(answer('whole', 'ok')), done('turn-2')])
   assert.equal(f.events.filter((event) => event.type === 'message.completed' && event.messageId === 'whole').length, 1)
+})
+
+test('une image collée part par son contenu : le CLI ne voit pas toujours le dossier des pièces jointes (#338)', async (t) => {
+  const f = await runnerFixture(t)
+  const path = join(f.cwd, 'capture.png')
+  await writeFile(path, 'png')
+  const image = { id: 'a1', filename: 'capture.png', mimeType: 'image/png', sizeBytes: 3, path, inlineImage: true }
+  await f.runner.send(`fixture:${JSON.stringify({ notifications: [done()], requests: [] })}`, [image], [], [])
+  const turn = (await f.records()).find((record) => record.method === 'turn/start')!
+  assert.deepEqual(turn.params.input.at(-1), { type: 'image', url: 'data:image/png;base64,cG5n' })
 })
