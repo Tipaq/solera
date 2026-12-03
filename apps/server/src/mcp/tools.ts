@@ -132,6 +132,15 @@ export function listedAs<T extends z.ZodType>(schema: T, listed: z.core.JSONSche
 export const projectSession = (caller: McpCaller): boolean =>
   caller.kind === 'session' && caller.grant.scope.projectId !== null
 
+/**
+ * La session et son projet, pour un outil que `projectSession` réserve : tout autre
+ * appelant a été filtré avant le handler, d'où l'exception plutôt qu'un refus.
+ */
+export function projectScope(caller: McpCaller): { conversationId: string; projectId: string } {
+  if (caller.kind !== 'session' || caller.grant.scope.projectId === null) throw new Error('Outil réservé aux sessions de projet.')
+  return { conversationId: caller.grant.conversationId, projectId: caller.grant.scope.projectId }
+}
+
 /** Déclare un outil : l'identité, mais typée, pour que le handler lise ses arguments. */
 export function defineTool<S extends z.ZodObject>(tool: McpTool<S>): McpTool<S> {
   return tool

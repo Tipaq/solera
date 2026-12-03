@@ -1,7 +1,9 @@
+import { asc, eq } from 'drizzle-orm'
 import { z } from 'zod4'
+import { projectActions, type ProjectActionRow } from '@solera/db'
 import { DEFAULT_SCHEDULE_DURATION_MINUTES, MAX_ACTION_COMMAND_CHARS, MAX_ACTION_LABEL_CHARS } from '@solera/protocol'
 import { performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectSession, toolText } from '../mcp/tools.js'
+import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
 import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 
 /**
@@ -102,4 +104,79 @@ export const runActionTool = defineTool({
   },
 })
 
-export const ACTION_TOOLS = [registerActionTool, removeActionTool, runActionTool]
+/** Plafond de `list_actions`, bien au-delà des boutons d'un projet. */
+const ACTION_LIMIT = 100
+
+/** Une cadence lue en base, dite comme `schedule_task` la dit ; null si illisible. */
+function describeCadenceText(raw: string): string | null {
+  let cadence: { kind?: string; minutes?: number; expression?: string; at?: number }
+  try {
+    cadence = JSON.parse(raw) as typeof cadence
+  } catch {
+    return null
+  }
+  return cadence.kind === 'interval'
+    ? `toutes les ${cadence.minutes} minutes`
+    : cadence.kind === 'cron'
+      ? `motif cron \`${cadence.expression}\``
+      : `une seule fois, le ${new Date(cadence.at!).toLocaleString('fr-FR')}`
+}
+
+/** La cadence d'une commande planifiée, et l'arrêt d'un service planifié. */
+function describeActionSchedule(action: ProjectActionRow): string {
+  const rule = describeCadenceText(action.cadence!)
+  if (rule === null) return 'planifiée (cadence illisible)'
+  const next = action.scheduleEnabled
+    ? action.nextRunAt
+      ? `, prochain tir ${new Date(action.nextRunAt).toLocaleString('fr-FR')}`
+      : ''
+    : ', en pause'
+  const stop = action.stopCadence ? describeCadenceText(action.stopCadence) : null
+  return `planifiée : ${rule}${next}${action.onDemand ? '' : ', sans bouton (à sa cadence seulement)'}${stop ? `, arrêtée ${stop}` : ''}`
+}
+
+/** Où tourne un service qui ne suit pas, dit comme `register_action` le règle. */
+function describeActionPlacement(action: ProjectActionRow): string {
+  if (action.placement === 'root') return 'placement `root` : toujours à la racine du projet'
+  if (action.placement === 'branch') return `placement \`branch\` : toujours sur \`${action.pinnedBranch}\``
+  return 'placement `per-worktree` : une instance par worktree, chacune sur son port'
+}
+
+function renderActions(actions: ProjectActionRow[]): string {
+  if (actions.length === 0) {
+    return "Aucune action dans ce projet. register_action en crée une : un bouton que l'utilisateur lance d'un clic."
+  }
+  return actions
+    .map((action) => {
+      const status = action.approvedAt ? 'validée' : "en attente de validation par l'utilisateur"
+      const where = action.subdir ? ` — dans \`${action.subdir}\`` : ''
+      const about = action.description ? `\n  ${action.description}` : ''
+      const link = action.url ? `\n  ouvre ${action.url}` : ''
+      const when = action.cadence ? `\n  ${describeActionSchedule(action)}` : ''
+      const placed = action.kind === 'service' && action.placement !== 'follow' ? `\n  ${describeActionPlacement(action)}` : ''
+      return `- « ${action.label} » (${action.kind}, ${status}, id \`${action.id}\`)${where}${about}${link}${when}${placed}\n  \`${action.command.replace(/\n/g, ' ⏎ ')}\``
+    })
+    .join('\n')
+}
+
+export const listActionsTool = defineTool({
+  name: 'list_actions',
+  description:
+    "Liste les actions de ce projet : les boutons de l'onglet Actions du panneau Solera, qui lancent une commande d'un clic (serveur de dev, tests, seed…). Rend pour chacune son identifiant, sa nature, sa commande et si l'utilisateur l'a validée. Appelle-le avant register_action, pour modifier un bouton existant plutôt que d'en créer un doublon.",
+  family: 'soleraMcp',
+  offered: projectSession,
+  schema: z.object({}),
+  handler: (_args, ctx) => {
+    const { projectId } = projectScope(ctx.caller)
+    const rows = ctx.app.db
+      .select()
+      .from(projectActions)
+      .where(eq(projectActions.projectId, projectId))
+      .orderBy(asc(projectActions.createdAt))
+      .limit(ACTION_LIMIT)
+      .all()
+    return toolText(renderActions(rows))
+  },
+})
+
+export const ACTION_TOOLS = [listActionsTool, registerActionTool, removeActionTool, runActionTool]

@@ -4,6 +4,7 @@ import { z } from 'zod4'
 import { conversations, sessionMessages, writeTransaction, type Db, type SessionMessageRow } from '@solera/db'
 import { defineTool, projectSession, toolText, type McpCaller } from '../mcp/tools.js'
 import { ago } from '../text.js'
+import { isWorking, statusLabel } from './activity-text.js'
 import { holdReason, markSessionMessagesRead, MAX_HOPS, postSessionMessage, WAKES_PER_HOUR, watchSession } from './messages.js'
 
 /**
@@ -23,14 +24,6 @@ export const MAX_PEER_MESSAGE_CHARS = 4000
 
 /** Messages rendus par read_session_messages, les plus récents. */
 const PEER_HISTORY_LIMIT = 20
-
-const STATUS_LABELS: Record<string, string> = {
-  running: 'en cours',
-  idle: 'au repos',
-  awaiting_input: 'attend une réponse',
-  interrupted: 'interrompue',
-  error: 'en erreur',
-}
 
 /** La session qui parle, dans un projet : `projectSession` a filtré tout autre appelant. */
 function me(caller: McpCaller): { id: string; projectId: string } {
@@ -56,8 +49,6 @@ function peerConversation(db: Db, projectId: string, id: string) {
       .get() ?? null
   )
 }
-
-const label = (status: string) => STATUS_LABELS[status] ?? status
 
 const NOT_FOUND = (id: string) =>
   toolText(`Aucune conversation « ${id} » dans ce projet. Appeler list_sessions pour voir celles qui existent.`, true)
@@ -120,7 +111,7 @@ export const sendSessionMessageTool = defineTool({
       )
     }
     return toolText(
-      `Message ${id} déposé pour « ${peer.title} » (${peer.agent}). Elle est ${label(peer.status)} : Solera va la relancer pour qu'elle le lise. Si tu attends sa réponse, termine ton tour : elle te relancera.`,
+      `Message ${id} déposé pour « ${peer.title} » (${peer.agent}). Elle est ${statusLabel(peer.status)} : Solera va la relancer pour qu'elle le lise. Si tu attends sa réponse, termine ton tour : elle te relancera.`,
     )
   },
 })
@@ -192,10 +183,10 @@ export const notifyWhenDoneTool = defineTool({
     const { db } = ctx.app
     const peer = peerConversation(db, self.projectId, target)
     if (!peer) return NOT_FOUND(target)
-    const working = peer.status === 'running' || peer.background > 0 || peer.loops > 0
+    const working = isWorking(peer)
     if (!working && peer.status !== 'awaiting_input') {
       return toolText(
-        `« ${peer.title} » ne travaille pas : elle est ${label(peer.status)}. Il n'y a rien à attendre ; read_conversation dit où elle s'est arrêtée.`,
+        `« ${peer.title} » ne travaille pas : elle est ${statusLabel(peer.status)}. Il n'y a rien à attendre ; read_conversation dit où elle s'est arrêtée.`,
       )
     }
     const created = watchSession(db, { projectId: self.projectId, watcher: self.id, target })
