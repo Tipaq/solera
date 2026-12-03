@@ -267,3 +267,21 @@ test('une réponse coupée sans item/completed est close avant la fin du tour', 
   await f.emit([itemEvent(answer('whole', ''), 'item/started'), delta('whole', 'ok'), itemEvent(answer('whole', 'ok')), done('turn-2')])
   assert.equal(f.events.filter((event) => event.type === 'message.completed' && event.messageId === 'whole').length, 1)
 })
+
+test('une interruption restée sans réponse referme le tour à l’échéance, comme les autres agents', async (t) => {
+  const f = await runnerFixture(t)
+  // Le tour reste ouvert, et l'app-server n'acquittera pas son interruption.
+  await f.runner.send(`fixture:${JSON.stringify({ deafInterrupt: true })}`, [], [], [])
+  assert.equal(f.statuses.at(-1), 'running')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await f.runner.interrupt()
+  assert.equal(f.events.filter((event) => event.type === 'turn.completed').length, 0)
+  t.mock.timers.tick(15_000)
+  // Le web ne retombe que sur `turn.completed` : un simple passage à `idle` laissait
+  // le fil « en cours ».
+  const completed = f.events.filter((event) => event.type === 'turn.completed')
+  assert.equal(completed.length, 1)
+  assert.equal(completed[0]!.type === 'turn.completed' && completed[0]!.stopReason, 'interrupted')
+  assert.equal(f.statuses.at(-1), 'idle')
+  for (const event of f.events) soleraEventSchema.parse(event)
+})

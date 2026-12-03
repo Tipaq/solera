@@ -1474,12 +1474,18 @@ export class CodexRunner implements AgentRunner {
     // file pendant que le tour interrompu se termine encore. Le garde-fou couvre le
     // cas où cette clôture ne vient jamais (approbation restée sans réponse, par
     // exemple) : sans lui, la conversation resterait occupée jusqu'à l'échéance
-    // d'inactivité et les messages suivants seraient mis en file pour rien.
+    // d'inactivité et les messages suivants seraient mis en file pour rien. Il clôt
+    // le tour comme `turn/completed` l'aurait fait : le fil web ne retombe que sur
+    // `turn.completed`, un simple passage à `idle` le laissait « en cours ».
     this.clearInterruptWatchdog()
     this.interruptWatchdog = setTimeout(() => {
+      this.interruptWatchdog = null
       if (this.turnId !== interrupted) return
       this.turnId = null
+      this.completedTurns.add(interrupted)
+      this.reportedErrorTurn = null
       this.interactions.expireAll()
+      this.ctx.emit({ type: 'turn.completed', stopReason: 'interrupted', costUsd: 0, ...this.turnUsage.finish() })
       this.ctx.setStatus('idle')
     }, INTERRUPT_GRACE_MS)
     this.interruptWatchdog.unref()
