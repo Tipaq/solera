@@ -572,6 +572,8 @@ export class EnvironmentInventory {
       })),
     ]
     const pods = this.sources.pods
+    // Les pods confinés, lus une fois : leur copie des services docker-compose (#380).
+    const listed = pods && owners.some((owner) => owner.environment instanceof EphemeralPod) ? pods.list().catch(() => []) : Promise.resolve([])
     return Promise.all(
       owners.flatMap(({ environment, ...owner }) =>
         environment instanceof EphemeralPod
@@ -579,6 +581,7 @@ export class EnvironmentInventory {
               (async (): Promise<ScannedEnvironment> => {
                 const name = environment.podName
                 const usage = name && pods ? await pods.usage(name).catch(() => null) : null
+                const pod = name ? ((await listed).find((candidate) => candidate.metadata.name === name) ?? null) : null
                 return {
                   ...owner,
                   projectId: environment.projectId ?? owner.projectId,
@@ -586,7 +589,8 @@ export class EnvironmentInventory {
                   engine: 'kubernetes',
                   name,
                   state: name ? 'running' : 'starting',
-                  error: null,
+                  // Son pod ne redémarre rien : un service sorti l'est pour de bon.
+                  error: pod ? servicesTrouble(pod) : null,
                   vscodeAttached: false,
                   cpu: null,
                   memoryBytes: usage?.memoryBytes ?? null,
@@ -596,7 +600,7 @@ export class EnvironmentInventory {
                   ports: usage ? listeningPorts(usage.tcp) : [],
                   forwardedPorts: [],
                   startedAt: null,
-                  companions: [],
+                  companions: pod ? servicesOfPod(pod) : [],
                   containerIds: name ? [name] : [],
                   pids: [],
                 }

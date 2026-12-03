@@ -354,7 +354,8 @@ export interface ServicesPlan {
   /**
    * `shared` : les services du pod du projet, partagés par ses sessions, et ses dossiers
    * montés depuis le projet. `copy` : la copie d'une session, que des volumes vides,
-   * comme la copie docker-compose de l'ADR 0001.
+   * comme la copie docker-compose de l'ADR 0001, dans son pod éphémère (#380), qui ne
+   * redémarre aucun conteneur.
    */
   mode: 'shared' | 'copy'
   /** L'image du dev container : elle prépare les dossiers des volumes, sans rien tirer de plus. */
@@ -420,13 +421,13 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
           mounts.push({ name: 'workspace', mountPath: volume.target, subPath: inProject, ...(volume.readOnly ? { readOnly: true } : {}) })
           continue
         }
-        if (plan.mode === 'shared') {
-          notes.push(
-            inProject
+        notes.push(
+          plan.mode === 'copy'
+            ? `${volume.source}, mounted by "${service.name}", starts empty in this session's copy of the services: nothing of the project goes into it.`
+            : inProject
               ? `${volume.source}, mounted by "${service.name}", does not exist: it starts empty.`
               : `${volume.source}, mounted by "${service.name}", is outside the project: it starts empty in the pod.`,
-          )
-        }
+        )
       }
       if (persist && volume.type === 'volume' && volume.source) {
         if (VOLUME_DIR.test(volume.source)) {
@@ -444,7 +445,8 @@ export function podServicesOf(compose: DevcontainerCompose, plan: ServicesPlan):
     if (service.user && !['1000', '1000:1000', 'node'].includes(service.user)) {
       notes.push(`"${service.name}" asks for the user ${service.user}; it runs as uid ${POD_UID}, like the rest of the pod.`)
     }
-    if (service.oneShot) {
+    // Le pod éphémère d'une copie ne redémarre rien : un service ponctuel n'y tourne qu'une fois.
+    if (service.oneShot && plan.mode === 'shared') {
       notes.push(
         `"${service.name}" runs once (restart: no or on-failure); in the pod every container restarts when it exits, so it runs again and again, with a growing delay.`,
       )
