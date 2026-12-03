@@ -26,13 +26,6 @@ function guarded(area: () => Storage) {
         // Stockage refusé : la valeur tient en mémoire jusqu'au rechargement.
       }
     },
-    keys(): string[] {
-      try {
-        return Object.keys(area())
-      } catch {
-        return []
-      }
-    },
   }
 }
 
@@ -99,6 +92,64 @@ export function createStoredStore<T>(options: {
       if (persist) storage.local.set(key, write(next))
       if (Object.is(next, value)) return
       value = next
+      for (const notify of listeners) notify()
+    },
+    use: () => useSyncExternalStore(subscribe, get, get),
+  }
+}
+
+export interface StoredRecord<K extends string, V> {
+  get(): Readonly<Record<K, V>>
+  /** Pose les valeurs données, les autres restent. */
+  set(next: Partial<Record<K, V>>): void
+  subscribe(listener: () => void): () => void
+  use(): Readonly<Record<K, V>>
+}
+
+/**
+ * Une famille de préférences locales, une clé de `localStorage` chacune, lues et suivies
+ * ensemble : les interrupteurs d'affichage, les curseurs d'apparence. Mêmes règles que
+ * `createStoredStore`, réglage par réglage : `write` rend `null` pour le défaut, `apply`
+ * reporte la valeur hors du magasin à chaque `set`, et les abonnés ne sont prévenus que
+ * d'un changement. L'objet rendu par `get` ne change d'identité qu'à ce moment-là.
+ */
+export function createStoredRecord<K extends string, V>(options: {
+  keys: Record<K, string>
+  read: (raw: string | null, name: K) => V
+  write: (value: V, name: K) => string | null
+  apply?: (name: K, value: V) => void
+}): StoredRecord<K, V> {
+  const { keys, read, write, apply } = options
+  const names = Object.keys(keys) as K[]
+  let values = Object.fromEntries(names.map((name) => [name, read(storage.local.get(keys[name]), name)])) as Record<
+    K,
+    V
+  >
+  const listeners = new Set<() => void>()
+
+  const get = () => values
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+
+  return {
+    get,
+    subscribe,
+    set(next) {
+      let changed = false
+      const merged = { ...values }
+      for (const [name, value] of Object.entries(next) as [K, V][]) {
+        apply?.(name, value)
+        storage.local.set(keys[name], write(value, name))
+        if (Object.is(value, merged[name])) continue
+        merged[name] = value
+        changed = true
+      }
+      if (!changed) return
+      values = merged
       for (const notify of listeners) notify()
     },
     use: () => useSyncExternalStore(subscribe, get, get),

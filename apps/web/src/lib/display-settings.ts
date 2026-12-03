@@ -1,6 +1,5 @@
-import { useSyncExternalStore } from 'react'
 import { parseSessionLimit, type SessionLimit } from './sidebar-budget'
-import { createStoredStore, storage } from './storage'
+import { createStoredRecord, createStoredStore, flag } from './storage'
 
 /**
  * Ce que la colonne de gauche montre : les lieux décrochables, et trois détails.
@@ -38,41 +37,19 @@ const KEYS: Record<DisplayKey, string> = {
   projectDot: 'solera.display.projectDot',
 }
 
-const NAMES = Object.keys(KEYS) as DisplayKey[]
-
-function read(name: DisplayKey): boolean {
+const display = createStoredRecord<DisplayKey, boolean>({
+  keys: KEYS,
   // Seul un « 0 » explicite éteint : une valeur absente vaut allumé, et une valeur
   // abîmée ne doit pas faire disparaître un lieu sans que personne l'ait demandé.
-  return storage.local.get(KEYS[name]) !== '0'
-}
-
-let values = Object.fromEntries(NAMES.map((name) => [name, read(name)])) as Record<
-  DisplayKey,
-  boolean
->
-const listeners = new Set<() => void>()
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function currentDisplay(): Record<DisplayKey, boolean> {
-  return values
-}
-
-export function setDisplay(name: DisplayKey, value: boolean): void {
-  if (values[name] === value) return
+  read: flag.read(true),
   // Le défaut ne laisse rien derrière lui : revenir à l'état d'origine doit rendre le
   // stockage à ce qu'il était, sinon un défaut changé plus tard ne s'appliquerait pas.
-  storage.local.set(KEYS[name], value ? null : '0')
-  values = { ...values, [name]: value }
-  for (const listener of listeners) listener()
-}
+  write: (value) => (value ? null : flag.write(value)),
+})
 
-export function useDisplaySettings(): Record<DisplayKey, boolean> {
-  return useSyncExternalStore(subscribe, currentDisplay, currentDisplay)
-}
+export const currentDisplay = display.get
+export const setDisplay = (name: DisplayKey, value: boolean): void => display.set({ [name]: value })
+export const useDisplaySettings = display.use
 
 // --- Le mode « un seul projet » de la zone basse (#51) ------------------------------
 

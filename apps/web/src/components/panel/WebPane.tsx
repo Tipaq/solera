@@ -67,7 +67,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
 
   const reload = () => {
     if (pane.mode === 'live') setFrameKey((key) => key + 1)
-    void client.invalidateQueries({ queryKey: queryKeys.webPage.all(url) })
+    void client.invalidateQueries({ queryKey: queryKeys.webPage.ofUrl(url) })
   }
 
   /** Un lien de la page lue reste dans la vue ; avec une touche, il part au navigateur. */

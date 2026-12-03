@@ -5,6 +5,7 @@ import { relativeDate, shortAge } from '../../../lib/dates'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
 import { Banner, cx } from '@solera/ui'
 import { useBlame, useFileHistory } from './queries'
+import { splitPath } from '../../../lib/paths'
 
 /**
  * L'historique d'un fichier, et son blâme **par fil** (planche T12).
@@ -64,8 +65,7 @@ export function HistoryView({
     )
   }
 
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const folder = path.slice(0, path.lastIndexOf('/') + 1)
+  const { dir, name } = splitPath(path)
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -73,7 +73,7 @@ export function HistoryView({
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="truncate text-xs font-medium text-ink">{name}</span>
           <span className="hidden truncate text-micro text-ink-faint @min-[28rem]:inline">
-            {folder}
+            {dir && `${dir}/`}
           </span>
         </div>
         <Tab on={!blame} onClick={() => onBlame(false)} label={t('git.history.commits')} />

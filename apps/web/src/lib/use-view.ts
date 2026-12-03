@@ -33,6 +33,10 @@ export function useView<K extends string>(scope: string, projectId: string | nul
 /**
  * Un réglage de page retenu par projet dans le navigateur (filtres, affichage), relu par
  * `read` qui écarte ce qui n'a plus cours. Changer de projet relit le sien.
+ *
+ * Un état React, et pas `createStoredStore` : la clé dépend du projet affiché, donc
+ * n'est connue qu'au rendu, et un seul écran la lit à la fois. Un magasin partagé ne
+ * servirait qu'à un réglage lu par plusieurs écrans à la fois, ou hors de React.
  */
 export function useStoredPref<T>(key: string, read: (raw: string | null) => T): [T, (next: T) => void] {
   const [state, setState] = useState(() => ({ key, value: read(storage.local.get(key)) }))

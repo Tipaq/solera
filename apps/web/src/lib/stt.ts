@@ -16,10 +16,6 @@ export function useSttEnabled(): boolean {
   return Boolean(settings?.sttBaseUrl && settings.sttModel && settings.sttSecret)
 }
 
-/**
- * L'envoi passe par `fetch` directement, comme les pièces jointes : un multipart
- * laisse le navigateur composer son en-tête `content-type`, frontière comprise.
- */
 async function postAudio(path: string, audio: Blob, projectId?: string): Promise<unknown> {
   const extension = audio.type.includes('mp4') ? 'mp4' : 'webm'
   const body = new FormData()
@@ -30,7 +26,7 @@ async function postAudio(path: string, audio: Blob, projectId?: string): Promise
   // Le fichier en dernier : @fastify/multipart ne lit que les champs qui précèdent.
   body.append('file', audio, `dictation.${extension}`)
 
-  return api.upload<unknown>(path, body)
+  return api.upload<unknown>(path, body, { fallback: { code: 'stt_failed' } })
 }
 
 async function requestTranscription(audio: Blob, projectId?: string): Promise<string> {
