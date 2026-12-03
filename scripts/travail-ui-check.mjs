@@ -361,7 +361,7 @@ try {
 
   // ─── L'index, en filtre : un arbre, puis tous ──────────────────────────────
   const index = page.getByRole('navigation', { name: 'Index des arbres', exact: true })
-  await index.getByRole('button', { name: new RegExp(`^${short.replace(/[/.]/g, '\\$&')}`) }).click()
+  await index.getByRole('button', { name: branch, exact: true }).click()
   await page.waitForURL((url) => url.searchParams.get('arbre') === tree.path)
   await chips.first().waitFor()
   assert.deepEqual((await chips.allInnerTexts()).map((text) => text.replace(/\s+/g, ' ')), [`Arbre : ${short}`])

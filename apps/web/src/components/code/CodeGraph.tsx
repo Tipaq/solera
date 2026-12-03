@@ -13,23 +13,10 @@ import type { CleanRequest } from '../../lib/travail-clean'
 import { travailStateHref } from '../../lib/travail-model'
 import { CleanDialog } from '../travail/CleanDialog'
 import { TravailNoticeRelay, errorText } from '../travail/TravailNotice'
-import { CardRef } from './CardRef'
-import { Drift } from './Drift'
-import { SessionStack } from './SessionStack'
+import { WorktreeLine } from './WorktreeLine'
 import { PrBadge } from '../project/PrBadge'
 
 const ROW_H = 56
-
-/*
-  Les colonnes d'une branche, de taille fixe : le graphe, le nom et ce qu'elle sert, puis
-  les sessions, la dérive, la PR et le `⋯`, serrés contre le texte (A-4.4). Étirées sur
-  toute la largeur, elles rejetaient sessions et PR à l'autre bout de l'écran. Au
-  téléphone, le graphe, le texte et le `⋯` seulement.
-*/
-const COLUMNS = 'grid-cols-[44px_minmax(0,1fr)_auto] sm:grid-cols-[44px_minmax(0,1fr)_4.5rem_5.5rem_4rem_1.25rem]'
-
-/** Ce qui se clique au-dessus du bouton étiré de la ligne. */
-const ABOVE = 'relative z-[1]'
 
 /** Le point et le mot d'une ligne (A-4.3) : la couleur dit le plus urgent. */
 const STATUS_TONE: Record<LineStatus, { fill: string; text: string; pulse?: boolean }> = {
@@ -184,86 +171,41 @@ function Branch({
 }) {
   const t = useTranslate()
   const gesturesId = useId()
-  const statusId = useId()
   const status = statusOfLine(line)
   const tone = STATUS_TONE[status]
   const name = line.branch ?? line.name
   const mid = ROW_H / 2
   return (
-    <li className="relative">
+    <li className="relative" data-line={line.key}>
       {/* Le tronc continue sous une branche dépliée : il descend jusqu'au bas de la ligne. */}
       {!last && open ? <span aria-hidden className="absolute top-0 bottom-0 left-[11px] w-0.5 bg-line-strong" /> : null}
-      <div
-        data-line={line.key}
-        className={cx(
-          'group relative grid items-center gap-x-3 rounded-lg pr-2 transition-colors',
-          COLUMNS,
-          open ? 'bg-surface' : 'hover:bg-surface',
-        )}
-        style={{ height: ROW_H }}
-      >
-        <svg width={44} height={ROW_H} className="shrink-0 overflow-visible" aria-hidden>
-          <path d={`M12 ${first ? mid : 0} V${last && !open ? mid : ROW_H}`} className="stroke-line-strong" strokeWidth={2} fill="none" />
-          {line.root ? (
-            <circle cx={12} cy={mid} r={6} className="fill-ink" />
-          ) : (
-            <>
-              <path d={`M12 ${mid - 16} Q12 ${mid} 28 ${mid} H31`} className="stroke-line-strong" strokeWidth={2} fill="none" />
-              <circle cx={36} cy={mid} r={5.5} className={cx(tone.fill, tone.pulse && 'animate-pulse')} />
-            </>
-          )}
-        </svg>
-        <span className="flex min-w-0 flex-col gap-1">
-          <span className="flex min-w-0 items-center gap-2">
-            {/* Le bouton s'étire sur toute la ligne : un clic n'importe où la déplie. */}
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={open ? gesturesId : undefined}
-              aria-describedby={statusId}
-              title={t('code.line.gestures', { branch: name })}
-              onClick={onToggle}
-              className={cx(
-                'min-w-0 truncate text-left font-mono text-code outline-none',
-                'after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
-                line.root ? 'text-ink' : 'text-ink-soft',
-              )}
-            >
-              {name}
-            </button>
-            <span id={statusId} className={cx('shrink-0 text-xs', tone.text)}>
-              {t(`code.status.${status}`)}
-            </span>
-          </span>
-          {/* À quoi sert l'arbre : sa carte, et le jalon de la carte. */}
-          {line.card ? (
-            <CardRef projectId={projectId} card={line.card} />
-          ) : (
-            <span className="truncate text-xs text-ink-faint">{t(line.root ? 'code.line.defaultBranch' : 'code.line.noCard')}</span>
-          )}
-        </span>
-        <span className={cx(ABOVE, 'hidden sm:flex')}>
-          <SessionStack projectId={projectId} sessions={line.sessions} />
-        </span>
-        <span className="hidden truncate text-xs text-ink-faint sm:block">
-          <Drift ahead={line.ahead} behind={line.behind} dirty={line.uncommitted} conflicts={line.conflicts} />
-        </span>
-        <span className={cx(ABOVE, 'hidden sm:flex')}>
-          {line.pr ? (
-            <PrBadge pr={line.pr} linked compact />
-          ) : (
-            <span className="text-xs text-ink-faint">
-              <span aria-hidden>—</span>
-              <span className="sr-only">{t('code.pr.none')}</span>
-            </span>
-          )}
-        </span>
-        <MoreHorizontal
-          size={15}
-          aria-hidden
-          className={cx('justify-self-end text-ink-faint transition-opacity', open ? 'opacity-100' : 'opacity-40 group-hover:opacity-100')}
-        />
-      </div>
+      <WorktreeLine
+        tree={line}
+        density="compact"
+        open={{ onClick: onToggle, title: t('code.line.gestures', { branch: name }), expanded: open, controls: open ? gesturesId : undefined }}
+        lead={
+          <svg width={44} height={ROW_H} className="shrink-0 overflow-visible" aria-hidden>
+            <path d={`M12 ${first ? mid : 0} V${last && !open ? mid : ROW_H}`} className="stroke-line-strong" strokeWidth={2} fill="none" />
+            {line.root ? (
+              <circle cx={12} cy={mid} r={6} className="fill-ink" />
+            ) : (
+              <>
+                <path d={`M12 ${mid - 16} Q12 ${mid} 28 ${mid} H31`} className="stroke-line-strong" strokeWidth={2} fill="none" />
+                <circle cx={36} cy={mid} r={5.5} className={cx(tone.fill, tone.pulse && 'animate-pulse')} />
+              </>
+            )}
+          </svg>
+        }
+        status={<span className={tone.text}>{t(`code.status.${status}`)}</span>}
+        end={
+          <MoreHorizontal
+            size={15}
+            aria-hidden
+            className={cx('text-ink-faint transition-opacity', open ? 'opacity-100' : 'opacity-40 group-hover:opacity-100')}
+          />
+        }
+        className={cx('group h-14 rounded-lg pr-2 transition-colors', open ? 'bg-surface' : 'hover:bg-surface')}
+      />
       {open ? <Gestures id={gesturesId} projectId={projectId} line={line} base={base} onMerge={onMerge} onClean={onClean} say={say} /> : null}
     </li>
   )
@@ -390,11 +332,6 @@ function Gestures({
             {part.node}
           </Fragment>
         ))}
-        {/* Au téléphone, la dérive n'a pas de colonne : elle passe au pied. */}
-        <span className="sm:hidden">
-          {foot.length > 0 ? ' · ' : null}
-          <Drift ahead={line.ahead} behind={line.behind} dirty={line.uncommitted} conflicts={line.conflicts} />
-        </span>
       </p>
     </div>
   )

@@ -7,7 +7,7 @@ import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCompare } from '../../lib/worktrees'
 import { FileDiff, DiffSectionTitle } from '../panel/diff-parts'
 import { Drawer } from '../shell/Drawer'
-import { Drift } from './Drift'
+import { DriftSigns } from './WorktreeLine'
 
 /**
  * Le tiroir « Diff avec la base » d'une branche sans arbre (T-13.2, carte #169) : ce
@@ -46,7 +46,7 @@ export function BranchDiffDrawer({
             <span className="truncate">{branch}</span>
           </span>
           {base ? <span>{t('code.compare.against', { base })}</span> : null}
-          {data ? <Drift ahead={data.ahead} behind={data.behind} dirty={0} conflicts={false} /> : null}
+          {data ? <DriftSigns ahead={data.ahead} behind={data.behind} zeros /> : null}
         </>
       }
     >

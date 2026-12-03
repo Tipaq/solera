@@ -34,9 +34,10 @@ const DAY = 86_400_000
 export const STALE_DAYS = 14
 
 /**
- * Au-delà de ce retard sur la base, ↓ passe à l'ambre : dès 3 commits dans le graphe de
- * l'Aperçu (A-4.4), qui ne montre que le travail en cours ; au-delà de 20 dans les faits
- * d'un arbre (T-4.3), où tout arbre finit par prendre du retard.
+ * Au-delà de ce retard sur la base, ↓ passe à l'ambre : dès 3 commits sur une ligne
+ * compacte de worktree (le graphe de l'Aperçu, A-4.4, l'index de Travail), qui dit le
+ * travail en cours ; au-delà de 20 sur une ligne pleine et dans les faits d'un arbre
+ * (T-4.3), où tout arbre finit par prendre du retard.
  */
 export const BEHIND_ALERT = { line: 2, tree: 20 } as const
 
