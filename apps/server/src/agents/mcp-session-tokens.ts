@@ -5,8 +5,8 @@ import type { McpSessionScope } from './mcp-builtin.js'
  * Les jetons qui ouvrent le serveur MCP de Solera à une session, et à elle seule.
  *
  * Le CLI d'une session ne lance plus le serveur MCP : il le joint par HTTP, sous
- * `/api/v1/mcp`, avec ce jeton en Bearer. C'est le serveur de Solera qui lance le
- * process, sur l'hôte, avec la portée que le jeton désigne. L'agent ne voit donc ni la
+ * `/api/v1/mcp`, avec ce jeton en Bearer. C'est le serveur de Solera qui répond, avec
+ * la portée que le jeton désigne, relue à chaque requête. L'agent ne voit donc ni la
  * base ni le chemin qui y mène, qu'il tourne sur l'hôte, confiné ou dans un conteneur
  * (ADR 0001).
  *
@@ -19,7 +19,7 @@ import type { McpSessionScope } from './mcp-builtin.js'
 export const MCP_SESSION_TOKEN_PREFIX = 'solera_mcp_'
 
 export interface McpSessionGrant {
-  /** Identifiant non secret, qui sert de propriétaire aux sessions HTTP du pont. */
+  /** Identifiant non secret, qui sert de propriétaire au process du relais. */
   id: string
   conversationId: string
   scope: McpSessionScope

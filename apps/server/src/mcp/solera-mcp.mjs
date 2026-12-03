@@ -123,7 +123,7 @@ const MEMORY_ROOT = GLOBAL ? (process.env.SOLERA_MCP_MEMORY ?? (DB_PATH ? join(d
 const USER_NAME = process.env.SOLERA_MCP_USER ?? ''
 /**
  * Mode global : projets permis, identifiants séparés par des virgules ; vide, tous ceux
- * que le compte voit. C'est la liste blanche d'un jeton d'API, posée par le pont HTTP.
+ * que le compte voit. C'est la liste blanche d'un jeton d'API, posée par le relais du serveur.
  */
 const ALLOWED_PROJECTS = (process.env.SOLERA_MCP_PROJECTS ?? '')
   .split(',')
@@ -400,8 +400,8 @@ const MAX_PROJECT_IMAGE_BYTES = 1024 * 1024
  */
 const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024
 /**
- * Où remettre les octets d'un artefact, et de quel jeton : posés par le pont HTTP pour une
- * session. Vides ailleurs, et `share_artifact` n'est alors pas au catalogue.
+ * Où remettre les octets d'un artefact, et de quel jeton : posés par le relais du serveur pour
+ * une session. Vides ailleurs, et `share_artifact` n'est alors pas au catalogue.
  */
 const ARTIFACT_URL = process.env.SOLERA_MCP_URL ?? ''
 const ARTIFACT_TOKEN = process.env.SOLERA_MCP_TOKEN ?? ''
@@ -1643,7 +1643,7 @@ const GLOBAL_ONLY_TOOLS = [
   },
 ]
 
-/** Plus long qu'un tour de parole, plus court que le délai d'une requête HTTP du pont. */
+/** Plus long qu'un tour de parole, plus court que le délai d'une requête HTTP du relais. */
 const MAX_WAIT_SECONDS = 100
 
 /**

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BUILTIN_MCP_SERVER_NAME, type McpServer } from '@solera/protocol'
 import { BUILTIN_MCP_SERVER_ID, BUILTIN_MCP_TOOL_TIMEOUT_SEC, builtinMcpServer } from '../src/agents/mcp-builtin.js'
-import { REPLY_TIMEOUT_MS } from '../src/http/v1/mcp.js'
+import { REPLY_TIMEOUT_MS } from '../src/mcp/legacy-relay.js'
 import { toCodexThreadConfig } from '../src/agents/codex/mcp.js'
 import { toOpencodeConfig } from '../src/agents/opencode/config.js'
 
@@ -20,7 +20,7 @@ test('Codex nomme sa session sans accord, et rien d’autre ne passe ainsi', () 
   assert.equal(builtin.id, BUILTIN_MCP_SERVER_ID)
 })
 
-test('Codex attend les outils du serveur intégré plus longtemps que le pont', () => {
+test('Codex attend les outils du serveur intégré plus longtemps que le relais', () => {
   const builtin = builtinMcpServer({ baseUrl: 'http://127.0.0.1:7517', token: 'solera_mcp_x' })
   const thirdParty: McpServer = { ...builtin, id: 'external', name: 'external' }
   const servers = toCodexThreadConfig([builtin, thirdParty]).mcp_servers as Record<string, Record<string, unknown>>
@@ -30,7 +30,7 @@ test('Codex attend les outils du serveur intégré plus longtemps que le pont', 
   assert.equal(servers.external!.tool_timeout_sec, undefined)
 })
 
-test('opencode attend les outils du serveur intégré plus longtemps que le pont', () => {
+test('opencode attend les outils du serveur intégré plus longtemps que le relais', () => {
   const builtin = builtinMcpServer({ baseUrl: 'http://127.0.0.1:7517', token: 'solera_mcp_x' })
   const thirdParty: McpServer = { ...builtin, id: 'external', name: 'external' }
   const config = toOpencodeConfig({

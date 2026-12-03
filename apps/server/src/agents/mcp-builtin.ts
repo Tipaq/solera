@@ -20,10 +20,11 @@ import { BUILTIN_MCP_SERVER_NAME, type AgentConfig, type McpServer } from '@sole
  * c'est le `.mjs` qui tient son catalogue. Le critère d'ouverture d'une famille est
  * écrit en tête de `packages/protocol/src/agent-config.ts`.
  *
- * Le CLI le joint par HTTP, jamais en le lançant lui-même (ADR 0001) : le `.mjs` lit la
- * base, et c'est le serveur de Solera qui le lance sur l'hôte, derrière le pont de
- * `http/v1/mcp.ts`, avec la portée que désigne le jeton de la session. Les quatre CLI
- * savent faire du MCP en HTTP streamable, il n'y a donc aucune passerelle stdio.
+ * Le CLI le joint par HTTP, jamais en le lançant lui-même (ADR 0001) : c'est le serveur
+ * de Solera qui répond, sous `http/v1/mcp.ts`, avec la portée que désigne le jeton de
+ * la session (ADR 0004). Les outils pas encore portés partent au `.mjs`, qu'il lance
+ * sur l'hôte. Les quatre CLI savent faire du MCP en HTTP streamable, il n'y a donc
+ * aucune passerelle stdio.
  */
 
 /** Identifiant distinct de ceux du registre, qui sont des UUID. */
@@ -129,8 +130,8 @@ export function builtinMcpEnabled(enabled: boolean, config: AgentConfig): boolea
 /**
  * La portée d'une session telle que le `.mjs` la lit, en variables d'environnement.
  *
- * Seul le pont HTTP s'en sert désormais, pour lancer le process sur l'hôte : le CLI de
- * la session n'en voit plus rien. Vide plutôt qu'absente pour un fil libre : les deux
+ * Seul le relais vers le `.mjs` s'en sert désormais (`mcp/legacy-relay.ts`), pour
+ * lancer le process sur l'hôte : le CLI de la session n'en voit plus rien. Vide plutôt qu'absente pour un fil libre : les deux
  * se lisent pareil côté serveur, et une variable toujours posée se voit dans `ps` même
  * quand elle n'a rien à dire.
  */
@@ -152,7 +153,7 @@ export function sessionScopeEnv(scope: McpSessionScope, databasePath: string): R
 /**
  * Combien de temps un CLI attend la réponse d'un outil du serveur intégré.
  *
- * Plus que le pont (`REPLY_TIMEOUT_MS` de `http/v1/mcp.ts`, 120 s), qui répond lui-même
+ * Plus que le relais (`REPLY_TIMEOUT_MS` de `mcp/legacy-relay.ts`, 120 s), qui répond lui-même
  * une erreur passé ce délai : l'agent lit alors un message de Solera plutôt qu'une
  * coupure de son CLI. Écrit explicitement, sans se fier au défaut du CLI : Codex
  * documente 60 s pour `tool_timeout_sec` alors que son code (0.163.0) prend 300 s, et
@@ -161,7 +162,7 @@ export function sessionScopeEnv(scope: McpSessionScope, databasePath: string): R
  */
 export const BUILTIN_MCP_TOOL_TIMEOUT_SEC = 180
 
-/** Le chemin du pont, sous l'adresse de Solera que l'environnement de la session joint. */
+/** Le chemin du serveur MCP, sous l'adresse de Solera que l'environnement de la session joint. */
 export const MCP_ENDPOINT_PATH = '/api/v1/mcp'
 
 /** Où le process MCP dépose les octets d'un artefact (`share_artifact`), au jeton de sa session. */
