@@ -2,7 +2,7 @@ import { ArrowRight, ArrowUpRight, Check } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { AgentKind } from '@solera/protocol'
-import { Button, ProgressRing, cx } from '@solera/ui'
+import { Button, EmptyLine, ProgressRing, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { STATE_DOT } from '../gantt/tones'
 import { WaitingMark } from '../inbox/WaitingMark'
@@ -79,7 +79,7 @@ export function MilestoneBeaconView({
   if (!current) {
     return (
       <section aria-label={t('project.overview.beacon.label')} className="rounded-xl bg-surface p-6">
-        <p className="text-sm text-ink-faint">{t('project.overview.beacon.empty')}</p>
+        <EmptyLine>{t('project.overview.beacon.empty')}</EmptyLine>
       </section>
     )
   }
@@ -257,7 +257,7 @@ function Waves({
 }) {
   const t = useTranslate()
   const [search] = useSearchParams()
-  if (waves.length === 0) return <p className="text-sm text-ink-faint">{t('project.overview.beacon.waves.empty')}</p>
+  if (waves.length === 0) return <EmptyLine>{t('project.overview.beacon.waves.empty')}</EmptyLine>
   const current = currentWave(waves)
   return (
     <div className="flex flex-col gap-2">
@@ -339,7 +339,7 @@ function Queue({
         {t('project.overview.beacon.queue.count', { title, count: entries.length })}
       </h3>
       {entries.length === 0 ? (
-        <p className="py-1 text-sm text-ink-faint">{t('project.overview.beacon.queue.empty')}</p>
+        <EmptyLine className="py-1">{t('project.overview.beacon.queue.empty')}</EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {entries.slice(0, QUEUE_SHOWN).map((entry) => {

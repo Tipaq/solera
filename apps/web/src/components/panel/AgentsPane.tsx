@@ -1,16 +1,17 @@
 import { AGENT_CAPABILITIES, type AgentKind } from '@solera/protocol'
 import {
   Button,
+  EmptyLine,
   IconButton,
   PanelEmpty,
   PanelGroup,
   PanelNotice,
   PanelStatusIcon,
   StackHeader,
+  type StatusTone,
   cx,
   panelGestureClass,
   panelRowClass,
-  type StatusTone,
 } from '@solera/ui'
 import { Bot, ChevronRight, Copy, CornerUpLeft, FileDiff, GitBranch, MessageSquare, Send, Square, Users, Wand2 } from 'lucide-react'
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
@@ -578,7 +579,7 @@ function SubAgentDetail({
       <div className="min-h-0 flex-1 overflow-y-auto pb-3">
         <Block title={t('panel.agent.block.files')} count={files.length > 0 ? files.length : undefined}>
           {files.length === 0 ? (
-            <p className="px-3 text-xs text-ink-faint">{t(running ? 'panel.agent.files.noneYet' : 'panel.agent.files.none')}</p>
+            <EmptyLine className="px-3">{t(running ? 'panel.agent.files.noneYet' : 'panel.agent.files.none')}</EmptyLine>
           ) : (
             <ul>
               {files.map((file) => (
@@ -608,14 +609,14 @@ function SubAgentDetail({
               </button>
             </div>
           ) : (
-            <p className="px-3 text-xs text-ink-faint">{t(running ? 'panel.agent.result.noneYet' : 'panel.agent.result.none')}</p>
+            <EmptyLine className="px-3">{t(running ? 'panel.agent.result.noneYet' : 'panel.agent.result.none')}</EmptyLine>
           )}
         </Block>
 
         <Block title={t('panel.agent.block.thread')} meta={agent.toolCount > 0 ? toolCount(agent.toolCount, t) : undefined}>
           <div className="flex min-w-0 flex-col gap-3 px-3">
             {rows.length === 0 ? (
-              <p className="text-xs text-ink-faint">{t(running ? 'panel.agent.thread.starting' : 'panel.agent.thread.silent')}</p>
+              <EmptyLine>{t(running ? 'panel.agent.thread.starting' : 'panel.agent.thread.silent')}</EmptyLine>
             ) : (
               <ChatThread rows={rows} conversationId={conversationId} />
             )}
@@ -810,7 +811,7 @@ function WorkDetail({
             </div>
           ))}
         </dl>
-        <p className="px-3 pt-2 text-xs text-ink-faint">{t('panel.agent.work.noOutput')}</p>
+        <EmptyLine className="px-3 pt-2">{t('panel.agent.work.noOutput')}</EmptyLine>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-line px-2 py-1.5 pb-safe">
         {/* Le CLI qui ne sait pas arrêter un travail de fond n'a pas de bouton : un geste

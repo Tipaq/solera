@@ -1,5 +1,5 @@
-import { TooltipButton } from '@solera/ui'
-import { Archive, Code2, Download, Eye, Link2, Loader, MoreHorizontal, PanelLeft, Save, Search, Trash2, Undo2, X } from 'lucide-react'
+import { EmptyState, Spinner, TooltipButton } from '@solera/ui'
+import { Archive, Code2, Download, Eye, Link2, MoreHorizontal, PanelLeft, Save, Search, Trash2, Undo2, X } from 'lucide-react'
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import {
   OPENABLE_MODEL_EXTENSIONS,
@@ -106,7 +106,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
               <IconButton type="button" size="tool" label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconButton>
             </PanelToolbar>
           )}
-          <p className="px-4 py-8 text-center text-sm text-ink-faint">{t('editor.empty')}</p>
+          <EmptyState title={t('editor.empty')} />
         </>
       ) : <>
       {/* La hauteur de la ligne d'outils du cadre : son filet prolonge celui de
@@ -348,7 +348,7 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
   if (mediaType) return <MediaView scope={scope} path={path} type={mediaType} />
   if (isModel) {
     return <Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center text-ink-faint">
-      <Loader size={22} className="animate-spin" aria-label={t('editor.loading')} />
+      <Spinner size={22} label={t('editor.loading')} />
     </div>}>
       <ModelView scope={scope} path={path} />
     </Suspense>
@@ -359,7 +359,7 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
       <Banner>{error.message}</Banner>
       <Button size="sm" variant="ghost" className="mt-2" disabled={loading} onClick={() => void load()}>{t('editor.retry')}</Button>
     </div> : <div className="flex min-h-0 flex-1 items-center justify-center text-ink-faint">
-      <Loader size={22} className="animate-spin" aria-label={t('editor.loading')} />
+      <Spinner size={22} label={t('editor.loading')} />
     </div>
   }
 
@@ -421,7 +421,7 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
             {t(view === 'preview' ? 'editor.markdown.source' : 'editor.markdown.preview')}
           </Button> : null}
           {dirty && !conflict ? <Button size="sm" variant="ghost" aria-label={t('editor.discard')} title={t('editor.discard')} disabled={saving || loading} onClick={discard}>{t('editor.discard.short')}</Button> : null}
-          <Button size="sm" variant={dirty ? 'primary' : 'ghost'} icon={saving ? <Loader size={14} className="animate-spin" /> : <Save size={14} />}
+          <Button size="sm" variant={dirty ? 'primary' : 'ghost'} icon={saving ? <Spinner /> : <Save size={14} />}
             disabled={!dirty || saving || loading || conflict} onClick={() => void save()}>{t(saving ? 'editor.saving' : 'editor.save')}</Button>
         </div>
       </div>

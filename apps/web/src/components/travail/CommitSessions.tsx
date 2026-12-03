@@ -1,8 +1,8 @@
-import { ArrowUpRight, FolderGit2, GitPullRequest, Loader } from 'lucide-react'
+import { ArrowUpRight, FolderGit2, GitPullRequest } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { AgentKind, CardDto, ConversationDto, ConversationStatus } from '@solera/protocol'
-import { cx } from '@solera/ui'
+import { EmptyLine, InlineLoading, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { AskInbox } from '../inbox/AskInbox'
 import { useCommitDetail, useCommitTurn } from '../panel/git/queries'
@@ -97,11 +97,9 @@ export function CommitSessions({
         <h3 className="text-micro font-semibold tracking-wide text-ink-faint uppercase">{t('travail.commit.sessions')}</h3>
         {/* Attendre le détail et le tour : ils disent qui a écrit le commit, et la liste ne se réordonne pas sous les yeux. */}
         {isPending || turnPending ? (
-          <p className="flex items-center gap-1.5 text-sm text-ink-faint">
-            <Loader size={13} className="animate-spin" /> {t('travail.commit.loading')}
-          </p>
+          <InlineLoading>{t('travail.commit.loading')}</InlineLoading>
         ) : sessions.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('travail.commit.none')}</p>
+          <EmptyLine>{t('travail.commit.none')}</EmptyLine>
         ) : (
           <ul className="flex flex-col divide-y divide-line/60 rounded-lg border border-line">
             {sessions.map((session) => {

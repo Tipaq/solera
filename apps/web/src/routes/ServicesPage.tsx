@@ -10,7 +10,7 @@ import type {
   ForwardedPortDto,
 } from '@solera/protocol'
 import { HeaderBand } from '../components/HeaderBand'
-import { Badge, Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
+import { Badge, Banner, Button, ConfirmDialog, EmptyLine, EmptyState, IconButton, InlineLoading, cx } from '@solera/ui'
 import { formatBytes } from '../lib/attachments'
 import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, useServices, useStopService } from '../lib/services'
 import { conversationPath } from '../lib/conversation-route'
@@ -166,7 +166,7 @@ export function ServicesPage() {
           {stop.error ? <Banner>{stop.error.message}</Banner> : null}
           {control.error ? <Banner>{control.error.message}</Banner> : null}
           {operate.error ? <Banner>{operate.error.message}</Banner> : null}
-          {query.isPending ? <p role="status" className="text-sm text-ink-faint">{t('services.loading')}</p>
+          {query.isPending ? <InlineLoading>{t('services.loading')}</InlineLoading>
             : query.data && !query.data.supported ? <EmptyState icon={<Server size={22} />} title={t('services.unsupported')} />
               : query.data && nothing ? <EmptyState icon={<Server size={22} />} title={t('services.empty')} description={t('services.emptyHint')} />
                 : query.data ? (
@@ -191,7 +191,7 @@ export function ServicesPage() {
                               onAction={(action) => control.mutate({ id: app.id, action })} />
                           ))}
                         </List>
-                      ) : <p className="text-sm text-ink-faint">{t('services.apps.empty')}</p>}
+                      ) : <EmptyLine>{t('services.apps.empty')}</EmptyLine>}
                     </Section>
                     <Section id="services-launchers" title={t('services.launchers.title')} count={commands.length + stray.length} help={t('services.launchers.description')}>
                       {launchers.length || stray.length ? (
@@ -202,7 +202,7 @@ export function ServicesPage() {
                           ))}
                           {stray.map((entry) => <ProcessRow key={entry.id} entry={entry} attributed scannedAt={scannedAt} busy={busy} onStop={(id) => stop.mutate(id)} />)}
                         </List>
-                      ) : <p className="text-sm text-ink-faint">{t('services.launchers.empty')}</p>}
+                      ) : <EmptyLine>{t('services.launchers.empty')}</EmptyLine>}
                     </Section>
                     {detached.length ? (
                       <Section id="services-detached" title={t('services.detached.title')} count={detached.length} help={t('services.detached.description')}>
@@ -414,7 +414,7 @@ function LauncherGroup({ launcher, entries, scannedAt, busy, onStop }: {
                 attributed={entry.conversationId !== launcher.conversationId || entry.projectId !== launcher.projectId} />
             ))}
           </ul>
-        ) : <p className="px-3 py-2.5 pl-9 text-xs text-ink-faint">{t('services.launcher.idle')}</p>}
+        ) : <EmptyLine className="px-3 py-2.5 pl-9">{t('services.launcher.idle')}</EmptyLine>}
       </section>
     </li>
   )
@@ -673,7 +673,9 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
             ))}
           </ul>
         ) : (
-          <p className="border-t border-line px-3 py-2.5 pl-9 text-xs text-ink-faint">{t('services.environment.unused')}</p>
+          <div className="border-t border-line">
+            <EmptyLine className="px-3 py-2.5 pl-9">{t('services.environment.unused')}</EmptyLine>
+          </div>
         )}
       </section>
     </li>
@@ -716,8 +718,8 @@ function EnvironmentLog({ id, live }: { id: string; live: boolean }) {
   return (
     <div className="flex flex-col gap-2 border-t border-line bg-sunken px-3 py-2.5 text-xs">
       {query.error ? <span className="text-critical">{query.error.message}</span>
-        : query.isPending ? <span role="status" className="text-ink-faint">{t('services.environment.log.loading')}</span>
-          : filled.length === 0 ? <span className="text-ink-faint">{t('services.environment.log.empty')}</span>
+        : query.isPending ? <InlineLoading>{t('services.environment.log.loading')}</InlineLoading>
+          : filled.length === 0 ? <EmptyLine>{t('services.environment.log.empty')}</EmptyLine>
             : filled.map(([label, text]) => (
               <div key={label} className="flex min-w-0 flex-col gap-1">
                 <span className="text-ink-faint">{t(label)}</span>

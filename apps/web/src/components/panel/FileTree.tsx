@@ -1,4 +1,4 @@
-import { TooltipButton } from '@solera/ui'
+import { EmptyLine, InlineLoading, Spinner, TooltipButton } from '@solera/ui'
 import {
   AtSign,
   ChevronRight,
@@ -13,7 +13,6 @@ import {
   FileSymlink,
   FolderGit2,
   FolderPlus,
-  Loader,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -489,7 +488,7 @@ export function FileTree({
             >
               <FolderGit2 size={14} className="shrink-0 text-ink-faint" />
               <span className="min-w-0 truncate">{label}</span>
-              {operations.isPending ? <Loader size={11} className="shrink-0 animate-spin text-ink-faint" /> : null}
+              {operations.isPending ? <Spinner size={11} tone="faint" /> : null}
             </TooltipButton>
           }
         >
@@ -1025,13 +1024,9 @@ function Level({
 
   if (isPending || !data) {
     return (
-      <p
-        className="flex items-center gap-1.5 px-2 py-1 text-xs text-ink-faint"
-        style={{ paddingLeft: depth * INDENT_PX + 8 }}
-      >
-        <Loader size={11} className="animate-spin" />
-        {t('filetree.loading')}
-      </p>
+      <div style={{ paddingLeft: depth * INDENT_PX + 8 }}>
+        <InlineLoading className="py-1 pr-2">{t('filetree.loading')}</InlineLoading>
+      </div>
     )
   }
 
@@ -1054,12 +1049,8 @@ function Level({
       ) : null}
 
       {data.entries.length === 0 && !creatingHere ? (
-        <li
-          role="none"
-          className="px-2 py-1 text-xs text-ink-faint"
-          style={{ paddingLeft: depth * INDENT_PX + 8 }}
-        >
-          {t('filetree.empty')}
+        <li role="none" style={{ paddingLeft: depth * INDENT_PX + 8 }}>
+          <EmptyLine className="py-1 pr-2">{t('filetree.empty')}</EmptyLine>
         </li>
       ) : null}
 

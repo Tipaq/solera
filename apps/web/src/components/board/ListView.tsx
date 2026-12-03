@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { CardColumn } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyState, cx } from '@solera/ui'
 import {
   DEFAULT_LIST_SORT,
   listGroups,
@@ -162,7 +162,7 @@ export function ListView({ entries, milestones, display, column, onOpen, onMove,
             </section>
           )
         })}
-        {groups.length === 0 ? <p className="py-10 text-center text-sm text-ink-faint">{t('board.list.empty')}</p> : null}
+        {groups.length === 0 ? <EmptyState title={t('board.list.empty')} /> : null}
         {doneTotal !== null ? (
           <div className="mt-3">
             <Button variant="ghost" size="sm" onClick={onSeeAllDone}>

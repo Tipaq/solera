@@ -10,7 +10,7 @@ import {
   useSourceCatalog,
   useSourcePreview,
 } from '../../lib/skill-sources'
-import { Badge, Banner, Button, Checkbox, cx, Dialog, EmptyState, Select } from '@solera/ui'
+import { Badge, Banner, Button, Checkbox, Dialog, EmptyState, InlineLoading, Select, cx } from '@solera/ui'
 import { useSkillPermissions } from './permissions'
 import { NameField } from './SkillDialog'
 import { baseName } from '../../lib/paths'
@@ -138,7 +138,7 @@ export function CatalogDialog({
               else available.forEach((skill) => next.add(skill.path))
               return next
             })}>{t(available.length > 0 && available.every((skill) => checked.has(skill.path)) ? 'skills.batch.clearVisible' : 'skills.batch.selectVisible')}</Button>
-            {isPending ? <p role="status" className="text-sm text-ink-faint">{t('skills.files.loading')}</p> : null}
+            {isPending ? <InlineLoading>{t('skills.files.loading')}</InlineLoading> : null}
             {catalogError ? <Banner>{catalogError.message}</Banner> : null}
             <ul className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
               {skills.map((skill) => (
@@ -272,7 +272,7 @@ function SkillPreview({
           </div>
         ) : null}
         {previewError ? <Banner>{previewError.message}</Banner> : isLoading || !preview ? (
-          <p className="text-sm text-ink-faint">{t('skills.files.loading')}</p>
+          <InlineLoading>{t('skills.files.loading')}</InlineLoading>
         ) : (
           <>
             <pre className="rounded-md border border-line bg-sunken p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-ink-soft">

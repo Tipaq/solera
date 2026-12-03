@@ -1,7 +1,6 @@
-import { Loader } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Banner, cx } from '@solera/ui'
+import { Banner, EmptyLine, InlineLoading, cx } from '@solera/ui'
 import { PrTag } from '../code/PrTag'
 import { ServiceMark } from '../code/ServiceMark'
 import { SessionStack } from '../code/SessionStack'
@@ -104,14 +103,12 @@ export function ProjectGitGraph({
   // Une relecture qui échoue garde le graphe déjà lu : la bannière n'a lieu que sans lui.
   if (isPending) {
     return (
-      <p className="flex items-center gap-1.5 text-sm text-ink-faint">
-        <Loader size={13} className="animate-spin" /> {t('travail.graph.loading')}
-      </p>
+      <InlineLoading>{t('travail.graph.loading')}</InlineLoading>
     )
   }
   if (error && !data) return <Banner>{error instanceof Error ? error.message : t('git.graph.error')}</Banner>
-  if (data?.nodes === null) return <p className="text-sm text-ink-faint">{t('travail.graph.noRepo')}</p>
-  if (nodes.length === 0) return <p className="text-sm text-ink-faint">{t('travail.graph.empty')}</p>
+  if (data?.nodes === null) return <EmptyLine>{t('travail.graph.noRepo')}</EmptyLine>
+  if (nodes.length === 0) return <EmptyLine>{t('travail.graph.empty')}</EmptyLine>
 
   return (
     <GitActionsProvider scope={scope} lock={null}>

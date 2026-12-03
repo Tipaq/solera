@@ -16,7 +16,7 @@ import {
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { DecisionDto, ProjectDto } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, InlineLoading, cx } from '@solera/ui'
 import { applyEvent, emptyChatState } from '../../lib/chat-fold'
 import { shortAge } from '../../lib/dates'
 import { decisionDue, useAnswerDecision, useAwaitingRequest, useDecision } from '../../lib/decisions'
@@ -234,7 +234,7 @@ function DecisionAnswer({ id, onVerdict }: { id: string; onVerdict?: (verdict: s
   const t = useTranslate()
   const { data: decision, isError } = useDecision(id)
   if (isError) return <p className="text-xs text-ink-faint">{t('forYou.gone')}</p>
-  if (!decision) return <p className="text-xs text-ink-faint">{t('forYou.loading')}</p>
+  if (!decision) return <InlineLoading>{t('forYou.loading')}</InlineLoading>
   return <DecisionChoices decision={decision} onVerdict={onVerdict} />
 }
 
@@ -317,7 +317,7 @@ function AccordAnswer({ id, onVerdict }: { id: string; onVerdict?: (verdict: str
   const t = useTranslate()
   const { data, isError } = useAwaitingRequest(id)
   if (isError) return <p className="text-xs text-ink-faint">{t('forYou.gone')}</p>
-  if (!data) return <p className="text-xs text-ink-faint">{t('forYou.loading')}</p>
+  if (!data) return <InlineLoading>{t('forYou.loading')}</InlineLoading>
 
   const item = applyEvent(emptyChatState(), data.seq, data.ts, data.event).items[0]
   const decided = (decision: 'accepted' | 'refused') =>

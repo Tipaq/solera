@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
+import { EmptyLine } from '@solera/ui'
 import { useOpenConversationId } from '../../lib/conversation-route'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { cutToBudget } from '../../lib/sidebar-budget'
@@ -98,7 +99,7 @@ export function PlaceThreads({ conversations, projects, onNavigate }: {
       ))}
 
       {conversations.length === 0 ? (
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.conversations.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.conversations.empty')}</EmptyLine>
       ) : null}
 
       {/* Le budget a tout coupé : une liste vide reste, marquée coupée, sans quoi la mesure

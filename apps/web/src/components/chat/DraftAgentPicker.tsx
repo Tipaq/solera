@@ -1,7 +1,7 @@
-import { Download, KeyRound, Loader2, X } from 'lucide-react'
+import { Download, KeyRound, X } from 'lucide-react'
 import type { AgentAvailabilityDto, AgentKind, UsagePeekDto } from '@solera/protocol'
 import { agentKindSchema } from '@solera/protocol'
-import { cx } from '@solera/ui'
+import { Spinner, cx } from '@solera/ui'
 import { AGENT_LABELS, AGENT_META, AgentIcon } from '../AgentIcon'
 import { hiddenAgent, useInstallAgent } from '../../lib/agents'
 import { locale, useTranslate } from '../../lib/i18n'
@@ -100,7 +100,7 @@ export function DraftAgentPicker({
                 >
                   {name}
                   <span className="flex items-center gap-1 text-meta text-ink-faint">
-                    {running ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
+                    {running ? <Spinner size={11} /> : <Download size={11} />}
                     {running
                       ? t('draft.agent.installing')
                       : job?.status === 'failed' ? t('draft.agent.installFailed') : t('draft.agent.installShort')}

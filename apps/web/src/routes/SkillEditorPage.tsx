@@ -35,6 +35,7 @@ import {
   ConfirmDialog,
   EmptyState,
   IconButton,
+  InlineLoading,
   Menu,
   MenuItem,
   MenuSeparator,
@@ -67,7 +68,7 @@ export function SkillEditorPage() {
   const { data: skill, isLoading, error } = useLibrarySkill(skillId)
   const permissions = useSkillPermissions()
 
-  if (isLoading) return <p className="p-8 text-sm text-ink-faint">{t('skills.editor.loading')}</p>
+  if (isLoading) return <InlineLoading className="p-8">{t('skills.editor.loading')}</InlineLoading>
   if (error || !skill) {
     return (
       <EmptyState

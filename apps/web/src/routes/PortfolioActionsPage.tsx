@@ -2,7 +2,7 @@ import { CalendarDays, LayoutGrid, List, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
-import { Banner, Button, Menu, MenuItem, MenuLabel } from '@solera/ui'
+import { Banner, Button, EmptyLine, Menu, MenuItem, MenuLabel } from '@solera/ui'
 import { ActionsAgenda } from '../components/automations/ActionsAgenda'
 import { LauncherView } from '../components/automations/LauncherView'
 import { useActionGestures, type ActionHandlers } from '../components/automations/useActionGestures'
@@ -157,9 +157,11 @@ export function PortfolioActionsPage() {
       <div data-portfolio-actions className="min-h-0 flex-1 overflow-y-auto">
         {view !== 'agenda' ? <PortfolioRunningNow entries={running} projectOf={projectOf} onOpen={openRunning} /> : null}
         {empty ? (
-          <p role="status" className="px-4 pt-4 text-sm text-ink-faint md:px-6">
-            {t(narrowed ? 'actionsTab.noMatch' : 'portfolio.actions.empty')}
-          </p>
+          <div role="status">
+            <EmptyLine className="px-4 pt-4 md:px-6">
+              {t(narrowed ? 'actionsTab.noMatch' : 'portfolio.actions.empty')}
+            </EmptyLine>
+          </div>
         ) : view === 'agenda' ? (
           <div className="px-4 pt-4 pb-28 md:px-6 md:pt-6">
             <ActionsAgenda items={shown} scope={agendaScope} onScope={setAgendaScope} onOpen={open} />

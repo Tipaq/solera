@@ -7,7 +7,7 @@ import {
   type ExecutionEnvironment,
   type MilestoneRunMode,
 } from '@solera/protocol'
-import { Banner, Button, ChoiceCards, Tooltip, cx } from '@solera/ui'
+import { Banner, Button, ChoiceCards, EmptyLine, Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { CardInfoButton } from '../cards/CardInfoButton'
 import { MilestoneCardLink } from './MilestoneCardLink'
@@ -75,7 +75,7 @@ export function LaunchPanel({
     return (
       <section aria-label={t('milestone.launch.title')} className="flex flex-col gap-2 rounded-xl border border-line p-4">
         <h3 className="text-sm font-semibold text-ink">{t('milestone.launch.title')}</h3>
-        <p className="text-sm text-ink-faint">{t('milestone.launch.nothingYet')}</p>
+        <EmptyLine>{t('milestone.launch.nothingYet')}</EmptyLine>
       </section>
     )
   }

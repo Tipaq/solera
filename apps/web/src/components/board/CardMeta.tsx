@@ -4,7 +4,7 @@ import type { CardDto } from '@solera/protocol'
 import { ancestorIds, descendantIds, useCards, useCreateCard, useUpdateCard } from '../../lib/cards'
 import { dayFromInput, dayInputValue } from '../../lib/dates'
 import { useTranslate } from '../../lib/i18n'
-import { Button, IconButton, cx } from '@solera/ui'
+import { Button, EmptyLine, IconButton, cx } from '@solera/ui'
 import { CardChooser } from './CardChooser'
 import { ColumnDot } from './ColumnDot'
 
@@ -194,7 +194,7 @@ export function CardChildren({
         </div>
       ) : null}
       {card.children.length === 0 ? (
-        adding ? null : <p className="text-sm text-ink-faint">{t('board.card.children.none')}</p>
+        adding ? null : <EmptyLine>{t('board.card.children.none')}</EmptyLine>
       ) : (
         <ul className="flex flex-col gap-0.5">
           {card.children.map((child) => (

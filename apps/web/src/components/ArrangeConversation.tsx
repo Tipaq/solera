@@ -2,7 +2,7 @@ import { FilePlus2, FileText, FolderPlus, Search, SquareLibrary } from 'lucide-r
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { Button, cx, Dialog, DialogBody, DialogClose, DialogFooter, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
+import { Button, cx, Dialog, DialogBody, DialogClose, DialogFooter, EmptyLine, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
 import { SearchLine } from './SearchLine'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
@@ -491,9 +491,7 @@ export function ProjectPickerDialog({
           </PickerRow>
         ))}
         {matches.length === 0 ? (
-          <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
-            {t('arrange.search.empty')}
-          </p>
+          <EmptyLine className="justify-center px-2.5 py-6">{t('arrange.search.empty')}</EmptyLine>
         ) : null}
       </div>
 

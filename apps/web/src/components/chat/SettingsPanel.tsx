@@ -1,4 +1,4 @@
-import { Field, TooltipButton, cx } from '@solera/ui'
+import { EmptyLine, Field, TooltipButton, cx } from '@solera/ui'
 import { Check, ChevronLeft, Search, X } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useTranslate } from '../../lib/i18n'
@@ -114,7 +114,7 @@ export function SettingOptions({ group, onPick, disabled = false, compact = fals
           )
         })}
       </div>
-      {options.length === 0 ? <p className="px-3 py-4 text-sm text-ink-faint">{t('composer.settings.empty')}</p> : null}
+      {options.length === 0 ? <EmptyLine className="px-3 py-4">{t('composer.settings.empty')}</EmptyLine> : null}
       {compact && selected?.hint ? <p id={`${id}-hint`} className={quietHint ? 'sr-only' : 'mt-2 text-xs text-ink-faint'}>{selected.hint}</p> : null}
     </>
   )

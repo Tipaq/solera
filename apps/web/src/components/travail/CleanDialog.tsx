@@ -1,6 +1,6 @@
 import { GitBranch, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Checkbox, ConfirmDialog, cx } from '@solera/ui'
+import { Button, Checkbox, ConfirmDialog, InlineLoading, cx } from '@solera/ui'
 import { formatBytes } from '../../lib/code-model'
 import { useUpdateCard } from '../../lib/cards'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -162,7 +162,7 @@ export function CleanDialog({
         ) : null}
 
         {!summary.ready ? (
-          <p className="text-xs text-ink-faint">{t('travail.clean.loading')}</p>
+          <InlineLoading>{t('travail.clean.loading')}</InlineLoading>
         ) : (
           <>
             {summary.losing.length > 0 ? (

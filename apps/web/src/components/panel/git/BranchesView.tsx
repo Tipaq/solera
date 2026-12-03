@@ -6,7 +6,6 @@ import {
   Cloud,
   GitBranch,
   GitMerge,
-  Loader,
   MessagesSquare,
   MoreHorizontal,
   RotateCcw,
@@ -15,7 +14,7 @@ import {
 import type { RefSectionDto } from '@solera/protocol'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, Button, PanelEmpty, PanelGroup, PanelStatusIcon, cx, panelRowClass } from '@solera/ui'
+import { Banner, Button, PanelEmpty, PanelGroup, PanelLoading, PanelStatusIcon, cx, panelRowClass } from '@solera/ui'
 import { useGitActions } from './actions'
 import { DragLive, useKeyboardDrag, type KeyboardDrag } from './drag'
 import { BranchMenu, type MenuContext } from './menus'
@@ -116,10 +115,7 @@ export function BranchesView({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto py-1 pb-safe">
         {isPending ? (
-          <p className="flex items-center gap-1.5 px-3 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('git.branches.loading')}
-          </p>
+          <PanelLoading>{t('git.branches.loading')}</PanelLoading>
         ) : null}
 
         {error ? <Banner>{error instanceof Error ? error.message : t('git.branches.error')}</Banner> : null}

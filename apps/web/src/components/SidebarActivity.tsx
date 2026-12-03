@@ -14,7 +14,7 @@ import { ActivityDialog, activityGroups, entryFilter, type ActivityFilter } from
 import { accordText, forYouTitle } from './activity/ForYouItem'
 import { ProjectAvatar } from './ProjectAvatar'
 import { StateDot } from './chat/Signals'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 
 /** Jamais plus, quelle que soit la hauteur : la colonne ne doit pas devenir la file. */
 const MAX_LINES = 7
@@ -158,7 +158,7 @@ export function SidebarActivity({
         {coarse ? null : forYou.length === 0 && sessions.length === 0 ? (
           // `pl-9` hors de l'échelle courante, à dessein : 8 + 36 = 44 px, le départ des
           // textes de la colonne, sous le libellé de l'en-tête.
-          <p className="py-1.5 pr-2.5 pl-9 text-xs text-ink-faint">{t('shell.overview.quiet')}</p>
+          <EmptyLine className="py-1.5 pr-2.5 pl-9">{t('shell.overview.quiet')}</EmptyLine>
         ) : (
           <>
             {shownRequests.length > 0 ? (

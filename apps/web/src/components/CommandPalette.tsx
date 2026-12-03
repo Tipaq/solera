@@ -5,7 +5,6 @@ import {
   ExternalLink,
   File,
   FolderOpen,
-  Loader,
   MessageSquare,
   MessagesSquare,
   PanelRight,
@@ -43,7 +42,7 @@ import { openPanelOnArrival, setPanelOpen, setPanelTab, showTerminal, type Panel
 import { projectScope } from '../lib/workspace-scope'
 import { visibleSections } from './settings/sections'
 import { AgentIcon } from './AgentIcon'
-import { cx, IconButton, Modal } from '@solera/ui'
+import { cx, EmptyLine, IconButton, Modal, Spinner } from '@solera/ui'
 import { SearchLine } from './SearchLine'
 import { splitPath } from '../lib/paths'
 
@@ -759,7 +758,7 @@ export function CommandPalette({
         trailing={
           <>
             {(searching && isFetching) || (fileTerm && filesFetching) ? (
-              <Loader size={16} className="shrink-0 animate-spin text-ink-faint" />
+              <Spinner size={16} tone="faint" />
             ) : null}
 
             {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
@@ -805,11 +804,11 @@ export function CommandPalette({
         ))}
 
         {items.length === 0 ? (
-          <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
+          <EmptyLine className="justify-center px-2.5 py-6">
             {term.length > 0 && !searching && prefix?.family !== 'files'
                 ? t('search.empty.moreChars', { count: SEARCH_MIN_QUERY - term.length })
                 : t('search.empty.none')}
-          </p>
+          </EmptyLine>
         ) : null}
       </div>
 

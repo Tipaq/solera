@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, MessagesSquare } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
-import { cx, Dialog, Menu, MenuItem, MenuSeparator } from '@solera/ui'
+import { cx, Dialog, EmptyLine, Menu, MenuItem, MenuSeparator } from '@solera/ui'
 import type { LiveConversation } from '../../lib/activity'
 import { conversationPath } from '../../lib/conversation-route'
 import { shortAge } from '../../lib/dates'
@@ -182,11 +182,13 @@ export function ActivityDialog({
 
       <div className="min-h-0 overflow-y-auto p-2">
         {empty ? (
-          <p role="status" className="px-2 py-8 text-center text-sm text-ink-faint">
-            {t(filter === 'forYou' ? 'forYou.empty'
-              : filter === 'running' ? 'shell.activity.empty.running'
-                : filter === 'unread' ? 'shell.activity.empty.unread' : 'shell.overview.quiet')}
-          </p>
+          <div role="status">
+            <EmptyLine className="justify-center px-2 py-8">
+              {t(filter === 'forYou' ? 'forYou.empty'
+                : filter === 'running' ? 'shell.activity.empty.running'
+                  : filter === 'unread' ? 'shell.activity.empty.unread' : 'shell.overview.quiet')}
+            </EmptyLine>
+          </div>
         ) : (
           <ul className="divide-y divide-line/50">
             {requests.map((entry, index) => (
