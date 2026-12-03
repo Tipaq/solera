@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type {
   GraphNodeDto,
   GraphNodeKind,
@@ -9,6 +7,8 @@ import type {
   RefSectionDto,
 } from '@solera/protocol'
 import { readGitStatus, type GitStatus } from './git.js'
+import { git } from './git/exec.js'
+import { listWorktrees } from './worktrees/assess.js'
 
 /**
  * Le graphe du dépôt, ses références et ses remises : ce que lit la vue Git du panneau.
@@ -27,24 +27,6 @@ import { readGitStatus, type GitStatus } from './git.js'
  *   n'a pas reçus, donc il ne peut pas refaire ce calcul ; et le refaire à chaque rendu
  *   coûterait plus cher que de le transporter.
  */
-
-const run = promisify(execFile)
-
-/**
- * Plus long que celui de `git.ts` : `git log --all` sur un dépôt de plusieurs milliers
- * de commits avec un filtre de chemin dépasse la seconde, et le filtre de chemin est
- * précisément ce que la destination *Recherche* fait le plus.
- */
-const GIT_TIMEOUT_MS = 15_000
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, {
-    cwd,
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
-  })
-  return stdout
-}
 
 /**
  * Séparateurs : octet nul entre les champs, RS entre les enregistrements.
@@ -487,21 +469,9 @@ export async function stashInternals(cwd: string, stashes: Stash[]): Promise<str
  */
 export async function worktreeBranches(cwd: string): Promise<Map<string, string>> {
   const byBranch = new Map<string, string>()
-  try {
-    const raw = await git(cwd, ['worktree', 'list', '--porcelain'])
-    let path: string | null = null
-    let seen = 0
-    for (const line of raw.split('\n')) {
-      if (line.startsWith('worktree ')) {
-        seen += 1
-        // Le premier bloc est le dépôt principal : on le laisse de côté.
-        path = seen === 1 ? null : line.slice('worktree '.length)
-      } else if (line.startsWith('branch ') && path) {
-        byBranch.set(line.slice('branch refs/heads/'.length), path)
-      }
-    }
-  } catch {
-    // Pas de worktree, ou un git trop vieux : la section reste vide, pas absente.
+  // Pas de worktree, ou un git trop vieux : la section reste vide, pas absente.
+  for (const entry of await listWorktrees(cwd)) {
+    if (!entry.main && entry.branch) byBranch.set(entry.branch, entry.path)
   }
   return byBranch
 }

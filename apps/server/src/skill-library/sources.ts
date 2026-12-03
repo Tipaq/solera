@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, sep } from 'node:path'
-import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { asc, eq } from 'drizzle-orm'
 import { skillSources, type Db, type LibrarySkillRow, type SkillSourceRow } from '@solera/db'
@@ -14,6 +12,7 @@ import {
   type SourceSkillPreviewDto,
   type UpdateSkillSourceBody,
 } from '@solera/protocol'
+import { git, GIT_NETWORK_TIMEOUT_MS, GitError, gitMessage, gitResult } from '../git/exec.js'
 import { badRequest, conflict, notFound } from '../http/errors.js'
 import { compatNotes } from './compat.js'
 import { parseSkillMarkdown } from './frontmatter.js'
@@ -30,11 +29,6 @@ import { contentHash, listFiles, readDirectory, type SkillLibrary, type SourceCa
  * l'empreinte de chacun) se calcule une fois par commit et se garde à côté du clone,
  * parce qu'un dépôt comme anthropics/skills embarque des fichiers lourds à relire.
  */
-
-const execFileAsync = promisify(execFile)
-
-/** Un clone de profondeur 1 tient en secondes ; au-delà, le réseau ou le dépôt cloche. */
-const GIT_TIMEOUT_MS = 120_000
 
 /** Les skills se rangent à un ou deux niveaux d'un dépôt ; plus bas, c'est autre chose. */
 const MAX_DEPTH = 4
@@ -53,8 +47,6 @@ interface Catalog {
   commit: string
   entries: CatalogEntry[]
 }
-
-class GitFailure extends Error {}
 
 export class SkillSources implements SourceCatalogReader {
   /** Catalogues relus, par source. Null : la source n'a jamais été récupérée. */
@@ -228,16 +220,19 @@ export class SkillSources implements SourceCatalogReader {
     const ref = this.refOf(row)
     try {
       if (existsSync(join(dir, '.git'))) {
-        await git(['fetch', '--depth', '1', 'origin', ref ?? 'HEAD'], { cwd: dir, env })
-        await git(['reset', '--hard', 'FETCH_HEAD'], { cwd: dir })
-        await git(['clean', '-fdx'], { cwd: dir })
+        await git(dir, ['fetch', '--depth', '1', 'origin', ref ?? 'HEAD'], { env, timeout: GIT_NETWORK_TIMEOUT_MS })
+        await git(dir, ['reset', '--hard', 'FETCH_HEAD'])
+        await git(dir, ['clean', '-fdx'])
       } else {
         rmSync(dir, { recursive: true, force: true })
         mkdirSync(this.root, { recursive: true })
         const branch = ref ? ['--branch', ref] : []
-        await git(['clone', '--depth', '1', '--single-branch', ...branch, '--', row.url, dir], { env })
+        await git(this.root, ['clone', '--depth', '1', '--single-branch', ...branch, '--', row.url, dir], {
+          env,
+          timeout: GIT_NETWORK_TIMEOUT_MS,
+        })
       }
-      const commit = await git(['rev-parse', 'HEAD'], { cwd: dir })
+      const commit = (await git(dir, ['rev-parse', 'HEAD'])).trim()
       const catalog: Catalog = { commit, entries: scanCatalog(dir, row.subpath) }
       writeFileSync(this.catalogFile(row.id), JSON.stringify(catalog))
       this.catalogs.set(row.id, catalog)
@@ -361,33 +356,10 @@ function describe(repo: string, dir: string): CatalogEntry {
   }
 }
 
-async function git(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }): Promise<string> {
-  try {
-    const { stdout } = await execFileAsync('git', args, {
-      cwd: options.cwd,
-      // Sans terminal, un git qui veut demander un mot de passe doit échouer, pas attendre.
-      env: { ...process.env, ...options.env, GIT_TERMINAL_PROMPT: '0' },
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return stdout.trim()
-  } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr?.trim()
-    throw new GitFailure(stderr ? stderr.split('\n').slice(-3).join(' ') : err instanceof Error ? err.message : String(err))
-  }
-}
-
 /** `git diff --no-index` sort en 1 quand il y a des différences : ce n'est pas un échec. */
 async function diffNoIndex(cwd: string, left: string, right: string): Promise<string> {
-  try {
-    await execFileAsync('git', ['diff', '--no-index', '--no-color', '--no-ext-diff', '--no-renames', '--', left, right], {
-      cwd,
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return ''
-  } catch (err) {
-    const { code, stdout } = err as { code?: number; stdout?: string }
-    if (code === 1 && typeof stdout === 'string') return stdout
-    throw err
-  }
+  const result = await gitResult(cwd, ['diff', '--no-index', '--no-color', '--no-ext-diff', '--no-renames', '--', left, right])
+  if (result.code === 0) return ''
+  if (result.code === 1) return result.stdout
+  throw new GitError(gitMessage(result), result.code, result.stderr)
 }

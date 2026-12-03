@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
+import { GitError } from '../git/exec.js'
 
 /**
  * Erreur destinée au client, sous la forme `{ code, params?, message }`.
@@ -88,6 +89,13 @@ export function registerErrorHandler(app: FastifyInstance): void {
           ...(err.params ? { params: err.params } : {}),
         },
       })
+    }
+
+    // L'erreur de git telle quelle : c'est elle qui dit quoi faire (« Your local changes
+    // would be overwritten »), pas une reformulation. Une faute du dépôt ou du geste,
+    // pas du serveur.
+    if (err instanceof GitError) {
+      return reply.status(400).send({ error: { code: 'git_failed', message: err.message } })
     }
 
     if (err instanceof ZodError) {

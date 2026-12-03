@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
@@ -64,6 +63,7 @@ import { conversationMetrics } from '../conversations/metrics.js'
 import { readAppSettings } from '../settings/app-settings.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
+import { gitIdentityEnv } from '../git/exec.js'
 import { agentCwd, resolveMention } from '../workspace.js'
 import { conflict, describeHttpError, HttpError, notFound } from '../http/errors.js'
 import {
@@ -1700,11 +1700,7 @@ export class SessionManager {
       mkdirSync(home, { recursive: true })
       env.CLAUDE_CONFIG_DIR = environment.pathInside(home)
     }
-    const name = gitConfigValue(cwd, 'user.name')
-    const email = gitConfigValue(cwd, 'user.email')
-    if (name) Object.assign(env, { GIT_AUTHOR_NAME: name, GIT_COMMITTER_NAME: name })
-    if (email) Object.assign(env, { GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email })
-    return env
+    return { ...env, ...gitIdentityEnv(cwd) }
   }
 
   private async startRunner(conversationId: string): Promise<AgentRunner> {
@@ -2690,15 +2686,6 @@ function accountEnvInside(accountEnv: Record<string, string>, environment: Envir
       name === 'CODEX_HOME' || name === 'GROK_HOME' ? [name, environment.pathInside(value)] : [name, value],
     ),
   )
-}
-
-/** Une valeur de `git config` lue dans un dépôt de l'hôte (local, global, includeIf), ou null. */
-function gitConfigValue(cwd: string, key: string): string | null {
-  try {
-    return execFileSync('git', ['config', '--get', key], { cwd, encoding: 'utf8', timeout: 5_000 }).trim() || null
-  } catch {
-    return null
-  }
 }
 
 /** Ce que l'agent d'un arbre recréé doit savoir avant de reprendre (carte #304). */

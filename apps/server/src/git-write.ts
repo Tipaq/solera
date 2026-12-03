@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { copyFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import type {
   DiffFileDto,
   GitAction,
@@ -23,7 +21,8 @@ import {
   rebaseEnv,
   writeTodo,
 } from './git-rebase.js'
-import { fromPrefix, GitError, PATCH_FLAGS, readPrefix, relativePatch } from './git.js'
+import { git, GIT_NETWORK_TIMEOUT_MS, GitError } from './git/exec.js'
+import { fromPrefix, MAX_DIFF_BYTES, parseNumstat, PATCH_FLAGS, readPrefix, relativePatch } from './git.js'
 
 /**
  * Ce que la vue Git **écrit** dans le dépôt, et ce qu'elle doit savoir avant d'écrire.
@@ -39,7 +38,7 @@ import { fromPrefix, GitError, PATCH_FLAGS, readPrefix, relativePatch } from './
  * 2. **Ce qui est annulable l'est nommément** (`perform` rend un `UndoRecord`), et
  *    l'offre est retirée dès que le dépôt a bougé : un « Annuler » qui échoue une fois
  *    sur dix est pire que pas de bouton.
- * 3. **Rien n'est interpolé dans un shell.** Tout passe en arguments d'`execFile`, et
+ * 3. **Rien n'est interpolé dans un shell.** Tout passe en arguments de `git()`, et
  *    les noms de références sont filtrés côté protocole avant d'arriver ici.
  *
  * Le verrou de concurrence, lui, n'est pas ici mais dans la route : il tient à la base
@@ -47,8 +46,6 @@ import { fromPrefix, GitError, PATCH_FLAGS, readPrefix, relativePatch } from './
  * Ici, seulement la file (`serialized`) qui empêche deux écritures du serveur de se
  * croiser.
  */
-
-const run = promisify(execFile)
 
 const queues = new Map<string, Promise<unknown>>()
 
@@ -69,68 +66,6 @@ export function serialized<T>(cwd: string, task: () => Promise<T>): Promise<T> {
     if (queues.get(cwd) === settled) queues.delete(cwd)
   })
   return next
-}
-
-/** Les lectures d'état sont courtes ; un `log` sur un gros dépôt peut traîner. */
-const READ_TIMEOUT_MS = 15_000
-
-/**
- * Les gestes qui parlent au réseau n'ont pas le même ordre de grandeur : un `push` sur
- * une ligne lente met légitimement une minute, et l'interrompre à quinze secondes
- * laisserait l'utilisateur sans réponse devant un dépôt dont il ne sait plus l'état.
- */
-const NETWORK_TIMEOUT_MS = 120_000
-
-async function git(
-  cwd: string,
-  args: string[],
-  env?: NodeJS.ProcessEnv,
-  timeout = READ_TIMEOUT_MS,
-): Promise<string> {
-  try {
-    // Un chemin accentué reste lisible : sans ce réglage, `--numstat` et les en-têtes de
-    // patch l'écrivent entre guillemets, en octets échappés.
-    const { stdout } = await run('git', ['-c', 'core.quotePath=false', ...args], {
-      cwd,
-      timeout,
-      maxBuffer: 8 * 1024 * 1024,
-      ...(env ? { env: { ...process.env, ...env } } : {}),
-    })
-    return stdout
-  } catch (err) {
-    throw new GitError(gitMessage(err))
-  }
-}
-
-/**
- * Le message de git, pas celui de Node.
- *
- * `execFile` rend « Command failed with exit code 1 », qui n'apprend rien ; git écrit
- * sur sa sortie d'erreur la phrase qui dit quoi faire — « Your local changes would be
- * overwritten », « not something we can merge ». C'est elle qu'on remonte à l'écran.
- */
-function gitMessage(err: unknown): string {
-  const stderr = (err as { stderr?: string }).stderr
-  const stdout = (err as { stdout?: string }).stdout
-  const text = stderr?.trim() || stdout?.trim() || (err instanceof Error ? err.message : String(err))
-  return text.split('\n').filter(Boolean).slice(0, 4).join(' ').trim()
-}
-
-/** Un diff de plusieurs mégaoctets ne s'affiche pas et ne se transporte pas utilement. */
-const MAX_DIFF_BYTES = 512 * 1024
-
-function parseNumstat(numstat: string, prefix = ''): DiffFileDto[] {
-  return numstat
-    .split('\0')
-    .flatMap((chunk) => chunk.split('\n'))
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [added, removed, path] = line.split('\t')
-      return { path: path ?? '', added: Number(added) || 0, removed: Number(removed) || 0 }
-    })
-    .filter((file) => file.path.length > 0)
-    .map((file) => ({ ...file, path: fromPrefix(prefix, file.path) }))
 }
 
 export interface WriteState {
@@ -237,10 +172,10 @@ async function readUnstaged(cwd: string, prefix: string): Promise<{ files: DiffF
   try {
     await copyFile(join(gitDir, 'index'), scratch).catch(() => {})
     const env = { GIT_INDEX_FILE: scratch }
-    await git(cwd, ['add', '--intent-to-add', '--all'], env)
+    await git(cwd, ['add', '--intent-to-add', '--all'], { env })
     const [numstat, patch] = await Promise.all([
-      git(cwd, ['diff', '--numstat', '--no-relative'], env).catch(() => ''),
-      git(cwd, ['diff', ...PATCH_FLAGS], env).catch(() => ''),
+      git(cwd, ['diff', '--numstat', '--no-relative'], { env }).catch(() => ''),
+      git(cwd, ['diff', ...PATCH_FLAGS], { env }).catch(() => ''),
     ])
     return { files: parseNumstat(numstat, prefix), patch: relativePatch(prefix, patch) }
   } finally {
@@ -552,7 +487,7 @@ export async function perform(
 ): Promise<ActionOutcome> {
   const before = await readHead(cwd)
   const beforeBranch = (await git(cwd, ['branch', '--show-current']).catch(() => '')).trim() || null
-  const net = (args: string[]): Promise<string> => git(cwd, args, env, NETWORK_TIMEOUT_MS)
+  const net = (args: string[]): Promise<string> => git(cwd, args, { env, timeout: GIT_NETWORK_TIMEOUT_MS })
 
   const after = async (): Promise<string | null> => (await readHead(cwd))?.hash ?? null
 
@@ -1014,8 +949,8 @@ async function readUnstagedPatch(cwd: string, path: string): Promise<string> {
   try {
     await copyFile(join(gitDir, 'index'), scratch).catch(() => {})
     const env = { GIT_INDEX_FILE: scratch }
-    await git(cwd, ['add', '--intent-to-add', '--', path], env).catch(() => {})
-    return await git(cwd, ['diff', ...PATCH_FLAGS, '--', path], env)
+    await git(cwd, ['add', '--intent-to-add', '--', path], { env }).catch(() => {})
+    return await git(cwd, ['diff', ...PATCH_FLAGS, '--', path], { env })
   } finally {
     await rm(scratch, { force: true }).catch(() => {})
   }
@@ -1037,19 +972,13 @@ async function applyToIndex(cwd: string, patch: string, reverse: boolean): Promi
   // Depuis la racine : les chemins du patch en partent, et lancé d'un sous-dossier,
   // `git apply` ignorerait sans rien dire tout ce qui n'y est pas relatif.
   const top = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
-  await new Promise<void>((resolve, reject) => {
-    const child = execFile('git', args, { cwd: top, timeout: READ_TIMEOUT_MS }, (err, _stdout, stderr) => {
-      if (err) reject(new GitError(gitMessage({ stderr, message: err.message })))
-      else resolve()
-    })
-    child.stdin?.end(patch)
-  })
+  await git(top, args, { input: patch })
 }
 
 /**
  * Une commande qui a le droit de s'arrêter en chemin.
  *
- * Un rebase qui bute sur un conflit **échoue** au sens d'`execFile` : code de sortie
+ * Un rebase qui bute sur un conflit **échoue** au sens de `git()` : code de sortie
  * non nul, message sur la sortie d'erreur. Ce n'est pourtant pas une panne mais l'état
  * normal d'un rebase interrompu, et le remonter en erreur enverrait l'écran afficher
  * « ça n'a pas marché » devant un dépôt qui attend exactement qu'on le finisse. On
@@ -1061,7 +990,7 @@ async function interrupted(
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
   try {
-    const out = (await git(cwd, args, env, NETWORK_TIMEOUT_MS)).trim()
+    const out = (await git(cwd, args, { env, timeout: GIT_NETWORK_TIMEOUT_MS })).trim()
     await finishedRebase(cwd)
     return out
   } catch (err) {

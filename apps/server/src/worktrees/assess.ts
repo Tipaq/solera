@@ -1,7 +1,7 @@
-import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { join, posix, win32 } from 'node:path'
 import type { BranchCommitDto, WorktreeState } from '@solera/protocol'
+import { git, gitResult, gitVersionAtLeast } from '../git/exec.js'
 import type { LandedPullRequest } from './landed.js'
 
 /**
@@ -24,48 +24,11 @@ import type { LandedPullRequest } from './landed.js'
  * `gc` ramasse.
  */
 
-/** Lectures d'état, larges pour un gros dépôt à froid. */
-const READ_TIMEOUT_MS = 15_000
-
 /** Au-delà, comparer les fichiers non suivis à la base coûte plus qu'il ne renseigne. */
 const MAX_UNTRACKED_COMPARED = 500
 
 /** Nombre de fichiers dont on lit la date pour dater la dernière modification. */
 const MAX_FILES_STATTED = 200
-
-interface GitResult {
-  code: number
-  stdout: string
-}
-
-/**
- * Un git qui rend aussi le code de sortie : `merge-tree` répond 1 en cas de conflit en
- * produisant quand même son arbre, ce qu'une exception masquerait.
- */
-function git(cwd: string, args: string[], input?: string): Promise<GitResult> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'git',
-      args,
-      { cwd, timeout: READ_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, env: process.env },
-      (err, stdout) => {
-        const code = (err as { code?: unknown } | null)?.code
-        if (err && typeof code !== 'number') return reject(err)
-        resolve({ code: typeof code === 'number' ? code : 0, stdout })
-      },
-    )
-    if (input !== undefined) child.stdin?.end(input)
-    else child.stdin?.end()
-  })
-}
-
-async function out(cwd: string, args: string[]): Promise<string> {
-  const result = await git(cwd, args)
-  if (result.code !== 0) throw new Error(`git ${args[0]} a répondu ${result.code}`)
-  return result.stdout
-}
-
-const line = async (cwd: string, args: string[]): Promise<string> => (await out(cwd, args)).trim()
 
 export interface WorktreeEntry {
   path: string
@@ -76,13 +39,15 @@ export interface WorktreeEntry {
   main: boolean
   /** Git sait déjà le dossier disparu : l'entrée n'attend qu'un `prune`. */
   prunable: boolean
+  /** La raison du verrou (vide s'il n'en a pas), ou null s'il n'est pas verrouillé. */
+  locked: string | null
 }
 
 /** Les arbres que git connaît, l'arbre principal en tête. Vide hors dépôt. */
 export async function listWorktrees(repo: string): Promise<WorktreeEntry[]> {
   let raw: string
   try {
-    raw = await out(repo, ['worktree', 'list', '--porcelain', '-z'])
+    raw = await git(repo, ['worktree', 'list', '--porcelain', '-z'])
   } catch {
     return []
   }
@@ -114,6 +79,7 @@ export function parseWorktreeList(raw: string, platform: NodeJS.Platform = proce
       branch: fields.get('branch')?.replace(/^refs\/heads\//, '') ?? null,
       main: entries.length === 0,
       prunable: fields.has('prunable'),
+      locked: fields.get('locked') ?? null,
     })
   }
   return entries
@@ -129,9 +95,9 @@ export function parseWorktreeList(raw: string, platform: NodeJS.Platform = proce
  * puis la branche de l'arbre principal.
  */
 export async function defaultBase(repo: string): Promise<string | null> {
-  const exists = (ref: string) => git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then((r) => r.code === 0)
+  const exists = (ref: string) => gitResult(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then((r) => r.code === 0)
 
-  const remoteHead = await git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  const remoteHead = await gitResult(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
   if (remoteHead.code === 0) {
     const remote = remoteHead.stdout.trim()
     const local = remote.replace(/^origin\//, '')
@@ -141,33 +107,9 @@ export async function defaultBase(repo: string): Promise<string | null> {
   for (const name of ['main', 'master']) {
     if (await exists(`refs/heads/${name}`)) return name
   }
-  const head = await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const head = await gitResult(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])
   const current = head.stdout.trim()
   return head.code === 0 && current && current !== 'HEAD' ? current : null
-}
-
-/**
- * `merge-tree --merge-base` n'existe qu'à partir de git 2.40. Debian 12, donc l'image
- * Docker, en est à 2.39, comme les Command Line Tools d'Apple depuis longtemps. Lu une
- * fois par process : la version ne change pas sans redémarrage.
- */
-let mergeBaseSupport: Promise<boolean> | null = null
-
-function supportsMergeBase(cwd: string): Promise<boolean> {
-  mergeBaseSupport ??= gitVersionAtLeast(cwd, 2, 40)
-  return mergeBaseSupport
-}
-
-function gitVersionAtLeast(cwd: string, major: number, minor: number): Promise<boolean> {
-  return git(cwd, ['version']).then(
-    (result) => {
-      const match = /(\d+)\.(\d+)/.exec(result.stdout)
-      if (!match) return false
-      const [foundMajor, foundMinor] = [Number(match[1]), Number(match[2])]
-      return foundMajor > major || (foundMajor === major && foundMinor >= minor)
-    },
-    () => false,
-  )
 }
 
 export interface WorktreeAssessment {
@@ -213,7 +155,7 @@ export const UNREADABLE: WorktreeAssessment = { ...MISSING, state: 'unreadable' 
  */
 async function branchHasWorked(repo: string, branch: string | null): Promise<boolean> {
   if (!branch) return false
-  const result = await git(repo, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--'])
+  const result = await gitResult(repo, ['reflog', 'show', '--format=%gs', `refs/heads/${branch}`, '--'])
   if (result.code !== 0) return false
   return result.stdout
     .split('\n')
@@ -233,7 +175,7 @@ async function mergedTree(
   ref: string,
   mergeBase?: string,
 ): Promise<{ tree: string; conflicts: boolean } | null> {
-  const result = await git(repo, [
+  const result = await gitResult(repo, [
     'merge-tree',
     '--write-tree',
     ...(mergeBase ? [`--merge-base=${mergeBase}`] : []),
@@ -252,7 +194,7 @@ async function mergedTree(
  */
 async function landedVia(repo: string, head: string, landed: readonly LandedPullRequest[]): Promise<number | null> {
   for (const pr of landed) {
-    const result = await git(repo, ['merge-base', '--is-ancestor', head, pr.head])
+    const result = await gitResult(repo, ['merge-base', '--is-ancestor', head, pr.head])
     if (result.code === 0) return pr.number
   }
   return null
@@ -289,8 +231,10 @@ async function untrackedInBase(path: string, base: string, files: string[]): Pro
   if (files.length > MAX_UNTRACKED_COMPARED) return false
 
   const [local, known] = await Promise.all([
-    git(path, ['hash-object', '--stdin-paths'], files.join('\n') + '\n'),
-    git(path, ['cat-file', '--batch-check=%(objectname)'], files.map((f) => `${base}:${f}`).join('\n') + '\n'),
+    gitResult(path, ['hash-object', '--stdin-paths'], { input: files.join('\n') + '\n' }),
+    gitResult(path, ['cat-file', '--batch-check=%(objectname)'], {
+      input: files.map((f) => `${base}:${f}`).join('\n') + '\n',
+    }),
   ])
   if (local.code !== 0 || known.code !== 0) return false
 
@@ -334,10 +278,10 @@ export async function assessWorktree(
   if (!dir?.isDirectory()) return MISSING
 
   const [baseTree, counts, lastCommit, status] = await Promise.all([
-    line(repo, ['rev-parse', `${base}^{tree}`]),
-    line(repo, ['rev-list', '--left-right', '--count', `${base}...${entry.head}`]),
-    line(repo, ['log', '-1', '--format=%ct', entry.head]).catch(() => ''),
-    out(entry.path, ['status', '--porcelain', '-z', '--untracked-files=all']),
+    git(repo, ['rev-parse', `${base}^{tree}`]).then((out) => out.trim()),
+    git(repo, ['rev-list', '--left-right', '--count', `${base}...${entry.head}`]).then((out) => out.trim()),
+    git(repo, ['log', '-1', '--format=%ct', entry.head]).then((out) => out.trim()).catch(() => ''),
+    git(entry.path, ['status', '--porcelain', '-z', '--untracked-files=all']),
   ])
   const [behind = 0, ahead = 0] = counts.split('\t').map((n) => Number(n) || 0)
 
@@ -367,9 +311,9 @@ export async function assessWorktree(
   const untracked = entries.filter((e) => e.untracked)
   let trackedInBase = tracked.length === 0
   if (tracked.length > 0) {
-    const stash = (await git(entry.path, ['stash', 'create'])).stdout.trim()
+    const stash = (await gitResult(entry.path, ['stash', 'create'])).stdout.trim()
     if (stash) {
-      const modern = options.legacyGit === undefined ? await supportsMergeBase(repo) : !options.legacyGit
+      const modern = options.legacyGit === undefined ? await gitVersionAtLeast(2, 40) : !options.legacyGit
       // Sans `--merge-base`, fusionner le stash emporte aussi les commits de la branche :
       // la réponse ne juge le non commité que si ces commits sont déjà dans la base.
       // Sinon il compte comme du travail à garder, ce qu'il est au moins en partie, et
@@ -448,7 +392,7 @@ export async function looseBranches(
   /** Les PR fusionnées par branche ; une branche qu'elles contiennent est fusionnée. */
   landed: ReadonlyMap<string, readonly LandedPullRequest[]> = new Map(),
 ): Promise<LooseBranch[]> {
-  const listed = await git(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads/', `refs/remotes/${REMOTE}/`])
+  const listed = await gitResult(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads/', `refs/remotes/${REMOTE}/`])
   if (listed.code !== 0) return []
   const locals: LooseBranch[] = []
   const remotes: LooseBranch[] = []
@@ -467,9 +411,9 @@ export async function looseBranches(
   const branches = [...locals, ...remotes.filter((branch) => !localNames.has(branch.name))]
   if (!base || branches.length === 0) return branches
 
-  const ancestors = await git(repo, ['for-each-ref', '--format=%(refname)', `--merged=${base}`, 'refs/heads/', `refs/remotes/${REMOTE}/`])
+  const ancestors = await gitResult(repo, ['for-each-ref', '--format=%(refname)', `--merged=${base}`, 'refs/heads/', `refs/remotes/${REMOTE}/`])
   const merged = new Set(ancestors.code === 0 ? ancestors.stdout.split('\n').map((ref) => ref.trim()) : [])
-  const baseTree = await line(repo, ['rev-parse', `${base}^{tree}`]).catch(() => null)
+  const baseTree = await git(repo, ['rev-parse', `${base}^{tree}`]).then((out) => out.trim()).catch(() => null)
   let judged = 0
   for (const branch of branches) {
     const ref = refOf(branch)
@@ -504,20 +448,12 @@ export interface BranchFacts {
 
 /** Le commit que désigne `ref`, ou null. */
 export async function commitOf(repo: string, ref: string): Promise<string | null> {
-  const result = await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+  const result = await gitResult(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
   return result.code === 0 ? result.stdout.trim() || null : null
 }
 
 /** Commits propres montrés par branche. */
 const RECENT_COMMITS = 3
-
-/** `%(ahead-behind:…)` de `for-each-ref` n'existe qu'à partir de git 2.41. */
-let aheadBehindSupport: Promise<boolean> | null = null
-
-function supportsAheadBehind(cwd: string): Promise<boolean> {
-  aheadBehindSupport ??= gitVersionAtLeast(cwd, 2, 41)
-  return aheadBehindSupport
-}
 
 /**
  * La date, l'avance, le retard et les derniers commits des branches sans arbre, par
@@ -535,10 +471,10 @@ export async function branchFacts(
 ): Promise<Map<string, BranchFacts>> {
   const facts = new Map<string, BranchFacts>()
   if (branches.length === 0) return facts
-  const modern = options.legacyGit === undefined ? await supportsAheadBehind(repo) : !options.legacyGit
+  const modern = options.legacyGit === undefined ? await gitVersionAtLeast(2, 41) : !options.legacyGit
   const byRef = new Map(branches.map((branch) => [refOf(branch), branch]))
 
-  const listed = await git(repo, [
+  const listed = await gitResult(repo, [
     'for-each-ref',
     `--format=%(refname)%00%(committerdate:unix)%00${modern ? `%(ahead-behind:${base})` : ''}%00%(subject)`,
     'refs/heads/',
@@ -552,7 +488,7 @@ export async function branchFacts(
     if (!branch) continue
     let [ahead = 0, behind = 0] = counts.split(' ').map((n) => Number(n) || 0)
     if (!modern) {
-      const result = await git(repo, ['rev-list', '--left-right', '--count', `${base}...${ref}`])
+      const result = await gitResult(repo, ['rev-list', '--left-right', '--count', `${base}...${ref}`])
       if (result.code !== 0) continue
       ;[behind = 0, ahead = 0] = result.stdout.trim().split('\t').map((n) => Number(n) || 0)
     }
@@ -560,7 +496,7 @@ export async function branchFacts(
     const log =
       ahead === 0
         ? { code: 0, stdout: '' }
-        : await git(repo, ['log', `-${RECENT_COMMITS}`, '--format=%H%x00%h%x00%ct%x00%s', `${base}..${ref}`, '--'])
+        : await gitResult(repo, ['log', `-${RECENT_COMMITS}`, '--format=%H%x00%h%x00%ct%x00%s', `${base}..${ref}`, '--'])
     if (log.code !== 0) continue
     const recentCommits = log.stdout
       .split('\n')

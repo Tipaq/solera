@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { and, eq, ne } from 'drizzle-orm'
 import { worktrees, type Db, type ProjectRow, type WorktreeRow } from '@solera/db'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { GitError, addWorktree, listBranches, removeWorktree } from '../git.js'
+import { gitOk } from '../git/exec.js'
 import { defaultBase } from './assess.js'
 import { directoryGone } from './gone.js'
-
-const run = promisify(execFile)
 
 /** Un fetch parle au réseau : plus long qu'un git local. */
 const NETWORK_TIMEOUT_MS = 60_000
@@ -41,15 +38,6 @@ export function continuedBranchName(branch: string, taken: ReadonlySet<string>):
   }
 }
 
-async function git(repo: string, args: string[], timeout = 15_000): Promise<boolean> {
-  try {
-    await run('git', args, { cwd: repo, timeout })
-    return true
-  } catch {
-    return false
-  }
-}
-
 /**
  * Recrée, au même chemin, le worktree d'une conversation dont le dossier est parti
  * (carte #304).
@@ -76,7 +64,7 @@ export async function reviveWorktree(db: Db, project: ProjectRow, worktreeId: st
   if (!row.removedAt && !directoryGone(row.path)) return null
 
   const repo = project.workspacePath
-  if (!(await git(repo, ['rev-parse', '--is-inside-work-tree']))) {
+  if (!(await gitOk(repo, ['rev-parse', '--is-inside-work-tree']))) {
     throw new GitError(`The project folder is no longer a git repository: ${repo}.`)
   }
 
@@ -133,8 +121,8 @@ async function startPoint(db: Db, project: ProjectRow, row: WorktreeRow): Promis
   const local = base.replace(/^origin\//, '')
   if (
     local !== 'HEAD' &&
-    (await git(repo, ['remote', 'get-url', 'origin'])) &&
-    (await git(repo, ['fetch', '--quiet', 'origin', local], NETWORK_TIMEOUT_MS))
+    (await gitOk(repo, ['remote', 'get-url', 'origin'])) &&
+    (await gitOk(repo, ['fetch', '--quiet', 'origin', local], { timeout: NETWORK_TIMEOUT_MS }))
   ) {
     return `origin/${local}`
   }

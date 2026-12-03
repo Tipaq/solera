@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { and, eq, gt, lte, sql } from 'drizzle-orm'
 import { conversations, events, type Db } from '@solera/db'
 import type { CommitTurnDto } from '@solera/protocol'
 import { readTurnHeads, type TurnHeads } from './checkpoints.js'
+import { git, gitResult } from './git/exec.js'
 
 /**
  * Le tour qui a produit un commit (S4, carte #171).
@@ -34,10 +33,6 @@ import { readTurnHeads, type TurnHeads } from './checkpoints.js'
  * en `--no-ff` est sur le second parent, et le tour ne le revendique pas.
  */
 
-const run = promisify(execFile)
-
-const GIT_TIMEOUT_MS = 15_000
-
 /**
  * Marge autour du tour : la date d'un commit est à la seconde, celle d'une capture à la
  * milliseconde, et la capture d'avant est prise juste avant que l'agent ne reçoive le
@@ -47,22 +42,6 @@ const SLACK_MS = 2_000
 
 /** Le message d'ouverture rendu, sur une ligne : de quoi nommer le tour, pas le relire. */
 const MESSAGE_MAX = 280
-
-/** Code de sortie de git, sans lever : `merge-base --is-ancestor` répond par 0 ou 1. */
-async function exitCode(cwd: string, args: string[]): Promise<number> {
-  try {
-    await run('git', args, { cwd, timeout: GIT_TIMEOUT_MS })
-    return 0
-  } catch (err) {
-    const code = (err as { code?: unknown }).code
-    return typeof code === 'number' ? code : -1
-  }
-}
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 })
-  return stdout
-}
 
 /** Un commit tel que la règle le lit : son hash complet et sa date de commit, en ms. */
 export interface ResolvedCommit {
@@ -76,7 +55,7 @@ export interface ResolvedCommit {
  * inconnu.
  */
 export async function resolveCommit(cwd: string, hash: string): Promise<ResolvedCommit | null> {
-  if ((await exitCode(cwd, ['rev-parse', '--verify', '-q', `${hash}^{commit}`])) === 1) return null
+  if ((await gitResult(cwd, ['rev-parse', '--verify', '-q', `${hash}^{commit}`])).code === 1) return null
   const out = (await git(cwd, ['show', '-s', '--format=%H %ct', `${hash}^{commit}`, '--'])).trim()
   const [full, seconds] = out.split(' ')
   if (!full || !seconds) return null
@@ -87,8 +66,8 @@ export async function resolveCommit(cwd: string, hash: string): Promise<Resolved
 async function producedBy(cwd: string, hash: string, turn: TurnHeads): Promise<boolean> {
   const { before, after } = turn
   if (!after.head || before.head === after.head) return false
-  if ((await exitCode(cwd, ['merge-base', '--is-ancestor', hash, after.head])) !== 0) return false
-  if (before.head && (await exitCode(cwd, ['merge-base', '--is-ancestor', hash, before.head])) === 0) return false
+  if ((await gitResult(cwd, ['merge-base', '--is-ancestor', hash, after.head])).code !== 0) return false
+  if (before.head && (await gitResult(cwd, ['merge-base', '--is-ancestor', hash, before.head])).code === 0) return false
   try {
     const firstParents = await git(cwd, ['rev-list', '--first-parent', after.head, ...(before.head ? [`^${before.head}`] : [])])
     return firstParents.split('\n').includes(hash)

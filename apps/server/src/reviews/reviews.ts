@@ -1,6 +1,4 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
 import { and, eq, isNotNull, lt } from 'drizzle-orm'
 import {
   agentRequests,
@@ -22,6 +20,7 @@ import { recordCardMove } from '../cards/moves.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { createConversation } from '../conversations/create.js'
 import { environmentOf } from '../environments/environments.js'
+import { gitLine } from '../git/exec.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
@@ -30,8 +29,6 @@ import type { SessionManager } from '../sessions/session-manager.js'
 import { resolveConversationCwd } from '../workspace.js'
 import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
-
-const run = promisify(execFile)
 
 /** Tours de revue avant qu'une personne tranche (#68, accordé par Tim le 2026-10-25). */
 export const DEFAULT_MAX_ROUNDS = 3
@@ -635,11 +632,3 @@ function reviewerMission(review: CardReviewRow, card: { number: number; title: s
   ].join('\n')
 }
 
-async function gitLine(cwd: string, args: string[]): Promise<string> {
-  try {
-    const { stdout } = await run('git', args, { cwd, timeout: 10_000 })
-    return stdout.trim()
-  } catch {
-    return ''
-  }
-}
