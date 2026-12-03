@@ -6,6 +6,7 @@ import { IconButton, cx, useMediaQuery } from '@solera/ui'
 import { formatBytes } from '../../lib/attachments'
 import { rawFileUrl } from '../../lib/files-io'
 import { useTranslate } from '../../lib/i18n'
+import { baseName } from '../../lib/paths'
 
 /**
  * Une vraie visionneuse, pas un `object-contain`.
@@ -158,7 +159,7 @@ function Viewer({ src, path, fullscreen, standalone = false, onFullscreen }: {
   const pinch = useRef<number | null>(null)
 
   const url = src
-  const name = path.split('/').pop() ?? path
+  const name = baseName(path)
   const format = (path.split('.').pop() ?? '').toUpperCase()
 
   /** L'échelle d'un des trois repères, mesurée sur le cadre au moment du calcul. */

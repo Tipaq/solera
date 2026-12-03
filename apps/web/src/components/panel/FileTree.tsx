@@ -96,6 +96,7 @@ import {
   panelGestureClass,
 } from '@solera/ui'
 import { IconTool } from '../toolbar/OneLineToolbar'
+import { baseName } from '../../lib/paths'
 
 /**
  * Couleur et lettre par état git, dans le vocabulaire de `git status`.
@@ -146,9 +147,6 @@ type Draft =
 /** Une entrée désignée : son chemin, et si c'est un dossier. */
 type Picked = readonly [path: string, isDirectory: boolean]
 
-function nameOf(path: string): string {
-  return path.split('/').pop() ?? path
-}
 
 /**
  * Ce sur quoi agit un geste fait sur une ligne : toute la sélection si la ligne en fait
@@ -310,7 +308,7 @@ export function FileTree({
       sources.map((from): EntryOperation =>
         mode === 'copy'
           ? { kind: 'copy', from, toParent }
-          : { kind: 'move', from, to: toParent ? `${toParent}/${nameOf(from)}` : nameOf(from) },
+          : { kind: 'move', from, to: toParent ? `${toParent}/${baseName(from)}` : baseName(from) },
       ),
       (done) => {
         // Ce qui vient d'arriver est sélectionné et visible : c'est là que va le regard,
@@ -349,7 +347,7 @@ export function FileTree({
     onRename: (path, name) => {
       setDraft(null)
       const to = siblingPath(path, name)
-      if (name !== nameOf(path)) {
+      if (name !== baseName(path)) {
         rename.mutate({ from: path, to }, { onSuccess: () => moved(path, to) })
       }
     },
@@ -683,7 +681,7 @@ function handleTreeKey(
       toggleSelected(scope, path, isDirectory)
       break
     case 'F2':
-      actions.setDraft({ mode: 'rename', path, name: row.dataset.treeName ?? nameOf(path) })
+      actions.setDraft({ mode: 'rename', path, name: row.dataset.treeName ?? baseName(path) })
       break
     case 'Delete':
       actions.onDelete(targets)

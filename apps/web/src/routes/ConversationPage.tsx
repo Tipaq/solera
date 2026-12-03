@@ -11,6 +11,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNow } from '../lib/now'
 import { useAutoOpenPrototypes } from '../lib/prototypes'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { conversationPath } from '../lib/conversation-route'
@@ -108,18 +109,6 @@ const HEADER_SIGNALS = new Set<SignalKind>(['error', 'interrupted', 'offline'])
 
 /** Assez lâche pour une ancienneté affichée à la minute, assez court pour ne pas mentir. */
 const TICK_MS = 30_000
-
-function useTicker(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setNow(Date.now()), TICK_MS)
-    return () => clearInterval(timer)
-  }, [active])
-
-  return now
-}
 
 /** Marge sous laquelle on considère que l'utilisateur suit le bas du fil. */
 const STICKY_THRESHOLD_PX = 120
@@ -263,7 +252,7 @@ export function ConversationPage() {
    * fige pas. Sans boucle armée, aucun signal ne dépend de l'heure et le minuteur ne
    * tourne pas.
    */
-  const now = useTicker(loops.length > 0)
+  const now = useNow(loops.length > 0, TICK_MS)
   // Relu par le schéma plutôt que casté : une configuration enregistrée avant un
   // nouveau champ récupère ainsi ses valeurs par défaut au lieu d'arriver trouée.
   // Déclaré ici et non après les retours anticipés, où il vivait : la rangée de signaux

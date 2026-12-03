@@ -14,6 +14,7 @@ import {
 import { Badge, Banner, Button, EmptyState, IconButton, Select, cx } from '@solera/ui'
 import { useSkillPermissions } from './permissions'
 import { NameField } from './SkillDialog'
+import { baseName } from '../../lib/paths'
 
 /**
  * Le catalogue des sources : relire les skills et installer une sélection sans quitter la source.
@@ -224,7 +225,7 @@ export function CatalogDialog({
  * et le catalogue aussi, sauf quand le `SKILL.md` n'en donne pas : le dossier sert alors.
  */
 function findByName(skills: SourceSkillDto[], name: string): SourceSkillDto | null {
-  return skills.find((skill) => skill.name === name) ?? skills.find((skill) => skill.path.split('/').pop() === name) ?? null
+  return skills.find((skill) => skill.name === name) ?? skills.find((skill) => baseName(skill.path) === name) ?? null
 }
 
 function CatalogBadges({ skill }: { skill: SourceSkillDto }) {

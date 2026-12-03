@@ -48,6 +48,7 @@ import { buildRows, subAgentDeliveries } from '../../lib/tool-rows'
 import { useMediaQuery } from '../../lib/viewport'
 import { FamilyIcon, PortLink } from '../automations/session-works/parts'
 import { ChatThread } from '../chat/ChatThread'
+import { baseName } from '../../lib/paths'
 
 /**
  * L'onglet **Agent** du panneau (PAG-1 à PAG-7) : qu'est-ce qui tourne sous ce fil ?
@@ -402,9 +403,6 @@ function Delta({ added, removed, passes }: { added: number | null; removed: numb
   )
 }
 
-function fileName(path: string) {
-  return path.split('/').pop() || path
-}
 
 /**
  * Une ligne de fichier : le nom ouvre le fichier, l'icône de diff mène à Git. Deux gestes,
@@ -412,7 +410,7 @@ function fileName(path: string) {
  */
 function FileLine({ path, meta, delta, hasGit, onOpenFile }: { path: string; meta?: string; delta: ReactNode; hasGit: boolean; onOpenFile: (path: string) => void }) {
   const t = useTranslate()
-  const name = fileName(path)
+  const name = baseName(path)
   return (
     <li className="group flex h-11 items-center gap-2 px-3 md:h-9 pointer-coarse:h-11">
       <button type="button" onClick={() => onOpenFile(path)} title={path} className="flex min-w-0 flex-1 items-baseline gap-2 text-left">
