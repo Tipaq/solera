@@ -1,4 +1,3 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import {
   BookOpen,
   CalendarClock,
@@ -45,7 +44,7 @@ import { openPanelOnArrival, setPanelOpen, setPanelTab, showTerminal, type Panel
 import { projectScope } from '../lib/workspace-scope'
 import { visibleSections } from './settings/sections'
 import { AgentIcon } from './AgentIcon'
-import { IconButton, cx } from '@solera/ui'
+import { cx, IconButton, Modal } from '@solera/ui'
 import { splitPath } from '../lib/paths'
 
 /**
@@ -732,106 +731,102 @@ export function CommandPalette({
   let cursor = -1
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className={cx(
-            'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
-            'inset-0 border-0',
-            'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(38rem,92vw)]',
-            'sm:-translate-x-1/2 sm:rounded-xl sm:border',
-          )}
-          onKeyDown={onKeyDown}
-        >
-          {/* Le titre nomme le dialogue à lui seul : un `aria-label` en plus ne
-              servirait à rien, `aria-labelledby` l'emporte sur lui. */}
-          <Dialog.Title className="sr-only">{t('search.title')}</Dialog.Title>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      // Le titre nomme le dialogue à lui seul : un `aria-label` en plus ne servirait à
+      // rien, `aria-labelledby` l'emporte sur lui.
+      title={t('search.title')}
+      aria-describedby={undefined}
+      className={cx(
+        'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
+        'inset-0 border-0',
+        'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(38rem,92vw)]',
+        'sm:-translate-x-1/2 sm:rounded-xl sm:border',
+      )}
+      onKeyDown={onKeyDown}
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-safe">
+        <Search size={16} className="shrink-0 text-ink-faint" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setExpanded(null)
+          }}
+          placeholder={t('palette.placeholder')}
+          className="h-12 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
+        />
+        {(searching && isFetching) || (fileTerm && filesFetching) ? (
+          <Loader size={16} className="shrink-0 animate-spin text-ink-faint" />
+        ) : null}
 
-          <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-safe">
-            <Search size={16} className="shrink-0 text-ink-faint" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setExpanded(null)
-              }}
-              placeholder={t('palette.placeholder')}
-              className="h-12 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
-            />
-            {(searching && isFetching) || (fileTerm && filesFetching) ? (
-              <Loader size={16} className="shrink-0 animate-spin text-ink-faint" />
-            ) : null}
+        {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
+            voile à toucher à côté, donc rien pour en sortir sans ce bouton. Inutile
+            au-delà, où les deux gestes existent. */}
+        <IconButton label={t('search.close')} className="sm:hidden" onClick={close}>
+          <X size={16} />
+        </IconButton>
+      </div>
 
-            {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
-                voile à toucher à côté, donc rien pour en sortir sans ce bouton. Inutile
-                au-delà, où les deux gestes existent. */}
-            <IconButton label={t('search.close')} className="sm:hidden" onClick={close}>
-              <X size={16} />
-            </IconButton>
-          </div>
-
-          <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-safe">
-            {groups.map((group) => (
-              <div key={group.id} className="mb-1">
-                <div className="flex items-baseline gap-2 px-2.5 pt-1.5 pb-1">
-                  <p className="flex-1 text-meta font-semibold tracking-wide text-ink-faint uppercase">
-                    {group.label}
-                  </p>
-                  {group.total > group.items.length ? (
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(group.id)}
-                      className="text-meta text-ink-faint hover:text-ink"
-                    >
-                      {t('palette.more', { count: group.total - group.items.length })}
-                    </button>
-                  ) : null}
-                </div>
-                {group.items.map((item) => {
-                  cursor += 1
-                  const index = cursor
-                  return (
-                    <Row
-                      key={item.key}
-                      item={item}
-                      activeRow={active === index}
-                      onHover={() => setActive(index)}
-                    />
-                  )
-                })}
-              </div>
-            ))}
-
-            {items.length === 0 ? (
-              <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
-                {term.length > 0 && !searching && prefix?.family !== 'files'
-                    ? t('search.empty.moreChars', { count: SEARCH_MIN_QUERY - term.length })
-                    : t('search.empty.none')}
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-safe">
+        {groups.map((group) => (
+          <div key={group.id} className="mb-1">
+            <div className="flex items-baseline gap-2 px-2.5 pt-1.5 pb-1">
+              <p className="flex-1 text-meta font-semibold tracking-wide text-ink-faint uppercase">
+                {group.label}
               </p>
-            ) : null}
+              {group.total > group.items.length ? (
+                <button
+                  type="button"
+                  onClick={() => setExpanded(group.id)}
+                  className="text-meta text-ink-faint hover:text-ink"
+                >
+                  {t('palette.more', { count: group.total - group.items.length })}
+                </button>
+              ) : null}
+            </div>
+            {group.items.map((item) => {
+              cursor += 1
+              const index = cursor
+              return (
+                <Row
+                  key={item.key}
+                  item={item}
+                  activeRow={active === index}
+                  onHover={() => setActive(index)}
+                />
+              )
+            })}
           </div>
+        ))}
 
-          {/* Un raccourci qu'on ne lit nulle part n'existe pas : les quatre préfixes
-              sont rappelés là où l'œil revient après avoir lu les résultats. */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 pb-safe">
-            {PREFIXES.map((entry) => (
-              <button
-                key={entry.char}
-                type="button"
-                onClick={() => setQuery(entry.char)}
-                className="flex items-center gap-1.5 text-meta text-ink-faint hover:text-ink"
-              >
-                <kbd className="rounded border border-line px-1 font-mono">{entry.char}</kbd>
-                {t(entry.labelKey)}
-              </button>
-            ))}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        {items.length === 0 ? (
+          <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
+            {term.length > 0 && !searching && prefix?.family !== 'files'
+                ? t('search.empty.moreChars', { count: SEARCH_MIN_QUERY - term.length })
+                : t('search.empty.none')}
+          </p>
+        ) : null}
+      </div>
+
+      {/* Un raccourci qu'on ne lit nulle part n'existe pas : les quatre préfixes
+          sont rappelés là où l'œil revient après avoir lu les résultats. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 pb-safe">
+        {PREFIXES.map((entry) => (
+          <button
+            key={entry.char}
+            type="button"
+            onClick={() => setQuery(entry.char)}
+            className="flex items-center gap-1.5 text-meta text-ink-faint hover:text-ink"
+          >
+            <kbd className="rounded border border-line px-1 font-mono">{entry.char}</kbd>
+            {t(entry.labelKey)}
+          </button>
+        ))}
+      </div>
+    </Modal>
   )
 }
 
