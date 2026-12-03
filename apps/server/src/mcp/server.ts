@@ -12,6 +12,7 @@ import {
   toolText,
   type ListedTool,
   type McpCaller,
+  type McpServices,
   type McpTool,
   type McpToolResult,
 } from './tools.js'
@@ -38,6 +39,7 @@ export class SoleraMcp {
     private readonly ctx: AppContext,
     private readonly log: FastifyBaseLogger,
     tools: readonly McpTool[],
+    private readonly services: McpServices = {},
   ) {
     this.catalog = new McpToolCatalog(tools)
     this.relay = new LegacyMcpRelay(log)
@@ -78,10 +80,10 @@ export class SoleraMcp {
    */
   async list(caller: McpCaller, signal?: AbortSignal): Promise<ListedTool[]> {
     const families = grantedFamilies(caller, this.ctx)
-    const ported = new Map(this.catalog.offered(families).map((tool) => [tool.name, tool]))
+    const ported = new Map(this.catalog.offered(caller, families, this.ctx).map((tool) => [tool.name, tool]))
     const relayed = await this.relay.listTools(this.relayTarget(caller), signal)
     const tools = relayed.flatMap((tool) => {
-      if (!this.catalog.has(tool.name)) return [tool]
+      if (!this.catalog.has(tool.name, caller.kind)) return [tool]
       const own = ported.get(tool.name)
       ported.delete(tool.name)
       return own ? [own] : []
@@ -91,14 +93,14 @@ export class SoleraMcp {
 
   async call(caller: McpCaller, name: string, args: unknown, signal: AbortSignal): Promise<McpToolResult> {
     const families = grantedFamilies(caller, this.ctx)
-    const tool = this.catalog.get(name, families)
+    const tool = this.catalog.get(name, caller, families, this.ctx)
     // Porté mais fermé à ce jeton : le relais l'ouvrirait peut-être, et le `.mjs` n'a
     // plus voix sur un outil porté.
-    if (!tool && this.catalog.has(name)) return toolText(`Outil inconnu : ${name}`, true)
+    if (!tool && this.catalog.has(name, caller.kind)) return toolText(`Outil inconnu : ${name}`, true)
     try {
       return await this.watch.track(name, () =>
         tool
-          ? this.catalog.call(tool, args, { caller, app: this.ctx, signal })
+          ? this.catalog.call(tool, args, { caller, app: this.ctx, services: this.services, signal })
           : this.relay.callTool(this.relayTarget(caller), name, args, signal),
       )
     } catch (err) {

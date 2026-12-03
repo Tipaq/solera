@@ -1,3 +1,7 @@
+import { FILING_TOOLS } from '../conversations/filing-mcp-tools.js'
+import { requestDecisionTool } from '../decisions/mcp-tools.js'
+import { REVIEW_TOOLS } from '../reviews/mcp-tools.js'
+import { SESSION_TOOLS } from '../sessions/mcp-tools.js'
 import type { McpTool } from './tools.js'
 
 /**
@@ -5,4 +9,4 @@ import type { McpTool } from './tools.js'
  * `defineTool` et ajouté ici ; tout autre nom part à l'ancien `.mjs` par le relais.
  * Ordre de portage : ADR 0004.
  */
-export const PORTED_TOOLS: readonly McpTool[] = []
+export const PORTED_TOOLS: readonly McpTool[] = [...SESSION_TOOLS, ...REVIEW_TOOLS, requestDecisionTool, ...FILING_TOOLS]
