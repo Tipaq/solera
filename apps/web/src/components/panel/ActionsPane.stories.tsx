@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ACTIONS_KEY } from '../../lib/actions'
 import type { ActionsView } from '../../lib/actions-tab'
 import type { Automation } from '../../lib/automations'
 import { viewStorageKey } from '../../lib/view-pref'
@@ -9,6 +8,7 @@ import { AGENT, AGENT_RUNNING, NIGHTLY, PROPOSED, SERVICE_OFF, SERVICE_ON, SUGGE
 import { SeededSessionWorks } from '../automations/session-works/session-work-fixtures'
 import { ActionsPane } from './ActionsPane'
 import { CONVERSATION_ID, PROJECT_ID, RUN_ACTIONS, SeededCommandRuns } from './command-run-fixtures'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Un projet qui a déjà ses actions : deux services (dont un en marche), une commande
@@ -23,7 +23,7 @@ function Seeded({ view, items, width = 'w-[30rem]', children }: { view: ActionsV
   const client = useQueryClient()
   useState(() => {
     localStorage.setItem(viewStorageKey('panneau-actions', PROJECT_ID), JSON.stringify(view))
-    client.setQueryData([...ACTIONS_KEY, 'suggestions', PROJECT_ID], SUGGESTIONS)
+    client.setQueryData(queryKeys.actions.suggestions(PROJECT_ID), SUGGESTIONS)
     return null
   })
   return (

@@ -15,6 +15,7 @@ import { horizonOf, type MilestoneEntry } from '../../lib/milestone-model'
 import { useMergeBranchPullRequest } from '../../lib/pull-requests'
 import { PROJECT_ID, SeededBoard, fixtureCard } from '../board/card-fixtures'
 import { RunPanel } from './RunPanel'
+import { queryKeys } from '../../lib/query-keys'
 
 const HOUR = 3_600_000
 const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, number, title, column })
@@ -98,7 +99,7 @@ const ENVIRONMENTS: ProjectEnvironmentsDto = {
 function Seeded({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(['projects', PROJECT_ID, 'environments'], ENVIRONMENTS)
+    client.setQueryData(queryKeys.projects.environments(PROJECT_ID), ENVIRONMENTS)
     return null
   })
   return <SeededBoard>{children}</SeededBoard>

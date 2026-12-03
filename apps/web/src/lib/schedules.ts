@@ -14,8 +14,8 @@ import { api } from './api'
 import { cadenceWords, formatDateTime as dateTimeIn } from './automations'
 import { locale, translate, type MessageKey } from './i18n'
 import { useInstance } from './instance'
+import { queryKeys } from './query-keys'
 
-export const SCHEDULES_KEY = ['schedules']
 
 /**
  * Toutes les tâches planifiées visibles, tous projets confondus : la sidebar et la page
@@ -27,7 +27,7 @@ export const SCHEDULES_KEY = ['schedules']
  */
 export function useSchedules() {
   return useQuery({
-    queryKey: SCHEDULES_KEY,
+    queryKey: queryKeys.schedules,
     queryFn: () => api.get<ScheduledTaskDto[]>('/api/schedules'),
     staleTime: 10_000,
     refetchInterval: 20_000,
@@ -69,9 +69,9 @@ export function useServerTimeZone(): string {
 function useInvalidate() {
   const queryClient = useQueryClient()
   return () => {
-    void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
     // Un tir lancé ou une tâche supprimée changent aussi la liste des fils.
-    void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
   }
 }
 

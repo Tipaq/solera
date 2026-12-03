@@ -19,6 +19,7 @@ import { StashesView } from './git/StashesView'
 import { TurnChangesView } from './git/TurnChangesView'
 import { WorkingView } from './git/WorkingView'
 import type { MenuContext } from './git/menus'
+import { queryKeys } from '../../lib/query-keys'
 import {
   GRAPH_PAGE,
   useGitState,
@@ -124,9 +125,7 @@ export const GitPane = memo(function GitPane({
   const stashes = useStashes(scope, true)
 
   const refresh = (): void => {
-    for (const key of ['git-graph', 'git-refs', 'git-state', 'git-stashes']) {
-      void client.invalidateQueries({ queryKey: [key, scope] })
-    }
+    for (const queryKey of queryKeys.git.overview(scope)) void client.invalidateQueries({ queryKey })
   }
 
   // Un tour qui se termine a pu commiter : tout se relit — c'est de la lecture, elle

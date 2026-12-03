@@ -7,7 +7,7 @@ import { sendMessage } from './conversations'
 import { useTranslate } from './i18n'
 import { openGitPanel, openPanelOnArrival } from './panel'
 import { worktreeScope } from './workspace-scope'
-import { worktreeStatusKey } from './worktrees'
+import { queryKeys } from './query-keys'
 
 /**
  * « Diff » et « Rebaser » d'un arbre (T-13.1, carte #169), pour Travail et l'Aperçu.
@@ -66,7 +66,7 @@ export function useRebaseTree(projectId: string) {
       return { kind: 'rebased' }
     },
     onSettled: (_outcome, _error, { tree }) => {
-      void queryClient.invalidateQueries({ queryKey: worktreeStatusKey(projectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.ofProject(projectId) })
       if (!tree.id) return
       // Les lectures du panneau ouvert sur cet arbre : graphe, état, branches.
       const scope = worktreeScope(tree.id)

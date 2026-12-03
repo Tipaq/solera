@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { agentConfigSchema, type AgentConfig, type ConversationDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 interface Snapshot {
   chosen: AgentConfig | null
@@ -65,7 +66,7 @@ class ConfigWriter {
     this.pending = (this.pending ?? Promise.resolve()).then(async () => {
       try {
         await api.patch(`/api/conversations/${this.id}`, { overrides: { unset: fields } })
-        await this.client.invalidateQueries({ queryKey: ['conversation', this.id] })
+        await this.client.invalidateQueries({ queryKey: queryKeys.conversation.one(this.id) })
       } catch (error) {
         if (revision === this.revision) this.publish({ chosen: null, error: error instanceof Error ? error : new Error(String(error)) })
       } finally {

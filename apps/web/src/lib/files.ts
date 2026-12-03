@@ -1,11 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import type { FileMatchListDto } from '@solera/protocol'
 import { api } from './api'
-
-export interface FileMatchDto {
-  /** Chemin relatif au répertoire de travail, tel qu'il s'écrit après le `@`. */
-  path: string
-  name: string
-}
+import { queryKeys } from './query-keys'
 
 /**
  * Fichiers proposés pour une mention.
@@ -19,11 +15,11 @@ export function useFileSuggestions(
   query: string | null,
 ) {
   return useQuery({
-    queryKey: ['files', projectId, worktreeId, query],
+    queryKey: queryKeys.files(projectId, worktreeId, query),
     queryFn: async () => {
       const params = new URLSearchParams({ q: query ?? '' })
       if (worktreeId) params.set('worktreeId', worktreeId)
-      const result = await api.get<{ files: FileMatchDto[] }>(
+      const result = await api.get<FileMatchListDto>(
         `/api/projects/${projectId}/files?${params}`,
       )
       return result.files

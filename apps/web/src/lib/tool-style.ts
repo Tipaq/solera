@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react'
 import type { MessageKey } from './i18n'
+import { createStoredStore } from './storage'
 
 /**
  * La présentation des outils dans le fil, choisie dans Apparence.
@@ -32,32 +32,21 @@ export const TOOL_STYLE_HINTS: Record<ToolStyle, MessageKey> = {
   classic: 'toolStyle.classic.hint',
 }
 
-const STORAGE_KEY = 'solera.toolStyle'
-
 /** Une valeur inconnue, d'un compte plus ancien ou d'un style retiré, retrouve le défaut. */
 export function resolveToolStyle(value: unknown): ToolStyle {
   return TOOL_STYLES.includes(value as ToolStyle) ? (value as ToolStyle) : DEFAULT_TOOL_STYLE
 }
 
-let current = resolveToolStyle(typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY))
-const listeners = new Set<() => void>()
+const store = createStoredStore<ToolStyle>({
+  key: 'solera.toolStyle',
+  read: resolveToolStyle,
+  write: (value) => (value === DEFAULT_TOOL_STYLE ? null : value),
+})
 
-export function currentToolStyle(): ToolStyle {
-  return current
-}
-
-export function subscribeToolStyle(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function applyToolStyle(next: ToolStyle): void {
-  if (next === DEFAULT_TOOL_STYLE) localStorage.removeItem(STORAGE_KEY)
-  else localStorage.setItem(STORAGE_KEY, next)
-  current = next
-  for (const listener of listeners) listener()
-}
+export const currentToolStyle = store.get
+export const subscribeToolStyle = store.subscribe
+export const applyToolStyle = (next: ToolStyle): void => store.set(next)
 
 export function useToolStyle(): [ToolStyle, (next: ToolStyle) => void] {
-  return [useSyncExternalStore(subscribeToolStyle, currentToolStyle, () => DEFAULT_TOOL_STYLE), applyToolStyle]
+  return [store.use(), applyToolStyle]
 }

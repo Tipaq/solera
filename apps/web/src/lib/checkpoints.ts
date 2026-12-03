@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { CheckpointRestoreDto, CheckpointFileDiffDto } from '@solera/protocol'
 import { api } from './api'
 import type { TurnCheckpoint } from './chat-fold'
+import { queryKeys } from './query-keys'
 
 /**
  * Points de reprise d'un tour, côté client.
@@ -19,7 +20,7 @@ export function useCheckpointFileDiff(
   oldPath: string | null,
 ) {
   return useQuery({
-    queryKey: ['checkpoint-diff', conversationId, key, path],
+    queryKey: queryKeys.checkpointDiff(conversationId, key, path),
     queryFn: () =>
       api.get<CheckpointFileDiffDto>(
         `/api/conversations/${conversationId}/checkpoints/${key}/file-diff?path=${encodeURIComponent(path)}${

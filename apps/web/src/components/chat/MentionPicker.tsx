@@ -1,6 +1,6 @@
 import { FileCode } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import type { FileMatchDto } from '../../lib/files'
+import type { FileMatchDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
 

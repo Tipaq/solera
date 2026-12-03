@@ -7,6 +7,7 @@ import type {
   PullRequestMergeResultDto,
 } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Les PR d'un projet, une par branche, pour les badges de l'onglet Activité (#115).
@@ -17,7 +18,7 @@ import { api } from './api'
  */
 export function usePullRequests(projectId: string | undefined) {
   return useQuery({
-    queryKey: ['pull-requests', projectId ?? ''],
+    queryKey: queryKeys.pullRequests.ofProject(projectId ?? ''),
     queryFn: () => api.get<ProjectPullRequestListDto>(`/api/projects/${projectId}/pull-requests`),
     enabled: Boolean(projectId),
     staleTime: 30_000,
@@ -28,7 +29,7 @@ export function usePullRequests(projectId: string | undefined) {
 /** Les mêmes pour tous les projets visibles, d'une requête : l'Activité du portefeuille (#117). */
 export function usePortfolioPullRequests(enabled = true) {
   return useQuery({
-    queryKey: ['pull-requests'],
+    queryKey: queryKeys.pullRequests.all,
     queryFn: () => api.get<PortfolioPullRequestsDto>('/api/pull-requests'),
     enabled,
     staleTime: 30_000,
@@ -47,8 +48,8 @@ export function useMergePullRequest(projectId: string) {
     mutationFn: (number: number) =>
       api.post<PullRequestMergeResultDto>(`/api/projects/${projectId}/pull-requests/${number}/merge`),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['pull-requests'] })
-      void queryClient.invalidateQueries({ queryKey: ['worktree-status'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.pullRequests.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all })
     },
   })
 }
@@ -64,13 +65,13 @@ export function useMergeBranchPullRequest(projectId: string) {
     // Le jalon en variable : « Ce qui t'attend » en fusionne plusieurs d'une même mutation.
     mutationFn: (cardId: string) => api.post<CardBranchPrDto>(`/api/cards/${cardId}/branch-pr/merge`),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['pull-requests'] })
-      void queryClient.invalidateQueries({ queryKey: ['worktree-status'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.pullRequests.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all })
     },
     // Même refusée : une PR déjà fusionnée sur GitHub vient d'y recevoir sa date et sa note.
     onSettled: (_data, _error, cardId) => {
-      void queryClient.invalidateQueries({ queryKey: ['cards', projectId] })
-      void queryClient.invalidateQueries({ queryKey: ['card-notes', cardId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cardNotes(cardId) })
     },
   })
 }

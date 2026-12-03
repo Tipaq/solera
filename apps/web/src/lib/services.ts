@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ServicesDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /** Une seule requête pour la page Services et « Lancés par les sessions ». */
-export const SERVICES_KEY = ['services'] as const
 
 /** Ce qui tourne sur la machine pour Solera, relu toutes les 5 s. */
 export function useServices() {
   return useQuery({
-    queryKey: SERVICES_KEY,
+    queryKey: queryKeys.services.all,
     queryFn: () => api.get<ServicesDto>('/api/services'),
     refetchInterval: 5000,
   })
@@ -23,6 +23,6 @@ export function useStopService() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: stopService,
-    onSuccess: () => { void client.invalidateQueries({ queryKey: SERVICES_KEY }) },
+    onSuccess: () => { void client.invalidateQueries({ queryKey: queryKeys.services.all }) },
   })
 }

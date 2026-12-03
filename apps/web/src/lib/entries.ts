@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
+import { queryKeys } from './query-keys'
 
 /**
  * Manipulations de fichiers et de dossiers depuis l'explorateur.
@@ -14,7 +15,7 @@ function useEntryMutation<T, R = unknown>(scope: WorkspaceScope, run: (input: T)
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: run,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tree', scope] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tree.ofScope(scope) }),
   })
 }
 
@@ -89,8 +90,8 @@ export function useEntryOperations(scope: WorkspaceScope) {
       return outcome
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['tree', scope] })
-      void queryClient.invalidateQueries({ queryKey: ['tree-search', scope] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tree.ofScope(scope) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.treeSearch.ofScope(scope) })
     },
   })
 }

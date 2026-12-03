@@ -1,9 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ProjectBackgroundDto, ServiceDto, ServicesDto } from '@solera/protocol'
-import { conversationsKey, projectBackgroundKey } from '../../../lib/conversations'
-import { SERVICES_KEY } from '../../../lib/services'
 import { mergeWorks } from '../../../lib/session-works'
+import { queryKeys } from '../../../lib/query-keys'
 
 /**
  * Ce que les sessions d'un projet de démonstration ont laissé tourner : un serveur vite
@@ -62,9 +61,9 @@ export function SeededSessionWorks({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
     const scan: ServicesDto = { supported: true, scannedAt: now, services: SERVICES, apps: [], environments: [], system: null }
-    client.setQueryData(SERVICES_KEY, scan)
-    client.setQueryData(projectBackgroundKey(PROJECT_ID), BACKGROUND)
-    client.setQueryData(conversationsKey(PROJECT_ID), [])
+    client.setQueryData(queryKeys.services.all, scan)
+    client.setQueryData(queryKeys.projectBackground(PROJECT_ID), BACKGROUND)
+    client.setQueryData(queryKeys.conversations.ofProject(PROJECT_ID), [])
     return null
   })
   return <>{children}</>

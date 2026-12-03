@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AgentKind, ClaudeLoginStatusDto, CodexLoginStatusDto } from '@solera/protocol'
-import { AGENT_AUTH_KEY } from './agents'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Connexion propre d'un CLI, menée depuis l'interface : celle des sessions sans compte,
@@ -51,7 +51,7 @@ export function useAgentDeviceLogin(agent: 'codex' | 'grok', enabled: boolean) {
     queryKey: deviceKey(agent),
     queryFn: async () => {
       const status = await api.get<DeviceLoginStatusDto>(`/api/agents/${agent}/login`)
-      if (status.state === 'done') void queryClient.invalidateQueries({ queryKey: AGENT_AUTH_KEY })
+      if (status.state === 'done') void queryClient.invalidateQueries({ queryKey: queryKeys.agents.auth })
       return status
     },
     enabled,

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, MoreHorizontal, TriangleAlert } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { useNow } from '../../lib/now'
 import { Button, IconButton, SegmentedControl, TooltipButton, cx } from '@solera/ui'
 import {
   FOLD_PX,
@@ -73,7 +74,8 @@ export function ActionsAgenda({
   const locale = useLocale()
   const serverZone = useServerTimeZone()
   const timeZone = zone ?? serverZone
-  const clock = useClock(fixedNow)
+  // L'horloge, relue chaque minute : la ligne « maintenant » avance, les passages à venir passent.
+  const clock = useNow(fixedNow === undefined, 60_000)
   const now = fixedNow ?? clock
 
   const [ownScope, setOwnScope] = useState(defaultScope)
@@ -281,17 +283,6 @@ export function ActionsAgenda({
       </div>
     </div>
   )
-}
-
-/** L'horloge, relue chaque minute : la ligne « maintenant » avance, les passages à venir passent. */
-function useClock(fixed: number | undefined): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (fixed !== undefined) return
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
-    return () => window.clearInterval(timer)
-  }, [fixed])
-  return now
 }
 
 const timeOf = (ts: number, locale: string, timeZone: string) =>

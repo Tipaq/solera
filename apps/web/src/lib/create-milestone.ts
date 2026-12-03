@@ -3,6 +3,7 @@ import type { CardDto } from '@solera/protocol'
 import { api } from './api'
 import { uploadAttachment } from './attachments'
 import { inTurn } from './bulk'
+import { queryKeys } from './query-keys'
 
 export interface NewMilestone {
   title: string
@@ -54,6 +55,6 @@ export function useCreateMilestone(projectId: string) {
         failed: first === undefined ? null : { count: failed.length, message: first instanceof Error ? first.message : String(first) },
       }
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['cards', projectId] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }

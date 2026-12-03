@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Zippable } from 'fflate'
 import type {
   AdoptLibrarySkillBody,
-  ApiError,
   CreateLibrarySkillBody,
   DuplicateLibrarySkillBody,
   LibrarySkillDetailDto,
@@ -13,8 +12,8 @@ import type {
   LocalSkillListDto,
   UpdateLibrarySkillBody,
 } from '@solera/protocol'
-import { api, ApiRequestError } from './api'
-import { translate, translateError } from './i18n'
+import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Bibliothèque de skills de Solera, livrée aux CLI comme des skills natifs.
@@ -24,7 +23,7 @@ import { translate, translateError } from './i18n'
  * la fois la liste globale, celle d'un projet et son propre détail.
  */
 
-const ROOT = ['skill-library']
+const ROOT = queryKeys.skillLibrary
 
 /** Les skills globaux, plus ceux du projet quand il est donné. */
 export function useSkillLibrary(projectId: string | null) {
@@ -162,23 +161,9 @@ async function zipFolder(files: File[]): Promise<Blob> {
   return new Blob([zipSync(entries)], { type: 'application/zip' })
 }
 
-/** Un envoi multipart, l'erreur traduite comme le fait `api` pour le JSON. */
-async function postFile<T>(endpoint: string, file: Blob, filename: string): Promise<T> {
+/** Un envoi multipart d'un seul fichier. */
+function postFile<T>(endpoint: string, file: Blob, filename: string): Promise<T> {
   const body = new FormData()
   body.append('file', file, filename)
-  const response = await fetch(endpoint, { method: 'POST', credentials: 'same-origin', body })
-  if (response.status === 204) return undefined as T
-  const text = await response.text()
-  const parsed: unknown = text ? JSON.parse(text) : null
-  if (!response.ok) {
-    const error = (parsed as ApiError | null)?.error
-    throw new ApiRequestError(
-      response.status,
-      error?.code ?? 'unknown',
-      error
-        ? translateError(error.code, error.message, error.params)
-        : translate('error.http', { status: response.status }),
-    )
-  }
-  return parsed as T
+  return api.upload<T>(endpoint, body)
 }

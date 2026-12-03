@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ClaudeSessionsDto, ClaudeSyncDto, ConversationDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Sessions Claude Code trouvées sur le disque pour le dossier du projet, pas encore
@@ -9,7 +10,7 @@ import { api } from './api'
  */
 export function useClaudeSessions(projectId: string | undefined, enabled: boolean) {
   return useQuery({
-    queryKey: ['claude-sessions', projectId],
+    queryKey: queryKeys.claudeSessions(projectId),
     queryFn: () => api.get<ClaudeSessionsDto>(`/api/projects/${projectId}/claude-sessions`),
     enabled: Boolean(projectId) && enabled,
     staleTime: 30_000,
@@ -22,8 +23,8 @@ export function useImportClaudeSession(projectId: string) {
     mutationFn: (sessionId: string) =>
       api.post<ConversationDto>(`/api/projects/${projectId}/claude-sessions/${sessionId}/import`),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['claude-sessions', projectId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.claudeSessions(projectId) })
     },
   })
 }

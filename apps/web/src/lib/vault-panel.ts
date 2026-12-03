@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { createStoredStore, oneOf } from './storage'
 
 /**
  * La vue ouverte du panneau en contexte *Savoir*.
@@ -15,31 +15,10 @@ import { useSyncExternalStore } from 'react'
 export const VAULT_PANEL_TABS = ['notes', 'rapprochements', 'links', 'history'] as const
 export type VaultPanelTab = (typeof VAULT_PANEL_TABS)[number]
 
-const KEY = 'solera.vaultPanelTab'
+const tab = createStoredStore<VaultPanelTab>({
+  key: 'solera.vaultPanelTab',
+  read: oneOf(VAULT_PANEL_TABS, 'notes'),
+})
 
-let tab: VaultPanelTab = (() => {
-  const stored = localStorage.getItem(KEY)
-  return VAULT_PANEL_TABS.includes(stored as VaultPanelTab) ? (stored as VaultPanelTab) : 'notes'
-})()
-
-const listeners = new Set<() => void>()
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function useVaultPanelTab(): VaultPanelTab {
-  return useSyncExternalStore(
-    subscribe,
-    () => tab,
-    () => 'notes' as VaultPanelTab,
-  )
-}
-
-export function setVaultPanelTab(next: VaultPanelTab): void {
-  if (next === tab) return
-  tab = next
-  localStorage.setItem(KEY, next)
-  for (const notify of listeners) notify()
-}
+export const useVaultPanelTab = tab.use
+export const setVaultPanelTab = (next: VaultPanelTab): void => tab.set(next)

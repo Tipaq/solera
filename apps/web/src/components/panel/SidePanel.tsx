@@ -46,6 +46,7 @@ import { useArtifactPane } from '../../lib/artifact-pane'
 import { useWebPane, type PortsSource } from '../../lib/web-pane'
 import { QuickOpen } from './QuickOpen'
 import { HeaderBand } from '../HeaderBand'
+import { baseName } from '../../lib/paths'
 
 /** Instances uniques : une liste vide recréée à chaque rendu ferait rendre les vues. */
 const NO_EDIT_TURNS: EditTurn[] = []
@@ -215,7 +216,7 @@ export const SidePanel = memo(function SidePanel({
   // large, même sorti de la coque, le répertoire reste le bon titre : le nom du
   // fichier est déjà sur son onglet, deux lignes plus bas.
   const readingFile = !wide && tab === 'files' && !treeOpen && Boolean(openFile)
-  const bandTitle = readingFile && openFile ? (openFile.split('/').pop() ?? openFile) : workspaceLabel
+  const bandTitle = readingFile && openFile ? baseName(openFile) : workspaceLabel
 
   /**
    * Ouvrir un fichier depuis un diff : l'onglet naît sous les yeux de qui l'a demandé.

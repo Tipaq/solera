@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useLocation } from 'react-router-dom'
+import { createStoredStore, flag, persistedWidth } from './storage'
 
 /**
  * État de la navigation latérale, partagé hors de React.
@@ -10,8 +11,7 @@ import { useLocation } from 'react-router-dom'
  * le thème : ces vues ne sont pas dans la même branche que la sidebar.
  */
 
-const HIDDEN_KEY = 'solera.sidebarHidden'
-const WIDTH_KEY = 'solera.sidebarWidth'
+const width = persistedWidth('solera.sidebarWidth', '--sidebar-desktop-width')
 
 /**
  * En deçà, un titre de conversation ne tient plus sur une ligne utile ; au-delà, la
@@ -20,7 +20,12 @@ const WIDTH_KEY = 'solera.sidebarWidth'
 const MIN_WIDTH = 200
 const MAX_WIDTH = 480
 
-let hidden = localStorage.getItem(HIDDEN_KEY) === '1'
+const hidden = createStoredStore({ key: 'solera.sidebarHidden', read: flag.read(false), write: flag.write })
+
+export const useSidebarHidden = hidden.use
+export const setSidebarHidden = (next: boolean): void => hidden.set(next)
+
+/** Les abonnés du lieu de la colonne, plus bas. */
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void): () => void {
@@ -28,27 +33,8 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function useSidebarHidden(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => hidden,
-    () => false,
-  )
-}
-
-export function setSidebarHidden(next: boolean): void {
-  if (next === hidden) return
-  hidden = next
-  localStorage.setItem(HIDDEN_KEY, next ? '1' : '0')
-  for (const listener of listeners) listener()
-}
-
 /**
- * Largeur sur grand écran, publiée en variable CSS plutôt que remontée en état React.
- *
- * Le glissement émet un événement par image : re-rendre la coque et toute la liste des
- * conversations à chacun rendrait la poignée pâteuse. `persist` n'est vrai qu'en fin de
- * geste, une écriture par image dans `localStorage` étant synchrone.
+ * Largeur sur grand écran, publiée en variable CSS (voir `persistedWidth`).
  *
  * Posée sur la sidebar elle-même et non sur `:root` : elle seule la lit (sa largeur et
  * la marge de son repli). Une variable réécrite à la racine fait recalculer les styles
@@ -57,10 +43,7 @@ export function setSidebarHidden(next: boolean): void {
  * Renvoie la largeur réellement retenue, bornes appliquées.
  */
 export function setSidebarWidth(sidebar: HTMLElement, px: number, persist: boolean): number {
-  const width = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, px)))
-  sidebar.style.setProperty('--sidebar-desktop-width', `${width}px`)
-  if (persist) localStorage.setItem(WIDTH_KEY, String(width))
-  return width
+  return width.write(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, px)), persist, sidebar)
 }
 
 /**
@@ -68,8 +51,8 @@ export function setSidebarWidth(sidebar: HTMLElement, px: number, persist: boole
  * par défaut reste celle de la feuille de style, au lieu d'en exister une seconde ici.
  */
 export function restoreSidebarWidth(sidebar: HTMLElement): void {
-  const stored = Number(localStorage.getItem(WIDTH_KEY))
-  if (Number.isFinite(stored) && stored > 0) setSidebarWidth(sidebar, stored, false)
+  const stored = width.stored()
+  if (stored !== null) setSidebarWidth(sidebar, stored, false)
 }
 
 /**

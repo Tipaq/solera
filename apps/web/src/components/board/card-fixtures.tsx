@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { CardConversationDto, CardDto, CardIssueCommentsDto, CardNoteDto, ProjectDto } from '@solera/protocol'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Un petit board de démonstration, pour les stories de la fiche et de la vue *Projet*.
@@ -101,13 +102,13 @@ const PROJECT = {
 export function SeededBoard({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(['cards', PROJECT_ID], CARDS)
-    client.setQueryData(['projects'], [PROJECT])
-    client.setQueryData(['auth', 'me'], { id: 'u1', username: 'tim', displayName: 'Tim', isAdmin: true })
+    client.setQueryData(queryKeys.cards.ofProject(PROJECT_ID), CARDS)
+    client.setQueryData(queryKeys.projects.all, [PROJECT])
+    client.setQueryData(queryKeys.me, { id: 'u1', username: 'tim', displayName: 'Tim', isAdmin: true })
     for (const entry of CARDS) {
-      client.setQueryData(['card-notes', entry.id], entry.id === CURRENT.id ? NOTES : [])
+      client.setQueryData(queryKeys.cardNotes(entry.id), entry.id === CURRENT.id ? NOTES : [])
       client.setQueryData(['card-attachments', entry.id], [])
-      if (entry.issue) client.setQueryData(['card-issue-comments', entry.id], ISSUE_COMMENTS)
+      if (entry.issue) client.setQueryData(queryKeys.cardIssueComments(entry.id), ISSUE_COMMENTS)
     }
     return null
   })

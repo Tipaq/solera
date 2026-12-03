@@ -28,6 +28,7 @@ import {
   type ForwardedPortDto,
   type ProjectEnvironmentsDto,
   type ProjectPrototypesDto,
+  type FileMatchListDto,
 } from '@solera/protocol'
 import type { AttachmentStore } from '../../attachments/store.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
@@ -545,7 +546,7 @@ export function registerProjectRoutes(
     return { directory, candidates: await listCandidates(directory) }
   })
 
-  app.get('/api/projects/:id/files', async (request) => {
+  app.get('/api/projects/:id/files', async (request): Promise<FileMatchListDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { q, worktreeId } = request.query as { q?: string; worktreeId?: string }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { parseSessionLimit, type SessionLimit } from './sidebar-budget'
+import { createStoredStore, storage } from './storage'
 
 /**
  * Ce que la colonne de gauche montre : les lieux décrochables, et trois détails.
@@ -42,7 +43,7 @@ const NAMES = Object.keys(KEYS) as DisplayKey[]
 function read(name: DisplayKey): boolean {
   // Seul un « 0 » explicite éteint : une valeur absente vaut allumé, et une valeur
   // abîmée ne doit pas faire disparaître un lieu sans que personne l'ait demandé.
-  return localStorage.getItem(KEYS[name]) !== '0'
+  return storage.local.get(KEYS[name]) !== '0'
 }
 
 let values = Object.fromEntries(NAMES.map((name) => [name, read(name)])) as Record<
@@ -64,8 +65,7 @@ export function setDisplay(name: DisplayKey, value: boolean): void {
   if (values[name] === value) return
   // Le défaut ne laisse rien derrière lui : revenir à l'état d'origine doit rendre le
   // stockage à ce qu'il était, sinon un défaut changé plus tard ne s'appliquerait pas.
-  if (value) localStorage.removeItem(KEYS[name])
-  else localStorage.setItem(KEYS[name], '0')
+  storage.local.set(KEYS[name], value ? null : '0')
   values = { ...values, [name]: value }
   for (const listener of listeners) listener()
 }
@@ -90,41 +90,18 @@ export function useDisplaySettings(): Record<DisplayKey, boolean> {
  */
 export type ProjectFocus = string | null | undefined
 
-const FOCUS_KEY = 'solera.display.projectFocus'
 /** Ce que vaut « Sans projet » dans le stockage, qui ne garde que des chaînes. */
 const FREE = '-'
 
-function readFocus(): ProjectFocus {
-  const raw = localStorage.getItem(FOCUS_KEY)
-  if (raw === null || raw === '') return undefined
-  return raw === FREE ? null : raw
-}
+const focus = createStoredStore<ProjectFocus>({
+  key: 'solera.display.projectFocus',
+  read: (raw) => (raw === null || raw === '' ? undefined : raw === FREE ? null : raw),
+  write: (value) => (value === undefined ? null : value === null ? FREE : value),
+})
 
-let focus = readFocus()
-const focusListeners = new Set<() => void>()
-
-export function currentProjectFocus(): ProjectFocus {
-  return focus
-}
-
-export function setProjectFocus(value: ProjectFocus): void {
-  if (focus === value) return
-  if (value === undefined) localStorage.removeItem(FOCUS_KEY)
-  else localStorage.setItem(FOCUS_KEY, value === null ? FREE : value)
-  focus = value
-  for (const listener of focusListeners) listener()
-}
-
-export function useProjectFocus(): ProjectFocus {
-  return useSyncExternalStore(
-    (listener) => {
-      focusListeners.add(listener)
-      return () => focusListeners.delete(listener)
-    },
-    currentProjectFocus,
-    currentProjectFocus,
-  )
-}
+export const currentProjectFocus = focus.get
+export const setProjectFocus = (value: ProjectFocus): void => focus.set(value)
+export const useProjectFocus = focus.use
 
 // --- « Sessions dans la sidebar » (SID-6) --------------------------------------------
 
@@ -133,30 +110,12 @@ export function useProjectFocus(): ProjectFocus {
  * ou 10 / 20 / 50. Du même magasin local que le reste, pour la même raison : la hauteur
  * d'écran n'est pas la même d'un poste à l'autre. Le défaut ne laisse rien derrière lui.
  */
-const SESSION_LIMIT_KEY = 'solera.display.sessionLimit'
+const sessionLimit = createStoredStore<SessionLimit>({
+  key: 'solera.display.sessionLimit',
+  read: parseSessionLimit,
+  write: (value) => (value === 'fit' ? null : String(value)),
+})
 
-let sessionLimit = parseSessionLimit(localStorage.getItem(SESSION_LIMIT_KEY))
-const sessionLimitListeners = new Set<() => void>()
-
-export function currentSessionLimit(): SessionLimit {
-  return sessionLimit
-}
-
-export function setSessionLimit(value: SessionLimit): void {
-  if (sessionLimit === value) return
-  if (value === 'fit') localStorage.removeItem(SESSION_LIMIT_KEY)
-  else localStorage.setItem(SESSION_LIMIT_KEY, String(value))
-  sessionLimit = value
-  for (const listener of sessionLimitListeners) listener()
-}
-
-export function useSessionLimit(): SessionLimit {
-  return useSyncExternalStore(
-    (listener) => {
-      sessionLimitListeners.add(listener)
-      return () => sessionLimitListeners.delete(listener)
-    },
-    currentSessionLimit,
-    currentSessionLimit,
-  )
-}
+export const currentSessionLimit = sessionLimit.get
+export const setSessionLimit = (value: SessionLimit): void => sessionLimit.set(value)
+export const useSessionLimit = sessionLimit.use

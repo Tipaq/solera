@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { AgentKind, ProjectCommandsDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Commandes en `/` que le CLI reconnaît dans le dossier du projet, avant qu'une
@@ -18,7 +19,7 @@ export function useProjectCommands(
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: ['project-commands', projectId, agent, worktreeId],
+    queryKey: queryKeys.projectCommands(projectId, agent, worktreeId),
     queryFn: () => {
       const params = new URLSearchParams({ agent })
       if (worktreeId) params.set('worktreeId', worktreeId)

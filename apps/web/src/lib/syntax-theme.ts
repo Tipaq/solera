@@ -1,6 +1,6 @@
 import type { MessageKey } from './i18n'
-import { useSyncExternalStore } from 'react'
 import { SYNTAX_THEMES, type SyntaxTheme } from '@solera/ui/tokens'
+import { createStoredStore } from './storage'
 
 /**
  * Palette de coloration syntaxique, indépendante du thème de l'interface.
@@ -29,34 +29,25 @@ export const SYNTAX_THEME_LABELS: Record<SyntaxTheme, MessageKey> = {
   encre: 'syntax.theme.encre',
 }
 
-const STORAGE_KEY = 'solera.syntax'
-const listeners = new Set<() => void>()
+/** Comme le thème : posée sur `<html>` par `index.html`, relue là. */
+const store = createStoredStore<SyntaxTheme>({
+  key: 'solera.syntax',
+  read: () => {
+    const value = document.documentElement.dataset.syntax
+    return SYNTAX_THEMES.includes(value as SyntaxTheme) ? (value as SyntaxTheme) : 'solera'
+  },
+  apply: (next) => {
+    // La palette par défaut est celle qui vit dans `:root[data-theme=...]` : elle
+    // s'obtient en retirant l'attribut, pas en dupliquant ses valeurs.
+    if (next === 'solera') delete document.documentElement.dataset.syntax
+    else document.documentElement.dataset.syntax = next
+  },
+})
 
-export function currentSyntaxTheme(): SyntaxTheme {
-  const value = document.documentElement.dataset.syntax
-  return SYNTAX_THEMES.includes(value as SyntaxTheme) ? (value as SyntaxTheme) : 'solera'
-}
-
-export function subscribeSyntaxTheme(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function applySyntaxTheme(next: SyntaxTheme): void {
-  // La palette par défaut est celle qui vit dans `:root[data-theme=...]` : elle
-  // s'obtient en retirant l'attribut, pas en dupliquant ses valeurs.
-  if (next === 'solera') delete document.documentElement.dataset.syntax
-  else document.documentElement.dataset.syntax = next
-
-  localStorage.setItem(STORAGE_KEY, next)
-  for (const listener of listeners) listener()
-}
+export const currentSyntaxTheme = store.get
+export const subscribeSyntaxTheme = store.subscribe
+export const applySyntaxTheme = (next: SyntaxTheme): void => store.set(next)
 
 export function useSyntaxTheme(): [SyntaxTheme, (theme: SyntaxTheme) => void] {
-  const theme = useSyncExternalStore(
-    subscribeSyntaxTheme,
-    currentSyntaxTheme,
-    () => 'solera' as SyntaxTheme,
-  )
-  return [theme, applySyntaxTheme]
+  return [store.use(), applySyntaxTheme]
 }

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { storage } from './storage'
 
 /**
  * Réglages fins du thème, appliqués sur `<html>` pour que toute l'application suive.
@@ -91,7 +92,7 @@ export const APPEARANCE_SETTINGS = {
 export type AppearanceKey = keyof typeof APPEARANCE_SETTINGS
 
 function read({ key, fallback }: AppearanceSetting): number {
-  const raw = localStorage.getItem(key)
+  const raw = storage.local.get(key)
   if (raw === null) return fallback
   const parsed = Number(raw)
   // `lift` accepte le zéro et les valeurs négatives : ne filtrer que sur la finitude.
@@ -128,10 +129,10 @@ export function applyAppearance(next: Partial<Record<AppearanceKey, number>>): v
     merged[name] = value
     if (value === setting.fallback) {
       root.style.removeProperty(setting.property)
-      localStorage.removeItem(setting.key)
+      storage.local.set(setting.key, null)
     } else {
       root.style.setProperty(setting.property, String(value))
-      localStorage.setItem(setting.key, String(value))
+      storage.local.set(setting.key, String(value))
     }
   }
   values = merged

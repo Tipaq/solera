@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { subsequenceGaps } from './subsequence.js'
+import type { FileMatchDto } from '@solera/protocol'
 
 const exec = promisify(execFile)
 
@@ -28,11 +29,7 @@ const MAX_SCANNED_ENTRIES = 20_000
  */
 const SKIPPED = new Set(['.git', 'node_modules', 'dist', '.venv'])
 
-export interface FileMatch {
-  /** Chemin relatif au répertoire de travail, tel qu'il s'écrit dans un message. */
-  path: string
-  name: string
-}
+export type FileMatch = FileMatchDto
 
 /**
  * Fichiers suivis par git, dossiers ignorés exclus.
