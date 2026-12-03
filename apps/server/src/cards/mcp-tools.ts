@@ -1,5 +1,6 @@
 import { z } from 'zod4'
 import { MAX_DRAFT_CARDS, cardColumnSchema } from '@solera/protocol'
+import { globalVariant } from '../mcp/global.js'
 import { performRequest } from '../mcp/requests.js'
 import { defineTool, listedAs, projectSession, toolText } from '../mcp/tools.js'
 import { AGENT_CARD_TARGETS, MAX_CARD_CHANGES } from '../sessions/agent-requests.js'
@@ -282,3 +283,6 @@ export const CARD_TOOLS = [
   proposeCardsTool,
   requestCardChangeTool,
 ]
+
+/** Au nom du compte : la carte a cet auteur, sans note de provenance (`createCardFor`). */
+export const createCardGlobalTool = globalVariant(createCardTool, { project: 'required' })

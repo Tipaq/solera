@@ -46,8 +46,13 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   assert.deepEqual([...free].sort(), [
     'create_project', 'edit_instructions', 'move_conversation', 'read_instructions', 'rename_session', 'share_artifact', 'write_instructions',
   ])
+  // Tout le catalogue global est porté (#364), `create_card` comparé à part, la mémoire coupée ici.
   const global = await sameCatalog(h.global, 'global')
-  assert.deepEqual([...global].sort(), ['interrupt_session', 'reply_session', 'send_session_message'])
+  assert.deepEqual([...global].sort(), [
+    'count_active_sessions', 'edit_instructions', 'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
+    'list_worktrees', 'read_card', 'read_conversation', 'read_instructions', 'reply_session', 'schedule_task', 'search_history',
+    'send_session_message', 'start_session', 'write_instructions', 'add_card_note',
+  ].sort())
 })
 
 test('outils de session portés : les mêmes réponses que par agent_requests', async (t) => {

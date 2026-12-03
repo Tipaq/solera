@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod4'
 import type { Db } from '@solera/db'
 import { sessionPaths } from '../mcp/paths.js'
+import { globalVariant } from '../mcp/global.js'
 import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
 import { describeActivity, type Activity } from '../sessions/activity-text.js'
 import { ago } from '../text.js'
@@ -148,7 +149,7 @@ export const listCardsTool = defineTool({
     ).optional(),
   }),
   handler: (args, ctx) => {
-    const { projectId, conversationId } = projectScope(ctx.caller)
+    const { projectId, conversationId } = projectScope(ctx)
     const column = args.column && COLUMN_LABELS[args.column] ? args.column : null
     const { db } = ctx.app
     return toolText(renderCards(listCards(db, projectId, column), column, currentCardNumber(db, conversationId)))
@@ -350,7 +351,7 @@ export const readCardTool = defineTool({
   }),
   handler: (args, ctx) => {
     if (!Number.isInteger(args.number)) return toolText('Le paramètre `number` est requis, et doit être un entier.', true)
-    const { projectId, conversationId } = projectScope(ctx.caller)
+    const { projectId, conversationId } = projectScope(ctx)
     const card = readCard(ctx.app.db, projectId, args.number)
     if (!card) return toolText(`Aucune carte #${args.number} dans ce projet. Appeler list_cards pour voir celles qui existent.`, true)
     return toolText(renderCard(card, conversationId, sessionPaths(ctx.caller).seen))
@@ -358,3 +359,6 @@ export const readCardTool = defineTool({
 })
 
 export const CARD_READ_TOOLS = [listCardsTool, readCardTool]
+
+export const listCardsGlobalTool = globalVariant(listCardsTool, { project: 'required' })
+export const readCardGlobalTool = globalVariant(readCardTool, { project: 'required' })

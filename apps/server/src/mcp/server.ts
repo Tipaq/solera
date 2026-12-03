@@ -2,14 +2,13 @@ import { Server, createMcpHandler, type McpHttpHandler } from '@modelcontextprot
 import type { FastifyBaseLogger } from 'fastify'
 import { sessionScopeEnv } from '../agents/mcp-builtin.js'
 import type { AppContext } from '../http/context.js'
-import { allowedProjectIds } from '../http/v1/access.js'
 import { errorMessage } from '../text.js'
 import { EventLoopWatch } from './event-loop-watch.js'
 import { LegacyMcpRelay, type RelayTarget } from './legacy-relay.js'
 import {
   McpToolCatalog,
-  callerOwner,
   grantedFamilies,
+  sessionOwner,
   toolText,
   type ListedTool,
   type McpCaller,
@@ -18,17 +17,15 @@ import {
   type McpToolResult,
 } from './tools.js'
 
-/** Autant que les sessions qu'un jeton d'API pouvait ouvrir avec le pont d'avant. */
-const GLOBAL_POOL_SIZE = 4
-
 /**
  * Le serveur MCP de Solera, servi par le serveur lui-même avec le SDK officiel v2
  * (ADR 0004) : une instance par requête HTTP, rien de gardé entre deux, la portée tirée
  * du jeton. Les clients 2026-07-28 (Claude Code) et ceux qui ouvrent encore par
  * `initialize` (Codex) passent par la même factory.
  *
- * Un outil porté est servi ici ; les autres partent à l'ancien `.mjs` par le relais,
- * sous le même nom et avec les mêmes textes, jusqu'à ce que le dernier soit porté.
+ * Un outil porté est servi ici ; pour une session, les autres partent à l'ancien `.mjs`
+ * par le relais, sous le même nom et avec les mêmes textes, jusqu'à ce que le dernier
+ * soit porté. Le mode global (jeton d'API) est tout entier servi ici.
  */
 export class SoleraMcp {
   readonly relay: LegacyMcpRelay
@@ -81,7 +78,9 @@ export class SoleraMcp {
    */
   async list(caller: McpCaller, signal?: AbortSignal): Promise<ListedTool[]> {
     const families = grantedFamilies(caller, this.ctx)
-    const ported = new Map(this.catalog.offered(caller, families, this.ctx).map((tool) => [tool.name, tool]))
+    const offered = this.catalog.offered(caller, families, this.ctx)
+    if (caller.kind === 'global') return offered
+    const ported = new Map(offered.map((tool) => [tool.name, tool]))
     const relayed = await this.relay.listTools(this.relayTarget(caller), signal)
     const tools = relayed.flatMap((tool) => {
       if (!this.catalog.has(tool.name, caller.kind)) return [tool]
@@ -96,13 +95,14 @@ export class SoleraMcp {
     const families = grantedFamilies(caller, this.ctx)
     const tool = this.catalog.get(name, caller, families, this.ctx)
     // Porté mais fermé à ce jeton : le relais l'ouvrirait peut-être, et le `.mjs` n'a
-    // plus voix sur un outil porté.
-    if (!tool && this.catalog.has(name, caller.kind)) return toolText(`Outil inconnu : ${name}`, true)
+    // plus voix sur un outil porté. Hors du catalogue global, un outil n'existe pas : il
+    // n'aurait pas de projet à recevoir.
+    if (!tool && (caller.kind === 'global' || this.catalog.has(name, caller.kind))) return toolText(`Outil inconnu : ${name}`, true)
     try {
       return await this.watch.track(name, () =>
         tool
           ? this.catalog.call(tool, args, { caller, app: this.ctx, services: this.services, signal })
-          : this.relay.callTool(this.relayTarget(caller), name, args, signal),
+          : this.relay.callTool(this.relayTarget(caller as SessionCaller), name, args, signal),
       )
     } catch (err) {
       // En résultat d'outil, comme le `.mjs` : le modèle peut corriger sa requête, là
@@ -113,34 +113,21 @@ export class SoleraMcp {
     }
   }
 
-  private relayTarget(caller: McpCaller): RelayTarget {
-    return {
-      owner: callerOwner(caller),
-      env: () => this.legacyEnv(caller),
-      poolSize: caller.kind === 'global' ? GLOBAL_POOL_SIZE : 1,
-    }
+  private relayTarget(caller: SessionCaller): RelayTarget {
+    return { owner: sessionOwner(caller.grant.id), env: () => this.legacyEnv(caller) }
   }
 
   /** La portée du jeton telle que le `.mjs` la lit, en variables d'environnement. */
-  private legacyEnv(caller: McpCaller): Record<string, string> {
+  private legacyEnv(caller: SessionCaller): Record<string, string> {
     const { config } = this.ctx
-    if (caller.kind === 'session') {
-      return {
-        ...sessionScopeEnv(caller.grant.scope, config.paths.database),
-        // De quoi remettre des octets au serveur (`share_artifact`) : le process est sur
-        // la même machine, donc la boucle locale, et c'est le jeton de la session qui parle.
-        SOLERA_MCP_URL: `http://127.0.0.1:${config.server.port}`,
-        SOLERA_MCP_TOKEN: caller.secret,
-      }
-    }
-    // La mémoire suit l'interrupteur de l'instance (`mcp.agentMemory`) : un client
-    // extérieur est un agent comme un autre, et une mémoire coupée l'est pour lui aussi.
     return {
-      SOLERA_MCP_GLOBAL: '1',
-      SOLERA_MCP_DB: config.paths.database,
-      SOLERA_MCP_USER: caller.user.username,
-      SOLERA_MCP_MEMORY: config.mcp.agentMemory ? config.paths.memory : '',
-      SOLERA_MCP_PROJECTS: allowedProjectIds(caller.token).join(','),
+      ...sessionScopeEnv(caller.grant.scope, config.paths.database),
+      // De quoi remettre des octets au serveur (`share_artifact`) : le process est sur
+      // la même machine, donc la boucle locale, et c'est le jeton de la session qui parle.
+      SOLERA_MCP_URL: `http://127.0.0.1:${config.server.port}`,
+      SOLERA_MCP_TOKEN: caller.secret,
     }
   }
 }
+
+type SessionCaller = Extract<McpCaller, { kind: 'session' }>

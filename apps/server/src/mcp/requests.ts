@@ -54,7 +54,7 @@ export async function performRequest(
   ctx: McpToolContext,
   kind: AgentRequestRow['kind'],
   payload: Record<string, unknown>,
-  origin: AgentRequestOrigin = originOf(ctx.caller),
+  origin: AgentRequestOrigin = originOf(ctx.caller, ctx.project),
 ): Promise<McpToolResult> {
   const requests = ctx.services.agentRequests
   if (!requests) return toolText(NOT_ANSWERED, true)

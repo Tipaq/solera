@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { z } from 'zod4'
 import { conversations, projects, users } from '@solera/db'
+import { globalVariant } from '../mcp/global.js'
 import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mcp/tools.js'
 import { readInstructions, resolveInstructionsMode, rewriteInstructions } from './store.js'
 
@@ -37,7 +38,7 @@ type Target =
  */
 function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global' | undefined, writing: boolean): Target {
   const { caller } = ctx
-  if (caller.kind !== 'session') return { refusal: 'Outil inconnu.' }
+  if (caller.kind === 'global') return globalTarget(ctx, writing)
   const { projectId, conversationId } = caller.grant.scope
   if (projectId === null && requested === 'project') {
     return {
@@ -62,29 +63,59 @@ function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global'
     return { scope: 'global', projectId: null, fixMode: false }
   }
 
+  return projectTarget(
+    ctx,
+    projectId,
+    "Ce projet garde ses consignes dans son dépôt, dans `AGENTS.md` ou `CLAUDE.md` : lis-les et modifie-les avec tes outils de fichiers. Les outils SOLERA.md ne servent pour lui qu'à la partie globale (`scope: global`).",
+  )
+}
+
+/**
+ * Mode global : le projet de l'appel, ou sans lui la partie globale, que seul un compte
+ * administrateur écrit.
+ */
+function globalTarget(ctx: McpToolContext, writing: boolean): Target {
+  const { caller, project } = ctx
+  if (caller.kind !== 'global') throw new Error('Portée réservée au mode global.')
+  if (!project) {
+    if (writing && !caller.user.isAdmin) {
+      return {
+        refusal:
+          "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et celui-ci ne l'est pas. Écris dans la partie d'un projet (paramètre `project`).",
+      }
+    }
+    return { scope: 'global', projectId: null, fixMode: false }
+  }
+  return projectTarget(
+    ctx,
+    project,
+    "Ce projet garde ses consignes dans son dépôt, dans `AGENTS.md` ou `CLAUDE.md` : elles se modifient dans le dépôt, pas par ce serveur. Sans `project`, les outils SOLERA.md servent la partie globale.",
+  )
+}
+
+/** La partie d'un projet, ou le refus d'un projet qui garde ses consignes dans son dépôt (`inRepo`). */
+function projectTarget(ctx: McpToolContext, projectId: string, inRepo: string): Target {
   const project = ctx.app.db
     .select({ instructionsMode: projects.instructionsMode, workspacePath: projects.workspacePath })
     .from(projects)
     .where(eq(projects.id, projectId))
     .get()
   if (!project) return { refusal: "Ce projet n'existe plus dans Solera : ses consignes n'ont plus de support." }
-  if (resolveInstructionsMode(project) === 'repo') {
-    return {
-      refusal:
-        "Ce projet garde ses consignes dans son dépôt, dans `AGENTS.md` ou `CLAUDE.md` : lis-les et modifie-les avec tes outils de fichiers. Les outils SOLERA.md ne servent pour lui qu'à la partie globale (`scope: global`).",
-    }
-  }
+  if (resolveInstructionsMode(project) === 'repo') return { refusal: inRepo }
   return { scope: 'project', projectId, fixMode: project.instructionsMode === null }
 }
 
 function save(ctx: McpToolContext, requested: 'project' | 'global' | undefined, transform: (current: string) => string | { error: string }) {
   const target = instructionsTarget(ctx, requested, true)
   if ('refusal' in target) return toolText(target.refusal, true)
-  const conversationId = ctx.caller.kind === 'session' ? ctx.caller.grant.conversationId : null
+  const { caller } = ctx
   const result = rewriteInstructions(ctx.app.db, {
     projectId: target.projectId,
     transform,
-    author: { userId: null, conversationId },
+    author:
+      caller.kind === 'session'
+        ? { userId: null, conversationId: caller.grant.conversationId }
+        : { userId: caller.user.id, conversationId: null },
     fixMode: target.fixMode,
   })
   if ('error' in result) return toolText(result.error, true)
@@ -176,3 +207,13 @@ export const writeInstructionsTool = defineTool({
 })
 
 export const INSTRUCTIONS_TOOLS = [readInstructionsTool, editInstructionsTool, writeInstructionsTool]
+
+const GLOBAL_PART = 'Omettre pour la partie globale, celle qui vaut dans tous les projets.'
+const GLOBAL_PART_WRITTEN = `${GLOBAL_PART} Écrire dans la partie globale est réservé aux comptes administrateurs.`
+
+/** En mode global, `project` dit la même chose que `scope`, qui disparaît. */
+export const INSTRUCTIONS_GLOBAL_TOOLS = [
+  globalVariant(readInstructionsTool, { project: 'optional', omitted: GLOBAL_PART, drop: ['scope'] }),
+  globalVariant(editInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'] }),
+  globalVariant(writeInstructionsTool, { project: 'optional', omitted: GLOBAL_PART_WRITTEN, drop: ['scope'] }),
+]

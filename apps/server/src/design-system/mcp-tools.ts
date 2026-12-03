@@ -457,7 +457,7 @@ export const listComponentsTool = defineTool({
     const paths = sessionPaths(ctx.caller)
     const [components, docs] = await Promise.all([designSystemManifest(ctx, paths, 'components'), designSystemManifest(ctx, paths, 'docs')])
     if ('error' in components) return toolText(components.error, true)
-    const { ds, candidates } = await splitComponents(components, projectScope(ctx.caller).projectId, ctx.signal)
+    const { ds, candidates } = await splitComponents(components, projectScope(ctx).projectId, ctx.signal)
     return toolText(renderComponentList(ds, candidates, docs))
   },
 })
@@ -476,7 +476,7 @@ export const readComponentTool = defineTool({
     if (!id) return toolText('Le paramètre `id` est requis.', true)
     const manifest = await designSystemManifest(ctx, sessionPaths(ctx.caller), 'components')
     if ('error' in manifest) return toolText(manifest.error, true)
-    const { ds, candidates } = await splitComponents(manifest, projectScope(ctx.caller).projectId, ctx.signal)
+    const { ds, candidates } = await splitComponents(manifest, projectScope(ctx).projectId, ctx.signal)
     const entries = [...ds, ...candidates]
     const found = entries.find((entry) => entry.id === id) ?? entries.find((entry) => entry.name?.toLowerCase() === id.toLowerCase())
     if (!found) return toolText(`Aucun composant « ${id} » dans le design system. list_components donne les identifiants.`, true)
@@ -512,7 +512,7 @@ async function showPrototype(args: { file: string; story?: string }, ctx: McpToo
   const ready = await designSystemReady(ctx, paths)
   if ('error' in ready) return toolText(ready.error, true)
   const { state } = ready
-  const scope = prototypeScope(state, projectScope(ctx.caller).projectId)
+  const scope = prototypeScope(state, projectScope(ctx).projectId)
   if (!scope.own || !state.base) {
     return toolText("Ce Storybook ne connaît pas de dossier de prototypes : Solera doit être redémarré pour le lui donner.", true)
   }

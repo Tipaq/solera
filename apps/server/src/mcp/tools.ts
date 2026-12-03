@@ -4,6 +4,7 @@ import type { ApiTokenRow, UserRow } from '@solera/db'
 import type { McpSessionGrant } from '../agents/mcp-session-tokens.js'
 import type { AppContext } from '../http/context.js'
 import type { ArtifactStore } from '../artifacts/store.js'
+import type { EventLog } from '../events/event-log.js'
 import type { AgentRequests } from '../sessions/agent-requests.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 
@@ -11,7 +12,7 @@ import type { SessionManager } from '../sessions/session-manager.js'
  * Les outils MCP de Solera tels que le serveur les sert lui-même (ADR 0004).
  *
  * Un outil se déclare dans son domaine, avec `defineTool`, et rejoint `PORTED_TOOLS`
- * dans `catalog.ts`. Tant qu'un outil n'y est pas, l'appel part à l'ancien
+ * dans `catalog.ts`. Tant qu'un outil n'y est pas, l'appel d'une session part à l'ancien
  * `solera-mcp.mjs` par le relais (`legacy-relay.ts`), sous le même nom.
  *
  * Les schémas sont en zod 4, comme le SDK MCP v2 l'exige, importé sous le nom `zod4` :
@@ -38,11 +39,7 @@ export type McpCaller =
  */
 export type McpFamily = 'soleraMcp' | 'agentMemory' | 'projectFiling' | 'cardFiling' | 'decisions' | 'proposeCards'
 
-/** Le propriétaire des process du relais : un jeton de session et un jeton d'API ne se croisent pas. */
-export function callerOwner(caller: McpCaller): string {
-  return caller.kind === 'session' ? sessionOwner(caller.grant.id) : caller.token.id
-}
-
+/** Le propriétaire des process du relais : le jeton d'une session. */
 export function sessionOwner(grantId: string): string {
   return `session:${grantId}`
 }
@@ -51,7 +48,9 @@ export function sessionOwner(grantId: string): string {
 export function grantedFamilies(caller: McpCaller, ctx: AppContext): Set<McpFamily> {
   const families = new Set<McpFamily>(['soleraMcp'])
   if (caller.kind === 'global') {
-    if (ctx.config.mcp.agentMemory) families.add('agentMemory')
+    // La mémoire suit l'interrupteur de l'instance : un client extérieur est un agent comme
+    // un autre. Sans racine, il n'y aurait nulle part où lire ni écrire.
+    if (ctx.config.mcp.agentMemory && ctx.config.paths.memory) families.add('agentMemory')
     return families
   }
   const { scope } = caller.grant
@@ -76,6 +75,8 @@ export interface McpServices {
   /** Où un outil annonce ce qu'il a changé, comme le fait une route : `lists` pour les listes du web. */
   bus?: SessionManager['statusBus']
   artifacts?: ArtifactStore
+  /** L'état présent d'une session, que `read_conversation` pose en tête en mode global. */
+  log?: EventLog
 }
 
 export interface McpToolContext {
@@ -84,12 +85,16 @@ export interface McpToolContext {
   services: McpServices
   /** Abandonné quand le client annule ou ferme sa connexion. */
   signal: AbortSignal
+  /**
+   * Mode global : le projet de l'appel, tiré de son paramètre `project` et vérifié contre
+   * le jeton par `globalVariant` (`global.ts`). Absent ailleurs, et quand l'outil s'en passe.
+   */
+  project?: string
 }
 
 /**
- * Pour quel appelant l'outil est porté. Un même nom peut l'être pour l'un et relayé pour
- * l'autre, le temps de la migration : le mode global a ses propres descriptions et son
- * paramètre `project` (#364).
+ * Pour quel appelant l'outil est déclaré. Un même nom a une définition par appelant : le
+ * mode global a ses propres descriptions et son paramètre `project` (`global.ts`).
  */
 export type McpMode = McpCaller['kind']
 
@@ -112,6 +117,11 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
    * sert qu'à la liste ; l'appel se valide toujours sur `schema`.
    */
   listedFor?: (caller: McpCaller) => { description?: string; schema?: z.ZodObject } | null
+  /**
+   * Le schéma annoncé, quand il ne se déduit pas de `schema` : celui d'une variante
+   * globale, réécrit d'après l'outil de session (`globalVariant`).
+   */
+  inputSchema?: ListedTool['inputSchema']
   schema: S
   handler: (args: z.output<S>, ctx: McpToolContext) => Promise<McpToolResult> | McpToolResult
 }
@@ -133,10 +143,12 @@ export const projectSession = (caller: McpCaller): boolean =>
   caller.kind === 'session' && caller.grant.scope.projectId !== null
 
 /**
- * La session et son projet, pour un outil que `projectSession` réserve : tout autre
- * appelant a été filtré avant le handler, d'où l'exception plutôt qu'un refus.
+ * La session et son projet, pour un outil que `projectSession` réserve, ou le projet de
+ * l'appel en mode global, sans session : tout autre appelant a été filtré avant le
+ * handler, d'où l'exception plutôt qu'un refus.
  */
-export function projectScope(caller: McpCaller): { conversationId: string; projectId: string } {
+export function projectScope({ caller, project }: Pick<McpToolContext, 'caller' | 'project'>): { conversationId: string; projectId: string } {
+  if (caller.kind === 'global' && project) return { conversationId: '', projectId: project }
   if (caller.kind !== 'session' || caller.grant.scope.projectId === null) throw new Error('Outil réservé aux sessions de projet.')
   return { conversationId: caller.grant.conversationId, projectId: caller.grant.scope.projectId }
 }
@@ -194,14 +206,19 @@ function opens(tool: McpTool, caller: McpCaller, families: Set<McpFamily>, app: 
   return families.has(tool.family) && (tool.offered?.(caller, app) ?? true)
 }
 
-function listed(tool: McpTool, variant: { description?: string; schema?: z.ZodObject } | null): ListedTool {
-  const schema = variant?.schema ?? tool.schema
-  const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { io: 'input', override: plainJsonSchema })
+/** Ce que `tools/list` annonce d'un outil, pour cet appelant. */
+export function listed(tool: McpTool, variant: { description?: string; schema?: z.ZodObject } | null = null): ListedTool {
   return {
     name: tool.name,
     description: variant?.description ?? tool.description,
-    inputSchema: { ...inputSchema, type: 'object' } as Tool['inputSchema'],
+    inputSchema: (!variant?.schema && tool.inputSchema) || jsonSchemaOf(variant?.schema ?? tool.schema),
   }
+}
+
+/** Le schéma JSON d'un schéma zod, tel que le modèle le lit. */
+export function jsonSchemaOf(schema: z.ZodObject): ListedTool['inputSchema'] {
+  const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { io: 'input', override: plainJsonSchema })
+  return { ...inputSchema, type: 'object' } as Tool['inputSchema']
 }
 
 /**

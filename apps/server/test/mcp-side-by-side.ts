@@ -134,7 +134,7 @@ export async function harness(t: TestContext) {
 
   const tokens = new McpSessionTokens()
   const artifacts = new ArtifactStore(db, join(dir, 'artifacts'))
-  const { app } = await mcpApp(t, db, dbPath, tokens, PORTED_TOOLS, { agentRequests: requests, bus: sessions.statusBus, artifacts })
+  const { app } = await mcpApp(t, db, dbPath, tokens, PORTED_TOOLS, { agentRequests: requests, bus: sessions.statusBus, artifacts, log })
 
   /** L'ancien chemin : le `.mjs` dépose la demande, le balayage la traite. */
   const legacy = async (env: Record<string, string>, method: string, params?: object) => {
@@ -195,7 +195,7 @@ export async function harness(t: TestContext) {
     }
   }
 
-  return { db, dir, repo, conversation, session, global, gestures, requests, bus: sessions.statusBus, artifacts }
+  return { db, dir, repo, conversation, session, global, gestures, requests, bus: sessions.statusBus, artifacts, log }
 }
 
 export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
