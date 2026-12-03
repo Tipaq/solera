@@ -10,19 +10,19 @@ Two steps, in the project's repository.
 
 ## 1. Add the workflow
 
-Save this as `.github/workflows/devcontainer.yml`. It builds the image of
-`.devcontainer/devcontainer.json` with [`devcontainers/ci`](https://github.com/devcontainers/ci)
-and pushes it to the GitHub Container Registry as
-`ghcr.io/<owner>/<repo>-devcontainer:latest`, on every push to `main` that touches the
-dev container, and on demand.
+Save this as `.github/workflows/devcontainer.yml`. It builds the image of the
+repository's dev container (`.devcontainer/devcontainer.json` or `.devcontainer.json`)
+with [`devcontainers/ci`](https://github.com/devcontainers/ci) and pushes it to the
+GitHub Container Registry as `ghcr.io/<owner>/<repo>-devcontainer:latest`, on every
+push to the default branch that touches the dev container, and on demand. If its
+Dockerfile lives elsewhere (`build.context: ".."`), add that path to `paths`.
 
 ```yaml
 name: Dev container
 
 on:
   push:
-    branches: [main]
-    paths: ['.devcontainer/**', '.github/workflows/devcontainer.yml']
+    paths: ['.devcontainer/**', '.devcontainer.json', '.github/workflows/devcontainer.yml']
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,7 @@ permissions:
 
 jobs:
   prebuild:
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +65,8 @@ Keep `build` and `features` as they are, and add:
 In lowercase, as the workflow pushes it. Solera's refusal message gives the exact name
 for a repository on GitHub. The pod pulls this image; Docker ignores the field and
 keeps building. Without a tag, the pod pulls `latest` again each time it starts, so a
-rebuilt image arrives with the next restart from **Services**.
+rebuilt image arrives with the next restart from **Services**. Other images stay in the
+node's cache.
 
 A `devcontainer.json` with only an `image`, and no `build` or `features`, needs none
 of this.

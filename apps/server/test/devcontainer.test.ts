@@ -349,21 +349,26 @@ test('un projet sans .devcontainer a le dev container que Solera lui garde, et c
   assert.equal(devcontainers.managed.configOf('p'), null)
 })
 
-test('le modèle part de l’image toute faite de la stack reconnue, sans features, et propose les autres en commentaire', async (t) => {
+test('le modèle part de l’image toute faite de la pile reconnue ; dans un cluster, les features des autres restent en commentaire', async (t) => {
   const workspace = await tempDir(t, 'solera-devcontainer-template-')
   assert.deepEqual(detectStacks(workspace), [])
   assert.match((JSON.parse(stripJsonc(defaultDevcontainerJson('Vide', workspace))) as { image: string }).image, /devcontainers\/base/)
   await writeFile(join(workspace, 'package.json'), '{}')
   await writeFile(join(workspace, 'pyproject.toml'), '')
-  const template = defaultDevcontainerJson('Démo "x"', workspace)
-  assertDevcontainerJson(template)
-  const parsed = JSON.parse(stripJsonc(template)) as Record<string, unknown>
+  const docker = defaultDevcontainerJson('Démo "x"', workspace)
+  assertDevcontainerJson(docker)
+  const parsed = JSON.parse(stripJsonc(docker)) as Record<string, unknown>
   assert.equal(parsed.name, 'Démo "x"')
   assert.equal(parsed.image, 'mcr.microsoft.com/devcontainers/javascript-node:22')
-  // Un pod Kubernetes ne construit pas d'image : le modèle n'a rien à construire.
-  assert.equal(parsed.features, undefined)
-  assert.match(template, /\/\/ Python also found/)
-  assert.match(template, /\/\/ "features": \{ "ghcr\.io\/devcontainers\/features\/python:1": \{\} \}/)
+  assert.deepEqual(parsed.features, { 'ghcr.io/devcontainers/features/python:1': {} })
+
+  // Un pod Kubernetes ne construit pas d'image : rien à construire, et la ligne
+  // proposée reste du JSONC valide une fois décommentée.
+  const cluster = defaultDevcontainerJson('Démo', workspace, true)
+  assert.equal((JSON.parse(stripJsonc(cluster)) as Record<string, unknown>).features, undefined)
+  assert.match(cluster, /\/\/ Python also found/)
+  const uncommented = cluster.replace('  // "features"', '  "features"')
+  assert.deepEqual((JSON.parse(stripJsonc(uncommented)) as Record<string, unknown>).features, { 'ghcr.io/devcontainers/features/python:1': {} })
 })
 
 test('un devcontainer.json se lit en JSONC, et ce qui ne se lancerait pas est refusé', () => {

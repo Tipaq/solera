@@ -57,6 +57,7 @@ test("une image préconstruite se lit dans customizations.solera.image, et le re
   const builds = { build: { dockerfile: 'Dockerfile' }, features: { 'ghcr.io/devcontainers/features/python:1': {} }, remoteUser: 'vscode' }
   const prebuilt = podDevcontainerOf({ ...builds, customizations: { solera: { image: ' ghcr.io/tipaq/shop-devcontainer ' } } }, WORKSPACE)
   assert.equal(prebuilt.image, 'ghcr.io/tipaq/shop-devcontainer')
+  assert.equal(prebuilt.prebuilt, true)
   assert.equal(prebuilt.user, 'vscode')
   // Elle prévaut sur `image`, que Docker garde pour lui.
   assert.equal(podDevcontainerOf({ image: 'node:22', customizations: { solera: { image: 'ghcr.io/a/b' } } }, WORKSPACE).image, 'ghcr.io/a/b')
@@ -96,7 +97,7 @@ test('le pod respecte le profil restricted, réserve sa mémoire, et ne monte le
     namespace: 'solera-envs',
     projectId: 'p1',
     instance: 'abcd1234',
-    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000] },
+    devcontainer: { image: 'node:22', user: 'node', containerEnv: { A: '1' }, remoteEnv: {}, forwardPorts: [3000], prebuilt: false },
     workspace: { claim: 'solera-workspace', mount: { subPath: 'shop', mountPath: WORKSPACE, readOnly: false } },
     data: {
       claim: 'solera-data',

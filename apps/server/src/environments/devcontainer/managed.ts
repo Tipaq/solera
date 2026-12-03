@@ -108,11 +108,17 @@ export function stripJsonc(text: string): string {
   return out
 }
 
-/**
- * Les piles reconnues à un fichier à la racine du projet : l'image toute faite des dev
- * containers qui en a les outils, et la feature officielle qui les ajouterait à une autre.
- */
-const STACKS: { name: string; files: string[]; image: string; feature: string }[] = [
+/** Une pile reconnue à un fichier à la racine du projet. */
+export interface Stack {
+  name: string
+  files: string[]
+  /** L'image toute faite des dev containers qui en a les outils. */
+  image: string
+  /** La feature officielle qui les ajoute à une autre image. */
+  feature: string
+}
+
+const STACKS: Stack[] = [
   { name: 'Node.js', files: ['package.json'], image: 'mcr.microsoft.com/devcontainers/javascript-node:22', feature: 'ghcr.io/devcontainers/features/node:1' },
   { name: 'Python', files: ['pyproject.toml', 'requirements.txt', 'setup.py', 'Pipfile'], image: 'mcr.microsoft.com/devcontainers/python:3', feature: 'ghcr.io/devcontainers/features/python:1' },
   { name: 'Go', files: ['go.mod'], image: 'mcr.microsoft.com/devcontainers/go:1', feature: 'ghcr.io/devcontainers/features/go:1' },
@@ -127,32 +133,34 @@ const STACKS: { name: string; files: string[]; image: string; feature: string }[
 const BASE_IMAGE = 'mcr.microsoft.com/devcontainers/base:ubuntu'
 
 /** Les piles du projet, de ce qu'on reconnaît sans lire les fichiers. */
-export function detectStacks(workspace: string): typeof STACKS {
+export function detectStacks(workspace: string): Stack[] {
   return STACKS.filter((stack) => stack.files.some((file) => existsSync(join(workspace, file))))
 }
 
 /**
- * Le modèle par défaut : l'image toute faite de la première pile reconnue, sans
- * features, pour qu'il démarre aussi bien sous Docker que dans un pod Kubernetes, qui ne
- * construit pas d'image (ADR 0002). Les autres piles sont proposées en commentaire,
- * comme features : Docker les ajoute, le cluster les refuse. Un point de départ à éditer.
+ * Le modèle par défaut : l'image toute faite de la première pile reconnue, et les
+ * features des autres. Dans un cluster (`pullsOnly`), un pod ne construit pas d'image
+ * (ADR 0002) : les features n'y sont que proposées en commentaire, pour que le modèle
+ * démarre tel quel. Un point de départ à éditer.
  */
-export function defaultDevcontainerJson(name: string, workspace: string): string {
+export function defaultDevcontainerJson(name: string, workspace: string, pullsOnly = false): string {
   const [first, ...others] = detectStacks(workspace)
+  const features = `"features": { ${others.map((stack) => `${JSON.stringify(stack.feature)}: {}`).join(', ')} },`
   const lines = [
     '// Kept by Solera outside the repository. The repository\'s own .devcontainer, if one appears, takes precedence.',
     '// Reference: https://containers.dev/implementors/json_reference/',
     '{',
     `  "name": ${JSON.stringify(name)},`,
-    `  "image": ${JSON.stringify(first?.image ?? BASE_IMAGE)}`,
   ]
-  if (others.length > 0) {
+  if (others.length > 0 && pullsOnly) {
     lines.push(
-      `  // ${others.map((stack) => stack.name).join(', ')} also found. Under Docker, features add them to the image;`,
-      '  // a Kubernetes pod only pulls ready-made images, and refuses features.',
-      `  // "features": { ${others.map((stack) => `${JSON.stringify(stack.feature)}: {}`).join(', ')} }`,
+      `  // ${others.map((stack) => stack.name).join(', ')} also found. Kubernetes pods only pull ready-made images:`,
+      '  // features, which build one, are refused there.',
+      `  // ${features}`,
     )
+  } else if (others.length > 0) {
+    lines.push(`  ${features}`)
   }
-  lines.push('}')
+  lines.push(`  "image": ${JSON.stringify(first?.image ?? BASE_IMAGE)}`, '}')
   return `${lines.join('\n')}\n`
 }
