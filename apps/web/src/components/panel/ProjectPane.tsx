@@ -22,6 +22,7 @@ import { memo, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CARD_COLUMNS, type CardDto, type CardLinkDto, type ConversationStatus } from '@solera/protocol'
 import {
+  Checkbox,
   Menu,
   MenuItem,
   PanelEmpty,
@@ -533,16 +534,14 @@ function Subtasks({ card, projectId, fail }: { card: CardDto; projectId: string;
       <ul>
         {subtasks.map((task) => (
           <li key={task.index}>
-            <label className="flex min-h-9 cursor-pointer items-start gap-2.5 px-3 py-1.5 hover:bg-surface-high/50 pointer-coarse:min-h-11">
-              <input
-                type="checkbox"
-                checked={task.checked}
-                disabled={pending}
-                onChange={(event) => check(task, event.target.checked, () => fail(t('panel.project.subtaskError')))}
-                className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
-              />
-              <span className={cx('min-w-0 text-sm', task.checked ? 'text-ink-faint line-through' : 'text-ink')}>{task.label}</span>
-            </label>
+            <Checkbox
+              checked={task.checked}
+              disabled={pending}
+              onCheckedChange={(checked) => check(task, checked, () => fail(t('panel.project.subtaskError')))}
+              className={cx('px-3 py-2 text-sm hover:bg-surface-high/50 pointer-coarse:py-3', task.checked ? 'text-ink-faint line-through' : 'text-ink')}
+            >
+              {task.label}
+            </Checkbox>
           </li>
         ))}
       </ul>

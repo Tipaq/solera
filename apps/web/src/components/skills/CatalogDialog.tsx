@@ -10,7 +10,7 @@ import {
   useSourceCatalog,
   useSourcePreview,
 } from '../../lib/skill-sources'
-import { Badge, Banner, Button, cx, Dialog, EmptyState, InlineLoading, Select } from '@solera/ui'
+import { Badge, Banner, Button, Checkbox, Dialog, EmptyState, InlineLoading, Select, cx } from '@solera/ui'
 import { useSkillPermissions } from './permissions'
 import { NameField } from './SkillDialog'
 import { baseName } from '../../lib/paths'
@@ -144,10 +144,8 @@ export function CatalogDialog({
               {skills.map((skill) => (
                 <li key={skill.path}>
                   <div className="flex items-start gap-1">
-                    <label className="flex min-h-11 w-9 shrink-0 items-center justify-center">
-                      <input type="checkbox" aria-label={t('skills.batch.select', { name: skill.name })} checked={checked.has(skill.path)}
-                        disabled={busy || !eligible(skill)} onChange={() => toggle(skill.path)} className="size-4 accent-accent" />
-                    </label>
+                    <Checkbox label={t('skills.batch.select', { name: skill.name })} checked={checked.has(skill.path)}
+                      disabled={busy || !eligible(skill)} onCheckedChange={() => toggle(skill.path)} className="w-9" />
                   <button
                     type="button"
                     disabled={busy}

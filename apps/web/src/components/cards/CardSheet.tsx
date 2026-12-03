@@ -2,7 +2,7 @@ import { ArrowRight, CalendarClock, Flag, Play, SquareKanban } from 'lucide-reac
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { CardDto, CardLinkDto, ConversationStatus } from '@solera/protocol'
-import { EmptyLine, Tooltip, cx } from '@solera/ui'
+import { Checkbox, EmptyLine, Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { Markdown } from '../chat/Markdown'
 import { STATE_DOT } from '../gantt/tones'
@@ -231,16 +231,14 @@ function Subtasks({ projectId, card }: { projectId: string; card: CardDto }) {
       <ul className="flex flex-col">
         {subtasks.map((task) => (
           <li key={task.index}>
-            <label className="-mx-2 flex min-h-9 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-surface pointer-coarse:min-h-11">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
-                checked={task.checked}
-                disabled={pending}
-                onChange={(event) => check(task, event.target.checked)}
-              />
-              <span className={cx('text-sm', task.checked ? 'text-ink-faint line-through' : 'text-ink')}>{task.label}</span>
-            </label>
+            <Checkbox
+              checked={task.checked}
+              disabled={pending}
+              onCheckedChange={(checked) => check(task, checked)}
+              className={cx('-mx-2 rounded-lg px-2 py-2 text-sm hover:bg-surface pointer-coarse:py-3', task.checked ? 'text-ink-faint line-through' : 'text-ink')}
+            >
+              {task.label}
+            </Checkbox>
           </li>
         ))}
       </ul>
@@ -338,24 +336,20 @@ function MilestoneFlag({ projectId, card }: { projectId: string; card: CardDto }
   return (
     <div className="ml-auto flex flex-col items-end gap-1">
       <Tooltip label={tip}>
-        <label
+        <Checkbox
+          checked={checked}
+          disabled={flag.disabled || update.isPending}
+          onCheckedChange={(next) => {
+            setAsked(next)
+            update.mutate({ id: card.id, milestone: next }, { onSettled: () => setAsked(null) })
+          }}
           className={cx(
-            'inline-flex min-h-9 items-center gap-2 text-sm pointer-coarse:min-h-11',
-            flag.disabled ? 'text-ink-faint' : 'cursor-pointer text-ink-soft hover:text-ink',
+            'py-2 text-sm pointer-coarse:py-3',
+            !flag.disabled && 'text-ink-soft hover:text-ink',
           )}
         >
-          <input
-            type="checkbox"
-            className="size-4 accent-[var(--color-accent)]"
-            checked={checked}
-            disabled={flag.disabled || update.isPending}
-            onChange={(event) => {
-              setAsked(event.target.checked)
-              update.mutate({ id: card.id, milestone: event.target.checked }, { onSettled: () => setAsked(null) })
-            }}
-          />
           {t('cardSheet.milestone')}
-        </label>
+        </Checkbox>
       </Tooltip>
       {/* Au doigt, pas d'infobulle : la raison d'une case grisée s'écrit dessous. */}
       {flag.disabled ? <p className="hidden max-w-[16rem] text-right text-meta text-ink-faint pointer-coarse:block">{tip}</p> : null}

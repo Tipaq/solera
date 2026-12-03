@@ -16,6 +16,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  Checkbox,
   ConfirmDialog,
   EmptyState,
   Field,
@@ -604,21 +605,15 @@ function CreateTokenCard({
                 qu'il écrit les consignes et la mémoire. */}
             <div className="grid gap-2 sm:grid-cols-2">
               {SCOPES.map((scope) => (
-                <label
+                <Checkbox
                   key={scope}
-                  className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line px-3 py-2 text-sm text-ink transition-colors hover:border-line-strong has-checked:border-accent has-checked:bg-accent-wash"
+                  checked={scopes.includes(scope)}
+                  onCheckedChange={() => setScopes(toggle(scopes, scope))}
+                  description={t(SCOPE_HINT_KEYS[scope])}
+                  className="rounded-md border border-line px-3 py-2 text-sm text-ink transition-colors hover:border-line-strong has-checked:border-accent has-checked:bg-accent-wash"
                 >
-                  <input
-                    type="checkbox"
-                    checked={scopes.includes(scope)}
-                    onChange={() => setScopes(toggle(scopes, scope))}
-                    className="mt-0.5 size-4 shrink-0 accent-accent"
-                  />
-                  <span className="min-w-0">
-                    <code className="font-mono text-xs">{scope}</code>
-                    <span className="block text-xs text-ink-faint">{t(SCOPE_HINT_KEYS[scope])}</span>
-                  </span>
-                </label>
+                  <code className="font-mono text-xs">{scope}</code>
+                </Checkbox>
               ))}
             </div>
           </fieldset>
@@ -632,14 +627,14 @@ function CreateTokenCard({
             <p className="text-xs text-ink-faint">{t('apiTokens.projects.hint')}</p>
             <div className="flex flex-wrap gap-3">
               {(projects ?? []).map((project) => (
-                <label key={project.id} className="flex items-center gap-2 text-sm text-ink">
-                  <input
-                    type="checkbox"
-                    checked={projectIds.includes(project.id)}
-                    onChange={() => setProjectIds(toggle(projectIds, project.id))}
-                  />
+                <Checkbox
+                  key={project.id}
+                  checked={projectIds.includes(project.id)}
+                  onCheckedChange={() => setProjectIds(toggle(projectIds, project.id))}
+                  className="text-sm text-ink"
+                >
                   {project.name}
-                </label>
+                </Checkbox>
               ))}
             </div>
           </fieldset>

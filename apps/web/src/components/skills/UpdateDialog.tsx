@@ -4,7 +4,7 @@ import { parseUnifiedDiff } from '../../lib/diff'
 import { useTranslate } from '../../lib/i18n'
 import { shortCommit, useApplySkillUpdate, useSkillUpdate } from '../../lib/skill-sources'
 import { DiffHunks } from '../DiffHunks'
-import { Banner, Button, Dialog, DialogBody, EmptyLine, InlineLoading } from '@solera/ui'
+import { Banner, Button, Checkbox, Dialog, DialogBody, EmptyLine, InlineLoading } from '@solera/ui'
 
 /**
  * Ce qu'une mise à jour changerait, avant de l'appliquer : le skill installé à gauche,
@@ -67,10 +67,9 @@ export function UpdateDialog({
 
       <footer className="flex shrink-0 flex-col gap-2 border-t border-line px-5 py-4">
         {apply.error instanceof Error ? <Banner>{apply.error.message}</Banner> : null}
-        {modified && canWrite ? <label className="flex items-start gap-2 text-sm text-ink-soft">
-          <input type="checkbox" checked={overwrite} disabled={apply.isPending} onChange={(event) => setOverwrite(event.target.checked)} className="mt-1 size-4 shrink-0 accent-accent" />
+        {modified && canWrite ? <Checkbox checked={overwrite} disabled={apply.isPending} onCheckedChange={setOverwrite} className="text-sm text-ink-soft">
           {t('skills.update.confirmOverwrite')}
-        </label> : null}
+        </Checkbox> : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" disabled={apply.isPending} onClick={close}>{t('skills.dialog.cancel')}</Button>
           {canWrite ? (
