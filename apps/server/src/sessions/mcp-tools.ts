@@ -1,6 +1,7 @@
 import { z } from 'zod4'
 import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
 import { loadTaskForToken } from '../http/v1/access.js'
+import { globalVariant } from '../mcp/global.js'
 import { originOf, performRequest } from '../mcp/requests.js'
 import { defineTool, listedAs, projectSession, toolText, type McpToolContext } from '../mcp/tools.js'
 import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
@@ -196,11 +197,16 @@ export const replySessionTool = defineTool({
   },
 })
 
-export const SESSION_TOOLS = [
-  startSessionTool,
-  listModelsTool,
-  renameSessionTool,
-  sendSessionMessageGlobalTool,
-  interruptSessionTool,
-  replySessionTool,
-]
+export const SESSION_TOOLS = [startSessionTool, listModelsTool, renameSessionTool]
+
+/**
+ * La session lancée appartient au compte et reçoit la mission nue, à la racine du projet
+ * et sous Claude si `worktree` et `agent` sont omis (`AgentRequests.handleGlobal`).
+ */
+export const startSessionGlobalTool = globalVariant(startSessionTool, {
+  project: 'required',
+  description:
+    "Lance une nouvelle conversation Solera dans un projet, que l'utilisateur suit et reprend comme les autres. La session ne connaît rien de ce qui précède : `prompt` doit se suffire. Elle démarre avec les réglages par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
+})
+
+export const listModelsGlobalTool = globalVariant(listModelsTool, { project: 'required' })

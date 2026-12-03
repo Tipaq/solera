@@ -1,5 +1,6 @@
 import { z } from 'zod4'
 import { performRequest } from '../mcp/requests.js'
+import { globalVariant } from '../mcp/global.js'
 import { defineTool, projectSession, toolText } from '../mcp/tools.js'
 
 /**
@@ -42,3 +43,5 @@ export const listWorktreesTool = defineTool({
 })
 
 export const WORKTREE_TOOLS = [createWorktreeTool, listWorktreesTool]
+
+export const listWorktreesGlobalTool = globalVariant(listWorktreesTool, { project: 'required' })

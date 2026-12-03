@@ -1,9 +1,12 @@
 import { readFile, stat } from 'node:fs/promises'
+import { sql } from 'drizzle-orm'
 import { z } from 'zod4'
 import { MAX_PROJECT_IMAGE_BYTES } from '@solera/protocol'
+import { globalCaller, visibleProjects } from '../mcp/global.js'
 import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, projectSession, toolText } from '../mcp/tools.js'
-import { errorMessage } from '../text.js'
+import { WORKING_SQL } from '../sessions/activity-text.js'
+import { ago, errorMessage } from '../text.js'
 import { sniffProjectImage, writeProjectImage } from './image.js'
 
 /**
@@ -68,6 +71,50 @@ export const setProjectImageTool = defineTool({
       provisional
         ? 'Image du projet posée, marquée provisoire : les sessions suivantes se verront rappeler de la remplacer quand le projet aura un vrai logo.'
         : 'Image du projet mise à jour.',
+    )
+  },
+})
+
+interface ProjectRow {
+  id: string
+  name: string
+  path: string
+  working: number | null
+  lastActivity: number | null
+}
+
+/**
+ * `list_projects`, du seul mode global : les projets que le jeton atteint
+ * (`visibleProjects`), avec leur dossier, leurs sessions qui travaillent et leur dernière
+ * activité.
+ */
+export const listProjectsTool = defineTool({
+  name: 'list_projects',
+  mode: 'global',
+  description:
+    "Liste les projets de cette instance Solera que ton compte voit, avec leur dossier, leurs sessions en train de travailler et leur dernière activité. Les autres outils prennent un paramètre `project` : le nom ou l'identifiant rendus ici. Appelle cet outil en premier quand tu ne sais pas sous quel nom Solera connaît un projet.",
+  family: 'soleraMcp',
+  schema: z.object({}),
+  handler: (_args, ctx) => {
+    const visible = visibleProjects(ctx, globalCaller(ctx)).map((row) => row.id)
+    if (visible.length === 0) return toolText('Aucun projet que ce compte voie dans cette instance.')
+    const rows = ctx.app.db.all<ProjectRow>(sql`
+      SELECT p.id AS id, p.name AS name, p.workspace_path AS path,
+             sum(CASE WHEN ${WORKING_SQL} THEN 1 ELSE 0 END) AS working,
+             max(c.updated_at) AS lastActivity
+      FROM projects AS p
+      LEFT JOIN conversations AS c ON c.project_id = p.id AND c.archived_at IS NULL
+      WHERE p.id IN (SELECT value FROM json_each(${JSON.stringify(visible)}))
+      GROUP BY p.id
+      ORDER BY p.position, p.name`)
+    return toolText(
+      [
+        `${rows.length} projet(s) :`,
+        ...rows.map(
+          (row) =>
+            `- ${row.name} (id ${row.id}) — ${row.path}${row.working ? ` — ${row.working} session(s) en train de travailler` : ''}${row.lastActivity ? ` — dernière activité ${ago(row.lastActivity)}` : ' — aucune conversation'}`,
+        ),
+      ].join('\n'),
     )
   },
 })

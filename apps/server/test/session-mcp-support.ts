@@ -37,11 +37,13 @@ export async function mcpApp(
   tokens = new McpSessionTokens(),
   tools?: readonly McpTool[],
   services?: McpServices,
+  /** La racine de la mémoire, que lit le mode global ; vide, pas de mémoire. */
+  memory = '',
 ) {
   const app = Fastify()
   await app.register(cookie)
   const config = {
-    paths: { database: databasePath, memory: '' },
+    paths: { database: databasePath, memory },
     mcp: { agentMemory: true },
     server: { port: 0 },
     sessionCookie: 'solera_session_test',

@@ -3,6 +3,8 @@ import { z } from 'zod4'
 import type { Db } from '@solera/db'
 import { sessionReference } from '@solera/protocol'
 import { gitResult } from '../git/exec.js'
+import { allowedProjectIds } from '../http/v1/access.js'
+import { globalCaller, globalVariant, visibleProjects } from '../mcp/global.js'
 import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
 import { ago } from '../text.js'
@@ -51,22 +53,32 @@ interface SessionRow extends Activity {
   agent: string
   updatedAt: number
   worktree: string | null
+  projectName: string | null
   path: string | null
 }
 
+interface SessionScope {
+  projectIds: string[]
+  /** Le compte dont les fils libres s'ajoutent, ou null. */
+  freeThreadsOf: string | null
+  /** La session qui demande, exclue ; vide hors session. */
+  conversationId: string
+}
+
 /**
- * Conversations du projet qui travaillent, plus celles vues récemment : celles qui
+ * Conversations des projets visés qui travaillent, plus celles vues récemment : celles qui
  * travaillent sortent quelle que soit la fenêtre.
  */
-function listSessions(db: Db, scope: { projectId: string; conversationId: string }, withinMinutes: number): SessionRow[] {
+function listSessions(db: Db, scope: SessionScope, withinMinutes: number): SessionRow[] {
   return db.all<SessionRow>(sql`
     SELECT c.id AS id, c.title AS title, c.agent AS agent, c.status AS status,
            c.background_count AS background, c.loop_count AS loops, c.updated_at AS updatedAt,
-           w.name AS worktree, coalesce(w.path, p.workspace_path) AS path
+           w.name AS worktree, p.name AS projectName, coalesce(w.path, p.workspace_path) AS path
     FROM conversations AS c
     LEFT JOIN projects AS p ON p.id = c.project_id
     LEFT JOIN worktrees AS w ON w.id = c.worktree_id
-    WHERE c.project_id = ${scope.projectId}
+    WHERE (c.project_id IN (SELECT value FROM json_each(${JSON.stringify(scope.projectIds)}))
+           OR (c.project_id IS NULL AND c.user_id = ${scope.freeThreadsOf}))
       AND c.id != ${scope.conversationId}
       AND c.archived_at IS NULL
       AND (${WORKING_SQL} OR c.updated_at >= ${Date.now() - withinMinutes * 60_000})
@@ -89,12 +101,24 @@ async function gitState(path: string): Promise<{ branch: string; dirty: number }
   return { branch, dirty: files.length }
 }
 
-async function renderSessions(rows: SessionRow[], withinMinutes: number): Promise<string> {
-  if (rows.length === 0) return `Aucune autre conversation de ce projet n'a travaillé dans les ${withinMinutes} dernières minutes.`
+/**
+ * `session` pour les autres conversations du projet d'une session, `project` pour celles
+ * d'un projet vu de l'extérieur, `everywhere` pour tous les projets d'un compte.
+ */
+type SessionsView = 'session' | 'project' | 'everywhere'
+
+async function renderSessions(rows: SessionRow[], withinMinutes: number, view: SessionsView = 'session'): Promise<string> {
+  if (rows.length === 0) {
+    return view === 'everywhere'
+      ? `Aucune conversation de tes projets n'a travaillé dans les ${withinMinutes} dernières minutes.`
+      : `Aucune ${view === 'session' ? 'autre ' : ''}conversation de ce projet n'a travaillé dans les ${withinMinutes} dernières minutes.`
+  }
   const paths = [...new Set(rows.flatMap((row) => (row.path ? [row.path] : [])))]
   const states = new Map(await Promise.all(paths.map(async (path) => [path, await gitState(path)] as const)))
   const lines = rows.map((row) => {
-    const where = row.worktree ? `worktree ${row.worktree}` : 'racine du projet'
+    const where = !row.projectName
+      ? 'fil libre'
+      : `${view === 'everywhere' ? `projet ${row.projectName}, ` : ''}${row.worktree ? `worktree ${row.worktree}` : 'racine du projet'}`
     const git = row.path ? states.get(row.path) : null
     const tree = git ? `, branche ${git.branch}${git.dirty > 0 ? `, ${git.dirty} fichier(s) modifié(s)` : ''}` : ''
     return `- ${row.id} | ${sessionReference(row.id)} | ${row.agent} | ${describeActivity(row)} | ${where}${tree} | ${ago(row.updatedAt)}\n  ${row.title}`
@@ -115,7 +139,31 @@ export const listSessionsTool = defineTool({
   }),
   handler: async (args, ctx) => {
     const within = window(args.within_minutes, RECENT_MINUTES)
-    return toolText(await renderSessions(listSessions(ctx.app.db, projectScope(ctx.caller), within), within))
+    const { projectId, conversationId } = projectScope(ctx)
+    return toolText(await renderSessions(listSessions(ctx.app.db, { projectIds: [projectId], freeThreadsOf: null, conversationId }, within), within))
+  },
+})
+
+/**
+ * En mode global sans `project`, tous les projets du compte, et ses fils libres quand
+ * aucune liste blanche ne borne le jeton : la même règle que `loadTaskForToken`.
+ */
+export const listSessionsGlobalTool = globalVariant(listSessionsTool, {
+  project: 'optional',
+  omitted: 'Omettre pour tous tes projets.',
+  description:
+    "Liste les conversations qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche. Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà.",
+  handler: async (args, ctx) => {
+    const caller = globalCaller(ctx)
+    const within = window(args.within_minutes, RECENT_MINUTES)
+    const scope: SessionScope = ctx.project
+      ? { projectIds: [ctx.project], freeThreadsOf: null, conversationId: '' }
+      : {
+          projectIds: visibleProjects(ctx, caller).map((row) => row.id),
+          freeThreadsOf: allowedProjectIds(caller.token).length === 0 ? caller.user.id : null,
+          conversationId: '',
+        }
+    return toolText(await renderSessions(listSessions(ctx.app.db, scope, within), within, ctx.project ? 'project' : 'everywhere'))
   },
 })
 
@@ -261,7 +309,7 @@ export const findFileEditsTool = defineTool({
     ),
   }),
   handler: (args, ctx) => {
-    const scope = projectScope(ctx.caller)
+    const scope = projectScope(ctx)
     const { db } = ctx.app
     // Le journal garde les chemins tels que l'hôte les lit ; un chemin relatif ne se traduit pas.
     const mounted = ctx.caller.kind === 'session' && ctx.caller.grant.scope.mountedDrives
@@ -282,7 +330,7 @@ export const findFileEditsTool = defineTool({
  * Décompte sur toute l'instance, pour la seule question qui justifie d'en sortir :
  * peut-on redémarrer le service. Des nombres et rien d'autre.
  */
-function countActiveSessions(db: Db, scope: { projectId: string; conversationId: string }) {
+function countActiveSessions(db: Db, scope: { projectId: string | null; conversationId: string }) {
   const row = db.get<{ working: number | null; here: number | null; awaiting: number | null; oldest: number | null }>(sql`
     SELECT sum(CASE WHEN ${WORKING_SQL} THEN 1 ELSE 0 END) AS working,
            sum(CASE WHEN ${WORKING_SQL} AND c.project_id = ${scope.projectId} THEN 1 ELSE 0 END) AS here,
@@ -321,7 +369,10 @@ export const countActiveSessionsTool = defineTool({
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({}),
-  handler: (_args, ctx) => toolText(renderCount(countActiveSessions(ctx.app.db, projectScope(ctx.caller)))),
+  handler: (_args, ctx) =>
+    toolText(renderCount(countActiveSessions(ctx.app.db, ctx.caller.kind === 'global' ? { projectId: null, conversationId: '' } : projectScope(ctx)))),
 })
+
+export const countActiveSessionsGlobalTool = globalVariant(countActiveSessionsTool, { project: 'none' })
 
 export const SESSION_READ_TOOLS = [listSessionsTool, findFileEditsTool, countActiveSessionsTool]

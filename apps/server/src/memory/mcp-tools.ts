@@ -2,9 +2,10 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod4'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, memoryFileSchema } from '@solera/protocol'
+import { globalVariant } from '../mcp/global.js'
 import { sessionPaths } from '../mcp/paths.js'
-import { defineTool, toolText, type McpCaller } from '../mcp/tools.js'
-import { deleteMemoryFile, indexMemoryNote, writeMemoryFile } from './store.js'
+import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mcp/tools.js'
+import { deleteMemoryFile, indexMemoryNote, projectMemoryDir, writeMemoryFile } from './store.js'
 
 /**
  * `read_memory`, `write_memory` et `delete_memory`, servis par le serveur (ADR 0004). Le
@@ -26,13 +27,22 @@ const forFreeThread = (description: string) => (caller: McpCaller) =>
     ? { description: description.replaceAll('ce projet', 'tes fils libres') }
     : null
 
-/** Le dossier de la session, ou null : la famille refusée laisse la portée vide. */
-function memoryDir(caller: McpCaller): string | null {
-  return caller.kind === 'session' && caller.grant.scope.memoryDir !== '' ? caller.grant.scope.memoryDir : null
+/**
+ * Le dossier de la session, ou null : la famille refusée laisse la portée vide. En mode
+ * global, celui du projet de l'appel, ou sans projet celui du compte, le même que ses
+ * fils libres (`freeThreadMemoryDir`) ; la mémoire y suit l'interrupteur de l'instance.
+ */
+function memoryDir({ caller, app, project }: McpToolContext): string | null {
+  if (caller.kind === 'session') return caller.grant.scope.memoryDir !== '' ? caller.grant.scope.memoryDir : null
+  const root = app.config.mcp.agentMemory ? app.config.paths.memory : ''
+  if (!root) return null
+  return project ? projectMemoryDir(root, project) : join(root, 'threads', caller.user.id)
 }
 
-const memoryLabel = (caller: McpCaller) =>
-  caller.kind === 'session' && caller.grant.scope.projectId ? 'du projet' : 'de tes fils libres'
+function memoryLabel({ caller, project }: McpToolContext): string {
+  if (caller.kind === 'global') return project ? 'du projet' : 'de ton compte'
+  return caller.grant.scope.projectId ? 'du projet' : 'de tes fils libres'
+}
 
 const UNAVAILABLE = "La mémoire n'est pas disponible dans cette session."
 
@@ -56,7 +66,7 @@ export const readMemoryTool = defineTool({
   listedFor: forFreeThread(READ_DESCRIPTION),
   schema: z.object({ file: z.string().describe("Note à lire. Omettre pour l'index.").optional() }),
   handler: async (args, ctx) => {
-    const dir = memoryDir(ctx.caller)
+    const dir = memoryDir(ctx)
     if (!dir) return toolText(UNAVAILABLE, true)
     const file = args.file?.trim() ?? ''
     if (file) {
@@ -70,7 +80,7 @@ export const readMemoryTool = defineTool({
     const index = await readNote(dir, MEMORY_INDEX_FILE)
     return toolText(
       [
-        `Mémoire ${memoryLabel(ctx.caller)}, dans ${seen} :`,
+        `Mémoire ${memoryLabel(ctx)}, dans ${seen} :`,
         index ? `${MEMORY_INDEX_FILE} :\n\n${index.trim()}` : `Pas de ${MEMORY_INDEX_FILE}.`,
         `Notes : ${files.filter((candidate) => candidate !== MEMORY_INDEX_FILE).join(', ') || 'aucune'}.`,
       ].join('\n\n'),
@@ -91,7 +101,7 @@ export const writeMemoryTool = defineTool({
     content: z.string().describe('Contenu entier de la note, en markdown.'),
   }),
   handler: async (args, ctx) => {
-    const dir = memoryDir(ctx.caller)
+    const dir = memoryDir(ctx)
     if (!dir) return toolText(UNAVAILABLE, true)
     const file = args.file.trim()
     if (!memoryFileSchema.safeParse(file).success) return toolText(BAD_FILE, true)
@@ -102,7 +112,7 @@ export const writeMemoryTool = defineTool({
     await writeMemoryFile(dir, file, args.content)
     const indexed = file !== MEMORY_INDEX_FILE && (await indexMemoryNote(dir, file, args.content))
     return toolText(
-      `Note « ${file} » écrite dans la mémoire ${memoryLabel(ctx.caller)}${indexed ? `, et ajoutée à ${MEMORY_INDEX_FILE}` : ''}. Les sessions suivantes, quel que soit leur CLI, la verront.`,
+      `Note « ${file} » écrite dans la mémoire ${memoryLabel(ctx)}${indexed ? `, et ajoutée à ${MEMORY_INDEX_FILE}` : ''}. Les sessions suivantes, quel que soit leur CLI, la verront.`,
     )
   },
 })
@@ -117,7 +127,7 @@ export const deleteMemoryTool = defineTool({
   listedFor: forFreeThread(DELETE_DESCRIPTION),
   schema: z.object({ file: z.string().describe(FILE_DESCRIPTION) }),
   handler: async (args, ctx) => {
-    const dir = memoryDir(ctx.caller)
+    const dir = memoryDir(ctx)
     if (!dir) return toolText(UNAVAILABLE, true)
     const file = args.file.trim()
     if (!memoryFileSchema.safeParse(file).success) return toolText(BAD_FILE, true)
@@ -128,3 +138,11 @@ export const deleteMemoryTool = defineTool({
 })
 
 export const MEMORY_TOOLS = [readMemoryTool, writeMemoryTool, deleteMemoryTool]
+
+const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partagent tes fils libres.'
+
+export const MEMORY_GLOBAL_TOOLS = [
+  globalVariant(readMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
+  globalVariant(writeMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
+  globalVariant(deleteMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),
+]

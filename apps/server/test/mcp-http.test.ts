@@ -135,7 +135,7 @@ test('MCP HTTP : deux clients d un même jeton ne s attendent pas', async (t) =>
     id: 'busy', projectId: 'mine', userId: 'owner', title: 'Au travail', agent: 'claude',
     config: '{}', status: 'running', createdAt: 1, updatedAt: 1,
   }).run()
-  // Le mode global traite ses appels un par un : un seul process ferait attendre le second.
+  // Le projet est un paramètre de l'appel, plus un état de process : rien ne sérialise.
   const started = Date.now()
   const slow = h.call('read_conversation', { id: 'busy', wait_seconds: 4 })
   await new Promise((resolve) => setTimeout(resolve, 300))
@@ -143,6 +143,6 @@ test('MCP HTTP : deux clients d un même jeton ne s attendent pas', async (t) =>
   assert.match(quick.content[0]!.text, /mine/)
   assert.ok(Date.now() - started < 3000, 'list_projects n a pas attendu read_conversation')
   const tokenId = h.db.select().from(apiTokens).all()[0]!.id
-  assert.equal(h.mcp.relay.running(tokenId), 2)
+  assert.equal(h.mcp.relay.running(tokenId), 0, 'le mode global ne lance aucun process')
   assert.match((await slow).content[0]!.text, /Toujours au travail/)
 })

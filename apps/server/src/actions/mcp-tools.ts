@@ -167,7 +167,7 @@ export const listActionsTool = defineTool({
   offered: projectSession,
   schema: z.object({}),
   handler: (_args, ctx) => {
-    const { projectId } = projectScope(ctx.caller)
+    const { projectId } = projectScope(ctx)
     const rows = ctx.app.db
       .select()
       .from(projectActions)

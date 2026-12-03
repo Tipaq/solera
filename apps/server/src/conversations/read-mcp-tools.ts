@@ -2,6 +2,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod4'
 import type { Db } from '@solera/db'
 import { sessionReference } from '@solera/protocol'
+import { globalVariant } from '../mcp/global.js'
 import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
 
 /**
@@ -107,7 +108,7 @@ export const searchHistoryTool = defineTool({
     if (!args.query.trim()) return toolText('Le paramètre `query` est requis.', true)
     const asked = Number.isInteger(args.limit) ? args.limit! : 10
     const limit = Math.min(Math.max(asked, 1), 50)
-    return toolText(renderSearch(args.query, searchHistory(ctx.app.db, projectScope(ctx.caller), args.query, limit)))
+    return toolText(renderSearch(args.query, searchHistory(ctx.app.db, projectScope(ctx), args.query, limit)))
   },
 })
 
@@ -219,7 +220,7 @@ export const readConversationTool = defineTool({
     ),
   }),
   handler: (args, ctx) => {
-    const { projectId } = projectScope(ctx.caller)
+    const { projectId } = projectScope(ctx)
     const id = sessionId(args.id)
     // Le projet est vérifié ici et pas seulement à la recherche : rien n'empêche l'agent de fabriquer un identifiant.
     const conversation = id
@@ -233,3 +234,5 @@ export const readConversationTool = defineTool({
 })
 
 export const CONVERSATION_READ_TOOLS = [searchHistoryTool, readConversationTool]
+
+export const searchHistoryGlobalTool = globalVariant(searchHistoryTool, { project: 'required' })
