@@ -216,6 +216,7 @@ async function main(): Promise<void> {
     issueSources,
     milestones,
     pullRequests,
+    agentRequests,
   )
   push.setLogger(app.log)
   if (orphans > 0) app.log.info({ orphans }, 'pieces jointes orphelines supprimees')

@@ -3,6 +3,7 @@ import { z } from 'zod4'
 import type { ApiTokenRow, UserRow } from '@solera/db'
 import type { McpSessionGrant } from '../agents/mcp-session-tokens.js'
 import type { AppContext } from '../http/context.js'
+import type { AgentRequests } from '../sessions/agent-requests.js'
 
 /**
  * Les outils MCP de Solera tels que le serveur les sert lui-même (ADR 0004).
@@ -63,20 +64,61 @@ export function grantedFamilies(caller: McpCaller, ctx: AppContext): Set<McpFami
 
 export type McpToolResult = CallToolResult
 
+/**
+ * Les services du serveur que les outils appellent. Facultatifs, comme dans les tests qui
+ * ne montent que la route : un outil privé du sien répond comme l'ancien `.mjs` quand le
+ * daemon ne tournait pas.
+ */
+export interface McpServices {
+  agentRequests?: AgentRequests
+}
+
 export interface McpToolContext {
   caller: McpCaller
   app: AppContext
+  services: McpServices
   /** Abandonné quand le client annule ou ferme sa connexion. */
   signal: AbortSignal
 }
+
+/**
+ * Pour quel appelant l'outil est porté. Un même nom peut l'être pour l'un et relayé pour
+ * l'autre, le temps de la migration : le mode global a ses propres descriptions et son
+ * paramètre `project` (#364).
+ */
+export type McpMode = McpCaller['kind']
 
 export interface McpTool<S extends z.ZodObject = z.ZodObject> {
   name: string
   description: string
   family: McpFamily
+  /** `session` par défaut. */
+  mode?: McpMode
+  /**
+   * Ce que la famille ne dit pas : un outil sans objet pour cet appelant (un fil libre,
+   * une session de revue) n'est ni listé ni servi. Retiré plutôt que refusé à l'appel,
+   * comme le faisait `offered` dans le `.mjs`.
+   */
+  offered?: (caller: McpCaller, app: AppContext) => boolean
   schema: S
   handler: (args: z.output<S>, ctx: McpToolContext) => Promise<McpToolResult> | McpToolResult
 }
+
+/**
+ * Ce qu'un paramètre annonce au modèle, quand il accepte plus large que ce qu'il dit :
+ * le schéma de l'ancien `.mjs`, que le portage garde (#359), sur un zod qui laisse le
+ * handler refuser avec ses propres mots.
+ */
+const LISTED_AS = new WeakMap<z.core.$ZodType, z.core.JSONSchema.BaseSchema>()
+
+export function listedAs<T extends z.ZodType>(schema: T, listed: z.core.JSONSchema.BaseSchema): T {
+  LISTED_AS.set(schema, listed)
+  return schema
+}
+
+/** Une session dans un projet : ni un fil libre, ni un jeton d'API. */
+export const projectSession = (caller: McpCaller): boolean =>
+  caller.kind === 'session' && caller.grant.scope.projectId !== null
 
 /** Déclare un outil : l'identité, mais typée, pour que le handler lise ses arguments. */
 export function defineTool<S extends z.ZodObject>(tool: McpTool<S>): McpTool<S> {
@@ -89,30 +131,33 @@ export const toolText = (text: string, isError = false): McpToolResult =>
 /** Ce que `tools/list` annonce d'un outil. */
 export type ListedTool = Tool
 
-/** Les outils portés, filtrés par famille. */
+/** Les outils portés, filtrés par appelant et par famille. */
 export class McpToolCatalog {
-  private readonly byName = new Map<string, McpTool>()
+  private readonly byKey = new Map<string, McpTool>()
 
   constructor(tools: readonly McpTool[]) {
     for (const tool of tools) {
-      if (this.byName.has(tool.name)) throw new Error(`Outil MCP déclaré deux fois : ${tool.name}`)
-      this.byName.set(tool.name, tool)
+      const key = keyOf(tool.mode ?? 'session', tool.name)
+      if (this.byKey.has(key)) throw new Error(`Outil MCP déclaré deux fois : ${tool.name}`)
+      this.byKey.set(key, tool)
     }
   }
 
-  /** Porté, que la famille soit ouverte ou non : un outil porté ne part plus au relais. */
-  has(name: string): boolean {
-    return this.byName.has(name)
+  /** Porté pour cet appelant, ouvert ou non : un outil porté ne part plus au relais. */
+  has(name: string, mode: McpMode): boolean {
+    return this.byKey.has(keyOf(mode, name))
   }
 
-  /** L'outil, si les familles du jeton l'ouvrent. */
-  get(name: string, families: Set<McpFamily>): McpTool | null {
-    const tool = this.byName.get(name)
-    return tool && families.has(tool.family) ? tool : null
+  /** L'outil, si les familles du jeton l'ouvrent et qu'il a un objet pour l'appelant. */
+  get(name: string, caller: McpCaller, families: Set<McpFamily>, app: AppContext): McpTool | null {
+    const tool = this.byKey.get(keyOf(caller.kind, name))
+    return tool && opens(tool, caller, families, app) ? tool : null
   }
 
-  offered(families: Set<McpFamily>): ListedTool[] {
-    return [...this.byName.values()].filter((tool) => families.has(tool.family)).map(listed)
+  offered(caller: McpCaller, families: Set<McpFamily>, app: AppContext): ListedTool[] {
+    return [...this.byKey.values()]
+      .filter((tool) => (tool.mode ?? 'session') === caller.kind && opens(tool, caller, families, app))
+      .map(listed)
   }
 
   async call(tool: McpTool, args: unknown, ctx: McpToolContext): Promise<McpToolResult> {
@@ -122,7 +167,32 @@ export class McpToolCatalog {
   }
 }
 
+const keyOf = (mode: McpMode, name: string) => `${mode}:${name}`
+
+function opens(tool: McpTool, caller: McpCaller, families: Set<McpFamily>, app: AppContext): boolean {
+  return families.has(tool.family) && (tool.offered?.(caller, app) ?? true)
+}
+
 function listed(tool: McpTool): ListedTool {
-  const { $schema: _, ...inputSchema } = z.toJSONSchema(tool.schema, { io: 'input' })
+  const { $schema: _, ...inputSchema } = z.toJSONSchema(tool.schema, { io: 'input', override: plainJsonSchema })
   return { name: tool.name, description: tool.description, inputSchema: { ...inputSchema, type: 'object' } as Tool['inputSchema'] }
+}
+
+/**
+ * Retire du schéma ce que zod y ajoute sans que l'outil l'ait dit : les bornes d'un
+ * entier sûr, et le détail des clés d'un objet libre. Le modèle lit le schéma que l'outil
+ * a écrit, le même que celui de l'ancien `.mjs`.
+ */
+function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodTypes; jsonSchema: z.core.JSONSchema.BaseSchema }): void {
+  if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum
+  if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum
+  if (zodSchema._zod.def.type === 'record') {
+    delete jsonSchema.propertyNames
+    delete jsonSchema.additionalProperties
+  }
+  const listed = LISTED_AS.get(zodSchema)
+  if (listed) {
+    if (listed.type) delete jsonSchema.anyOf
+    Object.assign(jsonSchema, listed)
+  }
 }

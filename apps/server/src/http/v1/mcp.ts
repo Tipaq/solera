@@ -7,7 +7,7 @@ import type { McpSessionTokens } from '../../agents/mcp-session-tokens.js'
 import { bearerSecret } from '../../auth/api-tokens.js'
 import { PORTED_TOOLS } from '../../mcp/catalog.js'
 import { SoleraMcp } from '../../mcp/server.js'
-import { sessionOwner, type McpCaller, type McpTool } from '../../mcp/tools.js'
+import { sessionOwner, type McpCaller, type McpServices, type McpTool } from '../../mcp/tools.js'
 import type { AppContext } from '../context.js'
 import { badRequest } from '../errors.js'
 import { requireScope } from '../require-user.js'
@@ -115,8 +115,9 @@ export function registerMcpRoutes(
   ctx: AppContext,
   tokens: McpSessionTokens,
   tools: readonly McpTool[] = PORTED_TOOLS,
+  services: McpServices = {},
 ): SoleraMcp {
-  const mcp = new SoleraMcp(ctx, app.log, tools)
+  const mcp = new SoleraMcp(ctx, app.log, tools, services)
   mcp.start()
   app.addHook('onClose', async () => mcp.stop())
   tokens.onRevoke((grantIds) => {

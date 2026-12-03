@@ -67,8 +67,9 @@ fois, plus deux qui n'ont d'équivalent que dans l'interface :
 | `reply_session` | Répond à la sollicitation ouverte, dans la forme qu'elle impose (`decision` et `scope` pour une permission, `answers` pour une question, etc.). |
 
 Écrire, interrompre et répondre sont réservés aux sessions du compte, même dans un
-projet partagé, comme dans l'interface et l'API. Ces trois gestes passent par le daemon
-(`agent_requests`, genres `message_session`, `interrupt_session`, `reply_session`).
+projet partagé, comme dans l'interface et l'API. Le serveur sert ces trois gestes
+lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne dans
+`agent_requests`.
 
 ### Ce qui n'est pas proposé
 
@@ -133,7 +134,17 @@ Pendant le portage, un outil que le serveur ne sert pas encore lui-même part à
 qui en a besoin, arrêté à la révocation du jeton ou après trente minutes sans appel.
 Un jeton d'API en tient jusqu'à quatre : le mode global traite ses appels un par un, et
 deux clients du même jeton ne doivent pas s'attendre.
-`mcp/catalog.ts` liste les outils portés.
+`mcp/catalog.ts` liste les outils portés. Un outil se porte pour un appelant, session ou
+jeton d'API (`mode` de `defineTool`) : `send_session_message` est porté en mode global et
+encore relayé pour une session.
+
+Les outils qui passaient par `agent_requests` appellent `AgentRequests.perform`, le même
+traitement que le balayage, sans attendre celui-ci (`mcp/requests.ts`). La ligne n'est
+écrite que pour les genres que la base relit après coup : les demandes qui attendent un
+clic, les lancements (chaîne et cadence) et les projets déclarés (cadence). L'outil rend
+la main au délai qu'avait l'ancien `.mjs` (90 s pour `start_session` et
+`request_review`) ou quand le client abandonne l'appel ; le traitement, lui, va à son
+terme.
 
 L'adresse est celle par laquelle on ouvre Solera. Depuis un autre appareil, c'est
 l'adresse privée de l'instance, Tailscale d'ordinaire ([remote-access.md](remote-access.md)) :
@@ -211,4 +222,5 @@ claude mcp add --scope user solera \
   demandeur sans session.
 - Tests : `apps/server/test/mcp-global.test.ts`, `mcp-http.test.ts`,
   `mcp-session.test.ts` et `mcp-server.test.ts` ; `session-mcp-support.ts` fait passer
-  les tests de portée par le jeton et la route.
+  les tests de portée par le jeton et la route. `mcp-session-tools.test.ts` compare les
+  outils portés à l'ancien `.mjs`, catalogue et réponses, portée par portée.

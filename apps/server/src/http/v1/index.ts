@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { AgentRegistry } from '../../agents/registry.js'
 import type { EventLog } from '../../events/event-log.js'
+import type { AgentRequests } from '../../sessions/agent-requests.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { WebhookService } from '../../webhooks/service.js'
 import type { AppContext } from '../context.js'
@@ -24,9 +25,10 @@ export function registerV1Routes(
   sessions: SessionManager,
   registry: AgentRegistry,
   webhooks: WebhookService,
+  agentRequests?: AgentRequests,
 ): void {
   registerDiscoveryRoutes(app, ctx, registry)
   registerProjectCreationRoutes(app, ctx)
   registerTaskRoutes(app, ctx, log, sessions, registry, webhooks)
-  registerMcpRoutes(app, ctx, sessions.mcpTokens)
+  registerMcpRoutes(app, ctx, sessions.mcpTokens, undefined, { agentRequests })
 }

@@ -306,6 +306,34 @@ const GLOBAL_KINDS = new Set<AgentRequestRow['kind']>([
   'reply_session',
 ])
 
+/**
+ * Les genres dont la ligne survit à l'appel, et qu'un outil servi par le serveur écrit
+ * donc quand même : ceux qui attendent un clic, la chaîne et la cadence des lancements,
+ * la cadence des projets déclarés.
+ */
+const RECORDED_KINDS = new Set<AgentRequestRow['kind']>([...AWAITING_KINDS, 'start_session', 'create_project'])
+
+/** Qui demande, pour une demande qui ne passe pas par la table. */
+export interface AgentRequestOrigin {
+  /** Vide pour un compte sans session (mode global). */
+  conversationId: string
+  projectId: string | null
+  userId: string | null
+}
+
+/** Ce que l'outil rend à l'agent. */
+export interface AgentRequestOutcome {
+  text: string
+  isError: boolean
+}
+
+/** Une demande traitée : son texte, la session née d'un lancement, et ce qui suit l'écriture. */
+interface Settled {
+  text: string
+  launchedId?: string
+  announce?: () => void
+}
+
 /** Les gestes sur une session existante, réservés au mode global. */
 type SessionGesture = 'message_session' | 'interrupt_session' | 'reply_session'
 
@@ -408,6 +436,7 @@ export class AgentRequests {
         .all()
 
       for (const request of pending) {
+        if (this.performing.has(request.id)) continue
         if (request.createdAt < Date.now() - STALE_MS) {
           // Une demande qui attend un clic se ferme aussi : sans `resolved_at`, elle
           // tiendrait pour toujours la place de l'unique demande en attente de la
@@ -416,7 +445,7 @@ export class AgentRequests {
           this.settle(request, "Demande expirée : Solera ne l'a pas traitée à temps.", true)
           continue
         }
-        await this.handle(request)
+        await this.run(request)
       }
 
       this.withdrawOrphans()
@@ -435,118 +464,57 @@ export class AgentRequests {
     }
   }
 
-  private async handle(request: AgentRequestRow): Promise<void> {
+  /**
+   * Traite tout de suite la demande d'un outil MCP que le serveur sert lui-même (ADR 0004),
+   * sans passer par le balayage : même traitement, même texte rendu.
+   *
+   * La ligne n'est écrite que pour les genres dont la base garde la trace après coup
+   * (`RECORDED_KINDS`) ; elle reste hors du balayage tant que l'appel court.
+   */
+  async perform(
+    origin: AgentRequestOrigin,
+    kind: AgentRequestRow['kind'],
+    payload: Record<string, unknown>,
+  ): Promise<AgentRequestOutcome> {
+    const request: AgentRequestRow = {
+      id: randomUUID(),
+      projectId: origin.projectId,
+      conversationId: origin.conversationId,
+      userId: origin.userId,
+      kind,
+      payload: JSON.stringify(payload),
+      createdAt: Date.now(),
+      settledAt: null,
+      result: null,
+      isError: false,
+      launchedConversationId: null,
+      acceptedAt: null,
+      resolvedAt: null,
+      expiresAt: null,
+      answer: null,
+      worktreePath: null,
+    }
+    if (!RECORDED_KINDS.has(kind)) return this.run(request)
+    this.ctx.db.insert(agentRequests).values(request).run()
+    this.performing.add(request.id)
+    try {
+      return await this.run(request)
+    } finally {
+      this.performing.delete(request.id)
+    }
+  }
+
+  /** Les demandes que `perform` traite en ce moment : le balayage ne les reprend pas. */
+  private readonly performing = new Set<string>()
+
+  /** Traite la demande et y écrit le résultat ; une erreur devient le texte rendu à l'agent. */
+  private async run(request: AgentRequestRow): Promise<AgentRequestOutcome> {
     try {
       const payload = JSON.parse(request.payload) as Record<string, unknown>
-      if (request.conversationId === '') {
-        await this.handleGlobal(request, payload)
-        return
-      }
-      // La conversation d'abord, son projet ensuite et seulement pour les genres qui en
-      // ont besoin : un fil libre dépose lui aussi des demandes, et `project_id` est
-      // alors nul des deux côtés. `inProject` et non `eq`, parce que `project_id = NULL`
-      // ne rend jamais vrai en SQL — la demande semblerait venir d'une autre session.
-      const requester = this.ctx.db
-        .select()
-        .from(conversations)
-        .where(and(eq(conversations.id, request.conversationId), inProject(request.projectId)))
-        .get()
-      if (!requester) throw new Refusal("La session qui demande n'existe plus dans ce projet.")
-
-      // Les trois genres qui ne parlent pas d'un projet passent avant qu'on en exige
-      // un : un fil libre en dépose aussi. Les mettre après `requireProject` les lui
-      // refuserait, alors que déclarer un projet est justement ce qu'il a à faire.
-      if (request.kind === 'create_card') {
-        this.settle(request, createCardFor(this.ctx.db, requester, payload), false)
-        return
-      }
-      if (request.kind === 'create_project') {
-        this.settle(request, await this.createProject(request, requester, payload), false)
-        return
-      }
-      if (request.kind === 'move_conversation') {
-        this.settle(request, await this.requestFiling(request, requester, payload), false)
-        return
-      }
-
-      // Avant `requireProject` lui aussi : un fil libre se nomme comme les autres.
-      if (request.kind === 'rename_session') {
-        this.settle(request, this.renameOwnSession(requester, payload), false)
-        return
-      }
-
-      if (request.kind === 'request_decision') {
-        const deposit = this.requestDecision(request, requester, payload)
-        this.settle(request, deposit.text, false)
-        deposit.announce()
-        return
-      }
-
-      const project = this.requireProject(request.projectId)
-      // Après `requireProject`, à la différence des trois ci-dessus : une carte
-      // appartient à un projet, et un fil libre n'a aucun board à proposer de ranger.
-      // C'est aussi pourquoi `request_card_change` n'entre pas dans `FREE_THREAD_TOOLS`.
-      if (request.kind === 'request_card_change') {
-        this.settle(request, await this.requestCardChange(request, requester, project, payload), false)
-        return
-      }
-      if (request.kind === 'request_review' || request.kind === 'submit_review') {
-        if (!this.reviews) throw new Refusal("La revue des PR n'est pas branchée sur cette instance.")
-        this.settle(
-          request,
-          request.kind === 'request_review'
-            ? await this.reviews.request(requester, project, payload)
-            : this.reviews.submit(requester, project, payload),
-          false,
-        )
-        return
-      }
-      if (request.kind === 'move_card') {
-        this.settle(request, this.moveOwnCard(requester, project, payload), false)
-        return
-      }
-      if (request.kind === 'append_card_description') {
-        this.settle(request, appendOwnDescription(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'edit_subtasks') {
-        this.settle(request, editOwnSubtasks(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'promote_subtask') {
-        this.settle(request, promoteOwnSubtask(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'link_card') {
-        this.settle(request, linkOwnConversation(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'relate_cards') {
-        this.settle(request, relateCardsFor(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'propose_cards') {
-        this.settle(request, this.proposeCards(request, requester, project, payload), false)
-        return
-      }
-      if (request.kind === 'start_session') {
-        const { text, launchedId } = await this.startSession(request, requester, project, payload)
-        this.settle(request, text, false, launchedId)
-      } else if (request.kind === 'schedule_task') {
-        this.settle(request, await this.scheduleTask(requester, project, payload), false)
-      } else if (request.kind === 'create_worktree') {
-        this.settle(request, await this.createWorktreeFor(requester, project, payload), false)
-      } else if (request.kind === 'list_worktrees') {
-        this.settle(request, await this.listWorktrees(requester, project), false)
-      } else if (request.kind === 'register_action') {
-        this.settle(request, this.registerAction(requester, project, payload), false)
-      } else if (request.kind === 'remove_action') {
-        this.settle(request, await this.removeAction(requester, payload), false)
-      } else if (request.kind === 'run_action') {
-        this.settle(request, await this.runAction(requester, project, payload), false)
-      } else {
-        this.settle(request, await this.listModels(requester, project, payload), false)
-      }
+      const done = request.conversationId === '' ? await this.handleGlobal(request, payload) : await this.dispatch(request, payload)
+      this.settle(request, done.text, false, done.launchedId ?? null)
+      done.announce?.()
+      return { text: done.text, isError: false }
     } catch (err) {
       if (!(err instanceof Refusal) && !(err instanceof HttpError)) {
         this.logger?.warn({ err, request: request.id, kind: request.kind }, 'demande d’agent en échec')
@@ -554,8 +522,93 @@ export class AgentRequests {
       // Un rangement refusé d'entrée n'attend plus rien : sans cette clôture il tiendrait
       // indéfiniment la place de l'unique demande en attente de la conversation.
       if (AWAITS_CLICK.has(request.kind)) this.closeFiling(request.id)
-      this.settle(request, describeHttpError(err), true)
+      const text = describeHttpError(err)
+      this.settle(request, text, true)
+      return { text, isError: true }
     }
+  }
+
+  /** Une demande d'une session, ou d'un fil libre. */
+  private async dispatch(request: AgentRequestRow, payload: Record<string, unknown>): Promise<Settled> {
+    // La conversation d'abord, son projet ensuite et seulement pour les genres qui en
+    // ont besoin : un fil libre dépose lui aussi des demandes, et `project_id` est
+    // alors nul des deux côtés. `inProject` et non `eq`, parce que `project_id = NULL`
+    // ne rend jamais vrai en SQL — la demande semblerait venir d'une autre session.
+    const requester = this.ctx.db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, request.conversationId), inProject(request.projectId)))
+      .get()
+    if (!requester) throw new Refusal("La session qui demande n'existe plus dans ce projet.")
+
+    // Les trois genres qui ne parlent pas d'un projet passent avant qu'on en exige
+    // un : un fil libre en dépose aussi. Les mettre après `requireProject` les lui
+    // refuserait, alors que déclarer un projet est justement ce qu'il a à faire.
+    if (request.kind === 'create_card') {
+      return { text: createCardFor(this.ctx.db, requester, payload) }
+    }
+    if (request.kind === 'create_project') {
+      return { text: await this.createProject(request, requester, payload) }
+    }
+    if (request.kind === 'move_conversation') {
+      return { text: await this.requestFiling(request, requester, payload) }
+    }
+
+    // Avant `requireProject` lui aussi : un fil libre se nomme comme les autres.
+    if (request.kind === 'rename_session') {
+      return { text: this.renameOwnSession(requester, payload) }
+    }
+
+    if (request.kind === 'request_decision') {
+      const deposit = this.requestDecision(request, requester, payload)
+      return { text: deposit.text, announce: () => deposit.announce() }
+    }
+
+    const project = this.requireProject(request.projectId)
+    // Après `requireProject`, à la différence des trois ci-dessus : une carte
+    // appartient à un projet, et un fil libre n'a aucun board à proposer de ranger.
+    // C'est aussi pourquoi `request_card_change` n'entre pas dans `FREE_THREAD_TOOLS`.
+    if (request.kind === 'request_card_change') {
+      return { text: await this.requestCardChange(request, requester, project, payload) }
+    }
+    if (request.kind === 'request_review' || request.kind === 'submit_review') {
+      if (!this.reviews) throw new Refusal("La revue des PR n'est pas branchée sur cette instance.")
+      return {
+        text:
+          request.kind === 'request_review'
+            ? await this.reviews.request(requester, project, payload)
+            : this.reviews.submit(requester, project, payload),
+      }
+    }
+    if (request.kind === 'move_card') {
+      return { text: this.moveOwnCard(requester, project, payload) }
+    }
+    if (request.kind === 'append_card_description') {
+      return { text: appendOwnDescription(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'edit_subtasks') {
+      return { text: editOwnSubtasks(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'promote_subtask') {
+      return { text: promoteOwnSubtask(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'link_card') {
+      return { text: linkOwnConversation(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'relate_cards') {
+      return { text: relateCardsFor(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'propose_cards') {
+      return { text: this.proposeCards(request, requester, project, payload) }
+    }
+    if (request.kind === 'start_session') return await this.startSession(request, requester, project, payload)
+    if (request.kind === 'schedule_task') return { text: await this.scheduleTask(requester, project, payload) }
+    if (request.kind === 'create_worktree') return { text: await this.createWorktreeFor(requester, project, payload) }
+    if (request.kind === 'list_worktrees') return { text: await this.listWorktrees(requester, project) }
+    if (request.kind === 'register_action') return { text: this.registerAction(requester, project, payload) }
+    if (request.kind === 'remove_action') return { text: await this.removeAction(requester, payload) }
+    if (request.kind === 'run_action') return { text: await this.runAction(requester, project, payload) }
+    return { text: await this.listModels(requester, project, payload) }
   }
 
   /**
@@ -567,32 +620,24 @@ export class AgentRequests {
    * sont des propositions qui attendent le clic d'une personne, et l'appelant est cette
    * personne.
    */
-  private async handleGlobal(request: AgentRequestRow, payload: Record<string, unknown>): Promise<void> {
+  private async handleGlobal(request: AgentRequestRow, payload: Record<string, unknown>): Promise<Settled> {
     const requester = this.principal(request)
     if (!GLOBAL_KINDS.has(request.kind)) {
       throw new Refusal("Cet outil n'existe que dans une session Solera : hors session, il n'y a personne à qui proposer ce geste.")
     }
     if (request.kind === 'message_session' || request.kind === 'interrupt_session' || request.kind === 'reply_session') {
-      this.settle(request, await this.actOnSession(request.kind, requester, payload), false)
-      return
+      return { text: await this.actOnSession(request.kind, requester, payload) }
     }
 
     const project = this.requireProject(request.projectId)
     if (project.archivedAt !== null || (project.ownerId !== requester.userId && project.visibility !== 'shared')) {
       throw new Refusal("Ce projet n'existe pas pour ce compte. list_projects donne ceux qu'il voit.")
     }
-    if (request.kind === 'start_session') {
-      const { text, launchedId } = await this.startSession(request, requester, project, payload)
-      this.settle(request, text, false, launchedId)
-    } else if (request.kind === 'create_card') {
-      this.settle(request, createCardFor(this.ctx.db, requester, payload), false)
-    } else if (request.kind === 'schedule_task') {
-      this.settle(request, await this.scheduleTask(requester, project, payload), false)
-    } else if (request.kind === 'list_worktrees') {
-      this.settle(request, await this.listWorktrees(requester, project), false)
-    } else {
-      this.settle(request, await this.listModels(requester, project, payload), false)
-    }
+    if (request.kind === 'start_session') return await this.startSession(request, requester, project, payload)
+    if (request.kind === 'create_card') return { text: createCardFor(this.ctx.db, requester, payload) }
+    if (request.kind === 'schedule_task') return { text: await this.scheduleTask(requester, project, payload) }
+    if (request.kind === 'list_worktrees') return { text: await this.listWorktrees(requester, project) }
+    return { text: await this.listModels(requester, project, payload) }
   }
 
   /**

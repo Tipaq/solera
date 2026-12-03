@@ -9,7 +9,7 @@ import type { Config } from '../src/config.js'
 import { registerAuthHooks } from '../src/http/auth-hooks.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerMcpRoutes } from '../src/http/v1/mcp.js'
-import type { McpTool } from '../src/mcp/tools.js'
+import type { McpServices, McpTool } from '../src/mcp/tools.js'
 
 /**
  * Le chemin qu'emprunte le CLI d'une session pour joindre le serveur MCP de Solera :
@@ -36,6 +36,7 @@ export async function mcpApp(
   databasePath: string,
   tokens = new McpSessionTokens(),
   tools?: readonly McpTool[],
+  services?: McpServices,
 ) {
   const app = Fastify()
   await app.register(cookie)
@@ -47,7 +48,7 @@ export async function mcpApp(
   } as unknown as Config
   registerAuthHooks(app, { db, config }, tokens)
   registerErrorHandler(app)
-  const mcp = registerMcpRoutes(app, { db, config }, tokens, tools)
+  const mcp = registerMcpRoutes(app, { db, config }, tokens, tools, services)
   t.after(() => app.close())
   return { app, tokens, mcp }
 }

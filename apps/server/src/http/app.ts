@@ -15,6 +15,7 @@ import type { EventLog } from '../events/event-log.js'
 import type { PushService } from '../push/push-service.js'
 import type { Notifications } from '../notifications/dispatcher.js'
 import type { Decisions } from '../decisions/decisions.js'
+import type { AgentRequests } from '../sessions/agent-requests.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import type { TerminalManager } from '../terminals/terminal-manager.js'
 import { registerTerminalHub } from '../ws/terminal-hub.js'
@@ -141,6 +142,8 @@ export async function buildApp(
   issues?: IssueSources,
   milestones?: MilestoneRuns,
   pullRequests?: ProjectPullRequests,
+  /** Les demandes des agents, que les outils MCP portés appellent sans passer par la table. */
+  agentRequests?: AgentRequests,
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: {
@@ -247,7 +250,7 @@ export async function buildApp(
   registerJournalRoutes(app, ctx)
   registerUserRoutes(app, ctx)
   registerApiTokenRoutes(app, ctx, registry)
-  registerV1Routes(app, ctx, log, sessions, registry, webhooks)
+  registerV1Routes(app, ctx, log, sessions, registry, webhooks, agentRequests)
   registerAttachmentRoutes(app, attachments, ctx)
   registerArtifactRoutes(app, new ArtifactStore(ctx.db, ctx.config.paths.artifacts), ctx)
   registerPushRoutes(app, push)
