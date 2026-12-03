@@ -21,6 +21,7 @@ export function SuggestList<T>({
   id,
   empty,
   footer,
+  optionLabel,
   variant = 'floating',
   className,
   onPick,
@@ -33,6 +34,8 @@ export function SuggestList<T>({
   label: string
   /** Donné, chaque option reçoit `${id}-${index}`, pour l'`aria-activedescendant` du champ. */
   id?: string
+  /** Le nom de l'option pour un lecteur d'écran, quand son texte en dit plus que lui. */
+  optionLabel?: (item: T) => string
   /** Dit à la place de la liste quand elle est vide ; sans lui, rien ne s'affiche. */
   empty?: ReactNode
   /** Une ligne sous les options : un raccourci, une liste tronquée. */
@@ -77,6 +80,7 @@ export function SuggestList<T>({
             id={id ? `${id}-${index}` : undefined}
             role="option"
             aria-selected={index === active}
+            aria-label={optionLabel?.(item)}
             tabIndex={-1}
             // `onMouseDown` : un `onClick` laisserait d'abord le champ perdre le focus,
             // ce qui referme la liste avant que le choix soit pris en compte.

@@ -98,7 +98,7 @@ export function QuickOpen({ scope, workspaceLabel, open, onOpenChange, onSelect 
         }} />
       <IconButton label={t('editor.quickOpen.close')} onClick={() => onOpenChange(false)}><X size={16} /></IconButton>
     </div>
-    <SuggestList id={id} variant="inline" items={entries} active={index} itemKey={(path) => path} label={t('editor.quickOpen.results')}
+    <SuggestList id={id} variant="inline" items={entries} active={index} itemKey={(path) => path} optionLabel={(path) => path} label={t('editor.quickOpen.results')}
       className="min-h-0 px-2 pb-2" onPick={choose} onHover={setActive}>
       {(path) => <>
         <img src={fileIconUrl(baseName(path), false)} alt="" className="size-4 shrink-0" />

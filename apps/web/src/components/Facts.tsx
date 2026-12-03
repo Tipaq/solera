@@ -30,12 +30,12 @@ export function FactList({
   )
 }
 
-/** Une paire de `FactList`. La valeur peut porter un badge ou un lien : elle s'aligne au centre. */
+/** Une paire de `FactList`. */
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
       <dt className="text-ink-faint">{label}</dt>
-      <dd className="flex min-w-0 items-center break-words text-ink">{children}</dd>
+      <dd className="min-w-0 break-words text-ink">{children}</dd>
     </>
   )
 }
