@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { Config, MCPStatus, PermissionConfig } from '@solera/opencode-bindings'
 import type { McpServer, McpServerState, McpServerStatus, OpencodeConfig } from '@solera/protocol'
+import { BUILTIN_MCP_SERVER_ID, BUILTIN_MCP_TOOL_TIMEOUT_SEC } from '../mcp-builtin.js'
 
 /**
  * Traduction d'une configuration de conversation vers celle d'opencode.
@@ -41,7 +42,12 @@ function toMcpEntry(server: McpServer): McpEntry {
   // opencode ne distingue pas `http` de `sse` : il essaie l'un puis l'autre. `oauth`
   // coupé, sans quoi il tente une découverte OAuth sur un serveur dont Solera fournit
   // déjà les en-têtes.
-  return { type: 'remote', url: transport.url, headers: transport.headers, oauth: false, enabled: true }
+  const entry: McpEntry = { type: 'remote', url: transport.url, headers: transport.headers, oauth: false, enabled: true }
+  // Sans `timeout`, un appel d'outil s'arrête à 60 s, le défaut du SDK MCP qu'opencode
+  // emploie (1.19.3), et les outils du serveur intégré attendent parfois plus. La même
+  // valeur borne aussi la connexion et `tools/list` (30 s sinon) : sans effet pour un
+  // serveur local qui répond.
+  return server.id === BUILTIN_MCP_SERVER_ID ? { ...entry, timeout: BUILTIN_MCP_TOOL_TIMEOUT_SEC * 1000 } : entry
 }
 
 /**

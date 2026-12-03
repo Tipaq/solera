@@ -3,7 +3,7 @@ import type {
   ThreadStartParams,
 } from '@solera/codex-bindings/v2'
 import type { McpServer, McpServerState, McpServerStatus } from '@solera/protocol'
-import { BUILTIN_MCP_SERVER_ID } from '../mcp-builtin.js'
+import { BUILTIN_MCP_SERVER_ID, BUILTIN_MCP_TOOL_TIMEOUT_SEC } from '../mcp-builtin.js'
 
 /**
  * Traduction du registre Solera vers la configuration que Codex accepte, et retour.
@@ -29,19 +29,25 @@ type ConfigValue = NonNullable<ThreadConfig[string]>
 export function toCodexThreadConfig(servers: McpServer[]): ThreadConfig {
   const entries = servers.map((server): [string, ConfigValue] => {
     const { transport } = server
-    // Nommer sa session passe sans accord, comme chez Claude : le daemon protège le
-    // titre de l'utilisateur. Seul cet outil, et seulement du serveur intégré.
-    const naming =
-      server.id === BUILTIN_MCP_SERVER_ID ? { tools: { rename_session: { approval_mode: 'approve' } } } : {}
+    // Réglages du seul serveur intégré. Nommer sa session passe sans accord, comme chez
+    // Claude : le daemon protège le titre de l'utilisateur. Et ses outils attendent
+    // parfois plus d'une minute (`read_conversation` avec `wait_seconds`).
+    const builtinSettings =
+      server.id === BUILTIN_MCP_SERVER_ID
+        ? {
+            tools: { rename_session: { approval_mode: 'approve' } },
+            tool_timeout_sec: BUILTIN_MCP_TOOL_TIMEOUT_SEC,
+          }
+        : {}
     if (transport.type === 'stdio') {
       return [
         server.name,
-        { command: transport.command, args: transport.args, env: transport.env, ...naming },
+        { command: transport.command, args: transport.args, env: transport.env, ...builtinSettings },
       ]
     }
     // Codex ne distingue pas `http` de `sse` en configuration : il déduit le transport
     // de la présence d'une URL.
-    return [server.name, { url: transport.url, http_headers: transport.headers, ...naming }]
+    return [server.name, { url: transport.url, http_headers: transport.headers, ...builtinSettings }]
   })
 
   return { mcp_servers: Object.fromEntries(entries) }

@@ -74,6 +74,13 @@ le vrai runner.
 `model/list` renvoie `gpt-6.1-sol` par défaut ; le catalogue reste lu dynamiquement.
 Les bindings sont vérifiés contre ce même binaire, isolé du CLI de production.
 
+Un appel d'outil MCP est coupé au bout de `tool_timeout_sec`, qui vaut 300 s par défaut
+dans le code de 0.163.0 (`DEFAULT_TOOL_TIMEOUT`, `codex-rs/codex-mcp/src/rmcp_client.rs`),
+et non les 60 s qu'annonce sa documentation. Solera le pose quand même à 180 s pour son
+serveur intégré (`BUILTIN_MCP_TOOL_TIMEOUT_SEC`), au-dessus des 120 s du pont, dans la
+surcharge `mcp_servers` de `thread/start` et `thread/resume`. Les serveurs du registre
+gardent le défaut.
+
 ## Steer pendant la réponse
 
 Depuis 0.162.1, `instant_interrupt` est actif par défaut : `turn/steer` coupe la
