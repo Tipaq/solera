@@ -35,6 +35,7 @@ export async function mcpApp(t: TestContext, db: Db, databasePath: string, token
   const config = {
     paths: { database: databasePath, memory: '' },
     mcp: { agentMemory: true },
+    server: { port: 0 },
     sessionCookie: 'solera_session_test',
   } as unknown as Config
   registerAuthHooks(app, { db, config }, tokens)

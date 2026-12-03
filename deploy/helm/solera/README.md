@@ -120,8 +120,9 @@ through the `exec` API. The chart does not create that namespace; it needs:
 
 `Tipaq/server-infra` (`kubernetes/apps/solera/envs/`) is a worked example, with the
 quota, network policy and admission rules that keep agents from reaching more.
-A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
-in CI and name it in `image`.
+A `devcontainer.json` that builds an image (`build`, `features`) is refused until it is
+prebuilt in CI and named in `customizations.solera.image`: see
+[Prebuild a dev container in CI](../../../docs/devcontainer-prebuild.md).
 
 With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
 each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine
@@ -132,6 +133,11 @@ the account, ingress to the pods from the operator's namespace, and the tag in t
 `tagOwners` of the tailnet ACL, owned by the operator's tag (`"tag:solera-dev":
 ["tag:k8s-operator"]`), with an ACL rule that opens it to the devices that preview
 (their ports, or `*`). A device outside that rule is refused.
+
+## Move an existing instance in
+
+To bring sessions, cards, memory and repositories over from another machine, see
+[Move an instance to another machine](../../../docs/moving.md#into-a-kubernetes-pod).
 
 ## Upgrade
 

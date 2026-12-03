@@ -365,7 +365,7 @@ export function registerProjectRoutes(
     return {
       repository: own ? relative(project.workspacePath, own) : null,
       managed: kept,
-      template: defaultDevcontainerJson(project.name, project.workspacePath),
+      template: defaultDevcontainerJson(project.name, project.workspacePath, environments.pods !== null),
       compose: usesCompose(own ? readFileSync(own, 'utf8') : kept),
       confinedServices: project.confinedServices,
     }

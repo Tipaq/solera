@@ -43,6 +43,15 @@ Deux endroits où « sillage » subsiste légitimement, et qu'on ne touche pas :
   fichier de migration ou son contenu change les empreintes et casse toute base existante.
 - `LICENSE` — le copyright de l'auteur original.
 
+## Toutes les plateformes à la fois
+
+Solera tourne sur Linux et WSL (`install.sh`, systemd utilisateur), sur Windows et macOS
+(application de bureau), dans Docker (dev containers) et dans Kubernetes (chart Helm,
+home server de Tim). Une fonction ajoutée pour une cible ne retire rien aux autres :
+elle passe derrière un contrat commun (`EnvironmentProvider`, par exemple) ou se détecte
+à l'exécution, et le comportement existant reste celui par défaut ailleurs. Un réglage
+qui n'a de sens que sur une cible se cache sur les autres, il ne casse pas.
+
 ## L'interface a une référence, et une seule
 
 **Le design system vit dans son propre dépôt, [`Tipaq/solera-ds`](https://github.com/Tipaq/solera-ds),
@@ -133,12 +142,11 @@ le construit à part, par `pnpm build:catalog`.
 rien de tout cela n'existe plus dans le code. Le design system le remplace sur le sujet
 du design, et §12.6 doit y renvoyer.
 
-## Les trois instances de la machine
+## Les instances de la machine
 
 | port | quoi | données |
 | --- | --- | --- |
 | 7517 | Solera stable (service systemd, build) | `~/.local/share/solera` |
-| 7417 | Solera dev (`scripts/dev.sh`, `tsx watch`) + vite sur 5417 | `~/.local/share/solera-dev` |
 | 7317 | **Sillage installé — le produit de Marl, gardé pour suivre son travail en utilisateur** | `~/.local/share/sillage` |
 
 **Ne jamais toucher à `~/.local/share/sillage`.** Ce n'est pas notre produit, et les
@@ -147,10 +155,12 @@ arrêtée et `disable` depuis le 2026-10-10, à la demande de Tim, pour rendre s
 reste de la machine ; `systemctl --user enable --now sillage.service` la ramène, et c'est
 la seule chose à faire sur elle sans qu'il le demande.
 
-Les deux instances de Solera sont des unités systemd utilisateur, `solera` et
-`solera-dev`, dans `~/.config/systemd/user/`. `solera-dev` est écrite à la main — port
-7417, données dans `~/.local/share/solera-dev`, et elle lance `pnpm dev` depuis le
-worktree. `solera.service` vient de `deploy/solera.service.tmpl` et correspond, à
+Solera stable est l'unité systemd utilisateur `solera`, dans `~/.config/systemd/user/`.
+L'instance de dev permanente (`solera-dev`, port 7417) a été retirée le 2026-12-01 : le
+développement de Solera part sur le home server (carte #320), et `scripts/dev.sh` se lance
+à la demande. Le Solera du serveur, en k3s, se joint par
+https://solera.taildd6425.ts.net (Tailscale) ou https://solera.tipaq.dev (Teleport).
+`solera.service` vient de `deploy/solera.service.tmpl` et correspond, à
 substitution des placeholders près, à ce que `install.sh` rendrait aujourd'hui.
 
 Cette ligne a dit jusqu'au 2026-10-14 qu'`install.sh` « écraserait le service de
@@ -249,8 +259,8 @@ Le dev se lance par `scripts/dev.sh`, et seulement par lui : les variables
 Ne jamais lancer `pnpm dev` à la main avec un environnement improvisé — c'est comme ça
 qu'on finit avec une instance dont la configuration ne survit pas au redémarrage.
 
-**Un paquet du workspace qui change demande `pnpm install` puis `systemctl --user
-restart solera-dev`.** Le `vite` d'une instance ouverte depuis des jours garde en cache
+**Un paquet du workspace qui change demande `pnpm install` puis un redémarrage de
+`scripts/dev.sh`.** Le `vite` d'une instance ouverte depuis des jours garde en cache
 la version pré-optimisée d'un paquet lié et sert alors un mélange d'ancien et de neuf.
 Le symptôme ne ressemble pas à sa cause : `does not provide an export named 'Tabs'` sur
 un `@solera/ui` qui exporte bien `Tabs`, par exemple.

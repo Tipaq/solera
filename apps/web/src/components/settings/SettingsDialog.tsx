@@ -16,6 +16,7 @@ import { useVersionInfo } from '../../lib/system'
 import { useMediaQuery } from '../../lib/viewport'
 import { UpdateDot } from '../UpdateDot'
 import { SETTINGS_GROUPS, visibleSections } from './sections'
+import { ArtifactsSettingsPage } from '../../routes/ArtifactsSettingsPage'
 import { AboutSection } from '../../routes/AboutSection'
 import { AccountSection } from '../../routes/AccountSection'
 import { AgentsSettingsPage } from '../../routes/AgentsSettingsPage'
@@ -58,6 +59,7 @@ const CONTENT: Record<SettingsSectionId, () => ReactNode> = {
   consignes: InstructionsSettingsPage,
   skills: SkillLibrarySettingsPage,
   sessions: SessionsAndArchivingSection,
+  artefacts: ArtifactsSettingsPage,
   acces: AccessSection,
   secrets: SecretsSettingsPage,
   savoir: VaultSettingsPage,

@@ -9,6 +9,7 @@ import {
   Library,
   LockKeyhole,
   Mic,
+  Package,
   Palette,
   Plug,
   ShieldCheck,
@@ -123,6 +124,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     labelKey: 'settings.section.activity',
     descriptionKey: 'settings.section.activity.description',
     icon: <Cpu size={16} />,
+    adminOnly: true,
+  },
+  {
+    id: 'artefacts',
+    group: 'server',
+    labelKey: 'settings.section.artifacts',
+    descriptionKey: 'settings.section.artifacts.description',
+    icon: <Package size={16} />,
     adminOnly: true,
   },
   {

@@ -1,0 +1,1 @@
+ALTER TABLE `worktrees` ADD `revived_at` integer;

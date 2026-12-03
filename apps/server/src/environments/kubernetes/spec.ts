@@ -22,38 +22,55 @@ export interface PodDevcontainer {
   /** Peut citer `${containerEnv:NOM}`, résolu au premier lancement contre l'environnement du conteneur. */
   remoteEnv: Record<string, string>
   forwardPorts: number[]
+  /** L'image vient de `customizations.solera.image` : la CI la repousse sous le même nom. */
+  prebuilt: boolean
 }
+
+/** D'où vient le `devcontainer.json`, pour dire quoi faire quand il construit. */
+export interface DevcontainerSource {
+  /** Celui que Solera garde hors du dépôt : aucune CI ne le voit. */
+  managed: boolean
+  /** Le dépôt sur GitHub, `owner/repo`, pour nommer l'image à préconstruire ; null sinon. */
+  githubRepository: string | null
+}
+
+/** Le modèle de workflow qui préconstruit un dev container, et ce qu'il faut ajouter au dépôt. */
+const PREBUILD_GUIDE_URL = 'https://github.com/Tipaq/solera/blob/main/docs/devcontainer-prebuild.md'
 
 /**
  * Ce que le fournisseur « pod » sait démarrer d'un `devcontainer.json` (ADR 0002) : une
- * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) ou compose
- * (`dockerComposeFile`) se préconstruit en CI ; le cluster ne fait que tirer l'image.
+ * image toute faite. Ce qui construit (`build`, `dockerFile`, `features`) se préconstruit
+ * en CI (#313), et l'image poussée se nomme dans `customizations.solera.image` : le même
+ * fichier garde sa construction, que le CLI `devcontainer` fait toujours hors du cluster,
+ * et le pod tire l'image. Ce qui compose (`dockerComposeFile`) n'est pas encore servi.
  *
  * `workspaceFolder` n'est pas lu : le projet se monte au même chemin que dans Solera,
  * pour que les liens git de ses worktrees restent valides (ADR 0002). Un
  * `devcontainer.json` qui écrit `/workspaces/<nom>` en dur ne le trouvera pas là.
  */
-export function podDevcontainerOf(configuration: unknown, workspacePath: string): PodDevcontainer {
+export function podDevcontainerOf(
+  configuration: unknown,
+  workspacePath: string,
+  source: DevcontainerSource = { managed: false, githubRepository: null },
+): PodDevcontainer {
   const config = (configuration ?? {}) as Record<string, unknown>
-  const prebuild = 'Build its image in CI (devcontainers/ci) and name it in "image": the cluster only pulls images, it does not build them.'
-  if (config.build !== undefined || config.dockerFile !== undefined) {
-    throw new ContainerRefusal('devcontainer_prebuild', `This devcontainer.json builds its image from a Dockerfile. ${prebuild}`)
-  }
-  if (isNonEmpty(config.features)) {
-    throw new ContainerRefusal('devcontainer_prebuild', `This devcontainer.json adds features to its image. ${prebuild}`)
-  }
   if (config.dockerComposeFile !== undefined) {
     throw new ContainerRefusal(
       'devcontainer_prebuild',
       'This devcontainer.json starts docker-compose services, which the cluster does not run yet: give it an "image" without "dockerComposeFile".',
     )
   }
-  if (typeof config.image !== 'string' || config.image.trim() === '') {
+  const prebuilt = prebuiltImageOf(config)
+  const builds = config.build !== undefined || config.dockerFile !== undefined ? 'dockerfile' : isNonEmpty(config.features) ? 'features' : null
+  if (builds && !prebuilt) throw new ContainerRefusal('devcontainer_prebuild', prebuildAdvice(builds, source))
+  const image = prebuilt ?? (typeof config.image === 'string' ? config.image.trim() : '')
+  if (image === '') {
     throw new ContainerRefusal('devcontainer_prebuild', 'This devcontainer.json names no "image" for the pod.')
   }
   const user = typeof config.remoteUser === 'string' ? config.remoteUser : typeof config.containerUser === 'string' ? config.containerUser : null
   return {
-    image: config.image.trim(),
+    image,
+    prebuilt: prebuilt !== null,
     user,
     containerEnv: substitutedEnv(config.containerEnv, workspacePath),
     remoteEnv: substitutedEnv(config.remoteEnv, workspacePath),
@@ -61,6 +78,43 @@ export function podDevcontainerOf(configuration: unknown, workspacePath: string)
       (port): port is number => Number.isInteger(port) && (port as number) > 0 && (port as number) < 65536,
     ),
   }
+}
+
+/** L'image préconstruite, nommée dans `customizations.solera.image` ; null sans elle. */
+function prebuiltImageOf(config: Record<string, unknown>): string | null {
+  const customizations = config.customizations as { solera?: { image?: unknown } } | undefined
+  const image = customizations?.solera?.image
+  return typeof image === 'string' && image.trim() !== '' ? image.trim() : null
+}
+
+/** Le refus d'un `devcontainer.json` qui construit : ce qu'il faut ajouter, et où. */
+function prebuildAdvice(builds: 'dockerfile' | 'features', source: DevcontainerSource): string {
+  const what = builds === 'dockerfile' ? 'builds its image from a Dockerfile' : 'adds features to its image'
+  if (source.managed) {
+    return (
+      `The devcontainer.json Solera keeps for this project ${what}, and the cluster only pulls images. ` +
+      'Remove "build" and "features" and pick a ready-made image with the tools (mcr.microsoft.com/devcontainers/…), ' +
+      `or add a .devcontainer to the repository and prebuild it in CI: ${PREBUILD_GUIDE_URL}`
+    )
+  }
+  const image = source.githubRepository ? prebuiltImageNameOf(source.githubRepository) : 'ghcr.io/<owner>/<repo>-devcontainer'
+  return (
+    `This devcontainer.json ${what}, and the cluster only pulls images. Prebuild it in CI: ` +
+    `add the workflow of ${PREBUILD_GUIDE_URL} as .github/workflows/devcontainer.yml, ` +
+    `then name the image it pushes in the devcontainer.json: "customizations": { "solera": { "image": "${image}" } }. ` +
+    'Outside the cluster, Docker keeps building it locally.'
+  )
+}
+
+/** L'image que le workflow type pousse pour un dépôt GitHub : ghcr veut des minuscules. */
+export function prebuiltImageNameOf(githubRepository: string): string {
+  return `ghcr.io/${githubRepository.toLowerCase()}-devcontainer`
+}
+
+/** `owner/repo` d'une URL de dépôt GitHub (https ou ssh) ; null pour une autre forge. */
+export function githubRepositoryOf(remoteUrl: string): string | null {
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remoteUrl.trim())
+  return match ? `${match[1]}/${match[2]}` : null
 }
 
 function isNonEmpty(value: unknown): boolean {
@@ -176,7 +230,10 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
         {
           name: POD_CONTAINER,
           image: plan.devcontainer.image,
-          imagePullPolicy: 'IfNotPresent',
+          // Une image préconstruite prend la règle de Kubernetes : `latest`, ou pas de tag,
+          // se retire à chaque pod, pour qu'une image repoussée par la CI arrive. Les
+          // autres restent en cache, sans dépendre du registre à chaque démarrage.
+          ...(plan.devcontainer.prebuilt ? {} : { imagePullPolicy: 'IfNotPresent' }),
           command: ['/bin/sh', '-c', 'echo Container started; trap "exit 0" TERM INT; while :; do sleep 86400 & wait $!; done'],
           workingDir: plan.workspace.mount.mountPath,
           env: Object.entries(plan.devcontainer.containerEnv).map(([name, value]) => ({ name, value })),
