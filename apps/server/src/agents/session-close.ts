@@ -26,3 +26,35 @@ export function journalDeath(ctx: Pick<RunnerContext, 'emit'>, error: ErrorEvent
     console.error('solera: fin de session non journalisée', err)
   }
 }
+
+/**
+ * Le process du CLI est mort sans qu'on le lui demande : clore ce qui attend une
+ * réponse, passer en erreur pour que le gestionnaire libère la session, et le dire au
+ * journal avec la fin de stderr, qui dit pourquoi. Le prochain message repartira en
+ * reprise : la panne est donc rattrapable.
+ *
+ * Chaque runner en avait sa copie, et elles avaient dérivé : la fin de stderr n'était
+ * jointe que par Grok, et Claude marquait la panne irrattrapable.
+ */
+export function reportUnexpectedExit(
+  ctx: Pick<RunnerContext, 'emit' | 'setStatus'>,
+  turn: { stop(): void },
+  message: string,
+): void {
+  turn.stop()
+  // Le statut avant le journal : une écriture refusée ne doit pas laisser la
+  // conversation en `running` alors que le process est déjà mort.
+  ctx.setStatus('error')
+  journalDeath(ctx, {
+    type: 'error',
+    code: 'runner_failed',
+    message,
+    recoverable: true,
+  })
+}
+
+/** Ce que dit la mort d'un process : son code, et les dernières lignes de stderr. */
+export function unexpectedExitMessage(what: string, code: number | null, stderrTail: string): string {
+  const tail = stderrTail.trim().split('\n').slice(-3).join('\n')
+  return `${what} stopped unexpectedly (code ${code ?? 'unknown'})${tail ? `: ${tail}` : '.'}`
+}

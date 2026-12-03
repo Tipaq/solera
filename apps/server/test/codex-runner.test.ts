@@ -3,7 +3,8 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { DEFAULT_CODEX_CONFIG, soleraEventSchema } from '@solera/protocol'
-import { CodexRunner, INTERRUPT_GRACE_MS } from '../src/agents/codex/runner.js'
+import { CodexRunner } from '../src/agents/codex/runner.js'
+import { TURN_CLOSE_GRACE_MS } from '../src/agents/turn.js'
 import { runnerFixture, asyncMessage, context, done, fixture, itemEvent } from './codex-support.js'
 
 test('questions Astra interactives, non bloquantes et encore répondables après la fin du tour', async (t) => {
@@ -281,7 +282,7 @@ test('une interruption restée sans réponse referme le tour à l’échéance, 
   t.mock.timers.enable({ apis: ['setTimeout'] })
   await f.runner.interrupt()
   assert.equal(f.events.filter((event) => event.type === 'turn.completed').length, 0)
-  t.mock.timers.tick(INTERRUPT_GRACE_MS)
+  t.mock.timers.tick(TURN_CLOSE_GRACE_MS)
   // Le web ne retombe que sur `turn.completed` : un simple passage à `idle` laissait
   // le fil « en cours ».
   const completed = f.events.filter((event) => event.type === 'turn.completed')

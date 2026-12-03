@@ -26,12 +26,13 @@ import {
 } from '@solera/protocol'
 import { AcpClient, AcpRpcError } from '../acp/client.js'
 import { CLIENT_INFO } from '../codex/client-info.js'
-import { PendingInteractions } from '../interactions.js'
+import type { PendingInteractions } from '../interactions.js'
+import { TurnGuard, toStopReason } from '../turn.js'
 import { failedStatuses } from '../mcp-registry.js'
 import { describeOutgoingMessage } from '../outgoing.js'
 import { fileUrlInside, toWorkspacePath } from '../paths.js'
 import { agentProcessEnv } from '../process-env.js'
-import { journalDeath } from '../session-close.js'
+import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { ToolDurations } from '../tool-durations.js'
 import type {
   AgentRunner,
@@ -99,8 +100,6 @@ const USD_PER_TICK = 1e-10
  */
 const SESSION_OPEN_TIMEOUT_MS = 180_000
 
-/** Délai accordé à Grok pour clore un tour annulé avant de forcer la fin. */
-const CANCEL_GRACE_MS = 15_000
 
 /**
  * Suites proposées à la validation d'un plan. Grok repasse de lui-même en mode
@@ -189,6 +188,8 @@ export class GrokRunner implements AgentRunner {
   private launched: GrokLaunch | null = null
   /** Serveurs MCP avec lesquels la session a été ouverte. */
   private launchedMcp = ''
+  private readonly ctx: RunnerContext
+  private readonly turn: TurnGuard
   private readonly interactions: PendingInteractions
   private readonly durations = new ToolDurations()
 
@@ -219,7 +220,6 @@ export class GrokRunner implements AgentRunner {
    * le garde-fou a clos son tour et qu'un autre a commencé : elle ne doit clore que le sien.
    */
   private turnSeq = 0
-  private cancelWatchdog: NodeJS.Timeout | null = null
   /**
    * Accords « pour la session », tenus par Solera. L'option `allow_always` de Grok peut
    * devenir une règle permanente dans `~/.grok`, valable pour tous les projets : un accord
@@ -245,10 +245,12 @@ export class GrokRunner implements AgentRunner {
     return this.config
   }
 
-  constructor(private readonly ctx: RunnerContext) {
+  constructor(ctx: RunnerContext) {
+    this.turn = new TurnGuard(ctx)
+    this.ctx = this.turn.context
+    this.interactions = this.turn.interactions
     this.conversationId = ctx.conversationId
     this.config = ctx.config as GrokConfig
-    this.interactions = new PendingInteractions(ctx)
   }
 
   private launchFor(config: GrokConfig): GrokLaunch {
@@ -415,22 +417,14 @@ export class GrokRunner implements AgentRunner {
     const wasStarted = this.sessionId !== null
     this.turnActive = false
     this.compacting = null
-    this.clearCancelWatchdog()
+    this.turn.disarm()
     // Les appels ouverts se referment dans le fil avec la fin de session (`session.ended`),
     // comme chez les autres CLI ; ici, il reste à ne plus les attendre.
     this.forgetTurnState()
     // Mort pendant le démarrage : `start()` échoue et le gestionnaire remonte l'erreur.
     if (!wasStarted) return
 
-    this.interactions.expireAll()
-    this.ctx.setStatus('error')
-    const tail = stderr.trim().split('\n').slice(-3).join('\n')
-    journalDeath(this.ctx, {
-      type: 'error',
-      code: 'runner_failed',
-      message: `grok agent stopped unexpectedly (code ${code ?? 'unknown'})${tail ? ` : ${tail}` : '.'}`,
-      recoverable: true,
-    })
+    reportUnexpectedExit(this.ctx, this.turn, unexpectedExitMessage('grok agent', code, stderr))
   }
 
   // ─── Flux entrant ────────────────────────────────────────────────────────────
@@ -955,18 +949,13 @@ export class GrokRunner implements AgentRunner {
   private endTurn(stopReason: string, usage: PromptUsage | undefined, raw: unknown, turn: number): void {
     if (!this.turnActive || turn !== this.turnSeq) return
     this.turnActive = false
-    this.clearCancelWatchdog()
     this.closeText()
-    for (const [id] of this.tools) {
-      this.ctx.emit({ type: 'tool.completed', toolCallId: id, output: 'Tool execution aborted', isError: true, durationMs: this.durations.stop(id) })
-    }
+    for (const [id] of this.tools) this.durations.stop(id)
     this.forgetTurnState()
-    this.interactions.expireAll()
 
-    this.ctx.emit(
-      {
-        type: 'turn.completed',
-        stopReason: stopReason === 'end_turn' ? 'completed' : stopReason === 'cancelled' ? 'interrupted' : stopReason,
+    this.turn.complete({
+      stopReason: toStopReason(stopReason),
+      totals: {
         costUsd: (usage?.costUsdTicks ?? 0) * USD_PER_TICK,
         // `inputTokens` compte le cache chez Grok, qui le détaille à part : le journal,
         // lui, sépare les deux comme pour les autres CLI.
@@ -976,7 +965,7 @@ export class GrokRunner implements AgentRunner {
         cacheCreationTokens: usage?.cacheCreationTokens ?? 0,
       },
       raw,
-    )
+    })
     this.ctx.setStatus('idle')
   }
 
@@ -986,16 +975,13 @@ export class GrokRunner implements AgentRunner {
       this.ctx.setStatus('idle')
       return
     }
-    // Une demande en attente bloque le tour : Grok la laisse tomber à l'annulation, et
-    // la réponse « annulée » qu'elle recevra ici ne change plus rien.
-    this.interactions.expireAll()
     this.client.notify('session/cancel', { sessionId: this.sessionId })
     // La réponse au `session/prompt` (`cancelled`) clôt le tour. Le garde-fou couvre le
-    // cas où elle ne vient jamais.
-    this.clearCancelWatchdog()
+    // cas où elle ne vient jamais. Une demande en attente bloque le tour : Grok la
+    // laisse tomber à l'annulation, et la réponse « annulée » qu'elle reçoit du
+    // garde-fou ne change plus rien.
     const turn = this.turnSeq
-    this.cancelWatchdog = setTimeout(() => this.endTurn('cancelled', undefined, null, turn), CANCEL_GRACE_MS)
-    this.cancelWatchdog.unref()
+    this.turn.interrupted(() => this.endTurn('cancelled', undefined, null, turn))
   }
 
   /** Ce que le runner retient des appels d'un tour, à oublier quand il se clôt. */
@@ -1003,11 +989,6 @@ export class GrokRunner implements AgentRunner {
     this.tools.clear()
     this.silentTools.clear()
     this.elicitations.clear()
-  }
-
-  private clearCancelWatchdog(): void {
-    if (this.cancelWatchdog) clearTimeout(this.cancelWatchdog)
-    this.cancelWatchdog = null
   }
 
   /**
@@ -1124,10 +1105,9 @@ export class GrokRunner implements AgentRunner {
   }
 
   async stop(): Promise<void> {
-    this.clearCancelWatchdog()
     const client = this.client
     this.client = null
-    this.interactions.expireAll()
+    this.turn.stop()
     client?.close()
   }
 }

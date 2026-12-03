@@ -1,8 +1,6 @@
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { EnvironmentProvider } from '../../environments/provider.js'
-
-/** Ce que la queue du stderr garde, comme le SDK pour un processus qu'il lance lui-même. */
-const STDERR_TAIL_CHARS = 2_000
+import { StderrTail } from '../stderr-tail.js'
 
 export interface ClaudeSpawner {
   /** À passer au SDK en `spawnClaudeCodeProcess`. */
@@ -27,21 +25,21 @@ export function claudeSpawner(
   environment: EnvironmentProvider,
   onStderr: (data: string) => void,
 ): ClaudeSpawner {
-  let tail = ''
+  const tail = new StderrTail()
   return {
     spawn: ({ command, args, cwd, env, signal }) => {
-      tail = ''
+      tail.reset()
       const child = environment.spawn({ command, args, cwd, env, signal })
       child.stderr.setEncoding('utf8')
       child.stderr.on('data', (data: string) => {
-        tail = (tail + data).slice(-STDERR_TAIL_CHARS)
+        tail.push(data)
         onStderr(data)
       })
       return child
     },
     explain: (err) => {
       const error = err instanceof Error ? err : new Error(String(err))
-      const stderr = tail.trim()
+      const stderr = tail.toString().trim()
       if (!stderr || error.message.includes(stderr)) return error
       // La forme du SDK quand il lance le CLI lui-même.
       const explained = new Error(`${error.message}. stderr: ${stderr}`, { cause: error })
