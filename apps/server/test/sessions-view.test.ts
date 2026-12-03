@@ -38,6 +38,7 @@ function row(id: string, fields: Partial<SessionRow> = {}): SessionRow {
     agent: 'claude',
     project: nimbus,
     state: 'done',
+    status: 'idle',
     branch: null,
     cardNumber: null,
     pinned: false,
@@ -59,13 +60,13 @@ test("l'attente prime sur tout : la session réclame une réponse", () => {
 })
 
 test('une erreur ou une interruption est une session en erreur', () => {
-  assert.equal(sessionState({ status: 'error', busy: false, cardColumn: null }), 'error')
-  assert.equal(sessionState({ status: 'interrupted', busy: false, cardColumn: 'review' }), 'error')
+  assert.equal(sessionState({ status: 'error', busy: false, cardColumn: null }), 'broken')
+  assert.equal(sessionState({ status: 'interrupted', busy: false, cardColumn: 'review' }), 'broken')
 })
 
 test('une session qui travaille travaille, même si sa carte est à relire', () => {
-  assert.equal(sessionState({ status: 'running', busy: false, cardColumn: 'review' }), 'running')
-  assert.equal(sessionState({ status: 'idle', busy: true, cardColumn: null }), 'running')
+  assert.equal(sessionState({ status: 'running', busy: false, cardColumn: 'review' }), 'working')
+  assert.equal(sessionState({ status: 'idle', busy: true, cardColumn: null }), 'working')
 })
 
 test('au repos, une carte en colonne « à vérifier » met la session à relire', () => {
@@ -110,7 +111,7 @@ test('les lignes : sans les fils des tâches planifiées, avec leur projet, leur
   })
   assert.deepEqual(ids(rows), ['a', 'b', 'd', 'e'])
   const [a, b, d, e] = rows as [SessionRow, SessionRow, SessionRow, SessionRow]
-  assert.equal(a.state, 'running', 'le statut vivant prime sur celui de la liste')
+  assert.equal(a.state, 'working', 'le statut vivant prime sur celui de la liste')
   assert.equal(a.branch, 'feat/12-carte')
   assert.equal(a.cardNumber, 12)
   assert.equal(a.path, '/p/p1/c/a')
@@ -138,7 +139,7 @@ test("l'adresse se lit : projet, recherche, état, portée, agent, période, ép
     new URLSearchParams('projet=p1,none&q=radar&etat=attend,erreur&portee=archivees&agent=codex&periode=semaine&epinglees=1&tri=nom'),
   )
   assert.deepEqual([...read.filters.projects], ['p1', 'none'])
-  assert.deepEqual([...read.filters.states], ['awaiting', 'error'])
+  assert.deepEqual([...read.filters.states], ['awaiting', 'broken'])
   assert.deepEqual([...read.filters.agents], ['codex'])
   assert.equal(read.filters.period, 'week')
   assert.equal(read.filters.pinned, true)
@@ -160,7 +161,7 @@ test('une valeur inconnue est ignorée, pas reportée en filtre vide', () => {
 test("l'écriture garde les autres paramètres et tait les valeurs par défaut", () => {
   const written = writeSessionQuery(
     new URLSearchParams('vue=projet&q=ancien'),
-    query({ search: '', filters: filters({ projects: new Set(['p2']), states: new Set(['running']) }) }),
+    query({ search: '', filters: filters({ projects: new Set(['p2']), states: new Set(['working']) }) }),
   )
   assert.equal(written.get('vue'), 'projet')
   assert.equal(written.get('projet'), 'p2')
@@ -250,10 +251,10 @@ test('Récentes : les épinglées d’abord, puis la plus récente', () => {
 test("Ce qui t'attend : le rang de l'état, puis la date", () => {
   const rows = [
     row('fini', { state: 'done', at: 9 }),
-    row('travaille', { state: 'running', at: 8 }),
+    row('travaille', { state: 'working', at: 8 }),
     row('attend-vieux', { state: 'awaiting', at: 1 }),
     row('relire', { state: 'review', at: 7 }),
-    row('erreur', { state: 'error', at: 6 }),
+    row('erreur', { state: 'broken', at: 6 }),
     row('attend', { state: 'awaiting', at: 5 }),
   ]
   assert.deepEqual(ids(sortSessions(rows, 'attente')), ['attend', 'attend-vieux', 'erreur', 'relire', 'travaille', 'fini'])
@@ -329,8 +330,8 @@ test('Par projet : un groupe par projet dans l’ordre des lignes, « Sans proje
 test("Par état : quatre colonnes, l'erreur rangée avec ce qui t'attend", () => {
   const columns = byState([
     row('a', { state: 'awaiting' }),
-    row('e', { state: 'error' }),
-    row('r', { state: 'running' }),
+    row('e', { state: 'broken' }),
+    row('r', { state: 'working' }),
     row('v', { state: 'review' }),
     row('d', { state: 'done' }),
   ])
@@ -374,7 +375,7 @@ test('Un geste en masse va au bout et rend les échecs, sans s’arrêter au pre
 })
 
 test('Lignes affichées : ni les groupes repliés de « Par projet », ni le reste d’une colonne coupée de « Par état »', () => {
-  const rows = [row('a1', { project: atlas }), row('n1'), row('n2'), row('w1', { state: 'awaiting' }), row('w2', { state: 'error' })]
+  const rows = [row('a1', { project: atlas }), row('n1'), row('n2'), row('w1', { state: 'awaiting' }), row('w2', { state: 'broken' })]
   assert.deepEqual(ids(displayedRows(rows, { view: 'liste', folded: new Set(['p1']), unfolded: new Set(), limit: 1 })), ids(rows), 'La Liste montre tout')
   assert.deepEqual(ids(displayedRows(rows, { view: 'projet', folded: new Set(['p1']), unfolded: new Set(), limit: 1 })), ['a1'])
   assert.deepEqual(ids(displayedRows(rows, { view: 'etat', folded: new Set(), unfolded: new Set(), limit: 1 })), ['w1', 'a1'])

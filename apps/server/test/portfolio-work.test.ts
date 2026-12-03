@@ -46,7 +46,7 @@ const tree = (over: Partial<TreeFields> = {}): TreeRow => {
 const root = (over: Partial<TreeFields> = {}) => tree({ key: 'root', root: true, id: null, name: 'main', branch: 'main', state: 'root', ...over })
 const merged = (key: string, over: Partial<TreeFields> = {}) => tree({ key, id: key, branch: key, path: key, state: 'merged', unmergedCommits: false, ...over })
 const waiting = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'awaiting' as const }]
-const running = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'running' as const }]
+const running = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'working' as const }]
 
 const branch = (name: string, over: Partial<BranchInfo> = {}): BranchInfo => ({
   key: `branche:${name}`,
