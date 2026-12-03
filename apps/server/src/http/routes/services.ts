@@ -10,6 +10,7 @@ import type {
 } from '@solera/protocol'
 import { eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
+import { canSeeProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
 import { controlServiceApp, scanServiceApps, type ServiceApp } from '../../services/apps.js'
@@ -78,7 +79,7 @@ export function registerServiceRoutes(
       // Une conversation sans projet appartient à qui l'a ouverte : ce qu'elle lance est
       // à lui, et n'est pas une origine inconnue réservée à l'admin.
       const free = !project && conversation?.projectId === null && conversation.userId === userId
-      if (!free && (project ? project.ownerId !== userId && project.visibility !== 'shared' : !isAdmin)) return null
+      if (!free && (project ? !canSeeProject(project, userId) : !isAdmin)) return null
       const linked = conversation && conversation.projectId === (project?.id ?? null) ? conversation : null
       return { project: project ?? null, conversation: linked ?? null }
     }

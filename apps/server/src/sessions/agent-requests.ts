@@ -80,6 +80,7 @@ import { resolveParent, setToClarify } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import { inheritedConfig } from '../conversations/config-inheritance.js'
+import { canSeeProject } from '../projects/scope.js'
 import { acceptCardFiling, acceptDraft, acceptFiling, type AcceptDeps } from './request-accept.js'
 import { adoptSessionTitle } from '../conversations/title.js'
 import { moveConversation, planSessionCarry } from '../conversations/move.js'
@@ -630,7 +631,7 @@ export class AgentRequests {
     }
 
     const project = this.requireProject(request.projectId)
-    if (project.archivedAt !== null || (project.ownerId !== requester.userId && project.visibility !== 'shared')) {
+    if (project.archivedAt !== null || !canSeeProject(project, requester.userId)) {
       throw new Refusal("Ce projet n'existe pas pour ce compte. list_projects donne ceux qu'il voit.")
     }
     if (request.kind === 'start_session') return await this.startSession(request, requester, project, payload)
@@ -1542,7 +1543,7 @@ export class AgentRequests {
     // demander de ranger dans un projet qu'il ne voit pas n'aurait aucun sens.
     if (
       !destination ||
-      (destination.ownerId !== target.userId && destination.visibility !== 'shared')
+      !canSeeProject(destination, target.userId)
     ) {
       throw new Refusal(`Aucun projet « ${destinationId} » où ranger cette conversation.`)
     }

@@ -8,7 +8,7 @@ import type {
   PullRequestMergeResultDto,
 } from '@solera/protocol'
 import { readGitStatus } from '../../git.js'
-import { visibilityFilter, visibleProject } from '../../projects/scope.js'
+import { requireVisibleProject, visibilityFilter, visibleProject } from '../../projects/scope.js'
 import { ForgeError, type Forge } from '../../reviews/forge.js'
 import { PullRequestNotReady, mergeReadyPullRequest } from '../../reviews/merge.js'
 import { BranchPrMissing, mergeBranchPullRequest } from '../../reviews/parent-pr.js'
@@ -39,8 +39,7 @@ export function registerPullRequestRoutes(
   app.get('/api/projects/:id/pull-requests', async (request): Promise<ProjectPullRequestListDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = visibleProject(ctx, id, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (!(await readGitStatus(project.workspacePath))) {
       return { available: false, fetchedAt: Date.now(), pullRequests: [] }
     }
@@ -80,8 +79,7 @@ export function registerPullRequestRoutes(
   app.post('/api/projects/:id/pull-requests/:number/merge', async (request): Promise<PullRequestMergeResultDto> => {
     const user = requireUser(request)
     const { id, number } = request.params as { id: string; number: string }
-    const project = visibleProject(ctx, id, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (project.ownerId !== user.id) {
       throw forbidden('pull_request_merge_forbidden', 'Only the project owner can merge a pull request.')
     }
@@ -109,7 +107,7 @@ export function registerPullRequestRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const card = ctx.db.select().from(cards).where(eq(cards.id, id)).get()
-    const project = card ? visibleProject(ctx, card.projectId, user.id) : null
+    const project = card ? visibleProject(ctx.db, card.projectId, user.id) : null
     if (!card || !project) throw notFound('card_not_found', 'Card not found.')
     if (project.ownerId !== user.id) {
       throw forbidden('pull_request_merge_forbidden', 'Only the project owner can merge a pull request.')

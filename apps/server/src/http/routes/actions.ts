@@ -25,11 +25,11 @@ import {
 } from '../../actions/actions.js'
 import { runDetails } from '../../actions/runs.js'
 import { readSuggestions, withoutExisting } from '../../actions/suggestions.js'
+import { requireVisibleProject, visibilityFilter } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { AppContext } from '../context.js'
 import { conflict, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
-import { visibilityFilter, visibleProject } from '../../projects/scope.js'
 
 /**
  * Actions de projet.
@@ -45,15 +45,9 @@ export function registerActionRoutes(
   sessions: SessionManager,
   runner: ActionRunner,
 ): void {
-  const guardProject = (projectId: string, userId: string) => {
-    const project = visibleProject(ctx, projectId, userId)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    return project
-  }
-
   const guardAction = (actionId: string, userId: string) => {
     const action = loadAction(ctx.db, actionId)
-    const project = guardProject(action.projectId, userId)
+    const project = requireVisibleProject(ctx.db, action.projectId, userId)
     return { action, project }
   }
 
@@ -97,7 +91,7 @@ export function registerActionRoutes(
   app.post('/api/projects/:id/actions', async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    guardProject(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
     const body = createProjectActionBodySchema.parse(request.body)
     const row = createAction(ctx.db, id, body, null)
     return reply.status(201).send(await runner.toDto(row))
@@ -107,7 +101,7 @@ export function registerActionRoutes(
   app.get('/api/projects/:id/actions/suggestions', async (request): Promise<ActionSuggestion[]> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = guardProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     return withoutExisting(await readSuggestions(project.workspacePath), listActionRows(ctx.db, [id]))
   })
 
@@ -115,7 +109,7 @@ export function registerActionRoutes(
   app.post('/api/projects/:id/actions/try', async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = guardProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     const { conversationId, ...attempt } = tryProjectActionBodySchema.parse(request.body ?? {})
     const base = baseDir(id, project.workspacePath, { conversationId })
     return reply.status(201).send(await runner.tryCommand(id, attempt, base, conversationId ?? null, user.id))

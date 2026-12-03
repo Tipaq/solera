@@ -56,6 +56,7 @@ import {
   setToClarify,
   syncParentColumn,
 } from '../../cards/tree.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import type { AppContext } from '../context.js'
 import { badRequest, conflict, forbidden, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
@@ -74,19 +75,10 @@ const SEARCH_LIMIT = 20
  * conversations rattachées et l'état de merge dans git, tous deux hors de cette table.
  */
 export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store: AttachmentStore): void {
-  const loadProject = (projectId: string, userId: string): ProjectRow => {
-    const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== userId && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
-    return project
-  }
-
   const loadCard = (cardId: string, userId: string): { card: CardRow; project: ProjectRow } => {
     const card = ctx.db.select().from(cards).where(eq(cards.id, cardId)).get()
     if (!card) throw notFound('card_not_found', 'Card not found.')
-    return { card, project: loadProject(card.projectId, userId) }
+    return { card, project: requireVisibleProject(ctx.db, card.projectId, userId) }
   }
 
   /**
@@ -386,7 +378,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
   app.get('/api/projects/:id/cards', async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    loadProject(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select()
@@ -454,7 +446,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { q } = request.query as { q?: string }
-    loadProject(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     const query = (q ?? '').trim()
     const rows = ctx.db
@@ -482,7 +474,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createCardBodySchema.parse(request.body)
-    loadProject(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     const { parentId, dueAt, milestone, ...fields } = body
     const row = createCard(ctx.db, id, user.id, fields, { parentId, dueAt, milestone })

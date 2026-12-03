@@ -17,13 +17,13 @@ import {
   type LocalSkillListDto,
 } from '@solera/protocol'
 import { z } from 'zod'
+import { requireVisibleProject, visibleProject } from '../../projects/scope.js'
 import { readSkillArchive } from '../../skill-library/archive.js'
 import { scanLocalSkills } from '../../skill-library/local-scan.js'
 import type { SkillLibrary } from '../../skill-library/store.js'
 import type { AppContext } from '../context.js'
 import { badRequest, forbidden, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
-import { visibleProject } from '../../projects/scope.js'
 
 /**
  * Bibliothèque de skills, livrée aux CLI comme des skills natifs.
@@ -41,12 +41,12 @@ export function registerSkillLibraryRoutes(
   ctx: AppContext,
   library: SkillLibrary,
 ): void {
-  const { requireVisibleProject, assertCanWrite, requireSkill } = skillAccess(ctx, library)
+  const { assertCanWrite, requireSkill } = skillAccess(ctx, library)
 
   app.get('/api/skill-library', async (request): Promise<LibrarySkillListDto> => {
     const user = requireUser(request)
     const { projectId } = request.query as { projectId?: string }
-    if (projectId) requireVisibleProject(projectId, user)
+    if (projectId) requireVisibleProject(ctx.db, projectId, user.id)
     return { skills: library.list(projectId ?? null), enabled: ctx.config.skills.library }
   })
 
@@ -158,7 +158,7 @@ export function registerSkillLibraryRoutes(
     scanLocalSkills({
       home: user.isAdmin ? homedir() : null,
       codexHome: process.env.CODEX_HOME || null,
-      workspace: projectId ? requireVisibleProject(projectId, user).workspacePath : null,
+      workspace: projectId ? requireVisibleProject(ctx.db, projectId, user.id).workspacePath : null,
     })
 
   app.get('/api/skill-library/local', async (request): Promise<LocalSkillListDto> => {
@@ -191,18 +191,12 @@ export function registerSkillLibraryRoutes(
  * projet, qui écrit dans une portée, qui voit un skill.
  */
 export function skillAccess(ctx: AppContext, library: SkillLibrary) {
-  const requireVisibleProject = (projectId: string, user: UserRow) => {
-    const project = visibleProject(ctx, projectId, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    return project
-  }
-
   const assertCanWrite = (user: UserRow, scope: LibrarySkillScope, projectId: string | null): void => {
     if (scope === 'global') {
       if (!user.isAdmin) throw forbidden('admin_only', 'Administrators only.')
       return
     }
-    const project = requireVisibleProject(projectId ?? '', user)
+    const project = requireVisibleProject(ctx.db, projectId ?? '', user.id)
     if (project.ownerId !== user.id) {
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
     }
@@ -211,13 +205,13 @@ export function skillAccess(ctx: AppContext, library: SkillLibrary) {
   /** Un skill de projet invisible pour l'appelant n'existe pas, plutôt qu'interdit. */
   const requireSkill = (params: unknown, user: UserRow): LibrarySkillRow => {
     const row = library.row((params as { id: string }).id)
-    if (row.scope === 'project' && !visibleProject(ctx, row.projectId ?? '', user.id)) {
+    if (row.scope === 'project' && !visibleProject(ctx.db, row.projectId ?? '', user.id)) {
       throw notFound('skill_not_found', 'Unknown skill.')
     }
     return row
   }
 
-  return { requireVisibleProject, assertCanWrite, requireSkill }
+  return { assertCanWrite, requireSkill }
 }
 
 /**

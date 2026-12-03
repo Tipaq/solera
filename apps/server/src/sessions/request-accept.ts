@@ -21,6 +21,7 @@ import { recordCardMove } from '../cards/moves.js'
 import { resolveParent, writeCardParent } from '../cards/tree.js'
 import type { Config } from '../config.js'
 import type { EventLog } from '../events/event-log.js'
+import { canSeeProject } from '../projects/scope.js'
 import { DESCRIPTION_MAX, subtaskLabels, subtasksAddedNote } from './card-gestures.js'
 import {
   describeCardFilingOutcome,
@@ -109,7 +110,7 @@ export function acceptFiling(
     .from(projects)
     .where(eq(projects.id, filing.projectId))
     .get()
-  if (!destination || (destination.ownerId !== userId && destination.visibility !== 'shared')) {
+  if (!destination || !canSeeProject(destination, userId)) {
     return impossible('project_not_found')
   }
 

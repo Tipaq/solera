@@ -13,10 +13,10 @@ import {
 } from '@solera/protocol'
 import { credentialEnv } from '../../git-credential/helper.js'
 import { impactOf, perform, readStashDetails, readWriteState, serialized, UndoJournal, type FailedBranch } from '../../git-write.js'
-import { visibleProject } from '../../projects/scope.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import { triageBranchCleanup } from '../../worktrees/branch-cleanup.js'
 import type { AppContext } from '../context.js'
-import { badRequest, conflict, forbidden, notFound } from '../errors.js'
+import { badRequest, conflict, forbidden } from '../errors.js'
 import { requireUser } from '../require-user.js'
 import { workspaceScopes } from './workspace-scopes.js'
 import type { WorktreeStatusService } from '../../worktrees/status-service.js'
@@ -230,8 +230,7 @@ export function registerGitActionRoutes(
     const { id } = request.params as { id: string }
     const parsed = branchCleanupBodySchema.safeParse(request.body)
     if (!parsed.success) throw badRequest('bad_branch_cleanup', parsed.error.issues[0]?.message ?? 'Invalid branch list.')
-    const project = visibleProject(ctx, id, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (project.ownerId !== user.id) throw forbidden('branch_delete_forbidden', 'Only the project owner can delete branches.')
     const repo = project.workspacePath
 

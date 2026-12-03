@@ -16,6 +16,7 @@ import {
   type ScheduledTaskDto,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../../agents/registry.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import { checkStateDir, runCheck } from '../../scheduler/check.js'
 import type { TaskScheduler } from '../../scheduler/task-scheduler.js'
 import {
@@ -47,14 +48,6 @@ export function registerScheduleRoutes(
   registry: AgentRegistry,
   tasks: TaskScheduler,
 ): void {
-  const loadProject = (projectId: string, userId: string) => {
-    const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project || (project.ownerId !== userId && project.visibility !== 'shared')) {
-      throw notFound('project_not_found', 'Project not found.')
-    }
-    return project
-  }
-
   const assertAdmin = (userId: string) => {
     const user = ctx.db.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId)).get()
     if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
@@ -65,7 +58,7 @@ export function registerScheduleRoutes(
     if (!task) throw notFound('schedule_not_found', 'Scheduled task not found.')
     // Sans projet, il n'y a pas de propriétaire de projet pour partager l'écriture :
     // reste le créateur de la tâche, et lui seul.
-    const owner = task.projectId === null ? null : loadProject(task.projectId, userId).ownerId
+    const owner = task.projectId === null ? null : requireVisibleProject(ctx.db, task.projectId, userId).ownerId
     if (task.userId !== userId && owner !== userId) {
       throw forbidden('schedule_write_forbidden', 'Only the task creator or the project owner can change it.')
     }
@@ -101,7 +94,7 @@ export function registerScheduleRoutes(
     user: UserRow,
     target: { scope: ScheduleScope; projectId?: string },
   ): { project: ProjectRow | null; directory: string | null } => {
-    if (target.scope === 'project') return { project: loadProject(target.projectId!, user.id), directory: null }
+    if (target.scope === 'project') return { project: requireVisibleProject(ctx.db, target.projectId!, user.id), directory: null }
     if (target.scope === 'instance') assertAdmin(user.id)
     if (target.scope === 'none') return { project: null, directory: null }
     return { project: null, directory: placeDirectory(ctx.db, ctx.config, target.scope) }
@@ -149,7 +142,7 @@ export function registerScheduleRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createScheduledTaskBodySchema.parse(request.body)
-    return reply.status(201).send(await create(user, loadProject(id, user.id), 'project', body))
+    return reply.status(201).send(await create(user, requireVisibleProject(ctx.db, id, user.id), 'project', body))
   })
 
   /** Création depuis la page Planifiées : dans un projet, le vault, l'instance ou nulle part. */
@@ -204,7 +197,7 @@ export function registerScheduleRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = testScheduleCheckBodySchema.parse(request.body)
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     const task = body.taskId ? loadWritable(body.taskId, user.id) : null
     if (task && task.projectId !== project.id) throw notFound('schedule_not_found', 'Scheduled task not found.')
     return runCheck(body.script, {

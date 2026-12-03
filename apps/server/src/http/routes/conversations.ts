@@ -49,7 +49,6 @@ import { createConversation } from '../../conversations/create.js'
 import { overridesFor, patchOverrides, readOverrides } from '../../conversations/config-inheritance.js'
 import { moveConversation } from '../../conversations/move.js'
 import { conversationVisibleTo } from '../../conversations/scope.js'
-import { visibilityFilter } from '../../projects/scope.js'
 import {
   buildHandoff,
   clampHandoffTokens,
@@ -57,6 +56,7 @@ import {
   readHandoffItems,
 } from '../../conversations/handoff.js'
 import { conversationMetrics } from '../../conversations/metrics.js'
+import { requireVisibleProject, visibilityFilter } from '../../projects/scope.js'
 import { pendingPromptOf } from '../v1/task-view.js'
 import type { WebhookService } from '../../webhooks/service.js'
 import {
@@ -294,11 +294,7 @@ export function registerConversationRoutes(
     const { id } = request.params as { id: string }
     const includeArchived = (request.query as { archived?: string }).archived === '1'
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== user.id && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select({
@@ -352,11 +348,7 @@ export function registerConversationRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== user.id && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select({ id: conversations.id, status: conversations.status })
@@ -421,11 +413,7 @@ export function registerConversationRoutes(
       throw badRequest('config_agent_mismatch', 'The configuration does not match the selected CLI.')
     }
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== user.id && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     if (body.worktreeId) assertWorktreeBelongs(ctx, id, body.worktreeId)
     if (body.cardId) {
@@ -1032,11 +1020,7 @@ export function registerConversationRoutes(
     const conversation = await loadWritable(id, user.id)
 
     if (body.projectId !== null) {
-      const project = ctx.db.select().from(projects).where(eq(projects.id, body.projectId)).get()
-      if (!project) throw notFound('project_not_found', 'Project not found.')
-      if (project.ownerId !== user.id && project.visibility !== 'shared') {
-        throw notFound('project_not_found', 'Project not found.')
-      }
+      requireVisibleProject(ctx.db, body.projectId, user.id)
     }
 
     const result = await moveConversation(ctx, sessions, log, conversation, body.projectId)

@@ -8,6 +8,7 @@ import { conversations, projects, worktrees, type ConversationRow, type Db } fro
 import { MAX_UPLOAD_BYTES, type SchedulePlace, type TreeEntryDto } from '@solera/protocol'
 import type { Config } from './config.js'
 import { HttpError, badRequest, notFound } from './http/errors.js'
+import { canSeeProject, requireVisibleProject } from './projects/scope.js'
 import { vaultRoot } from './settings/app-settings.js'
 import { directoryGone, markWorktreeGone, workingDirectoryMissing } from './worktrees/gone.js'
 
@@ -45,7 +46,7 @@ export function conversationWorkspace(db: Db, conversationId: string, userId: st
 
   if (!row) throw notFound('conversation_not_found', 'Conversation not found.')
   if (row.conversation.projectId === null) throw noWorkspace()
-  if (row.ownerId !== userId && row.visibility !== 'shared') {
+  if (!canSeeProject(row, userId)) {
     throw notFound('conversation_not_found', 'Conversation not found.')
   }
   const cwd = resolveConversationCwd(db, row.conversation)
@@ -73,11 +74,7 @@ export function noWorkspace(): HttpError {
  * `conversationWorkspace` pour le panneau en vue projet, où aucun fil n'existe.
  */
 export function projectWorkspace(db: Db, projectId: string, userId: string): string {
-  const row = db.select().from(projects).where(eq(projects.id, projectId)).get()
-  if (!row || (row.ownerId !== userId && row.visibility !== 'shared')) {
-    throw notFound('project_not_found', 'Project not found.')
-  }
-  return row.workspacePath
+  return requireVisibleProject(db, projectId, userId).workspacePath
 }
 
 /**
@@ -95,7 +92,7 @@ export function worktreeWorkspace(db: Db, worktreeId: string, userId: string): s
     .innerJoin(projects, eq(projects.id, worktrees.projectId))
     .where(eq(worktrees.id, worktreeId))
     .get()
-  if (!row || (row.ownerId !== userId && row.visibility !== 'shared')) {
+  if (!row || !canSeeProject(row, userId)) {
     throw notFound('worktree_not_found', 'Worktree not found.')
   }
   const { worktree } = row
