@@ -41,7 +41,7 @@ sous-commande.
 | Plan (`plan`) | `session/set_mode` `plan` ; Grok soumet le plan par `_x.ai/exit_plan_mode` et repasse en `default` | oui |
 | Recherche web | `--disable-web-search` | relance |
 | Bibliothèque de skills | `--plugin-dir` par racine ; `_x.ai/plugins/reload` après une écriture | relance pour l'interrupteur |
-| Serveurs MCP du registre, serveur de Solera | `mcpServers` de `session/new` (stdio, http, sse) | relance |
+| Serveurs MCP du registre, serveur de Solera | `mcpServers` de `session/new` (stdio, http, sse) ; aucun délai d'appel d'outil passé, le défaut de 1.0.62 étant de 6000 s (réglable par `_meta.mcpConfig.<nom>.toolTimeoutMs`) | relance |
 | SOLERA.md, mémoire, transfert entre CLI | `_meta.rules` de `session/new`, ajouté au prompt système dans `<human_rules>` | à la création seulement |
 | Mémoire, rangement de projet et de carte, décisions | Outils du serveur `solera`, listés à son lancement ; l'index de la mémoire part aussi dans `_meta.rules` | relance |
 | Consignes tenues dans SOLERA.md | `_meta.agentProfile` avec `agentsMd: false` : les `AGENTS.md`/`CLAUDE.md` du dépôt sont sinon toujours lus | à la création et à la reprise |

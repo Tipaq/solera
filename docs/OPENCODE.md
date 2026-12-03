@@ -56,9 +56,16 @@ se changent à chaud.
 |---|---|
 | Modifications, commandes, accès web | `permission.edit`, `.bash`, `.webfetch` : `ask`, `allow`, `deny`, ou rien (la règle du poste) |
 | Répertoires supplémentaires, pièces jointes, mémoire, skills | `permission.external_directory`, un motif `dossier/**` en `allow` chacun |
-| Serveurs MCP du registre, serveur de Solera | `mcp.<nom>`, `local` ou `remote` |
+| Serveurs MCP du registre, serveur de Solera | `mcp.<nom>`, `local` ou `remote` ; `timeout: 180000` pour le serveur de Solera (voir plus bas) |
 | Bibliothèque de skills | `skills.paths` ; ils apparaissent parmi les commandes en `/` |
 | Consignes tenues dans SOLERA.md | `system` de chaque message ; `OPENCODE_DISABLE_PROJECT_CONFIG=1` masque `AGENTS.md` et `CLAUDE.md` du dépôt |
+
+Sur opencode 1.19.3, un appel d'outil MCP est coupé à 60 s, le défaut du SDK MCP qu'il
+emploie, sauf si `mcp.<nom>.timeout` (en ms) est réglé. Ce même réglage borne aussi la
+connexion et `tools/list`, à 30 s sinon. Les outils du serveur de Solera attendent
+parfois plus d'une minute (`read_conversation` avec `wait_seconds`) : Solera lui passe
+180000 (`BUILTIN_MCP_TOOL_TIMEOUT_SEC`), au-dessus des 120 s du pont. Les serveurs du
+registre gardent le défaut.
 
 `OPENCODE_DISABLE_PROJECT_CONFIG` coupe aussi l'`opencode.json` et le dossier
 `.opencode/` du projet : opencode n'a pas d'interrupteur plus fin. Un projet qui garde

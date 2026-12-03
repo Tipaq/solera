@@ -32,7 +32,7 @@ export function toCodexThreadConfig(servers: McpServer[]): ThreadConfig {
     // Réglages du seul serveur intégré. Nommer sa session passe sans accord, comme chez
     // Claude : le daemon protège le titre de l'utilisateur. Et ses outils attendent
     // parfois plus d'une minute (`read_conversation` avec `wait_seconds`).
-    const builtin =
+    const builtinSettings =
       server.id === BUILTIN_MCP_SERVER_ID
         ? {
             tools: { rename_session: { approval_mode: 'approve' } },
@@ -42,12 +42,12 @@ export function toCodexThreadConfig(servers: McpServer[]): ThreadConfig {
     if (transport.type === 'stdio') {
       return [
         server.name,
-        { command: transport.command, args: transport.args, env: transport.env, ...builtin },
+        { command: transport.command, args: transport.args, env: transport.env, ...builtinSettings },
       ]
     }
     // Codex ne distingue pas `http` de `sse` en configuration : il déduit le transport
     // de la présence d'une URL.
-    return [server.name, { url: transport.url, http_headers: transport.headers, ...builtin }]
+    return [server.name, { url: transport.url, http_headers: transport.headers, ...builtinSettings }]
   })
 
   return { mcp_servers: Object.fromEntries(entries) }
