@@ -756,37 +756,7 @@ export class AgentRequests {
     // L'id du compte, comme un clic dans l'interface : `permission_requests` référence
     // `users.id`.
     const decidedBy = requester.userId
-    let resolved: boolean
-    switch (body.kind) {
-      case 'permission':
-        resolved = this.sessions.resolvePermission(target.id, pending.requestId, {
-          decision: body.decision,
-          scope: body.scope,
-          decidedBy,
-        })
-        break
-      case 'question':
-        resolved = await this.sessions.answerQuestion(target.id, pending.requestId, {
-          status: body.status,
-          answers: body.answers,
-          decidedBy,
-        })
-        break
-      case 'plan':
-        resolved = this.sessions.reviewPlan(target.id, pending.requestId, {
-          decision: body.decision,
-          followUpMode: body.followUpMode,
-          decidedBy,
-        })
-        break
-      case 'elicitation':
-        resolved = this.sessions.resolveElicitation(target.id, pending.requestId, {
-          action: body.action,
-          content: body.content,
-          decidedBy,
-        })
-        break
-    }
+    const resolved = await this.sessions.reply(target.id, pending.requestId, body, decidedBy)
     if (!resolved) {
       throw new Refusal("Cette sollicitation a expiré : la session s'est arrêtée entre-temps. send_session_message la fait reprendre.")
     }

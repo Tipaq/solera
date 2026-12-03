@@ -6,6 +6,7 @@ import {
   type BackgroundTask,
   type JournalEntry,
   type SoleraEvent,
+  type TaskPendingDto,
 } from '@solera/protocol'
 import { indexConversation, indexMessage } from '../search/search-index.js'
 import {
@@ -47,7 +48,8 @@ const RESOLUTIONS: Record<PromptKind, string> = {
   elicitation: 'elicitation.resolved',
 }
 
-export type PromptKind = 'permission' | 'question' | 'plan' | 'elicitation'
+/** Les genres de sollicitation, ceux que l'API rend comme `pending`. */
+export type PromptKind = TaskPendingDto['kind']
 
 /**
  * Tours du fil principal, comptés depuis le journal.

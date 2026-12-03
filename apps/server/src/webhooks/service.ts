@@ -8,8 +8,8 @@ import {
   type ConversationRow,
   type Db,
 } from '@solera/db'
-import type { JournalEntry, WebhookFailureReason, WebhookPayload } from '@solera/protocol'
-import type { EventLog } from '../events/event-log.js'
+import type { JournalEntry, TaskReplyBody, WebhookFailureReason, WebhookPayload } from '@solera/protocol'
+import type { EventLog, PromptKind } from '../events/event-log.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 
 /**
@@ -44,9 +44,7 @@ const SCAN_INTERVAL_MS = 15 * 1000
 const REQUEST_TIMEOUT_MS = 10 * 1000
 /** Fenêtre de rejeu côté consommateur, portée par l'horodatage de la signature. */
 
-type PendingKind = 'permission' | 'question' | 'plan' | 'elicitation'
-
-const REQUESTED_TYPES: Record<string, PendingKind | undefined> = {
+const REQUESTED_TYPES: Record<string, PromptKind | undefined> = {
   'permission.requested': 'permission',
   'question.requested': 'question',
   'plan.review_requested': 'plan',
@@ -59,6 +57,14 @@ const RESOLVED_TYPES = new Set([
   'plan.review_resolved',
   'elicitation.resolved',
 ])
+
+/** Le refus de chaque genre de sollicitation, quand l'échéance est passée. */
+const REFUSALS: TaskReplyBody[] = [
+  { kind: 'permission', decision: 'denied', scope: 'once' },
+  { kind: 'question', status: 'cancelled', answers: {} },
+  { kind: 'elicitation', action: 'cancel', content: {} },
+  { kind: 'plan', decision: 'rejected', followUpMode: null },
+]
 
 interface TaskTarget {
   conversation: ConversationRow
@@ -278,27 +284,15 @@ export class WebhookService {
     // Null, comme `expireAll` : personne n'a décidé, et `permission_requests.decided_by`
     // référence `users.id`, donc toute autre valeur casserait la contrainte.
     const decidedBy = null
-    const refused =
-      this.sessions.resolvePermission(conversationId, requestId, {
-        decision: 'denied',
-        scope: 'once',
-        decidedBy,
-      }) ||
-      this.sessions.answerQuestion(conversationId, requestId, {
-        status: 'cancelled',
-        answers: {},
-        decidedBy,
-      }) ||
-      this.sessions.resolveElicitation(conversationId, requestId, {
-        action: 'cancel',
-        content: {},
-        decidedBy,
-      }) ||
-      this.sessions.reviewPlan(conversationId, requestId, {
-        decision: 'rejected',
-        followUpMode: null,
-        decidedBy,
-      })
+    let refused = false
+    for (const refusal of REFUSALS) {
+      // L'une après l'autre : la sollicitation n'est que d'un genre, et seul le runner
+      // sait lequel.
+      if (await this.sessions.reply(conversationId, requestId, refusal, decidedBy)) {
+        refused = true
+        break
+      }
+    }
 
     if (!refused) return
     await this.sessions.interrupt(conversationId)

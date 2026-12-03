@@ -25,6 +25,7 @@ import {
   type ConversationStatus,
   type CliRequestKind,
   type SoleraEvent,
+  type TaskReplyBody,
 } from '@solera/protocol'
 import type { OutgoingNotification } from '../notifications/dispatcher.js'
 import type { AgentRegistry } from '../agents/registry.js'
@@ -48,12 +49,8 @@ import { userGrokHome, type GrokAccountHomes } from '../grok-accounts/homes.js'
 import type { GrokAccountStore } from '../grok-accounts/store.js'
 import type {
   AgentRunner,
-  ElicitationAnswer,
   OutgoingAttachment,
   OutgoingMention,
-  PermissionDecision,
-  PlanReview,
-  QuestionAnswer,
   RunnerContext,
 } from '../agents/types.js'
 import type { Config } from '../config.js'
@@ -2403,40 +2400,36 @@ export class SessionManager {
     if (status === 'running' || status === 'awaiting_input') this.setStatus(conversationId, 'interrupted')
   }
 
-  resolvePermission(conversationId: string, requestId: string, decision: PermissionDecision): boolean {
+  /**
+   * Répond à une sollicitation ouverte d'une session : permission, question, plan ou
+   * élicitation. Faux si personne n'attend plus : la session s'est arrêtée, ou la
+   * demande a déjà sa réponse. Le seul chemin de réponse, que le clic vienne de
+   * l'interface, d'un appelant de l'API, d'un agent ou d'une échéance dépassée.
+   *
+   * `decidedBy` est l'id d'un compte (`permission_requests` référence `users.id`), ou
+   * null quand personne n'a décidé.
+   */
+  async reply(conversationId: string, requestId: string, reply: TaskReplyBody, decidedBy: string | null): Promise<boolean> {
     const managed = this.runners.get(conversationId)
     if (!managed) return false
-    const resolved = managed.runner.resolvePermission(requestId, decision)
-    if (resolved) this.touch(conversationId)
-    return resolved
-  }
-
-  async answerQuestion(conversationId: string, requestId: string, answer: QuestionAnswer): Promise<boolean> {
-    const managed = this.runners.get(conversationId)
-    if (!managed) return false
-    const answered = await managed.runner.answerQuestion(requestId, answer)
-    if (answered) this.touch(conversationId)
-    return answered
-  }
-
-  resolveElicitation(
-    conversationId: string,
-    requestId: string,
-    answer: ElicitationAnswer,
-  ): boolean {
-    const managed = this.runners.get(conversationId)
-    if (!managed) return false
-    const resolved = managed.runner.resolveElicitation(requestId, answer)
-    if (resolved) this.touch(conversationId)
-    return resolved
-  }
-
-  reviewPlan(conversationId: string, requestId: string, review: PlanReview): boolean {
-    const managed = this.runners.get(conversationId)
-    if (!managed) return false
-    const reviewed = managed.runner.reviewPlan(requestId, review)
-    if (reviewed) this.touch(conversationId)
-    return reviewed
+    const { runner } = managed
+    let done: boolean
+    switch (reply.kind) {
+      case 'permission':
+        done = runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
+        break
+      case 'question':
+        done = await runner.answerQuestion(requestId, { status: reply.status, answers: reply.answers, decidedBy })
+        break
+      case 'plan':
+        done = runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
+        break
+      case 'elicitation':
+        done = runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
+        break
+    }
+    if (done) this.touch(conversationId)
+    return done
   }
 
   hasPendingPermission(conversationId: string, requestId: string): boolean {

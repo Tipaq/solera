@@ -1194,11 +1194,7 @@ export function registerConversationRoutes(
       throw notFound('permission_request_not_found', 'Permission request not found.')
     }
 
-    const resolved = sessions.resolvePermission(id, requestId, {
-      decision: body.decision,
-      scope: body.scope,
-      decidedBy: user.id,
-    })
+    const resolved = await sessions.reply(id, requestId, { kind: 'permission', ...body }, user.id)
     if (!resolved) {
       // La session a pu s'arrêter entre l'affichage et le clic : le dire explicitement
       // plutôt que de laisser l'UI attendre une réponse qui ne viendra pas.
@@ -1403,11 +1399,7 @@ export function registerConversationRoutes(
     const body = questionAnswerBodySchema.parse(request.body)
     await loadWritable(id, user.id)
 
-    const answered = await sessions.answerQuestion(id, requestId, {
-      status: body.status,
-      answers: body.answers,
-      decidedBy: user.id,
-    })
+    const answered = await sessions.reply(id, requestId, { kind: 'question', ...body }, user.id)
     if (!answered) {
       throw badRequest('question_expired', 'This question is no longer awaiting an answer.')
     }
@@ -1457,11 +1449,7 @@ export function registerConversationRoutes(
     const body = elicitationAnswerBodySchema.parse(request.body)
     await loadWritable(id, user.id)
 
-    const resolved = sessions.resolveElicitation(id, requestId, {
-      action: body.action,
-      content: body.content,
-      decidedBy: user.id,
-    })
+    const resolved = await sessions.reply(id, requestId, { kind: 'elicitation', ...body }, user.id)
     if (!resolved) {
       throw badRequest('elicitation_expired', 'This request is no longer awaiting an answer.')
     }
@@ -1474,11 +1462,7 @@ export function registerConversationRoutes(
     const body = planDecisionBodySchema.parse(request.body)
     await loadWritable(id, user.id)
 
-    const reviewed = sessions.reviewPlan(id, requestId, {
-      decision: body.decision,
-      followUpMode: body.followUpMode,
-      decidedBy: user.id,
-    })
+    const reviewed = await sessions.reply(id, requestId, { kind: 'plan', ...body }, user.id)
     if (!reviewed) {
       throw badRequest('plan_expired', 'This plan is no longer awaiting a decision.')
     }
