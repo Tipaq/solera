@@ -104,6 +104,22 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
   handler: (args: z.output<S>, ctx: McpToolContext) => Promise<McpToolResult> | McpToolResult
 }
 
+/**
+ * Ce qu'un paramètre annonce au modèle, quand il accepte plus large que ce qu'il dit :
+ * le schéma de l'ancien `.mjs`, que le portage garde (#359), sur un zod qui laisse le
+ * handler refuser avec ses propres mots.
+ */
+const LISTED_AS = new WeakMap<z.core.$ZodType, z.core.JSONSchema.BaseSchema>()
+
+export function listedAs<T extends z.ZodType>(schema: T, listed: z.core.JSONSchema.BaseSchema): T {
+  LISTED_AS.set(schema, listed)
+  return schema
+}
+
+/** Une session dans un projet : ni un fil libre, ni un jeton d'API. */
+export const projectSession = (caller: McpCaller): boolean =>
+  caller.kind === 'session' && caller.grant.scope.projectId !== null
+
 /** Déclare un outil : l'identité, mais typée, pour que le handler lise ses arguments. */
 export function defineTool<S extends z.ZodObject>(tool: McpTool<S>): McpTool<S> {
   return tool
@@ -173,5 +189,10 @@ function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodType
   if (zodSchema._zod.def.type === 'record') {
     delete jsonSchema.propertyNames
     delete jsonSchema.additionalProperties
+  }
+  const listed = LISTED_AS.get(zodSchema)
+  if (listed) {
+    if (listed.type) delete jsonSchema.anyOf
+    Object.assign(jsonSchema, listed)
   }
 }

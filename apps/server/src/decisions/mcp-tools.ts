@@ -1,6 +1,6 @@
 import { z } from 'zod4'
 import { performRequest } from '../mcp/requests.js'
-import { defineTool, toolText } from '../mcp/tools.js'
+import { defineTool, projectSession, toolText } from '../mcp/tools.js'
 
 /**
  * `request_decision`, servi par le serveur (ADR 0004). La demande reste une ligne
@@ -13,7 +13,7 @@ export const requestDecisionTool = defineTool({
   family: 'decisions',
   // La réponse revient par la messagerie entre sessions, qui vit dans un projet : un fil
   // libre ne la voit pas.
-  offered: (caller) => caller.kind === 'session' && caller.grant.scope.projectId !== null,
+  offered: projectSession,
   schema: z.object({
     question: z.string().describe('La question, courte (300 caractères au plus), compréhensible sans le reste.'),
     context: z

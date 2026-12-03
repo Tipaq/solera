@@ -237,6 +237,7 @@ test('outils de session portés : les mêmes réponses que par agent_requests', 
   const resetTitle = () => h.db.update(conversations).set({ title: 'Session author' }).where(eq(conversations.id, 'author')).run()
   assert.match((await sameCall(author, 'rename_session', { title: 'Titre neuf' }, resetTitle)).text, /Titre neuf/)
   await sameCall(author, 'rename_session', { title: '   ' })
+  await sameCall(author, 'rename_session', { title: 'x'.repeat(61) })
 
   // list_models : tout le catalogue, puis un seul CLI.
   await sameCall(author, 'list_models', {})
@@ -259,6 +260,7 @@ test('outils de session portés : les mêmes réponses que par agent_requests', 
   await sameCall(author, 'move_conversation', { conversation: 'fantome' })
   await sameCall(author, 'request_review', { pr: '12' })
   await sameCall(author, 'request_review', { pr: ' ' })
+  await sameCall(author, 'request_review', { pr: 12 })
   const reviewerSide = h.session(sessionScope({ projectId: 'project', conversationId: 'reviewer' }))
   await sameCall(reviewerSide, 'submit_review', { verdict: 'approve', summary: 'Rien à redire.' })
 
@@ -313,4 +315,28 @@ test('un outil porté rend la main à son délai quand le service tarde, et à l
   assert.equal(result.isError, true)
   assert.match((result.content[0] as { text: string }).text, /pas encore fini de lancer la session/)
   release()
+})
+
+test('un appel déjà abandonné ne lance rien et rend la main tout de suite', async (t) => {
+  const h = await harness(t)
+  const tool = PORTED_TOOLS.find((entry) => entry.name === 'request_review')!
+  let performed = 0
+  const counting = {
+    perform: async () => {
+      performed += 1
+      return { text: 'fait', isError: false }
+    },
+  } as unknown as AgentRequests
+  const abort = new AbortController()
+  abort.abort()
+  const caller = {
+    kind: 'session' as const,
+    grant: { id: 'g', conversationId: 'author', scope: sessionScope({ projectId: 'project', conversationId: 'author' }) },
+    secret: '',
+  }
+  const started = Date.now()
+  const result = await tool.handler({ pr: '12' }, { caller, app: { db: h.db, config: {} as Config }, services: { agentRequests: counting }, signal: abort.signal })
+  assert.equal(result.isError, true)
+  assert.equal(performed, 0)
+  assert.ok(Date.now() - started < 1000)
 })

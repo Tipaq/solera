@@ -47,6 +47,8 @@ export async function performRequest(
 ): Promise<McpToolResult> {
   const requests = ctx.services.agentRequests
   if (!requests) return toolText(NOT_ANSWERED, true)
+  // Déjà abandonné, l'écouteur ne se déclencherait jamais : personne n'attend la demande.
+  if (ctx.signal.aborted) return toolText(kind === 'start_session' ? START_PENDING : NOT_ANSWERED, true)
 
   const work = requests.perform(origin, kind, payload)
   let timer: NodeJS.Timeout | undefined

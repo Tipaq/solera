@@ -445,7 +445,7 @@ export class AgentRequests {
           this.settle(request, "Demande expirée : Solera ne l'a pas traitée à temps.", true)
           continue
         }
-        await this.handle(request)
+        await this.run(request)
       }
 
       this.withdrawOrphans()
@@ -506,10 +506,6 @@ export class AgentRequests {
 
   /** Les demandes que `perform` traite en ce moment : le balayage ne les reprend pas. */
   private readonly performing = new Set<string>()
-
-  private async handle(request: AgentRequestRow): Promise<void> {
-    await this.run(request)
-  }
 
   /** Traite la demande et y écrit le résultat ; une erreur devient le texte rendu à l'agent. */
   private async run(request: AgentRequestRow): Promise<AgentRequestOutcome> {

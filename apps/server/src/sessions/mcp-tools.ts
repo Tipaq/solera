@@ -2,7 +2,7 @@ import { z } from 'zod4'
 import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
 import { loadTaskForToken } from '../http/v1/access.js'
 import { originOf, performRequest } from '../mcp/requests.js'
-import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mcp/tools.js'
+import { defineTool, listedAs, projectSession, toolText, type McpToolContext } from '../mcp/tools.js'
 import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
 
 /**
@@ -12,15 +12,12 @@ import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
 
 const AGENTS = ['claude', 'codex', 'opencode', 'grok'] as const
 
-/** Hors d'un fil libre : lancer une session ou lire les modèles suppose un projet. */
-const inProject = (caller: McpCaller) => caller.kind === 'session' && caller.grant.scope.projectId !== null
-
 export const startSessionTool = defineTool({
   name: 'start_session',
   description:
     "Lance une nouvelle conversation Solera dans ce projet, que l'utilisateur suit et reprend comme les autres. Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… »), ou de traiter une carte du board à part. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça. La nouvelle session ne connaît rien de ce fil : `prompt` doit se suffire. Elle démarre avec les réglages par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.",
   family: 'soleraMcp',
-  offered: inProject,
+  offered: projectSession,
   schema: z.object({
     prompt: z
       .string()
@@ -77,7 +74,7 @@ export const listModelsTool = defineTool({
   description:
     "Liste les modèles que chaque CLI propose, avec leurs niveaux d'effort, et les réglages par défaut d'une session lancée dans ce projet. Appelle cet outil quand l'utilisateur nomme un modèle pour start_session et que tu n'es pas sûr de sa valeur.",
   family: 'soleraMcp',
-  offered: inProject,
+  offered: projectSession,
   schema: z.object({
     agent: z.enum(AGENTS).describe('Ne rendre que ce CLI. Omettre pour tous.').optional(),
   }),
@@ -90,11 +87,11 @@ export const renameSessionTool = defineTool({
     "Donne un titre court et parlant à ta propre session, celui qui la fait retrouver dans la sidebar de Solera. Fais-le dès que tu as compris la demande, sans demander de confirmation : 3 à 6 mots dans la langue de l'utilisateur, qui nomment le sujet concret (« Refonte de la sidebar », « Corriger la connexion ») plutôt que de recopier sa phrase ou d'annoncer où en est le travail. Ne le change ensuite que si le sujet principal change. Un titre choisi par l'utilisateur l'emporte : si Solera le conserve, ne réessaie pas. Cet outil ne renomme aucune autre session.",
   family: 'soleraMcp',
   schema: z.object({
-    title: z
-      .string()
-      .min(1)
-      .max(MAX_SESSION_TITLE_CHARS)
-      .describe(`Le titre, sur une ligne, ${MAX_SESSION_TITLE_CHARS} caractères au plus.`),
+    // Les bornes sont annoncées, et refusées par le handler après le `trim`, avec son texte.
+    title: listedAs(z.string().describe(`Le titre, sur une ligne, ${MAX_SESSION_TITLE_CHARS} caractères au plus.`), {
+      minLength: 1,
+      maxLength: MAX_SESSION_TITLE_CHARS,
+    }),
   }),
   handler: (args, ctx) => {
     // Revalidé par le service ; ici, pour que le modèle lise tout de suite quoi corriger.
