@@ -7,6 +7,7 @@ import {
   type CardDraft,
   type CardDraftCard,
 } from '@solera/protocol'
+import { cardHref } from '../../lib/card-refs'
 import type { CardDraftItem } from '../../lib/chat-fold'
 import { decideCardDraft } from '../../lib/conversations'
 import { formatDay } from '../../lib/format'
@@ -80,7 +81,7 @@ export function CardDraftPrompt({
     superseded: t('cardDraft.status.superseded'),
     impossible: t('cardDraft.status.impossible'),
   }
-  const cardLink = (number: number) => (projectId ? `/p/${projectId}/board?carte=${number}` : null)
+  const cardLink = (number: number) => (projectId ? cardHref(projectId, number) : null)
 
   return (
     <section

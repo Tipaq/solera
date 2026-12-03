@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto } from '@solera/protocol'
 import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useToggleSubtask, useTriageCard, useUpdateCard } from '../../lib/cards'
 import { useCardDraft } from '../../lib/card-drafts'
+import { conversationPath } from '../../lib/conversation-route'
+import { newSessionHref } from '../../lib/hrefs'
 import { useCurrentUser } from '../../lib/session'
 import { formatDay } from '../../lib/format'
 import { translate, useTranslate } from '../../lib/i18n'
@@ -189,13 +191,13 @@ export function CardDetail({
         ) : null}
         <div className="flex-1" />
         {resumable ? (
-          <Button size="sm" variant="secondary" icon={<Play size={14} />} onClick={() => navigate(`/p/${projectId}/c/${resumable.id}`)}>
+          <Button size="sm" variant="secondary" icon={<Play size={14} />} onClick={() => navigate(conversationPath({ id: resumable.id, projectId }))}>
             {t('card.detail.resume')}
           </Button>
         ) : null}
         <Button size="sm" disabled={dirty || saving || !accepted}
           title={!accepted ? t('board.card.triage.launch') : dirty ? t('board.editor.saveBeforeLaunch') : t('board.card.launch')}
-          icon={<Plus size={14} />} onClick={() => navigate(`/p/${projectId}/c/new?card=${card.id}`)}>
+          icon={<Plus size={14} />} onClick={() => navigate(newSessionHref(projectId, { card: card.id }))}>
           {t('card.detail.session')}
         </Button>
         <Menu trigger={
@@ -378,7 +380,7 @@ function CardStateBanners({
           <div className="flex flex-wrap items-center gap-1.5">
             {openThread ? (
               <Button size="sm" icon={<MessageSquare size={14} />}
-                onClick={() => navigate(`/p/${projectId}/c/${openThread.id}`)}>
+                onClick={() => navigate(conversationPath({ id: openThread.id, projectId }))}>
                 {t('board.card.toClarify.openThread')}
               </Button>
             ) : null}

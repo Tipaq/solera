@@ -3,6 +3,8 @@ import { useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { AgentKind } from '@solera/protocol'
 import { Button, EmptyLine, ProgressRing, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
+import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { STATE_DOT } from '../gantt/tones'
 import { WaitingMark } from '../inbox/WaitingMark'
@@ -36,7 +38,6 @@ const SESSIONS_SHOWN = 6
 /** Lignes de chaque file avant « +N autres ». */
 const QUEUE_SHOWN = 4
 
-const milestoneHref = (projectId: string, number: number) => `/p/${projectId}/timeline/${number}`
 
 /**
  * Le **phare des jalons** de l'Aperçu (#174, `projet.md` A-3) : la seule surface teintée
@@ -216,7 +217,7 @@ function Sessions({ projectId, sessions }: { projectId: string; sessions: Beacon
         {sessions.slice(0, SESSIONS_SHOWN).map((session) => (
           <Link
             key={session.id}
-            to={`/p/${projectId}/c/${session.id}`}
+            to={conversationPath({ id: session.id, projectId })}
             title={t(`project.overview.beacon.session.${session.tone}`, { title: session.title })}
             className="inline-flex h-6 items-center gap-1.5 rounded-full bg-canvas px-2 ring-1 ring-line hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent"
           >

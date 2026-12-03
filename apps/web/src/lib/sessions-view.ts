@@ -1,4 +1,5 @@
 import { agentKindSchema, type AgentKind, type CardColumn, type ConversationDto, type ConversationStatus, type ProjectDto } from '@solera/protocol'
+import { conversationPath } from './conversation-route'
 
 /*
  * La page `/sessions` (#232) : toutes les conversations, de tous les projets et sans
@@ -77,7 +78,7 @@ export function sessionRows(input: {
         pinned: entry.pinned,
         archived: entry.archivedAt !== null,
         at: entry.updatedAt,
-        path: entry.projectId ? `/p/${entry.projectId}/c/${entry.id}` : `/c/${entry.id}`,
+        path: conversationPath({ id: entry.id, projectId: entry.projectId }),
       }
     })
 }

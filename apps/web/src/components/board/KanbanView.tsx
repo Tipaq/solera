@@ -26,6 +26,7 @@ import {
   type BoardMilestone,
   type LaneGroup,
 } from '../../lib/board-model'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { BoardTile, HeldTile } from './BoardTile'
 import { COLUMN_DOTS, columnLabel } from './columns'
@@ -293,7 +294,7 @@ function Lane({
               />
             </span>
             {waiting > 0 ? <span className="shrink-0 text-xs font-medium text-caution">{t('board.lane.waiting', { count: waiting })}</span> : null}
-            <Link to={`/p/${projectId}/timeline/${milestone.card.number}`} className="shrink-0 text-xs text-ink-faint hover:text-ink">
+            <Link to={milestoneHref(projectId, milestone.card.number)} className="shrink-0 text-xs text-ink-faint hover:text-ink">
               {t('board.lane.open')}
             </Link>
           </>

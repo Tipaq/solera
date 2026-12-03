@@ -3,7 +3,9 @@ import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { lineGestures, statusOfLine, type LineGesture, type LineStatus, type TreeRow } from '../../lib/code-model'
+import { conversationPath } from '../../lib/conversation-route'
 import { formatAge } from '../../lib/format'
+import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useMergePullRequest } from '../../lib/pull-requests'
 import { useRebaseTree, useTreeDiff } from '../../lib/tree-gestures'
@@ -295,13 +297,13 @@ function Gestures({
     switch (gesture.kind) {
       case 'session':
         return (
-          <Button {...shared} variant={gesture.reply ? 'primary' : 'secondary'} onClick={() => navigate(`/p/${projectId}/c/${gesture.sessionId}`)}>
+          <Button {...shared} variant={gesture.reply ? 'primary' : 'secondary'} onClick={() => navigate(conversationPath({ id: gesture.sessionId, projectId }))}>
             {t(gesture.reply ? 'code.action.reply' : 'code.action.openSession')}
           </Button>
         )
       case 'launch':
         return (
-          <Button {...shared} variant="secondary" onClick={() => navigate(`/p/${projectId}/c/new?worktree=${gesture.treeId}`)}>
+          <Button {...shared} variant="secondary" onClick={() => navigate(newSessionHref(projectId, { worktree: gesture.treeId }))}>
             {t('code.action.launchHere')}
           </Button>
         )

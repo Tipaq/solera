@@ -16,6 +16,7 @@ import {
   type MilestoneRunDto,
 } from '@solera/protocol'
 import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, IconButton, Menu, MenuRadioGroup, MenuRadioItem, Select } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
 import { AgentPick } from '../AgentPick'
 import { useAgentSettings } from '../chat/agent-settings'
@@ -144,6 +145,7 @@ function RunRow({ entry, projectId, onSelectCard }: { entry: MilestoneRunCardDto
         : entry.status === 'failed'
           ? entry.error
           : entry.worktreeName
+  const session = entry.conversationId ? conversationPath({ id: entry.conversationId, projectId }) : null
   return (
     <li className="flex min-w-0 items-start gap-2 rounded-md py-1">
       <span className="w-6 shrink-0 pt-0.5 text-right text-meta tabular-nums text-ink-faint">{entry.layer >= 0 ? entry.layer + 1 : '–'}</span>
@@ -154,8 +156,8 @@ function RunRow({ entry, projectId, onSelectCard }: { entry: MilestoneRunCardDto
         {detail ? <span className="min-w-0 truncate text-xs text-ink-faint">{detail}</span> : null}
       </div>
       <Badge tone={STATUS_TONES[entry.status]}>{t(`milestone.status.${entry.status}`)}</Badge>
-      {entry.conversationId ? (
-        <IconButton size="sm" label={t('milestone.openSession')} onClick={() => navigate(`/p/${projectId}/c/${entry.conversationId}`)}>
+      {session ? (
+        <IconButton size="sm" label={t('milestone.openSession')} onClick={() => navigate(session)}>
           <ArrowUpRight size={14} />
         </IconButton>
       ) : null}

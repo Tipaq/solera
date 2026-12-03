@@ -2,6 +2,7 @@ import { ArrowRight, Flag, GitBranch } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { MilestoneRunCardDto, MilestoneRunDto } from '@solera/protocol'
 import { Badge, cx } from '@solera/ui'
+import { milestoneHref } from '../../lib/hrefs'
 import { pluralOf, useTranslate } from '../../lib/i18n'
 import { milestoneCounts, milestoneOrder, milestoneToneOf, type MilestoneTone } from '../../lib/milestone-view'
 
@@ -69,7 +70,7 @@ export function MilestoneBanner({ projectId, run }: { projectId: string; run: Mi
           </span>
         ) : null}
         <Link
-          to={`/p/${projectId}/timeline/${run.cardNumber}`}
+          to={milestoneHref(projectId, run.cardNumber)}
           className="ml-auto flex shrink-0 items-center gap-1 rounded px-1 text-sm text-accent hover:underline"
         >
           {t('milestoneRun.open')}

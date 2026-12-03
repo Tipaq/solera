@@ -3,6 +3,9 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { CardDto, CardLinkDto, ConversationStatus } from '@solera/protocol'
 import { Checkbox, EmptyLine, Tooltip, cx } from '@solera/ui'
+import { cardHref } from '../../lib/card-refs'
+import { conversationPath } from '../../lib/conversation-route'
+import { milestoneHref, newSessionHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { Markdown } from '../chat/Markdown'
 import { STATE_DOT } from '../gantt/tones'
@@ -98,7 +101,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
       </span>
       {card.parent ? (
         <Link
-          to={`/p/${projectId}/timeline/${card.parent.number}`}
+          to={milestoneHref(projectId, card.parent.number)}
           className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-high px-2 py-0.5 text-ink-soft hover:bg-line hover:text-ink"
         >
           <Flag size={10} aria-hidden className="shrink-0" />
@@ -138,7 +141,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
                 return (
                   <li key={session.id}>
                     <Link
-                      to={`/p/${projectId}/c/${session.id}`}
+                      to={conversationPath({ id: session.id, projectId })}
                       className="-mx-2 flex min-h-10 items-center gap-2.5 rounded-lg px-2 hover:bg-surface pointer-coarse:min-h-11"
                     >
                       <AgentIcon agent={session.agent} size={14} />
@@ -175,12 +178,12 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
 
       <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-5 py-3">
         {lead ? (
-          <Link to={`/p/${projectId}/c/${lead.id}`} className={cx(FOOT_LINK, 'bg-accent font-medium text-accent-ink hover:bg-accent-hover')}>
+          <Link to={conversationPath({ id: lead.id, projectId })} className={cx(FOOT_LINK, 'bg-accent font-medium text-accent-ink hover:bg-accent-hover')}>
             {t('cardSheet.openSession')}
             <ArrowRight size={14} aria-hidden />
           </Link>
         ) : (
-          <Link to={`/p/${projectId}/c/new?card=${card.id}`} className={cx(FOOT_LINK, 'bg-accent font-medium text-accent-ink hover:bg-accent-hover')}>
+          <Link to={newSessionHref(projectId, { card: card.id })} className={cx(FOOT_LINK, 'bg-accent font-medium text-accent-ink hover:bg-accent-hover')}>
             <Play size={14} aria-hidden />
             {t('cardSheet.launchSession')}
           </Link>
@@ -188,7 +191,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
         {/* `?carte=` et non `?fiche=` (#180, #246) : au tableau, cette fiche-ci se rouvrirait
             telle quelle ; on y va pour l'éditeur complet. */}
         <Link
-          to={`/p/${projectId}/board?carte=${card.number}`}
+          to={cardHref(projectId, card.number)}
           className={cx(FOOT_LINK, 'border border-line text-ink-soft hover:border-line-strong hover:text-ink')}
         >
           <SquareKanban size={14} aria-hidden />

@@ -1,6 +1,6 @@
 import { ArrowLeft, Flag, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { DEFAULT_MILESTONE_CONCURRENCY } from '@solera/protocol'
 import type { CardDto } from '@solera/protocol'
 import { Badge, Button, EmptyState, cx } from '@solera/ui'
@@ -14,6 +14,7 @@ import { RefinementPanel } from '../../components/milestones/RefinementPanel'
 import { RunPanel } from '../../components/milestones/RunPanel'
 import { SettleList } from '../../components/milestones/SettleList'
 import { WaveGraph } from '../../components/milestones/WaveGraph'
+import { useParamWriter } from '../../lib/address'
 import { withSheet } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
 import { formatDay } from '../../lib/format'
@@ -77,7 +78,7 @@ function MilestoneView({
 }) {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   const merge = useMergeBranchPullRequest(projectId)
   const [adding, setAdding] = useState(false)
   // Choisie dans Lancer, montrée par les vagues (VAG-1) ; celle du pilotage, une fois lancé.
@@ -99,7 +100,7 @@ function MilestoneView({
           case 'link':
             return window.open(gesture.url, '_blank', 'noreferrer')
           case 'sheet':
-            return setParams((current) => withSheet(current, gesture.number))
+            return write((current) => withSheet(current, gesture.number))
         }
       }
     : null

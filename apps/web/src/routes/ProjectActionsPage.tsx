@@ -13,6 +13,7 @@ import { useActionGestures, type ActionHandlers } from '../components/automation
 import { PanelHost } from '../components/shell/PanelHost'
 import { FilterChip, OneLineToolbar, ToolbarSearch } from '../components/toolbar/OneLineToolbar'
 import { DisplayMenu, FilterMenu, MenuCheck, MenuHeading, MenuSegment, type ViewOption } from '../components/toolbar/ToolbarMenus'
+import { useLatestParams, useParamWriter } from '../lib/address'
 import type { AgendaScope } from '../lib/agenda-layout'
 import { newActionPanel, type ActionPanel } from '../lib/action-panel'
 import {
@@ -255,7 +256,9 @@ function ListView({ items, handlers, gestures, works }: { items: Automation[]; h
  * passer du détail à l'édition réécrivent l'adresse, sans entrée d'historique.
  */
 function usePanelAddress(): [ActionPanel | null, (next: ActionPanel | null) => void] {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const latest = useLatestParams()
+  const write = useParamWriter()
   const action = params.get(ACTION_PARAM)
   const nouvelle = params.get(NEW_PARAM)
   const [panel, setPanelState] = useState<ActionPanel | null>(() => panelFromAddress({ action, nouvelle }))
@@ -263,32 +266,30 @@ function usePanelAddress(): [ActionPanel | null, (next: ActionPanel | null) => v
   const written = useRef(keyOf({ action, nouvelle }))
   useEffect(() => {
     const key = keyOf({ action, nouvelle })
-    // Un rendu en retard sur `location` montre une adresse déjà dépassée.
-    if (key === written.current || key !== keyOf(addressNow())) return
+    // Un rendu en retard sur l'adresse montre une adresse déjà dépassée.
+    if (key === written.current || key !== keyOf(addressOf(latest()))) return
     written.current = key
     setPanelState(panelFromAddress({ action, nouvelle }))
-  }, [action, nouvelle])
+  }, [action, nouvelle, latest])
 
   /*
-    L'adresse se lit au moment du geste, dans `location` : celle que rend le routeur
-    retarde d'une transition sur le tiroir, et la fermeture que garde le tiroir date
-    parfois d'un rendu où `?action=` n'était pas encore posé.
+    L'adresse se lit au moment du geste : celle que rend le routeur retarde d'une
+    transition sur le tiroir, et la fermeture que garde le tiroir date parfois d'un rendu
+    où `?action=` n'était pas encore posé.
   */
-  const write = useRef(setParams)
-  write.current = setParams
-  const setPanel = useCallback((next: ActionPanel | null) => {
-    setPanelState(next)
-    const target = panelAddress(next, addressNow().nouvelle)
-    written.current = keyOf(target)
-    if (written.current !== keyOf(addressNow())) write.current(withAddress(new URLSearchParams(window.location.search), target), { replace: true })
-  }, [])
+  const setPanel = useCallback(
+    (next: ActionPanel | null) => {
+      setPanelState(next)
+      const now = addressOf(latest())
+      const target = panelAddress(next, now.nouvelle)
+      written.current = keyOf(target)
+      if (written.current !== keyOf(now)) write((current) => withAddress(current, target), { replace: true })
+    },
+    [latest, write],
+  )
   return [panel, setPanel]
 }
 
 const keyOf = (address: PanelAddress) => `${address.action ?? ''}|${address.nouvelle ?? ''}`
 
-/** L'adresse du moment, celle que le routeur vient d'écrire même s'il ne l'a pas encore rendue. */
-function addressNow(): PanelAddress {
-  const params = new URLSearchParams(window.location.search)
-  return { action: params.get(ACTION_PARAM), nouvelle: params.get(NEW_PARAM) }
-}
+const addressOf = (params: URLSearchParams): PanelAddress => ({ action: params.get(ACTION_PARAM), nouvelle: params.get(NEW_PARAM) })

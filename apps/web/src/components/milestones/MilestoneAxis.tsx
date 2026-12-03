@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Tooltip, cx } from '@solera/ui'
 import { loadedStatus, type StatusOf } from '../../lib/card-state'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import type { MilestoneEntry } from '../../lib/milestone-model'
 import { useMediaQuery } from '../../lib/viewport'
@@ -118,7 +119,7 @@ function NameRow({
   const added = entry.addedSinceLaunch
   return (
     <Link
-      to={`/p/${projectId}/timeline/${entry.card.number}`}
+      to={milestoneHref(projectId, entry.card.number)}
       onMouseEnter={() => onHover(entry.card.id)}
       className={cx('flex flex-col justify-center gap-1 border-b border-line/60 px-3 transition-colors', hovered ? 'bg-surface-high' : 'bg-canvas')}
       style={{ height: ROW_H }}

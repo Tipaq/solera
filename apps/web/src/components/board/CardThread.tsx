@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import type { CardConversationDto, CardDto, CardNoteDto } from '@solera/protocol'
 import { useAddCardNote, useCardNotes, useCardNoteSaving, useDeleteCardNote } from '../../lib/cards'
 import { useCardNoteDraft } from '../../lib/card-drafts'
+import { conversationPath } from '../../lib/conversation-route'
 import { useCurrentUser } from '../../lib/session'
 import { locale, translate, useTranslate } from '../../lib/i18n'
 import { AgentIcon } from '../AgentIcon'
@@ -133,7 +134,7 @@ function Session({ session, projectId, current }: { session: CardConversationDto
           </p>
         ) : (
           <Link
-            to={`/p/${projectId}/c/${session.id}`}
+            to={conversationPath({ id: session.id, projectId })}
             className={cx('flex min-w-0 items-center gap-1.5 text-sm hover:text-ink', session.archivedAt ? 'text-ink-faint' : 'text-ink-soft')}
           >
             <span className="min-w-0 truncate">{session.title}</span>
@@ -173,7 +174,7 @@ function Note({
           {note.author.kind === 'agent' ? (
             // Le lien tombe avec la conversation supprimée ; la note, elle, reste.
             note.author.conversationId ? (
-              <Link to={`/p/${projectId}/c/${note.author.conversationId}`} className="min-w-0 truncate hover:text-ink">
+              <Link to={conversationPath({ id: note.author.conversationId, projectId })} className="min-w-0 truncate hover:text-ink">
                 {note.author.conversationTitle}
               </Link>
             ) : (

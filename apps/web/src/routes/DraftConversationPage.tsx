@@ -31,7 +31,9 @@ import {
   versionMismatch,
 } from '../lib/agents'
 import { useClaudeAccounts } from '../lib/claude-accounts'
+import { conversationPath } from '../lib/conversation-route'
 import { useDeviceAccounts } from '../lib/device-accounts'
+import { newSessionHref } from '../lib/hrefs'
 import { usageAccountOf } from '../lib/usage'
 import { useUsagePeek } from '../lib/usage-peek'
 import { useClaudeSessions, useImportClaudeSession } from '../lib/claude-sessions'
@@ -277,7 +279,7 @@ export function DraftConversationPage() {
 
   const importAndOpen = async (sessionId: string) => {
     const created = await importSession.mutateAsync(sessionId)
-    navigate(`/p/${projectId}/c/${created.id}`, { replace: true })
+    navigate(conversationPath({ id: created.id, projectId }), { replace: true })
   }
 
   // Le dépôt suit l'état du composer : sans lui (carte en chargement) ou sans CLI,
@@ -307,7 +309,7 @@ export function DraftConversationPage() {
 
     // `replace` : revenir en arrière ne doit pas ramener sur un brouillon qui n'a
     // plus lieu d'être.
-    navigate(projectId ? `/p/${projectId}/c/${created.id}` : `/c/${created.id}`, {
+    navigate(conversationPath({ id: created.id, projectId }), {
       replace: true,
     })
   }, [createAsync, agent, effective, effectiveWorktreeId, card, splitting, splitCard, splitMode, chosenEnvironment, t, navigate, projectId])
@@ -373,10 +375,7 @@ export function DraftConversationPage() {
             <DestinationSelect
               value={projectId ?? null}
               disabled={createConversation.isPending}
-              onChange={(next) => {
-                const search = params.get('agent') ? `?agent=${params.get('agent')}` : ''
-                navigate(next ? `/p/${next}/c/new${search}` : `/c/new${search}`, { replace: true })
-              }}
+              onChange={(next) => navigate(newSessionHref(next, { agent: params.get('agent') }), { replace: true })}
             />
             {projectId && !splitting ? (
               <WorktreeSelect

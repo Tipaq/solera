@@ -1,6 +1,8 @@
 import type { CardDto } from '@solera/protocol'
 import { awaitsMe, loadedStatus, type StatusOf } from './card-state'
 import { leadSession, sheetSessions, withSheet } from './card-sheet'
+import { conversationPath } from './conversation-route'
+import { newSessionHref } from './hrefs'
 
 /*
  * Où mène un clic sur une carte hors du board (#188, spec jalons FCH-10) : l'Aperçu,
@@ -43,9 +45,9 @@ export function destinationHref(projectId: string, destination: CardDestination,
     case 'sheet':
       return `?${withSheet(search ?? new URLSearchParams(), destination.number).toString()}`
     case 'session':
-      return `/p/${projectId}/c/${destination.conversationId}`
+      return conversationPath({ id: destination.conversationId, projectId })
     case 'draft':
-      return `/p/${projectId}/c/new?card=${destination.cardId}`
+      return newSessionHref(projectId, { card: destination.cardId })
   }
 }
 

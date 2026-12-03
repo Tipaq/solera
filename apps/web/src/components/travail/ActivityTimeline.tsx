@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto, JournalKind } from '@solera/protocol'
 import { cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
 import { AgentIcon } from '../AgentIcon'
 import { BranchDot, VerdictDot, verdictReason } from '../code/VerdictDot'
 import { positionOf, timelineTicks, type BarTone, type SessionBar, type Tick, type TimelineWindow } from '../../lib/activity-timeline'
@@ -118,7 +119,7 @@ export function ActivityTimeline({
                 {bars.map((bar) => (
                   <Link
                     key={bar.id}
-                    to={`/p/${projectId}/c/${bar.id}`}
+                    to={conversationPath({ id: bar.id, projectId })}
                     title={t('travail.timeline.bar', { title: bar.title, state: t(`travail.timeline.tone.${bar.tone}`) })}
                     className={cx(
                       'absolute flex h-4 items-center overflow-hidden rounded px-1 hover:ring-1 hover:ring-accent focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none',

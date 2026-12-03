@@ -2,6 +2,8 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
 import { Badge, Button, EmptyLine, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
+import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { CardRef } from '../code/CardRef'
 import { ServiceMark } from '../code/ServiceMark'
@@ -123,7 +125,7 @@ function TreeBody({
         ) : null}
         {tree.card?.milestone ? (
           <Fact label={t('travail.drawer.milestone')}>
-            <Link to={`/p/${projectId}/timeline/${tree.card.milestone.number}`} className="min-w-0 truncate underline-offset-2 hover:underline">
+            <Link to={milestoneHref(projectId, tree.card.milestone.number)} className="min-w-0 truncate underline-offset-2 hover:underline">
               <span className="tabular-nums text-ink-faint">#{tree.card.milestone.number}</span> {tree.card.milestone.title}
             </Link>
           </Fact>
@@ -179,7 +181,7 @@ function TreeBody({
                   const alive = live.get(session.id)
                   return (
                     <li key={session.id}>
-                      <Link to={`/p/${projectId}/c/${session.id}`} className="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-accent">
+                      <Link to={conversationPath({ id: session.id, projectId })} className="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-accent">
                         <AgentIcon agent={session.agent} size={13} decorative />
                         <span className="min-w-0 flex-1 truncate">{session.title}</span>
                         {alive ? (

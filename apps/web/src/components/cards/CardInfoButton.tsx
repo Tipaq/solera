@@ -1,8 +1,8 @@
 import { Info } from 'lucide-react'
 import type { KeyboardEvent, MouseEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
+import { useParamWriter } from '../../lib/address'
 import { withSheet } from '../../lib/card-sheet'
 import { useTranslate } from '../../lib/i18n'
 
@@ -12,11 +12,11 @@ import { useTranslate } from '../../lib/i18n'
  */
 export function CardInfoButton({ card, className }: { card: Pick<CardDto, 'number'>; className?: string }) {
   const t = useTranslate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   const open = (event: MouseEvent | KeyboardEvent) => {
     event.preventDefault()
     event.stopPropagation()
-    setParams((current) => withSheet(current, card.number))
+    write((current) => withSheet(current, card.number))
   }
   /* Un `span` qui joue le bouton, et non un `button` : l'icône se pose dans des liens et
      des boutons (la carte entière mène à sa session), où un bouton imbriqué est invalide.

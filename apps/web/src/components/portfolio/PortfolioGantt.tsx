@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { loadedStatus, type StatusOf } from '../../lib/card-state'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { maturityTooltip } from '../../lib/milestone-model'
 import { milestoneAnchors, type PortfolioMilestone, type PortfolioMilestoneGroup } from '../../lib/portfolio-milestones'
@@ -72,7 +73,7 @@ export function PortfolioGantt({
   const [hovered, setHovered] = useState<string | null>(null)
   const chain = useMemo(() => chainOf(entries.map((entry) => entry.card), hovered), [entries, hovered])
   const height = lines.length * ROW_H
-  const href = ({ project, entry }: PortfolioMilestone) => `/p/${project.id}/timeline/${entry.card.number}`
+  const href = ({ project, entry }: PortfolioMilestone) => milestoneHref(project.id, entry.card.number)
 
   return (
     <div ref={scroller} className="overflow-x-auto" onMouseLeave={() => setHovered(null)}>

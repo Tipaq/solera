@@ -21,6 +21,7 @@ import { useAutomations } from '../../lib/automations-query'
 import { useEscapeLayer } from '../../lib/escape-layers'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { showTerminal, useActionEditRequest } from '../../lib/panel'
+import { projectActionsHref } from '../../lib/portfolio-actions'
 import { humanLabel } from '../../lib/session-works'
 import { useSessionWorks } from '../../lib/session-works-query'
 import { useStoredPref } from '../../lib/use-view'
@@ -227,7 +228,7 @@ export const ActionsPane = memo(function ActionsPane({
             )}
           </DisplayMenu>
           <NewActionMenu inPanel onPick={(kind) => setPanel(newActionPanel(kind))} />
-          <Link to={`/p/${projectId}/actions`} aria-label={t('panel.actions.openTab')} title={t('panel.actions.openTab')} className={panelToolClass()}>
+          <Link to={projectActionsHref(projectId)} aria-label={t('panel.actions.openTab')} title={t('panel.actions.openTab')} className={panelToolClass()}>
             <ArrowUpRight size={14} aria-hidden />
           </Link>
         </PanelToolbar>
