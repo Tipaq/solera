@@ -123,6 +123,13 @@ quota, network policy and admission rules that keep agents from reaching more.
 A `devcontainer.json` that builds an image (`build`, `features`) is refused: build it
 in CI and name it in `image`.
 
+A confined session gets a pod of its own, deleted when it ends (and on the next start
+of Solera if Solera stopped first): on the project's dev container image, or on
+Solera's own image when it is confined on the host, where bwrap has no unprivileged
+user namespaces. Only its worktree is mounted, with git's control files read-only;
+its home and tmp are the container's, private. Codex, Grok and OpenCode do not run in
+pods yet.
+
 With `environments.previewTag` (e.g. `tag:solera-dev`), Solera publishes the ports of
 each pod on the tailnet: a `LoadBalancer` Service of class `tailscale` per pod, machine
 `<project>-dev`, raw TCP so that HMR WebSockets pass. Ports from `forwardPorts` and

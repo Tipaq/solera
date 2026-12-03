@@ -15,8 +15,9 @@ import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import type { Devcontainers } from '../environments/devcontainer/containers.js'
 import { DevcontainerEnvironment } from '../environments/devcontainer/environment.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { podReady, projectOfPod, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
+import { isConfinedPod, podReady, projectOfPod, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { listeningSockets } from './processes.js'
 
@@ -314,9 +315,10 @@ export class EnvironmentInventory {
     const listed = await pods.list().catch(() => [] as PodObject[])
     const sessions = this.sources.sessions.liveEnvironments()
     const terminals = this.sources.terminals.live()
+    // Les pods confinés (#312) sont ceux de leur session, listés avec les bacs à sable.
     const byProject = new Map(listed.flatMap((pod) => {
       const projectId = projectOfPod(pod)
-      return projectId ? [[projectId, pod] as const] : []
+      return projectId && !isConfinedPod(pod) ? [[projectId, pod] as const] : []
     }))
     const entries: ScannedEnvironment[] = []
     for (const project of this.sources.projects()) {
@@ -563,9 +565,37 @@ export class EnvironmentInventory {
         owner: { terminalId: terminal.id },
       })),
     ]
+    const pods = this.sources.pods
     return Promise.all(
       owners.flatMap(({ environment, ...owner }) =>
-        environment instanceof ConfinedEnvironment
+        environment instanceof EphemeralPod
+          ? [
+              (async (): Promise<ScannedEnvironment> => {
+                const name = environment.podName
+                const usage = name && pods ? await pods.usage(name).catch(() => null) : null
+                return {
+                  ...owner,
+                  projectId: environment.projectId ?? owner.projectId,
+                  kind: 'sandbox',
+                  engine: 'kubernetes',
+                  name,
+                  state: name ? 'running' : 'starting',
+                  error: null,
+                  vscodeAttached: false,
+                  cpu: null,
+                  memoryBytes: usage?.memoryBytes ?? null,
+                  diskBytes: null,
+                  imageBytes: null,
+                  ports: usage ? listeningPorts(usage.tcp) : [],
+                  forwardedPorts: [],
+                  startedAt: null,
+                  companions: [],
+                  containerIds: name ? [name] : [],
+                  pids: [],
+                }
+              })(),
+            ]
+          : environment instanceof ConfinedEnvironment
           ? [
               (async (): Promise<ScannedEnvironment> => ({
                 ...owner,

@@ -119,6 +119,11 @@ const HOST_BINDINGS = new Set([
   'CLAUDE_CONFIG_DIR',
 ])
 
+/** Sans les variables qui mènent à l'hôte : ce qu'un pod confiné reçoit de Solera (#312). */
+export function withoutHostBindings(env: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !HOST_BINDINGS.has(key)))
+}
+
 /**
  * L'environnement d'un processus confiné, depuis celui que l'appelant passe : ce qu'il a
  * ajouté à celui du serveur (le jeton du compte, l'origine, les réglages du CLI), plus
