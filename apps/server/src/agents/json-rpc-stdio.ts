@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
 import type { EnvironmentProvider } from '../environments/provider.js'
+import { errorMessage } from '../text.js'
 import { StderrTail } from './stderr-tail.js'
 
 /**
@@ -170,7 +171,7 @@ export class JsonRpcStdioClient {
         id,
         error: {
           code: err instanceof JsonRpcError ? err.code : -32603,
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         },
       })
     }
