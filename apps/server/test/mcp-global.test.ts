@@ -35,7 +35,7 @@ import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import type { WebhookService } from '../src/webhooks/service.js'
-import { harness as sideBySide, sameCall } from './mcp-side-by-side.js'
+import { harness as sideBySide, sameCall } from './mcp-legacy-responses.js'
 import { mcpApp, mcpClient } from './session-mcp-support.js'
 
 /**

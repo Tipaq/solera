@@ -23,7 +23,7 @@ import {
 import { listComponentsTool } from '../src/design-system/mcp-tools.js'
 import type { McpToolContext } from '../src/mcp/tools.js'
 import { indexConversation } from '../src/search/search-index.js'
-import { git, harness, sameCall, sameCatalog } from './mcp-side-by-side.js'
+import { git, harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**

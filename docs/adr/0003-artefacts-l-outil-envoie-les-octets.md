@@ -14,4 +14,6 @@ On décide que **`share_artifact({ path, caption? })` lit le fichier côté proc
 - Le contenu est rangé une fois par sha256 sous `<data>/artifacts/`, la ligne de base porte le nom, le type (relevé sur les octets) et la légende. La limite est `MAX_ATTACHMENT_BYTES`, refusée avec un message clair.
 - Le droit de lecture est celui des pièces jointes : le propriétaire du fil, et quiconque voit le projet s'il est partagé. L'artefact survit à son fil, donc le droit ne passe pas par la conversation.
 
+Depuis l'ADR 0004 (#365), le processus MCP n'existe plus : le handler de `share_artifact` lit le fichier sur l'hôte, à la portée de la session, et le range sans passer par une route. La route `POST /api/v1/mcp/artifacts` est supprimée. Le principe tient : aucune route ne sert un chemin choisi par l'agent.
+
 Écartés : un dossier « outbox » servi par `tailscale serve` ou Samba (un canal à refaire pour chaque déploiement), et un chemin transmis au serveur (il lirait ce que l'agent désigne, et ne marcherait pas depuis un pod).

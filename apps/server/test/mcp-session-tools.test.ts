@@ -7,7 +7,7 @@ import { createAction } from '../src/actions/actions.js'
 import type { Config } from '../src/config.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import type { AgentRequests } from '../src/sessions/agent-requests.js'
-import { harness, reviewer, sameCall, sameCatalog } from './mcp-side-by-side.js'
+import { harness, reviewer, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**

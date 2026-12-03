@@ -230,4 +230,4 @@ de passerelle stdio.
   les tests de portée par le jeton et la route. Les outils sont comparés, catalogue et
   réponses, à ce que rendait l'ancien `solera-mcp.mjs`, retiré en #365 : ses réponses
   sont figées dans `test/fixtures/mcp-legacy-responses.json` (relues par
-  `mcp-side-by-side.ts`) et `test/fixtures/mcp-card-tools-legacy.json`.
+  `mcp-legacy-responses.ts`) et `test/fixtures/mcp-card-tools-legacy.json`.

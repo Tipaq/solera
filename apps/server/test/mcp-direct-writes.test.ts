@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import { artifacts, cardNotes, cards, conversations, instructions, projectImages, projects, sessionMessages, sessionWatches, users } from '@solera/db'
-import { harness, sameCall, sameCatalog } from './mcp-side-by-side.js'
+import { harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**

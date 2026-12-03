@@ -160,6 +160,22 @@ test('une demande laissée en cours par un arrêt est close au démarrage, et ne
   assert.equal(again.isError, false, again.result ?? '')
 })
 
+test('une demande réglée qui attend un clic survit au démarrage, et le clic l’applique', async (t) => {
+  const { app, card, deposit, requests, row, decideCards } = await harness(t)
+  const one = card('Une carte')
+  const waiting = await deposit('request_card_change', { changes: [{ card: one.number, column: 'done', reason: 'Finie.' }] })
+  assert.equal(waiting.isError, false, waiting.result ?? '')
+
+  requests.start(app.log)
+  t.after(() => requests.stop())
+  assert.equal(row(waiting.id).resolvedAt, null)
+  assert.equal(row(waiting.id).result, waiting.result)
+
+  const response = await decideCards(waiting.id, 'accepted')
+  assert.equal(response.statusCode, 200, response.body)
+  assert.notEqual(row(waiting.id).resolvedAt, null)
+})
+
 test('un déplacement accordé tard est revérifié au clic, et devient « plus applicable »', async (t) => {
   const { db, deposit, row, thread, outcomes, lastEvent, decideFiling } = await harness(t)
 
