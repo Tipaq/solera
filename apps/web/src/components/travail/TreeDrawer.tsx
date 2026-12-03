@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
-import { Badge, Button, EmptyLine, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
 import { conversationPath } from '../../lib/conversation-route'
 import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
@@ -10,16 +10,15 @@ import { ServiceMark } from '../code/ServiceMark'
 import { VerdictDot, verdictLabel, verdictReason } from '../code/VerdictDot'
 import { Detail } from '../shell/Detail'
 import { formatAge, formatBytes } from '../../lib/format'
-import { PR_TONE, type SessionTone, type TreeRow } from '../../lib/code-model'
+import type { TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { JOURNAL_KIND_LABELS } from '../../lib/journal'
 import type { ServedMark } from '../../lib/served'
 import type { LaneRail } from './Lane'
 import { useTreeActions } from './useTreeActions'
 import { Fact, FactList } from '../Facts'
-
-/** La teinte de l'état d'une session vivante. */
-const SESSION_TEXT: Record<SessionTone, string> = { running: 'text-ink-soft', awaiting: 'text-caution', broken: 'text-critical' }
+import { SessionStateWord } from '../sessions/SessionState'
+import { PrBadge } from '../project/PrBadge'
 
 /** Sessions et événements montrés dans le tiroir, chacun. */
 const DRAWER_ROWS = 8
@@ -130,7 +129,7 @@ function TreeBody({
             </Link>
           </Fact>
         ) : null}
-        <Fact label={t('travail.drawer.pr')}>{tree.pr ? <PrFact pr={tree.pr} /> : <span className="text-ink-faint">{t('travail.drawer.noPr')}</span>}</Fact>
+        <Fact label={t('travail.drawer.pr')}>{tree.pr ? <PrBadge pr={tree.pr} linked /> : <span className="text-ink-faint">{t('travail.drawer.noPr')}</span>}</Fact>
         {tree.root ? null : (
           <Fact label={t('travail.drawer.base')}>
             <span className="inline-flex items-center gap-3 tabular-nums text-ink-soft">
@@ -185,9 +184,7 @@ function TreeBody({
                         <AgentIcon agent={session.agent} size={13} decorative />
                         <span className="min-w-0 flex-1 truncate">{session.title}</span>
                         {alive ? (
-                          <span className={cx('shrink-0 text-xs', SESSION_TEXT[alive.tone])}>
-                            {t(`code.session.${alive.tone}`)}
-                          </span>
+                          <SessionStateWord state={alive.tone} status={alive.status} className="shrink-0 text-xs" />
                         ) : (
                           <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(session.updatedAt)}</span>
                         )}
@@ -236,18 +233,3 @@ function TreeBody({
 }
 
 
-/** La PR d'un arbre : « #n » et le badge de son état, un lien vers la forge quand on en a l'adresse. */
-function PrFact({ pr }: { pr: NonNullable<TreeRow['pr']> }) {
-  const t = useTranslate()
-  const body = (
-    <>
-      <span className="tabular-nums">#{pr.number}</span> <Badge tone={PR_TONE[pr.state]}>{t(`code.pr.${pr.state}`)}</Badge>
-    </>
-  )
-  if (!pr.url) return <span className="inline-flex items-center gap-1.5">{body}</span>
-  return (
-    <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
-      {body}
-    </a>
-  )
-}

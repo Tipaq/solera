@@ -9,7 +9,8 @@ import { AskInbox } from '../components/inbox/AskInbox'
 import { PlaceBand } from '../components/places/PlaceShell'
 import { ProjectGroupHeader, ProjectPip } from '../components/places/ProjectPip'
 import { SectionTitle } from '../components/places/SectionTitle'
-import { STATE_WORD, SessionLine, SessionStateDot } from '../components/sessions/SessionLine'
+import { SessionLine } from '../components/sessions/SessionLine'
+import { SessionStateDot, sessionWord } from '../components/sessions/SessionState'
 import { DrawerLayer } from '../components/shell/Drawer'
 import { FilterChip, OneLineToolbar, ToolbarSearch, toolbarButtonClass } from '../components/toolbar/OneLineToolbar'
 import { DisplayMenu, FilterMenu, MenuCheck, MenuHeading, MenuSegment, type ViewOption } from '../components/toolbar/ToolbarMenus'
@@ -143,7 +144,7 @@ export function SessionsPage() {
       </FilterChip>
     )),
     ...[...filters.states].map((state) => (
-      <FilterChip key={`s-${state}`} onClear={() => filter((current) => ({ states: toggled(current.states, state) }))}>{t(STATE_WORD[state])}</FilterChip>
+      <FilterChip key={`s-${state}`} onClear={() => filter((current) => ({ states: toggled(current.states, state) }))}>{t(sessionWord(state))}</FilterChip>
     )),
     ...[...filters.agents].map((agent) => (
       <FilterChip key={`a-${agent}`} onClear={() => filter((current) => ({ agents: toggled(current.agents, agent) }))}>{AGENT_LABELS[agent]}</FilterChip>
@@ -196,8 +197,8 @@ export function SessionsPage() {
           aside={counted((row) => row.state === state)}
         >
           <span className="inline-flex items-center gap-1.5">
-            <SessionStateDot state={state} />
-            {t(STATE_WORD[state])}
+            <SessionStateDot state={state} labelled={false} size="md" />
+            {t(sessionWord(state))}
           </span>
         </MenuCheck>
       ))}

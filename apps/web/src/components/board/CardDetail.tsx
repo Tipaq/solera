@@ -23,7 +23,7 @@ import { PromoteSubtask } from './PromoteSubtask'
 import { CardDuplicateOf, CardRelated } from './CardRelations'
 import { CardThread } from './CardThread'
 import { ColumnDot } from './ColumnDot'
-import { COLUMN_TONES, columnLabel } from './columns'
+import { columnLabel, columnTone } from './columns'
 
 /**
  * La fiche d'une carte, où qu'on la lise : le tiroir du board, le panneau d'une session.
@@ -155,7 +155,7 @@ export function CardDetail({
         <Menu align="start" trigger={
           <button type="button" disabled={saving} aria-label={t('board.card.changeColumn', { column: columnLabel(card.column) })}
             className="flex min-h-11 items-center gap-1 rounded-md px-1 text-ink-faint hover:bg-surface-high md:min-h-9 pointer-coarse:min-h-11">
-            <Badge tone={COLUMN_TONES[card.column]}>{columnLabel(card.column)}</Badge>
+            <Badge tone={columnTone(card.column)}>{columnLabel(card.column)}</Badge>
             <ChevronDown size={14} />
           </button>
         }>

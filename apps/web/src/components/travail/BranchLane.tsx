@@ -1,12 +1,12 @@
 import { ArrowUpRight, ChevronRight, Cloud, FileDiff, FolderPlus, GitBranch, GitCommitHorizontal, MessageSquarePlus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Badge, Button, cx } from '@solera/ui'
+import { Button, cx } from '@solera/ui'
 import { newSessionHref } from '../../lib/hrefs'
 import { BranchDiffDrawer } from '../code/BranchDiffDrawer'
 import { CardRef } from '../code/CardRef'
 import { BranchDot } from '../code/VerdictDot'
-import { PR_TONE, type BranchInfo } from '../../lib/code-model'
+import type { BranchInfo } from '../../lib/code-model'
 import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCreateWorktree } from '../../lib/worktrees'
@@ -14,6 +14,7 @@ import type { Gesture } from './GestureMenu'
 import { laneFrame } from './Lane'
 import { useTravailActions } from './TravailActions'
 import { errorText, useTravailNotice } from './TravailNotice'
+import { PrBadge } from '../project/PrBadge'
 
 /** Le dépôt distant d'une branche qui n'existe que là-bas. */
 const REMOTE = 'origin'
@@ -101,9 +102,7 @@ export function BranchLane({ projectId, branch, anchorId, highlight = false }: {
             ) : null}
             {branch.lastCommitAt !== null ? <span className="tabular-nums">{t('travail.branchLane.lastCommit', { age: formatAge(branch.lastCommitAt) })}</span> : null}
             {branch.pr ? (
-              <a href={branch.pr.url} target="_blank" rel="noreferrer" className="inline-flex rounded focus-visible:outline-2 focus-visible:outline-accent">
-                <Badge tone={PR_TONE[branch.pr.state]}>{t('travail.index.pr', { number: branch.pr.number, state: t(`code.pr.${branch.pr.state}`) })}</Badge>
-              </a>
+              <PrBadge pr={branch.pr} linked />
             ) : null}
             {branch.card ? <CardRef projectId={projectId} card={branch.card} /> : null}
           </div>

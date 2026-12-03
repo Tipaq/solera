@@ -43,7 +43,9 @@ import { useNow } from '../../lib/now'
 import { clearSubAgent, requestActionEdit, setPanelOpen, setPanelTab, showSubAgent } from '../../lib/panel'
 import { familyOf, familyWord } from '../../lib/session-works'
 import { subAgentLabel, type SubAgent } from '../../lib/subagents'
-import { teammateTone, type Teammate } from '../../lib/teammates'
+import { statusState } from '../../lib/session-state'
+import { type Teammate } from '../../lib/teammates'
+import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
 import { buildRows, subAgentDeliveries } from '../../lib/tool-rows'
 import { useMediaQuery } from '../../lib/viewport'
 import { FamilyIcon, PortLink } from '../automations/session-works/parts'
@@ -322,8 +324,8 @@ function AgentLine({
 
 /** Une session lancée par celle-ci : son état en direct, sa carte, son worktree. Un clic l'ouvre. */
 function TeammateLine({ teammate }: { teammate: Teammate }) {
-  const t = useTranslate()
   const status = useLiveStatus(teammate.id) ?? teammate.status
+  const state = statusState(status)
   return (
     <li>
       <Link
@@ -331,7 +333,7 @@ function TeammateLine({ teammate }: { teammate: Teammate }) {
         title={teammate.card ? `#${teammate.card.number} ${teammate.card.title}` : undefined}
         className={panelRowClass}
       >
-        <PanelStatusIcon icon={<Users size={14} aria-hidden />} dot={teammateTone(status)} pulse={status === 'running'} />
+        <PanelStatusIcon icon={<Users size={14} aria-hidden />} dot={sessionTone(state)} pulse={sessionPulses(state)} />
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{teammate.title}</span>
         {teammate.card ? <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{teammate.card.number}</span> : null}
         {teammate.worktree ? (
@@ -340,7 +342,7 @@ function TeammateLine({ teammate }: { teammate: Teammate }) {
             <span className="truncate">{teammate.worktree}</span>
           </span>
         ) : null}
-        <span className="shrink-0 text-xs text-ink-faint">{t(`panel.agent.teammate.${status}`)}</span>
+        <SessionStateWord state={state} status={status} className="shrink-0 text-xs" />
       </Link>
     </li>
   )

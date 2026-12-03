@@ -12,8 +12,9 @@ import { threadState } from '../lib/signals'
 import { ActivityDialog, activityGroups, entryFilter, type ActivityFilter } from './activity/ActivityDialog'
 import { accordText, forYouTitle } from './activity/ForYouItem'
 import { ProjectAvatar } from './ProjectAvatar'
-import { rowDotState, StateDot } from './chat/Signals'
+import { rowDotState } from './chat/Signals'
 import { EmptyLine, cx } from '@solera/ui'
+import { SessionStateDot } from './sessions/SessionState'
 
 /** Jamais plus, quelle que soit la hauteur : la colonne ne doit pas devenir la file. */
 const MAX_LINES = 7
@@ -137,7 +138,7 @@ export function SidebarActivity({
           </span>
           {forYou.length > 0 ? (
             <span className="flex items-center gap-1 rounded-full bg-caution/12 px-1.5 py-px text-meta font-medium tabular-nums text-caution">
-              <StateDot state="awaiting" labelled={false} />
+              <SessionStateDot state="awaiting" labelled={false} />
               {/* Le chiffre est l'écriture visible du libellé qui suit : annoncé deux
                   fois, le bouton se lirait « Activité 2 2 pour toi ». */}
               <span aria-hidden>{forYou.length}</span>
@@ -146,7 +147,7 @@ export function SidebarActivity({
           ) : null}
           {display.activity && groups.running.length > 0 ? (
             <span className="flex items-center gap-1 rounded-full bg-accent-wash px-1.5 py-px text-meta font-medium tabular-nums text-accent">
-              <StateDot state="working" labelled={false} />
+              <SessionStateDot state="working" labelled={false} />
               <span aria-hidden>{groups.running.length}</span>
               <span className="sr-only">{t('shell.overview.runningCount', { count: groups.running.length })}</span>
             </span>
@@ -192,7 +193,7 @@ export function SidebarActivity({
               >
                 <span className="flex w-4 shrink-0 justify-center"><Activity size={14} /></span>
                 <span className="min-w-0 flex-1 truncate">{t('forYou.more', { rest: more })}</span>
-                {restRequests > 0 ? <StateDot state="awaiting" labelled={false} /> : null}
+                {restRequests > 0 ? <SessionStateDot state="awaiting" labelled={false} /> : null}
               </button>
             ) : null}
           </>
@@ -266,7 +267,7 @@ function ForYouLine({ entry, project, onOpen }: {
   const t = useTranslate()
   const title = entry.tier === 'decision' ? forYouTitle(entry, t) : entry.conversationTitle
   const mark = entry.tier === 'blocked'
-    ? <StateDot state="awaiting" />
+    ? <SessionStateDot state="awaiting" />
     : entry.tier === 'decision'
       ? entry.awaiting.expiresAt !== null
         ? <span className="shrink-0 text-meta tabular-nums text-ink-faint">{formatDuration(Math.max(0, entry.awaiting.expiresAt - Date.now()), 'coarse')}</span>
@@ -318,13 +319,13 @@ function ActivityLine({ entry, project, onNavigate }: {
         <span className={cx('min-w-0 flex-1 truncate', entry.unread && 'font-medium text-ink')}>
           {entry.conversation.title}
         </span>
-        {entry.unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
+        {entry.unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
         {display.sessionAge ? (
           <span className="shrink-0 text-meta tabular-nums text-ink-faint">
             {formatAge(entry.settledAt || entry.conversation.updatedAt)}
           </span>
         ) : null}
-        {state ? <StateDot state={state} /> : null}
+        {state ? <SessionStateDot state={state} /> : null}
       </NavLink>
     </li>
   )

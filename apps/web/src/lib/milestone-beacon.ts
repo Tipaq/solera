@@ -1,6 +1,7 @@
 import { DEFAULT_MILESTONE_CONCURRENCY, type AgentKind, type CardDto } from '@solera/protocol'
 import { cardState, isOpen, liveSessions, loadedStatus, type CardState, type StatusOf } from './card-state'
 import { wavesOf, type Maturity, type MilestoneEntry } from './milestone-model'
+import type { LiveState } from './session-state'
 
 /*
  * Le phare des jalons de l'Aperçu (#174, `projet.md` A-3) : le jalon courant en grand,
@@ -80,13 +81,13 @@ export function currentWave(waves: readonly BeaconWave[]): number {
 export interface BeaconSession {
   id: string
   agent: AgentKind
-  tone: 'running' | 'awaiting'
+  tone: Extract<LiveState, 'working' | 'awaiting'>
   cardNumber: number
   /** Le titre de sa carte : la session se nomme par ce qu'elle fait. */
   title: string
 }
 
-const toneOf = (status: string) => (status === 'awaiting_input' ? ('awaiting' as const) : ('running' as const))
+const toneOf = (status: string) => (status === 'awaiting_input' ? ('awaiting' as const) : ('working' as const))
 
 /**
  * Les sessions vivantes du jalon (A-3.6) : son affinage, celles de la carte-jalon, puis

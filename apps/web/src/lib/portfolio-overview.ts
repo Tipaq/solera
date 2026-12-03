@@ -1,5 +1,6 @@
 import type { CardDto, JournalEntryDto, MilestoneRunDto, ProjectDto } from '@solera/protocol'
-import type { SessionTone, TreeRow } from './code-model'
+import type { TreeRow } from './code-model'
+import type { LiveState } from './session-state'
 import { beaconOf, beaconProgress } from './milestone-beacon'
 import { horizonOf } from './milestone-model'
 import { openLeafCount } from './place'
@@ -43,7 +44,7 @@ export interface SummarySources {
   /** Les jalons lancés des projets : un jalon lancé passe devant un jalon prêt, comme au phare. */
   runs: readonly MilestoneRunDto[]
   /** Les sessions des projets, avec leur ton ; null : au repos. */
-  sessions: readonly { projectId: string; tone: SessionTone | null }[]
+  sessions: readonly { projectId: string; tone: LiveState | null }[]
   /** Les entrées du journal, tous projets, la plus récente d'abord ou non. */
   events: readonly Pick<JournalEntryDto, 'projectId' | 'at'>[]
 }
@@ -75,7 +76,7 @@ export function projectSummaries({ projects, cards, runs, sessions, events }: Su
       )
       return {
         project,
-        waiting: tones.filter((entry) => entry.tone !== 'running').length,
+        waiting: tones.filter((entry) => entry.tone !== 'working').length,
         live: tones.length,
         open: openLeafCount(mine),
         milestone: currentMilestone(mine, runs),

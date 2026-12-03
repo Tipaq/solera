@@ -15,7 +15,7 @@ import { BaseLine } from './BaseLine'
 import { CardRef } from './CardRef'
 import { Drift } from './Drift'
 import { MilestoneChip, MilestoneTag } from './MilestoneChip'
-import { PrTag } from './PrTag'
+import { PrBadge } from '../project/PrBadge'
 import { ServiceMark } from './ServiceMark'
 import { SessionStack } from './SessionStack'
 import { TreeChip } from './TreeChip'
@@ -58,9 +58,9 @@ function tree(key: string, over: Partial<TreeFields>): TreeRow {
 
 /** Un arbre par verdict, dans l'ordre d'affichage : celui du jeu de démo du prototype. */
 const TREES: TreeRow[] = sortTrees([
-  tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', uncommitted: 3, ahead: 0, behind: 0, sessions: [session('r', 'running')], sizeBytes: 1480 * MB }),
+  tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', uncommitted: 3, ahead: 0, behind: 0, sessions: [session('r', 'working')], sizeBytes: 1480 * MB }),
   tree('feat/906-compat-format', { state: 'dirty', uncommitted: 6, ahead: 4, sessions: [session('906', 'awaiting')], sizeBytes: 820 * MB }),
-  tree('feat/907-vagues', { pr: pr(131, 'checks'), ahead: 7, behind: 0, uncommitted: 2, sessions: [session('907', 'running', 'codex')], sizeBytes: 760 * MB }),
+  tree('feat/907-vagues', { pr: pr(131, 'checks'), ahead: 7, behind: 0, uncommitted: 2, sessions: [session('907', 'working', 'codex')], sizeBytes: 760 * MB }),
   tree('feat/904-tiroir', { pr: pr(128, 'ready'), ahead: 5, behind: 2, sizeBytes: 690 * MB }),
   tree('fix/865-titre-tronque', { state: 'dirty', pr: pr(108, 'merged'), ahead: 0, behind: 40, uncommitted: 4, unmergedCommits: false }),
   tree('spike/terminal-wasm', { ahead: 3, behind: 58, uncommitted: 1, conflicts: true, lastUsedAt: NOW - 37 * DAY }),
@@ -144,16 +144,15 @@ export const GenresDeBranche: Story = {
   render: () => <Branches />,
 }
 
-/** Les cinq états de PR (T-10.4), et l'absence de PR. */
+/** Les cinq états de PR (T-10.4), et le badge compact. */
 export const Pr: Story = {
-  name: 'PrTag',
+  name: 'PrBadge',
   render: () => (
     <div className="flex flex-col gap-2">
       {(['draft', 'checks', 'failing', 'ready', 'merged'] as const).map((state) => (
-        <PrTag key={state} pr={pr(120, state)} />
+        <PrBadge key={state} pr={pr(120, state)} linked />
       ))}
-      <PrTag pr={{ number: 108, url: null, state: 'merged' }} />
-      <PrTag pr={null} />
+      <PrBadge pr={{ number: 108, url: null, state: 'merged' }} compact />
     </div>
   ),
 }
@@ -176,8 +175,8 @@ export const Sessions: Story = {
   name: 'SessionStack',
   render: () => (
     <div className="flex flex-col gap-3">
-      <SessionStack projectId="p1" sessions={[session('a', 'running'), session('b', 'awaiting', 'codex'), session('c', 'broken', 'grok')]} />
-      <SessionStack projectId="p1" sessions={[session('a', 'running'), session('b', 'running', 'codex'), session('c', 'awaiting'), session('d', 'running', 'opencode')]} />
+      <SessionStack projectId="p1" sessions={[session('a', 'working'), session('b', 'awaiting', 'codex'), session('c', 'broken', 'grok')]} />
+      <SessionStack projectId="p1" sessions={[session('a', 'working'), session('b', 'working', 'codex'), session('c', 'awaiting'), session('d', 'working', 'opencode')]} />
     </div>
   ),
 }

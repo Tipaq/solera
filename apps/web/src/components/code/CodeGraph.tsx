@@ -15,8 +15,8 @@ import { CleanDialog } from '../travail/CleanDialog'
 import { TravailNoticeRelay, errorText } from '../travail/TravailNotice'
 import { CardRef } from './CardRef'
 import { Drift } from './Drift'
-import { PrTag } from './PrTag'
 import { SessionStack } from './SessionStack'
+import { PrBadge } from '../project/PrBadge'
 
 const ROW_H = 56
 
@@ -249,7 +249,14 @@ function Branch({
           <Drift ahead={line.ahead} behind={line.behind} dirty={line.uncommitted} conflicts={line.conflicts} />
         </span>
         <span className={cx(ABOVE, 'hidden sm:flex')}>
-          <PrTag pr={line.pr} compact />
+          {line.pr ? (
+            <PrBadge pr={line.pr} linked compact />
+          ) : (
+            <span className="text-xs text-ink-faint">
+              <span aria-hidden>—</span>
+              <span className="sr-only">{t('code.pr.none')}</span>
+            </span>
+          )}
         </span>
         <MoreHorizontal
           size={15}
@@ -363,8 +370,7 @@ function Gestures({
   // Le pied : la PR et son état, la dernière activité.
   const foot: { key: string; node: ReactNode }[] = []
   if (line.pr) {
-    const prTone = line.pr.state === 'failing' ? 'text-critical' : line.pr.state === 'ready' ? 'text-positive' : undefined
-    foot.push({ key: 'pr', node: <span className={prTone}>{t('code.foot.pr', { number: line.pr.number, state: t(`code.pr.${line.pr.state}`) })}</span> })
+    foot.push({ key: 'pr', node: <PrBadge pr={line.pr} /> })
   } else if (!line.root) {
     foot.push({ key: 'pr', node: t('code.foot.noPr') })
   }

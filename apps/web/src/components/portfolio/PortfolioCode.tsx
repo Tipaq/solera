@@ -3,10 +3,10 @@ import { EmptyLine } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
 import { CODE_SHOWN, type PortfolioTree } from '../../lib/portfolio-overview'
 import { AgentIcon } from '../AgentIcon'
-import { PrTag } from '../code/PrTag'
 import { VerdictDot, verdictReason } from '../code/VerdictDot'
 import { MoreLink, OverviewSection } from '../overview/OverviewSection'
 import { ProjectPip } from '../places/ProjectPip'
+import { PrBadge } from '../project/PrBadge'
 
 /**
  * « Code en cours » à l'Aperçu du portefeuille (PF-11) : les arbres actifs de tous les
@@ -51,7 +51,7 @@ export function PortfolioCode({ trees }: { trees: PortfolioTree[] }) {
                     <AgentIcon key={session.id} agent={session.agent} size={13} />
                   ))}
                   {/* Le numéro seul, sans lien : la ligne en est déjà un. */}
-                  {tree.pr ? <PrTag pr={{ ...tree.pr, url: null }} compact /> : null}
+                  {tree.pr ? <PrBadge pr={tree.pr} compact /> : null}
                 </span>
               </Link>
             </li>

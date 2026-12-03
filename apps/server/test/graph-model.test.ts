@@ -14,7 +14,6 @@ const {
   isDimmed,
   commitHome,
   linkedSessions,
-  sessionStateOf,
 } = await import('../../web/src/lib/graph-model.js')
 
 /*
@@ -175,11 +174,3 @@ test('T-7.7 : le tour remplace le fil ; sans lui, le fil déduit des dates, puis
   assert.deepEqual(linkedSessions({ turn: null, thread: null, candidates: [], tree: [], card: [] }), [])
 })
 
-test('T-7.7 : l’état d’une session en cinq mots', () => {
-  assert.equal(sessionStateOf('awaiting_input'), 'waiting')
-  assert.equal(sessionStateOf('error'), 'error')
-  assert.equal(sessionStateOf('interrupted'), 'error')
-  assert.equal(sessionStateOf('running'), 'working')
-  assert.equal(sessionStateOf('idle'), 'done')
-  assert.equal(sessionStateOf(null), 'unknown')
-})

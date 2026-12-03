@@ -1,14 +1,14 @@
 import { ArrowRight, CalendarClock, Flag, Play, SquareKanban } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { CardDto, CardLinkDto, ConversationStatus } from '@solera/protocol'
+import type { CardDto, CardLinkDto } from '@solera/protocol'
 import { Checkbox, EmptyLine, Tooltip, cx } from '@solera/ui'
 import { cardHref } from '../../lib/card-refs'
 import { conversationPath } from '../../lib/conversation-route'
 import { milestoneHref, newSessionHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { Markdown } from '../chat/Markdown'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { AskInbox } from '../inbox/AskInbox'
 import { Detail } from '../shell/Detail'
 import { useLiveConversations } from '../../lib/activity'
@@ -29,17 +29,10 @@ import { relativeDate } from '../../lib/dates'
 import { buildInbox } from '../../lib/inbox'
 import { pluralOf, useTranslate } from '../../lib/i18n'
 import { useSessionRequests } from '../../lib/session-requests'
+import { SessionStateWord } from '../sessions/SessionState'
+import { statusState } from '../../lib/session-state'
 
 const NO_PROJECTS = new Map()
-
-/** L'état d'une session en mots colorés (FCH-5). */
-const SESSION_TONE: Record<ConversationStatus, string> = {
-  awaiting_input: 'text-caution',
-  running: 'text-accent',
-  error: 'text-critical',
-  interrupted: 'text-ink-faint',
-  idle: 'text-ink-faint',
-}
 
 /** Les gestes du pied, à la hauteur d'un `Button` `sm`. */
 const FOOT_LINK = 'inline-flex h-11 items-center gap-1.5 rounded-md px-3 text-sm whitespace-nowrap md:h-9 pointer-coarse:h-11'
@@ -96,7 +89,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
     <>
       <span className="tabular-nums">#{card.number}</span>
       <span className="inline-flex items-center gap-1.5 text-ink-soft">
-        <span aria-hidden className={cx('size-2 rounded-full', waiting ? 'bg-caution' : STATE_DOT[state])} />
+        <span aria-hidden className={cx('size-2 rounded-full', waiting ? 'bg-caution' : CARD_DOT[state])} />
         {waiting ? t('cardSheet.awaiting') : t(`card.state.${state}`)}
       </span>
       {card.parent ? (
@@ -149,7 +142,7 @@ export function CardSheet({ open, projectId, card, back, onClose, onSelect }: Ca
                       {session.worktreeName ? (
                         <span className="hidden max-w-[12rem] truncate font-mono text-xs text-ink-faint sm:block">{session.worktreeName}</span>
                       ) : null}
-                      <span className={cx('shrink-0 text-xs', SESSION_TONE[status])}>{t(`cardSheet.session.${status}`)}</span>
+                      <SessionStateWord state={statusState(status)} status={status} className="shrink-0 text-xs" />
                       <ArrowRight size={13} aria-hidden className="shrink-0 text-ink-faint" />
                     </Link>
                   </li>

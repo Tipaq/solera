@@ -29,7 +29,7 @@ import { AXIS_H, GanttAxis } from '../gantt/GanttAxis'
 import { GanttGrid, TodayLine } from '../gantt/GanttGrid'
 import { useAxisWidth, useScrollToNow } from '../gantt/hooks'
 import { LABEL_GAP, anchorsOf, besideSide, chainOf, scaleOf, type Scale, type Zoom } from '../gantt/scale'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { STATE_MIX } from './tones'
 
 /** La colonne des libellés ; plus étroite au téléphone, pour laisser l'axe se lire. */
@@ -291,7 +291,7 @@ function CardLabel({
 }) {
   const t = useTranslate()
   const late = isLate(card, now)
-  const dot = <span aria-hidden className={cx('size-2 shrink-0 rounded-full', STATE_DOT[cardState(card)])} />
+  const dot = <span aria-hidden className={cx('size-2 shrink-0 rounded-full', CARD_DOT[cardState(card)])} />
   const number = <span className="shrink-0 text-xs text-ink-faint tabular-nums">#{card.number}</span>
   const title = (
     <span data-row-title className="min-w-0 flex-1 truncate">

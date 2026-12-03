@@ -12,7 +12,9 @@ import type { LiveConversation } from '../../lib/activity'
 import { withSheet } from '../../lib/card-sheet'
 import type { TreeScope } from '../../lib/code-model'
 import { relativeDate } from '../../lib/dates'
-import { commitHome, knownCard, knownName, knownPr, linkedSessions, sessionStateOf, type GraphKnown, type LinkedSession, type GraphSessionState } from '../../lib/graph-model'
+import { commitHome, knownCard, knownName, knownPr, linkedSessions, type GraphKnown, type LinkedSession } from '../../lib/graph-model'
+import { statusState } from '../../lib/session-state'
+import { SessionStateWord } from '../sessions/SessionState'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { WorkspaceScope } from '../../lib/workspace-scope'
@@ -27,14 +29,6 @@ export interface CommitSessionSources {
   cards: CardDto[]
   /** La liste unique des demandes : on y prend la réponse d'une session qui t'attend. */
   inbox: InboxItem[]
-}
-
-const STATE_TONE: Record<GraphSessionState, string> = {
-  waiting: 'text-caution',
-  error: 'text-critical',
-  working: 'text-ink-soft',
-  done: '',
-  unknown: '',
 }
 
 /**
@@ -179,7 +173,6 @@ function SessionLine({
   children: ReactNode
 }) {
   const t = useTranslate()
-  const state = sessionStateOf(status)
   const provenance =
     session.provenance === 'turn'
       ? session.turn?.number != null
@@ -193,7 +186,7 @@ function SessionLine({
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm text-ink">{title}</span>
           <span className="truncate text-xs text-ink-faint">
-            <span className={STATE_TONE[state]}>{t(`travail.commit.state.${state}`)}</span>{' '}
+            {status ? <SessionStateWord state={statusState(status)} status={status} /> : t('travail.commit.stateUnknown')}{' '}
             {at ? t('travail.commit.meta', { provenance, age: relativeDate(at) }) : t('travail.commit.metaNoDate', { provenance })}
           </span>
           {session.turn?.message ? <span className="truncate text-xs text-ink-soft">{t('travail.commit.message', { message: session.turn.message })}</span> : null}

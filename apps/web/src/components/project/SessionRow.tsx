@@ -4,7 +4,6 @@ import type { ConversationDto, ProjectDto, ProjectPullRequestDto } from '@solera
 import { cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
 import { PrBadge } from './PrBadge'
 import { conversationPath } from '../../lib/conversation-route'
 import { formatAge } from '../../lib/format'
@@ -12,12 +11,8 @@ import { useTranslate } from '../../lib/i18n'
 import type { SessionPlace } from '../../lib/activity-groups'
 import type { SessionRequest } from '../../lib/session-requests'
 import { SessionRequestPreview } from './SessionRequestPreview'
-
-/**
- * Le point d'une ligne : la charte de la colonne (`threadState`), plus un vert pour
- * « prête à relire », et un gris pour une session finie et déjà lue.
- */
-export type SessionMarker = 'working' | 'awaiting' | 'broken' | 'unread' | 'review' | 'quiet'
+import { SessionStateDot } from '../sessions/SessionState'
+import type { SessionState } from '../../lib/session-state'
 
 /** Ce que dit la quatrième colonne, et dans quel ton. */
 export interface SessionSummary {
@@ -95,7 +90,8 @@ export function SessionRow({
   project,
 }: {
   conversation: Pick<ConversationDto, 'id' | 'projectId' | 'title' | 'agent' | 'card' | 'updatedAt' | 'isOwner'>
-  marker: SessionMarker
+  /** Le point de la ligne : la charte de la colonne (`threadState`), plus « à relire » et « au repos ». */
+  marker: SessionState
   summary: SessionSummary | null
   place: SessionPlace
   inTree?: boolean
@@ -126,7 +122,7 @@ export function SessionRow({
   const cells = (
     <>
       <span className="mt-[0.45rem] self-start md:mt-0 md:self-center">
-        <Marker marker={marker} />
+        <SessionStateDot state={marker} />
       </span>
 
       <span className="hidden text-ink-faint md:inline-flex">
@@ -235,25 +231,4 @@ export function ProjectCell({ project }: { project: Pick<ProjectDto, 'name' | 'i
       <span className="truncate text-sm text-ink-soft">{project.name}</span>
     </span>
   )
-}
-
-/**
- * Le point, nommé pour un lecteur d'écran : la ligne ne dit son état nulle part ailleurs.
- * `decorative` quand le libellé d'à côté le dit déjà, comme l'en-tête d'un groupe.
- */
-export function Marker({ marker, decorative = false }: { marker: SessionMarker; decorative?: boolean }) {
-  const t = useTranslate()
-  if (marker === 'review' || marker === 'quiet') {
-    const label = t(marker === 'review' ? 'projectActivity.group.review' : 'projectActivity.group.done')
-    return (
-      <span
-        role={decorative ? undefined : 'img'}
-        aria-hidden={decorative ? true : undefined}
-        aria-label={decorative ? undefined : label}
-        title={label}
-        className={cx('block size-1.5 shrink-0 rounded-full', marker === 'review' ? 'bg-positive' : 'bg-ink-faint')}
-      />
-    )
-  }
-  return <StateDot state={marker} labelled={!decorative} />
 }

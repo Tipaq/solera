@@ -7,13 +7,13 @@ import type { JournalDay } from '../../lib/journal'
 import { foldedOffers, type WorkCleanOffer, type WorkTree } from '../../lib/portfolio-work'
 import { sizeOf } from '../../lib/travail-clean'
 import { AgentIcon } from '../AgentIcon'
-import { PrTag } from '../code/PrTag'
 import { REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
 import { JOURNAL_KIND_ICONS, journalDestination, journalIconTone } from '../journal/journal-marks'
 import { ProjectAvatar } from '../ProjectAvatar'
 import { ProjectPip } from '../places/ProjectPip'
 import { SectionTitle } from '../places/SectionTitle'
 import { CleanChooser } from './PortfolioClean'
+import { PrBadge } from '../project/PrBadge'
 
 type WorkProject = Pick<ProjectDto, 'id' | 'name' | 'image' | 'color'>
 type Tree = WorkTree<ProjectDto>
@@ -106,7 +106,7 @@ function WorkTreeLine({ tree, withProject }: { tree: Tree; withProject: boolean 
             ))}
           </span>
           {/* Le numéro seul, sans lien : la ligne en est déjà un. */}
-          <span>{tree.pr ? <PrTag pr={{ ...tree.pr, url: null }} compact /> : <span aria-hidden>—</span>}</span>
+          <span>{tree.pr ? <PrBadge pr={tree.pr} compact /> : <span aria-hidden>—</span>}</span>
           <span>
             {tree.root ? (
               tree.uncommitted > 0 ? (

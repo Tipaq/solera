@@ -1,5 +1,6 @@
 import type {
   AgentKind,
+  ConversationStatus,
   CardDto,
   GitSummaryDto,
   ProjectPullRequestListDto,
@@ -11,6 +12,7 @@ import type {
   WorktreeStatusListDto,
 } from '@solera/protocol'
 import type { ActivityGroup } from './activity-groups'
+import type { LiveState } from './session-state'
 
 /**
  * Le modèle « Code » d'un projet : ses arbres (la racine et les worktrees), ce que chacun
@@ -56,15 +58,14 @@ export type TreeVerdict =
 /** L'ordre d'affichage, et celui des pastilles de T-10.2. */
 export const VERDICT_ORDER: TreeVerdict[] = ['root', 'waiting', 'active', 'review', 'merged-dirty', 'stale', 'wip', 'empty', 'clean', 'missing']
 
-/** L'état vivant d'une session, tel que le résume `threadState`. */
-export type SessionTone = 'running' | 'awaiting' | 'broken'
-
 /** Une session vivante d'un arbre. */
 export interface TreeSession {
   id: string
   title: string
   agent: AgentKind
-  tone: SessionTone
+  tone: LiveState
+  /** Son statut, pour le mot d'une session interrompue. */
+  status?: ConversationStatus
 }
 
 /**
@@ -151,7 +152,7 @@ export function verdictOf(row: TreeFields, now: number): { verdict: TreeVerdict;
   if (row.state === 'missing' || row.state === 'unreadable') {
     return { verdict: 'missing', reason: { id: row.state } }
   }
-  if (row.sessions.some((session) => session.tone !== 'running')) return { verdict: 'waiting', reason: { id: 'waiting' } }
+  if (row.sessions.some((session) => session.tone !== 'working')) return { verdict: 'waiting', reason: { id: 'waiting' } }
   if (row.sessions.length > 0) return { verdict: 'active', reason: { id: 'active' } }
   if (merged(row)) {
     return row.uncommitted > 0
@@ -178,19 +179,6 @@ export function sortTrees(trees: TreeRow[]): TreeRow[] {
   )
 }
 
-/* ------------------------------------------------------------------ les PR */
-
-export type CodeTone = 'neutral' | 'accent' | 'positive' | 'caution' | 'critical'
-
-/** Le ton d'un état de PR (T-10.4). */
-export const PR_TONE: Record<PullRequestBadgeState, CodeTone> = {
-  draft: 'neutral',
-  checks: 'accent',
-  failing: 'critical',
-  ready: 'positive',
-  merged: 'neutral',
-}
-
 /* ------------------------------------------------------------------ le graphe de l'Aperçu */
 
 /** Le mot d'une ligne du graphe des branches (A-4.3), du plus urgent au plus calme. */
@@ -201,7 +189,7 @@ export function statusOfLine(tree: TreeRow): LineStatus {
   if (tones.has('broken')) return 'broken'
   if (tones.has('awaiting')) return 'awaiting'
   if (tree.conflicts) return 'conflict'
-  if (tones.has('running')) return 'running'
+  if (tones.has('working')) return 'running'
   if (tree.pr?.state === 'failing') return 'ciRed'
   if (tree.pr?.state === 'ready') return 'ready'
   if (tree.pr?.state === 'merged' || tree.verdict === 'clean') return 'toClean'
@@ -238,7 +226,7 @@ type GestureTarget = Pick<TreeFields, 'id' | 'root' | 'sessions' | 'anySessionId
 
 /** La session vivante d'un arbre : celle qui attend, sinon celle en erreur, sinon la première. */
 export function liveSessionId(tree: Pick<TreeFields, 'sessions'>): string | null {
-  const withTone = (tone: SessionTone) => tree.sessions.find((session) => session.tone === tone)?.id
+  const withTone = (tone: LiveState) => tree.sessions.find((session) => session.tone === tone)?.id
   return withTone('awaiting') ?? withTone('broken') ?? tree.sessions[0]?.id ?? null
 }
 
@@ -466,7 +454,8 @@ export interface CodeSession {
   agent: AgentKind
   worktreeId: string | null
   /** Null : au repos. */
-  tone: SessionTone | null
+  tone: LiveState | null
+  status?: ConversationStatus
   /** Sa dernière écriture. */
   at: number
 }
@@ -525,7 +514,7 @@ export function codeDataOf({ project, statuses, pullRequests, cards, sessions, n
   const sessionsOf = (worktreeId: string | null) => {
     const mine = sessions.filter((entry) => entry.worktreeId === worktreeId).sort((a, b) => b.at - a.at)
     return {
-      live: mine.flatMap((entry) => (entry.tone ? [{ id: entry.id, title: entry.title, agent: entry.agent, tone: entry.tone }] : [])),
+      live: mine.flatMap((entry) => (entry.tone ? [{ id: entry.id, title: entry.title, agent: entry.agent, tone: entry.tone, status: entry.status }] : [])),
       latestId: mine[0]?.id ?? null,
       lastAt: mine[0]?.at ?? null,
     }

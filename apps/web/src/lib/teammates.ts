@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ConversationDto, ConversationStatus } from '@solera/protocol'
-import type { StatusTone } from '@solera/ui'
 import { useMemo } from 'react'
 import { api } from './api'
 import { useConversations } from './conversations'
@@ -25,13 +24,6 @@ export interface Teammate {
 }
 
 /** La clé des coéquipiers d'une session ; sans identifiant, celle de toutes. */
-
-export function teammateTone(status: ConversationStatus): StatusTone {
-  if (status === 'running') return 'accent'
-  if (status === 'awaiting_input') return 'caution'
-  if (status === 'error' || status === 'interrupted') return 'critical'
-  return 'neutral'
-}
 
 export function useTeammates(conversationId: string | undefined, projectId: string | undefined): Teammate[] {
   const { data: list } = useConversations(projectId)

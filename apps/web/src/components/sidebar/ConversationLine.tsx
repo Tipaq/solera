@@ -19,10 +19,11 @@ import { isUnreadSettled } from '../../lib/reads'
 import { buildSidebarSignals, threadState } from '../../lib/signals'
 import { AGENT_LABELS } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { rowDotState, SignalDot, StateDot } from '../chat/Signals'
+import { rowDotState, SignalDot } from '../chat/Signals'
 import { RenameInput } from './RenameInput'
 import { useRowMenu } from './row-menu'
 import { cx, IconButton, Menu, MenuItem, MenuSeparator } from '@solera/ui'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /**
  * Un fil en une ligne, 32 px : titre tronqué, puce du projet, et une seule case au bout.
@@ -134,7 +135,7 @@ export const ConversationLine = memo(function ConversationLine({
       >
         <span className={cx('min-w-0 flex-1 truncate', unread && 'font-medium')}>{conversation.title}</span>
         {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
-        {unread ? <span className="sr-only">{t('signal.unread')}</span> : null}
+        {unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
         {project && display.projectDot ? <ProjectAvatar project={project} className="size-3" /> : null}
         {/* Au doigt, le ⋯ reste affiché : la pastille ne peut plus partager sa case,
             elle s'y posait dessus. Elle passe au bout du titre. */}
@@ -250,7 +251,7 @@ function RowMark({ state, loop, gone, pinned }: {
   if (state || loop) {
     return (
       <span className="flex shrink-0 items-center gap-1">
-        {state ? <StateDot state={state} /> : null}
+        {state ? <SessionStateDot state={state} /> : null}
         {loop ? <SignalDot signal={loop} /> : null}
       </span>
     )

@@ -141,7 +141,7 @@ export interface ActiveSessionRow {
   id: string
   title: string
   agent: AgentKind
-  awaiting: boolean
+  state: 'awaiting' | 'working'
   /** Le numéro de sa carte, quand elle en traite une. */
   card: number | null
 }
@@ -162,12 +162,12 @@ export function otherActiveSessions(
           id: conversation.id,
           title: conversation.title,
           agent: conversation.agent,
-          awaiting: status === 'awaiting_input',
+          state: status === 'awaiting_input' ? 'awaiting' : 'working',
           card: conversation.card?.number ?? null,
         }]
       : [],
   )
-  return rows.sort((a, b) => Number(b.awaiting) - Number(a.awaiting))
+  return rows.sort((a, b) => Number(b.state === 'awaiting') - Number(a.state === 'awaiting'))
 }
 
 /** L'arbre où travaille la session ; null à la racine du projet, ou avant la lecture. */

@@ -6,7 +6,7 @@ import { Button, EmptyLine, ProgressRing, cx } from '@solera/ui'
 import { conversationPath } from '../../lib/conversation-route'
 import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { WaitingMark } from '../inbox/WaitingMark'
 import { MaturityTag } from '../milestones/MaturityTag'
 import { cardDestinationHref } from '../../lib/card-destination'
@@ -27,6 +27,7 @@ import {
 import { nextAction, nextActionText, type MilestoneEntry } from '../../lib/milestone-model'
 import { useAllConversations } from '../../lib/conversations'
 import { useMilestones } from '../../lib/milestones'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /** Ce qui attend dans chaque jalon, par numéro : le repère « N t'attend » et la demande qu'il ouvre. */
 type Waiting = ReadonlyMap<number, MilestoneWaiting>
@@ -222,13 +223,7 @@ function Sessions({ projectId, sessions }: { projectId: string; sessions: Beacon
             className="inline-flex h-6 items-center gap-1.5 rounded-full bg-canvas px-2 ring-1 ring-line hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent"
           >
             <AgentIcon agent={session.agent} size={12} decorative />
-            <span
-              aria-hidden
-              className={cx(
-                'size-1.5 rounded-full',
-                session.tone === 'awaiting' ? 'bg-caution' : 'bg-accent motion-safe:animate-pulse',
-              )}
-            />
+            <SessionStateDot state={session.tone} labelled={false} />
             <span className="max-w-[9rem] truncate">{session.title}</span>
           </Link>
         ))}
@@ -303,7 +298,7 @@ function Waves({
                         aria-label={label}
                         className={cx(
                           'size-3.5 rounded-full ring-2 ring-transparent transition-transform hover:scale-125 hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent',
-                          STATE_DOT[state],
+                          CARD_DOT[state],
                           state === 'running' && 'motion-safe:animate-pulse',
                         )}
                       />
