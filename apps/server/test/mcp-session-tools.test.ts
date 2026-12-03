@@ -21,6 +21,9 @@ const PROJECT_TOOLS = [
   'add_card_note', 'broadcast_session_message', 'create_worktree', 'edit_instructions', 'list_models', 'list_worktrees',
   'notify_when_done', 'read_session_messages', 'register_action', 'remove_action', 'rename_session', 'run_action',
   'schedule_task', 'send_session_message', 'set_project_image', 'share_artifact', 'start_session', 'write_instructions',
+  // Les lectures (#363).
+  'count_active_sessions', 'find_file_edits', 'list_actions', 'list_cards', 'list_sessions', 'read_card', 'read_conversation',
+  'read_instructions', 'search_history',
 ]
 
 test('outils de session portés : le même catalogue que l ancien serveur, portée par portée', async (t) => {
@@ -41,7 +44,7 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   assert.deepEqual([...review].sort(), [...PROJECT_TOOLS, 'submit_review'].sort())
   const free = await sameCatalog(h.session(sessionScope({ conversationId: 'free', projectFiling: true, decisions: true })))
   assert.deepEqual([...free].sort(), [
-    'create_project', 'edit_instructions', 'move_conversation', 'rename_session', 'share_artifact', 'write_instructions',
+    'create_project', 'edit_instructions', 'move_conversation', 'read_instructions', 'rename_session', 'share_artifact', 'write_instructions',
   ])
   const global = await sameCatalog(h.global, 'global')
   assert.deepEqual([...global].sort(), ['interrupt_session', 'reply_session', 'send_session_message'])

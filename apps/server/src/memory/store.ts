@@ -13,8 +13,8 @@ import { MEMORY_INDEX_FILE, memoryFileSchema, type MemoryFileDto } from '@solera
  * défaut). Un dossier par projet et non par répertoire de travail, comme le fait Claude
  * seul : les worktrees d'un projet partagent ce qu'ils apprennent.
  *
- * Les outils MCP y écrivent aussi pour Codex (`memory/mcp-tools.ts`) ; le `.mjs` la lit
- * encore pour `read_memory`, et doit rester d'accord sur la forme des noms.
+ * Les outils MCP la lisent et y écrivent aussi pour Codex (`memory/mcp-tools.ts`) ; le
+ * `.mjs` la sert encore au mode global, et doit rester d'accord sur la forme des noms.
  */
 
 /** Trace de l'import de la mémoire Claude d'avant, pour ne le faire qu'une fois. */

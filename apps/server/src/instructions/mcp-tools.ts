@@ -2,11 +2,11 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod4'
 import { conversations, projects, users } from '@solera/db'
 import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mcp/tools.js'
-import { resolveInstructionsMode, rewriteInstructions } from './store.js'
+import { readInstructions, resolveInstructionsMode, rewriteInstructions } from './store.js'
 
 /**
- * `edit_instructions` et `write_instructions`, servis par le serveur (ADR 0004). Mêmes
- * noms, paramètres et textes que l'ancien `.mjs` ; l'écriture passe par
+ * `read_instructions`, `edit_instructions` et `write_instructions`, servis par le serveur
+ * (ADR 0004). Mêmes noms, paramètres et textes que l'ancien `.mjs` ; l'écriture passe par
  * `rewriteInstructions`, la même transaction que lui.
  */
 
@@ -31,8 +31,11 @@ type Target =
   | { refusal: string }
   | { scope: 'global' | 'project'; projectId: string | null; fixMode: boolean }
 
-/** La portée visée, ou le refus à rendre tel quel. */
-function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global' | undefined): Target {
+/**
+ * La portée visée, ou le refus à rendre tel quel. `writing` parce que lire la partie
+ * globale est permis à tous, comme dans l'interface.
+ */
+function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global' | undefined, writing: boolean): Target {
   const { caller } = ctx
   if (caller.kind !== 'session') return { refusal: 'Outil inconnu.' }
   const { projectId, conversationId } = caller.grant.scope
@@ -43,6 +46,7 @@ function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global'
     }
   }
   if (projectId === null || requested === 'global') {
+    if (!writing) return { scope: 'global', projectId: null, fixMode: false }
     const owner = ctx.app.db
       .select({ admin: users.isAdmin })
       .from(conversations)
@@ -74,7 +78,7 @@ function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global'
 }
 
 function save(ctx: McpToolContext, requested: 'project' | 'global' | undefined, transform: (current: string) => string | { error: string }) {
-  const target = instructionsTarget(ctx, requested)
+  const target = instructionsTarget(ctx, requested, true)
   if ('refusal' in target) return toolText(target.refusal, true)
   const conversationId = ctx.caller.kind === 'session' ? ctx.caller.grant.conversationId : null
   const result = rewriteInstructions(ctx.app.db, {
@@ -85,11 +89,33 @@ function save(ctx: McpToolContext, requested: 'project' | 'global' | undefined, 
   })
   if ('error' in result) return toolText(result.error, true)
   return toolText(
-    `SOLERA.md mis à jour (${target.scope === 'global' ? 'partie globale' : 'partie de ce projet'}, ${result.content.length} caractères). Vaut pour les sessions qui démarrent ensuite, quel que soit leur CLI (OpenCode dès son prochain message) ; l'utilisateur voit la modification dans Solera.`,
+    `SOLERA.md mis à jour (${scopeLabel(target.scope)}, ${result.content.length} caractères). Vaut pour les sessions qui démarrent ensuite, quel que soit leur CLI (OpenCode dès son prochain message) ; l'utilisateur voit la modification dans Solera.`,
   )
 }
 
+const scopeLabel = (scope: 'global' | 'project') => (scope === 'global' ? 'partie globale' : 'partie de ce projet')
+
 const scope = z.enum(['project', 'global']).describe(SCOPE_DESCRIPTION).optional()
+
+const READ_DESCRIPTION =
+  "Lit SOLERA.md, les consignes que Solera injecte dans le prompt de chaque session, quel que soit son CLI : la partie de ce projet ou la partie globale. Ce que ton prompt en contient date du démarrage de la session ; lis la version courante avant de la modifier."
+
+const readSchema = z.object({ scope })
+
+export const readInstructionsTool = defineTool({
+  name: 'read_instructions',
+  description: READ_DESCRIPTION,
+  family: 'soleraMcp',
+  listedFor: forFreeThread(READ_DESCRIPTION, readSchema),
+  schema: readSchema,
+  handler: (args, ctx) => {
+    const target = instructionsTarget(ctx, args.scope, false)
+    if ('refusal' in target) return toolText(target.refusal, true)
+    const content = readInstructions(ctx.app.db, target.projectId)?.content ?? ''
+    if (!content.trim()) return toolText(`SOLERA.md, ${scopeLabel(target.scope)} : vide.`)
+    return toolText(`SOLERA.md, ${scopeLabel(target.scope)} (${content.length} caractères) :\n\n${content}`)
+  },
+})
 
 const EDIT_DESCRIPTION =
   "Modifie SOLERA.md comme l'outil d'édition de fichiers : remplace un passage exact par un autre. `old_text` doit apparaître une seule fois, sauf avec `replace_all`. Lis d'abord avec read_instructions. Sert à ajouter, corriger ou retirer une consigne quand l'utilisateur le demande, ou à retenir une consigne durable qu'il te donne (« retiens que… », « à partir de maintenant… ») ; pas pour ce qui ne vaut que pour la tâche en cours. Prend effet aux sessions qui démarrent ensuite."
@@ -149,4 +175,4 @@ export const writeInstructionsTool = defineTool({
   handler: (args, ctx) => save(ctx, args.scope, () => args.content),
 })
 
-export const INSTRUCTIONS_TOOLS = [editInstructionsTool, writeInstructionsTool]
+export const INSTRUCTIONS_TOOLS = [readInstructionsTool, editInstructionsTool, writeInstructionsTool]
