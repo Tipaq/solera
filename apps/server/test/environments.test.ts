@@ -145,8 +145,12 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
       confinesHost,
       available: () => true,
       ephemeral: (...args: unknown[]) => {
-        made.push(args)
-        return { environment: args[0] }
+        made.push([DEVCONTAINER_CONFINED, ...args])
+        return { environment: DEVCONTAINER_CONFINED }
+      },
+      hostConfined: (...args: unknown[]) => {
+        made.push([HOST_CONFINED_ENVIRONMENT, ...args])
+        return { environment: HOST_CONFINED_ENVIRONMENT }
       },
       prepareHostConfined: (need: unknown) => noted.push(need),
     }) as unknown as PodEnvironments

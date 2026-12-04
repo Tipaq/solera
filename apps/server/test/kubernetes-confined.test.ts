@@ -119,7 +119,7 @@ test("l'hôte confiné ne passe par un pod que si Solera connaît son image, et 
   const cluster = { KUBERNETES_SERVICE_HOST: '10.43.0.1' }
   assert.equal(podSettingsOf(cluster, { port: 7517 })?.hostImage, null)
   assert.equal(podSettingsOf({ ...cluster, SOLERA_ENVS_HOST_IMAGE: 'ghcr.io/tipaq/solera:1' }, { port: 7517 })?.hostImage, 'ghcr.io/tipaq/solera:1')
-  const paths = { data: '/data' } as Paths
+  const paths = { data: '/data', containerHomes: '/data/container-homes' } as Paths
   const confinedHost = { environmentWhere: 'host', environmentConfined: true, userId: 'u1' } as const
   const confinedContainer = { environmentWhere: 'devcontainer', environmentConfined: true, userId: 'u1' } as const
   assert.equal(claudeTranscripts(paths, confinedHost, cluster).configDir.startsWith('/data/'), false)
@@ -203,7 +203,7 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
     },
   } as unknown as KubeApi
   const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_HOST_IMAGE: 'solera:1' }, { port: 7517 })!
-  const pods = new PodEnvironments(api, settings, { data: v.dataDir } as Paths)
+  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths)
   return { pods, created, deleted, calls }
 }
 
