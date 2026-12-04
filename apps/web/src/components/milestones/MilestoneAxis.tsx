@@ -13,6 +13,7 @@ import { useAxisWidth, useScrollToNow } from '../gantt/hooks'
 import { scaleOf, type Zoom } from '../gantt/scale'
 import { MaturityPill } from './MaturityPill'
 import { MILESTONE_BAR_H, MilestoneBar } from './MilestoneBar'
+import { CardLabel } from '../cards/CardLabel'
 
 /** La colonne des noms ; plus étroite au téléphone, où 280 px ne laissaient que 76 px à l'axe. */
 const LABEL_WIDE = 280
@@ -125,8 +126,7 @@ function NameRow({
       style={{ height: ROW_H }}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-sm">
-        <span className="text-xs text-ink-faint tabular-nums">#{entry.card.number}</span>
-        <span className="min-w-0 flex-1 truncate font-medium">{entry.card.title}</span>
+        <CardLabel number={entry.card.number} title={entry.card.title} className="flex-1" titleClassName="font-medium" />
         <CardInfoButton card={entry.card} />
       </span>
       <span className="flex min-w-0 items-center gap-1.5">

@@ -25,6 +25,7 @@ import { launchStage } from '../../lib/milestone-launch'
 import { useMilestones } from '../../lib/milestones'
 import { useMergeBranchPullRequest } from '../../lib/pull-requests'
 import { refineHref } from '../../lib/refinement'
+import { CardLabel } from '../../components/cards/CardLabel'
 
 /**
  * **La page d'un jalon** (spec jalons JAL-1..8), sous l'onglet Jalons : où il en est et
@@ -126,7 +127,7 @@ function MilestoneView({
         <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <Flag size={18} aria-hidden className={cx('shrink-0', entry.maturity === 'launched' ? 'text-accent' : 'text-ink-faint')} />
           <h2 className="min-w-0 text-lg leading-snug font-semibold text-ink">
-            <span className="text-ink-faint tabular-nums">#{card.number}</span> {card.title}
+            <CardLabel wrap number={card.number} title={card.title} />
           </h2>
           <CardInfoButton card={card} />
           <MaturityPill maturity={entry.maturity} entry={entry} />

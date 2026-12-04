@@ -31,6 +31,7 @@ import { CardDuplicateOf, CardRelated } from './CardRelations'
 import { CardThread } from './CardThread'
 import { ColumnDot } from './ColumnDot'
 import { columnLabel, columnTone } from './columns'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * La fiche d'une carte, où qu'on la lise : le tableau, les autres pages, le panneau
@@ -495,8 +496,7 @@ function CardLinkList({
               onClick={() => onSelect(link.number)}
               className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink"
             >
-              <span className="shrink-0 text-meta text-ink-faint">#{link.number}</span>
-              <span className="min-w-0 flex-1 truncate">{link.title}</span>
+              <CardLabel number={link.number} title={link.title} className="flex-1" />
               <ColumnDot column={link.column} />
             </button>
           </li>

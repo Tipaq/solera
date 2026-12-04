@@ -4,6 +4,7 @@ import { Button, cx } from '@solera/ui'
 import { pluralOf, useTranslate } from '../../../lib/i18n'
 import type { ServedTree, ServedVersion } from '../../../lib/served'
 import { ServeIcon, ServeMenu } from './ServeMenu'
+import { CardLabel } from '../../cards/CardLabel'
 
 /** Ce que le bloc montre d'un arbre : de quoi le nommer, et sa carte. */
 export interface ServedBlockTree extends ServedTree {
@@ -109,7 +110,7 @@ export function ServedBlock<T extends ServedBlockTree>({
           <>
             <dt className={term}>{t('served.block.card')}</dt>
             <dd className="min-w-0 truncate text-xs text-ink-soft">
-              #{tree.card.number} {tree.card.title}
+              <CardLabel wrap number={tree.card.number} title={tree.card.title} />
               {tree.card.milestone ? (
                 <span className="text-ink-faint"> · {t('served.block.milestone', { number: tree.card.milestone.number })}</span>
               ) : null}

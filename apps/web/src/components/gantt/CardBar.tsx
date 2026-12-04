@@ -8,6 +8,7 @@ import { useTranslate } from '../../lib/i18n'
 import { BAR_PAD, LABEL_GAP, barOf, labelPlacement, type Scale } from './scale'
 import { CARD_DOT } from '../board/columns'
 import { STATE_BAR } from './tones'
+import { CardLabel } from '../cards/CardLabel'
 
 export const BAR_H = 20
 /** Une barre plus courte ne se verrait plus. */
@@ -155,7 +156,7 @@ export function CardBar({
               : { left: width + overdue + LABEL_GAP, lineHeight: `${height}px` }
           }
         >
-          <span className="text-ink-faint tabular-nums">#{card.number}</span> {card.title}
+          <CardLabel wrap number={card.number} title={card.title} />
         </span>
       ) : null}
       {hovered ? (
@@ -176,9 +177,8 @@ function CardTip({ card, now, statusOf }: { card: CardDto; now: number; statusOf
   const live = liveSessions(card, statusOf)
   return (
     <div className="text-xs">
-      <p className="flex items-start gap-1.5 text-sm leading-snug font-medium text-ink">
-        <span className="shrink-0 font-normal text-ink-faint tabular-nums">#{card.number}</span>
-        <span className="min-w-0">{card.title}</span>
+      <p className="text-sm leading-snug font-medium text-ink">
+        <CardLabel wrap number={card.number} title={card.title} />
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ink-soft">
         <dt className="text-ink-faint">{t('gantt.tip.state')}</dt>

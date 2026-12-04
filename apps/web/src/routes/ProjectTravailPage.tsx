@@ -71,6 +71,7 @@ import {
 import { useStoredPref, useView } from '../lib/use-view'
 import { useTravail, type Travail } from '../lib/use-travail'
 import { viewStorageKey } from '../lib/view-pref'
+import { CardLabel } from '../components/cards/CardLabel'
 
 /** L'arbre ou la branche choisis, portés par l'adresse pour qu'un rechargement les garde. */
 const TARGET_PARAM = 'arbre'
@@ -315,9 +316,8 @@ function TravailPage({ projectId, project }: { projectId: string; project: Proje
               onChange={() => set({ milestones: toggleIn(filters.milestones, option.number) })}
               aside={option.progress ? `${option.progress.done}/${option.progress.total}` : undefined}
             >
-              <span className="inline-flex min-w-0 items-center gap-1.5" title={option.title}>
-                <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{option.number}</span>
-                <span className="truncate">{option.title}</span>
+              <span className="min-w-0" title={option.title}>
+                <CardLabel number={option.number} title={option.title} />
               </span>
             </MenuCheck>
           ))}

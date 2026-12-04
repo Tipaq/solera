@@ -13,6 +13,7 @@ import { useWorktrees } from '../../lib/worktrees'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
 import { SessionStateDot, sessionWord } from '../sessions/SessionState'
 import { WorktreeGoneMark } from './WorktreeGoneNotice'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Ce qu'on sait d'une session citée sans ouvrir son fil : son CLI et son état, où elle
@@ -57,8 +58,7 @@ function SessionDetails({ conversation }: { conversation: ConversationDto }) {
       {conversation.card ? (
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
           <SquareKanban size={12} className="shrink-0 text-ink-faint" />
-          <span className="shrink-0 text-ink-faint">#{conversation.card.number}</span>
-          <span className="truncate">{conversation.card.title}</span>
+          <CardLabel number={conversation.card.number} title={conversation.card.title} />
         </span>
       ) : null}
       <span className="text-meta text-ink-faint">

@@ -7,6 +7,7 @@ import { decideCardFiling } from '../../lib/conversations'
 import { pluralOf, useTranslate, type MessageKey } from '../../lib/i18n'
 import { staleReasonLabel } from '../../lib/request-reasons'
 import { Badge, Button, cx } from '@solera/ui'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Un changement de cartes qu'un agent propose, et que l'utilisateur accorde : leur
@@ -98,8 +99,7 @@ export function CardFilingPrompt({
               return (
                 <li key={card.cardId} className="text-xs">
                   <span className="flex flex-wrap items-center gap-1 text-ink">
-                    <span className="font-medium">#{card.number}</span>
-                    <span className="min-w-0 truncate">{card.title}</span>
+                    <CardLabel number={card.number} title={card.title} />
                     {card.toColumn ? (
                       <>
                         <span className="text-ink-faint">{columnLabel(from, t)}</span>

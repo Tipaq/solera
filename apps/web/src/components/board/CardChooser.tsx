@@ -6,6 +6,7 @@ import { useTranslate } from '../../lib/i18n'
 import { EmptyLine, Popover, cx } from '@solera/ui'
 import { SearchLine } from '../SearchLine'
 import { columnLabel } from './columns'
+import { CardLabel } from '../cards/CardLabel'
 
 const RESULT_LIMIT = 12
 
@@ -101,8 +102,7 @@ export function CardChooser({
                   )}
                 >
                   <SquareKanban size={14} className="shrink-0 text-ink-faint" />
-                  <span className="shrink-0 text-ink-faint">#{card.number}</span>
-                  <span className="min-w-0 flex-1 truncate">{card.title}</span>
+                  <CardLabel number={card.number} title={card.title} className="flex-1" />
                   <span className="shrink-0 text-meta text-ink-faint">
                     {columnLabel(card.column)}
                   </span>

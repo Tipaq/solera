@@ -14,6 +14,7 @@ import { formatDay } from '../../lib/format'
 import { pluralOf, useTranslate } from '../../lib/i18n'
 import { staleReasonLabel } from '../../lib/request-reasons'
 import { Badge, Button, IconButton, cx } from '@solera/ui'
+import { CardLabel } from '../cards/CardLabel'
 
 const INPUT =
   'w-full rounded-md border border-line bg-sunken px-2.5 py-1.5 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-accent'
@@ -273,11 +274,7 @@ export function CardDraftPrompt({
 }
 
 function CardNumber({ number, title, to }: { number: number; title: string; to: string | null }) {
-  const body = (
-    <>
-      <span className="font-medium">#{number}</span> <span>{title}</span>
-    </>
-  )
+  const body = <CardLabel wrap number={number} title={title} />
   return to ? (
     <Link to={to} className="min-w-0 flex-1 truncate text-sm text-ink hover:underline">
       {body}

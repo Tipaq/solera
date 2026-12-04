@@ -19,6 +19,7 @@ import { useTranslate } from '../../lib/i18n'
 import { CardFlags, DueLabel, LiveAgents, SubtaskBar } from './BoardTile'
 import { columnDot, columnLabel } from './columns'
 import { tintDot } from './tints'
+import { CardLabel } from '../cards/CardLabel'
 
 export interface ListViewProps {
   /** Les tuiles qui passent la recherche et les filtres. */
@@ -196,8 +197,7 @@ function Row({ entry, active, onOpen }: { entry: BoardCard; active: boolean; onO
         <span className="truncate">{columnLabel(card.column)}</span>
       </span>
       <span className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{card.number}</span>
-        <span data-row-title className={cx('truncate', !isOpen(card) && 'text-ink-faint line-through decoration-line-strong')}>{card.title}</span>
+        <CardLabel rowTitle number={card.number} title={card.title} titleClassName={cx(!isOpen(card) && 'text-ink-faint line-through decoration-line-strong')} />
       </span>
       <span className="flex min-w-0 items-center gap-1 overflow-hidden">
         <CardFlags entry={entry} />

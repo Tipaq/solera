@@ -32,6 +32,7 @@ import {
 import { columnLabel } from '../board/columns'
 import { SuggestList } from '../SuggestList'
 import type { BriefAttachments } from './use-brief-attachments'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Hauteur d'une ligne (`leading-6`) et marges verticales de la zone (`pt-3 pb-2`) :
     à changer avec ces classes. */
@@ -322,8 +323,7 @@ export function BriefField({
         >
           {(card) => (
             <>
-              <span className="w-10 shrink-0 text-xs text-ink-faint tabular-nums">#{card.number}</span>
-              <span className="min-w-0 flex-1 truncate text-ink">{card.title}</span>
+              <CardLabel number={card.number} title={card.title} className="flex-1 text-ink" />
               <span className="shrink-0 text-xs text-ink-faint">{columnLabel(card.column)}</span>
             </>
           )}

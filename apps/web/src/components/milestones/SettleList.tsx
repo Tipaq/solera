@@ -8,6 +8,7 @@ import type { MilestoneEntry } from '../../lib/milestone-model'
 import { useSettleMilestone } from '../../lib/milestones'
 import { useCurrentUser } from '../../lib/session'
 import { cycleLinks, settleCount } from '../../lib/settle'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * **À régler avant de partir** (#196, spec jalons RGL) : ce qui retient un jalon en
@@ -38,9 +39,7 @@ export function SettleList({ projectId, entry }: { projectId: string; entry: Mil
         {entry.notAccepted.map((card) => (
           <li key={card.id} className="flex items-center gap-2 px-3 py-2.5 text-sm">
             <CircleAlert size={14} aria-hidden className="shrink-0 text-ink-faint" />
-            <span className="min-w-0 flex-1 truncate text-ink">
-              #{card.number} {card.title}
-            </span>
+            <CardLabel number={card.number} title={card.title} className="flex-1 text-ink" />
             <span className="text-xs text-ink-faint">{t('milestone.settle.notAccepted')}</span>
             <Button
               size="sm"

@@ -8,6 +8,7 @@ import { nextAction, nextActionText, type MilestoneEntry } from '../../lib/miles
 import { CardInfoButton } from '../cards/CardInfoButton'
 import { MaturityPill } from './MaturityPill'
 import { MaturitySteps } from './MaturitySteps'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Les jalons sans dates de l'horizon, en tuiles (HOR-11, HOR-12) : « Ensuite » et « Plus
@@ -41,10 +42,7 @@ export function WaveTiles({ projectId, entries }: { projectId: string; entries: 
                 ) : null}
               </div>
               <p className="flex min-w-0 items-start gap-1 font-medium">
-                <span className="min-w-0 flex-1">
-                  <span className="mr-1 text-ink-faint tabular-nums">#{entry.card.number}</span>
-                  {entry.card.title}
-                </span>
+                <CardLabel wrap number={entry.card.number} title={entry.card.title} className="min-w-0 flex-1" />
                 <CardInfoButton card={entry.card} />
               </p>
               <MaturitySteps maturity={entry.maturity} />

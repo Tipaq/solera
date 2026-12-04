@@ -16,6 +16,7 @@ import { chainOf, scaleOf, type Zoom } from '../gantt/scale'
 import { MILESTONE_BAR_H, MilestoneBar } from '../milestones/MilestoneBar'
 import { MATURITY_DOT } from '../milestones/tones'
 import { ProjectGroupHeader } from '../places/ProjectPip'
+import { CardLabel } from '../cards/CardLabel'
 
 /** La liste collée à gauche (PF-30) ; plus étroite au téléphone, pour laisser l'axe lisible. */
 const LIST_WIDE = 300
@@ -98,8 +99,7 @@ export function PortfolioGantt({
                 style={{ height: ROW_H }}
               >
                 <span aria-hidden className={cx('size-2 shrink-0 rounded-full', MATURITY_DOT[line.row.entry.maturity])} />
-                <span className="shrink-0 text-xs text-ink-faint tabular-nums">#{line.row.entry.card.number}</span>
-                <span className="min-w-0 truncate">{line.row.entry.card.title}</span>
+                <CardLabel number={line.row.entry.card.number} title={line.row.entry.card.title} />
               </Link>
             ),
           )}

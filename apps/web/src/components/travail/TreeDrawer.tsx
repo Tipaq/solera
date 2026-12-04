@@ -19,6 +19,7 @@ import { useTreeActions } from './useTreeActions'
 import { Fact, FactList } from '../Facts'
 import { SessionStateWord } from '../sessions/SessionState'
 import { PrBadge } from '../project/PrBadge'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Sessions et événements montrés dans le tiroir, chacun. */
 const DRAWER_ROWS = 8
@@ -124,8 +125,8 @@ function TreeBody({
         ) : null}
         {tree.card?.milestone ? (
           <Fact label={t('travail.drawer.milestone')}>
-            <Link to={milestoneHref(projectId, tree.card.milestone.number)} className="min-w-0 truncate underline-offset-2 hover:underline">
-              <span className="tabular-nums text-ink-faint">#{tree.card.milestone.number}</span> {tree.card.milestone.title}
+            <Link to={milestoneHref(projectId, tree.card.milestone.number)} className="min-w-0 underline-offset-2 hover:underline">
+              <CardLabel number={tree.card.milestone.number} title={tree.card.milestone.title} />
             </Link>
           </Fact>
         ) : null}
