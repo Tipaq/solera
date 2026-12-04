@@ -18,8 +18,10 @@ RUN apt-get update \
 RUN curl -fsSLo /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
  && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
  && tar -xJf /tmp/git.tar.xz -C /tmp \
- && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 NO_GETTEXT=1 all \
- && make -C "/tmp/git-${GIT_VERSION}" prefix=/usr/local NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 NO_GETTEXT=1 DESTDIR=/out install
+# Sans Rust : les parties de git écrites en Rust sont optionnelles, et exigeraient cargo.
+ && options="prefix=/usr/local NO_RUST=1 NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 NO_GETTEXT=1" \
+ && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" $options all \
+ && make -C "/tmp/git-${GIT_VERSION}" $options DESTDIR=/out install
 
 # ---- le dev container ----
 # L'image complète, pas slim : node-pty et better-sqlite3 compilent par node-gyp
