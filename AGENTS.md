@@ -376,6 +376,14 @@ sessions prenaient à la main, ailleurs sur un dossier verrou du dossier tempora
 build`, Vite) se préfixe toujours à la main : `flock /tmp/solera-heavy.lock pnpm build`.
 `SOLERA_HEAVY_LOCK=off` saute la file ; la CI ne la prend pas.
 
+**Le dev container de Solera** (`.devcontainer/`, #388) porte Node, pnpm, de quoi
+compiler node-pty, un git récent, `gh` et le Chromium des suites. Dans le cluster, une
+session choisie en « Dev container » tourne dans le pod du projet, avec sa propre limite
+de mémoire : un débordement n'y coupe que les sessions de Solera. L'image se reconstruit
+en CI (`.github/workflows/devcontainer.yml`) quand le dev container, le lockfile ou
+`package.json` changent sur main. Le mode hôte reste le défaut. Un worktree installé dans
+le pod a un autre store pnpm que le mode hôte : le réinstaller en changeant de côté.
+
 ## Ce qui reste à faire avant de montrer Solera à quiconque
 
 - **Le site.** Le gros a été repris, mais trois `À CHANGER` restent dans

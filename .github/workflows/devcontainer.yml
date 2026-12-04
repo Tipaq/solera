@@ -1,0 +1,41 @@
+name: Dev container
+
+# L'image du dev container de Solera (#388), selon le modèle de
+# docs/devcontainer-prebuild.md. Poussée depuis main, sous le nom que lit
+# `customizations.solera.image` ; une PR qui touche le dev container la construit
+# seulement, pour qu'un Dockerfile cassé se voie avant la fusion.
+on:
+  push:
+    branches: [main]
+    # Le lockfile et package.json fixent les versions de Playwright et de pnpm de l'image.
+    paths: ['.devcontainer/**', '.github/workflows/devcontainer.yml', 'pnpm-lock.yaml', 'package.json']
+  pull_request:
+    paths: ['.devcontainer/**', '.github/workflows/devcontainer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # ghcr veut des minuscules ; github.repository garde la casse du propriétaire.
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-devcontainer" >> "$GITHUB_ENV"
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: devcontainers/ci@v0.3
+        with:
+          imageName: ${{ env.IMAGE }}
+          cacheFrom: ${{ env.IMAGE }}
+          push: filter
+          refFilterForPush: refs/heads/main
+          eventFilterForPush: push,workflow_dispatch
+          # Ce que l'image doit contenir : un git récent (#390), gh, pnpm, Chromium.
+          runCmd: git --version && gh --version && pnpm --version && ls /ms-playwright
