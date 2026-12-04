@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { MCP_ARTIFACT_PATH, MCP_ENDPOINT_PATH } from '../agents/mcp-builtin.js'
+import { MCP_ENDPOINT_PATH } from '../agents/mcp-builtin.js'
 import type { McpSessionTokens } from '../agents/mcp-session-tokens.js'
 import { bearerSecret, resolveApiToken } from '../auth/api-tokens.js'
 import { resolveSession } from '../auth/sessions.js'
@@ -62,7 +62,7 @@ export function registerAuthHooks(app: FastifyInstance, ctx: AppContext, mcpToke
 
     // Le jeton d'une session n'ouvre que son serveur MCP.
     if (request.mcpGrant) {
-      if (path === MCP_ENDPOINT_PATH || path === MCP_ARTIFACT_PATH) return
+      if (path === MCP_ENDPOINT_PATH) return
       throw new HttpError(403, 'session_token_outside_mcp', 'A session token only grants access to /api/v1/mcp.')
     }
 

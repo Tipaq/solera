@@ -1,16 +1,20 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneChip } from '../code/MilestoneChip'
 import { TreeChip } from '../code/TreeChip'
 import { AskInbox } from '../inbox/AskInbox'
 import type { ActivityRow } from '../../lib/activity-rows'
 import type { TreeRow } from '../../lib/code-model'
-import { elapsed } from '../../lib/dates'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { formatAge } from '../../lib/format'
+import { useTranslate } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { MilestoneRef } from '../../lib/travail-model'
+import type { SessionState } from '../../lib/session-state'
+import { SessionStateDot } from '../sessions/SessionState'
+import { CardLabel } from '../cards/CardLabel'
 
 type Tone = 'running' | 'review' | 'done'
 
@@ -43,27 +47,27 @@ export function StateBoard({ model }: { model: StateBoardModel }) {
   const cards = (rows: ActivityRow[], tone: Tone) => rows.map((row) => <SessionCard key={row.entry.conversation.id} row={row} tone={tone} model={model} />)
   return (
     <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-4 md:overflow-visible md:px-0">
-      <Column title={t('travail.state.column.waiting')} count={model.inbox.length} dot="bg-caution">
-        {model.inbox.length > 0 ? <AskInbox items={model.inbox} bare /> : <Empty message="travail.state.empty.waiting" />}
+      <Column title={t('travail.state.column.waiting')} count={model.inbox.length} state="awaiting">
+        {model.inbox.length > 0 ? <AskInbox items={model.inbox} bare /> : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.waiting')}</EmptyLine>}
       </Column>
-      <Column title={t('travail.state.column.working')} count={model.working.length} dot="bg-accent">
-        {model.working.length > 0 ? cards(model.working, 'running') : <Empty message="travail.state.empty.working" />}
+      <Column title={t('travail.state.column.working')} count={model.working.length} state="working">
+        {model.working.length > 0 ? cards(model.working, 'running') : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.working')}</EmptyLine>}
       </Column>
-      <Column title={t('travail.state.column.review')} count={model.review.length} dot="bg-accent/60">
-        {model.review.length > 0 ? cards(model.review, 'review') : <Empty message="travail.state.empty.review" />}
+      <Column title={t('travail.state.column.review')} count={model.review.length} state="review">
+        {model.review.length > 0 ? cards(model.review, 'review') : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.review')}</EmptyLine>}
       </Column>
-      <Column title={t('travail.state.column.done')} count={model.done.length} dot="bg-positive">
-        {model.done.length > 0 ? cards(model.done, 'done') : <Empty message="travail.state.empty.done" />}
+      <Column title={t('travail.state.column.done')} count={model.done.length} state="done">
+        {model.done.length > 0 ? cards(model.done, 'done') : <EmptyLine className="px-1.5 py-2">{t('travail.state.empty.done')}</EmptyLine>}
       </Column>
     </div>
   )
 }
 
-function Column({ title, count, dot, children }: { title: string; count: number; dot: string; children: ReactNode }) {
+function Column({ title, count, state, children }: { title: string; count: number; state: SessionState; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex w-[17rem] shrink-0 snap-start flex-col gap-2 rounded-xl bg-surface/40 p-2 md:w-auto md:min-w-0">
       <header className="flex items-center gap-2 px-1.5 pt-1">
-        <span aria-hidden className={cx('size-2 rounded-full', dot)} />
+        <SessionStateDot state={state} labelled={false} size="md" still />
         <h3 className="text-sm font-medium">{title}</h3>
         <span className="text-xs text-ink-faint tabular-nums">{count}</span>
       </header>
@@ -72,14 +76,9 @@ function Column({ title, count, dot, children }: { title: string; count: number;
   )
 }
 
-function Empty({ message }: { message: MessageKey }) {
-  const t = useTranslate()
-  return <p className="px-1.5 py-2 text-xs text-ink-faint">{t(message)}</p>
-}
-
 const ICON_TONE: Record<Tone, string> = {
   running: 'bg-accent/10 text-accent',
-  review: 'bg-surface-high text-accent',
+  review: 'bg-positive/10 text-positive',
   done: 'bg-surface-high text-ink-faint',
 }
 
@@ -91,7 +90,7 @@ function SessionCard({ row, tone, model }: { row: ActivityRow; tone: Tone; model
   const card = conversation.card
   return (
     <Link
-      to={`/p/${model.projectId}/c/${conversation.id}`}
+      to={conversationPath({ id: conversation.id, projectId: model.projectId })}
       className="flex min-w-0 flex-col gap-1 rounded-lg bg-canvas px-2.5 py-2 ring-1 ring-line transition-shadow hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent"
     >
       <span className="flex min-w-0 items-center gap-2">
@@ -99,15 +98,13 @@ function SessionCard({ row, tone, model }: { row: ActivityRow; tone: Tone; model
           <AgentIcon agent={conversation.agent} size={12} />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">{conversation.title}</span>
-        <span className="shrink-0 text-xs text-ink-faint tabular-nums">{elapsed(conversation.updatedAt)}</span>
+        <span className="shrink-0 text-xs text-ink-faint tabular-nums">{formatAge(conversation.updatedAt)}</span>
       </span>
       {tree || card || milestone ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7 text-xs text-ink-faint">
           {tree ? <TreeChip tree={tree} active={tree.key === model.targetKey} onSelect={model.onSelectTree} /> : null}
           {card ? (
-            <span className="min-w-0 truncate">
-              #{card.number} {card.title}
-            </span>
+            <CardLabel number={card.number} title={card.title} />
           ) : null}
           {milestone ? <MilestoneChip milestone={milestone} /> : null}
         </span>

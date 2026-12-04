@@ -1,14 +1,8 @@
 import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useParamWriter } from './address'
 import { VIEW_PARAM, resolveView, viewStorageKey } from './view-pref'
-
-function remembered(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
+import { storage } from './storage'
 
 /**
  * La vue d'une page et son réglage, selon `resolveView` : l'adresse, puis la mémoire du
@@ -17,25 +11,19 @@ function remembered(key: string): string | null {
  * rejouer les vues essayées.
  */
 export function useView<K extends string>(scope: string, projectId: string | null | undefined, keys: readonly K[]): [K, (next: K) => void] {
-  const [params, setParams] = useSearchParams()
-  const storage = viewStorageKey(scope, projectId ?? null)
-  const view = resolveView(params.get(VIEW_PARAM), remembered(storage), keys)
+  const [params] = useSearchParams()
+  const write = useParamWriter()
+  const key = viewStorageKey(scope, projectId ?? null)
+  const view = resolveView(params.get(VIEW_PARAM), storage.local.get(key), keys)
   const setView = useCallback(
     (next: K) => {
-      try {
-        localStorage.setItem(storage, next)
-      } catch {
-        // Stockage refusé (navigation privée) : la vue tient encore par l'adresse.
-      }
-      // De l'adresse courante, pas de celle du dernier rendu que passe la forme
-      // fonctionnelle de `setParams` : le routeur suit l'adresse sous transition, et une
-      // vue choisie juste après un autre réglage de l'adresse l'aurait défait (#296).
-      // Sous un MemoryRouter (les stories), `window.location` n'est pas son adresse (#297).
-      const latest = new URLSearchParams(window.location.search)
-      latest.set(VIEW_PARAM, next)
-      setParams(latest, { replace: true })
+      // Stockage refusé (navigation privée) : la vue tient encore par l'adresse.
+      storage.local.set(key, next)
+      write((latest) => {
+        latest.set(VIEW_PARAM, next)
+      }, { replace: true })
     },
-    [setParams, storage],
+    [write, key],
   )
   return [view, setView]
 }
@@ -43,17 +31,18 @@ export function useView<K extends string>(scope: string, projectId: string | nul
 /**
  * Un réglage de page retenu par projet dans le navigateur (filtres, affichage), relu par
  * `read` qui écarte ce qui n'a plus cours. Changer de projet relit le sien.
+ *
+ * Un état React, et pas `createStoredStore` : la clé dépend du projet affiché, donc
+ * n'est connue qu'au rendu, et un seul écran la lit à la fois. Un magasin partagé ne
+ * servirait qu'à un réglage lu par plusieurs écrans à la fois, ou hors de React.
  */
 export function useStoredPref<T>(key: string, read: (raw: string | null) => T): [T, (next: T) => void] {
-  const [state, setState] = useState(() => ({ key, value: read(remembered(key)) }))
-  const value = state.key === key ? state.value : read(remembered(key))
+  const [state, setState] = useState(() => ({ key, value: read(storage.local.get(key)) }))
+  const value = state.key === key ? state.value : read(storage.local.get(key))
   const set = useCallback(
     (next: T) => {
-      try {
-        localStorage.setItem(key, JSON.stringify(next))
-      } catch {
-        // Stockage refusé : le réglage tient jusqu'au rechargement.
-      }
+      // Stockage refusé : le réglage tient jusqu'au rechargement.
+      storage.local.set(key, JSON.stringify(next))
       setState({ key, value: next })
     },
     [key],

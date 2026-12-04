@@ -104,7 +104,8 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   const description = page.getByRole('textbox', { name: 'Description', exact: true })
   const save = page.getByRole('button', { name: 'Enregistrer', exact: true })
-  const close = page.getByRole('button', { name: 'Fermer', exact: true })
+  // Dans la fiche : le voile du tiroir, derrière elle, s'appelle aussi « Fermer ».
+  const close = page.getByRole('dialog', { name: /^Carte #\d+$/ }).getByRole('button', { name: 'Fermer', exact: true })
   // La fiche s'ouvre en lecture ; l'édition est dans son menu « Plus d’actions ».
   const editCard = async () => {
     await page.getByRole('button', { name: 'Plus d’actions', exact: true }).click()
@@ -112,17 +113,15 @@ try {
     await description.waitFor()
   }
   const openCard = async (number) => {
-    await page.goto(`${board}?carte=${number}`)
+    await page.goto(`${board}?fiche=${number}`)
     await page.getByLabel(`Carte #${number}`, { exact: true }).waitFor()
     if (await description.count() === 0) await editCard()
   }
 
-  /* Rouvrir l'éditeur sans recharger la page : la tuile ouvre la fiche (#180), dont le
-     lien « Voir dans le tableau » mène à l'éditeur par la navigation de l'application. */
+  /* Rouvrir la fiche sans recharger la page : la tuile l'ouvre (#343). */
   const reopenFromTile = async (number) => {
     await page.locator(`[data-card-tile="${number}"]`).click()
-    await page.getByRole('dialog', { name: `Carte #${number}`, exact: true }).getByRole('link', { name: 'Voir dans le tableau', exact: true }).click()
-    await page.getByRole('complementary', { name: `Carte #${number}`, exact: true }).waitFor()
+    await page.getByRole('dialog', { name: `Carte #${number}`, exact: true }).waitFor()
   }
 
   await openCard(2)
@@ -189,7 +188,7 @@ try {
   console.log('OK : brouillons par carte, échec et sauvegarde concurrente, reprise et nouvelle session.')
 
 
-  await page.goto(`${board}?carte=2`)
+  await page.goto(`${board}?fiche=2`)
   await page.getByLabel('Carte #2', { exact: true }).getByRole('region', { name: 'Fil', exact: true }).waitFor()
   assert.equal(await description.count(), 0, 'A saved card opens for reading')
   const noteField = page.getByRole('textbox', { name: 'Ajouter une note', exact: true })
@@ -282,8 +281,8 @@ try {
   }
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-card-tile') === '1')
-  // L'éditeur complet, celui des liens (`?carte=`) : son menu de colonne superposé.
-  await page.goto(`${board}?carte=1`)
+  // La fiche : son menu de colonne superposé.
+  await page.goto(`${board}?fiche=1`)
   const mobileCard = page.getByRole('dialog', { name: 'Carte #1', exact: true })
   await mobileCard.getByRole('button', { name: /^Changer la colonne/ }).click()
   await page.getByRole('menu').waitFor()
@@ -446,7 +445,7 @@ try {
   await openCard(2)
   await page.goto(base + '/projects/new')
   await page.goto(base + '/')
-  await page.waitForURL(`${board}?carte=2`)
+  await page.waitForURL(`${board}?fiche=2`)
   const currentUser = await (await context.request.get(base + '/api/auth/me')).json()
   await page.goto(base + '/projects/new')
   await page.evaluate(({ id }) => localStorage.setItem(`solera.lastContext:${id}`, '/p/deleted/c/inaccessible'), currentUser)
@@ -561,9 +560,9 @@ try {
   assert.equal(await neutral.isChecked(), true)
   await page.getByRole('radio', { name: 'Discret', exact: true }).check()
   assert.equal(await page.evaluate(() => localStorage.getItem('solera.tint')), '0.25')
-  await page.getByRole('button', { name: 'Sombre contrasté', exact: true }).click()
+  await page.getByRole('radio', { name: 'Sombre contrasté', exact: true }).click()
   assert.equal(await page.getByRole('radio', { name: 'Discret', exact: true }).count(), 0)
-  await page.getByRole('button', { name: 'Clair', exact: true }).click()
+  await page.getByRole('radio', { name: 'Clair', exact: true }).click()
   assert.equal(await page.getByRole('radio', { name: 'Discret', exact: true }).isChecked(), true)
   console.log('OK : ambiances persistantes, teinte et lecture conservées, thème contrasté respecté.')
 
@@ -621,7 +620,7 @@ try {
   await otherPage.getByRole('button', { name: 'Fermer les réglages', exact: true }).first().click()
   await otherPage.evaluate(({ id, path }) => {
     localStorage.setItem(`solera.lastContext:${id}`, path)
-  }, { id: currentUser.id, path: `/p/${project.id}/board?carte=2` })
+  }, { id: currentUser.id, path: `/p/${project.id}/board?fiche=2` })
   await otherPage.goto(base + '/')
   const visibleProjects = await (await other.request.get(base + '/api/projects')).json()
   const visibleConversations = await (await other.request.get(base + '/api/conversations')).json()
@@ -629,7 +628,7 @@ try {
   if (mostRecent) await otherPage.waitForURL(`**/p/${mostRecent.projectId}/c/${mostRecent.id}`)
   else if (visibleProjects.length) await otherPage.waitForURL(`**/p/${visibleProjects[0].id}/c/new`)
   else await otherPage.getByRole('main').getByText('Aucun projet', { exact: true }).waitFor()
-  assert.notEqual(new URL(otherPage.url()).pathname + new URL(otherPage.url()).search, `/p/${project.id}/board?carte=2`, 'One account must not resume the context of another')
+  assert.notEqual(new URL(otherPage.url()).pathname + new URL(otherPage.url()).search, `/p/${project.id}/board?fiche=2`, 'One account must not resume the context of another')
   await other.close()
   console.log('OK : réglages regroupés, unités lisibles persistantes et séparation des comptes.')
 

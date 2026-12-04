@@ -1,7 +1,7 @@
 import { Pencil, RefreshCw, Unlink } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { IssueSourceDto, PrototypeCandidateDto } from '@solera/protocol'
-import { Banner, Button, Field } from '@solera/ui'
+import { Banner, Button, EmptyLine, Field } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { relativeDate } from '../../lib/dates'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -74,7 +74,7 @@ function LinkedValue({
       {value ? (
         <span className="min-w-0 font-mono text-sm break-all text-ink">{value}</span>
       ) : (
-        <span className="text-sm text-ink-faint">{empty}</span>
+        <EmptyLine>{empty}</EmptyLine>
       )}
       {status}
       {error ? <Banner>{error}</Banner> : null}

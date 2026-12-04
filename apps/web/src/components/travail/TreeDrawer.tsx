@@ -1,23 +1,25 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
-import { Badge, Button, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
+import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { CardRef } from '../code/CardRef'
 import { ServiceMark } from '../code/ServiceMark'
 import { VerdictDot, verdictLabel, verdictReason } from '../code/VerdictDot'
 import { Detail } from '../shell/Detail'
-import { PR_TONE, formatBytes, type SessionTone, type TreeRow } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import { formatAge, formatBytes } from '../../lib/format'
+import type { TreeRow } from '../../lib/code-model'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { JOURNAL_KIND_LABELS } from '../../lib/journal'
 import type { ServedMark } from '../../lib/served'
 import type { LaneRail } from './Lane'
 import { useTreeActions } from './useTreeActions'
-
-/** La teinte de l'état d'une session vivante. */
-const SESSION_TEXT: Record<SessionTone, string> = { running: 'text-ink-soft', awaiting: 'text-caution', broken: 'text-critical' }
+import { Fact, FactList } from '../Facts'
+import { SessionStateWord } from '../sessions/SessionState'
+import { PrBadge } from '../project/PrBadge'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Sessions et événements montrés dans le tiroir, chacun. */
 const DRAWER_ROWS = 8
@@ -115,7 +117,7 @@ function TreeBody({
         ))}
       </div>
 
-      <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+      <FactList layout="aligned">
         {tree.card ? (
           <Fact label={t('travail.drawer.card')}>
             <CardRef projectId={projectId} card={{ ...tree.card, milestone: null }} size="sm" />
@@ -123,12 +125,12 @@ function TreeBody({
         ) : null}
         {tree.card?.milestone ? (
           <Fact label={t('travail.drawer.milestone')}>
-            <Link to={`/p/${projectId}/timeline/${tree.card.milestone.number}`} className="min-w-0 truncate underline-offset-2 hover:underline">
-              <span className="tabular-nums text-ink-faint">#{tree.card.milestone.number}</span> {tree.card.milestone.title}
+            <Link to={milestoneHref(projectId, tree.card.milestone.number)} className="min-w-0 underline-offset-2 hover:underline">
+              <CardLabel number={tree.card.milestone.number} title={tree.card.milestone.title} />
             </Link>
           </Fact>
         ) : null}
-        <Fact label={t('travail.drawer.pr')}>{tree.pr ? <PrFact pr={tree.pr} /> : <span className="text-ink-faint">{t('travail.drawer.noPr')}</span>}</Fact>
+        <Fact label={t('travail.drawer.pr')}>{tree.pr ? <PrBadge pr={tree.pr} linked /> : <span className="text-ink-faint">{t('travail.drawer.noPr')}</span>}</Fact>
         {tree.root ? null : (
           <Fact label={t('travail.drawer.base')}>
             <span className="inline-flex items-center gap-3 tabular-nums text-ink-soft">
@@ -150,7 +152,7 @@ function TreeBody({
           <span className="tabular-nums text-ink-soft">{tree.sizeBytes !== null ? formatBytes(tree.sizeBytes, locale) : t('travail.drawer.measuring')}</span>
         </Fact>
         <Fact label={t('travail.drawer.lastUse')}>
-          <span className="text-ink-soft">{tree.lastUsedAt !== null ? t('travail.drawer.ago', { age: shortAge(tree.lastUsedAt) }) : '—'}</span>
+          <span className="text-ink-soft">{tree.lastUsedAt !== null ? t('travail.drawer.ago', { age: formatAge(tree.lastUsedAt) }) : '—'}</span>
         </Fact>
         {tree.keptBecause?.length ? (
           <Fact label={t('travail.drawer.kept')}>
@@ -164,7 +166,7 @@ function TreeBody({
             {tree.path}
           </code>
         </Fact>
-      </dl>
+      </FactList>
 
       <section className="flex flex-col gap-2">
         <h3 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{t('travail.drawer.sessionsEvents')}</h3>
@@ -172,22 +174,20 @@ function TreeBody({
           <section aria-label={t('travail.drawer.sessions')} className="flex min-w-0 flex-col gap-1.5">
             <h4 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{t('travail.drawer.sessions')}</h4>
             {ordered.length === 0 ? (
-              <p className="text-xs text-ink-faint">{t('travail.drawer.noSession')}</p>
+              <EmptyLine>{t('travail.drawer.noSession')}</EmptyLine>
             ) : (
               <ul className="flex flex-col">
                 {ordered.map((session) => {
                   const alive = live.get(session.id)
                   return (
                     <li key={session.id}>
-                      <Link to={`/p/${projectId}/c/${session.id}`} className="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-accent">
+                      <Link to={conversationPath({ id: session.id, projectId })} className="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-surface-high focus-visible:outline-2 focus-visible:outline-accent">
                         <AgentIcon agent={session.agent} size={13} decorative />
                         <span className="min-w-0 flex-1 truncate">{session.title}</span>
                         {alive ? (
-                          <span className={cx('shrink-0 text-xs', SESSION_TEXT[alive.tone])}>
-                            {t(`code.session.${alive.tone}`)}
-                          </span>
+                          <SessionStateWord state={alive.tone} status={alive.status} className="shrink-0 text-xs" />
                         ) : (
-                          <span className="shrink-0 text-xs tabular-nums text-ink-faint">{shortAge(session.updatedAt)}</span>
+                          <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(session.updatedAt)}</span>
                         )}
                       </Link>
                     </li>
@@ -199,14 +199,14 @@ function TreeBody({
           <section aria-label={t('travail.drawer.history')} className="flex min-w-0 flex-col gap-1.5">
             <h4 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{t('travail.drawer.history')}</h4>
             {entries.length === 0 ? (
-              <p className="text-xs text-ink-faint">{t('travail.drawer.noHistory', { count: journalDays })}</p>
+              <EmptyLine>{t('travail.drawer.noHistory', { count: journalDays })}</EmptyLine>
             ) : (
               <ul className="flex flex-col">
                 {entries.slice(0, DRAWER_ROWS).map((entry) => {
                   const to = rail.entryHref(entry)
                   const body = (
                     <>
-                      <span className="w-10 shrink-0 text-xs tabular-nums text-ink-faint">{shortAge(entry.at)}</span>
+                      <span className="w-10 shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(entry.at)}</span>
                       <span className="shrink-0 text-meta font-medium tracking-wide text-ink-faint uppercase">{t(JOURNAL_KIND_LABELS[entry.kind])}</span>
                       <span className="min-w-0 flex-1 truncate">{entry.title}</span>
                     </>
@@ -233,27 +233,4 @@ function TreeBody({
   )
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-ink-faint">{label}</dt>
-      <dd className="flex min-w-0 items-center">{children}</dd>
-    </>
-  )
-}
 
-/** La PR d'un arbre : « #n » et le badge de son état, un lien vers la forge quand on en a l'adresse. */
-function PrFact({ pr }: { pr: NonNullable<TreeRow['pr']> }) {
-  const t = useTranslate()
-  const body = (
-    <>
-      <span className="tabular-nums">#{pr.number}</span> <Badge tone={PR_TONE[pr.state]}>{t(`code.pr.${pr.state}`)}</Badge>
-    </>
-  )
-  if (!pr.url) return <span className="inline-flex items-center gap-1.5">{body}</span>
-  return (
-    <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
-      {body}
-    </a>
-  )
-}

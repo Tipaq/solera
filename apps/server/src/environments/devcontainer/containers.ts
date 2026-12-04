@@ -2,9 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import type { AgentKind, ConfinedServices, ForwardedPortDto } from '@solera/protocol'
+import type { AgentKind, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
-import { prototypesRoot } from '../../design-system/storybooks.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
 import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
 import { alive } from '../confined/confined.js'
@@ -24,6 +23,7 @@ import {
 } from './ephemeral.js'
 import { binaryName, DevcontainerEnvironment, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
 import { ContainerRefusal } from './refusal.js'
+import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
 import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
 import { containerPathOf } from './paths.js'
@@ -62,13 +62,9 @@ interface Project {
  * ce que Solera passe au CLI y passe par `pathInside`, et les liens des worktrees y sont
  * relatifs (#151).
  */
-export class Devcontainers {
-  private readonly running = new Map<string, RunningContainer>()
-  private readonly starting = new Map<string, Promise<RunningContainer>>()
-  /** Le journal du dernier `devcontainer up` de chaque projet, pour Services. */
-  private readonly journals = new Map<string, string[]>()
-  /** Pourquoi le dernier démarrage d'un projet a échoué ; effacé au suivant qui réussit. */
-  private readonly failures = new Map<string, string>()
+export class Devcontainers implements ProjectContainers {
+  /** Le journal de chaque `devcontainer up`, pour Services, et l'échec du dernier. */
+  private readonly startups = new ProjectStartups<RunningContainer>()
   private readonly ports = new Map<string, PortForwarder>()
   /** La configuration lue au dernier démarrage de chaque projet : le conteneur d'une session confinée la reprend. */
   private readonly configurations = new Map<string, { configuration: unknown; path: string | null }>()
@@ -111,7 +107,7 @@ export class Devcontainers {
   private parts() {
     this.lazy ??= {
       tools: new DevcontainerTools(this.paths.agents),
-      agents: new ContainerAgents(join(this.paths.data, 'container-agents')),
+      agents: new ContainerAgents(this.paths.containerAgents),
     }
     return this.lazy
   }
@@ -188,16 +184,12 @@ export class Devcontainers {
    * a démarré, l'échec de son dernier démarrage. Docker dit le reste.
    */
   status(projectId: string): { starting: boolean; containerId: string | null; failure: string | null } {
-    return {
-      starting: this.starting.has(projectId),
-      containerId: this.running.get(projectId)?.id ?? null,
-      failure: this.failures.get(projectId) ?? null,
-    }
+    return { ...this.startups.status(projectId), containerId: this.startups.get(projectId)?.id ?? null }
   }
 
   /** Le journal du dernier `devcontainer up` du projet, vide si Solera n'en a pas lancé. */
   startupLog(projectId: string): string[] {
-    return this.journals.get(projectId) ?? []
+    return this.startups.startupLog(projectId)
   }
 
   /**
@@ -207,12 +199,7 @@ export class Devcontainers {
    * d'abord les sessions et les terminaux qui s'en servent.
    */
   rebuild(project: Project): Promise<RunningContainer> {
-    if (this.starting.has(project.id)) {
-      throw new ContainerRefusal('devcontainer_failed', 'This dev container is already starting.')
-    }
-    const pending = this.start(project, () => undefined, true).finally(() => this.starting.delete(project.id))
-    this.starting.set(project.id, pending)
-    return pending
+    return this.startups.replace(project.id, 'This dev container is already starting.', () => this.start(project, () => undefined, true))
   }
 
   /**
@@ -220,21 +207,19 @@ export class Devcontainers {
    * prochaine session repasse par `up`, qui le relance et relit son environnement.
    */
   forget(projectId: string): void {
-    this.running.delete(projectId)
-    // Arrêté ou relancé à la main : l'échec d'un démarrage d'avant ne le décrit plus.
-    this.failures.delete(projectId)
+    this.startups.forget(projectId)
   }
 
   /**
    * Le conteneur d'une session ou d'un terminal confiné (#145), à démarrer par son
    * `open` : sur l'image du conteneur du projet, que `prepare(…, true)` a démarré.
    */
-  ephemeral(projectId: string, scope: ConfinementScope, services: ConfinedServices): EphemeralContainer {
+  ephemeral(project: ContainerProject, scope: ConfinementScope): EphemeralContainer {
     return new EphemeralContainer(this.ephemeralLauncher, {
-      projectId,
+      projectId: project.id,
       plan: ephemeralPlan(scope),
       cwd: scope.workspaces[0]!,
-      services,
+      services: project.confinedServices ?? 'shared',
     })
   }
 
@@ -246,39 +231,21 @@ export class Devcontainers {
 
   /** Le fournisseur d'un projet dont le conteneur a été préparé. */
   provider(projectId: string): DevcontainerEnvironment {
-    const container = this.running.get(projectId)
+    const container = this.startups.get(projectId)
     if (!container) throw new Error(`The dev container of project ${projectId} has not been started.`)
     return new DevcontainerEnvironment(container, this.tools.docker())
   }
 
-  private async ensureRunning(project: Project, onLog: (line: string) => void): Promise<RunningContainer> {
-    const known = this.running.get(project.id)
-    if (known && (await this.tools.inspect(known.id))?.running) return known
-    let pending = this.starting.get(project.id)
-    if (!pending) {
-      pending = this.start(project, onLog).finally(() => this.starting.delete(project.id))
-      this.starting.set(project.id, pending)
-    }
-    return pending
+  private ensureRunning(project: Project, onLog: (line: string) => void): Promise<RunningContainer> {
+    return this.startups.ensure(
+      project.id,
+      async (known) => (await this.tools.inspect(known.id))?.running ?? false,
+      () => this.start(project, onLog),
+    )
   }
 
-  private async start(project: Project, onLog: (line: string) => void, rebuild = false): Promise<RunningContainer> {
-    this.running.delete(project.id)
-    const journal: string[] = []
-    this.journals.set(project.id, journal)
-    const log = (line: string) => {
-      journal.push(line)
-      if (journal.length > JOURNAL_LINES) journal.shift()
-      onLog(line)
-    }
-    try {
-      const container = await this.startContainer(project, log, rebuild)
-      this.failures.delete(project.id)
-      return container
-    } catch (err) {
-      this.failures.set(project.id, (err as Error).message)
-      throw err
-    }
+  private start(project: Project, onLog: (line: string) => void, rebuild = false): Promise<RunningContainer> {
+    return this.startups.journaled(project.id, onLog, (log) => this.startContainer(project, log, rebuild))
   }
 
   private async startContainer(project: Project, onLog: (line: string) => void, rebuild: boolean): Promise<RunningContainer> {
@@ -317,7 +284,8 @@ export class Devcontainers {
       await this.reachServer(container.hostAddress)
       await this.assertMcpReachable(container)
       await this.probe(container)
-      this.running.set(project.id, container)
+      // Connu avant ses redirections de ports, que le conteneur d'une session confinée reprend.
+      this.startups.set(project.id, container)
       await this.forward(project.id, container.id, portsConfigOf(configuration))
       return container
     } catch (err) {
@@ -404,10 +372,10 @@ export class Devcontainers {
       this.paths.attachments,
       this.paths.memory,
       this.paths.skillLibrary,
-      prototypesRoot(this.paths.data),
+      this.paths.prototypes,
       this.paths.codexAccounts,
       this.paths.grokAccounts,
-      containerHomes(this.paths),
+      this.paths.containerHomes,
     ]
     for (const dir of [...same, this.agents.root]) await mkdir(dir, { recursive: true })
     const mounts: Mount[] = [{ source: this.agents.root, target: AGENTS_MOUNT }]
@@ -447,7 +415,7 @@ export class Devcontainers {
    * ou tourne en mode privilégié.
    */
   private async startEphemeral(spec: EphemeralSpec, onLog: (line: string) => void): Promise<StartedEphemeral> {
-    const base = this.running.get(spec.projectId)
+    const base = this.startups.get(spec.projectId)
     const config = this.configurations.get(spec.projectId)
     if (!base || !config) {
       throw new ContainerRefusal('devcontainer_failed', `The dev container of project ${spec.projectId} has not been started.`)
@@ -460,7 +428,7 @@ export class Devcontainers {
     const composeProject = project.labels['com.docker.compose.project'] ?? null
     let composeCopy: string | null = null
     let ports: PortForwarder | null = null
-    const dir = join(this.paths.data, 'ephemeral', id)
+    const dir = join(this.paths.ephemeral, id)
     try {
       const runArgs = ['--label', `${INSTANCE_LABEL}=${this.instance}`, '--label', `${PID_LABEL}=${process.pid}`]
       const network = project.networks[0]
@@ -659,8 +627,6 @@ export function composeFilesOf(configuration: unknown, configPath: string): stri
   return files.map((file) => (isAbsolute(file) ? file : resolve(dirname(configPath), file)))
 }
 
-/** Ce qu'on garde du journal d'un démarrage : la construction d'une image en écrit beaucoup. */
-const JOURNAL_LINES = 400
 /**
  * Quoi faire quand le conteneur ne joint pas `url`. Un pare-feu n'est en cause que si
  * l'URL vise la passerelle Docker : ailleurs (`server.agentUrl`, Docker Desktop, réseau
@@ -685,13 +651,8 @@ export function targetArch(machine: string): LinuxTarget['arch'] | null {
 }
 
 /** Les `devcontainer.json` gardés par Solera, un dossier par projet. */
-export function managedDevcontainers(paths: Pick<Paths, 'data'>): ManagedDevcontainers {
-  return new ManagedDevcontainers(join(paths.data, 'devcontainers'))
-}
-
-/** Les configurations des CLI lancés dans un conteneur (`CLAUDE_CONFIG_DIR`), par utilisateur. */
-export function containerHomes(paths: Paths): string {
-  return join(paths.data, 'container-homes')
+export function managedDevcontainers(paths: Pick<Paths, 'devcontainers'>): ManagedDevcontainers {
+  return new ManagedDevcontainers(paths.devcontainers)
 }
 
 /** Ce qui ne décrit que le shell de la sonde, pas l'utilisateur. */

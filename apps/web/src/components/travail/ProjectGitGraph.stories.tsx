@@ -11,6 +11,7 @@ import { DrawerLayer } from '../shell/Drawer'
 import { projectScope } from '../../lib/workspace-scope'
 import { CommitSessions, type CommitSessionSources } from './CommitSessions'
 import { ProjectGitGraph } from './ProjectGitGraph'
+import { queryKeys } from '../../lib/query-keys'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -116,9 +117,9 @@ const SOURCES: CommitSessionSources = {
 function Seeded({ detail = DETAIL, turn = TURN, children }: { detail?: CommitDetailDto; turn?: CommitTurnDto | null; children: ReactNode }) {
   const [client] = useState(() => {
     const seeded = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
-    seeded.setQueryData(['git-graph', SCOPE, graphSearch({}, GRAPH_PAGE)], GRAPH)
-    seeded.setQueryData(['git-commit', SCOPE, detail.hash], detail)
-    seeded.setQueryData(['git-commit-turn', SCOPE, detail.hash], turn)
+    seeded.setQueryData(queryKeys.git.graph(SCOPE, graphSearch({}, GRAPH_PAGE)), GRAPH)
+    seeded.setQueryData(queryKeys.git.commit(SCOPE, detail.hash), detail)
+    seeded.setQueryData(queryKeys.git.commitTurn(SCOPE, detail.hash), turn)
     return seeded
   })
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>

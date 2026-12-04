@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import { EventLog } from '../src/events/event-log.js'
 import { ProjectPullRequests, type RawPullRequest } from '../src/reviews/pull-requests.js'
+import { gitVersionAtLeast } from '../src/git/exec.js'
 import { assessWorktree, listWorktrees } from '../src/worktrees/assess.js'
 import { landedPullRequests } from '../src/worktrees/landed.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
@@ -173,10 +174,12 @@ test('du non commité sur une branche fusionnée par PR, et un commit de PR que 
   const entry = (await listWorktrees(repo)).find((e) => e.path === paths.squashed)!
   const landed = [{ number: 1, head: forge[0]!.headRefOid! }]
 
-  // Le non commité que la base a déjà : toujours fusionné.
+  // Le non commité que la base a déjà : toujours fusionné. Il ne se juge qu'avec
+  // `--merge-base`, donc à partir de git 2.40 ; avant, la limite est vérifiée plus bas.
   write(paths.squashed, 'src/app.ts', 'export const app = 7\n')
   let result = await assessWorktree(repo, 'main', entry, { landed })
-  assert.deepEqual([result.state, result.mergedPullRequest], ['merged', 1])
+  if (await gitVersionAtLeast(2, 40)) assert.deepEqual([result.state, result.mergedPullRequest], ['merged', 1])
+  else t.diagnostic('git antérieur à 2.40 : le non commité déjà dans la base n’est pas vérifié ici')
   // Du vrai travail par-dessus : non commité, la PR n'y change rien.
   write(paths.squashed, 'src/app.ts', 'export const app = 8\n')
   result = await assessWorktree(repo, 'main', entry, { landed })

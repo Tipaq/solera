@@ -1,10 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ActionRunDetailDto, ActionSuggestion, ProjectActionDto, ScheduledRunDto, ScheduledTaskDto, WorktreeDto } from '@solera/protocol'
-import { ACTIONS_KEY } from '../../lib/actions'
 import { fromAction, fromTask, type Automation, type TaskInput } from '../../lib/automations'
-import { SCHEDULES_KEY } from '../../lib/schedules'
-import { worktreesKey } from '../../lib/worktrees'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Une action par état que les pièces distinguent, lues par le vrai modèle (`fromAction`,
@@ -146,7 +144,7 @@ export const AGENT_CHECK = task('t-digest', {
 export function SeededRuns({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData([...ACTIONS_KEY, 'a-nightly', 'runs'], NIGHTLY_RUNS)
+    client.setQueryData(queryKeys.actions.runs('a-nightly'), NIGHTLY_RUNS)
     return null
   })
   return <>{children}</>
@@ -163,8 +161,8 @@ export function SeededAutomations({ items, extra = [], children }: { items: Auto
   useState(() => {
     const actions = items.flatMap((item) => (item.source.kind === 'action' ? [item.source.action] : []))
     const tasks = items.flatMap((item) => (item.source.kind === 'task' ? [item.source.task] : []))
-    client.setQueryData(ACTIONS_KEY, [...actions, ...extra])
-    client.setQueryData(SCHEDULES_KEY, tasks)
+    client.setQueryData(queryKeys.actions.all, [...actions, ...extra])
+    client.setQueryData(queryKeys.schedules, tasks)
     return null
   })
   return <>{children}</>
@@ -196,7 +194,7 @@ export const WORKTREES: WorktreeDto[] = [
 export function SeededWorktrees({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(worktreesKey(PROJECT_ID), WORKTREES)
+    client.setQueryData(queryKeys.worktrees(PROJECT_ID), WORKTREES)
     return null
   })
   return <>{children}</>

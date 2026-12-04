@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
+import { queryKeys } from './query-keys'
+import { splitPath } from './paths'
 
 /**
  * Manipulations de fichiers et de dossiers depuis l'explorateur.
@@ -14,7 +16,7 @@ function useEntryMutation<T, R = unknown>(scope: WorkspaceScope, run: (input: T)
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: run,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tree', scope] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tree.ofScope(scope) }),
   })
 }
 
@@ -29,12 +31,6 @@ export function useCreateEntry(scope: WorkspaceScope) {
 export function useMoveEntry(scope: WorkspaceScope) {
   return useEntryMutation<{ from: string; to: string }>(scope, (body) =>
     api.post(`${workspaceApiBase(scope)}/entries/move`, body),
-  )
-}
-
-export function useDeleteEntry(scope: WorkspaceScope) {
-  return useEntryMutation<{ path: string }>(scope, (body) =>
-    api.delete(`${workspaceApiBase(scope)}/entries`, body),
   )
 }
 
@@ -89,16 +85,15 @@ export function useEntryOperations(scope: WorkspaceScope) {
       return outcome
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['tree', scope] })
-      void queryClient.invalidateQueries({ queryKey: ['tree-search', scope] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tree.ofScope(scope) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.treeSearch.ofScope(scope) })
     },
   })
 }
 
 /** Dossier parent d'un chemin relatif, chaîne vide à la racine. */
 export function parentOf(path: string): string {
-  const at = path.lastIndexOf('/')
-  return at === -1 ? '' : path.slice(0, at)
+  return splitPath(path).dir
 }
 
 /** Même dossier, autre nom. */

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { PushDeviceDto, PushStatusDto, PushTestDto } from '@solera/protocol'
+import type { PushDeviceListDto, PushStatusDto, PushTestDto } from '@solera/protocol'
 import { api } from './api'
 import { translate } from './i18n'
 import { wsClient } from './ws-client'
+import { queryKeys } from './query-keys'
 
 const PUSH_KEY = ['push']
 const PUSH_DEVICES_KEY = ['push-devices']
@@ -116,7 +117,7 @@ export function usePushDevices(enabled: boolean) {
   return useQuery({
     queryKey: PUSH_DEVICES_KEY,
     queryFn: async () => {
-      const { devices } = await api.get<{ devices: PushDeviceDto[] }>('/api/push/devices')
+      const { devices } = await api.get<PushDeviceListDto>('/api/push/devices')
       return { devices, current: await currentEndpoint() }
     },
     enabled,
@@ -153,7 +154,7 @@ export function useSendPushTest() {
 /** Suivi jusqu'au résultat : relu chaque seconde tant que l'envoi n'a pas eu lieu. */
 export function usePushTest(id: string | null) {
   return useQuery({
-    queryKey: ['push-test', id],
+    queryKey: queryKeys.pushTest(id),
     queryFn: () => api.get<PushTestDto>(`/api/push/test/${id}`),
     enabled: id !== null,
     refetchInterval: (query) => (query.state.data?.deliveries ? false : 1_000),

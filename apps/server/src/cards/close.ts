@@ -1,24 +1,22 @@
-import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
 import { and, desc, eq, inArray, isNull, notInArray } from 'drizzle-orm'
-import { cardNotes, cardReviews, cards, conversations, writeTransaction, type CardRow, type Db, type ProjectRow } from '@solera/db'
+import { cardReviews, cards, conversations, writeTransaction, type CardRow, type Db, type ProjectRow } from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   type CardCloseKeptReason,
   type CardCloseOutcome,
+  type CardColumn,
   type WorktreeStatusDto,
   type WorktreeStatusListDto,
 } from '@solera/protocol'
 import { deleteBranch } from '../git.js'
+import { gitLine, gitOk } from '../git/exec.js'
 import { HttpError } from '../http/errors.js'
 import type { Forge, PullRequest } from '../reviews/forge.js'
 import { Refusal } from '../sessions/refusal.js'
 import type { WorktreeCleanup } from '../worktrees/cleanup.js'
 import type { WorktreeStatusService } from '../worktrees/status-service.js'
 import { recordCardMove } from './moves.js'
-
-const run = promisify(execFile)
+import { addCardNote } from './notes.js'
 
 /** `ls-remote` et `push --delete` parlent au réseau. */
 const NETWORK_TIMEOUT_MS = 60_000
@@ -26,11 +24,11 @@ const NETWORK_TIMEOUT_MS = 60_000
 /** Les statuts d'une session qui travaille : rien de ce qu'elle utilise ne se retire. */
 const BUSY = ['running', 'awaiting_input'] as const
 
-/** Les deux colonnes où une clôture range la carte. */
-export type CloseTarget = 'done' | 'abandoned'
+/** Les deux colonnes où une clôture range la carte : `CARD_CLOSED_COLUMNS`. */
+export type CloseTarget = Extract<CardColumn, 'done' | 'abandoned'>
 
 export function isCloseTarget(value: unknown): value is CloseTarget {
-  return value === 'done' || value === 'abandoned'
+  return CARD_CLOSED_COLUMNS.includes(value as CardColumn)
 }
 
 /** Ce que la demande montre avant le clic. */
@@ -250,7 +248,7 @@ export class CardClosure {
    */
   private async dropRemote(project: ProjectRow, branch: string, headSha: string): Promise<boolean> {
     if ((await remoteTip(project.workspacePath, branch)) !== headSha) return false
-    return (await git(project.workspacePath, ['push', '--quiet', 'origin', '--delete', branch], NETWORK_TIMEOUT_MS)).ok
+    return gitOk(project.workspacePath, ['push', '--quiet', 'origin', '--delete', branch], { timeout: NETWORK_TIMEOUT_MS })
   }
 
   /**
@@ -319,7 +317,7 @@ export class CardClosure {
   }
 
   private note(cardId: string, body: string): void {
-    this.db.insert(cardNotes).values({ id: randomUUID(), cardId, conversationId: null, userId: null, body, createdAt: Date.now() }).run()
+    addCardNote(this.db, { cardId, body })
   }
 }
 
@@ -354,16 +352,7 @@ export function describe(outcome: CardCloseOutcome, number: number, target: Clos
 
 /** Le commit d'une branche sur la forge, ou null : absente, pas de remote, réseau coupé. */
 async function remoteTip(repo: string, branch: string): Promise<string | null> {
-  const result = await git(repo, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`], NETWORK_TIMEOUT_MS)
-  if (!result.ok) return null
-  return result.stdout.trim().split(/\s+/)[0] || null
+  const line = await gitLine(repo, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`], { timeout: NETWORK_TIMEOUT_MS })
+  return line?.split(/\s+/)[0] || null
 }
 
-async function git(cwd: string, args: string[], timeout = 10_000): Promise<{ ok: boolean; stdout: string }> {
-  try {
-    const { stdout } = await run('git', args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
-    return { ok: true, stdout }
-  } catch {
-    return { ok: false, stdout: '' }
-  }
-}

@@ -13,7 +13,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, runMigrations, users, projects, conversations, worktrees } from '@solera/db'
 import type { ServiceDto, ServicesDto } from '@solera/protocol'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerServiceRoutes } from '../src/http/routes/services.js'
 import { ProcessOrigins, processOrigins } from '../src/services/origins.js'
@@ -240,7 +240,7 @@ test('API : aucune attribution par dossier, visibilité privée, arrêt autoris�
   db.insert(projects).values({ id: 'project', name: 'Private', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
   db.insert(worktrees).values({ id: 'worktree', projectId: 'project', name: 'Branch', path: worktree, baseRef: 'main', createdBy: 'owner', createdAt: 1 }).run()
   db.insert(conversations).values({ id: 'conversation', projectId: 'project', userId: 'owner', title: 'Service source', agent: 'codex', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 }).run()
-  const origins = processOrigins(dir)
+  const origins = processOrigins(join(dir, 'process-origins'))
   const tracked = await server(t, workspace, origins.environment('project', 'conversation'))
   const old = await server(t, worktree)
   const unrelated = await server(t, workspace, origins.environment('project', 'conversation'), { orphan: true })
@@ -249,7 +249,7 @@ test('API : aucune attribution par dossier, visibilité privée, arrêt autoris�
     request.user = db.select().from(users).where(eq(users.id, String(request.headers['x-test-user']))).get()
   })
   registerErrorHandler(app)
-  registerServiceRoutes(app, { db, config: { paths: { data: dir } } as Config }, noSessions, noTerminals)
+  registerServiceRoutes(app, { db, config: { paths: dataPaths(dir) } as Config }, noSessions, noTerminals)
   t.after(() => app.close())
   const list = async (user: string): Promise<ServiceDto[]> => {
     const response = await app.inject({ url: '/api/services', headers: { 'x-test-user': user } })
@@ -292,14 +292,14 @@ test('API : une conversation sans projet est à son auteur, pas une origine inco
   t.after(() => sqlite.close())
   for (const id of ['owner', 'other', 'admin']) db.insert(users).values({ id, username: id, displayName: id, passwordHash: '', isAdmin: id === 'admin', createdAt: 1 }).run()
   db.insert(conversations).values({ id: 'free', projectId: null, userId: 'owner', title: 'Fil libre', agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 }).run()
-  const origins = processOrigins(dir)
+  const origins = processOrigins(join(dir, 'process-origins'))
   const tracked = await server(t, dir, origins.environment(null, 'free'))
   const app = Fastify()
   app.addHook('preHandler', async (request) => {
     request.user = db.select().from(users).where(eq(users.id, String(request.headers['x-test-user']))).get()
   })
   registerErrorHandler(app)
-  registerServiceRoutes(app, { db, config: { paths: { data: dir } } as Config }, noSessions, noTerminals)
+  registerServiceRoutes(app, { db, config: { paths: dataPaths(dir) } as Config }, noSessions, noTerminals)
   t.after(() => app.close())
   const list = async (user: string): Promise<ServiceDto[]> =>
     (await app.inject({ url: '/api/services', headers: { 'x-test-user': user } })).json<ServicesDto>().services
@@ -357,7 +357,7 @@ test('apps : unité réelle, ports, origine, visibilité et arrêt par l’API',
   for (const id of ['owner', 'other', 'admin']) db.insert(users).values({ id, username: id, displayName: id, passwordHash: '', isAdmin: id === 'admin', createdAt: 1 }).run()
   db.insert(projects).values({ id: 'project', name: 'Private', workspacePath: dir, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
   db.insert(conversations).values({ id: 'conversation', projectId: 'project', userId: 'owner', title: 'App source', agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 }).run()
-  const origins = processOrigins(dir)
+  const origins = processOrigins(join(dir, 'process-origins'))
   const token = origins.environment('project', 'conversation').SOLERA_PROCESS_ORIGIN!
   const suffix = randomUUID().slice(0, 8)
   const tracked = `solera-app-test-${suffix}.service`
@@ -395,7 +395,7 @@ test('apps : unité réelle, ports, origine, visibilité et arrêt par l’API',
     request.user = db.select().from(users).where(eq(users.id, String(request.headers['x-test-user']))).get()
   })
   registerErrorHandler(server)
-  registerServiceRoutes(server, { db, config: { paths: { data: dir } } as Config }, noSessions, noTerminals)
+  registerServiceRoutes(server, { db, config: { paths: dataPaths(dir) } as Config }, noSessions, noTerminals)
   t.after(() => server.close())
   const apps = async (user: string) => {
     const response = await server.inject({ url: '/api/services', headers: { 'x-test-user': user } })

@@ -1,32 +1,22 @@
 import { ArrowUpRight, FileDiff, GitBranchPlus, GitPullRequest, MessageSquare, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-react'
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Button, ConfirmDialog, cx } from '@solera/ui'
+import { Button, ConfirmDialog, EmptyLine, cx } from '@solera/ui'
 import { lineGestures, statusOfLine, type LineGesture, type LineStatus, type TreeRow } from '../../lib/code-model'
-import { elapsed } from '../../lib/dates'
+import { conversationPath } from '../../lib/conversation-route'
+import { formatAge } from '../../lib/format'
+import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useMergePullRequest } from '../../lib/pull-requests'
 import { useRebaseTree, useTreeDiff } from '../../lib/tree-gestures'
+import type { CleanRequest } from '../../lib/travail-clean'
 import { travailStateHref } from '../../lib/travail-model'
-import { WorktreeCleanupDialog } from '../WorktreeCleanupDialog'
-import { errorText } from '../travail/TravailNotice'
-import { CardRef } from './CardRef'
-import { Drift } from './Drift'
-import { PrTag } from './PrTag'
-import { SessionStack } from './SessionStack'
+import { CleanDialog } from '../travail/CleanDialog'
+import { TravailNoticeRelay, errorText } from '../travail/TravailNotice'
+import { WorktreeLine } from './WorktreeLine'
+import { PrBadge } from '../project/PrBadge'
 
 const ROW_H = 56
-
-/*
-  Les colonnes d'une branche, de taille fixe : le graphe, le nom et ce qu'elle sert, puis
-  les sessions, la dérive, la PR et le `⋯`, serrés contre le texte (A-4.4). Étirées sur
-  toute la largeur, elles rejetaient sessions et PR à l'autre bout de l'écran. Au
-  téléphone, le graphe, le texte et le `⋯` seulement.
-*/
-const COLUMNS = 'grid-cols-[44px_minmax(0,1fr)_auto] sm:grid-cols-[44px_minmax(0,1fr)_4.5rem_5.5rem_4rem_1.25rem]'
-
-/** Ce qui se clique au-dessus du bouton étiré de la ligne. */
-const ABOVE = 'relative z-[1]'
 
 /** Le point et le mot d'une ligne (A-4.3) : la couleur dit le plus urgent. */
 const STATUS_TONE: Record<LineStatus, { fill: string; text: string; pulse?: boolean }> = {
@@ -66,6 +56,8 @@ export function CodeGraph({
   const [open, setOpen] = useState<string | null>(null)
   const [merging, setMerging] = useState<{ tree: TreeRow; number: number } | null>(null)
   const [cleaning, setCleaning] = useState<TreeRow | null>(null)
+  // Une demande stable : le dialogue repart tout coché à chaque nouvelle demande.
+  const cleanRequest = useMemo<CleanRequest | null>(() => (cleaning ? { trees: [cleaning], branches: [] } : null), [cleaning])
   const [notice, setNotice] = useState<{ text: string; critical: boolean; at: number } | null>(null)
   const merge = useMergePullRequest(projectId)
 
@@ -77,7 +69,7 @@ export function CodeGraph({
   }, [notice])
   const say = (text: string, critical = false) => setNotice({ text, critical, at: Date.now() })
 
-  if (lines.length === 0) return <p className="text-sm text-ink-faint">{t('project.overview.code.empty')}</p>
+  if (lines.length === 0) return <EmptyLine>{t('project.overview.code.empty')}</EmptyLine>
 
   const root = lines.find((line) => line.root)
   const trees = lines.filter((line) => !line.root)
@@ -138,17 +130,18 @@ export function CodeGraph({
           <p>{t('code.merge.text', { branch: merging.tree.branch ?? merging.tree.name })}</p>
         </ConfirmDialog>
       ) : null}
-      {cleaning ? (
-        <WorktreeCleanupDialog
+      <TravailNoticeRelay say={(text, tone) => say(text, tone === 'critical')}>
+        <CleanDialog
           projectId={projectId}
-          tree={{ path: cleaning.path, name: cleaning.name }}
+          request={cleanRequest}
           base={base}
           onClose={() => {
             setCleaning(null)
             setOpen(null)
           }}
+          onRemoved={() => {}}
         />
-      ) : null}
+      </TravailNoticeRelay>
     </div>
   )
 }
@@ -178,79 +171,42 @@ function Branch({
 }) {
   const t = useTranslate()
   const gesturesId = useId()
-  const statusId = useId()
   const status = statusOfLine(line)
   const tone = STATUS_TONE[status]
   const name = line.branch ?? line.name
   const mid = ROW_H / 2
   return (
-    <li className="relative">
+    <li className="relative" data-line={line.key}>
       {/* Le tronc continue sous une branche dépliée : il descend jusqu'au bas de la ligne. */}
       {!last && open ? <span aria-hidden className="absolute top-0 bottom-0 left-[11px] w-0.5 bg-line-strong" /> : null}
-      <div
-        data-line={line.key}
-        className={cx(
-          'group relative grid items-center gap-x-3 rounded-lg pr-2 transition-colors',
-          COLUMNS,
-          open ? 'bg-surface' : 'hover:bg-surface',
-        )}
-        style={{ height: ROW_H }}
-      >
-        <svg width={44} height={ROW_H} className="shrink-0 overflow-visible" aria-hidden>
-          <path d={`M12 ${first ? mid : 0} V${last && !open ? mid : ROW_H}`} className="stroke-line-strong" strokeWidth={2} fill="none" />
-          {line.root ? (
-            <circle cx={12} cy={mid} r={6} className="fill-ink" />
-          ) : (
-            <>
-              <path d={`M12 ${mid - 16} Q12 ${mid} 28 ${mid} H31`} className="stroke-line-strong" strokeWidth={2} fill="none" />
-              <circle cx={36} cy={mid} r={5.5} className={cx(tone.fill, tone.pulse && 'animate-pulse')} />
-            </>
-          )}
-        </svg>
-        <span className="flex min-w-0 flex-col gap-1">
-          <span className="flex min-w-0 items-center gap-2">
-            {/* Le bouton s'étire sur toute la ligne : un clic n'importe où la déplie. */}
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={open ? gesturesId : undefined}
-              aria-describedby={statusId}
-              title={t('code.line.gestures', { branch: name })}
-              onClick={onToggle}
-              className={cx(
-                'min-w-0 truncate text-left font-mono text-code outline-none',
-                'after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
-                line.root ? 'text-ink' : 'text-ink-soft',
-              )}
-            >
-              {name}
-            </button>
-            <span id={statusId} className={cx('shrink-0 text-xs', tone.text)}>
-              {t(`code.status.${status}`)}
-            </span>
-          </span>
-          {/* À quoi sert l'arbre : sa carte, et le jalon de la carte. */}
-          {line.card ? (
-            <CardRef projectId={projectId} card={line.card} />
-          ) : (
-            <span className="truncate text-xs text-ink-faint">{t(line.root ? 'code.line.defaultBranch' : 'code.line.noCard')}</span>
-          )}
-        </span>
-        <span className={cx(ABOVE, 'hidden sm:flex')}>
-          <SessionStack projectId={projectId} sessions={line.sessions} />
-        </span>
-        <span className="hidden truncate text-xs text-ink-faint sm:block">
-          <Drift ahead={line.ahead} behind={line.behind} dirty={line.uncommitted} conflicts={line.conflicts} />
-        </span>
-        <span className={cx(ABOVE, 'hidden sm:flex')}>
-          <PrTag pr={line.pr} compact />
-        </span>
-        <MoreHorizontal
-          size={15}
-          aria-hidden
-          className={cx('justify-self-end text-ink-faint transition-opacity', open ? 'opacity-100' : 'opacity-40 group-hover:opacity-100')}
-        />
-      </div>
+      <WorktreeLine
+        tree={line}
+        density="compact"
+        projectId={projectId}
+        open={{ onClick: onToggle, title: t('code.line.gestures', { branch: name }), expanded: open, controls: open ? gesturesId : undefined }}
+        lead={
+          <svg width={44} height={ROW_H} className="shrink-0 overflow-visible" aria-hidden>
+            <path d={`M12 ${first ? mid : 0} V${last && !open ? mid : ROW_H}`} className="stroke-line-strong" strokeWidth={2} fill="none" />
+            {line.root ? (
+              <circle cx={12} cy={mid} r={6} className="fill-ink" />
+            ) : (
+              <>
+                <path d={`M12 ${mid - 16} Q12 ${mid} 28 ${mid} H31`} className="stroke-line-strong" strokeWidth={2} fill="none" />
+                <circle cx={36} cy={mid} r={5.5} className={cx(tone.fill, tone.pulse && 'animate-pulse')} />
+              </>
+            )}
+          </svg>
+        }
+        status={<span className={tone.text}>{t(`code.status.${status}`)}</span>}
+        end={
+          <MoreHorizontal
+            size={15}
+            aria-hidden
+            className={cx('text-ink-faint transition-opacity', open ? 'opacity-100' : 'opacity-40 group-hover:opacity-100')}
+          />
+        }
+        className={cx('group h-14 rounded-lg pr-2 transition-colors', open ? 'bg-surface' : 'hover:bg-surface')}
+      />
       {open ? <Gestures id={gesturesId} projectId={projectId} line={line} base={base} onMerge={onMerge} onClean={onClean} say={say} /> : null}
     </li>
   )
@@ -295,13 +251,13 @@ function Gestures({
     switch (gesture.kind) {
       case 'session':
         return (
-          <Button {...shared} variant={gesture.reply ? 'primary' : 'secondary'} onClick={() => navigate(`/p/${projectId}/c/${gesture.sessionId}`)}>
+          <Button {...shared} variant={gesture.reply ? 'primary' : 'secondary'} onClick={() => navigate(conversationPath({ id: gesture.sessionId, projectId }))}>
             {t(gesture.reply ? 'code.action.reply' : 'code.action.openSession')}
           </Button>
         )
       case 'launch':
         return (
-          <Button {...shared} variant="secondary" onClick={() => navigate(`/p/${projectId}/c/new?worktree=${gesture.treeId}`)}>
+          <Button {...shared} variant="secondary" onClick={() => navigate(newSessionHref(projectId, { worktree: gesture.treeId }))}>
             {t('code.action.launchHere')}
           </Button>
         )
@@ -357,12 +313,11 @@ function Gestures({
   // Le pied : la PR et son état, la dernière activité.
   const foot: { key: string; node: ReactNode }[] = []
   if (line.pr) {
-    const prTone = line.pr.state === 'failing' ? 'text-critical' : line.pr.state === 'ready' ? 'text-positive' : undefined
-    foot.push({ key: 'pr', node: <span className={prTone}>{t('code.foot.pr', { number: line.pr.number, state: t(`code.pr.${line.pr.state}`) })}</span> })
+    foot.push({ key: 'pr', node: <PrBadge pr={line.pr} /> })
   } else if (!line.root) {
     foot.push({ key: 'pr', node: t('code.foot.noPr') })
   }
-  if (line.lastUsedAt !== null) foot.push({ key: 'at', node: t('code.foot.lastActivity', { age: elapsed(line.lastUsedAt) }) })
+  if (line.lastUsedAt !== null) foot.push({ key: 'at', node: t('code.foot.lastActivity', { age: formatAge(line.lastUsedAt) }) })
 
   return (
     <div id={id} className="mb-2 ml-11 flex flex-col gap-2 rounded-b-lg bg-surface px-3 pt-1 pb-3">
@@ -378,11 +333,6 @@ function Gestures({
             {part.node}
           </Fragment>
         ))}
-        {/* Au téléphone, la dérive n'a pas de colonne : elle passe au pied. */}
-        <span className="sm:hidden">
-          {foot.length > 0 ? ' · ' : null}
-          <Drift ahead={line.ahead} behind={line.behind} dirty={line.uncommitted} conflicts={line.conflicts} />
-        </span>
       </p>
     </div>
   )

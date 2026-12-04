@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Tooltip, cx } from '@solera/ui'
 import { loadedStatus, type StatusOf } from '../../lib/card-state'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import type { MilestoneEntry } from '../../lib/milestone-model'
 import { useMediaQuery } from '../../lib/viewport'
@@ -12,6 +13,7 @@ import { useAxisWidth, useScrollToNow } from '../gantt/hooks'
 import { scaleOf, type Zoom } from '../gantt/scale'
 import { MaturityPill } from './MaturityPill'
 import { MILESTONE_BAR_H, MilestoneBar } from './MilestoneBar'
+import { CardLabel } from '../cards/CardLabel'
 
 /** La colonne des noms ; plus étroite au téléphone, où 280 px ne laissaient que 76 px à l'axe. */
 const LABEL_WIDE = 280
@@ -118,14 +120,13 @@ function NameRow({
   const added = entry.addedSinceLaunch
   return (
     <Link
-      to={`/p/${projectId}/timeline/${entry.card.number}`}
+      to={milestoneHref(projectId, entry.card.number)}
       onMouseEnter={() => onHover(entry.card.id)}
       className={cx('flex flex-col justify-center gap-1 border-b border-line/60 px-3 transition-colors', hovered ? 'bg-surface-high' : 'bg-canvas')}
       style={{ height: ROW_H }}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-sm">
-        <span className="text-xs text-ink-faint tabular-nums">#{entry.card.number}</span>
-        <span className="min-w-0 flex-1 truncate font-medium">{entry.card.title}</span>
+        <CardLabel number={entry.card.number} title={entry.card.title} className="flex-1" titleClassName="font-medium" />
         <CardInfoButton card={entry.card} />
       </span>
       <span className="flex min-w-0 items-center gap-1.5">

@@ -36,7 +36,7 @@ export function FilterMenu({ active, onClearAll, compact = false, children }: {
   const t = useTranslate()
   const [open, setOpen] = useState(false)
   const label = t('toolbar.filter')
-  const activeLabel = active > 0 ? t(pluralOf(active) === 'one' ? 'toolbar.filter.active.one' : 'toolbar.filter.active.many', { count: active }) : undefined
+  const activeLabel = active > 0 ? t(`toolbar.filter.active.${pluralOf(active)}`, { count: active }) : undefined
   return (
     <Popover
       open={open}

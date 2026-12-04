@@ -13,13 +13,13 @@ import {
 import { useTranslate } from '../../lib/i18n'
 import { BaseLine } from './BaseLine'
 import { CardRef } from './CardRef'
-import { Drift } from './Drift'
 import { MilestoneChip, MilestoneTag } from './MilestoneChip'
-import { PrTag } from './PrTag'
+import { PrBadge } from '../project/PrBadge'
 import { ServiceMark } from './ServiceMark'
 import { SessionStack } from './SessionStack'
 import { TreeChip } from './TreeChip'
-import { TreeFacts } from './TreeFacts'
+import { DriftSigns } from './DriftSigns'
+import { WorktreeLine, WorktreeLineHeader } from './WorktreeLine'
 import { BranchDot, VerdictDot, verdictLabel, verdictReason } from './VerdictDot'
 
 const HOUR = 3_600_000
@@ -58,9 +58,9 @@ function tree(key: string, over: Partial<TreeFields>): TreeRow {
 
 /** Un arbre par verdict, dans l'ordre d'affichage : celui du jeu de démo du prototype. */
 const TREES: TreeRow[] = sortTrees([
-  tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', uncommitted: 3, ahead: 0, behind: 0, sessions: [session('r', 'running')], sizeBytes: 1480 * MB }),
+  tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', uncommitted: 3, ahead: 0, behind: 0, sessions: [session('r', 'working')], sizeBytes: 1480 * MB }),
   tree('feat/906-compat-format', { state: 'dirty', uncommitted: 6, ahead: 4, sessions: [session('906', 'awaiting')], sizeBytes: 820 * MB }),
-  tree('feat/907-vagues', { pr: pr(131, 'checks'), ahead: 7, behind: 0, uncommitted: 2, sessions: [session('907', 'running', 'codex')], sizeBytes: 760 * MB }),
+  tree('feat/907-vagues', { pr: pr(131, 'checks'), ahead: 7, behind: 0, uncommitted: 2, sessions: [session('907', 'working', 'codex')], sizeBytes: 760 * MB }),
   tree('feat/904-tiroir', { pr: pr(128, 'ready'), ahead: 5, behind: 2, sizeBytes: 690 * MB }),
   tree('fix/865-titre-tronque', { state: 'dirty', pr: pr(108, 'merged'), ahead: 0, behind: 40, uncommitted: 4, unmergedCommits: false }),
   tree('spike/terminal-wasm', { ahead: 3, behind: 58, uncommitted: 1, conflicts: true, lastUsedAt: NOW - 37 * DAY }),
@@ -144,29 +144,28 @@ export const GenresDeBranche: Story = {
   render: () => <Branches />,
 }
 
-/** Les cinq états de PR (T-10.4), et l'absence de PR. */
+/** Les cinq états de PR (T-10.4), et le badge compact. */
 export const Pr: Story = {
-  name: 'PrTag',
+  name: 'PrBadge',
   render: () => (
     <div className="flex flex-col gap-2">
       {(['draft', 'checks', 'failing', 'ready', 'merged'] as const).map((state) => (
-        <PrTag key={state} pr={pr(120, state)} />
+        <PrBadge key={state} pr={pr(120, state)} linked />
       ))}
-      <PrTag pr={{ number: 108, url: null, state: 'merged' }} />
-      <PrTag pr={null} />
+      <PrBadge pr={{ number: 108, url: null, state: 'merged' }} compact />
     </div>
   ),
 }
 
-/** La dérive d'une branche : à jour, en avance, en retard (ambre au-delà de 2), sale, en conflit. */
+/** La dérive en signes : en colonne (zéros estompés), puis seuls les signes non nuls ; ↓ ambre au-delà du seuil. */
 export const Derive: Story = {
-  name: 'Drift',
+  name: 'DriftSigns',
   render: () => (
     <div className="flex flex-col gap-2 text-xs text-ink-faint">
-      <Drift ahead={0} behind={0} dirty={0} conflicts={false} />
-      <Drift ahead={4} behind={1} dirty={0} conflicts={false} />
-      <Drift ahead={7} behind={6} dirty={2} conflicts={false} />
-      <Drift ahead={3} behind={58} dirty={1} conflicts />
+      <DriftSigns ahead={0} behind={0} zeros />
+      <DriftSigns ahead={4} behind={1} zeros />
+      <DriftSigns ahead={7} behind={6} dirty={2} />
+      <DriftSigns ahead={3} behind={58} dirty={1} />
     </div>
   ),
 }
@@ -176,21 +175,51 @@ export const Sessions: Story = {
   name: 'SessionStack',
   render: () => (
     <div className="flex flex-col gap-3">
-      <SessionStack projectId="p1" sessions={[session('a', 'running'), session('b', 'awaiting', 'codex'), session('c', 'broken', 'grok')]} />
-      <SessionStack projectId="p1" sessions={[session('a', 'running'), session('b', 'running', 'codex'), session('c', 'awaiting'), session('d', 'running', 'opencode')]} />
+      <SessionStack projectId="p1" sessions={[session('a', 'working'), session('b', 'awaiting', 'codex'), session('c', 'broken', 'grok')]} />
+      <SessionStack projectId="p1" sessions={[session('a', 'working'), session('b', 'working', 'codex'), session('c', 'awaiting'), session('d', 'working', 'opencode')]} />
     </div>
   ),
 }
 
-/** Les faits d'un arbre en une ligne : PR, ↑↓ (↓ ambre au-delà de 20), non commités, taille si mesurée. */
-export const Faits: Story = {
-  name: 'TreeFacts',
+/** La ligne d'un worktree en densité pleine : les tableaux, en colonnes au-delà de `md`. */
+export const LignePleine: Story = {
+  name: 'WorktreeLine · full',
   render: () => (
-    <ul className="flex flex-col gap-2">
+    <div data-shot="worktree-line-full" className="flex flex-col gap-2">
+      <WorktreeLineHeader />
+      <ul className="flex flex-col md:divide-y md:divide-line">
+        {TREES.map((row) => (
+          <li key={row.key}>
+            <WorktreeLine tree={row} density="full" projectId="p1" open={{ onClick: () => {} }} className="py-2.5" />
+          </li>
+        ))}
+      </ul>
+    </div>
+  ),
+}
+
+/** La même, empilée : l'en-tête d'un couloir, et toute ligne pleine au téléphone. */
+export const LigneEmpilee: Story = {
+  name: 'WorktreeLine · full empilée',
+  render: () => (
+    <ul data-shot="worktree-line-stacked" className="flex max-w-2xl flex-col gap-2">
       {TREES.map((row) => (
-        <li key={row.key} className="flex items-center gap-3">
-          <span className="w-56 truncate font-mono text-xs text-ink">{row.branch}</span>
-          <TreeFacts tree={row} />
+        <li key={row.key} className="rounded-xl ring-1 ring-line">
+          <WorktreeLine tree={row} density="full" layout="stacked" projectId="p1" open={{ onClick: () => {} }} className="px-3 py-2" />
+        </li>
+      ))}
+    </ul>
+  ),
+}
+
+/** La ligne compacte : l'index de Travail, le graphe et le code en cours de l'Aperçu. */
+export const LigneCompacte: Story = {
+  name: 'WorktreeLine · compact',
+  render: () => (
+    <ul data-shot="worktree-line-compact" className="flex w-96 flex-col gap-0.5">
+      {TREES.map((row) => (
+        <li key={row.key}>
+          <WorktreeLine tree={row} density="compact" open={{ onClick: () => {} }} className="rounded-md px-2 py-1.5 hover:bg-surface-high/60" />
         </li>
       ))}
     </ul>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { EditorSeed } from './action-editor'
+import { createStoredStore, flag, persistedWidth } from './storage'
 
 /**
  * État du panneau latéral droit, partagé hors de React.
@@ -15,11 +16,9 @@ import type { EditorSeed } from './action-editor'
  * étroit ; elle règle maintenant une feuille posée dessus, qui ne lui coûte rien.
  * Reprendre l'ancienne valeur aurait rouvert le panneau aussi étroit qu'avant.
  */
-const WIDTH_KEY = 'solera.sheetWidth'
-const DOCKED_WIDTH_KEY = 'solera.panelDockedWidth'
-const EXPANDED_KEY = 'solera.panelExpanded'
-const TREE_KEY = 'solera.panelTree'
-const TREE_WIDTH_KEY = 'solera.treeWidth'
+const width = persistedWidth('solera.sheetWidth', '--panel-width')
+const dockedWidth = persistedWidth('solera.panelDockedWidth', '--panel-docked-width')
+const treeWidth = persistedWidth('solera.treeWidth', '--tree-width')
 
 /** En deçà, l'arborescence et l'éditeur ne tiennent plus côte à côte. */
 const MIN_WIDTH = 280
@@ -59,7 +58,7 @@ function defaultWidth(): number {
 const openByScope = new Map<string, boolean>()
 let scope: string | null = null
 let open = false
-let expanded = localStorage.getItem(EXPANDED_KEY) === '1'
+const expanded = createStoredStore({ key: 'solera.panelExpanded', read: flag.read(false), write: flag.write })
 const listeners = new Set<() => void>()
 
 function subscribe(listener: () => void): () => void {
@@ -67,11 +66,7 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-export function setPanelExpanded(next: boolean): void {
-  expanded = next
-  localStorage.setItem(EXPANDED_KEY, next ? '1' : '0')
-  for (const notify of listeners) notify()
-}
+export const setPanelExpanded = (next: boolean): void => expanded.set(next)
 
 /** En deçà, le fil et les changements ne tiennent plus côte à côte. */
 const DOCK_MIN_WIDTH = 960
@@ -82,7 +77,7 @@ export function usePanelLayout() {
   // animation de la sidebar ou du panneau, et une largeur stockée re-rendait la page
   // entière à chacune. Un booléen inchangé, React l'ignore.
   const [canDock, setCanDock] = useState(false)
-  const isExpanded = useSyncExternalStore(subscribe, () => expanded, () => false)
+  const isExpanded = expanded.use()
   const containerRef = useCallback((node: HTMLDivElement | null) => {
     if (!node) return
     setCanDock(node.clientWidth >= DOCK_MIN_WIDTH)
@@ -402,32 +397,19 @@ export function useActionEditRequest(onSeed: (seed: EditorSeed) => void): void {
   }, [])
 }
 
-/**
- * Largeur du panneau, publiée en variable CSS.
- *
- * Comme pour la sidebar : un glissement émet un événement par image, et re-rendre
- * l'arborescence à chacun rendrait la poignée pâteuse. `localStorage` n'est écrit
- * qu'au relâchement.
- */
+/** Largeur du panneau, publiée en variable CSS (voir `persistedWidth`). */
 export function setPanelWidth(px: number, persist: boolean): number {
-  const width = Math.round(Math.min(maxWidth(), Math.max(MIN_WIDTH, px)))
-  document.documentElement.style.setProperty('--panel-width', `${width}px`)
-  if (persist) localStorage.setItem(WIDTH_KEY, String(width))
-  return width
+  return width.write(Math.min(maxWidth(), Math.max(MIN_WIDTH, px)), persist)
 }
 
 export function restorePanelWidth(): void {
-  const stored = Number(localStorage.getItem(WIDTH_KEY))
-  setPanelWidth(Number.isFinite(stored) && stored > 0 ? stored : defaultWidth(), false)
-  const docked = Number(localStorage.getItem(DOCKED_WIDTH_KEY))
-  if (Number.isFinite(docked) && docked > 0) setDockedPanelWidth(docked, false)
+  setPanelWidth(width.stored() ?? defaultWidth(), false)
+  const docked = dockedWidth.stored()
+  if (docked !== null) setDockedPanelWidth(docked, false)
 }
 
 export function setDockedPanelWidth(px: number, persist: boolean): number {
-  const width = Math.round(Math.max(320, Math.min(window.innerWidth - 416, px)))
-  document.documentElement.style.setProperty('--panel-docked-width', `${width}px`)
-  if (persist) localStorage.setItem(DOCKED_WIDTH_KEY, String(width))
-  return width
+  return dockedWidth.write(Math.max(320, Math.min(window.innerWidth - 416, px)), persist)
 }
 
 /**
@@ -437,15 +419,9 @@ export function setDockedPanelWidth(px: number, persist: boolean): number {
  * rend sa largeur à l'éditeur sans changer de contexte. Sur un panneau étroit, la
  * colonne passe par-dessus l'éditeur et se referme dès qu'un fichier est choisi.
  */
-let treeOpen = localStorage.getItem(TREE_KEY) !== '0'
+const treeOpen = createStoredStore({ key: 'solera.panelTree', read: flag.read(true), write: flag.write })
 
-export function usePanelTree(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => treeOpen,
-    () => true,
-  )
-}
+export const usePanelTree = treeOpen.use
 
 /**
  * `persist` à faux pour la fermeture automatique d'un panneau étroit : c'est la place
@@ -453,10 +429,8 @@ export function usePanelTree(): boolean {
  * repliée au retour sur un écran large.
  */
 export function setPanelTree(next: boolean, persist = true): void {
-  if (next === treeOpen) return
-  treeOpen = next
-  if (persist) localStorage.setItem(TREE_KEY, next ? '1' : '0')
-  for (const listener of listeners) listener()
+  if (next === treeOpen.get()) return
+  treeOpen.set(next, persist)
 }
 
 /** En deçà, il ne reste plus de place pour un nom de fichier à côté de son icône. */
@@ -490,20 +464,12 @@ export function setTreeWidth(px: number, available: number, persist: boolean): n
     MIN_TREE_WIDTH,
     Math.min(available * MAX_TREE_SHARE, available - MIN_EDITOR_WIDTH),
   )
-  const width = Math.round(Math.min(max, Math.max(MIN_TREE_WIDTH, px)))
-  document.documentElement.style.setProperty('--tree-width', `${width}px`)
-  if (persist) localStorage.setItem(TREE_WIDTH_KEY, String(width))
-  return width
+  return treeWidth.write(Math.min(max, Math.max(MIN_TREE_WIDTH, px)), persist)
 }
 
 export function restoreTreeWidth(): void {
-  const stored = Number(localStorage.getItem(TREE_WIDTH_KEY))
-  const width = Number.isFinite(stored) && stored > 0 ? stored : DEFAULT_TREE_WIDTH
   // Sans borne haute, contrairement au glissement : la place disponible est celle du
   // panneau, qui n'est pas encore posé. C'est la classe CSS de la colonne qui empêche
   // une largeur enregistrée au large d'écraser l'éditeur sur un panneau étroit.
-  document.documentElement.style.setProperty(
-    '--tree-width',
-    `${Math.max(MIN_TREE_WIDTH, width)}px`,
-  )
+  treeWidth.write(Math.max(MIN_TREE_WIDTH, treeWidth.stored() ?? DEFAULT_TREE_WIDTH), false)
 }

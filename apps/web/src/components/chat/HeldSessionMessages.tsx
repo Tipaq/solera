@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { parseSessionMessage } from '@solera/protocol'
 import type { HeldSessionMessage } from '../../lib/chat-fold'
+import { conversationPath } from '../../lib/conversation-route'
 import { discardSessionMessage, releaseSessionMessage } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
 import { Button, cx } from '@solera/ui'
@@ -64,7 +65,7 @@ export function HeldSessionMessages({
               <span className="shrink-0">{t('sessionMessage.held.from')}</span>
               {envelope && projectId ? (
                 <Link
-                  to={`/p/${projectId}/c/${envelope.from}`}
+                  to={conversationPath({ id: envelope.from, projectId })}
                   className="min-w-0 truncate font-medium text-ink hover:text-accent hover:underline"
                 >
                   {sender}

@@ -4,14 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { apiTokens, conversations, openDatabase, projects, runMigrations, users, type ConversationRow } from '@solera/db'
+import { conversations, openDatabase, projects, runMigrations, users, type ConversationRow } from '@solera/db'
 import { BUILTIN_MCP_SERVER_NAME, DEFAULT_CLAUDE_CONFIG, type AgentConfig } from '@solera/protocol'
 import { BUILTIN_MCP_SERVER_ID } from '../src/agents/mcp-builtin.js'
 import { MCP_SESSION_TOKEN_PREFIX, McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
 import type { RunnerContext } from '../src/agents/types.js'
-import { createApiToken } from '../src/auth/api-tokens.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { soleraUrlForAgents } from '../src/instance/agent-url.js'
 import type { SecretStore } from '../src/secrets/store.js'
@@ -21,7 +20,7 @@ import { mcpApp, mcpClient, sessionMcp, sessionScope } from './session-mcp-suppo
 /**
  * Le serveur MCP de Solera vu du CLI d'une session : une URL et un jeton, jamais la
  * base. Le jeton porte la portée que le gestionnaire de sessions calcule, n'ouvre que
- * le pont, et meurt avec le runner.
+ * la route MCP, et meurt avec le runner.
  */
 
 async function database(t: TestContext) {
@@ -54,10 +53,7 @@ async function manager(t: TestContext) {
   } as unknown as AgentRegistry
   const config = {
     server: { host: '0.0.0.0', port: 7517, publicUrl: '', agentUrl: '' },
-    paths: {
-      database: dbPath, threads: join(dir, 'threads'), memory: join(dir, 'memory'), attachments: join(dir, 'attachments'),
-      data: dir, skillLibrary: join(dir, 'skills'),
-    },
+    paths: { ...dataPaths(dir), database: dbPath, threads: join(dir, 'threads'), memory: join(dir, 'memory'), attachments: join(dir, 'attachments'), skillLibrary: join(dir, 'skills') },
     limits: { maxConcurrentSessions: 2, sessionIdleTimeoutMin: 30 },
     mcp: { soleraServer: true, agentMemory: true, projectFiling: false, cardFiling: true, decisions: true },
     skills: {},
@@ -96,16 +92,17 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
   assert.equal(grant?.scope.cardFiling, true)
   assert.equal(grant?.scope.projectFiling, false)
 
-  // Le pont lit ce jeton-là, et le process qu'il lance sert cette conversation.
+  // La route lit ce jeton-là, et le process du relais sert cette conversation.
   const { app } = await mcpApp(t, db, dbPath, sessions.mcpTokens)
   const client = mcpClient(app, token!)
   const names = await client.toolNames()
   assert.ok(names.includes('read_memory'))
-  assert.ok(names.includes('request_card_change'))
+  assert.ok(names.includes('update_cards'))
+  assert.ok(!names.includes('request_card_change'))
   assert.ok(!names.includes('create_project'))
   assert.ok(!names.includes('list_projects'), 'pas le catalogue global')
   const listed = await client.call('list_sessions')
-  // Le process sait qui il sert : il s'exclut de la liste de son projet.
+  // Le serveur sait qui il sert : la session s'exclut de la liste de son projet.
   assert.equal(listed.isError, undefined, listed.text)
   assert.match(listed.text, /Aucune autre conversation de ce projet/)
 
@@ -119,18 +116,13 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
 })
 
 test('session : serveur coupé, ni entrée ni jeton', async (t) => {
-  const { db, sessions, context } = await manager(t)
+  const { db, context } = await manager(t)
   const row = conversation(db, 'off', { soleraMcp: false })
   const servers = context(row).resolveMcpServers(JSON.parse(row.config) as AgentConfig).servers
   assert.equal(servers.some((server) => server.id === BUILTIN_MCP_SERVER_ID), false)
-  // Aucun jeton n'a été émis : il n'y a rien à révoquer.
-  let revoked = 0
-  sessions.mcpTokens.onRevoke(() => { revoked += 1 })
-  sessions.mcpTokens.revoke('off')
-  assert.equal(revoked, 0)
 })
 
-test('session : le jeton n ouvre que le pont MCP', async (t) => {
+test('session : le jeton n ouvre que la route MCP', async (t) => {
   const { db, dbPath } = await database(t)
   const { app, token, initialize } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
   for (const url of ['/api/projects', '/api/v1/tasks', '/api/v1/projects']) {
@@ -138,58 +130,28 @@ test('session : le jeton n ouvre que le pont MCP', async (t) => {
     assert.equal(response.statusCode, 403, url)
     assert.equal(response.json().error.code, 'session_token_outside_mcp')
   }
-
-  // Une session du pont ne se présente qu'avec le jeton qui l'a ouverte.
-  const session = await initialize()
-  const { secret } = createApiToken(db, {
-    userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
-  })
-  const stolen = await mcpClient(app, secret).post({ id: 1, method: 'ping' }, session)
-  assert.equal(stolen.statusCode, 404)
+  // Sans état : rien qu'un autre jeton pourrait présenter à sa place.
+  assert.equal((await initialize()).headers['mcp-session-id'], undefined)
 })
 
-test('session : révoqué, le jeton ne vaut plus rien et son process s arrête', async (t) => {
+test('session : révoqué, le jeton ne vaut plus rien', async (t) => {
   const { db, dbPath } = await database(t)
-  const { tokens, bridge, token, post, initialize, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
-  const session = await initialize()
+  const { tokens, token, post, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
   await rpc('ping')
-  const owner = `session:${tokens.resolve(token)!.id}`
-  assert.ok(bridge.lookup(session, owner))
+  await rpc('tools/list')
 
   // Détaché, il vaut encore pour le CLI qui finit de s'arrêter, mais un runner relancé
   // entre-temps en reçoit un autre.
   const revoke = tokens.detach('conv')
   const relaunched = tokens.issue('conv', sessionScope({ projectId: 'project', conversationId: 'conv' }))
   assert.notEqual(relaunched, token)
-  assert.equal((await post({ id: 2, method: 'ping' }, session)).statusCode, 200)
+  assert.equal((await post({ id: 2, method: 'tools/list' })).statusCode, 200)
 
   revoke()
   assert.equal(tokens.resolve(token), null)
-  assert.equal(bridge.lookup(session, owner), null, 'le process du pont est arrêté')
   assert.ok(tokens.resolve(relaunched), 'le jeton du runner relancé survit')
-  const refused = await post({ id: 3, method: 'ping' }, session)
+  const refused = await post({ id: 3, method: 'ping' })
   assert.equal(refused.statusCode, 401)
-})
-
-test('session : le délai d inactivité du pont ne vaut que pour les jetons d API', async (t) => {
-  const { db, dbPath } = await database(t)
-  const { app, bridge, tokens, token, initialize, rpc } = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'conv' }))
-  const session = await initialize()
-  const owner = `session:${tokens.resolve(token)!.id}`
-
-  const { secret } = createApiToken(db, {
-    userId: 'owner', label: 'mcp', scopes: ['mcp'], projectIds: [], agent: 'claude', config: {}, expiresAt: null, webhookUrl: null,
-  })
-  const external = mcpClient(app, secret)
-  const externalSession = await external.initialize()
-  const apiToken = db.select().from(apiTokens).all()[0]!
-
-  // Un long tour sans appel à `solera`, ou un runner au repos plus d'une demi-heure :
-  // le process de la session doit être encore là au prochain appel.
-  bridge.reap(Date.now() + 31 * 60 * 1000)
-  assert.ok(bridge.lookup(session, owner), 'la session du runner survit')
-  assert.equal(bridge.lookup(externalSession, apiToken.id), null, 'le client extérieur rouvrira')
-  await rpc('ping')
 })
 
 test('session : la portée suit le jeton, pas la requête', async (t) => {
@@ -229,11 +191,8 @@ test('jetons de session : un par portée, révoqués ensemble', () => {
   const elsewhere = tokens.issue('b', sessionScope({ projectId: 'project', conversationId: 'b' }))
   assert.equal(tokens.resolve('solera_pat_whatever'), null)
 
-  const revoked: string[][] = []
-  tokens.onRevoke((ids) => revoked.push(ids))
   tokens.revoke('a')
   assert.equal(tokens.resolve(first), null)
   assert.equal(tokens.resolve(wider), null)
   assert.ok(tokens.resolve(elsewhere))
-  assert.equal(revoked[0]?.length, 2)
 })

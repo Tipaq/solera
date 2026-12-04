@@ -1,10 +1,9 @@
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import type { AwaitingRequestDto, ConversationDto, ConversationPromptDto } from '@solera/protocol'
 import type { LiveConversation } from './activity'
-import { api } from './api'
+
 import { useAwaiting } from './decisions'
-import { requestOf, type SessionRequest } from './session-requests'
+import { requestOf, useOpenPrompts, type SessionRequest } from './session-requests'
 
 /**
  * Ce qui t'attend (#121) : une ligne par demande, en tête de l'Activité et dans le filtre
@@ -120,18 +119,11 @@ export function assembleForYou(
 }
 
 /**
- * Ce qui t'attend, ordonné. Les demandes du CLI se relisent quand un fil change d'état ou
- * qu'un événement notable s'y écrit : une demande ouverte en est un, et sa réponse fait
- * repartir le tour. La signature tient dans la clé, ce qui garde la réponse précédente à
- * l'écran le temps de la relecture — et la ligne ne part que quand le journal le dit.
+ * Ce qui t'attend, ordonné : les demandes de tous les fils du compte (`useOpenPrompts`).
+ * La ligne ne part que quand le journal le dit.
  */
 export function useForYou(live: LiveConversation[], focus?: string | null): ForYouRequest[] {
-  const signature = live.map((entry) => `${entry.conversation.id}:${entry.status}:${entry.seq}`).join(',')
-  const { data: prompts } = useQuery({
-    queryKey: ['prompts', 'all', signature],
-    queryFn: async () => (await api.get<{ prompts: ConversationPromptDto[] }>('/api/me/prompts')).prompts,
-    placeholderData: (previous) => previous,
-  })
+  const prompts = useOpenPrompts('/api/me/prompts', live)
   const { data: awaiting } = useAwaiting()
 
   return useMemo(() => {

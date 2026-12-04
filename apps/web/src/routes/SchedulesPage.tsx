@@ -1,6 +1,6 @@
 import { AlarmClock, Bot, CalendarClock, CalendarDays, Hand, LayoutGrid, List, Pause, SquareTerminal } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
-import { Banner, EmptyState } from '@solera/ui'
+import { Banner, EmptyState, InlineLoading } from '@solera/ui'
 import { ActionDrawer } from '../components/automations/ActionDrawer'
 import { ActionsAgenda } from '../components/automations/ActionsAgenda'
 import { LauncherGroup } from '../components/automations/LauncherGroup'
@@ -239,7 +239,7 @@ export function SchedulesPage() {
         <div className="flex flex-col gap-7 px-4 pt-4 pb-28 md:px-6 md:pt-6">
           {gestures.error ? <Banner>{gestures.error}</Banner> : null}
           {data.isPending && planned.length === 0 ? (
-            <p role="status" className="text-sm text-ink-faint">{t('schedule.loading')}</p>
+            <InlineLoading>{t('schedule.loading')}</InlineLoading>
           ) : empty ? (
             <EmptyState
               icon={<CalendarClock size={22} />}

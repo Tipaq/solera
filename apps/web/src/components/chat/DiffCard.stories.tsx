@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { DiffCard } from './DiffCard'
+import { queryKeys } from '../../lib/query-keys'
 
 const PATCH = `--- a/src/index.ts
 +++ b/src/index.ts
@@ -18,7 +19,7 @@ const PATCH = `--- a/src/index.ts
 function Seeded({ children }: { children: ReactNode }) {
   const [client] = useState(() => {
     const seeded = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
-    seeded.setQueryData(['event-body', 'catalogue', 12, 'patch', undefined], { value: PATCH })
+    seeded.setQueryData(queryKeys.eventBody('catalogue', 12, 'patch', undefined), { value: PATCH })
     return seeded
   })
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>

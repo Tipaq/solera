@@ -4,9 +4,10 @@ import {
   agentKindSchema,
   PREFERRED_CLI_RELEASES,
   type AgentAuthDto,
+  type AgentAuthListDto,
   type AgentKind,
   type ProjectCommandsDto,
-  type UsagePeekDto,
+  type UsagePeekListDto,
 } from '@solera/protocol'
 import { UNKNOWN_AUTH } from '../../agents/auth.js'
 import type { CliInstaller } from '../../agents/cli-install.js'
@@ -16,6 +17,7 @@ import type { CodexAccountHomes } from '../../codex-accounts/homes.js'
 import type { CodexAccountStore } from '../../codex-accounts/store.js'
 import type { GrokAccountHomes } from '../../grok-accounts/homes.js'
 import type { GrokAccountStore } from '../../grok-accounts/store.js'
+import { errorMessage } from '../../text.js'
 import { projectCwd } from '../../workspace.js'
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
@@ -40,7 +42,7 @@ function cliUnavailable(
 ): HttpError {
   return new HttpError(502, code, message, {
     label: adapter.label,
-    error: err instanceof Error ? err.message : String(err),
+    error: errorMessage(err),
   })
 }
 
@@ -133,7 +135,7 @@ export function registerAgentRoutes(
    * bon marché à dire répond `unknown` pour lui seul, jamais une erreur pour la liste.
    * `?refresh=1` court-circuite les caches.
    */
-  app.get('/api/agents/auth', async (request): Promise<{ entries: AgentAuthDto[] }> => {
+  app.get('/api/agents/auth', async (request): Promise<AgentAuthListDto> => {
     requireUser(request)
     const force = (request.query as { refresh?: string }).refresh === '1'
 
@@ -161,7 +163,7 @@ export function registerAgentRoutes(
    * `/api/agents/:agent/usage` qui coûte un process. Seuls la connexion du CLI et les
    * comptes de l'utilisateur y figurent.
    */
-  app.get('/api/agents/usage/peek', async (request): Promise<{ entries: UsagePeekDto[] }> => {
+  app.get('/api/agents/usage/peek', async (request): Promise<UsagePeekListDto> => {
     const user = requireUser(request)
     return { entries: registry.usageLedger.peek((agent, account) => ownsAccount(agent, user.id, account)) }
   })

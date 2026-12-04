@@ -1,16 +1,14 @@
-import { TooltipButton } from '@solera/ui'
-import * as Dialog from '@radix-ui/react-dialog'
+import { IconButton } from '@solera/ui'
 import {
   ArrowDown,
-  X,
   FolderTree,
   GaugeCircle,
   GitBranch,
   SquareKanban,
-  Loader,
   Terminal,
 } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNow } from '../lib/now'
 import { useAutoOpenPrototypes } from '../lib/prototypes'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { conversationPath } from '../lib/conversation-route'
@@ -32,7 +30,6 @@ import { QueuedMessages } from '../components/chat/QueuedMessages'
 import { HeldSessionMessages } from '../components/chat/HeldSessionMessages'
 import { ThreadSearch } from '../components/chat/ThreadSearch'
 import { TurnActivity } from '../components/chat/TurnActivity'
-import { TurnNav } from '../components/chat/TurnNav'
 import { UsagePanel } from '../components/UsagePanel'
 import { RestoreCheckpointDialog } from '../components/chat/RestoreCheckpointDialog'
 import { usageAccountOf } from '../lib/usage'
@@ -40,10 +37,9 @@ import { useClaudeAccounts } from '../lib/claude-accounts'
 import { UsageSummary } from '../components/chat/UsageSummary'
 import { useAgentModels } from '../lib/agents'
 import { syncClaudeConversation } from '../lib/claude-sessions'
-import { Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
+import { Banner, Button, ConfirmDialog, Dialog, DialogBody, EmptyState, Spinner, cx } from '@solera/ui'
 import {
   compactConversation,
-  conversationsKey,
   forkConversation,
   useHandoff,
   interruptConversation,
@@ -84,6 +80,7 @@ import { buildTurns } from '../lib/turns'
 import { useChatStream } from '../lib/use-chat-stream'
 import { useGitHead, useWorktrees } from '../lib/worktrees'
 import { PanelToggle, ProjectPanelToggle } from '../components/panel/PanelToggle'
+import { queryKeys } from '../lib/query-keys'
 
 /** Le passage de relais, chargé à son ouverture (#128) : hors du paquet d'entrée. */
 const HandoffDialog = lazy(() =>
@@ -108,18 +105,6 @@ const HEADER_SIGNALS = new Set<SignalKind>(['error', 'interrupted', 'offline'])
 
 /** Assez lâche pour une ancienneté affichée à la minute, assez court pour ne pas mentir. */
 const TICK_MS = 30_000
-
-function useTicker(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setNow(Date.now()), TICK_MS)
-    return () => clearInterval(timer)
-  }, [active])
-
-  return now
-}
 
 /** Marge sous laquelle on considère que l'utilisateur suit le bas du fil. */
 const STICKY_THRESHOLD_PX = 120
@@ -263,7 +248,7 @@ export function ConversationPage() {
    * fige pas. Sans boucle armée, aucun signal ne dépend de l'heure et le minuteur ne
    * tourne pas.
    */
-  const now = useTicker(loops.length > 0)
+  const now = useNow(loops.length > 0, TICK_MS)
   // Relu par le schéma plutôt que casté : une configuration enregistrée avant un
   // nouveau champ récupère ainsi ses valeurs par défaut au lieu d'arriver trouée.
   // Déclaré ici et non après les retours anticipés, où il vivait : la rangée de signaux
@@ -709,51 +694,23 @@ export function ConversationPage() {
   }, [placed, stream.loading, conversationId, conversation, hasAnchor, anchorSeq, growWindowTo])
 
   /**
-   * Tour suivant ou précédent, à partir de la position de défilement.
-   *
-   * Volontairement pas à partir de `visibleTurns` : après un saut, le tour
-   * précédent reste visible, puisque sa région s'étend jusqu'au message suivant.
-   * Prendre le premier visible ramenait donc systématiquement au même endroit, et
-   * la flèche « suivant » ne descendait jamais.
-   *
-   * Les ancres sont relues à chaque appel : elles bougent à mesure que le contenu
-   * grandit, et une position mémorisée serait périmée dès le tour suivant.
+   * La hauteur du bloc de saisie, collé au bas de la zone qui défile (#368). Elle ne
+   * sert pas à aligner — la barre de saisie est dans la même boîte que le fil, sous la
+   * même barre de défilement — mais à ce qui se place sur la part visible du fil : la
+   * réglette, centrée au-dessus d'elle, et la recherche, qui ne doit pas poser son
+   * résultat dessous.
    */
-  const step = useCallback(
-    (direction: -1 | 1) => {
-      const node = scroller.current
-      if (!node) return
-
-      const anchors = [...turnAnchors.current.entries()]
-        .map(([id, element]) => ({ id, top: element.offsetTop }))
-        .sort((a, b) => a.top - b.top)
-
-      // Tolérance : le saut se pose à `offsetTop - 12`, et un défilement fluide
-      // s'arrête à quelques pixels près. Sans elle, le tour où l'on vient d'arriver
-      // se retrouve « en dessous » de lui-même et la flèche fait du surplace.
-      const cursor = node.scrollTop + 16
-      const target =
-        direction === 1
-          ? anchors.find((anchor) => anchor.top > cursor)
-          : [...anchors].reverse().find((anchor) => anchor.top < cursor - 8)
-
-      if (target) {
-        jumpToTurn(target.id)
-        return
-      }
-
-      // Plus rien au-dessus dans ce qui est monté, mais le fil continue avant la
-      // fenêtre : sans ce relais, la flèche s'arrêterait au premier tour affiché comme
-      // si la conversation commençait là.
-      if (direction === -1 && view.hidden > 0) {
-        const first = anchors[0]
-        const index = first ? turns.findIndex((turn) => turn.id === first.id) : turns.length
-        const previous = turns[index - 1]
-        if (previous) jumpToTurn(previous.id)
-      }
-    },
-    [jumpToTurn, turns, view.hidden],
-  )
+  const bottomBlock = useRef<HTMLDivElement>(null)
+  const [bottomHeight, setBottomHeight] = useState(0)
+  const mounted = Boolean(conversationId && conversation && config)
+  useLayoutEffect(() => {
+    const node = bottomBlock.current
+    if (!node) return
+    const observer = new ResizeObserver(() => setBottomHeight(node.offsetHeight))
+    observer.observe(node)
+    setBottomHeight(node.offsetHeight)
+    return () => observer.disconnect()
+  }, [mounted])
 
   // Défilement avant peinture : sinon le fil saute visiblement à chaque delta.
   //
@@ -788,7 +745,7 @@ export function ConversationPage() {
   // quand un tour se termine, moment où le CLI a pu en proposer un.
   useEffect(() => {
     if (!stream.state.turnRunning && conversationId) {
-      void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(conversationId) })
     }
   }, [stream.state.turnRunning, conversationId, queryClient])
 
@@ -797,7 +754,7 @@ export function ConversationPage() {
   const wasRunning = useRef(stream.state.turnRunning)
   useEffect(() => {
     if (wasRunning.current && !stream.state.turnRunning && conversationId) {
-      void queryClient.invalidateQueries({ queryKey: ['git-head', conversationId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gitHead(conversationId) })
     }
     wasRunning.current = stream.state.turnRunning
   }, [stream.state.turnRunning, conversationId, queryClient])
@@ -823,7 +780,7 @@ export function ConversationPage() {
       setActionError(null)
       try {
         const branch = await forkConversation(conversationId, message.seq - 1)
-        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
         const draft = message.blocks
           .filter((block) => block.type === 'text')
           .map((block) => block.text)
@@ -881,7 +838,7 @@ export function ConversationPage() {
       if (!conversationId) return
       await flushConfig()
       await sendMessage(conversationId, text, attachmentIds, mentions, skills)
-      void queryClient.invalidateQueries({ queryKey: conversationsKey(conversationProjectId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.ofProject(conversationProjectId) })
     },
     [conversationId, conversationProjectId, flushConfig, queryClient],
   )
@@ -903,7 +860,7 @@ export function ConversationPage() {
       } catch (err) {
         if (!(err instanceof ApiRequestError) || err.code !== 'steer_unavailable') throw err
         await sendMessage(conversationId, text, attachmentIds, mentions, skills)
-        void queryClient.invalidateQueries({ queryKey: conversationsKey(conversationProjectId) })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.ofProject(conversationProjectId) })
       }
     },
     [conversationId, conversationProjectId, flushConfig, queryClient],
@@ -1121,145 +1078,133 @@ export function ConversationPage() {
           )}
         </HeaderBand>
 
-        <Dialog.Root open={metaOpen} onOpenChange={setMetaOpen}>
-          <Dialog.Portal>
-            <Dialog.Overlay className="scrim z-40" />
-            <Dialog.Content
-              aria-describedby={undefined}
-              className="surface fixed top-1/2 left-1/2 z-50 max-h-[90dvh] w-[min(30rem,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-line p-4 shadow-pop"
-            >
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <Dialog.Title className="text-sm font-semibold">{t('conversation.meta.details')}</Dialog.Title>
-                <Dialog.Close asChild>
-                  <IconButton label={t('common.close')}><X size={16} /></IconButton>
-                </Dialog.Close>
-              </div>
-              <p className="mb-3 break-words text-sm text-ink-soft">{conversation.title}</p>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
-                <Meta title={AGENT_LABELS[conversation.agent]}>
-                  {stream.state.model ?? AGENT_LABELS[conversation.agent]}
-                </Meta>
+        <Dialog open={metaOpen} onOpenChange={setMetaOpen} title={t('conversation.meta.details')} width="form">
+          <DialogBody>
+            <p className="mb-3 break-words text-sm text-ink-soft">{conversation.title}</p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+              <Meta title={AGENT_LABELS[conversation.agent]}>
+                {stream.state.model ?? AGENT_LABELS[conversation.agent]}
+              </Meta>
 
-                <Meta
-                  icon={worktree ? <GitBranch size={11} /> : <FolderTree size={11} />}
-                  title={
-                    worktree
-                      ? t('conversation.meta.worktree', { name: worktree.name })
-                      : t('conversation.meta.projectFolder')
-                  }
-                >
-                  {worktree ? worktree.name : t('conversation.meta.project')}
-                  {placeBranch ? ` · ${placeBranch}` : null}
-                </Meta>
+              <Meta
+                icon={worktree ? <GitBranch size={11} /> : <FolderTree size={11} />}
+                title={
+                  worktree
+                    ? t('conversation.meta.worktree', { name: worktree.name })
+                    : t('conversation.meta.projectFolder')
+                }
+              >
+                {worktree ? worktree.name : t('conversation.meta.project')}
+                {placeBranch ? ` · ${placeBranch}` : null}
+              </Meta>
 
-                {/* À côté de l'arbre qu'elle fait quitter. Un arbre disparu a déjà son
-                    issue, le bandeau à la place du composer. */}
-                {worktree && isOwner && !conversation.worktreeGone ? (
-                  <ReturnToRootAction
-                    key={conversationId}
-                    conversationId={conversationId}
-                    agent={conversation.agent}
-                    worktreeName={worktree.name}
-                    running={stream.status === 'running' || stream.status === 'awaiting_input'}
-                  />
-                ) : null}
-
-                {/* Une branche dit d'où elle vient : sans ça, deux fils presque identiques
-                    dans la sidebar sont impossibles à distinguer. Le lien disparaît si
-                    l'originale a été supprimée, la référence devenant orpheline. */}
-                {origin ? (
-                  <Link
-                    to={conversationPath(origin)}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
-                    title={t('conversation.meta.branchOf', { title: origin.title })}
-                  >
-                    <GitBranch size={11} />
-                    <span className="max-w-32 truncate">{origin.title}</span>
-                  </Link>
-                ) : null}
-
-                {/* Une suite dit quel fil elle continue, et avec quel CLI il était mené :
-                    c'est ce qui explique que l'agent connaisse un travail que ce fil ne
-                    montre pas. */}
-                {continued ? (
-                  <Link
-                    to={conversationPath(continued)}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
-                    title={t('conversation.meta.continues', { title: continued.title, agent: AGENT_LABELS[continued.agent] })}
-                  >
-                    <AgentIcon agent={continued.agent} size={10} />
-                    <span className="max-w-32 truncate">{continued.title}</span>
-                  </Link>
-                ) : null}
-
-                {/* Le chemin de retour vers le chantier : depuis une session, on remonte
-                    au travail qu'elle traite. Il ouvre la vue *Projet* du panneau plutôt
-                    que le board, pour lire la carte sans quitter la session — et ferme ce
-                    dialogue, qui sans ça masquerait le panneau qu'on vient d'ouvrir. */}
-                {conversation.card ? (
-                  <button
-                    type="button"
-                    onClick={() => { setMetaOpen(false); setPanelTab('project'); setPanelOpen(true) }}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
-                    title={t('conversation.meta.card', { title: conversation.card.title })}
-                  >
-                    <SquareKanban size={11} />
-                    <span>#{conversation.card.number}</span>
-                  </button>
-                ) : null}
-
-                {/* Une conversation lancée par l'API se dit en toutes lettres : on peut y
-                    écrire comme dans une autre, mais un agent distant la pilote aussi, et
-                    découvrir un tour qu'on n'a pas demandé sans savoir d'où il vient est
-                    la pire façon de l'apprendre. */}
-                {/* Pas un `Meta` : ceux-ci sont en chasse fixe et tronqués à 10rem, ce qui
-                    couperait la phrase au milieu. Elle se lit entière ou ne sert à rien. */}
-                {conversation.origin ? (
-                  <span className="flex min-w-0 items-center gap-1 rounded-full bg-accent-wash px-1.5 py-0.5 text-accent">
-                    <Terminal size={11} />
-                    {t('conversation.meta.apiControlled', { label: conversation.origin.label })}
-                  </span>
-                ) : null}
-
-                {/* Ce que l'agent d'une suite sait de sa source : le bloc tel qu'il
-                    l'a reçu, pour vérifier ce qui lui manque avant de le lui redire. */}
-                {handoff.data ? (
-                  <details className="basis-full text-xs">
-                    <summary className="cursor-pointer text-ink-soft">
-                      {t('conversation.meta.handoff')} ·{' '}
-                      {t('conversation.meta.handoffSize', {
-                        kilobytes: Math.max(1, Math.round(handoff.data.bytes / 1000)),
-                        budget: Math.round(handoff.data.budgetTokens / 1000),
-                      })}
-                    </summary>
-                    <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-sunken p-2 text-[0.6875rem] whitespace-pre-wrap text-ink-soft">
-                      {handoff.data.text}
-                    </pre>
-                  </details>
-                ) : null}
-
-                {/* Tout vient du fold : le journal est la seule source d'affichage (I2),
-                    et lui seul porte le détail des tokens de cache. */}
-                {/* La consommation appartient au compte et non au fil : elle a quitté
-                    la barre, où elle se répétait d'une conversation à l'autre. Son
-                    détail s'ouvre depuis le résumé qui la porte déjà ici. */}
-                <Button variant="ghost" size="sm" icon={<GaugeCircle size={14} />} onClick={() => setUsageOpen(true)}>
-                  {t('conversation.usage.label')}
-                </Button>
-
-                <UsageSummary
-                  account={billingAccount}
-                  rateLimit={stream.state.rateLimit}
-                  costUsd={stream.state.costUsd}
-                  inputTokens={stream.state.inputTokens}
-                  outputTokens={stream.state.outputTokens}
-                  cacheCreationTokens={stream.state.cacheCreationTokens}
-                  cacheReadTokens={stream.state.cacheReadTokens}
+              {/* À côté de l'arbre qu'elle fait quitter. Un arbre disparu a déjà son
+                  issue, le bandeau à la place du composer. */}
+              {worktree && isOwner && !conversation.worktreeGone ? (
+                <ReturnToRootAction
+                  key={conversationId}
+                  conversationId={conversationId}
+                  agent={conversation.agent}
+                  worktreeName={worktree.name}
+                  running={stream.status === 'running' || stream.status === 'awaiting_input'}
                 />
-              </div>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
+              ) : null}
+
+              {/* Une branche dit d'où elle vient : sans ça, deux fils presque identiques
+                  dans la sidebar sont impossibles à distinguer. Le lien disparaît si
+                  l'originale a été supprimée, la référence devenant orpheline. */}
+              {origin ? (
+                <Link
+                  to={conversationPath(origin)}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
+                  title={t('conversation.meta.branchOf', { title: origin.title })}
+                >
+                  <GitBranch size={11} />
+                  <span className="max-w-32 truncate">{origin.title}</span>
+                </Link>
+              ) : null}
+
+              {/* Une suite dit quel fil elle continue, et avec quel CLI il était mené :
+                  c'est ce qui explique que l'agent connaisse un travail que ce fil ne
+                  montre pas. */}
+              {continued ? (
+                <Link
+                  to={conversationPath(continued)}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
+                  title={t('conversation.meta.continues', { title: continued.title, agent: AGENT_LABELS[continued.agent] })}
+                >
+                  <AgentIcon agent={continued.agent} size={10} />
+                  <span className="max-w-32 truncate">{continued.title}</span>
+                </Link>
+              ) : null}
+
+              {/* Le chemin de retour vers le chantier : depuis une session, on remonte
+                  au travail qu'elle traite. Il ouvre la vue *Projet* du panneau plutôt
+                  que le board, pour lire la carte sans quitter la session — et ferme ce
+                  dialogue, qui sans ça masquerait le panneau qu'on vient d'ouvrir. */}
+              {conversation.card ? (
+                <button
+                  type="button"
+                  onClick={() => { setMetaOpen(false); setPanelTab('project'); setPanelOpen(true) }}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
+                  title={t('conversation.meta.card', { title: conversation.card.title })}
+                >
+                  <SquareKanban size={11} />
+                  <span>#{conversation.card.number}</span>
+                </button>
+              ) : null}
+
+              {/* Une conversation lancée par l'API se dit en toutes lettres : on peut y
+                  écrire comme dans une autre, mais un agent distant la pilote aussi, et
+                  découvrir un tour qu'on n'a pas demandé sans savoir d'où il vient est
+                  la pire façon de l'apprendre. */}
+              {/* Pas un `Meta` : ceux-ci sont en chasse fixe et tronqués à 10rem, ce qui
+                  couperait la phrase au milieu. Elle se lit entière ou ne sert à rien. */}
+              {conversation.origin ? (
+                <span className="flex min-w-0 items-center gap-1 rounded-full bg-accent-wash px-1.5 py-0.5 text-accent">
+                  <Terminal size={11} />
+                  {t('conversation.meta.apiControlled', { label: conversation.origin.label })}
+                </span>
+              ) : null}
+
+              {/* Ce que l'agent d'une suite sait de sa source : le bloc tel qu'il
+                  l'a reçu, pour vérifier ce qui lui manque avant de le lui redire. */}
+              {handoff.data ? (
+                <details className="basis-full text-xs">
+                  <summary className="cursor-pointer text-ink-soft">
+                    {t('conversation.meta.handoff')} ·{' '}
+                    {t('conversation.meta.handoffSize', {
+                      kilobytes: Math.max(1, Math.round(handoff.data.bytes / 1000)),
+                      budget: Math.round(handoff.data.budgetTokens / 1000),
+                    })}
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-sunken p-2 text-[0.6875rem] whitespace-pre-wrap text-ink-soft">
+                    {handoff.data.text}
+                  </pre>
+                </details>
+              ) : null}
+
+              {/* Tout vient du fold : le journal est la seule source d'affichage (I2),
+                  et lui seul porte le détail des tokens de cache. */}
+              {/* La consommation appartient au compte et non au fil : elle a quitté
+                  la barre, où elle se répétait d'une conversation à l'autre. Son
+                  détail s'ouvre depuis le résumé qui la porte déjà ici. */}
+              <Button variant="ghost" size="sm" icon={<GaugeCircle size={14} />} onClick={() => setUsageOpen(true)}>
+                {t('conversation.usage.label')}
+              </Button>
+
+              <UsageSummary
+                account={billingAccount}
+                rateLimit={stream.state.rateLimit}
+                costUsd={stream.state.costUsd}
+                inputTokens={stream.state.inputTokens}
+                outputTokens={stream.state.outputTokens}
+                cacheCreationTokens={stream.state.cacheCreationTokens}
+                cacheReadTokens={stream.state.cacheReadTokens}
+              />
+            </div>
+          </DialogBody>
+        </Dialog>
 
         {/* La même modale que celle du menu du compte, ouverte sur le CLI de ce fil :
             deux portes vers un écran qui n'a qu'un contenu, et celle-ci arrive là où la
@@ -1317,23 +1262,17 @@ export function ConversationPage() {
         <div className="relative flex min-h-0 flex-1 flex-col">
           {!placed && slowReplay ? (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-              <Loader
-                size={22}
-                className="animate-spin text-ink-faint"
-                aria-label={t('conversation.loading')}
-              />
+              <Spinner size={22} tone="faint" label={t('conversation.loading')} />
             </div>
           ) : null}
 
           <div
             ref={scroller}
             onScroll={onScroll}
-            className="fade-bottom relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            style={{ scrollPaddingBottom: bottomHeight }}
           >
-            {/* Seule la réglette latérale a besoin d'une gouttière, et seulement là où elle
-                s'affiche. Elle est symétrique, sinon le fil cesse d'être centré. Rien à
-                réserver à droite : les flèches de navigation sont posées au-dessus de la
-                barre de saisie, hors du fil. */}
+            <div className="flex min-h-full flex-col">
             {/* Masqué et non démonté tant que le fil n'est pas placé : le placement se
                 fait sur des hauteurs mesurées, qu'un fil absent de la mise en page
                 n'aurait pas. L'apparition est fondue, la disparition immédiate : au
@@ -1345,7 +1284,7 @@ export function ConversationPage() {
                 écrites pareil, ici et dans `Composer`. */}
             <div
               className={cx(
-                'px-3 @min-[40rem]:px-12',
+                'flex-1 px-3 @min-[40rem]:px-12',
                 placed ? 'opacity-100 transition-opacity duration-200' : 'opacity-0',
               )}
             >
@@ -1418,124 +1357,127 @@ export function ConversationPage() {
               ) : null}
             </div>
             </div>
+
+              {/* Le retour en bas se pose juste au-dessus de la barre de saisie, dont la
+                  hauteur varie : `bottom-full` sur ce conteneur l'y ancre sans dépendre d'un
+                  décalage fixe. Il ne sert qu'une fois le fil quitté du bas, donc il
+                  disparaît quand on y est revenu. Les flèches d'un tour à l'autre ont été
+                  retirées (#355) : la réglette latérale reste le seul saut de tour. */}
+              {/* Collé au bas de la zone qui défile, et non posé sous elle (#368) : la barre de
+                  défilement descend jusqu'en bas, et le texte et la carte de saisie, dans la
+                  même boîte, ont le même cadre quelle que soit la largeur de la barre. Le fondu
+                  qui le surmonte remplace le masque que portait la zone : posé sur elle, il
+                  effacerait maintenant la saisie. */}
+              <div ref={bottomBlock} className="sticky bottom-0 z-20 bg-canvas">
+                <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full h-6 bg-linear-to-b from-transparent to-canvas" />
+                {placed && !stuckToBottom ? (
+                  <IconButton
+                    type="button"
+                    variant="float"
+                    size="tool"
+                    label={t('conversation.scroll.bottom')}
+                    onClick={() => {
+                      const node = scroller.current
+                      if (node) scrollToBottom(node)
+                      setStuckToBottom(true)
+                    }}
+                    className="absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2"
+                  >
+                    <ArrowDown size={16} />
+                  </IconButton>
+                ) : null}
+
+                {/*
+                  Au-dessus de la barre de saisie et non sous elle : c'est la dernière chose
+                  qu'on lit avant d'écrire. Aligné sur la largeur du composer pour que les deux
+                  forment un bloc. L'activité du tour à gauche, les signaux à droite, sur une
+                  seule ligne : hors du fil, elle reste à l'écran quand on remonte.
+                */}
+                {/* Même gouttière que le fil et que le composer, puis le retrait de 1,5 qui
+                    aligne la rangée sur le contenu de la carte de saisie, dont le cadre porte
+                    ce même retrait. */}
+                {activity || signals.length > 0 ? (
+                  <div className="px-3 @min-[40rem]:px-12">
+                    <div className="mx-auto flex sg-conversation-width items-center justify-between gap-3 px-1.5 pb-2">
+                      {activity ? <TurnActivity label={activity} /> : <span />}
+                      <SignalRow
+                        signals={signals}
+                        // Chaque signal ouvre l'onglet qui le tient : les sous-agents dans Agent, les
+                        // travaux de fond dans Actions, avec les processus des sessions (PACT-10).
+                        onSelect={(kind) => {
+                          setPanelTab(signalTab(kind))
+                          setPanelOpen(true)
+                        }}
+                        className="justify-end"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Un worktree disparu est recréé par le prochain message (#304) : le bandeau
+                    le dit au-dessus du composer, dans la même gouttière, et garde les deux
+                    autres issues, archiver ou continuer à la racine. */}
+                {conversation.worktreeGone ? (
+                  <div className="px-3 pb-2 @min-[40rem]:px-12">
+                    <div className="mx-auto sg-conversation-width">
+                      <WorktreeGoneIssues
+                        key={conversationId}
+                        conversationId={conversationId}
+                        agent={conversation.agent}
+                        canAct={isOwner}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                <Composer
+                  key={conversationId}
+                  initialText={draft}
+                  draftKey={conversationId}
+                  config={config}
+                  status={stream.status}
+                  disabled={!isOwner}
+                  context={stream.state.context}
+                  onCompact={isOwner ? onCompact : undefined}
+                  onFind={onFind}
+                  onDetails={onDetails}
+                  onHandoff={onHandoff}
+                  canCompact={!compacting && !stream.state.compacting && stream.status === 'idle'}
+                  onSteer={canSteer ? steer : undefined}
+                  onSend={send}
+                  onCommand={runCommand}
+                  onInterrupt={onInterrupt}
+                  onConfigChange={updateConfig}
+                  configOverrides={configOverrides}
+                  onConfigReset={resetConfig}
+                  configError={configError?.message}
+                  onConfigRetry={retryConfig}
+                  mcpInventory={stream.state.mcp}
+                  commands={stream.state.commands}
+                  skills={stream.state.skills}
+                  appliedConfig={stream.appliedConfig}
+                  projectId={conversation.projectId ?? undefined}
+                  worktreeId={conversation.worktreeId}
+                  footer={composerFooter}
+                />
+              </div>
+            </div>
           </div>
 
-          {/* Posée dans la zone de fil et non dans la colonne entière : centrée sur
-              celle-ci, elle passait sous la barre de saisie dès que la saisie
+          {/* Posée sur la part visible du fil, au-dessus du bloc de saisie : centrée sur
+              toute la zone, elle passait sous la barre de saisie dès que la saisie
               s'agrandissait. Avec le fil, aussi : une réglette qui se remplit toute
               seule à côté d'un fil vide montre la construction que le masquage vient
               d'épargner. */}
           {placed ? (
-            <ConversationMinimap
-              turns={turns}
-              visibleIds={visibleTurns}
-              agentLabel={AGENT_LABELS[conversation.agent]}
-              onJump={jumpToTurn}
-            />
-          ) : null}
-        </div>
-
-        {/* Les commandes de défilement se posent juste au-dessus de la barre de saisie,
-            dont la hauteur varie : `bottom-full` sur ce conteneur les y ancre sans
-            dépendre d'un décalage fixe. Elles ne servent qu'une fois le fil quitté du
-            bas, donc elles disparaissent quand on y est revenu. */}
-        <div className="relative shrink-0">
-          {placed && !stuckToBottom ? (
-            <>
-              <TooltipButton
-                type="button"
-                onClick={() => {
-                  const node = scroller.current
-                  if (node) scrollToBottom(node)
-                  setStuckToBottom(true)
-                }}
-                className={cx(
-                  'absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2',
-                  'surface rounded-full border border-line p-2 text-ink-soft shadow-float',
-                )}
-                aria-label={t('conversation.scroll.bottom')}
-              >
-                <ArrowDown size={16} />
-              </TooltipButton>
-
-              <div className="absolute right-3 bottom-full z-10 mb-2">
-                <TurnNav count={turns.length} onStep={step} />
-              </div>
-            </>
-          ) : null}
-
-          {/*
-            Au-dessus de la barre de saisie et non sous elle : c'est la dernière chose
-            qu'on lit avant d'écrire. Aligné sur la largeur du composer pour que les deux
-            forment un bloc. L'activité du tour à gauche, les signaux à droite, sur une
-            seule ligne : hors du fil, elle reste à l'écran quand on remonte.
-          */}
-          {/* Même gouttière que le fil et que le composer, puis le retrait de 1,5 qui
-              aligne la rangée sur le contenu de la carte de saisie, dont le cadre porte
-              ce même retrait. */}
-          {activity || signals.length > 0 ? (
-            <div className="px-3 @min-[40rem]:px-12">
-              <div className="mx-auto flex sg-conversation-width items-center justify-between gap-3 px-1.5 pb-2">
-                {activity ? <TurnActivity label={activity} /> : <span />}
-                <SignalRow
-                  signals={signals}
-                  // Chaque signal ouvre l'onglet qui le tient : les sous-agents dans Agent, les
-                  // travaux de fond dans Actions, avec les processus des sessions (PACT-10).
-                  onSelect={(kind) => {
-                    setPanelTab(signalTab(kind))
-                    setPanelOpen(true)
-                  }}
-                  className="justify-end"
-                />
-              </div>
+            <div className="pointer-events-none absolute inset-x-0 top-0" style={{ bottom: bottomHeight }}>
+              <ConversationMinimap
+                turns={turns}
+                visibleIds={visibleTurns}
+                agentLabel={AGENT_LABELS[conversation.agent]}
+                onJump={jumpToTurn}
+              />
             </div>
           ) : null}
-
-          {/* Un worktree disparu est recréé par le prochain message (#304) : le bandeau
-              le dit au-dessus du composer, dans la même gouttière, et garde les deux
-              autres issues, archiver ou continuer à la racine. */}
-          {conversation.worktreeGone ? (
-            <div className="px-3 pb-2 @min-[40rem]:px-12">
-              <div className="mx-auto sg-conversation-width">
-                <WorktreeGoneIssues
-                  key={conversationId}
-                  conversationId={conversationId}
-                  agent={conversation.agent}
-                  canAct={isOwner}
-                />
-              </div>
-            </div>
-          ) : null}
-          <Composer
-            key={conversationId}
-            initialText={draft}
-            draftKey={conversationId}
-            config={config}
-            status={stream.status}
-            disabled={!isOwner}
-            context={stream.state.context}
-            onCompact={isOwner ? onCompact : undefined}
-            onFind={onFind}
-            onDetails={onDetails}
-            onHandoff={onHandoff}
-            canCompact={!compacting && !stream.state.compacting && stream.status === 'idle'}
-            onSteer={canSteer ? steer : undefined}
-            onSend={send}
-            onCommand={runCommand}
-            onInterrupt={onInterrupt}
-            onConfigChange={updateConfig}
-            configOverrides={configOverrides}
-            onConfigReset={resetConfig}
-            configError={configError?.message}
-            onConfigRetry={retryConfig}
-            mcpInventory={stream.state.mcp}
-            commands={stream.state.commands}
-            skills={stream.state.skills}
-            appliedConfig={stream.appliedConfig}
-            projectId={conversation.projectId ?? undefined}
-            worktreeId={conversation.worktreeId}
-            footer={composerFooter}
-          />
         </div>
       </div>
 

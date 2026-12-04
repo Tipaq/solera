@@ -1,12 +1,13 @@
 import { ArrowUpRight, ShieldQuestion, SquareTerminal } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import type { Automation } from '../../lib/automations'
 import { useAutomations } from '../../lib/automations-query'
 import { conversationPath } from '../../lib/conversation-route'
 import { useTranslate, pluralOf } from '../../lib/i18n'
-import { actionsTabPath, overviewActionsOf, overviewLine, type OverviewGesture } from '../../lib/overview-actions'
+import { overviewActionsOf, overviewLine, type OverviewGesture } from '../../lib/overview-actions'
 import { showTerminal } from '../../lib/panel'
+import { projectActionsHref } from '../../lib/portfolio-actions'
 import { STATE_DOT } from '../automations/ActionMarks'
 import { WebLink } from '../WebLink'
 import { MoreLink, OverviewSection } from './OverviewSection'
@@ -31,10 +32,9 @@ export function OverviewActionsView({ projectId, items, now }: { projectId: stri
   return (
     <OverviewSection title={t('project.overview.actions.title')} caps>
       {shown.length === 0 ? (
-        <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-ink-faint">
-          <span>{t(total === 0 ? 'project.overview.actions.empty' : 'project.overview.actions.quiet')}</span>
-          <MoreLink to={actionsTabPath(projectId)}>{t('project.overview.actions.tab')}</MoreLink>
-        </p>
+        <EmptyLine action={<MoreLink to={projectActionsHref(projectId)}>{t('project.overview.actions.tab')}</MoreLink>}>
+          {t(total === 0 ? 'project.overview.actions.empty' : 'project.overview.actions.quiet')}
+        </EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {shown.map((item) => {
@@ -60,7 +60,7 @@ export function OverviewActionsView({ projectId, items, now }: { projectId: stri
       )}
       {shown.length > 0 && idle > 0 ? (
         <p className="mt-1">
-          <MoreLink to={actionsTabPath(projectId)}>
+          <MoreLink to={projectActionsHref(projectId)}>
             {t(`project.overview.actions.idle.${pluralOf(idle)}`, { count: idle })}
           </MoreLink>
         </p>

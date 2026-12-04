@@ -4,7 +4,7 @@ import type { ElicitationField, ElicitationValue } from '@solera/protocol'
 import type { ElicitationItem } from '../../lib/chat-fold'
 import { answerElicitation } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
-import { Badge, Button, cx } from '@solera/ui'
+import { Badge, Button, Checkbox, cx } from '@solera/ui'
 
 /**
  * Types d'input HTML correspondant aux formats de chaîne que MCP déclare. Ils
@@ -212,16 +212,9 @@ function Field({
 
   if (field.kind === 'boolean') {
     return (
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          checked={value === true}
-          disabled={!editable}
-          onChange={(event) => onChange(event.target.checked)}
-          className="mt-0.5 size-4 shrink-0 accent-[var(--sg-accent)]"
-        />
-        <span className="min-w-0">{label}</span>
-      </label>
+      <Checkbox checked={value === true} disabled={!editable} onCheckedChange={onChange}>
+        {label}
+      </Checkbox>
     )
   }
 
@@ -232,22 +225,17 @@ function Field({
         <legend>{label}</legend>
         <div className="mt-1.5 flex flex-col gap-1">
           {field.options.map((option) => (
-            <label key={option.value} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={selected.includes(option.value)}
-                disabled={!editable}
-                onChange={(event) =>
-                  onChange(
-                    event.target.checked
-                      ? [...selected, option.value]
-                      : selected.filter((entry) => entry !== option.value),
-                  )
-                }
-                className="size-4 shrink-0 accent-[var(--sg-accent)]"
-              />
+            <Checkbox
+              key={option.value}
+              checked={selected.includes(option.value)}
+              disabled={!editable}
+              onCheckedChange={(checked) =>
+                onChange(checked ? [...selected, option.value] : selected.filter((entry) => entry !== option.value))
+              }
+              className="text-sm"
+            >
               {option.label}
-            </label>
+            </Checkbox>
           ))}
         </div>
       </fieldset>

@@ -1,41 +1,26 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileText, Paperclip, Plus, Trash2, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { MAX_ATTACHMENT_BYTES, type AttachmentDto } from '@solera/protocol'
-import { api } from '../../lib/api'
-import { formatBytes, uploadAttachment } from '../../lib/attachments'
+import { MAX_ATTACHMENT_BYTES } from '@solera/protocol'
+import { formatBytes } from '../../lib/format'
+import { useCardAttachments } from '../../lib/card-attachments'
 import { useTranslate } from '../../lib/i18n'
 import { Button, IconButton, cx } from '@solera/ui'
 
 export function CardAttachments({ cardId, projectId }: { cardId: string; projectId: string }) {
   const t = useTranslate()
-  const client = useQueryClient()
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
-  const endpoint = `/api/cards/${cardId}/attachments`
-  const key = ['card-attachments', cardId]
-  const files = useQuery({ queryKey: key, queryFn: () => api.get<AttachmentDto[]>(endpoint) })
-  const refresh = async () => {
-    await Promise.all([client.invalidateQueries({ queryKey: key }), client.invalidateQueries({ queryKey: ['cards', projectId] })])
-  }
-  const upload = useMutation({
-    mutationFn: async (selected: File[]) => {
-      const failed: string[] = []
-      // Envoi séquentiel : plusieurs vidéos ne saturent pas la mémoire du serveur.
-      for (const file of selected) {
-        try { await uploadAttachment(file, endpoint) }
-        catch (error) { failed.push(`${file.name} : ${error instanceof Error ? error.message : t('board.files.error')}`) }
-      }
-      setErrors(failed)
-    },
-    onSettled: refresh,
-  })
-  const remove = useMutation({ mutationFn: (id: string) => api.delete(`${endpoint}/${id}`), onSuccess: refresh })
+  const { files, upload, remove } = useCardAttachments(cardId, projectId)
   const add = (selected: File[]) => {
     if (!selected.length || upload.isPending) return
     setErrors([])
-    upload.mutate(selected)
+    upload.mutate(selected, {
+      // Le repli d'envoi nomme déjà le fichier ; une erreur du serveur ne le fait pas toujours.
+      onSuccess: (failed) =>
+        setErrors(failed.map(({ name, message }) =>
+          message?.includes(name) ? message : `${name} : ${message ?? t('board.files.error')}`)),
+    })
   }
   return (
     <section className="flex flex-col gap-3" aria-label={t('board.files.title')}>

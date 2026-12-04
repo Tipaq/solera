@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CurrentUser } from '@solera/protocol'
 import { ApiRequestError, api } from './api'
+import { queryKeys } from './query-keys'
 
-const ME_KEY = ['auth', 'me']
 
 export function useCurrentUser() {
   return useQuery({
-    queryKey: ME_KEY,
+    queryKey: queryKeys.me,
     queryFn: async () => {
       try {
         return await api.get<CurrentUser>('/api/auth/me')
@@ -26,7 +26,7 @@ export function useLogin() {
   return useMutation({
     mutationFn: (credentials: { username: string; password: string }) =>
       api.post<CurrentUser>('/api/auth/login', credentials),
-    onSuccess: (user) => queryClient.setQueryData(ME_KEY, user),
+    onSuccess: (user) => queryClient.setQueryData(queryKeys.me, user),
   })
 }
 
@@ -37,9 +37,9 @@ export function useSetupAccount() {
     mutationFn: (account: { username: string; displayName: string; password: string }) =>
       api.post<CurrentUser>('/api/auth/setup', account),
     onSuccess: (user) => {
-      queryClient.setQueryData(ME_KEY, user)
+      queryClient.setQueryData(queryKeys.me, user)
       // La base a désormais un compte : le profil de l'instance ne le dit plus.
-      void queryClient.invalidateQueries({ queryKey: ['system', 'instance'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.instance })
     },
   })
 }
@@ -59,8 +59,8 @@ export function useLogout() {
        * Tout le reste est bien vidé : sans ça, se reconnecter sous un autre compte
        * afficherait d'abord les projets et les conversations du précédent.
        */
-      queryClient.setQueryData(ME_KEY, null)
-      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== ME_KEY[0] })
+      queryClient.setQueryData(queryKeys.me, null)
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.me[0] })
     },
   })
 }

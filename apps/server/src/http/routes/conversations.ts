@@ -38,7 +38,9 @@ import {
   type PendingRequestsDto,
   type ToolOutputDto,
   type ForwardedPortDto,
+  type ConversationPromptListDto,
 } from '@solera/protocol'
+import { awaitingSettled, listsChanged } from '../../events/server-bus.js'
 import { ForkError, type AgentRegistry } from '../../agents/registry.js'
 import type { OutgoingAttachment } from '../../agents/types.js'
 import { isInlineImage, type AttachmentStore } from '../../attachments/store.js'
@@ -48,7 +50,6 @@ import { createConversation } from '../../conversations/create.js'
 import { overridesFor, patchOverrides, readOverrides } from '../../conversations/config-inheritance.js'
 import { moveConversation } from '../../conversations/move.js'
 import { conversationVisibleTo } from '../../conversations/scope.js'
-import { visibilityFilter } from '../../projects/scope.js'
 import {
   buildHandoff,
   clampHandoffTokens,
@@ -56,6 +57,7 @@ import {
   readHandoffItems,
 } from '../../conversations/handoff.js'
 import { conversationMetrics } from '../../conversations/metrics.js'
+import { requireVisibleProject, visibilityFilter } from '../../projects/scope.js'
 import { pendingPromptOf } from '../v1/task-view.js'
 import type { WebhookService } from '../../webhooks/service.js'
 import {
@@ -84,7 +86,6 @@ import {
   pendingRequests,
   tellOutcome,
 } from '../../sessions/request-lifecycle.js'
-import { EphemeralContainer } from '../../environments/devcontainer/ephemeral.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import { acceptCardFiling, acceptDraft, acceptFiling, type AcceptDeps } from '../../sessions/request-accept.js'
 import type { AppContext } from '../context.js'
@@ -293,11 +294,7 @@ export function registerConversationRoutes(
     const { id } = request.params as { id: string }
     const includeArchived = (request.query as { archived?: string }).archived === '1'
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== user.id && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select({
@@ -351,18 +348,15 @@ export function registerConversationRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== user.id && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select({ id: conversations.id, status: conversations.status })
       .from(conversations)
       .where(eq(conversations.projectId, id))
       .all()
-    return { prompts: promptsOf(rows) }
+    const list: ConversationPromptListDto = { prompts: promptsOf(rows) }
+    return list
   })
 
   /**
@@ -377,7 +371,8 @@ export function registerConversationRoutes(
       .innerJoin(projects, eq(projects.id, conversations.projectId))
       .where(and(visibilityFilter(user.id), isNull(projects.archivedAt)))
       .all()
-    return { prompts: promptsOf(rows) }
+    const list: ConversationPromptListDto = { prompts: promptsOf(rows) }
+    return list
   })
 
   function promptsOf(rows: { id: string; status: string }[]): ConversationPromptDto[] {
@@ -405,10 +400,11 @@ export function registerConversationRoutes(
       .from(conversations)
       .where(eq(conversations.userId, user.id))
       .all()
-    return { prompts: promptsOf(rows) }
+    const list: ConversationPromptListDto = { prompts: promptsOf(rows) }
+    return list
   })
 
-  app.post('/api/projects/:id/conversations', async (request, reply) => {
+  app.post('/api/projects/:id/conversations', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createConversationBodySchema.parse(request.body)
@@ -417,11 +413,7 @@ export function registerConversationRoutes(
       throw badRequest('config_agent_mismatch', 'The configuration does not match the selected CLI.')
     }
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== user.id && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     if (body.worktreeId) assertWorktreeBelongs(ctx, id, body.worktreeId)
     if (body.cardId) {
@@ -499,7 +491,7 @@ export function registerConversationRoutes(
    * déjà ce qui est visé, et la route du projet porte des contrôles — le worktree, la
    * carte, l'avancement du board — qui n'ont ici aucun objet.
    */
-  app.post('/api/conversations', async (request, reply) => {
+  app.post('/api/conversations', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const body = createFreeConversationBodySchema.parse(request.body)
 
@@ -542,7 +534,7 @@ export function registerConversationRoutes(
    * compte : la session est forkée d'abord, parce que c'est la seule étape qui peut
    * échouer pour une raison extérieure, et rien ne doit rester en base si elle échoue.
    */
-  app.post('/api/conversations/:id/fork', async (request, reply) => {
+  app.post('/api/conversations/:id/fork', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = forkConversationBodySchema.parse(request.body)
@@ -794,7 +786,7 @@ export function registerConversationRoutes(
     const { id } = request.params as { id: string }
     await loadReadable(id, user.id)
     const environment = sessions.liveEnvironments().find((live) => live.conversationId === id)?.environment
-    return environment instanceof EphemeralContainer ? environment.forwardedPorts() : []
+    return environment?.forwardedPorts?.() ?? []
   })
 
   /**
@@ -948,7 +940,7 @@ export function registerConversationRoutes(
     }
   })
 
-  app.patch('/api/conversations/:id', async (request) => {
+  app.patch('/api/conversations/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = updateConversationBodySchema.parse(request.body)
@@ -1021,18 +1013,14 @@ export function registerConversationRoutes(
    * qui applique les rangements qu'un agent a demandés. Ne reste ici que ce qui est
    * propre à un clic : quel projet cet utilisateur a le droit de voir.
    */
-  app.post('/api/conversations/:id/project', async (request) => {
+  app.post('/api/conversations/:id/project', { onResponse: listsChanged(sessions.statusBus) }, async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = moveConversationBodySchema.parse(request.body)
     const conversation = await loadWritable(id, user.id)
 
     if (body.projectId !== null) {
-      const project = ctx.db.select().from(projects).where(eq(projects.id, body.projectId)).get()
-      if (!project) throw notFound('project_not_found', 'Project not found.')
-      if (project.ownerId !== user.id && project.visibility !== 'shared') {
-        throw notFound('project_not_found', 'Project not found.')
-      }
+      requireVisibleProject(ctx.db, body.projectId, user.id)
     }
 
     const result = await moveConversation(ctx, sessions, log, conversation, body.projectId)
@@ -1087,7 +1075,7 @@ export function registerConversationRoutes(
     )
   })
 
-  app.delete('/api/conversations/:id', async (request, reply) => {
+  app.delete('/api/conversations/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     await loadWritable(id, user.id)
@@ -1205,11 +1193,7 @@ export function registerConversationRoutes(
       throw notFound('permission_request_not_found', 'Permission request not found.')
     }
 
-    const resolved = sessions.resolvePermission(id, requestId, {
-      decision: body.decision,
-      scope: body.scope,
-      decidedBy: user.id,
-    })
+    const resolved = await sessions.reply(id, requestId, { kind: 'permission', ...body }, user.id)
     if (!resolved) {
       // La session a pu s'arrêter entre l'affichage et le clic : le dire explicitement
       // plutôt que de laisser l'UI attendre une réponse qui ne viendra pas.
@@ -1229,7 +1213,7 @@ export function registerConversationRoutes(
    * pas se ranger elle-même pendant son tour, et relâcher son runner ici tuerait le
    * process CLI qui héberge l'appel en cours.
    */
-  app.post('/api/conversations/:id/filings/:requestId', async (request) => {
+  app.post('/api/conversations/:id/filings/:requestId', { onResponse: awaitingSettled(sessions.statusBus) }, async (request) => {
     const user = requireUser(request)
     const { id, requestId } = request.params as { id: string; requestId: string }
     const body = filingDecisionBodySchema.parse(request.body)
@@ -1279,7 +1263,7 @@ export function registerConversationRoutes(
    * `card_moves` portent l'`userId` de qui a cliqué — **le mouvement est attribué à la
    * personne**, et c'est le fond de la décision de la carte #54.
    */
-  app.post('/api/conversations/:id/card-filings/:requestId', async (request) => {
+  app.post('/api/conversations/:id/card-filings/:requestId', { onResponse: [awaitingSettled(sessions.statusBus), listsChanged(sessions.statusBus)] }, async (request) => {
     const user = requireUser(request)
     const { id, requestId } = request.params as { id: string; requestId: string }
     const body = filingDecisionBodySchema.parse(request.body)
@@ -1414,11 +1398,7 @@ export function registerConversationRoutes(
     const body = questionAnswerBodySchema.parse(request.body)
     await loadWritable(id, user.id)
 
-    const answered = await sessions.answerQuestion(id, requestId, {
-      status: body.status,
-      answers: body.answers,
-      decidedBy: user.id,
-    })
+    const answered = await sessions.reply(id, requestId, { kind: 'question', ...body }, user.id)
     if (!answered) {
       throw badRequest('question_expired', 'This question is no longer awaiting an answer.')
     }
@@ -1468,11 +1448,7 @@ export function registerConversationRoutes(
     const body = elicitationAnswerBodySchema.parse(request.body)
     await loadWritable(id, user.id)
 
-    const resolved = sessions.resolveElicitation(id, requestId, {
-      action: body.action,
-      content: body.content,
-      decidedBy: user.id,
-    })
+    const resolved = await sessions.reply(id, requestId, { kind: 'elicitation', ...body }, user.id)
     if (!resolved) {
       throw badRequest('elicitation_expired', 'This request is no longer awaiting an answer.')
     }
@@ -1485,11 +1461,7 @@ export function registerConversationRoutes(
     const body = planDecisionBodySchema.parse(request.body)
     await loadWritable(id, user.id)
 
-    const reviewed = sessions.reviewPlan(id, requestId, {
-      decision: body.decision,
-      followUpMode: body.followUpMode,
-      decidedBy: user.id,
-    })
+    const reviewed = await sessions.reply(id, requestId, { kind: 'plan', ...body }, user.id)
     if (!reviewed) {
       throw badRequest('plan_expired', 'This plan is no longer awaiting a decision.')
     }

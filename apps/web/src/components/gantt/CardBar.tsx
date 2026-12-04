@@ -1,13 +1,14 @@
 import { useRef } from 'react'
 import type { CardDto } from '@solera/protocol'
-import { cx } from '@solera/ui'
+import { HoverCard, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { awaitsMe, cardState, isLate, lateDays, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
-import { formatDay } from '../../lib/dates'
+import { formatDay } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
-import { FloatingTip } from './FloatingTip'
 import { BAR_PAD, LABEL_GAP, barOf, labelPlacement, type Scale } from './scale'
-import { STATE_BAR, STATE_DOT } from './tones'
+import { CARD_DOT } from '../board/columns'
+import { STATE_BAR } from './tones'
+import { CardLabel } from '../cards/CardLabel'
 
 export const BAR_H = 20
 /** Une barre plus courte ne se verrait plus. */
@@ -155,13 +156,13 @@ export function CardBar({
               : { left: width + overdue + LABEL_GAP, lineHeight: `${height}px` }
           }
         >
-          <span className="text-ink-faint tabular-nums">#{card.number}</span> {card.title}
+          <CardLabel wrap number={card.number} title={card.title} />
         </span>
       ) : null}
       {hovered ? (
-        <FloatingTip anchor={anchor}>
+        <HoverCard anchor={anchor}>
           <CardTip card={card} now={now} statusOf={statusOf} />
-        </FloatingTip>
+        </HoverCard>
       ) : null}
     </div>
   )
@@ -175,15 +176,14 @@ function CardTip({ card, now, statusOf }: { card: CardDto; now: number; statusOf
   const late = lateBy > 0
   const live = liveSessions(card, statusOf)
   return (
-    <div className="surface w-64 rounded-lg border border-line p-2.5 text-xs shadow-pop">
-      <p className="flex items-start gap-1.5 text-sm leading-snug font-medium text-ink">
-        <span className="shrink-0 font-normal text-ink-faint tabular-nums">#{card.number}</span>
-        <span className="min-w-0">{card.title}</span>
+    <div className="text-xs">
+      <p className="text-sm leading-snug font-medium text-ink">
+        <CardLabel wrap number={card.number} title={card.title} />
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ink-soft">
         <dt className="text-ink-faint">{t('gantt.tip.state')}</dt>
         <dd className="flex items-center gap-1.5">
-          <span className={cx('size-2 rounded-full', STATE_DOT[state])} />
+          <span className={cx('size-2 rounded-full', CARD_DOT[state])} />
           {t(`card.state.${state}`)}
         </dd>
         <dt className="text-ink-faint">{t('gantt.tip.created')}</dt>

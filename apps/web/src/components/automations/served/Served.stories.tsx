@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import type { ActionPlacement } from '@solera/protocol'
+import { buttonClass, cx } from '@solera/ui'
 import { useTranslate } from '../../../lib/i18n'
 import { servedIndex, servedInstances, switchTargets } from '../../../lib/served'
-import { ActionGesture, quietGestureClass } from '../ActionGestures'
+import { ActionGesture } from '../ActionGestures'
 import { ActionBlock } from '../ActionSheet'
 import { PROJECT_ID, SERVICE_ON, SERVICE_PER_TREE, SERVICE_TREE, SeededWorktrees } from '../automation-fixtures'
 import { PlacementField } from './PlacementField'
@@ -84,7 +85,7 @@ function Tile() {
                 targets={switchTargets(TREES, IN_TREE)}
                 onSwitch={(target) => setRequest({ action: action(SERVICE_TREE), from: IN_TREE, to: switchToTree(target, target.branch ?? target.name) })}
                 trigger={
-                  <button type="button" aria-label={t('served.serveNamed', { label: SERVICE_TREE.label })} className={quietGestureClass()}>
+                  <button type="button" aria-label={t('served.serveNamed', { label: SERVICE_TREE.label })} className={cx(buttonClass({ variant: 'ghost', size: 'tool' }), 'shrink-0')}>
                     <ServeIcon /> {t('served.serve')}
                   </button>
                 }

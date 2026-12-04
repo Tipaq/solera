@@ -1,6 +1,8 @@
 import { FileDiff, GitMerge, GitPullRequest, MessageCircleQuestion, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { liveSessionId, treeSessionId, type TreeRow } from '../../lib/code-model'
+import { conversationPath } from '../../lib/conversation-route'
+import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { primaryGesture, treeGestures, type TreeGestureKey } from '../../lib/tree-actions'
 import { useRebaseTree, useTreeDiff } from '../../lib/tree-gestures'
@@ -39,7 +41,7 @@ export function useTreeActions(projectId: string, tree: TreeRow, { long = false 
           key,
           label: t(label(launch ? 'launch' : 'session')),
           icon: <Play size={14} />,
-          run: () => navigate(sessionId ? `/p/${projectId}/c/${sessionId}` : tree.root || !tree.id ? `/p/${projectId}/c/new` : `/p/${projectId}/c/new?worktree=${tree.id}`),
+          run: () => navigate(sessionId ? conversationPath({ id: sessionId, projectId }) : newSessionHref(projectId, { worktree: tree.root ? null : tree.id })),
         }
       case 'diff':
         return { key, label: t(label('diff')), icon: <FileDiff size={14} />, run: () => diff(tree) }
@@ -88,7 +90,7 @@ export function usePrimaryAction(projectId: string, tree: TreeRow): TreeAction |
   switch (primaryGesture(tree)) {
     case 'reply': {
       const sessionId = liveSessionId(tree)
-      return { key: 'reply', label: t('travail.gesture.reply'), icon: <MessageCircleQuestion size={14} />, run: () => sessionId && navigate(`/p/${projectId}/c/${sessionId}`) }
+      return { key: 'reply', label: t('travail.gesture.reply'), icon: <MessageCircleQuestion size={14} />, run: () => sessionId && navigate(conversationPath({ id: sessionId, projectId })) }
     }
     case 'clean':
       return { key: 'clean', label: t('travail.gesture.clean'), icon: <Trash2 size={14} />, run: () => page.clean({ trees: [tree], branches: [] }) }

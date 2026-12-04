@@ -11,7 +11,7 @@ import type { AgentRegistry } from '../src/agents/registry.js'
 import type { RunnerContext } from '../src/agents/types.js'
 import { CodexAccountHomes } from '../src/codex-accounts/homes.js'
 import { CodexAccountStore } from '../src/codex-accounts/store.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { ensureProjectMemory } from '../src/memory/store.js'
 import type { SecretStore } from '../src/secrets/store.js'
@@ -64,7 +64,7 @@ async function manager(t: TestContext, instance: { agentMemory: boolean } = { ag
   } as unknown as AgentRegistry
   const config = {
     server: { host: '0.0.0.0', port: 7517, publicUrl: '', agentUrl: '' },
-    paths: { threads: join(dir, 'threads'), memory: memoryRoot, attachments: join(dir, 'attachments'), data: dir, skillLibrary: join(dir, 'skills') },
+    paths: { ...dataPaths(dir), threads: join(dir, 'threads'), memory: memoryRoot, attachments: join(dir, 'attachments'), skillLibrary: join(dir, 'skills') },
     limits: { maxConcurrentSessions: 2, sessionIdleTimeoutMin: 30 },
     mcp: { soleraServer: true, agentMemory: instance.agentMemory, projectFiling: false, cardFiling: true, decisions: true },
     skills: {},

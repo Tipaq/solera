@@ -2,11 +2,11 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { TerminalServerMessage } from '@solera/protocol'
 import { useTerminalsReload } from './terminals'
 
-/** Ce que le lecteur utilise d'une socket : de quoi recevoir, et fermer. */
-export type TerminalSocket = Pick<WebSocket, 'onmessage' | 'onerror' | 'close'>
+/** Ce qu'on utilise d'une socket : de quoi recevoir, écrire (le terminal seul), et fermer. */
+export type TerminalSocket = Pick<WebSocket, 'onmessage' | 'onerror' | 'close' | 'send' | 'readyState'>
 
-/** L'adresse de la socket d'un terminal, pour le lecteur comme pour l'onglet Terminaux. */
-export function terminalSocketUrl(projectId: string, terminalId: string): string {
+/** L'adresse de la socket d'un terminal. */
+function terminalSocketUrl(projectId: string, terminalId: string): string {
   return (
     `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}` +
     `/api/projects/${projectId}/terminal?terminalId=${encodeURIComponent(terminalId)}`
@@ -17,9 +17,13 @@ function openSocket(projectId: string, terminalId: string): TerminalSocket {
   return new WebSocket(terminalSocketUrl(projectId, terminalId))
 }
 
-/** D'où viennent les sockets : le serveur, ou une sortie rejouée dans les stories. */
+/**
+ * D'où viennent les sockets, pour le lecteur comme pour le terminal : le serveur, ou une
+ * sortie rejouée dans les stories.
+ */
 const TerminalSockets = createContext<(projectId: string, terminalId: string) => TerminalSocket>(openSocket)
 export const TerminalSocketsProvider = TerminalSockets.Provider
+export const useTerminalSockets = () => useContext(TerminalSockets)
 
 /** Ce qu'on garde de la sortie : le tampon de restitution du serveur en fait autant. */
 const KEEP_CHARS = 128 * 1024
@@ -45,7 +49,7 @@ export function useTerminalOutput(
   const [text, setText] = useState<string | null>(null)
   const [unreadable, setUnreadable] = useState(false)
   const reload = useTerminalsReload(projectId)
-  const open = useContext(TerminalSockets)
+  const open = useTerminalSockets()
   const runningRef = useRef(running)
   runningRef.current = running
   useEffect(() => {

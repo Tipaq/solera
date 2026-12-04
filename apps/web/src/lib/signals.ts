@@ -1,8 +1,10 @@
 import type { ConversationStatus } from '@solera/protocol'
 import type { BackgroundWork } from './background'
 import type { QueuedMessage } from './chat-fold'
-import { translate } from './i18n'
-import { describeSchedule, formatAgo, type ArmedLoop } from './loops'
+import { pluralOf, translate } from './i18n'
+import { formatDuration } from './format'
+import { liveState, type LiveState } from './session-state'
+import { describeSchedule, type ArmedLoop } from './loops'
 import { subAgentLabel, type SubAgent } from './subagents'
 
 /**
@@ -47,7 +49,7 @@ export const SIGNAL_FAMILY: Record<SignalKind, SignalFamily> = {
   loop: 'scheduled',
   awaiting: 'awaiting',
   queued: 'awaiting',
-  interrupted: 'awaiting',
+  interrupted: 'broken',
   offline: 'awaiting',
   pending: 'awaiting',
   error: 'broken',
@@ -195,7 +197,7 @@ function sorted(found: Map<SignalKind, Signal>): Signal[] {
 /**
  * Le catalogue n'a pas de règle de pluriel : le choix se fait à l'appel, comme
  * partout ailleurs. Le préfixe est restreint aux clés qui existent en `.one` et
- * `.many`, ce qui fait vérifier la concaténation par le compilateur.
+ * `.other`, ce qui fait vérifier la concaténation par le compilateur.
  */
 type PluralPrefix =
   | 'signal.subagents'
@@ -205,7 +207,7 @@ type PluralPrefix =
   | 'conversation.loop.iterations'
 
 function plural(prefix: PluralPrefix, count: number): string {
-  return translate(`${prefix}.${count > 1 ? 'many' : 'one'}`, { count })
+  return translate(`${prefix}.${pluralOf(count)}`, { count })
 }
 
 /** Cadence, réveils comptés et ancienneté du dernier, une boucle par ligne. */
@@ -218,7 +220,7 @@ function describeLoops(loops: ArmedLoop[], now: number): string {
       const fired =
         loop.lastFiredAt === null
           ? translate('conversation.loop.pending')
-          : translate('conversation.loop.lastFired', { ago: formatAgo(now - loop.lastFiredAt) })
+          : translate('conversation.loop.lastFired', { ago: formatDuration(now - loop.lastFiredAt, 'coarse') })
       const runs = plural('conversation.loop.iterations', loop.iterations)
       return `${cadence} · ${runs} · ${fired}\n${loop.prompt}`
     })
@@ -247,7 +249,7 @@ export function presentSignal(signals: Signal[]): Signal | null {
  *
  * Quatre états, et pas un de plus : *en cours*, *te demande quelque chose*, *en
  * erreur*, *fini sans avoir été lu*. Chaque surface de la colonne — l'activité, sa
- * modale, les lignes de fil, les lignes de projet — passe par ici et par `StateDot`.
+ * modale, les lignes de fil, les lignes de projet — passe par ici et par `SessionStateDot`.
  * Elles décidaient chacune de leur côté : une attente était une bulle ambre dans
  * l'activité et un point ambre dans la liste, ce qui tournait clignotait ici et pas
  * là, et le même « non lu » était noir sur un fil et ambre sur son projet.
@@ -255,12 +257,9 @@ export function presentSignal(signals: Signal[]): Signal | null {
  * L'ordre est celui de `presentSignal` : ce qui est cassé, puis ce qui attend, puis ce
  * qui travaille. Le non-lu vient en dernier — un fil qui produit encore n'est pas fini.
  *
- * Un fil interrompu compte comme cassé. Le bouton *Arrêter* ne pose pas ce statut — il
- * rend le fil au repos — : seuls le posent un daemon qui redémarre en plein tour et un
- * tir planifié abattu parce qu'il débordait. L'agent a été coupé sans qu'on le lui
- * demande, et son travail est à reprendre : c'est une panne, pas une fin.
+ * Un fil interrompu compte comme cassé : voir `liveState`.
  */
-export type ThreadState = 'broken' | 'awaiting' | 'working' | 'unread'
+export type ThreadState = LiveState | 'unread'
 
 export function threadState(input: {
   status: ConversationStatus
@@ -268,10 +267,7 @@ export function threadState(input: {
   busy: boolean
   unread: boolean
 }): ThreadState | null {
-  if (input.status === 'error' || input.status === 'interrupted') return 'broken'
-  if (input.status === 'awaiting_input') return 'awaiting'
-  if (input.status === 'running' || input.busy) return 'working'
-  return input.unread ? 'unread' : null
+  return liveState(input) ?? (input.unread ? 'unread' : null)
 }
 
 const STATE_RANK: Record<ThreadState, number> = { broken: 0, awaiting: 1, working: 2, unread: 3 }

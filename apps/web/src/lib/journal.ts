@@ -7,6 +7,7 @@ import {
   type JournalKind,
 } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Le Journal, d'un projet ou de tous.
@@ -19,7 +20,7 @@ import { api } from './api'
 export function useJournal(projectId: string | undefined, days = JOURNAL_DEFAULT_DAYS) {
   const scope = projectId ?? 'all'
   return useQuery({
-    queryKey: ['journal', scope, days],
+    queryKey: queryKeys.journal(scope, days),
     queryFn: () =>
       api.get<JournalDto>(
         projectId

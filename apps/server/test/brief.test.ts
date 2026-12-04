@@ -12,7 +12,6 @@ const {
   mentionedNumbers,
   normalizeUrl,
   removeMention,
-  sizeParts,
   startMention,
   suggestCards,
   urlsIn,
@@ -198,12 +197,12 @@ test('repéré : une puce par chose trouvée, au singulier ou au pluriel', () =>
   const chips = spottedChips(readBrief(FR_BRIEF), { cards: 1, links: 2, files: 0 })
   assert.deepEqual(chips, [
     { key: 'brief.chip.objective', count: 1 },
-    { key: 'brief.chip.steps.many', count: 3 },
+    { key: 'brief.chip.steps.other', count: 3 },
     { key: 'brief.chip.constraints.one', count: 1 },
     { key: 'brief.chip.outOfScope', count: 1 },
-    { key: 'brief.chip.openPoints.many', count: 2 },
+    { key: 'brief.chip.openPoints.other', count: 2 },
     { key: 'brief.chip.cards.one', count: 1 },
-    { key: 'brief.chip.links.many', count: 2 },
+    { key: 'brief.chip.links.other', count: 2 },
   ])
   assert.deepEqual(spottedChips(readBrief('Une phrase'), { cards: 0, links: 0, files: 0 }), [])
 })
@@ -318,8 +317,3 @@ test('lien : les URL d’un texte, et le préfixe ajouté à une adresse tapée'
   assert.equal(normalizeUrl('  '), null)
 })
 
-test('fichier : la taille en octets, kilo-octets, méga-octets', () => {
-  assert.deepEqual(sizeParts(512), { unit: 'bytes', value: 512 })
-  assert.deepEqual(sizeParts(12 * 1024 + 100), { unit: 'kb', value: 12 })
-  assert.deepEqual(sizeParts(1.4 * 1024 * 1024), { unit: 'mb', value: 1.4 })
-})

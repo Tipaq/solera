@@ -38,7 +38,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "La fiche d'une carte **sur place** (#199), hors du board : l'icône `ℹ` d'une carte l'ouvre par-dessus la vue, sans la quitter, et l'adresse la retient (`?fiche=N`).\n\nDans l'ordre de ce qu'on vient y faire : répondre à la session qui attend (`AskInbox` nu), voir ses sessions, cocher, suivre les liens — un clic passe à la fiche de la carte liée —, lire. En pied, les gestes de fond et la case **« C'est un jalon »**, cochée et grisée d'office quand la carte a des enfants, grisée quand elle est rangée dans un jalon.\n\nLa fiche du board (`CardDetail`, `?carte=`) reste celle où l'on édite.",
+          "La fiche d'une carte, posée là où la page la veut (#343) : dans le tiroir commun sur une page — le tableau au clic sur une tuile, les autres pages par l'icône `ℹ` — et en pile dans le panneau d'une conversation. L'adresse la retient (`?fiche=N`).\n\nLe contenu est `CardDetail`, la seule fiche : elle porte sa propre tête, avec `✕` dans le tiroir et `←` dans la pile.",
       },
     },
   },
@@ -53,7 +53,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Une carte rangée dans un jalon : sessions, cases, liens, notes ; la case « jalon » grisée. */
+/** Une carte rangée dans un jalon, dans le tiroir : la case « jalon » grisée. */
 export const Fiche: Story = {}
 
 /** En retard : l'échéance passe en rouge. */
@@ -62,13 +62,13 @@ export const EnRetard: Story = {
   args: { card: { ...CURRENT, dueAt: Date.UTC(2026, 9, 19, 10, 0) - 2 * DAY } },
 }
 
-/** Un jalon : la case est cochée d'office et grisée, « Dedans » liste ses enfants. */
+/** Un jalon : la case est cochée d'office et grisée, ses enfants listés. */
 export const Jalon: Story = { args: { card: byNumber(42) } }
 
-/** Une carte nue, sans session : « Lancer une session », la case « jalon » libre. */
+/** Une carte nue, sans session : la case « jalon » libre. */
 export const Vierge: Story = { args: { card: byNumber(40) } }
 
-/** Dans le panneau d'une conversation : la fiche s'ouvre en pile, « ‹ Projet » pour revenir. */
+/** Dans le panneau d'une conversation : la fiche s'ouvre en pile, `←` pour revenir. */
 export const EnPile: Story = {
   name: 'En pile',
   args: { back: 'Projet' },

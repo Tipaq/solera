@@ -13,6 +13,7 @@ import {
 import type { CollaborationModeMask, ThreadForkResponse } from '@solera/codex-bindings/v2'
 import type { Config } from '../../config.js'
 import type { EventLog } from '../../events/event-log.js'
+import { errorMessage } from '../../text.js'
 import { ForkError, type AgentAdapter, type DescribeEditArgs, type ForkTarget } from '../registry.js'
 import type { AgentRunner, RunnerContext } from '../types.js'
 import { agentProcessEnv } from '../process-env.js'
@@ -121,7 +122,7 @@ export class CodexAdapter implements AgentAdapter {
       return forked.thread.id
     } catch (err) {
       throw new ForkError(
-        `Codex could not fork the thread: ${err instanceof Error ? err.message : String(err)}`,
+        `Codex could not fork the thread: ${errorMessage(err)}`,
       )
     } finally {
       client.close()

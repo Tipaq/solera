@@ -77,13 +77,13 @@ export function allowsRequest(policy: AgentRequestPolicy): boolean {
  *   lui demande de trancher, ce qui est le contraire du socle, où l'agent se débrouille.
  *
  * Ce que le critère écarte, pour fixer les idées : `add_card_note` écrit, mais en ajout
- * et dans la base ; `move_card` déplace sans clic, mais seulement la carte de la
+ * et dans la base ; `update_cards` déplace sans clic, mais seulement la carte de la
  * session et entre « à faire », « à préciser », « en cours » et « à vérifier », qui
  * disent où en est le travail et non ce qu'il vaut — les verdicts, terminé et abandonné,
- * restent à `cardFiling` ; `append_card_description` et `edit_subtasks` écrivent sur la
- * description de sa carte, mais en fin et sans rien réécrire, ou en cochant une case qui
- * se décoche ; `promote_subtask` réunit les deux, une carte neuve et une case de sa carte
- * devenue `#N` ; `create_card` pose parente, échéance et blocages, mais sur une carte qui
+ * restent à `cardFiling`, qui décide si l'outil peut en déposer la demande ; il écrit
+ * aussi sur la description de sa carte, mais en fin et sans rien réécrire, ou en cochant
+ * une case qui se décoche ; `create_card` avec `from_subtask` réunit les deux, une carte
+ * neuve et une case de sa carte devenue `#N` ; `create_card` pose parente, échéance et blocages, mais sur une carte qui
  * n'était encore le choix de personne ; `relate_cards` relie n'importe quelles cartes,
  * mais par un lien « liée à » ou « doublon de » qui ne change ni l'ordre ni la colonne,
  * et ne remplace pas une originale déjà posée ; `set_project_image` remplace, mais n'est le jugement de personne et se
@@ -91,7 +91,7 @@ export function allowsRequest(policy: AgentRequestPolicy): boolean {
  * titre qu'une personne a donné l'emporte toujours sur le sien ; `start_session` coûte cher, mais ne sort pas du projet. Le
  * `check_script` de `schedule_task` fait tourner du code hors de toute session, mais il
  * ne tourne pas tant qu'une personne n'a pas validé ce texte précis : comme pour
- * `request_card_change`, l'agent propose et c'est le clic qui agit, et toute réécriture
+ * la demande de `update_cards`, l'agent propose et c'est le clic qui agit, et toute réécriture
  * par un agent le remet en attente. La garde est donc sur le script et non sur l'outil.
  * Les actions de projet (`register_action`, `run_action`) suivent ce précédent : un clic
  * de l'utilisateur ne lance une action qu'il ne l'ait relue, et un agent qui en change
@@ -113,9 +113,9 @@ export function allowsRequest(policy: AgentRequestPolicy): boolean {
  * les paie aussi ; son plafond d'instance est seulement allumé par défaut (voir son
  * schéma).
  *
- * `FREE_THREAD_TOOLS` (`apps/server/src/mcp/solera-mcp.mjs`) n'est **pas** une famille et
- * n'a rien à faire dans un écran de réglages : c'est la liste des outils qui ont encore
- * un objet quand il n'y a pas de projet.
+ * Le `offered` d'un outil (`apps/server/src/mcp/tools.ts`, `projectSession` le plus souvent)
+ * n'est **pas** une famille et n'a rien à faire dans un écran de réglages : c'est lui qui
+ * dit si l'outil a encore un objet quand il n'y a pas de projet.
  */
 
 /**
@@ -183,13 +183,14 @@ const skillLibrarySchema = z.boolean().default(true)
 const projectFilingSchema = agentRequestPolicySchema.default('ask')
 
 /**
- * Ouvre à l'agent `request_card_change` : proposer de changer une ou plusieurs cartes du
- * board — leur colonne, leur parente, leur échéance, leurs liens « bloque » —, en disant
- * pourquoi.
+ * Laisse `update_cards` proposer de changer une ou plusieurs cartes du board — leur
+ * colonne, leur parente, leur échéance, leurs liens « bloque » —, en disant pourquoi.
+ * Fermée, l'outil n'applique que ce que l'agent fait seul sur sa carte.
  *
  * Le critère la retient parce que ces champs sont un choix qu'une personne a posé, et
- * qu'un agent qui les défait se donnerait un satisfecit. Un seul outil dans la famille,
- * et ce n'est pas un argument — voir le critère plus haut. Vetoable pour l'instance dans
+ * qu'un agent qui les défait se donnerait un satisfecit. La famille ne porte pas d'outil
+ * à elle, mais la moitié d'un geste (#366), et ce n'est pas un argument — voir le critère
+ * plus haut. Vetoable pour l'instance dans
  * `config.toml`, où `[mcp] card_filing = false` fait aussi disparaître l'entrée de
  * l'interface.
  *
@@ -202,7 +203,7 @@ const projectFilingSchema = agentRequestPolicySchema.default('ask')
  * l'acte, pas la proposition.
  *
  * Ce qu'un agent fait seul sur **sa** carte n'est pas de cette famille mais du socle
- * (#86, #66) : `move_card` entre à faire, à préciser, en cours et à vérifier, et les
+ * (#86, #66) : `update_cards` entre à faire, à préciser, en cours et à vérifier, et les
  * ajouts à sa description et à ses sous-tâches. Ce qui reste ici est exactement ce
  * qu'ils refusent.
  */

@@ -1,11 +1,7 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { gh, GhError } from '../git/gh.js'
+import { errorMessage } from '../text.js'
 import { countChecks, type RawPullRequest } from './pull-requests.js'
 
-const run = promisify(execFile)
-
-/** `gh` interroge l'API : plus lent qu'un git local, mais une seule requête. */
-const GH_TIMEOUT_MS = 20_000
 
 /** Ce que la revue lit d'une PR, et rien de plus. */
 export interface PullRequest {
@@ -61,7 +57,7 @@ export class ForgeError extends Error {}
 export const ghForge: Forge = {
   async readPullRequest(cwd, ref, token) {
     try {
-      const { stdout } = await gh(cwd, ['pr', 'view', ref, '--json', 'number,url,headRefName,headRefOid,baseRefName,state,isDraft,mergeable,mergedAt,statusCheckRollup'], token)
+      const stdout = await gh(['pr', 'view', ref, '--json', 'number,url,headRefName,headRefOid,baseRefName,state,isDraft,mergeable,mergedAt,statusCheckRollup'], { cwd, token })
       const value = JSON.parse(stdout) as Record<string, unknown>
       return {
         number: Number(value.number),
@@ -82,7 +78,7 @@ export const ghForge: Forge = {
 
   async mergePullRequest(cwd, number, headSha, token) {
     try {
-      await gh(cwd, ['pr', 'merge', String(number), '--squash', '--match-head-commit', headSha], token)
+      await gh(['pr', 'merge', String(number), '--squash', '--match-head-commit', headSha], { cwd, token })
     } catch (err) {
       throw forgeError(err, `Solera n'a pas pu fusionner la PR #${number}`)
     }
@@ -91,11 +87,10 @@ export const ghForge: Forge = {
   async createPullRequest(cwd, pr, token) {
     let stdout: string
     try {
-      ;({ stdout } = await gh(
+      stdout = await gh(['pr', 'create', '--head', pr.head, '--base', pr.base, '--title', pr.title, '--body', pr.body], {
         cwd,
-        ['pr', 'create', '--head', pr.head, '--base', pr.base, '--title', pr.title, '--body', pr.body],
         token,
-      ))
+      })
     } catch (err) {
       throw forgeError(err, `Solera n'a pas pu ouvrir la PR de \`${pr.head}\``)
     }
@@ -107,18 +102,9 @@ export const ghForge: Forge = {
   },
 }
 
-function gh(cwd: string, args: string[], token?: string) {
-  return run('gh', args, {
-    cwd,
-    timeout: GH_TIMEOUT_MS,
-    env: { ...process.env, GH_PROMPT_DISABLED: '1', ...(token ? { GH_TOKEN: token } : {}) },
-  })
-}
-
 function forgeError(err: unknown, what: string): ForgeError {
-  const stderr = (err as { stderr?: string }).stderr?.trim()
-  if ((err as { code?: string }).code === 'ENOENT') {
+  if (err instanceof GhError && err.missing) {
     return new ForgeError("`gh` n'est pas installé sur la machine du serveur : Solera ne peut pas parler à la forge.")
   }
-  return new ForgeError(`${what} : ${stderr?.split('\n')[0] || (err instanceof Error ? err.message : String(err))}`)
+  return new ForgeError(`${what} : ${errorMessage(err)}`)
 }

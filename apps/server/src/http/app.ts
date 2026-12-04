@@ -15,6 +15,7 @@ import type { EventLog } from '../events/event-log.js'
 import type { PushService } from '../push/push-service.js'
 import type { Notifications } from '../notifications/dispatcher.js'
 import type { Decisions } from '../decisions/decisions.js'
+import type { AgentRequests } from '../sessions/agent-requests.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import type { TerminalManager } from '../terminals/terminal-manager.js'
 import { registerTerminalHub } from '../ws/terminal-hub.js'
@@ -50,9 +51,9 @@ import type { ClaudeIdentify } from '../claude-accounts/identity.js'
 import { registerCodexAccountRoutes } from './routes/codex-accounts.js'
 import { registerGrokAccountRoutes } from './routes/grok-accounts.js'
 import { CloneJobs } from '../clone-jobs.js'
-import { RepoCatalog } from '../git-credentials/catalog.js'
-import { ForgeClient } from '../git-credentials/forges.js'
-import type { GitCredentialStore } from '../git-credentials/store.js'
+import { RepoCatalog } from '../git-credential/catalog.js'
+import { ForgeClient } from '../git-credential/forges.js'
+import type { GitCredentialStore } from '../git-credential/store.js'
 import type { ClaudeAccountStore } from '../claude-accounts/store.js'
 import type { ClaudeLoginService } from '../claude-accounts/login.js'
 import type { CodexAccountHomes } from '../codex-accounts/homes.js'
@@ -141,6 +142,8 @@ export async function buildApp(
   issues?: IssueSources,
   milestones?: MilestoneRuns,
   pullRequests?: ProjectPullRequests,
+  /** Les demandes des agents, que les outils MCP portés appellent sans passer par la table. */
+  agentRequests?: AgentRequests,
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: {
@@ -178,7 +181,7 @@ export async function buildApp(
 
   registerHealthRoutes(app)
   registerAuthRoutes(app, ctx)
-  registerProjectRoutes(app, ctx, attachments, new CloneJobs(), terminals, registry, sessions.environments)
+  registerProjectRoutes(app, ctx, attachments, new CloneJobs(), terminals, registry, sessions.environments, sessions.statusBus)
   registerConversationRoutes(app, ctx, log, sessions, registry, attachments, webhooks, cardClosure)
   registerCheckpointRoutes(app, ctx, sessions)
   registerSessionMessageRoutes(app, ctx, relay)
@@ -247,9 +250,10 @@ export async function buildApp(
   registerJournalRoutes(app, ctx)
   registerUserRoutes(app, ctx)
   registerApiTokenRoutes(app, ctx, registry)
-  registerV1Routes(app, ctx, log, sessions, registry, webhooks)
+  const artifacts = new ArtifactStore(ctx.db, ctx.config.paths.artifacts)
+  registerV1Routes(app, ctx, log, sessions, registry, webhooks, agentRequests, artifacts)
   registerAttachmentRoutes(app, attachments, ctx)
-  registerArtifactRoutes(app, new ArtifactStore(ctx.db, ctx.config.paths.artifacts), ctx)
+  registerArtifactRoutes(app, artifacts, ctx)
   registerPushRoutes(app, push)
   registerDecisionRoutes(app, decisions)
   registerSearchRoutes(app, ctx)

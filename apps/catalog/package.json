@@ -6,10 +6,10 @@
   "scripts": {
     "dev": "storybook dev -p 6417 --no-open",
     "build": "storybook build -o storybook-static",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo"
   },
   "dependencies": {
-    "@solera/ui": "github:Tipaq/solera-ds#efdcb50cc03a079831f284c11237f7a749d08992",
+    "@solera/ui": "github:Tipaq/solera-ds#fe9360edae276b36415ea112efc2cb7a40e37ee1",
     "@solera/web": "workspace:*",
     "@tanstack/react-query": "^5.64.2",
     "lucide-react": "^1.26.0",

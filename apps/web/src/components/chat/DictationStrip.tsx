@@ -2,6 +2,7 @@ import { TooltipButton } from '@solera/ui'
 import { Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../lib/i18n'
+import { useNow } from '../../lib/now'
 import { cx } from '@solera/ui'
 
 /**
@@ -28,12 +29,8 @@ export function DictationStrip({
   const t = useTranslate()
   const [bars, setBars] = useState<number[]>(() => Array<number>(BAR_COUNT).fill(0))
   const [silent, setSilent] = useState(false)
-  const [seconds, setSeconds] = useState(0)
-
-  useEffect(() => {
-    const timer = setInterval(() => setSeconds((value) => value + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  const [startedAt] = useState(() => Date.now())
+  const seconds = Math.max(0, Math.floor((useNow(true) - startedAt) / 1000))
 
   const heard = useRef(false)
   useEffect(() => {

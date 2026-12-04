@@ -4,7 +4,6 @@ import {
   Check,
   FileCode2,
   GitCommitHorizontal,
-  Loader,
   Minus,
   History,
   MoreHorizontal,
@@ -16,11 +15,12 @@ import type { DiffFileDto, GitStateDto } from '@solera/protocol'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, Menu, MenuItem, MenuSeparator, PanelGroup, PanelNotice, PanelStatusIcon, cx, panelGestureClass, panelRowClass } from '@solera/ui'
+import { Banner, Button, IconButton, Menu, MenuItem, MenuSeparator, PanelEmpty, PanelGroup, PanelLoading, PanelNotice, PanelStatusIcon, cx, panelGestureClass, panelRowClass } from '@solera/ui'
 import { useGitActions } from './actions'
 import { Notice } from './banners'
 import { LineStage } from './LineStage'
 import { useGitState } from './queries'
+import { splitPath } from '../../../lib/paths'
 
 /**
  * La destination *En cours* : ce qui n'est pas commité, et ce qu'on en fait.
@@ -124,10 +124,7 @@ export function WorkingView({
         ) : null}
 
         {isPending ? (
-          <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('changes.diff.loading')}
-          </p>
+          <PanelLoading>{t('changes.diff.loading')}</PanelLoading>
         ) : null}
 
         {error ? (
@@ -137,7 +134,7 @@ export function WorkingView({
         ) : null}
 
         {data && data.branch === null && data.head === null ? (
-          <p className="px-2.5 py-2 text-xs text-ink-faint">{t('changes.diff.notGitRepo')}</p>
+          <PanelEmpty>{t('changes.diff.notGitRepo')}</PanelEmpty>
         ) : null}
 
         <Section
@@ -177,7 +174,7 @@ export function WorkingView({
         />
 
         {data && staged.length === 0 && unstaged.length === 0 ? (
-          <p className="px-2.5 py-3 text-xs text-ink-faint">{t('changes.diff.none')}</p>
+          <PanelEmpty>{t('changes.diff.none')}</PanelEmpty>
         ) : null}
 
         {data?.truncated ? (
@@ -211,27 +208,25 @@ export function WorkingView({
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
+          <Button
             type="button"
+            size="tool"
             disabled={frozen || summary.trim().length === 0 || (staged.length === 0 && !amend)}
             onClick={() => commit(false)}
-            className={cx(
-              'flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-on-accent',
-              'disabled:opacity-45',
-            )}
+            icon={<GitCommitHorizontal size={14} />}
           >
-            <GitCommitHorizontal size={14} />
-            {t(pluralOf(staged.length) === 'one' ? 'git.commit.doOne' : 'git.commit.do', { count: staged.length })}
-          </button>
+            {t(`git.commit.do.${pluralOf(staged.length)}`, { count: staged.length })}
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="tool"
             disabled={frozen || summary.trim().length === 0 || (staged.length === 0 && !amend)}
             onClick={() => commit(true)}
-            className="rounded-md border border-line px-2.5 py-1.5 text-xs font-medium text-ink-soft hover:bg-surface-high disabled:opacity-45"
           >
             {t('git.commit.andPush')}
-          </button>
+          </Button>
 
           <span className="flex-1" />
 
@@ -354,8 +349,7 @@ function Section({
       />
 
       {files.map((file) => {
-        const name = file.path.slice(file.path.lastIndexOf('/') + 1)
-        const folder = file.path.slice(0, file.path.lastIndexOf('/') + 1)
+        const { dir, name } = splitPath(file.path)
         const diff = diffs.find((entry) => entry.path === file.path || entry.path.endsWith(file.path))
 
         return (
@@ -386,7 +380,7 @@ function Section({
               >
                 <span className="truncate text-sm text-ink">{name}</span>
                 <span className="hidden truncate text-xs text-ink-faint @min-[28rem]:inline">
-                  {folder}
+                  {dir && `${dir}/`}
                 </span>
               </button>
 
@@ -400,13 +394,14 @@ function Section({
               <Menu
                 align="end"
                 trigger={
-                  <button
+                  <IconButton
                     type="button"
-                    aria-label={t('git.file.menu', { path: file.path })}
-                    className="flex size-5 shrink-0 items-center justify-center rounded text-ink-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                    size="sm"
+                    label={t('git.file.menu', { path: file.path })}
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                   >
                     <MoreHorizontal size={13} />
-                  </button>
+                  </IconButton>
                 }
               >
                 <MenuItem

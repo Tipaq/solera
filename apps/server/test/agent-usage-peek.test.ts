@@ -27,7 +27,7 @@ import { UsageLedger } from '../src/agents/usage-ledger.js'
 import { ClaudeAccountStore } from '../src/claude-accounts/store.js'
 import { CodexAccountHomes } from '../src/codex-accounts/homes.js'
 import { CodexAccountStore } from '../src/codex-accounts/store.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { GrokAccountHomes } from '../src/grok-accounts/homes.js'
 import { GrokAccountStore } from '../src/grok-accounts/store.js'
@@ -230,7 +230,7 @@ test('signaux des tours : le gestionnaire de sessions les range sous le compte q
     adapter: () => ({ rawFormat: 'test@1', binary: 'codex', cli: { managedDir: join(dir, 'agents') } }),
   } as unknown as AgentRegistry
   const config = {
-    paths: { threads: join(dir, 'threads'), memory: join(dir, 'memory'), attachments: join(dir, 'attachments'), data: dir, skillLibrary: join(dir, 'skills') },
+    paths: { ...dataPaths(dir), threads: join(dir, 'threads'), memory: join(dir, 'memory'), attachments: join(dir, 'attachments'), skillLibrary: join(dir, 'skills') },
     limits: { maxConcurrentSessions: 1, sessionIdleTimeoutMin: 30 },
     mcp: {}, skills: {},
   } as unknown as Config

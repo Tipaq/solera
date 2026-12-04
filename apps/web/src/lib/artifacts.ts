@@ -1,4 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
 import type { ArtifactDto } from '@solera/protocol'
+import { api } from './api'
+import { queryKeys } from './query-keys'
 import { outputText } from './tool-payload'
 
 /**
@@ -33,10 +36,13 @@ export function isImageArtifact(artifact: Pick<ArtifactDto, 'mimeType'>): boolea
   return INLINE_IMAGES.test(artifact.mimeType)
 }
 
-async function artifactBlob(artifact: ArtifactDto): Promise<Blob> {
-  const response = await fetch(artifact.url, { credentials: 'same-origin' })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return response.blob()
+function artifactBlob(artifact: ArtifactDto): Promise<Blob> {
+  return api.blob(artifact.url)
+}
+
+/** Le contenu d'un artefact qui se lit : texte, Markdown, SVG, HTML. */
+export function artifactText(artifact: ArtifactDto): Promise<string> {
+  return api.text(artifact.url)
 }
 
 /** Enregistre le fichier : un téléchargement, sur téléphone comme sur ordinateur. */
@@ -70,8 +76,17 @@ export async function shareArtifact(artifact: ArtifactDto): Promise<void> {
 }
 
 /** Les versions livrées sous le même nom dans le même fil, la plus ancienne d'abord. */
-export async function fetchArtifactVersions(id: string): Promise<ArtifactDto[]> {
-  const response = await fetch(`/api/artifacts/${encodeURIComponent(id)}/versions`, { credentials: 'same-origin' })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return (await response.json()) as ArtifactDto[]
+export function fetchArtifactVersions(id: string): Promise<ArtifactDto[]> {
+  return api.get<ArtifactDto[]>(`/api/artifacts/${encodeURIComponent(id)}/versions`)
+}
+
+/** Le texte d'un artefact, lu une fois quand `enabled` le permet. */
+export function useArtifactText(artifact: ArtifactDto | null, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.artifactText(artifact?.id),
+    queryFn: () => artifactText(artifact!),
+    enabled: enabled && artifact !== null,
+    staleTime: Infinity,
+    retry: false,
+  })
 }

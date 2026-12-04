@@ -2,6 +2,7 @@ import { and, count, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
 import { cardIssues, cardReviews, cards, conversations, projectImages, projects, worktrees, type Db } from '@solera/db'
 import { sessionReference, type SplitMode } from '@solera/protocol'
 import { parentBranchOf } from '../cards/parent-branch.js'
+import { ago } from '../text.js'
 
 /**
  * Ce qui se passe sur le projet, injecté au démarrage d'une session.
@@ -41,10 +42,11 @@ interface OverviewInput {
   /** L'agent a-t-il les outils du serveur MCP de Solera sous la main. */
   soleraMcp: boolean
   /**
-   * La famille `cardFiling` est-elle accordée, c'est-à-dire `request_card_change` listé.
+   * La famille `cardFiling` est-elle accordée, c'est-à-dire `update_cards` capable de
+   * déposer une demande.
    *
    * Change une phrase et une seule, celle du briefing de carte. Les gestes du socle sur
-   * sa carte (`move_card`, `edit_subtasks`, `append_card_description`) y sont dits dans
+   * sa carte (`update_cards` sur la sienne) y sont dits dans
    * les deux cas ; sans la portée, les verdicts et les champs d'une personne « se posent
    * dans l'interface et jamais par toi » ; avec elle, l'agent peut en *proposer* le
    * changement, et celui de toute autre carte. Lui dire le contraire de ce que son catalogue d'outils
@@ -69,15 +71,6 @@ interface Row {
   updatedAt: number
   tokens: number
   worktree: string | null
-}
-
-/** Ancienneté en clair, l'horodatage absolu obligeant le modèle à faire la soustraction. */
-function ago(ts: number, now: number): string {
-  const minutes = Math.max(0, Math.round((now - ts) / 60_000))
-  if (minutes < 1) return "à l'instant"
-  if (minutes < 60) return `il y a ${minutes} min`
-  const hours = Math.round(minutes / 60)
-  return hours < 24 ? `il y a ${hours} h` : `il y a ${Math.round(hours / 24)} j`
 }
 
 /** Taille du chantier, arrondie : ce qui compte est l'ordre de grandeur. */
@@ -154,7 +147,7 @@ function cardBriefing(db: Db, input: OverviewInput): string | null {
         OWN_CARD_GESTURES
       } ${
         input.cardFiling
-          ? "Terminé, abandonné, l'échéance, la parente ou les blocages d'une carte, et les autres cartes, se proposent avec `request_card_change`, en disant pourquoi, et c'est un clic qui tranche."
+          ? "Terminé, abandonné, l'échéance, la parente ou les blocages d'une carte, et les autres cartes, se proposent aussi avec `update_cards`, en disant pourquoi (`reason`) : ce n'est qu'une demande, et c'est un clic qui tranche."
           : "Terminé, abandonné, l'échéance, la parente et les blocages, eux, se posent dans l'interface et jamais par toi."
       }`,
     )
@@ -233,10 +226,10 @@ function refineBriefing(
       : "Mode **questions d'abord** : pose ce qui te manque avant de découper.",
     "Tes questions passent par l'outil de question de ton CLI, **toutes à la fois** et 4 au plus, chacune avec ta proposition par défaut, puis attends les réponses : c'est ce qui les montre sur la page du jalon, où l'on y répond. Ne les écris pas dans ta réponse.",
     `Dépose le découpage avec \`propose_cards\` et \`parent: ${milestone.number}\`, jamais \`create_card\` : c'est le clic de l'utilisateur qui crée. Une correction se redépose entière.`,
-    // L'ajout au jalon (#185) : sans le rangement de carte, `request_card_change` n'est
-    // pas listé, et l'ajout ne peut que devenir des cartes.
+    // L'ajout au jalon (#185) : sans le rangement de carte, `update_cards` ne propose
+    // rien sur une autre carte, et l'ajout ne peut que devenir des cartes.
     cardFiling
-      ? "Un message « Ajout au jalon : … » se range en sous-tâches d'une carte existante qui en parle déjà (`request_card_change` avec `add_subtasks`), sinon en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche)."
+      ? "Un message « Ajout au jalon : … » se range en sous-tâches d'une carte existante qui en parle déjà (`update_cards` avec `subtasks.add` et `reason`), sinon en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche)."
       : "Un message « Ajout au jalon : … » se range en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche).",
   ]
     .filter((line) => line !== null)
@@ -284,14 +277,14 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
     : 'Ne fusionne jamais la PR toi-même.'
   // La clôture (#69) passe par la famille `cardFiling` : sans elle, l'agent n'a pas l'outil.
   const close = input.cardFiling
-    ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `request_card_change` et `close: true`, en disant ce que tu as vérifié : le clic archive ses conversations, la tienne comprise, et retire ton worktree."
+    ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses conversations, la tienne comprise, et retire ton worktree."
     : ''
   return `Si tu livres du code pour cette carte, livre-le par une PR : commite dans ta branche, pousse-la, ouvre la PR ${target}, puis appelle \`request_review\` avec son numéro. Une session de revue la relit dans ton arbre ; tant qu'elle relit, n'y écris rien. Son verdict t'arrive en message : corrige, pousse et rappelle \`request_review\` jusqu'au vert. ${end}${close}`
 }
 
 /** Ce qu'un agent fait seul sur sa carte (#66), dit dans les deux cas du briefing. */
 const OWN_CARD_GESTURES =
-  "Tu ranges toi-même ta carte avec `move_card` : « à préciser » quand tu attends des réponses, « en cours » quand tu travailles, « à vérifier » quand ton travail attend une relecture. Coche ses sous-tâches à mesure avec `edit_subtasks`, et promeus en carte sœur avec `promote_subtask` celle qui se révèle trop grosse pour ta session. Si le cahier des charges change en route, complète sa description avec `append_card_description`, sans réécrire ce qui précède."
+  "Tu ranges toi-même ta carte avec `update_cards`, qui l'applique sans demander : `column` « à préciser » quand tu attends des réponses, « en cours » quand tu travailles, « à vérifier » quand ton travail attend une relecture. Coche ses sous-tâches à mesure (`subtasks`), et si le cahier des charges change en route, complète sa description (`append_description`), sans réécrire ce qui précède. Promeus en carte sœur avec `create_card` et `from_subtask` la sous-tâche qui se révèle trop grosse pour ta session."
 
 /**
  * La clarification avant le code (#67).
@@ -307,7 +300,7 @@ const OWN_CARD_GESTURES =
  * de cadrer le travail.
  */
 const CLARIFY_FIRST =
-  "Avant d'écrire du code, lis la carte puis le code qu'elle concerne, pour juger si elle dit assez pour travailler et pour poser des questions précises plutôt que génériques. Si elle suffit, travaille. Sinon, mets-la « à préciser » avec `move_card`, pose tes questions dans ta réponse, laisse-les aussi en note avec `add_card_note` pour qu'on les voie depuis le board, et termine ton tour sans écrire de code : la réponse viendra dans ce fil. Avec elle, ramène la carte « en cours », et si le cahier des charges a changé, complète sa description avec `append_card_description`."
+  "Avant d'écrire du code, lis la carte puis le code qu'elle concerne, pour juger si elle dit assez pour travailler et pour poser des questions précises plutôt que génériques. Si elle suffit, travaille. Sinon, mets-la « à préciser » avec `update_cards`, pose tes questions dans ta réponse, laisse-les aussi en note avec `add_card_note` pour qu'on les voie depuis le board, et termine ton tour sans écrire de code : la réponse viendra dans ce fil. Avec elle, ramène la carte « en cours », et si le cahier des charges a changé, complète sa description (`append_description`)."
 
 /**
  * La reprise d'une carte laissée « à préciser » : une session précédente a posé des
@@ -316,7 +309,7 @@ const CLARIFY_FIRST =
  * soit dit ici.
  */
 const RESUME_CLARIFICATION =
-  "Elle est « à préciser » : une session précédente a posé des questions, qui sont dans ses notes (`read_card`). Relis-les avec les réponses de l'utilisateur avant d'écrire du code. Si elles suffisent, ramène la carte « en cours » avec `move_card`, et complète sa description avec `append_card_description` si le cahier des charges a changé ; sinon, pose ce qui reste et termine ton tour."
+  "Elle est « à préciser » : une session précédente a posé des questions, qui sont dans ses notes (`read_card`). Relis-les avec les réponses de l'utilisateur avant d'écrire du code. Si elles suffisent, ramène la carte « en cours » avec `update_cards`, et complète sa description (`append_description`) si le cahier des charges a changé ; sinon, pose ce qui reste et termine ton tour."
 
 /** Les colonnes où le travail n'est pas encore cadré, et où la clarification se dit. */
 const OPEN_COLUMNS = new Set(['todo', 'in_progress'])
@@ -358,7 +351,7 @@ function designSystemReminder(db: Db, input: OverviewInput): string | null {
     .get()?.path
   if (!path) return null
 
-  const consult = `Ce projet est lié à un design system (\`${path}\`). Avant de créer ou de styler un composant d'interface, consulte-le : \`list_components\` pour ce qu'il contient, \`read_component\` pour les props et les exemples d'un composant, \`read_ds_page\` pour ses règles. Réutilise et compose ses composants plutôt que d'en écrire un nouveau ou d'en recopier le style.`
+  const consult = `Ce projet est lié à un design system (\`${path}\`). Avant de créer ou de styler un composant d'interface, consulte-le : \`list_components\` pour ce qu'il contient, \`read_component\` pour les props et les exemples d'un composant, et pour ses pages de règles. Réutilise et compose ses composants plutôt que d'en écrire un nouveau ou d'en recopier le style.`
   if (!input.prototypesDir) {
     return `${consult} S'il manque vraiment une brique, construis-la avec ses composants et ses jetons, sans valeur en dur, et signale-le à l'utilisateur.`
   }
@@ -461,7 +454,7 @@ export function projectOverview(db: Db, input: OverviewInput): string | null {
 
   if (input.soleraMcp) {
     parts.push(
-      'Les outils du serveur `solera` donnent la suite : `search_history` et `read_conversation` pour ce qui a été décidé avant, `list_sessions` et `find_file_edits` pour ce que les autres font en ce moment, `send_session_message` pour prévenir l\'une d\'elles ou lui poser une question quand ça ne peut pas attendre l\'utilisateur, `notify_when_done` pour être relancé quand elle aura fini plutôt que de la surveiller, `broadcast_session_message` avant un geste qui touche toutes celles qui travaillent, `list_cards` et `read_card` pour le travail que ce projet s\'est donné, `create_card` pour y noter ce qui sort de ton sujet, `start_session` pour confier un travail à une nouvelle session quand l\'utilisateur le demande, `list_worktrees` et `create_worktree` pour travailler dans un arbre à l\'écart des autres plutôt que par `git worktree add`, que Solera ne verrait pas, `schedule_task` pour planifier un travail récurrent ou différé qui survit à cette session, `list_actions` et `register_action` pour les boutons du projet qui lancent d\'un clic un serveur, des tests ou un script.',
+      'Les outils du serveur `solera` donnent la suite : `search_history` et `read_conversation` pour ce qui a été décidé avant, `list_sessions` et `find_file_edits` pour ce que les autres font en ce moment, `send_session_message` pour prévenir l\'une d\'elles ou lui poser une question quand ça ne peut pas attendre l\'utilisateur, et avec `to: "all"` toutes celles qui travaillent avant un geste qui les touche, `notify_when_done` pour être relancé quand elle aura fini plutôt que de la surveiller, `list_cards` et `read_card` pour le travail que ce projet s\'est donné, `create_card` pour y noter ce qui sort de ton sujet, `start_session` pour confier un travail à une nouvelle session quand l\'utilisateur le demande, `list_worktrees` et `create_worktree` pour travailler dans un arbre à l\'écart des autres plutôt que par `git worktree add`, que Solera ne verrait pas, `schedule_task` pour planifier un travail récurrent ou différé qui survit à cette session, `list_actions` et `register_action` pour les boutons du projet qui lancent d\'un clic un serveur, des tests ou un script.',
     )
     parts.push(
       "Pour citer une de ces sessions, dans ta réponse comme dans un message, écris `session:<id>` : l'interface en fait un lien qui porte son titre, et `read_conversation` accepte cette forme. La citer ne prévient pas son agent.",

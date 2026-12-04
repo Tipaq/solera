@@ -43,7 +43,7 @@ export function fileUrlInside(environment: EnvironmentProvider, hostPath: string
  * (Windows et macOS) et confond les deux séparateurs (Windows) : comparer à l'octet
  * près écartait des sessions pourtant reprenables.
  */
-export function comparablePath(path: string, platform: NodeJS.Platform = process.platform): string {
+function comparablePath(path: string, platform: NodeJS.Platform = process.platform): string {
   let out = platform === 'win32' ? path.replaceAll('\\', '/') : path
   if (platform === 'darwin') out = out.normalize('NFC')
   // Le `/` final ne distingue rien, sauf la racine (`/` ou `C:/`), qu'on garde entière.

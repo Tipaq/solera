@@ -1,15 +1,11 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
 import { and, eq, isNotNull, lt } from 'drizzle-orm'
 import {
   agentRequests,
-  cardNotes,
   cardReviews,
   cards,
   conversations,
   projects,
-  sessionMessages,
   writeTransaction,
   type AgentRequestRow,
   type CardReviewRow,
@@ -19,28 +15,30 @@ import {
 } from '@solera/db'
 import { formatSessionMessage, type AgentConfig, type AgentKind } from '@solera/protocol'
 import { recordCardMove } from '../cards/moves.js'
+import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { createConversation } from '../conversations/create.js'
 import { environmentOf } from '../environments/environments.js'
+import { gitLine } from '../git/exec.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
+import { postSessionMessage } from '../sessions/messages.js'
 import { Refusal } from '../sessions/refusal.js'
 import type { SessionManager } from '../sessions/session-manager.js'
+import { errorMessage } from '../text.js'
 import { resolveConversationCwd } from '../workspace.js'
 import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
 
-const run = promisify(execFile)
-
 /** Tours de revue avant qu'une personne tranche (#68, accordé par Tim le 2026-10-25). */
-export const DEFAULT_MAX_ROUNDS = 3
+const DEFAULT_MAX_ROUNDS = 3
 
 /** Au-delà, une fusion marquée en cours est réputée interrompue par un redémarrage. */
 const STALE_MERGE_MS = 5 * 60_000
 
 /** Un verdict tient dans un message entre sessions, comme `MAX_PEER_MESSAGE_CHARS`. */
-export const MAX_REVIEW_SUMMARY_CHARS = 4000
+const MAX_REVIEW_SUMMARY_CHARS = 4000
 
 /** Les réponses proposées au plafond, relues par `submit` quand la revue reprend. */
 export const ESCALATION_OPTIONS = {
@@ -125,7 +123,7 @@ export class Reviews {
     try {
       expected = await parentBranchFor(this.ctx.db, project, card.id)
     } catch (err) {
-      throw new Refusal(err instanceof Error ? err.message : String(err))
+      throw new Refusal(errorMessage(err))
     }
     if (expected && pr.base !== expected) {
       throw new Refusal(
@@ -439,7 +437,7 @@ export class Reviews {
         await this.forge.mergePullRequest(project.workspacePath, review.prNumber, review.reviewedSha ?? review.headSha, token)
       }
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
+      const reason = errorMessage(err)
       this.ctx.db.update(cardReviews).set({ state: 'merge_failed', updatedAt: Date.now() }).where(eq(cardReviews.id, review.id)).run()
       this.note(review.cardId, sender.id, `Fusion de ${tag} dans \`${review.base}\` impossible : ${reason}`)
       this.send(project.id, sender, author.id, [
@@ -460,7 +458,7 @@ export class Reviews {
     this.note(review.cardId, sender.id, `${tag} fusionnée en squash dans \`${review.base}\`, la branche de la carte parente : carte terminée. La branche \`${review.branch}\` et son worktree restent en place.`)
     this.send(project.id, sender, author.id, [
       `${tag} est fusionnée dans \`${review.base}\`, et la carte est terminée.`,
-      "Ta branche et ton worktree restent en place jusqu'à la clôture de la carte : n'y pousse plus rien pour elle. Si le résultat est vérifié, propose de la clore avec `request_card_change` et `close: true` ; sinon vérifie-le d'abord. Puis termine ton tour.",
+      "Ta branche et ton worktree restent en place jusqu'à la clôture de la carte : n'y pousse plus rien pour elle. Si le résultat est vérifié, propose de la clore avec `update_cards` et `close: true` ; sinon vérifie-le d'abord. Puis termine ton tour.",
     ].join('\n\n'))
   }
 
@@ -591,25 +589,11 @@ export class Reviews {
   }
 
   private send(projectId: string, from: ConversationRow, to: string, body: string): void {
-    this.ctx.db
-      .insert(sessionMessages)
-      .values({
-        id: randomUUID(),
-        projectId,
-        fromConversationId: from.id,
-        toConversationId: to,
-        kind: 'message',
-        body,
-        createdAt: Date.now(),
-      })
-      .run()
+    postSessionMessage(this.ctx.db, { projectId, from: from.id, to, body })
   }
 
   private note(cardId: string, conversationId: string, body: string): void {
-    this.ctx.db
-      .insert(cardNotes)
-      .values({ id: randomUUID(), cardId, conversationId, userId: null, body, createdAt: Date.now() })
-      .run()
+    addCardNote(this.ctx.db, { cardId, conversationId, body })
   }
 }
 
@@ -635,11 +619,3 @@ function reviewerMission(review: CardReviewRow, card: { number: number; title: s
   ].join('\n')
 }
 
-async function gitLine(cwd: string, args: string[]): Promise<string> {
-  try {
-    const { stdout } = await run('git', args, { cwd, timeout: 10_000 })
-    return stdout.trim()
-  } catch {
-    return ''
-  }
-}

@@ -91,18 +91,6 @@
   }
 
   /*
-   * Fondu du fil à son bord bas.
-   *
-   * Le fil se coupe net au ras de la barre de saisie, souvent au milieu d'une ligne :
-   * une phrase tranchée dessine la limite du conteneur mieux que n'importe quelle
-   * bordure. Le masque la dissout sur la hauteur d'une ligne. Il porte sur la boîte de
-   * l'élément, pas sur son contenu, donc le fondu reste en bas pendant le défilement.
-   */
-  .fade-bottom {
-    mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent);
-  }
-
-  /*
    * Bulle d'un message utilisateur. Elle part de la surface du thème et reçoit une
    * couche d'accent dosée par `--sg-message-contrast` : à zéro elle est exactement une
    * `.surface`, au maximum elle porte le lavis d'accent plein.

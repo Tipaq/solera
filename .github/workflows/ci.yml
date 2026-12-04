@@ -27,8 +27,9 @@ jobs:
       # Idem pour OpenCode : le script lance un `opencode serve` jetable pour lire son OpenAPI.
       - run: npm install --global opencode-ai@1.19.3
       - run: pnpm opencode:types:check
-      - run: pnpm typecheck
-      - run: pnpm test
+      # Turborepo directement : `pnpm typecheck` se limite à une tâche à la fois pour la
+      # mémoire des machines partagées (#387), un runner a la sienne.
+      - run: pnpm exec turbo run typecheck test --concurrency=4
       - run: pnpm lint
       - run: pnpm build
       # Hors de `pnpm build` : le catalogue ne part dans aucune release, et un
@@ -56,10 +57,10 @@ jobs:
     # Aucune n'a besoin d'un vrai CLI : chacune les coupe par sa configuration, les
     # déclare sur un binaire introuvable ou pose son faux binaire (claude-login, et
     # `scripts/checks/fake-clis.mjs` pour schedule et les comptes).
+    # Elles tournent ici et non en local (#387) : le pod de Solera, plafonné à 7 Gio, ne
+    # tient pas plusieurs sessions qui les lancent en même temps. En local, seulement
+    # la suite de ce qu'on touche.
     name: ui (${{ matrix.batch }}/${{ strategy.job-total }})
-    # Suspendues le 2026-12-01 à la demande de Tim : milestones-ui-check casse toutes les
-    # PR depuis ce jour-là (carte #331). Retirer cette ligne avec la correction.
-    if: false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

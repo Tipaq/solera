@@ -8,7 +8,7 @@ import { useMatch } from 'react-router-dom'
  * une URL qui a l'air juste, se charge, et ne trouve rien. Un seul endroit où la
  * composer, et un seul où la reconnaître.
  */
-export function conversationPath(conversation: { id: string; projectId: string | null }): string {
+export function conversationPath(conversation: { id: string; projectId?: string | null }): string {
   return conversation.projectId
     ? `/p/${conversation.projectId}/c/${conversation.id}`
     : `/c/${conversation.id}`

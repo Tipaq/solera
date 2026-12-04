@@ -4,7 +4,8 @@ import { NavLink, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, EmptyState, Menu, MenuCheckboxItem, cx } from '@solera/ui'
 import { vaultNoteFilterSchema, type VaultNoteDto, type VaultNoteFilter } from '@solera/protocol'
 import { HeaderBand } from '../components/HeaderBand'
-import { elapsed } from '../lib/dates'
+import { useParamWriter } from '../lib/address'
+import { formatAge } from '../lib/format'
 import { useTranslate, type MessageKey, pluralOf } from '../lib/i18n'
 import { useCreateNote, useVaultNotes, useVaultState } from '../lib/vault'
 
@@ -44,7 +45,8 @@ const LIMIT = 500
 export function VaultBrowsePage() {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const create = useCreateNote()
 
   const filter = vaultNoteFilterSchema.catch('all').parse(params.get('liste') ?? 'all')
@@ -95,7 +97,10 @@ export function VaultBrowsePage() {
               key={entry}
               checked={entry === filter}
               onCheckedChange={() =>
-                setParams(entry === 'all' ? {} : { liste: entry }, { replace: true })
+                write((next) => {
+                  if (entry === 'all') next.delete('liste')
+                  else next.set('liste', entry)
+                }, { replace: true })
               }
             >
               {t(FILTER_LABELS[entry])}
@@ -193,7 +198,7 @@ export function VaultBrowsePage() {
                   <td className="hidden px-3 py-2 text-right tabular-nums text-ink-faint md:table-cell">
                     {note.words}
                   </td>
-                  <td className="px-3 py-2 text-right text-ink-faint">{elapsed(note.modifiedAt)}</td>
+                  <td className="px-3 py-2 text-right text-ink-faint">{formatAge(note.modifiedAt)}</td>
                 </tr>
               ))}
             </tbody>

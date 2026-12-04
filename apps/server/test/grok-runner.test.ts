@@ -316,10 +316,20 @@ test('steer par _x.ai/interject, compaction par _x.ai/compact_conversation', asy
   const f = await runnerFixture(t)
   assert.equal(await f.runner.steer('Hors tour', [], [], []), false, 'sans tour en cours, rien à infléchir')
   await f.play({ steps: [{ wait: 300 }] })
-  assert.equal(await f.runner.steer('Aussi ceci', [], [], []), true)
+  // `_x.ai/interject` porte du texte seul : l'image y part par le chemin que le serveur
+  // a rendu lisible (#367), et le journal la montre toujours en image.
+  const image = { id: 'img', filename: 'capture.png', mimeType: 'image/png', sizeBytes: 4, path: '/tmp/solera-attachments/img/capture.png', inlineImage: true }
+  assert.equal(f.runner.steersImagesByPath, true)
+  assert.equal(await f.runner.steer('Aussi ceci', [image], [], []), true)
   await until(() => f.count('turn.completed') > 0)
   const rpc = await f.rpc()
-  assert.deepEqual(rpc.find((entry) => entry.method === '_x.ai/interject')!.params, { sessionId: 'ses_fixture', text: 'Aussi ceci' })
+  assert.deepEqual(rpc.find((entry) => entry.method === '_x.ai/interject')!.params, {
+    sessionId: 'ses_fixture',
+    text: 'Aussi ceci\n\nFichiers joints à ce message :\n- capture.png : /tmp/solera-attachments/img/capture.png',
+  })
+  const steered = f.events.findLast((event) => event.type === 'message.completed' && event.role === 'user')
+  assert.ok(steered?.type === 'message.completed')
+  assert.deepEqual(steered.blocks.map((block) => block.type), ['text', 'image'])
 
   const statusesBefore = f.statuses.length
   assert.equal(await f.runner.compact(), true)

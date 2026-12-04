@@ -1,16 +1,17 @@
 import { AGENT_CAPABILITIES, type AgentKind } from '@solera/protocol'
 import {
   Button,
+  EmptyLine,
   IconButton,
   PanelEmpty,
   PanelGroup,
   PanelNotice,
   PanelStatusIcon,
   StackHeader,
+  type StatusTone,
   cx,
   panelGestureClass,
   panelRowClass,
-  type StatusTone,
 } from '@solera/ui'
 import { Bot, ChevronRight, Copy, CornerUpLeft, FileDiff, GitBranch, MessageSquare, Send, Square, Users, Wand2 } from 'lucide-react'
 import { memo, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
@@ -29,7 +30,7 @@ import {
   type AgentNode,
   type SessionFile,
 } from '../../lib/agent-files'
-import { formatDuration } from '../../lib/automations'
+import { formatDuration, formatTokens } from '../../lib/format'
 import type { BackgroundWork } from '../../lib/background'
 import type { EditTurn, ToolItem } from '../../lib/chat-fold'
 import { copyText } from '../../lib/clipboard'
@@ -37,17 +38,19 @@ import { interruptConversation, sendMessage, stopBackgroundTask } from '../../li
 import { useLiveStatus } from '../../lib/conversation-status'
 import { conversationPath } from '../../lib/conversation-route'
 import { useEscapeLayer } from '../../lib/escape-layers'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { useNow } from '../../lib/now'
 import { clearSubAgent, requestActionEdit, setPanelOpen, setPanelTab, showSubAgent } from '../../lib/panel'
 import { familyOf, familyWord } from '../../lib/session-works'
 import { subAgentLabel, type SubAgent } from '../../lib/subagents'
-import { teammateTone, type Teammate } from '../../lib/teammates'
-import { formatTokens } from '../../lib/tokens'
+import { statusState } from '../../lib/session-state'
+import { type Teammate } from '../../lib/teammates'
+import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
 import { buildRows, subAgentDeliveries } from '../../lib/tool-rows'
 import { useMediaQuery } from '../../lib/viewport'
 import { FamilyIcon, PortLink } from '../automations/session-works/parts'
 import { ChatThread } from '../chat/ChatThread'
+import { baseName } from '../../lib/paths'
 
 /**
  * L'onglet **Agent** du panneau (PAG-1 à PAG-7) : qu'est-ce qui tourne sous ce fil ?
@@ -193,7 +196,7 @@ export const AgentsPane = memo(function AgentsPane({
               onClick={() => setShowDone((value) => !value)}
               className={cx(panelRowClass, 'gap-1.5 text-xs text-ink-faint hover:text-ink')}
             >
-              {t(doneCount > 1 ? 'panel.agent.done.other' : 'panel.agent.done.one', { count: doneCount })}
+              {t(`panel.agent.done.${pluralOf(doneCount)}`, { count: doneCount })}
               <ChevronRight size={13} aria-hidden className={cx('transition-transform', showDone && 'rotate-90')} />
             </button>
             {showDone ? (
@@ -214,7 +217,7 @@ export const AgentsPane = memo(function AgentsPane({
             className={cx(panelRowClass, 'shrink-0 gap-1.5 text-xs text-ink-faint hover:text-ink')}
           >
             <ChevronRight size={13} aria-hidden className={cx('transition-transform', showFiles && 'rotate-90')} />
-            {t(written.length > 1 ? 'panel.agent.files.title.other' : 'panel.agent.files.title.one', { count: written.length })}
+            {t(`panel.agent.files.title.${pluralOf(written.length)}`, { count: written.length })}
           </button>
           {showFiles ? (
             <ul className="min-h-0 overflow-y-auto pb-1.5">
@@ -321,8 +324,8 @@ function AgentLine({
 
 /** Une session lancée par celle-ci : son état en direct, sa carte, son worktree. Un clic l'ouvre. */
 function TeammateLine({ teammate }: { teammate: Teammate }) {
-  const t = useTranslate()
   const status = useLiveStatus(teammate.id) ?? teammate.status
+  const state = statusState(status)
   return (
     <li>
       <Link
@@ -330,7 +333,7 @@ function TeammateLine({ teammate }: { teammate: Teammate }) {
         title={teammate.card ? `#${teammate.card.number} ${teammate.card.title}` : undefined}
         className={panelRowClass}
       >
-        <PanelStatusIcon icon={<Users size={14} aria-hidden />} dot={teammateTone(status)} pulse={status === 'running'} />
+        <PanelStatusIcon icon={<Users size={14} aria-hidden />} dot={sessionTone(state)} pulse={sessionPulses(state)} />
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{teammate.title}</span>
         {teammate.card ? <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{teammate.card.number}</span> : null}
         {teammate.worktree ? (
@@ -339,7 +342,7 @@ function TeammateLine({ teammate }: { teammate: Teammate }) {
             <span className="truncate">{teammate.worktree}</span>
           </span>
         ) : null}
-        <span className="shrink-0 text-xs text-ink-faint">{t(`panel.agent.teammate.${status}`)}</span>
+        <SessionStateWord state={state} status={status} className="shrink-0 text-xs" />
       </Link>
     </li>
   )
@@ -391,7 +394,7 @@ function Delta({ added, removed, passes }: { added: number | null; removed: numb
   if (added === null || removed === null) {
     return (
       <span className="shrink-0 text-xs tabular-nums text-ink-faint">
-        {t(passes > 1 ? 'panel.agent.files.passes.other' : 'panel.agent.files.passes.one', { count: passes })}
+        {t(`panel.agent.files.passes.${pluralOf(passes)}`, { count: passes })}
       </span>
     )
   }
@@ -402,9 +405,6 @@ function Delta({ added, removed, passes }: { added: number | null; removed: numb
   )
 }
 
-function fileName(path: string) {
-  return path.split('/').pop() || path
-}
 
 /**
  * Une ligne de fichier : le nom ouvre le fichier, l'icône de diff mène à Git. Deux gestes,
@@ -412,7 +412,7 @@ function fileName(path: string) {
  */
 function FileLine({ path, meta, delta, hasGit, onOpenFile }: { path: string; meta?: string; delta: ReactNode; hasGit: boolean; onOpenFile: (path: string) => void }) {
   const t = useTranslate()
-  const name = fileName(path)
+  const name = baseName(path)
   return (
     <li className="group flex h-11 items-center gap-2 px-3 md:h-9 pointer-coarse:h-11">
       <button type="button" onClick={() => onOpenFile(path)} title={path} className="flex min-w-0 flex-1 items-baseline gap-2 text-left">
@@ -517,10 +517,10 @@ function SubAgentDetail({
 
   const model = modelLabel(agent)
   const state = running
-    ? t('panel.agent.detail.running', { duration: formatDuration(Math.max(0, now - agent.startedAt), t) })
+    ? t('panel.agent.detail.running', { duration: formatDuration(Math.max(0, now - agent.startedAt), 'minutes', t) })
     : agent.status === 'done'
       ? agent.durationMs
-        ? t('panel.agent.detail.doneIn', { duration: formatDuration(agent.durationMs, t) })
+        ? t('panel.agent.detail.doneIn', { duration: formatDuration(agent.durationMs, 'minutes', t) })
         : t('panel.agent.detail.done')
       : t('panel.agent.state.stopped')
   const meta = [
@@ -580,7 +580,7 @@ function SubAgentDetail({
       <div className="min-h-0 flex-1 overflow-y-auto pb-3">
         <Block title={t('panel.agent.block.files')} count={files.length > 0 ? files.length : undefined}>
           {files.length === 0 ? (
-            <p className="px-3 text-xs text-ink-faint">{t(running ? 'panel.agent.files.noneYet' : 'panel.agent.files.none')}</p>
+            <EmptyLine className="px-3">{t(running ? 'panel.agent.files.noneYet' : 'panel.agent.files.none')}</EmptyLine>
           ) : (
             <ul>
               {files.map((file) => (
@@ -610,14 +610,14 @@ function SubAgentDetail({
               </button>
             </div>
           ) : (
-            <p className="px-3 text-xs text-ink-faint">{t(running ? 'panel.agent.result.noneYet' : 'panel.agent.result.none')}</p>
+            <EmptyLine className="px-3">{t(running ? 'panel.agent.result.noneYet' : 'panel.agent.result.none')}</EmptyLine>
           )}
         </Block>
 
         <Block title={t('panel.agent.block.thread')} meta={agent.toolCount > 0 ? toolCount(agent.toolCount, t) : undefined}>
           <div className="flex min-w-0 flex-col gap-3 px-3">
             {rows.length === 0 ? (
-              <p className="text-xs text-ink-faint">{t(running ? 'panel.agent.thread.starting' : 'panel.agent.thread.silent')}</p>
+              <EmptyLine>{t(running ? 'panel.agent.thread.starting' : 'panel.agent.thread.silent')}</EmptyLine>
             ) : (
               <ChatThread rows={rows} conversationId={conversationId} />
             )}
@@ -812,7 +812,7 @@ function WorkDetail({
             </div>
           ))}
         </dl>
-        <p className="px-3 pt-2 text-xs text-ink-faint">{t('panel.agent.work.noOutput')}</p>
+        <EmptyLine className="px-3 pt-2">{t('panel.agent.work.noOutput')}</EmptyLine>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-line px-2 py-1.5 pb-safe">
         {/* Le CLI qui ne sait pas arrêter un travail de fond n'a pas de bouton : un geste

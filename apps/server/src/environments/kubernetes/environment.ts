@@ -9,6 +9,7 @@ import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/pro
 import { withoutHostBindings } from '../confined/plan.js'
 import { binaryName, containerCommandLine, LOOPBACK_HOSTS, passedEnv } from '../devcontainer/environment.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import { reapScript } from '../reap.js'
 import type { ExecStream, KubeApi } from './api.js'
 import { POD_CONTAINER } from './spec.js'
 
@@ -276,20 +277,11 @@ export class PodEnvironment implements EnvironmentProvider {
   }
 
   /**
-   * Tue le processus d'un lancement s'il vit encore, avec tout son groupe : couper le
-   * WebSocket de l'`exec` ne le tue pas. HUP et TERM d'abord, KILL si le groupe vit encore
-   * après `KILL_AFTER_S`. Le pid est vérifié contre la commande lancée : il a pu être repris.
+   * Tue le processus d'un lancement s'il vit encore, avec tout son groupe (`reapScript`) :
+   * couper le WebSocket de l'`exec` ne le tue pas.
    */
   private reapLater(pidFile: string, command: string): void {
-    // Le lanceur vient peut-être de partir : son pid s'écrit dans l'instant.
-    const script =
-      'f="$0"; c="$1"; i=0; while [ ! -f "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; ' +
-      '[ -f "$f" ] || exit 0; p=$(cat "$f"); rm -f "$f"; ' +
-      '[ -r "/proc/$p/cmdline" ] && tr "\\000" " " <"/proc/$p/cmdline" | grep -qF -- "$c" || exit 0; ' +
-      'kill -HUP "-$p" 2>/dev/null; kill -TERM "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null; ' +
-      `i=0; while [ $i -lt ${KILL_AFTER_S * 10} ] && kill -0 "$p" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; ` +
-      'kill -KILL "-$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null; exit 0'
-    this.run(['/bin/sh', '-c', script, pidFile, binaryName(command)])
+    this.run(['/bin/sh', '-c', reapScript(KILL_AFTER_S), pidFile, binaryName(command)])
   }
 }
 

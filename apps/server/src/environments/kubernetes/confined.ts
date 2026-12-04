@@ -1,11 +1,12 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
-import type { AgentKind, ConfinedServices, ExecutionEnvironment } from '@solera/protocol'
+import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
 import { removeEmptyFile } from '../confined/confined.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import type { ContainerProject } from '../project-containers.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
@@ -83,15 +84,8 @@ export function confinedMounts(
   return mounts
 }
 
-/** Ce que les pods d'environnement lisent d'un projet. */
-export interface PodProject {
-  id: string
-  workspacePath: string
-  /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. */
-  memoryLimit?: number | null
-  /** Les services docker-compose d'une session confinée (ADR 0001, #380) ; absent : partagés, le défaut d'un projet. */
-  confinedServices?: ConfinedServices
-}
+/** Ce que les pods d'environnement lisent d'un projet : le projet commun aux deux moteurs. */
+export type PodProject = ContainerProject
 
 /** Ce qu'il faut pour créer le pod d'une session ou d'un terminal confiné. */
 export interface EphemeralPodSpec {

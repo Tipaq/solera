@@ -1,19 +1,19 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, MessagesSquare, X } from 'lucide-react'
+import { Activity, MessagesSquare } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
-import { cx, IconButton, Menu, MenuItem, MenuSeparator } from '@solera/ui'
+import { cx, Dialog, EmptyLine, Menu, MenuItem, MenuSeparator } from '@solera/ui'
 import type { LiveConversation } from '../../lib/activity'
 import { conversationPath } from '../../lib/conversation-route'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import type { ForYouRequest } from '../../lib/for-you'
 import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
+import { rowDotState } from '../chat/Signals'
 import { ForYouItem, ForYouSettled } from './ForYouItem'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /** Les quatre filtres de la modale, dans l'ordre de ce qu'ils réclament. */
 export type ActivityFilter = 'forYou' | 'unread' | 'running' | 'all'
@@ -111,127 +111,120 @@ export function ActivityDialog({
   const empty = requests.length === 0 && sessions.length === 0 && !settled
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            onCloseAutoFocus()
-          }}
-          /* Le gabarit de dialogue du §9 : feuille en bas au doigt, boîte centrée au large. */
-          className="surface fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-xl border border-line shadow-pop sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[min(672px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
-        >
-          <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-4 pb-3">
-            <div>
-              <Dialog.Title className="flex items-center gap-2 text-heading font-semibold">
-                <Activity size={16} className="text-ink-faint" />{t('shell.overview.overview')}
-              </Dialog.Title>
-              <Dialog.Description className="mt-1 text-xs text-ink-faint">{t('shell.overview.scope')}</Dialog.Description>
-            </div>
-            <Dialog.Close asChild><IconButton label={t('common.close')}><X size={16} /></IconButton></Dialog.Close>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-4 pb-3">
-            {filters.map((entry) => (
-              <button
-                key={entry.value}
-                type="button"
-                onClick={() => onFilter(entry.value)}
-                aria-pressed={filter === entry.value}
-                className={cx(
-                  'flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors pointer-coarse:h-11',
-                  filter === entry.value
-                    ? 'bg-accent-wash font-medium text-ink'
-                    : 'text-ink-soft hover:bg-surface-high hover:text-ink',
-                )}
-              >
-                {entry.label}
-                <span className={cx(
-                  'tabular-nums',
-                  entry.tone === 'caution' && entry.count > 0 ? 'text-caution' : 'text-ink-faint',
-                )}>
-                  {entry.count}
-                </span>
-              </button>
-            ))}
-            {/* Le filtre par projet, à part : il croise les quatre autres au lieu de
-                s'y ajouter comme un cinquième. */}
-            <span className="ml-auto">
-              <Menu
-                trigger={
-                  <button
-                    type="button"
-                    className="flex h-8 items-center gap-2 rounded-md border border-line px-2.5 text-sm text-ink-soft transition-colors hover:bg-surface-high hover:text-ink pointer-coarse:h-11"
-                  >
-                    {selected ? <ProjectAvatar project={selected} className="size-3" /> : null}
-                    {selected?.name
-                      ?? (projectId === null ? t('destination.none') : t('shell.overview.allProjects'))}
-                  </button>
-                }
-              >
-                <MenuItem onSelect={() => onProjectId(undefined)}>{t('shell.overview.allProjects')}</MenuItem>
-                <MenuSeparator />
-                <MenuItem icon={<MessagesSquare size={14} />} onSelect={() => onProjectId(null)}>
-                  {t('destination.none')}
-                </MenuItem>
-                {projects.map((project) => (
-                  <MenuItem
-                    key={project.id}
-                    icon={<ProjectAvatar project={project} className="size-3" />}
-                    onSelect={() => onProjectId(project.id)}
-                  >
-                    {project.name}
-                  </MenuItem>
-                ))}
-              </Menu>
-            </span>
-          </div>
-
-          <div className="min-h-0 overflow-y-auto p-2">
-            {empty ? (
-              <p role="status" className="px-2 py-8 text-center text-sm text-ink-faint">
-                {t(filter === 'forYou' ? 'forYou.empty'
-                  : filter === 'running' ? 'shell.activity.empty.running'
-                    : filter === 'unread' ? 'shell.activity.empty.unread' : 'shell.overview.quiet')}
-              </p>
-            ) : (
-              <ul className="divide-y divide-line/50">
-                {requests.map((entry, index) => (
-                  <SettledBefore
-                    key={entry.key}
-                    settled={settled}
-                    index={index}
-                    verdict={settled ? verdicts[settled.entry.key] : undefined}
-                  >
-                    <ForYouItem
-                      entry={entry}
-                      project={projectOf(entry.projectId)}
-                      open={expanded === entry.key}
-                      onToggle={() => onExpanded(expanded === entry.key ? null : entry.key)}
-                      onOpenThread={() => onNavigate()}
-                      threadPath={conversationPath({ id: entry.conversationId, projectId: entry.projectId })}
-                      onVerdict={(verdict) => setVerdicts((current) => ({ ...current, [entry.key]: verdict }))}
-                    />
-                  </SettledBefore>
-                ))}
-                {settled && settled.index >= requests.length && (filter === 'forYou' || filter === 'all')
-                  ? <ForYouSettled entry={settled.entry} verdict={verdicts[settled.entry.key]} />
-                  : null}
-                {sessions.map((entry) => (
-                  <SessionRow
-                    key={entry.conversation.id}
-                    entry={entry}
-                    project={projectOf(entry.conversation.projectId)}
-                    onNavigate={onNavigate}
-                  />
-                ))}
-              </ul>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault()
+        onCloseAutoFocus()
+      }}
+      title={
+        <span className="flex items-center gap-2">
+          <Activity size={16} className="text-ink-faint" />{t('shell.overview.overview')}
+        </span>
+      }
+      description={t('shell.overview.scope')}
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-4 py-3">
+        {filters.map((entry) => (
+          <button
+            key={entry.value}
+            type="button"
+            onClick={() => onFilter(entry.value)}
+            aria-pressed={filter === entry.value}
+            className={cx(
+              'flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors pointer-coarse:h-11',
+              filter === entry.value
+                ? 'bg-accent-wash font-medium text-ink'
+                : 'text-ink-soft hover:bg-surface-high hover:text-ink',
             )}
+          >
+            {entry.label}
+            <span className={cx(
+              'tabular-nums',
+              entry.tone === 'caution' && entry.count > 0 ? 'text-caution' : 'text-ink-faint',
+            )}>
+              {entry.count}
+            </span>
+          </button>
+        ))}
+        {/* Le filtre par projet, à part : il croise les quatre autres au lieu de
+            s'y ajouter comme un cinquième. */}
+        <span className="ml-auto">
+          <Menu
+            trigger={
+              <button
+                type="button"
+                className="flex h-8 items-center gap-2 rounded-md border border-line px-2.5 text-sm text-ink-soft transition-colors hover:bg-surface-high hover:text-ink pointer-coarse:h-11"
+              >
+                {selected ? <ProjectAvatar project={selected} className="size-3" /> : null}
+                {selected?.name
+                  ?? (projectId === null ? t('destination.none') : t('shell.overview.allProjects'))}
+              </button>
+            }
+          >
+            <MenuItem onSelect={() => onProjectId(undefined)}>{t('shell.overview.allProjects')}</MenuItem>
+            <MenuSeparator />
+            <MenuItem icon={<MessagesSquare size={14} />} onSelect={() => onProjectId(null)}>
+              {t('destination.none')}
+            </MenuItem>
+            {projects.map((project) => (
+              <MenuItem
+                key={project.id}
+                icon={<ProjectAvatar project={project} className="size-3" />}
+                onSelect={() => onProjectId(project.id)}
+              >
+                {project.name}
+              </MenuItem>
+            ))}
+          </Menu>
+        </span>
+      </div>
+
+      <div className="min-h-0 overflow-y-auto p-2">
+        {empty ? (
+          <div role="status">
+            <EmptyLine className="justify-center px-2 py-8">
+              {t(filter === 'forYou' ? 'forYou.empty'
+                : filter === 'running' ? 'shell.activity.empty.running'
+                  : filter === 'unread' ? 'shell.activity.empty.unread' : 'shell.overview.quiet')}
+            </EmptyLine>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        ) : (
+          <ul className="divide-y divide-line/50">
+            {requests.map((entry, index) => (
+              <SettledBefore
+                key={entry.key}
+                settled={settled}
+                index={index}
+                verdict={settled ? verdicts[settled.entry.key] : undefined}
+              >
+                <ForYouItem
+                  entry={entry}
+                  project={projectOf(entry.projectId)}
+                  open={expanded === entry.key}
+                  onToggle={() => onExpanded(expanded === entry.key ? null : entry.key)}
+                  onOpenThread={() => onNavigate()}
+                  threadPath={conversationPath({ id: entry.conversationId, projectId: entry.projectId })}
+                  onVerdict={(verdict) => setVerdicts((current) => ({ ...current, [entry.key]: verdict }))}
+                />
+              </SettledBefore>
+            ))}
+            {settled && settled.index >= requests.length && (filter === 'forYou' || filter === 'all')
+              ? <ForYouSettled entry={settled.entry} verdict={verdicts[settled.entry.key]} />
+              : null}
+            {sessions.map((entry) => (
+              <SessionRow
+                key={entry.conversation.id}
+                entry={entry}
+                project={projectOf(entry.conversation.projectId)}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </Dialog>
   )
 }
 
@@ -310,7 +303,7 @@ function SessionRow({ entry, project, onNavigate }: {
     : entry.status === 'error' ? t('shell.overview.error')
       : entry.status === 'interrupted' ? t('shell.overview.interrupted')
         : entry.settledAt ? t('shell.overview.done') : null
-  const state = threadState({ status: entry.status, busy: entry.running, unread: entry.unread })
+  const dot = rowDotState(threadState({ status: entry.status, busy: entry.running, unread: entry.unread }))
 
   return (
     <li>
@@ -326,6 +319,8 @@ function SessionRow({ entry, project, onNavigate }: {
         <span className={cx('min-w-0 flex-1 truncate text-sm text-ink', entry.unread && 'font-medium')}>
           {entry.conversation.title}
         </span>
+        {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
+        {entry.unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
         <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-xs text-ink-soft sm:flex">
           <ProjectAvatar project={project} className="size-3" />
           <span className="truncate">
@@ -336,11 +331,11 @@ function SessionRow({ entry, project, onNavigate }: {
           </span>
         </span>
         <span className="w-12 shrink-0 text-right text-meta tabular-nums text-ink-faint">
-          {shortAge(entry.settledAt || entry.conversation.updatedAt)}
+          {formatAge(entry.settledAt || entry.conversation.updatedAt)}
         </span>
         {/* Le point dit l'état en couleur ; le texte, plus précis, reste ce qu'entend un
             lecteur d'écran. */}
-        {state ? <StateDot state={state} labelled={!label} /> : null}
+        {dot ? <SessionStateDot state={dot} labelled={!label} /> : null}
         {label ? <span className="sr-only">{label}</span> : null}
       </NavLink>
     </li>

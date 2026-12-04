@@ -2,17 +2,19 @@ import { Archive, ArchiveRestore, CheckSquare, ChevronDown, Columns3, FolderTree
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { AgentKind } from '@solera/protocol'
-import { Banner, Button, ConfirmDialog, IconButton, SegmentedControl, cx } from '@solera/ui'
+import { Banner, Button, ConfirmDialog, EmptyLine, IconButton, InlineLoading, SegmentedControl, cx } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../components/AgentIcon'
 import { useGuardedArchive } from '../components/ArchiveRequestsDialog'
 import { AskInbox } from '../components/inbox/AskInbox'
 import { PlaceBand } from '../components/places/PlaceShell'
 import { ProjectGroupHeader, ProjectPip } from '../components/places/ProjectPip'
 import { SectionTitle } from '../components/places/SectionTitle'
-import { STATE_WORD, SessionLine, SessionStateDot } from '../components/sessions/SessionLine'
+import { SessionLine } from '../components/sessions/SessionLine'
+import { SessionStateDot, sessionWord } from '../components/sessions/SessionState'
 import { DrawerLayer } from '../components/shell/Drawer'
 import { FilterChip, OneLineToolbar, ToolbarSearch, toolbarButtonClass } from '../components/toolbar/OneLineToolbar'
 import { DisplayMenu, FilterMenu, MenuCheck, MenuHeading, MenuSegment, type ViewOption } from '../components/toolbar/ToolbarMenus'
+import { useParamWriter } from '../lib/address'
 import { useArchiveConversation, useDeleteConversation, usePinConversation } from '../lib/conversations'
 import { DetailSurfaceContext } from '../lib/detail-surface'
 import { toggled } from '../lib/filters'
@@ -99,7 +101,8 @@ const COLUMN_LIMIT = 30
 export function SessionsPage() {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const query = useMemo(() => readSessionQuery(params), [params])
   const [view, setView] = useView<View>('sessions', null, VIEW_KEYS)
   const { rows, projects, pending } = useSessionRows()
@@ -108,18 +111,12 @@ export function SessionsPage() {
   // Tenu ici et non dans les colonnes : « Tout » ne coche que ce qu'elles montrent.
   const [unfolded, setUnfolded] = useState<ReadonlySet<StateColumn>>(() => new Set())
 
-  /**
-   * Une retouche de la page, réécrite dans l'adresse sans entrée d'historique.
-   *
-   * Elle part de l'adresse courante et non de celle du dernier rendu, que garde aussi
-   * la forme fonctionnelle de `setParams` : deux coches d'affilée, avant que la page ait
-   * suivi la première, l'effaceraient sinon.
-   */
-  const change = (edit: (current: SessionQuery) => Partial<SessionQuery>) => {
-    const latest = new URLSearchParams(window.location.search)
-    const current = readSessionQuery(latest)
-    setParams(writeSessionQuery(latest, { ...current, ...edit(current) }), { replace: true })
-  }
+  /** Une retouche de la page, réécrite dans l'adresse sans entrée d'historique. */
+  const change = (edit: (current: SessionQuery) => Partial<SessionQuery>) =>
+    write((latest) => {
+      const current = readSessionQuery(latest)
+      return writeSessionQuery(latest, { ...current, ...edit(current) })
+    }, { replace: true })
   const update = (patch: Partial<SessionQuery>) => change(() => patch)
   const filter = (edit: (current: SessionFilters) => Partial<SessionFilters>) =>
     change((current) => ({ filters: { ...current.filters, ...edit(current.filters) } }))
@@ -147,7 +144,7 @@ export function SessionsPage() {
       </FilterChip>
     )),
     ...[...filters.states].map((state) => (
-      <FilterChip key={`s-${state}`} onClear={() => filter((current) => ({ states: toggled(current.states, state) }))}>{t(STATE_WORD[state])}</FilterChip>
+      <FilterChip key={`s-${state}`} onClear={() => filter((current) => ({ states: toggled(current.states, state) }))}>{t(sessionWord(state))}</FilterChip>
     )),
     ...[...filters.agents].map((agent) => (
       <FilterChip key={`a-${agent}`} onClear={() => filter((current) => ({ agents: toggled(current.agents, agent) }))}>{AGENT_LABELS[agent]}</FilterChip>
@@ -200,8 +197,8 @@ export function SessionsPage() {
           aside={counted((row) => row.state === state)}
         >
           <span className="inline-flex items-center gap-1.5">
-            <SessionStateDot state={state} />
-            {t(STATE_WORD[state])}
+            <SessionStateDot state={state} labelled={false} size="md" />
+            {t(sessionWord(state))}
           </span>
         </MenuCheck>
       ))}
@@ -250,13 +247,11 @@ export function SessionsPage() {
     </DisplayMenu>
   )
 
-  const empty = pending
-    ? t('sessionsPage.empty.loading')
-    : filtered > 0 || query.search.trim()
-      ? t('sessionsPage.empty.noMatch')
-      : query.scope === 'archivees'
-        ? t('sessionsPage.empty.noArchived')
-        : t('sessionsPage.empty.none')
+  const empty = filtered > 0 || query.search.trim()
+    ? t('sessionsPage.empty.noMatch')
+    : query.scope === 'archivees'
+      ? t('sessionsPage.empty.noArchived')
+      : t('sessionsPage.empty.none')
 
   const fold = (key: string) => setFolded((current) => toggled(current, key))
 
@@ -309,7 +304,7 @@ export function SessionsPage() {
               {selection.failure ? <Banner>{selection.failure}</Banner> : null}
               {view === 'liste' && query.scope === 'actives' && !selection.on ? <AskInbox items={inbox} /> : null}
               {shown.length === 0 ? (
-                <p className="text-sm text-ink-faint">{empty}</p>
+                pending ? <InlineLoading>{t('sessionsPage.empty.loading')}</InlineLoading> : <EmptyLine>{empty}</EmptyLine>
               ) : view === 'etat' ? (
                 <StateColumns rows={shown} selection={selection.lines} unfolded={unfolded} onUnfold={(key) => setUnfolded((current) => toggled(current, key))} />
               ) : view === 'projet' ? (
@@ -559,7 +554,7 @@ function StateColumns({ rows, selection, unfolded, onUnfold }: {
           <section key={column.key} className="flex min-w-0 flex-col">
             <SectionTitle size="group" count={column.rows.length}>{t(COLUMN[column.key])}</SectionTitle>
             {column.rows.length === 0 ? (
-              <p className="py-2 text-xs text-ink-faint">{t('sessionsPage.empty.column')}</p>
+              <EmptyLine className="py-2">{t('sessionsPage.empty.column')}</EmptyLine>
             ) : (
               <ul className="flex flex-col divide-y divide-line border-y border-line">
                 {(all ? column.rows : column.rows.slice(0, COLUMN_LIMIT)).map((row) => <SessionLine key={row.id} row={row} compact {...selectionProps(row, selection)} />)}

@@ -5,7 +5,8 @@ import { Markdown } from '../components/chat/Markdown'
 import { Badge, Banner, Button, Card, CardBody, CardHeader, ConfirmDialog } from '@solera/ui'
 import { api } from '../lib/api'
 import { useDesktopUpdate, type DesktopUpdates } from '../lib/desktop-updates'
-import { locale, useTranslate, type MessageKey } from '../lib/i18n'
+import { formatDate, formatTimestamp } from '../lib/format'
+import { useTranslate, type MessageKey } from '../lib/i18n'
 import { useCurrentUser } from '../lib/session'
 import { useUpdateOnboarding, useUserSettings } from '../lib/user-settings'
 import {
@@ -123,7 +124,7 @@ export function AboutSection() {
             <dt className="text-ink-faint">{t('about.build')}</dt>
             <dd>
               <time dateTime={__BUILD_TIME__}>
-                {new Date(__BUILD_TIME__).toLocaleString(locale())}
+                {formatTimestamp(__BUILD_TIME__)}
               </time>
             </dd>
           </dl>
@@ -199,7 +200,7 @@ export function AboutSection() {
                     rel="noreferrer"
                     className="flex shrink-0 items-center gap-1 text-xs text-ink-faint hover:text-ink"
                   >
-                    {new Date(release.publishedAt).toLocaleDateString(locale())}
+                    {formatDate(release.publishedAt)}
                     <ExternalLink size={14} />
                   </a>
                 </header>

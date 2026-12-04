@@ -1,10 +1,12 @@
-import { GitCommitHorizontal, Loader, MessagesSquare } from 'lucide-react'
+import { GitCommitHorizontal, MessagesSquare } from 'lucide-react'
 import type { BlameLineDto, DiffFileDto } from '@solera/protocol'
 import { useTranslate, pluralOf } from '../../../lib/i18n'
-import { relativeDate, shortAge } from '../../../lib/dates'
+import { formatAge } from '../../../lib/format'
+import { relativeDate } from '../../../lib/dates'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, cx } from '@solera/ui'
+import { Banner, InlineLoading, PanelEmpty, PanelLoading, SegmentedControl, cx } from '@solera/ui'
 import { useBlame, useFileHistory } from './queries'
+import { splitPath } from '../../../lib/paths'
 
 /**
  * L'historique d'un fichier, et son blâme **par fil** (planche T12).
@@ -64,8 +66,7 @@ export function HistoryView({
     )
   }
 
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const folder = path.slice(0, path.lastIndexOf('/') + 1)
+  const { dir, name } = splitPath(path)
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -73,17 +74,25 @@ export function HistoryView({
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="truncate text-xs font-medium text-ink">{name}</span>
           <span className="hidden truncate text-micro text-ink-faint @min-[28rem]:inline">
-            {folder}
+            {dir && `${dir}/`}
           </span>
         </div>
-        <Tab on={!blame} onClick={() => onBlame(false)} label={t('git.history.commits')} />
-        <Tab on={blame} onClick={() => onBlame(true)} label={t('git.history.blame')} />
+        <SegmentedControl
+          label={t('git.history.view')}
+          value={blame ? 'blame' : 'commits'}
+          segments={[
+            { value: 'commits', label: t('git.history.commits') },
+            { value: 'blame', label: t('git.history.blame') },
+          ]}
+          onChange={(view) => onBlame(view === 'blame')}
+          className="shrink-0"
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {!blame ? (
           <>
-            {history.isPending ? <Loading /> : null}
+            {history.isPending ? <PanelLoading>{t('changes.diff.loading')}</PanelLoading> : null}
             {history.error ? (
               <div className="p-2">
                 <Banner>{t('git.history.error')}</Banner>
@@ -92,7 +101,7 @@ export function HistoryView({
 
             {history.data?.commits ? (
               <p className="px-2.5 pt-2 pb-1 text-micro font-semibold tracking-wide text-ink-soft uppercase">
-                {t(pluralOf(history.data.threads) === 'one' ? 'git.history.countOne' : 'git.history.count', {
+                {t(`git.history.count.${pluralOf(history.data.threads)}`, {
                   commits: history.data.commits.length,
                   threads: history.data.threads,
                 })}
@@ -117,13 +126,13 @@ export function HistoryView({
                   title={relativeDate(commit.ts)}
                   className="shrink-0 text-micro text-ink-faint tabular-nums"
                 >
-                  {shortAge(commit.ts)}
+                  {formatAge(commit.ts)}
                 </span>
               </div>
             ))}
 
             {history.data && history.data.commits?.length === 0 ? (
-              <p className="px-2.5 py-3 text-xs text-ink-faint">{t('git.history.empty')}</p>
+              <PanelEmpty>{t('git.history.empty')}</PanelEmpty>
             ) : null}
             {history.data?.truncated ? (
               <p className="px-2.5 py-2 text-meta text-caution">{t('git.history.truncated')}</p>
@@ -131,7 +140,7 @@ export function HistoryView({
           </>
         ) : (
           <>
-            {lines.isPending ? <Loading /> : null}
+            {lines.isPending ? <InlineLoading className="px-2.5 py-2">{t('changes.diff.loading')}</InlineLoading> : null}
             {lines.error ? (
               <div className="p-2">
                 <Banner>{t('git.history.blameError')}</Banner>
@@ -228,31 +237,5 @@ function Thread({
       <MessagesSquare size={11} className="shrink-0" />
       <span className="truncate">{thread.title}</span>
     </button>
-  )
-}
-
-function Tab({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={on}
-      className={cx(
-        'shrink-0 rounded-md px-2 py-1 text-micro font-medium',
-        on ? 'bg-accent text-on-accent' : 'text-ink-faint hover:bg-surface-high hover:text-ink',
-      )}
-    >
-      {label}
-    </button>
-  )
-}
-
-function Loading() {
-  const t = useTranslate()
-  return (
-    <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-      <Loader size={11} className="animate-spin" />
-      {t('changes.diff.loading')}
-    </p>
   )
 }

@@ -1,14 +1,14 @@
-import { conversations, projects } from '@solera/db'
+import { conversations } from '@solera/db'
 import type { ProjectBackgroundDto, ProjectBackgroundTaskDto, ServiceKind } from '@solera/protocol'
 import { and, asc, eq, gt } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { bashCommand } from '../../events/bash-command.js'
 import type { EventLog } from '../../events/event-log.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import { summarizeCommandText } from '../../services/command-line.js'
 import { processOrigins } from '../../services/origins.js'
 import { serviceProcessScanner } from '../../services/processes.js'
 import type { AppContext } from '../context.js'
-import { notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
 /** Ce qu'il faut d'une entrée de `GET /api/services` pour la reconnaître. */
@@ -45,10 +45,7 @@ export function registerProjectBackgroundRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
 
-    const project = ctx.db.select().from(projects).where(eq(projects.id, id)).get()
-    if (!project || (project.ownerId !== user.id && project.visibility !== 'shared')) {
-      throw notFound('project_not_found', 'Project not found.')
-    }
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select({ id: conversations.id, title: conversations.title, agent: conversations.agent })
@@ -78,7 +75,7 @@ export function registerProjectBackgroundRoutes(
 function defaultScan(ctx: AppContext): ScanBackgroundProcesses {
   return async () => {
     if (process.platform !== 'linux') return null
-    const scanned = await serviceProcessScanner(processOrigins(ctx.config.paths.data)).scan()
+    const scanned = await serviceProcessScanner(processOrigins(ctx.config.paths.processOrigins)).scan()
     return scanned.map((entry) => ({
       id: entry.id, kind: entry.kind, conversationId: entry.origin?.conversationId ?? null,
       command: entry.command, startedAt: entry.startedAt,

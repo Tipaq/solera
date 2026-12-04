@@ -20,6 +20,7 @@ import {
   taskSteerBodySchema,
   type TaskEventsPageDto,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import type { WebhookService } from '../../webhooks/service.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import { createConversation } from '../../conversations/create.js'
@@ -102,7 +103,7 @@ export function registerTaskRoutes(
    * Un prompt suffit : le CLI, le modèle et l'effort viennent du jeton, du projet ou
    * des défauts du CLI, dans cet ordre.
    */
-  app.post('/api/v1/projects/:id/tasks', async (request, reply) => {
+  app.post('/api/v1/projects/:id/tasks', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const { token, user } = requireScope(request, 'tasks:write')
     const { id } = request.params as { id: string }
     const body = createTaskBodySchema.parse(request.body)
@@ -377,37 +378,7 @@ export function registerTaskRoutes(
     // référence `users.id`, et un jeton emprunte l'identité de son propriétaire sans en
     // créer une seconde. Le marqueur d'origine de la tâche dit déjà qu'un agent pilote.
     const decidedBy = user.id
-    let resolved: boolean
-    switch (body.kind) {
-      case 'permission':
-        resolved = sessions.resolvePermission(id, requestId, {
-          decision: body.decision,
-          scope: body.scope,
-          decidedBy,
-        })
-        break
-      case 'question':
-        resolved = await sessions.answerQuestion(id, requestId, {
-          status: body.status,
-          answers: body.answers,
-          decidedBy,
-        })
-        break
-      case 'plan':
-        resolved = sessions.reviewPlan(id, requestId, {
-          decision: body.decision,
-          followUpMode: body.followUpMode,
-          decidedBy,
-        })
-        break
-      case 'elicitation':
-        resolved = sessions.resolveElicitation(id, requestId, {
-          action: body.action,
-          content: body.content,
-          decidedBy,
-        })
-        break
-    }
+    const resolved = await sessions.reply(id, requestId, body, decidedBy)
 
     if (!resolved) {
       // Le journal la dit ouverte mais le runner est mort entre-temps : même langage

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,6 +17,7 @@ import {
   scheduledTasks,
   users,
   worktrees,
+  type Db,
 } from '@solera/db'
 import {
   CHECK_SKIP_EXIT_CODE,
@@ -33,7 +34,7 @@ import {
   type ScheduledTaskDto,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { TaskScheduler, buildRunPrompt } from '../src/scheduler/task-scheduler.js'
 import { runCheck } from '../src/scheduler/check.js'
@@ -48,8 +49,16 @@ import { Environments } from '../src/environments/environments.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { WorktreeCleanup } from '../src/worktrees/cleanup.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 const MINUTE = 60_000
+
+/** `schedule_task` tel que l'appelle une session du projet, par la route MCP du serveur. */
+async function scheduleTask(t: TestContext, db: Db, dbPath: string, requests: AgentRequests) {
+  const { app, tokens } = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
+  return (from: string, args: object) =>
+    mcpClient(app, tokens.issue(from, sessionScope({ conversationId: from, projectId: 'project' }))).call('schedule_task', args)
+}
 
 async function harness(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-scheduled-tasks-'))
@@ -97,7 +106,7 @@ async function harness(t: TestContext) {
     }),
   } as unknown as AgentRegistry
   const config = {
-    paths: { worktrees: join(dir, 'worktrees'), data: join(dir, 'data'), threads: join(dir, 'threads') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), threads: join(dir, 'threads') },
     server: { publicUrl: 'https://solera.example/' },
     vault: { path: '' },
   } as unknown as Config
@@ -105,7 +114,7 @@ async function harness(t: TestContext) {
   const scheduler = new TaskScheduler({ db, config }, sessions, registry, log)
   // Le vrai nettoyage du chantier, sans terminal ouvert : c'est par lui qu'un tir rend son arbre (#249).
   const noTerminals = { underCwd: () => [], close: () => undefined } as unknown as TerminalManager
-  scheduler.setCleanup(new WorktreeCleanup(db, join(dir, 'data'), new WorktreeStatusService(db, log, async () => []), noTerminals, sessions))
+  scheduler.setCleanup(new WorktreeCleanup(db, join(dir, 'data', 'process-origins'), new WorktreeStatusService(db, log, async () => []), noTerminals, sessions))
 
   const task = (cadence: ScheduleCadence, overlapPolicy: ScheduleOverlapPolicy = 'skip', maxDurationMinutes = 30) =>
     createScheduledTask(
@@ -341,21 +350,7 @@ test('schedule_task creates a task from a session, within the agent guard rails'
   }).run()
   const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
 
-  const mcp = async (from: string, args: object) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: from },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'schedule_task', arguments: args } }) + '\n')
-    const deadline = Date.now() + 10000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 50))
-    }
-    child.kill()
-    return JSON.parse(stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
+  const mcp = await scheduleTask(t, db, dbPath, requests)
 
   const created = await mcp('parent', { name: 'Veille des CLI', prompt: 'Sonde les binaires.', cron: '0 9 * * 1' })
   assert.equal(created.isError, undefined, created.content[0]?.text)
@@ -589,22 +584,9 @@ test('schedule_task can propose a check, which waits for the user', async (t) =>
     createdAt: 1, updatedAt: Date.now(),
   }).run()
   const requests = new AgentRequests({ db, config }, sessions, registry)
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-    env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'parent' },
+  const result = await (await scheduleTask(t, db, dbPath, requests))('parent', {
+    name: 'Veille Codex', prompt: 'Analyse {{check_output}}', cron: '0 9 * * *', check_script: 'set -e\r\nnpm view @openai/codex version',
   })
-  let stdout = ''
-  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-  child.stdin.write(JSON.stringify({
-    jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'schedule_task', arguments: { name: 'Veille Codex', prompt: 'Analyse {{check_output}}', cron: '0 9 * * *', check_script: 'set -e\r\nnpm view @openai/codex version' } },
-  }) + '\n')
-  const deadline = Date.now() + 10000
-  while (!stdout.includes('\n') && Date.now() < deadline) {
-    await requests.sweep()
-    await new Promise((done) => setTimeout(done, 50))
-  }
-  child.kill()
-  const result = JSON.parse(stdout).result as { content: { text: string }[]; isError?: boolean }
   assert.equal(result.isError, undefined, result.content[0]?.text)
   assert.match(result.content[0]!.text, /attend la validation/)
   const row = db.select().from(scheduledTasks).get()!
@@ -870,21 +852,8 @@ test('schedule_task creates an on-demand task, or one that runs in a new worktre
     createdAt: 1, updatedAt: Date.now(),
   }).run()
   const requests = new AgentRequests({ db, config }, sessions, registry, new EventLog(db))
-  const mcp = async (args: object) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'parent' },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'schedule_task', arguments: args } }) + '\n')
-    const deadline = Date.now() + 10000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 50))
-    }
-    child.kill()
-    return JSON.parse(stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
+  const schedule = await scheduleTask(t, db, dbPath, requests)
+  const mcp = (args: object) => schedule('parent', args)
 
   const onDemand = await mcp({ name: 'Revue', prompt: 'Relis la dernière PR.' })
   assert.equal(onDemand.isError, undefined, onDemand.content[0]?.text)

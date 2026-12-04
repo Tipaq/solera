@@ -2,11 +2,13 @@ import { ArrowRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { isOpen } from '../../lib/card-state'
 import { relativeDate } from '../../lib/dates'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { nextAction, nextActionText, type MilestoneEntry } from '../../lib/milestone-model'
 import { CardInfoButton } from '../cards/CardInfoButton'
 import { MaturityPill } from './MaturityPill'
 import { MaturitySteps } from './MaturitySteps'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Les jalons sans dates de l'horizon, en tuiles (HOR-11, HOR-12) : « Ensuite » et « Plus
@@ -23,7 +25,7 @@ export function WaveTiles({ projectId, entries }: { projectId: string; entries: 
         return (
           <li key={entry.card.id} className="min-w-0">
             <Link
-              to={`/p/${projectId}/timeline/${entry.card.number}`}
+              to={milestoneHref(projectId, entry.card.number)}
               className="flex h-full flex-col gap-2 rounded-xl border border-line p-3 transition-colors hover:border-line-strong"
             >
               <div className="flex items-center gap-2">
@@ -40,10 +42,7 @@ export function WaveTiles({ projectId, entries }: { projectId: string; entries: 
                 ) : null}
               </div>
               <p className="flex min-w-0 items-start gap-1 font-medium">
-                <span className="min-w-0 flex-1">
-                  <span className="mr-1 text-ink-faint tabular-nums">#{entry.card.number}</span>
-                  {entry.card.title}
-                </span>
+                <CardLabel wrap number={entry.card.number} title={entry.card.title} className="min-w-0 flex-1" />
                 <CardInfoButton card={entry.card} />
               </p>
               <MaturitySteps maturity={entry.maturity} />

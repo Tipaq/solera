@@ -4,7 +4,7 @@ import type { ProjectActionDto, ScheduledRunDto, ScheduledTaskDto } from '@soler
 import type { MessageKey, MessageParams } from '../../web/src/lib/i18n/index.js'
 
 const { fromAction, fromTask } = await import('../../web/src/lib/automations.js')
-const { actionsTabPath, overviewActionsOf, overviewLine } = await import('../../web/src/lib/overview-actions.js')
+const { overviewActionsOf, overviewLine } = await import('../../web/src/lib/overview-actions.js')
 const { en } = await import('../../web/src/lib/i18n/catalog-en.js')
 const { fr } = await import('../../web/src/lib/i18n/catalog-fr.js')
 
@@ -163,9 +163,4 @@ test('overviewLine : un passage d’agent en cours mène à sa session, ou à so
   })
   const without = fromTask(task({ runs: [agentRun('checking', null)] }))
   assert.deepEqual(overviewLine(without, 'p1', NOW, t).gesture, { kind: 'detail', to: '/p/p1/actions?action=t-t1' })
-})
-
-test('actionsTabPath : l’onglet, ou une action précise', () => {
-  assert.equal(actionsTabPath('p1'), '/p/p1/actions')
-  assert.equal(actionsTabPath('p1', 'a-x y'), '/p/p1/actions?action=a-x%20y')
 })

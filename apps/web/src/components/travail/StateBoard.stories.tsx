@@ -24,8 +24,8 @@ function tree(branch: string, over: Partial<TreeFields> = {}): TreeRow {
 }
 
 const TREES = {
-  travail: tree('feat/179-travail-par-etat', { sessions: [{ id: 'c1', title: 'Par état', agent: 'claude', tone: 'running' }] }),
-  graphe: tree('feat/178-travail-graphe', { sessions: [{ id: 'c2', title: 'Graphe', agent: 'codex', tone: 'running' }] }),
+  travail: tree('feat/179-travail-par-etat', { sessions: [{ id: 'c1', title: 'Par état', agent: 'claude', tone: 'working' }] }),
+  graphe: tree('feat/178-travail-graphe', { sessions: [{ id: 'c2', title: 'Graphe', agent: 'codex', tone: 'working' }] }),
   barre: tree('feat/162-barre-outils', { pr: { number: 140, url: null, state: 'ready' } }),
   root: tree('main', { root: true, id: null, state: 'root', key: 'root' }),
 }
@@ -63,7 +63,7 @@ const INBOX: InboxItem[] = [
     since: NOW - 12 * MINUTE, milestone: { number: 157, title: 'Socle commun', to: '/p/p1/timeline/157' }, cardNumber: 163,
     threadPath: '/p/p1/c/s-a', request: null, canDecide: true,
   },
-  { kind: 'light', key: 'c-158', tone: 'review-card', title: 'Comptes d’onglet à trois tons', project: null, projectId: 'p1', number: 158, to: '/p/p1/board?carte=158', external: false, since: NOW - 3 * HOUR },
+  { kind: 'light', key: 'c-158', tone: 'review-card', title: 'Comptes d’onglet à trois tons', project: null, projectId: 'p1', number: 158, to: '/p/p1/board?fiche=158', external: false, since: NOW - 3 * HOUR },
 ]
 
 function Board({ inbox = INBOX, rows = ROWS }: { inbox?: InboxItem[]; rows?: ActivityRow[] }) {

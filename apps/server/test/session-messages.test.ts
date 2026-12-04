@@ -4,13 +4,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { FastifyBaseLogger } from 'fastify'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, projects, runMigrations, sessionMessages, users } from '@solera/db'
 import { formatSessionMessage, parseSessionMessage } from '@solera/protocol'
-import type { SessionManager } from '../src/sessions/session-manager.js'
+import type { SessionManager, StatusBroadcast } from '../src/sessions/session-manager.js'
 import { SessionRelay } from '../src/sessions/session-relay.js'
 import { EventLog } from '../src/events/event-log.js'
+import { ServerBus } from '../src/events/server-bus.js'
+import { postSessionMessage, watchSession } from '../src/sessions/messages.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 type Status = 'idle' | 'running' | 'awaiting_input' | 'interrupted' | 'error'
 
@@ -32,16 +36,6 @@ async function harness(t: TestContext) {
       createdAt: 1, updatedAt: Date.now(),
     }).run()
 
-  const mcp = (from: string, name: string, args: object) => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: from },
-      encoding: 'utf8', timeout: 10000,
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n',
-    })
-    assert.equal(run.status, 0, run.stderr)
-    return JSON.parse(run.stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
-
   // Le gestionnaire factice ne retient que les gestes du relais.
   const calls: { kind: 'steer' | 'send'; to: string; text: string }[] = []
   let steerWorks = true
@@ -54,15 +48,19 @@ async function harness(t: TestContext) {
     async sendMessage(to: string, _id: string, text: string) {
       calls.push({ kind: 'send', to, text })
     },
+    statusBus: new ServerBus(),
   } as unknown as SessionManager
   const log = new EventLog(db)
+  const { app, tokens } = await mcpApp(t, db, dbPath, undefined, undefined, { bus: sessions.statusBus, log })
+  const mcp = (from: string, name: string, args: object) =>
+    mcpClient(app, tokens.issue(from, sessionScope({ conversationId: from, projectId: 'project' }))).call(name, args)
   const relay = new SessionRelay(db, sessions, log)
   const journal = (id: string) => log.read(id, 0, 1000).map((entry) => entry.event)
   const setStatus = (id: string, status: Status) =>
     db.update(conversations).set({ status }).where(eq(conversations.id, id)).run()
 
   return {
-    db, dir, conversation, mcp, relay, calls, journal, setStatus,
+    db, dir, conversation, mcp, relay, sessions, calls, journal, setStatus,
     setSteer: (value: boolean) => { steerWorks = value },
   }
 }
@@ -72,10 +70,10 @@ test('send_session_message refuses what it cannot deliver', async (t) => {
   conversation('a', 'running')
   conversation('foreign', 'idle', 'elsewhere')
 
-  assert.equal(mcp('a', 'send_session_message', { to: 'a', body: 'moi' }).isError, true)
-  assert.equal(mcp('a', 'send_session_message', { to: 'foreign', body: 'hors projet' }).isError, true)
-  assert.equal(mcp('a', 'send_session_message', { to: 'nobody', body: 'x' }).isError, true)
-  assert.equal(mcp('a', 'send_session_message', { to: 'foreign', body: 'x'.repeat(5000) }).isError, true)
+  assert.equal((await mcp('a', 'send_session_message', { to: 'a', body: 'moi' })).isError, true)
+  assert.equal((await mcp('a', 'send_session_message', { to: 'foreign', body: 'hors projet' })).isError, true)
+  assert.equal((await mcp('a', 'send_session_message', { to: 'nobody', body: 'x' })).isError, true)
+  assert.equal((await mcp('a', 'send_session_message', { to: 'foreign', body: 'x'.repeat(5000) })).isError, true)
 })
 
 test('a message is steered into a running session, and the reply wakes the idle sender', async (t) => {
@@ -83,7 +81,7 @@ test('a message is steered into a running session, and the reply wakes the idle 
   conversation('a', 'idle')
   conversation('b', 'running')
 
-  const sent = mcp('a', 'send_session_message', { to: 'b', body: 'Je touche à `schema.ts`, ne le modifie pas.' })
+  const sent = await mcp('a', 'send_session_message', { to: 'b', body: 'Je touche à `schema.ts`, ne le modifie pas.' })
   assert.ok(!sent.isError, sent.content[0].text)
   await relay.sweep()
 
@@ -99,7 +97,7 @@ test('a message is steered into a running session, and the reply wakes the idle 
     body: 'Je touche à `schema.ts`, ne le modifie pas.',
   })
 
-  mcp('b', 'send_session_message', { to: 'a', body: 'Compris.', reply_to: first.id })
+  await mcp('b', 'send_session_message', { to: 'a', body: 'Compris.', reply_to: first.id })
   await relay.sweep()
   assert.equal(calls[1].kind, 'send')
   assert.equal(calls[1].to, 'a')
@@ -110,7 +108,7 @@ test('a message is steered into a running session, and the reply wakes the idle 
   await relay.sweep()
   assert.equal(calls.length, 2)
 
-  const history = mcp('a', 'read_session_messages', {}).content[0].text
+  const history = (await mcp('a', 'read_session_messages', {})).content[0].text
   assert.match(history, /envoyé à b/)
   assert.match(history, /reçu de b/)
 })
@@ -120,14 +118,14 @@ test('wakes are capped, held messages show in the thread once, and the tool read
   conversation('a', 'idle')
   conversation('b', 'idle')
 
-  for (let i = 0; i < 6; i++) mcp('a', 'send_session_message', { to: 'b', body: `message ${i}` })
+  for (let i = 0; i < 6; i++) await mcp('a', 'send_session_message', { to: 'b', body: `message ${i}` })
   await relay.sweep()
   assert.equal(calls.length, 6)
 
   // L'expéditeur l'apprend à l'envoi, pas après coup.
-  const warned = mcp('a', 'send_session_message', { to: 'b', body: 'message 6' }).content[0].text
+  const warned = (await mcp('a', 'send_session_message', { to: 'b', body: 'message 6' })).content[0].text
   assert.match(warned, /ne la relancera pas/)
-  mcp('a', 'send_session_message', { to: 'b', body: 'message 7' })
+  await mcp('a', 'send_session_message', { to: 'b', body: 'message 7' })
   await relay.sweep()
   await relay.sweep()
 
@@ -135,7 +133,7 @@ test('wakes are capped, held messages show in the thread once, and the tool read
   const held = journal('b').filter((event) => event.type === 'session_message.held')
   assert.equal(held.length, 2, 'announced once, however many sweeps')
 
-  const inbox = mcp('b', 'read_session_messages', { with: 'a' }).content[0].text
+  const inbox = (await mcp('b', 'read_session_messages', { with: 'a' })).content[0].text
   assert.match(inbox, /message 7/)
   assert.equal(db.select().from(sessionMessages).all().filter((row) => row.deliveredAt === null).length, 0)
 
@@ -183,7 +181,7 @@ test('a broadcast reaches only the sessions at work, and never wakes one', async
   conversation('c', 'running')
   conversation('idle', 'idle')
 
-  const reply = mcp('a', 'broadcast_session_message', { body: 'Je redémarre Solera dans 2 min.' }).content[0].text
+  const reply = (await mcp('a', 'send_session_message', { to: 'all', body: 'Je redémarre Solera dans 2 min.' })).content[0].text
   assert.match(reply, /2 session/)
   // `c` a fini entre l'annonce et la remise.
   setStatus('c', 'idle')
@@ -205,9 +203,9 @@ test('notify_when_done wakes the watcher with the last word of the finished sess
     blocks: [{ type: 'text', text: 'Migration finie, `schema.ts` est libre.' }],
   })
 
-  assert.match(mcp('watcher', 'notify_when_done', { session: 'resting' }).content[0].text, /rien à attendre/)
-  assert.match(mcp('watcher', 'notify_when_done', { session: 'target' }).content[0].text, /Surveillance posée/)
-  assert.match(mcp('watcher', 'notify_when_done', { session: 'target' }).content[0].text, /déjà posée/)
+  assert.match((await mcp('watcher', 'notify_when_done', { session: 'resting' })).content[0].text, /rien à attendre/)
+  assert.match((await mcp('watcher', 'notify_when_done', { session: 'target' })).content[0].text, /Surveillance posée/)
+  assert.match((await mcp('watcher', 'notify_when_done', { session: 'target' })).content[0].text, /déjà posée/)
 
   await relay.sweep()
   assert.equal(calls.length, 0, 'still working')
@@ -235,7 +233,7 @@ test('list_sessions tells the branch and the dirty files of each tree', async (t
   conversation('a', 'idle')
   conversation('b', 'running')
 
-  const listed = mcp('a', 'list_sessions', {}).content[0].text
+  const listed = (await mcp('a', 'list_sessions', {})).content[0].text
   assert.match(listed, /branche feature\/coord, \d+ fichier\(s\) modifié\(s\)/)
 })
 
@@ -264,7 +262,7 @@ test('a steer that misses the turn falls back to an ordinary message', async (t)
   conversation('b', 'running')
   setSteer(false)
 
-  mcp('a', 'send_session_message', { to: 'b', body: 'ping' })
+  await mcp('a', 'send_session_message', { to: 'b', body: 'ping' })
   await relay.sweep()
   assert.equal(calls.length, 1)
   assert.equal(calls[0].kind, 'send')
@@ -280,4 +278,46 @@ test('the envelope survives quotes and a body that quotes the tag', () => {
   assert.deepEqual(parseSessionMessage(formatSessionMessage(envelope)), envelope)
   assert.equal(parseSessionMessage('Un message ordinaire'), null)
   assert.equal(parseSessionMessage('<solera-session-message from="x">\nsans fermeture'), null)
+})
+
+/** Attend qu'une condition tienne, le temps que le relais réagisse à un signal. */
+async function until(condition: () => boolean, ms = 2000) {
+  const deadline = Date.now() + ms
+  while (!condition() && Date.now() < deadline) await new Promise((done) => setTimeout(done, 5))
+  assert.ok(condition(), 'le relais n a pas réagi')
+}
+
+test('the relay delivers on events, without a sweep of its own', async (t) => {
+  const { db, conversation, relay, sessions, calls, setStatus } = await harness(t)
+  conversation('a', 'idle')
+  conversation('b', 'running')
+  conversation('c', 'running')
+  relay.start({ warn() {} } as unknown as FastifyBaseLogger)
+  t.after(() => relay.stop())
+  const status = (conversationId: string, value: Status) => {
+    setStatus(conversationId, value)
+    sessions.statusBus.emit('status', { conversationId, status: value, background: 0, loops: 0 } as StatusBroadcast)
+  }
+
+  // Un dépôt, et le message part aussitôt.
+  postSessionMessage(db, { projectId: 'project', from: 'a', to: 'b', body: 'Je prends schema.ts.' })
+  await until(() => calls.length === 1)
+  assert.equal(calls[0]!.kind, 'steer')
+
+  // Une issue de demande attend que sa session travaille : le statut la libère.
+  postSessionMessage(db, { projectId: 'project', from: 'a', to: 'a', body: 'Rangement accepté.', kind: 'outcome' })
+  await new Promise((done) => setTimeout(done, 50))
+  assert.equal(calls.length, 1)
+  status('a', 'running')
+  await until(() => calls.length === 2)
+  assert.deepEqual([calls[1]!.kind, calls[1]!.to], ['steer', 'a'])
+
+  // Une surveillance se déclenche quand la cible finit, sans autre signal que son statut.
+  assert.equal(watchSession(db, { projectId: 'project', watcher: 'b', target: 'c' }), true)
+  await new Promise((done) => setTimeout(done, 50))
+  assert.equal(calls.length, 2)
+  status('c', 'idle')
+  await until(() => calls.length === 3)
+  assert.equal(parseSessionMessage(calls[2]!.text)?.kind, 'done')
+  assert.equal(db.select().from(sessionMessages).all().filter((row) => row.deliveredAt === null).length, 0)
 })

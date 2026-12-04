@@ -11,7 +11,6 @@ import {
   GitPullRequest,
   Layers,
   Link2,
-  Loader,
   MessageSquareText,
   Play,
   Plus,
@@ -21,8 +20,9 @@ import {
 } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CARD_COLUMNS, type CardDto, type CardLinkDto, type ConversationStatus } from '@solera/protocol'
+import { CARD_COLUMNS, type CardDto, type CardLinkDto } from '@solera/protocol'
 import {
+  Checkbox,
   Menu,
   MenuItem,
   PanelEmpty,
@@ -30,11 +30,11 @@ import {
   PanelNotice,
   PanelStatusIcon,
   PanelToolbar,
+  Spinner,
   cx,
   panelGestureClass,
   panelRowClass,
   panelToolClass,
-  type StatusTone,
 } from '@solera/ui'
 import { useLiveConversations } from '../../lib/activity'
 import { recentNotes } from '../../lib/card-sheet'
@@ -42,10 +42,11 @@ import { isLate, isOpen, type StatusOf } from '../../lib/card-state'
 import { useCardNotes, useCardSubtasks, useCards, useCreateCard, useMoveCard } from '../../lib/cards'
 import type { ChatItem } from '../../lib/chat-fold'
 import { useAllConversations, useAttachCard } from '../../lib/conversations'
-import { elapsed, relativeDate } from '../../lib/dates'
-import { PR_TONE } from '../../lib/code-model'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { conversationPath } from '../../lib/conversation-route'
-import { useTranslate } from '../../lib/i18n'
+import { milestoneHref, newSessionHref } from '../../lib/hrefs'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { beaconOf, beaconProgress, beaconWaves, currentWave } from '../../lib/milestone-beacon'
 import { useLiveCardStatuses, useMilestones } from '../../lib/milestones'
 import { setPanelTab } from '../../lib/panel'
@@ -70,6 +71,10 @@ import { ColumnDot } from '../board/ColumnDot'
 import { columnLabel } from '../board/columns'
 import { CardSheet } from '../cards/CardSheet'
 import { AskInbox } from '../inbox/AskInbox'
+import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
+import { statusState } from '../../lib/session-state'
+import { PrStateWord, prTone } from '../project/PrBadge'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Ce que la vue lit de la session, tenu par la page de la conversation. */
 export interface ProjectPaneSession {
@@ -98,8 +103,8 @@ type ReportFailure = (message: string) => void
  * - *Projet* : ce qui t'attend, le jalon en cours, les autres sessions actives, les
  *   cartes prêtes à partir, et les vues du projet.
  *
- * Une carte ouverte s'empile dans le panneau (« ‹ Projet ») : c'est la fiche sur place
- * (#199), jamais un second tiroir.
+ * Une carte ouverte s'empile dans le panneau, `←` en tête pour revenir : c'est sa fiche
+ * (#343), la même qu'ailleurs, jamais un second tiroir.
  */
 export const ProjectPane = memo(function ProjectPane({
   projectId,
@@ -132,6 +137,7 @@ export const ProjectPane = memo(function ProjectPane({
           back={t('panel.project.title')}
           onClose={() => setStack(null)}
           onSelect={setStack}
+          currentConversationId={conversationId}
         />
       </div>
     )
@@ -185,13 +191,6 @@ function Live() {
   )
 }
 
-/** L'état d'une session en mots et en point, dans une ligne. */
-const SESSION_DOT: Partial<Record<ConversationStatus, StatusTone>> = {
-  running: 'accent',
-  awaiting_input: 'caution',
-  error: 'critical',
-}
-
 /* -------------------------------------------------------------- la session ---- */
 
 function SessionView({ projectId, conversationId, session, cards, current, statusOf, loading, failed, retry, onOpen, fail }: {
@@ -224,7 +223,7 @@ function SessionView({ projectId, conversationId, session, cards, current, statu
           {t('panel.project.loadError')}
         </PanelEmpty>
       ) : current ? (
-        <SessionCard card={current} projectId={projectId} conversationId={conversationId} statusOf={statusOf} onOpen={onOpen} fail={fail} />
+        <CurrentCard card={current} projectId={projectId} conversationId={conversationId} statusOf={statusOf} onOpen={onOpen} fail={fail} />
       ) : session.card ? (
         <CardGone projectId={projectId} conversationId={conversationId} fail={fail} />
       ) : (
@@ -248,7 +247,7 @@ function ActivityRow({ session }: { session: ProjectPaneSession }) {
   return (
     <div className="flex h-11 items-center gap-2.5 border-b border-line px-3 md:h-9" role="status">
       {session.running
-        ? <Loader size={13} className="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden />
+        ? <Spinner size={13} tone="accent" />
         : <span aria-hidden className="ml-1 size-2 shrink-0 rounded-full bg-line-strong" />}
       <span className="min-w-0 flex-1 truncate text-xs text-ink-soft">
         <span className="font-medium text-ink">{session.running ? t('panel.project.running') : t('panel.project.idle')}</span>
@@ -339,8 +338,7 @@ function NoCard({ projectId, conversationId, session, cards, fail }: {
       {suggestion ? (
         <div className={panelRowClass}>
           <PanelStatusIcon icon={<SquareKanban size={14} aria-hidden />} dot="accent" />
-          <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{suggestion.card.number}</span>
-          <span className="min-w-0 flex-1 truncate text-sm text-ink">{suggestion.card.title}</span>
+          <CardLabel number={suggestion.card.number} title={suggestion.card.title} className="flex-1 text-sm text-ink" />
           <span className="hidden shrink-0 text-xs text-ink-faint @min-[22rem]:inline">{t('panel.project.cited', { count: suggestion.mentions })}</span>
           <button type="button" disabled={busy} onClick={() => attachTo(suggestion.card.id)} className={cx(panelGestureClass, 'shrink-0 text-accent')}>
             {t('panel.project.attachNumber', { number: suggestion.card.number })}
@@ -409,7 +407,7 @@ function BranchBlock({ projectId, conversationId }: { projectId: string; convers
   const checks = pr ? pullRequestChecks(pr) : null
   const facts = [
     [tree.ahead > 0 ? `↑${tree.ahead}` : '', tree.behind > 0 ? `↓${tree.behind}` : ''].filter(Boolean).join(' '),
-    dirty > 0 ? t(dirty > 1 ? 'panel.project.dirty.many' : 'panel.project.dirty.one', { count: dirty }) : '',
+    dirty > 0 ? t(`panel.project.dirty.${pluralOf(dirty)}`, { count: dirty }) : '',
     tree.conflicts ? t('panel.project.conflict') : '',
   ].filter(Boolean).join(' · ')
   return (
@@ -423,11 +421,11 @@ function BranchBlock({ projectId, conversationId }: { projectId: string; convers
       </button>
       {pr ? (
         <a href={pr.url} target="_blank" rel="noreferrer" className={panelRowClass}>
-          <PanelStatusIcon icon={<GitPullRequest size={14} aria-hidden />} dot={PR_TONE[pr.state]} />
+          <PanelStatusIcon icon={<GitPullRequest size={14} aria-hidden />} dot={prTone(pr.state)} />
           <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{pr.number}</span>
           <span className="min-w-0 flex-1 truncate text-sm text-ink">{pr.title}</span>
-          <span className={cx('shrink-0 text-xs', pr.state === 'failing' ? 'text-critical' : 'text-ink-faint')}>
-            {t(`code.pr.${pr.state}`)}
+          <span className="shrink-0 text-xs text-ink-faint">
+            <PrStateWord state={pr.state} />
             {checks ? ` · ${checks.passed}/${checks.total}` : ''}
           </span>
           <ArrowUpRight size={13} aria-hidden className="shrink-0 text-ink-faint opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
@@ -445,7 +443,7 @@ function BranchBlock({ projectId, conversationId }: { projectId: string; convers
  * La carte de la session, à plat (PPR-4) : ses faits et ses gestes, puis ses sous-tâches,
  * ses dépendances, ses sessions, ses notes. Le détail complet est la fiche, en pile.
  */
-function SessionCard({ card, projectId, conversationId, statusOf, onOpen, fail }: {
+function CurrentCard({ card, projectId, conversationId, statusOf, onOpen, fail }: {
   card: CardDto
   projectId: string
   conversationId: string
@@ -463,15 +461,14 @@ function SessionCard({ card, projectId, conversationId, statusOf, onOpen, fail }
     <>
       <section aria-label={t('panel.project.card')} className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5">
         <button type="button" onClick={() => onOpen(card.number)} className="flex min-w-0 items-baseline gap-1.5 text-left hover:text-accent">
-          <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{card.number}</span>
-          <span className="min-w-0 text-sm font-medium text-ink">{card.title}</span>
+          <CardLabel wrap number={card.number} title={card.title} className="min-w-0 text-sm font-medium text-ink" />
         </button>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
           <span className="inline-flex items-center gap-1.5"><ColumnDot column={card.column} />{columnLabel(card.column)}</span>
           {card.parent ? (
-            <button type="button" onClick={() => navigate(`/p/${projectId}/timeline/${card.parent!.number}`)} className="inline-flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
+            <button type="button" onClick={() => navigate(milestoneHref(projectId, card.parent!.number))} className="inline-flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
               <Flag size={12} aria-hidden className="shrink-0 text-ink-faint" />
-              <span className="truncate">#{card.parent.number} {card.parent.title}</span>
+              <CardLabel number={card.parent.number} title={card.parent.title} />
             </button>
           ) : null}
           {card.dueAt !== null ? (
@@ -533,16 +530,14 @@ function Subtasks({ card, projectId, fail }: { card: CardDto; projectId: string;
       <ul>
         {subtasks.map((task) => (
           <li key={task.index}>
-            <label className="flex min-h-9 cursor-pointer items-start gap-2.5 px-3 py-1.5 hover:bg-surface-high/50 pointer-coarse:min-h-11">
-              <input
-                type="checkbox"
-                checked={task.checked}
-                disabled={pending}
-                onChange={(event) => check(task, event.target.checked, () => fail(t('panel.project.subtaskError')))}
-                className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
-              />
-              <span className={cx('min-w-0 text-sm', task.checked ? 'text-ink-faint line-through' : 'text-ink')}>{task.label}</span>
-            </label>
+            <Checkbox
+              checked={task.checked}
+              disabled={pending}
+              onCheckedChange={(checked) => check(task, checked, () => fail(t('panel.project.subtaskError')))}
+              className={cx('px-3 py-2 text-sm hover:bg-surface-high/50 pointer-coarse:py-3', task.checked ? 'text-ink-faint line-through' : 'text-ink')}
+            >
+              {task.label}
+            </Checkbox>
           </li>
         ))}
       </ul>
@@ -567,8 +562,7 @@ function Dependencies({ card, onOpen }: { card: CardDto; onOpen: (number: number
             <button type="button" onClick={() => onOpen(link.number)} className={panelRowClass}>
               <span className="w-20 shrink-0 truncate text-xs text-ink-faint">{t(`panel.project.relation.${relation}`)}</span>
               <ColumnDot column={link.column} />
-              <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{link.number}</span>
-              <span className={cx('min-w-0 flex-1 truncate text-sm', isOpen(link) ? 'text-ink' : 'text-ink-faint line-through')}>{link.title}</span>
+              <CardLabel number={link.number} title={link.title} className="flex-1 text-sm" titleClassName={isOpen(link) ? 'text-ink' : 'text-ink-faint line-through'} />
             </button>
           </li>
         ))}
@@ -589,14 +583,13 @@ function CardSessions({ card, projectId, statusOf }: { card: CardDto; projectId:
       <ul>
         {sessions.map((entry) => {
           const status = statusOf(entry)
+          const state = statusState(status)
           return (
             <li key={entry.id}>
               <button type="button" onClick={() => navigate(conversationPath({ id: entry.id, projectId }))} className={panelRowClass}>
-                <PanelStatusIcon icon={<AgentIcon agent={entry.agent} size={14} decorative />} dot={SESSION_DOT[status]} pulse={status === 'running'} />
+                <PanelStatusIcon icon={<AgentIcon agent={entry.agent} size={14} decorative />} dot={sessionTone(state)} pulse={sessionPulses(state)} />
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{entry.title}</span>
-                <span className={cx('shrink-0 text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                  {t(`panel.project.status.${status}`)}
-                </span>
+                <SessionStateWord state={state} status={status} className="shrink-0 text-xs" />
               </button>
             </li>
           )
@@ -630,7 +623,7 @@ function Notes({ card, onOpen }: { card: CardDto; onOpen: () => void }) {
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="line-clamp-2 text-sm text-ink">{note.body}</span>
               <span className="text-xs text-ink-faint">
-                {note.author.kind === 'agent' ? note.author.conversationTitle || t('panel.project.agent') : note.author.name} · {elapsed(note.createdAt)}
+                {note.author.kind === 'agent' ? note.author.conversationTitle || t('panel.project.agent') : note.author.name} · {formatAge(note.createdAt)}
               </span>
             </span>
           </li>
@@ -706,7 +699,7 @@ function CurrentMilestone({ projectId, current }: { projectId: string; current: 
   return (
     <section aria-label={t('panel.project.milestone')}>
       <PanelGroup title={t('panel.project.milestone')} aside={<span className="tabular-nums text-ink-faint">{progress.done}/{progress.total}</span>} />
-      <button type="button" onClick={() => navigate(`/p/${projectId}/timeline/${milestone.card.number}`)} className={panelRowClass}>
+      <button type="button" onClick={() => navigate(milestoneHref(projectId, milestone.card.number))} className={panelRowClass}>
         <PanelStatusIcon icon={<Flag size={14} aria-hidden />} dot={milestone.maturity === 'launched' ? 'accent' : undefined} />
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{milestone.card.title}</span>
         <ArrowUpRight size={13} aria-hidden className="shrink-0 text-ink-faint opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
@@ -744,12 +737,10 @@ function OtherSessions({ projectId, conversationId }: { projectId: string; conve
           {rows.slice(0, 6).map((row) => (
             <li key={row.id}>
               <button type="button" onClick={() => navigate(conversationPath({ id: row.id, projectId }))} className={panelRowClass}>
-                <PanelStatusIcon icon={<AgentIcon agent={row.agent} size={14} decorative />} dot={row.awaiting ? 'caution' : 'accent'} pulse={!row.awaiting} />
+                <PanelStatusIcon icon={<AgentIcon agent={row.agent} size={14} decorative />} dot={sessionTone(row.state)} pulse={sessionPulses(row.state)} />
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{row.title}</span>
                 {row.card !== null ? <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{row.card}</span> : null}
-                <span className={cx('shrink-0 text-xs', row.awaiting ? 'text-caution' : 'text-ink-faint')}>
-                  {t(row.awaiting ? 'panel.project.status.awaiting_input' : 'panel.project.status.running')}
-                </span>
+                <SessionStateWord state={row.state} className="shrink-0 text-xs" />
               </button>
             </li>
           ))}
@@ -780,12 +771,11 @@ function ReadyCards({ projectId, cards, statusOf, onOpen }: {
             <li key={card.id} className={panelRowClass}>
               <button type="button" onClick={() => onOpen(card.number)} className="flex h-full min-w-0 flex-1 items-center gap-2.5 text-left">
                 <ColumnDot column={card.column} />
-                <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{card.number}</span>
-                <span className="min-w-0 flex-1 truncate text-sm text-ink">{card.title}</span>
+                <CardLabel number={card.number} title={card.title} className="flex-1 text-sm text-ink" />
               </button>
               <button
                 type="button"
-                onClick={() => navigate(`/p/${projectId}/c/new?card=${card.id}`)}
+                onClick={() => navigate(newSessionHref(projectId, { card: card.id }))}
                 className={cx(panelGestureClass, 'shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100')}
               >
                 <Play size={12} aria-hidden /> {t('panel.project.launch')}

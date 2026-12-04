@@ -261,7 +261,7 @@ test('jalons du menu : ceux des arbres et des branches, puis les cartes ouvertes
 })
 
 test('agents du menu : ceux des arbres et des sessions vivantes, une fois chacun', () => {
-  const trees = [tree({ sessions: [{ id: 's', title: 's', agent: 'codex', tone: 'running' }] })]
+  const trees = [tree({ sessions: [{ id: 's', title: 's', agent: 'codex', tone: 'working' }] })]
   assert.deepEqual(agentOptions(trees, [liveRow({ agent: 'claude' }), liveRow({ agent: 'codex' })]), ['codex', 'claude'])
 })
 
@@ -305,7 +305,7 @@ test('index : les arbres actifs, ce qui t’attend d’abord, puis le vivant, pu
   const clean = tree({ key: '/w/clean', id: 'w5', state: 'merged', ahead: 0, unmergedCommits: false })
   const gone = tree({ key: '/w/gone', id: 'w6', state: 'missing' })
   // Une session vivante vaut « maintenant » : l'arbre passe avant le plus récent.
-  const busy = tree({ key: '/w/busy', id: 'w7', lastUsedAt: NOW - 6 * DAY, sessions: [{ id: 'r', title: 'r', agent: 'claude', tone: 'running' }] })
+  const busy = tree({ key: '/w/busy', id: 'w7', lastUsedAt: NOW - 6 * DAY, sessions: [{ id: 'r', title: 'r', agent: 'claude', tone: 'working' }] })
   const all = [root, old, recent, waiting, clean, gone, busy]
   assert.deepEqual(indexTrees(all, false).map((entry) => entry.key), ['/w/ask', '/w/busy', '/w/new', '/w/old', 'root'])
   assert.deepEqual(indexTrees(all, true).map((entry) => entry.key), ['/w/ask', '/w/busy', '/w/new', '/w/old', 'root', '/w/clean', '/w/gone'])

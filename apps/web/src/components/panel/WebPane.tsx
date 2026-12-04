@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowRight, BookOpen, Container, ExternalLink, Globe, Loader, MonitorPlay, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Container, ExternalLink, Globe, MonitorPlay, RotateCw, X } from 'lucide-react'
 import { memo, Component, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { sanitizeReaderTree, type ReaderElement } from '@solera/protocol'
-import { Banner, Button, PanelToolbar, cx, panelGestureClass, panelToolClass } from '@solera/ui'
+import { Banner, Button, IconButton, InlineLoading, PanelToolbar, cx, iconButtonClass, panelToolClass } from '@solera/ui'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import {
   closeWeb,
@@ -16,8 +16,9 @@ import {
   useWebPage,
   useWebPane,
 } from '../../lib/web-pane'
-import { iconToolClass, toolbarFieldClass } from '../toolbar/OneLineToolbar'
+import { toolbarFieldClass } from '../toolbar/OneLineToolbar'
 import { ImageLightbox } from './ImageView'
+import { queryKeys } from '../../lib/query-keys'
 
 const MODE_LABELS = { reader: 'web.mode.reader', live: 'web.mode.live' } as const satisfies Record<string, MessageKey>
 
@@ -66,7 +67,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
 
   const reload = () => {
     if (pane.mode === 'live') setFrameKey((key) => key + 1)
-    void client.invalidateQueries({ queryKey: ['web-page', url] })
+    void client.invalidateQueries({ queryKey: queryKeys.webPage.ofUrl(url) })
   }
 
   /** Un lien de la page lue reste dans la vue ; avec une touche, il part au navigateur. */
@@ -103,17 +104,17 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
       {/* La barre d'adresse est la ligne d'outils commune : l'adresse y tient la place du
           titre, au format de la recherche ; les gestes à la hauteur des autres outils. */}
       <PanelToolbar>
-        <Gesture label={t('web.back')} disabled={pane.index === 0} onClick={() => stepWeb(scope, -1)}>
+        <IconButton type="button" size="tool" label={t('web.back')} disabled={pane.index === 0} onClick={() => stepWeb(scope, -1)}>
           <ArrowLeft size={15} />
-        </Gesture>
+        </IconButton>
         <span className="hidden @min-[24rem]:flex">
-          <Gesture label={t('web.forward')} disabled={pane.index >= pane.history.length - 1} onClick={() => stepWeb(scope, 1)}>
+          <IconButton type="button" size="tool" label={t('web.forward')} disabled={pane.index >= pane.history.length - 1} onClick={() => stepWeb(scope, 1)}>
             <ArrowRight size={15} />
-          </Gesture>
+          </IconButton>
         </span>
-        <Gesture label={t('web.reload')} onClick={reload}>
-          {page.isFetching ? <Loader size={14} className="animate-spin" /> : <RotateCw size={14} />}
-        </Gesture>
+        <IconButton type="button" size="tool" label={t('web.reload')} onClick={reload}>
+          <RotateCw size={14} className={cx(page.isFetching && 'animate-spin')} />
+        </IconButton>
         <form onSubmit={submit} className="min-w-0 flex-1">
           <label className={cx(toolbarFieldClass(), 'transition-colors')}>
             <Globe size={14} className="shrink-0" />
@@ -145,13 +146,13 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
           rel="noopener noreferrer"
           title={t('web.external')}
           aria-label={t('web.external')}
-          className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
+          className={iconButtonClass({ size: 'tool' })}
         >
           <ExternalLink size={14} />
         </a>
-        <Gesture label={t('web.close')} onClick={() => closeWeb(scope)}>
+        <IconButton type="button" size="tool" label={t('web.close')} onClick={() => closeWeb(scope)}>
           <X size={15} />
-        </Gesture>
+        </IconButton>
       </PanelToolbar>
 
       {forwarded ? (
@@ -208,10 +209,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto pb-safe">
           {page.isPending ? (
-            <p className="flex items-center gap-1.5 px-4 py-3 text-xs text-ink-faint">
-              <Loader size={11} className="animate-spin" />
-              {t('web.loading')}
-            </p>
+            <InlineLoading className="px-4 py-3">{t('web.loading')}</InlineLoading>
           ) : null}
           {page.error ? (
             <div className="flex flex-col gap-2 p-3">
@@ -249,31 +247,10 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
         </div>
       )}
 
-      {viewing ? <ImageLightbox src={viewing.src} name={viewing.name} onClose={() => setViewing(null)} /> : null}
+      {viewing ? <ImageLightbox src={viewing.src} name={viewing.name} onOpenChange={(open) => { if (!open) setViewing(null) }} /> : null}
     </div>
   )
 })
-
-/** Un geste de la ligne d'adresse, à la hauteur des autres outils (`Button size="sm"`). */
-function Gesture({ label, disabled, onClick, children }: {
-  label: string
-  disabled?: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={label}
-      aria-label={label}
-      className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
-    >
-      {children}
-    </button>
-  )
-}
 
 /**
  * Le texte lu, inséré nœud par nœud.

@@ -1,4 +1,4 @@
-import type { CommitTurnDto, ConversationStatus, GraphNodeDto, GraphRefDto, ThreadRefDto } from '@solera/protocol'
+import type { CommitTurnDto, GraphNodeDto, GraphRefDto, ThreadRefDto } from '@solera/protocol'
 import { statesOfTree, type BranchInfo, type CodeCard, type CodePr, type TreeRow } from './code-model'
 
 /**
@@ -157,15 +157,4 @@ export function linkedSessions({ turn, thread, candidates, tree, card }: LinkedI
   for (const entry of recent(tree)) push(entry.id, 'branch')
   for (const entry of recent(card)) push(entry.id, 'card')
   return out
-}
-
-export type SessionState = 'waiting' | 'error' | 'working' | 'done' | 'unknown'
-
-/** L'état d'une session, tel que le tiroir l'écrit : une interrompue attend qu'on la relance. */
-export function sessionStateOf(status: ConversationStatus | null): SessionState {
-  if (status === null) return 'unknown'
-  if (status === 'awaiting_input') return 'waiting'
-  if (status === 'error' || status === 'interrupted') return 'error'
-  if (status === 'running') return 'working'
-  return 'done'
 }

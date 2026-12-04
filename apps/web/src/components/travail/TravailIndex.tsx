@@ -1,17 +1,20 @@
 import { Cloud, GitBranch, Layers } from 'lucide-react'
 import { cx } from '@solera/ui'
-import { formatBytes, shortBranch, type BranchInfo, type TreeRow } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
-import { locale, useTranslate } from '../../lib/i18n'
+import { formatAge } from '../../lib/format'
+import { BEHIND_ALERT, type BranchInfo, type TreeRow } from '../../lib/code-model'
+import { useTranslate } from '../../lib/i18n'
 import { MilestoneChip } from '../code/MilestoneChip'
-import { BranchDot, REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
+import { BranchDot } from '../code/VerdictDot'
+import { DriftSigns } from '../code/DriftSigns'
+import { WorktreeLine } from '../code/WorktreeLine'
+import { PrBadge } from '../project/PrBadge'
+import { CardLabel } from '../cards/CardLabel'
 
 const ITEM = 'flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent'
 
 /**
  * L'index des arbres de Travail (`projet.md` T-3), en colonne à gauche : « Tous », un
- * arbre par ligne (son point de verdict, son nom, sa raison, sa taille), puis les
- * branches sans arbre.
+ * arbre par ligne compacte (`WorktreeLine`), puis les branches sans arbre.
  *
  * Deux usages, un seul dessin : en mode `filter` (« Par moment »), un clic restreint le
  * fil à l'élément, surligné tant qu'il est choisi ; en mode `scroll` (« Par arbre »), il
@@ -48,21 +51,16 @@ export function TravailIndex({
             <span className="text-xs text-ink-faint">{t(filtering ? 'travail.index.wholeThread' : 'travail.index.top')}</span>
           </button>
         </li>
-        {trees.map((tree) => {
-          const name = tree.branch ?? tree.name
-          return (
-            <li key={tree.key}>
-              <button type="button" onClick={() => onChoose(tree.key)} aria-current={current === tree.key ? 'true' : undefined} className={cx(ITEM, state(tree.key))} title={name}>
-                <VerdictDot verdict={tree.verdict} className="mt-1.5" />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className={cx('min-w-0 truncate font-mono text-sm', tree.root && 'font-semibold')}>{tree.root ? name : shortBranch(name)}</span>
-                  <span className={cx('min-w-0 truncate text-xs', REASON_TONE[tree.verdict])}>{verdictReason(t, tree.reason)}</span>
-                </span>
-                {tree.sizeBytes !== null ? <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatBytes(tree.sizeBytes, locale())}</span> : null}
-              </button>
-            </li>
-          )
-        })}
+        {trees.map((tree) => (
+          <li key={tree.key}>
+            <WorktreeLine
+              tree={tree}
+              density="compact"
+              open={{ onClick: () => onChoose(tree.key), current: current === tree.key }}
+              className={cx('rounded-md px-2 py-1.5 transition-colors', state(tree.key))}
+            />
+          </li>
+        ))}
         {branches.length > 0 ? (
           <li className="mt-2 flex items-center gap-1.5 border-t border-line px-2 pt-3 pb-1 text-meta font-medium tracking-wide text-ink-faint uppercase">
             <GitBranch size={11} aria-hidden /> {t('travail.index.branches')}
@@ -101,23 +99,19 @@ function IndexBranch({ branch, className, current, onClick }: { branch: BranchIn
           <span className="min-w-0 truncate font-mono text-sm">{branch.name}</span>
         </span>
         <span className="min-w-0 truncate text-xs text-ink-soft">
-          {branch.pr && branch.kind === 'pr' ? t('travail.index.pr', { number: branch.pr.number, state: t(`code.pr.${branch.pr.state}`) }) : t(`code.branchKind.${branch.kind}`)}
+          {branch.pr && branch.kind === 'pr' ? <PrBadge pr={branch.pr} /> : t(`code.branchKind.${branch.kind}`)}
         </span>
         {branch.card ? (
           <span className="flex min-w-0 items-center gap-1.5 text-micro text-ink-faint">
-            <span className="min-w-0 truncate">
-              #{branch.card.number} {branch.card.title}
-            </span>
+            <CardLabel number={branch.card.number} title={branch.card.title} />
             {branch.card.milestone ? <MilestoneChip milestone={branch.card.milestone} /> : null}
           </span>
         ) : null}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1 text-xs tabular-nums text-ink-faint">
-        {branch.lastCommitAt !== null ? <span>{shortAge(branch.lastCommitAt)}</span> : null}
+        {branch.lastCommitAt !== null ? <span>{formatAge(branch.lastCommitAt)}</span> : null}
         {branch.merged || branch.ahead === null ? null : (
-          <span>
-            ↑{branch.ahead} ↓{branch.behind ?? 0}
-          </span>
+          <DriftSigns ahead={branch.ahead} behind={branch.behind ?? 0} alert={BEHIND_ALERT.line} />
         )}
       </span>
     </button>

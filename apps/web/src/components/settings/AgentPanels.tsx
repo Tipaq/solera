@@ -1,5 +1,4 @@
 import { Check, Copy, Download, KeyRound, LogIn, RefreshCw } from 'lucide-react'
-import type { ReactNode } from 'react'
 import type { AgentAuthDto, AgentAvailabilityDto, AgentKind } from '@solera/protocol'
 import { Badge, Banner, Button, Card, CardBody, CardHeader } from '@solera/ui'
 import { useInstallAgent, versionMismatch } from '../../lib/agents'
@@ -7,6 +6,7 @@ import { useCopy } from '../../lib/clipboard'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { AGENT_LABELS } from '../AgentIcon'
 import { AgentInstallProgress, installProgress } from '../AgentInstallRow'
+import { Fact, FactList } from '../Facts'
 
 /**
  * Les deux premiers blocs d'un onglet de la section Agents : le CLI est-il là, et
@@ -58,15 +58,6 @@ function Pending() {
   )
 }
 
-/** Une paire intitulé-valeur, dans la grille des deux cartes. */
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-ink-faint">{label}</dt>
-      <dd className="min-w-0 break-words text-ink">{children}</dd>
-    </>
-  )
-}
 
 /**
  * Installation : la version présente face à celle que Solera vise, et de quoi poser
@@ -111,7 +102,7 @@ function InstallBody({ entry, pending, onInstall }: { entry: AgentAvailabilityDt
 
   return (
     <>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+      <FactList>
         <Fact label={t('settings.agents.install.state')}>
           {entry.installed ? (
             <Badge tone={mismatch ? 'caution' : 'positive'}>
@@ -130,7 +121,7 @@ function InstallBody({ entry, pending, onInstall }: { entry: AgentAvailabilityDt
             <code className="break-all font-mono text-xs">{entry.path}</code>
           </Fact>
         ) : null}
-      </dl>
+      </FactList>
       {!entry.installed ? <p className="text-sm text-ink-faint">{t('agent.install.missing', { label })}</p> : null}
       {mismatch ? <Banner tone="caution">{mismatch}</Banner> : null}
       {failed ? <Banner>{failed}</Banner> : null}
@@ -204,14 +195,14 @@ export function AgentAuthCard({
         {auth === undefined && !error ? (
           <Pending />
         ) : (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+          <FactList>
             <Fact label={t('settings.agents.auth.state')}>
               <Badge tone={status.tone}>{t(status.key)}</Badge>
             </Fact>
             {auth?.method ? <Fact label={t('settings.agents.auth.method')}>{auth.method}</Fact> : null}
             {auth?.plan ? <Fact label={t('settings.agents.auth.plan')}>{auth.plan}</Fact> : null}
             {auth?.identity ? <Fact label={t('settings.agents.auth.identity')}>{auth.identity}</Fact> : null}
-          </dl>
+          </FactList>
         )}
         {auth && auth.status !== 'ready' && onSignIn ? (
           <>

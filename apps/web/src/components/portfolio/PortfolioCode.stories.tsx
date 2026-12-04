@@ -41,9 +41,9 @@ function tree(project: ProjectDto, key: string, over: Partial<TreeFields>): Port
 const card = (number: number, title: string) => ({ id: `c${number}`, number, title, milestone: null, source: 'name' as const })
 
 const TREES: PortfolioTree[] = [
-  tree(nimbus, 'feat/903-schema-des-jalons', { sessions: [session('s1', 'running')], card: card(903, 'Bloc « Le code en cours »'), pr: { number: 212, url: null, state: 'checks' } }),
+  tree(nimbus, 'feat/903-schema-des-jalons', { sessions: [session('s1', 'working')], card: card(903, 'Bloc « Le code en cours »'), pr: { number: 212, url: null, state: 'checks' } }),
   tree(nimbus, 'feat/905-vue-horizon', { sessions: [session('s2', 'awaiting', 'codex')], card: card(905, 'Graphe de dépendances'), uncommitted: 6 }),
-  tree(atlas, 'feat/12-export-pdf', { sessions: [session('s3', 'running', 'grok')], pr: { number: 41, url: null, state: 'draft' } }),
+  tree(atlas, 'feat/12-export-pdf', { sessions: [session('s3', 'working', 'grok')], pr: { number: 41, url: null, state: 'draft' } }),
   tree(nimbus, 'root', { root: true, state: 'root', branch: 'main', uncommitted: 3, id: null }),
   tree(nimbus, 'fix/911-gantt-largeur', { pr: { number: 209, url: null, state: 'ready' } }),
   tree(atlas, 'feat/9-import-csv', { lastUsedAt: NOW - 21 * 24 * HOUR }),

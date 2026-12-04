@@ -1,7 +1,7 @@
 import { CheckCheck, Hand, Hourglass, Play, Sparkles } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import { gestureSections, openBlockers, type BoardCard } from '../../lib/board-model'
 import { cardDestinationHref } from '../../lib/card-destination'
 import type { StatusOf } from '../../lib/card-state'
@@ -94,7 +94,7 @@ function Section({
         {hint ? <span className="hidden text-xs text-ink-faint sm:inline">· {hint}</span> : null}
       </button>
       {!open ? null : entries.length === 0 ? (
-        <p className="text-xs text-ink-faint">{t('board.gesture.empty')}</p>
+        <EmptyLine>{t('board.gesture.empty')}</EmptyLine>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-2">
           {entries.map((entry) => (

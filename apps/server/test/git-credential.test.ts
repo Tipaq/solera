@@ -14,9 +14,10 @@ import {
   installCredentialLauncher,
 } from '../src/git-credential/helper.js'
 import { splitQuotedWords, upgradeCredentialHelpers, upgradeHelperList } from '../src/git-credential/migrate.js'
-import { GitCredentialStore } from '../src/git-credentials/store.js'
+import { GitCredentialStore } from '../src/git-credential/store.js'
 import { setCredentialHelper } from '../src/git.js'
 import { loadOrCreateKey } from '../src/secrets/cipher.js'
+import { dataPaths } from '../src/config.js'
 
 /** Un helper qui répond toujours le même identifiant, comme le ferait un trousseau. */
 const answering = (user: string) => `!f() { echo username=${user}; echo password=secret; }; f`
@@ -57,18 +58,18 @@ test("le helper de Solera passe devant ceux de la configuration globale, osxkeyc
   // Le clone : le dépôt n'existe pas encore, le helper passe par l'environnement.
   const bare = join(dir, 'bare')
   execFileSync('git', ['init', '-q', bare])
-  const env = { ...credentialEnv({ data: dir, database: join(dir, 'solera.db') } as never, 'owner'), GIT_CONFIG_VALUE_1: answering('solera') }
+  const env = { ...credentialEnv(dataPaths(dir), 'owner'), GIT_CONFIG_VALUE_1: answering('solera') }
   assert.equal(filledUser(bare, { ...outside, ...env }), 'solera')
 })
 
 /** Une instance de test : base migrée, clé, et un propriétaire avec un jeton pour github.com. */
 function instance(dir: string) {
-  const paths = { data: join(dir, 'data'), database: join(dir, 'data', 'solera.db') }
+  const paths = dataPaths(join(dir, 'data'))
   mkdirSync(paths.data, { recursive: true })
   const { db, sqlite } = openDatabase(paths.database)
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
   db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
-  new GitCredentialStore(db, loadOrCreateKey(paths.data)).put('owner', { host: 'github.com', username: 'x-access-token', token: 'ghp_test', forge: 'github', login: 'owner' })
+  new GitCredentialStore(db, loadOrCreateKey(paths.secretKey)).put('owner', { host: 'github.com', username: 'x-access-token', token: 'ghp_test', forge: 'github', login: 'owner' })
   sqlite.close()
   return paths
 }
@@ -111,7 +112,7 @@ test('le dépôt cloné ne référence que le lanceur, qui répond avec le jeton
 test('le lanceur réécrit suit le Node et la release du serveur qui démarre', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'solera-credential-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const paths = { data: dir, database: join(dir, 'solera.db') }
+  const paths = dataPaths(dir)
   const launcher = installCredentialLauncher(paths)
 
   // Ce qu'a laissé une version supprimée depuis : le lanceur le dit en une ligne, sans

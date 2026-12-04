@@ -6,12 +6,13 @@ import type {
   ProjectPullRequestListDto,
   WorktreeStatusListDto,
 } from '@solera/protocol'
-import type { SessionMarker, SessionSummary } from '../components/project/SessionRow'
+import type { SessionSummary } from '../components/project/SessionRow'
+import type { SessionState } from './session-state'
 import { useLiveConversations, type LiveConversation } from './activity'
 import { activityGroupOf, sessionPlaceOf, type ActivityGroup, type SessionPlace } from './activity-groups'
 import { useCards } from './cards'
 import { useAllConversations } from './conversations'
-import { shortAge } from './dates'
+import { formatAge } from './format'
 import { useTranslate } from './i18n'
 import { isOpenPullRequest, pullRequestFor, usePullRequests } from './pull-requests'
 import { requestSummary, type SessionRequest } from './session-request-summary'
@@ -23,7 +24,7 @@ import { useWorktreeStatuses } from './worktrees'
 export interface ActivityRow {
   entry: LiveConversation
   group: ActivityGroup
-  marker: SessionMarker
+  marker: SessionState
   summary: SessionSummary | null
   place: SessionPlace
   /** La PR de la branche de la session (#115) ; jamais pour la racine. */
@@ -116,11 +117,11 @@ export function activityRowsOf(
     .sort((a, b) => b.entry.conversation.updatedAt - a.entry.conversation.updatedAt)
 }
 
-export function markerOf(group: ActivityGroup, state: ReturnType<typeof threadState>): SessionMarker {
+export function markerOf(group: ActivityGroup, state: ReturnType<typeof threadState>): SessionState {
   if (group === 'asking') return state === 'broken' ? 'broken' : 'awaiting'
   if (group === 'running') return 'working'
   if (group === 'review') return 'review'
-  return state === 'unread' ? 'unread' : 'quiet'
+  return state === 'unread' ? 'unread' : 'done'
 }
 
 /**
@@ -136,11 +137,11 @@ function summaryOf(
 ): SessionSummary | null {
   if (request) {
     return {
-      text: t('projectActivity.row.asking', { age: shortAge(request.requestedAt), request: requestSummary(request, t) }),
+      text: t('projectActivity.row.asking', { age: formatAge(request.requestedAt), request: requestSummary(request, t) }),
       tone: 'caution',
     }
   }
-  if (state === 'awaiting') return { text: t('projectActivity.row.waiting', { age: shortAge(entry.since) }), tone: 'caution' }
+  if (state === 'awaiting') return { text: t('projectActivity.row.waiting', { age: formatAge(entry.since) }), tone: 'caution' }
   if (state === 'broken') {
     return {
       text: t(entry.status === 'interrupted' ? 'projectActivity.row.interrupted' : 'projectActivity.row.error'),

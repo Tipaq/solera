@@ -4,7 +4,7 @@ import { test } from 'node:test'
 // Le tiroir « Nouveau jalon » (carte #193, spec jalons CMP) : ce que les gestes permettent,
 // ce que la création écrit, et où mène l'affinage.
 const milestoneModule = await import('../../web/src/lib/new-milestone.js')
-const { ENTRY_STAGE, gestureBlock, milestoneDescription, milestoneHref, primaryIntent } = milestoneModule
+const { ENTRY_STAGE, gestureBlock, milestoneDescription, milestoneSessionHref, primaryIntent } = milestoneModule
 const { readBrief } = await import('../../web/src/lib/brief.js')
 
 const PROJECT = 'p1'
@@ -60,7 +60,7 @@ Pouvoir relire et répondre aux sessions sans réseau.
 test("« Affiner » mène au brouillon de découpage du jalon, le brief et ses pièces en premier message (CMP-14)", () => {
   const card = { id: 'c42', number: 42, refinement: null }
   const url = new URL(
-    milestoneHref(PROJECT, card, 'refine', { brief: BRIEF, cards: [{ number: 7, include: true }, { number: 9, include: false }], links: ['https://a.fr'] }),
+    milestoneSessionHref(PROJECT, card, 'refine', { brief: BRIEF, cards: [{ number: 7, include: true }, { number: 9, include: false }], links: ['https://a.fr'] }),
     'http://solera',
   )
   assert.equal(url.pathname, `/p/${PROJECT}/c/new`)
@@ -73,14 +73,14 @@ test("« Affiner » mène au brouillon de découpage du jalon, le brief et ses p
 })
 
 test('« Découper directement » demande le mode direct', () => {
-  const url = new URL(milestoneHref(PROJECT, { id: 'c42', number: 42, refinement: null }, 'split', { brief: 'Brief' }), 'http://solera')
+  const url = new URL(milestoneSessionHref(PROJECT, { id: 'c42', number: 42, refinement: null }, 'split', { brief: 'Brief' }), 'http://solera')
   assert.equal(url.searchParams.get('mode'), 'direct')
   assert.equal(url.searchParams.get('prompt'), '/affiner-un-jalon #42 --decouper\n\nBrief')
 })
 
 test("une session d'affinage qui existe déjà s'ouvre à la place du brouillon", () => {
   const card = { id: 'c42', number: 42, refinement: { conversationId: 'conv-1' } }
-  assert.equal(milestoneHref(PROJECT, card, 'split', { brief: 'Brief' }), `/p/${PROJECT}/c/conv-1`)
+  assert.equal(milestoneSessionHref(PROJECT, card, 'split', { brief: 'Brief' }), `/p/${PROJECT}/c/conv-1`)
 })
 
 test("la phrase de l'agent dans le pied, selon le geste et le brief (CMP-9, CMP-10)", () => {

@@ -4,17 +4,17 @@ import { NavLink } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { useLiveConversations, type LiveConversation } from '../lib/activity'
 import { conversationPath, useOpenConversationId } from '../lib/conversation-route'
-import { shortAge } from '../lib/dates'
 import { useDisplaySettings } from '../lib/display-settings'
 import { useForYou, type ForYouRequest } from '../lib/for-you'
-import { useTranslate } from '../lib/i18n'
-import { formatAgo } from '../lib/loops'
+import { pluralOf, useTranslate } from '../lib/i18n'
+import { formatAge, formatDuration } from '../lib/format'
 import { threadState } from '../lib/signals'
 import { ActivityDialog, activityGroups, entryFilter, type ActivityFilter } from './activity/ActivityDialog'
 import { accordText, forYouTitle } from './activity/ForYouItem'
 import { ProjectAvatar } from './ProjectAvatar'
-import { StateDot } from './chat/Signals'
-import { cx } from '@solera/ui'
+import { rowDotState } from './chat/Signals'
+import { EmptyLine, cx } from '@solera/ui'
+import { SessionStateDot } from './sessions/SessionState'
 
 /** Jamais plus, quelle que soit la hauteur : la colonne ne doit pas devenir la file. */
 const MAX_LINES = 7
@@ -115,8 +115,8 @@ export function SidebarActivity({
   }
   const navigate = () => { returnFocus.current = null; setOpen(false); onNavigate() }
   const more = [
-    restRequests > 0 ? t(restRequests > 1 ? 'forYou.more.requests.other' : 'forYou.more.requests.one', { count: restRequests }) : null,
-    restSessions > 0 ? t(restSessions > 1 ? 'forYou.more.sessions.other' : 'forYou.more.sessions.one', { count: restSessions }) : null,
+    restRequests > 0 ? t(`forYou.more.requests.${pluralOf(restRequests)}`, { count: restRequests }) : null,
+    restSessions > 0 ? t(`forYou.more.sessions.${pluralOf(restSessions)}`, { count: restSessions }) : null,
   ].filter(Boolean).join(' · ')
 
   return (
@@ -138,7 +138,7 @@ export function SidebarActivity({
           </span>
           {forYou.length > 0 ? (
             <span className="flex items-center gap-1 rounded-full bg-caution/12 px-1.5 py-px text-meta font-medium tabular-nums text-caution">
-              <StateDot state="awaiting" labelled={false} />
+              <SessionStateDot state="awaiting" labelled={false} />
               {/* Le chiffre est l'écriture visible du libellé qui suit : annoncé deux
                   fois, le bouton se lirait « Activité 2 2 pour toi ». */}
               <span aria-hidden>{forYou.length}</span>
@@ -147,7 +147,7 @@ export function SidebarActivity({
           ) : null}
           {display.activity && groups.running.length > 0 ? (
             <span className="flex items-center gap-1 rounded-full bg-accent-wash px-1.5 py-px text-meta font-medium tabular-nums text-accent">
-              <StateDot state="working" labelled={false} />
+              <SessionStateDot state="working" labelled={false} />
               <span aria-hidden>{groups.running.length}</span>
               <span className="sr-only">{t('shell.overview.runningCount', { count: groups.running.length })}</span>
             </span>
@@ -158,7 +158,7 @@ export function SidebarActivity({
         {coarse ? null : forYou.length === 0 && sessions.length === 0 ? (
           // `pl-9` hors de l'échelle courante, à dessein : 8 + 36 = 44 px, le départ des
           // textes de la colonne, sous le libellé de l'en-tête.
-          <p className="py-1.5 pr-2.5 pl-9 text-xs text-ink-faint">{t('shell.overview.quiet')}</p>
+          <EmptyLine className="py-1.5 pr-2.5 pl-9">{t('shell.overview.quiet')}</EmptyLine>
         ) : (
           <>
             {shownRequests.length > 0 ? (
@@ -193,7 +193,7 @@ export function SidebarActivity({
               >
                 <span className="flex w-4 shrink-0 justify-center"><Activity size={14} /></span>
                 <span className="min-w-0 flex-1 truncate">{t('forYou.more', { rest: more })}</span>
-                {restRequests > 0 ? <StateDot state="awaiting" labelled={false} /> : null}
+                {restRequests > 0 ? <SessionStateDot state="awaiting" labelled={false} /> : null}
               </button>
             ) : null}
           </>
@@ -267,10 +267,10 @@ function ForYouLine({ entry, project, onOpen }: {
   const t = useTranslate()
   const title = entry.tier === 'decision' ? forYouTitle(entry, t) : entry.conversationTitle
   const mark = entry.tier === 'blocked'
-    ? <StateDot state="awaiting" />
+    ? <SessionStateDot state="awaiting" />
     : entry.tier === 'decision'
       ? entry.awaiting.expiresAt !== null
-        ? <span className="shrink-0 text-meta tabular-nums text-ink-faint">{formatAgo(Math.max(0, entry.awaiting.expiresAt - Date.now()))}</span>
+        ? <span className="shrink-0 text-meta tabular-nums text-ink-faint">{formatDuration(Math.max(0, entry.awaiting.expiresAt - Date.now()), 'coarse')}</span>
         : null
       : <span className="shrink-0 truncate text-meta text-ink-faint">{accordText(entry.awaiting.kind, 'count' in entry.awaiting ? entry.awaiting.count : 1, 'short', t)}</span>
 
@@ -300,8 +300,9 @@ function ActivityLine({ entry, project, onNavigate }: {
   project?: ProjectDto
   onNavigate: () => void
 }) {
+  const t = useTranslate()
   const display = useDisplaySettings()
-  const state = threadState({ status: entry.status, busy: entry.running, unread: entry.unread })
+  const state = rowDotState(threadState({ status: entry.status, busy: entry.running, unread: entry.unread }))
 
   return (
     <li>
@@ -318,12 +319,13 @@ function ActivityLine({ entry, project, onNavigate }: {
         <span className={cx('min-w-0 flex-1 truncate', entry.unread && 'font-medium text-ink')}>
           {entry.conversation.title}
         </span>
+        {entry.unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
         {display.sessionAge ? (
           <span className="shrink-0 text-meta tabular-nums text-ink-faint">
-            {shortAge(entry.settledAt || entry.conversation.updatedAt)}
+            {formatAge(entry.settledAt || entry.conversation.updatedAt)}
           </span>
         ) : null}
-        {state ? <StateDot state={state} /> : null}
+        {state ? <SessionStateDot state={state} /> : null}
       </NavLink>
     </li>
   )

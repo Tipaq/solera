@@ -2,13 +2,18 @@ import { Download, ExternalLink, FileText, Package, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { ArtifactListItemDto } from '@solera/protocol'
-import { Banner, ConfirmDialog, EmptyState, IconButton } from '@solera/ui'
+import { Banner, ConfirmDialog, EmptyState, IconButton, Select } from '@solera/ui'
 import { PlaceBand } from '../components/places/PlaceShell'
+import { useParamWriter } from '../lib/address'
 import { NO_PROJECT_FILTER, useArtifacts, useDeleteArtifact } from '../lib/artifact-list'
 import { downloadArtifact } from '../lib/artifacts'
-import { formatBytes } from '../lib/attachments'
-import { locale, useTranslate } from '../lib/i18n'
+import { conversationPath } from '../lib/conversation-route'
+import { formatBytes, formatDate } from '../lib/format'
+import { useTranslate } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
+
+/** Radix refuse la chaîne vide comme valeur d'option : « tous » a donc la sienne. */
+const ALL_PROJECTS = '*'
 
 /**
  * Tous les fichiers que les agents ont livrés, projets confondus ou filtrés sur l'un.
@@ -20,7 +25,8 @@ import { useProjects } from '../lib/projects'
  */
 export function ArtifactsPage() {
   const t = useTranslate()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
+  const write = useParamWriter()
   const project = params.get('projet')
   const { data: projects } = useProjects()
   const { data: artifacts, isPending, isError } = useArtifacts(project)
@@ -31,12 +37,11 @@ export function ArtifactsPage() {
   const nameOf = (id: string | null) =>
     id ? (projects?.find((entry) => entry.id === id)?.name ?? t('artifacts.project.unknown')) : t('artifacts.project.none')
 
-  const choose = (value: string) => {
-    const next = new URLSearchParams(params)
-    if (value) next.set('projet', value)
-    else next.delete('projet')
-    setParams(next, { replace: true })
-  }
+  const choose = (value: string) =>
+    write((next) => {
+      if (value) next.set('projet', value)
+      else next.delete('projet')
+    }, { replace: true })
 
   const save = (artifact: ArtifactListItemDto) => {
     setFailed(false)
@@ -47,22 +52,17 @@ export function ArtifactsPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <PlaceBand icon={<Package size={16} className="text-ink-faint" />} title={t('artifacts.title')} />
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-        <label className="flex items-center gap-2 text-sm text-ink-soft">
-          {t('artifacts.filter.label')}
-          <select
-            value={project ?? ''}
-            onChange={(event) => choose(event.target.value)}
-            className="rounded-md border border-line bg-surface px-2 py-1 text-sm text-ink"
-          >
-            <option value="">{t('artifacts.filter.all')}</option>
-            <option value={NO_PROJECT_FILTER}>{t('artifacts.project.none')}</option>
-            {(projects ?? []).map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select
+          label={t('artifacts.filter.label')}
+          value={project ?? ALL_PROJECTS}
+          onChange={(value) => choose(value === ALL_PROJECTS ? '' : value)}
+          options={[
+            { value: ALL_PROJECTS, label: t('artifacts.filter.all') },
+            { value: NO_PROJECT_FILTER, label: t('artifacts.project.none') },
+            ...(projects ?? []).map((entry) => ({ value: entry.id, label: entry.name })),
+          ]}
+          className="w-full max-w-xs"
+        />
 
         {failed || remove.isError || isError ? <Banner tone="critical">{t('artifacts.error')}</Banner> : null}
 
@@ -83,7 +83,7 @@ export function ArtifactsPage() {
                 <p className="truncate text-xs text-ink-faint">
                   {[
                     formatBytes(artifact.sizeBytes),
-                    new Date(artifact.createdAt).toLocaleDateString(locale()),
+                    formatDate(artifact.createdAt),
                     nameOf(artifact.projectId),
                     artifact.caption,
                   ]
@@ -96,7 +96,7 @@ export function ArtifactsPage() {
               </div>
               {artifact.conversationExists ? (
                 <Link
-                  to={artifact.projectId ? `/p/${artifact.projectId}/c/${artifact.conversationId}` : `/c/${artifact.conversationId}`}
+                  to={conversationPath({ id: artifact.conversationId, projectId: artifact.projectId })}
                   className="hidden text-xs text-ink-soft underline-offset-2 hover:text-ink hover:underline sm:inline"
                 >
                   {t('artifacts.openConversation')}

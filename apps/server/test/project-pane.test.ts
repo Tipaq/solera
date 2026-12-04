@@ -115,7 +115,7 @@ test('otherActiveSessions : celles qui attendent d’abord, sans la session ni l
     'here',
   )
   assert.deepEqual(rows.map((row: { id: string }) => row.id), ['b', 'f', 'a'])
-  assert.deepEqual(rows[2], { id: 'a', title: 'fil a', agent: 'claude', awaiting: false, card: 5 })
+  assert.deepEqual(rows[2], { id: 'a', title: 'fil a', agent: 'claude', state: 'working', card: 5 })
   assert.equal(rows[0].card, null)
 })
 

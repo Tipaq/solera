@@ -12,11 +12,13 @@ import {
   ConfirmDialog,
   EmptyState,
   Field,
+  InlineLoading,
 } from '@solera/ui'
 import { ClaudeCodeSteps } from '../components/settings/LoginSteps'
 import { ListHeading, SectionHeader } from '../components/settings/SectionHeader'
 import { ApiRequestError } from '../lib/api'
-import { locale, useTranslate } from '../lib/i18n'
+import { formatTimestamp } from '../lib/format'
+import { useTranslate } from '../lib/i18n'
 import {
   useCancelClaudeLogin,
   useClaudeAccounts,
@@ -267,7 +269,7 @@ function GuidedLogin({
               </div>
             </>
           ) : (
-            <p className="text-sm text-ink-faint">{t('claudeAccounts.guided.starting')}</p>
+            <InlineLoading>{t('claudeAccounts.guided.starting')}</InlineLoading>
           )
         ) : status.state === 'done' ? (
           <>
@@ -383,7 +385,7 @@ function AccountCard({ account }: { account: ClaudeAccount }) {
             </span>
             <p className="text-meta text-ink-faint">
               {t('claudeAccounts.updatedAt', {
-                date: new Date(account.updatedAt).toLocaleString(locale()),
+                date: formatTimestamp(account.updatedAt),
               })}
             </p>
             {/* La consommation d'un abonnement : sans elle, le choix du compte se fait à l'aveugle. */}

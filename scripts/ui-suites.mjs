@@ -27,7 +27,6 @@ const root = join(fileURLToPath(import.meta.url), '../..')
 
 const BATCHES = [
   [
-    'frontend', // 131
     'travail', // 77
     'project-settings', // 51
     'board', // 50
@@ -37,6 +36,7 @@ const BATCHES = [
     'viewport', // 10
     'schedule-check', // ~90 en local, à mesurer
     'draft-account', // ~20 en local, à mesurer
+    'frontend', // ~260 en local, à mesurer
   ],
   [
     'milestones', // 108
@@ -48,14 +48,14 @@ const BATCHES = [
     'grok-accounts', // 17
     'services', // 16
     'panel-project', // 16
-    'decisions', // 16
     'worktree-status', // 16
     'palette', // 16
     'api-mcp', // 15
-    'card-draft', // 12
     'brief-field', // 12
     'onboarding', // ~10 en local, à mesurer
     'planned', // ~25, à mesurer
+    'decisions', // ~40 en local, à mesurer
+    'card-draft', // ~30 en local, à mesurer
   ],
   [
     'git', // 70

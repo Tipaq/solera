@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ProjectActionDto, TerminalDto, TerminalServerMessage } from '@solera/protocol'
-import { ACTIONS_KEY } from '../../lib/actions'
 import { commandRunsOf, type CommandRun } from '../../lib/command-runs'
 import { TerminalSocketsProvider, type TerminalSocket } from '../../lib/terminal-output'
 import { ACTIONS, PROJECT_ID } from '../actions/action-fixtures'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Les commandes lancées depuis une conversation de démonstration : un lint qui tourne et
@@ -105,6 +105,9 @@ function replaySocket(_projectId: string, terminalId: string): TerminalSocket {
   const socket: TerminalSocket = {
     onmessage: null,
     onerror: null,
+    readyState: WebSocket.OPEN,
+    // Une démonstration n'a pas de pty : ce qu'on y tape se perd.
+    send: () => {},
     close: () => timers.forEach((timer) => window.clearTimeout(timer)),
   }
   const send = (message: TerminalServerMessage) =>
@@ -122,8 +125,8 @@ function replaySocket(_projectId: string, terminalId: string): TerminalSocket {
 export function SeededCommandRuns({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(ACTIONS_KEY, [...ACTIONS, ...RUN_ACTIONS])
-    client.setQueryData(['terminals', PROJECT_ID], TERMINALS)
+    client.setQueryData(queryKeys.actions.all, [...ACTIONS, ...RUN_ACTIONS])
+    client.setQueryData(queryKeys.terminals(PROJECT_ID), TERMINALS)
     return null
   })
   return <TerminalSocketsProvider value={replaySocket}>{children}</TerminalSocketsProvider>

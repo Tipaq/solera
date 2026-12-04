@@ -2,11 +2,11 @@ import { FileCode2, FilePlus2, Save, Trash2, Upload, X } from 'lucide-react'
 import { useRef, useState, type ChangeEvent } from 'react'
 import { SKILL_MAIN_FILE, skillFilePathSchema, type LibrarySkillDetailDto } from '@solera/protocol'
 import { ApiRequestError } from '../../lib/api'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { useDeleteSkillFile, useSkillFile, useUploadSkillFile, useWriteSkillFile } from '../../lib/skill-library'
 import { CodeEditor } from '../panel/CodeEditor'
-import { Banner, Button, Card, CardBody, CardHeader, ConfirmDialog, Field, IconButton, cx } from '@solera/ui'
+import { Banner, Button, Card, CardBody, CardHeader, ConfirmDialog, EmptyLine, Field, IconButton, InlineLoading, cx } from '@solera/ui'
 import { SkillDialog } from './SkillDialog'
 import { useEditorRevision } from './use-editor-revision'
 
@@ -65,7 +65,7 @@ export function SkillFiles({ skill, canWrite }: { skill: LibrarySkillDetailDto; 
       <CardBody className="flex flex-col gap-3">
         <input ref={picker} type="file" hidden onChange={picked} />
         {files.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('skills.files.empty')}</p>
+          <EmptyLine>{t('skills.files.empty')}</EmptyLine>
         ) : (
           <ul className="flex flex-col">
             {files.map((file) => (
@@ -209,7 +209,7 @@ function SkillFileEditor({
         </IconButton>
       </div>
       {isLoading || !file ? (
-        <p className="px-3 py-4 text-sm text-ink-faint">{t('skills.files.loading')}</p>
+        <InlineLoading className="px-3 py-4">{t('skills.files.loading')}</InlineLoading>
       ) : file.content === null ? (
         <p className="px-3 py-4 text-sm text-ink-faint">{t('skills.files.binary', { size: formatBytes(file.size) })}</p>
       ) : (

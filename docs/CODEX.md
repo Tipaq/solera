@@ -23,8 +23,39 @@ générés par le binaire installé.
 
 Les questions structurées sont activées aussi en mode Default par une surcharge
 **du thread** (`features.default_mode_request_user_input`). Une courte instruction
-indique au modèle comment utiliser les formulaires. Une liste de choix écrite
-uniquement en prose ne suffit pas à créer un formulaire.
+(`STRUCTURED_QUESTIONS_HINT`), ajoutée au texte de projet dans `developerInstructions`,
+indique au modèle comment utiliser les formulaires : c'est la seule consigne propre à
+Codex, parce que ses outils de question sont facultatifs pour le modèle, qui liste sinon
+ses choix en prose. Une liste de choix écrite uniquement en prose ne suffit pas à créer
+un formulaire.
+
+## Cycle de vie
+
+Communs aux quatre CLI, et décrits ici pour ce qu'ils changent chez Codex :
+
+- **Fin de tour** (`TurnGuard`) : `turn/completed` ferme les outils restés ouverts, sauf
+  ceux des sous-agents qui travaillent encore, qui survivent au tour. Les demandes du
+  tour clos sont expirées par le runner ; celles des sous-agents restent.
+- **Interruption** : `turn/interrupt` expire tout de suite les demandes en attente.
+  Si `turn/completed` ne vient pas dans les 15 s, le garde-fou clôt le tour en
+  `interrupted`.
+- **Mort de l'app-server** : la panne (`runner_failed`) porte les dernières lignes de
+  stderr et est marquée sans retour (`recoverable: false`) ; le message suivant relance
+  un process et reprend le thread.
+- **Fermeture** : `close()` ferme stdin et laisse 2 s à l'app-server pour sortir de
+  lui-même avant le signal. Sur une relance rapide, l'ancien et le nouveau process
+  peuvent coexister ce temps-là, chacun sur son stdio.
+- **Dossiers ouverts** (`extraDirectories`) : en `workspace-write`, les réglages, les
+  worktrees, les prototypes et la mémoire du projet vont dans `writableRoots`. Les
+  pièces jointes n'y sont pas : la sandbox de Codex lit partout. Limite : en confiné ou
+  en conteneur, où le dossier des pièces jointes n'est pas monté, elles sont copiées par
+  l'environnement (`shareAttachments`), comme pour les autres CLI.
+
+## Entrée
+
+Une image collée part en `{ type: 'image', url: 'data:…' }`, lue sur l'hôte, et non
+en `localImage` : confiné ou en conteneur, le CLI ne voit pas le dossier des pièces
+jointes (#338). Les mentions `@` restent des chemins, traduits par `pathInside`.
 
 ## Activités
 
@@ -67,6 +98,13 @@ questions asynchrones et bloquantes, réponses et comptage des jetons passent pa
 le vrai runner.
 `model/list` renvoie `gpt-6.1-sol` par défaut ; le catalogue reste lu dynamiquement.
 Les bindings sont vérifiés contre ce même binaire, isolé du CLI de production.
+
+Un appel d'outil MCP est coupé au bout de `tool_timeout_sec`, qui vaut 300 s par défaut
+dans le code de 0.163.0 (`DEFAULT_TOOL_TIMEOUT`, `codex-rs/codex-mcp/src/rmcp_client.rs`),
+et non les 60 s qu'annonce sa documentation. Solera le pose quand même à 180 s pour son
+serveur intégré (`BUILTIN_MCP_TOOL_TIMEOUT_SEC`), au-dessus des 120 s du pont, dans la
+surcharge `mcp_servers` de `thread/start` et `thread/resume`. Les serveurs du registre
+gardent le défaut.
 
 ## Steer pendant la réponse
 

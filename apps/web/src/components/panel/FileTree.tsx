@@ -1,4 +1,4 @@
-import { TooltipButton } from '@solera/ui'
+import { EmptyLine, InlineLoading, Spinner, TooltipButton } from '@solera/ui'
 import {
   AtSign,
   ChevronRight,
@@ -13,7 +13,6 @@ import {
   FileSymlink,
   FolderGit2,
   FolderPlus,
-  Loader,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -36,7 +35,7 @@ import {
 } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { FileState, TreeEntryDto, TreeListingDto } from '@solera/protocol'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { copyText } from '../../lib/clipboard'
 import { referenceInComposer } from '../../lib/composer-ref'
 import { hasDraft, moveDocuments } from '../../lib/editor-documents'
@@ -86,6 +85,7 @@ import {
   ConfirmDialog,
   ContextMenu,
   ContextMenuItem,
+  IconButton,
   ContextMenuSeparator,
   Menu,
   MenuItem,
@@ -95,7 +95,8 @@ import {
   cx,
   panelGestureClass,
 } from '@solera/ui'
-import { IconTool } from '../toolbar/OneLineToolbar'
+import { baseName } from '../../lib/paths'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Couleur et lettre par état git, dans le vocabulaire de `git status`.
@@ -146,9 +147,6 @@ type Draft =
 /** Une entrée désignée : son chemin, et si c'est un dossier. */
 type Picked = readonly [path: string, isDirectory: boolean]
 
-function nameOf(path: string): string {
-  return path.split('/').pop() ?? path
-}
 
 /**
  * Ce sur quoi agit un geste fait sur une ligne : toute la sélection si la ligne en fait
@@ -289,7 +287,7 @@ export function FileTree({
             text:
               others.length === 0
                 ? first.message
-                : t(others.length > 1 ? 'filetree.failures.more.other' : 'filetree.failures.more.one', {
+                : t(`filetree.failures.more.${pluralOf(others.length)}`, {
                     message: first.message,
                     count: others.length,
                   }),
@@ -310,7 +308,7 @@ export function FileTree({
       sources.map((from): EntryOperation =>
         mode === 'copy'
           ? { kind: 'copy', from, toParent }
-          : { kind: 'move', from, to: toParent ? `${toParent}/${nameOf(from)}` : nameOf(from) },
+          : { kind: 'move', from, to: toParent ? `${toParent}/${baseName(from)}` : baseName(from) },
       ),
       (done) => {
         // Ce qui vient d'arriver est sélectionné et visible : c'est là que va le regard,
@@ -349,7 +347,7 @@ export function FileTree({
     onRename: (path, name) => {
       setDraft(null)
       const to = siblingPath(path, name)
-      if (name !== nameOf(path)) {
+      if (name !== baseName(path)) {
         rename.mutate({ from: path, to }, { onSuccess: () => moved(path, to) })
       }
     },
@@ -357,7 +355,7 @@ export function FileTree({
     onDelete: setPendingDelete,
     onClipboard: (mode, entries) => {
       setTreeClipboard(scope, mode, entries)
-      const plural = entries.length > 1 ? 'other' : 'one'
+      const plural = pluralOf(entries.length)
       setNotice({
         tone: 'info',
         text: t(`filetree.clipboard.${mode === 'cut' ? 'cut' : 'copied'}.${plural}`, {
@@ -374,14 +372,14 @@ export function FileTree({
     },
     onCopyPaths: (paths, absolute) => {
       // La racine vient du premier niveau, toujours chargé quand l'arborescence s'affiche.
-      const root = queryClient.getQueryData<TreeListingDto>(['tree', scope, ''])?.root
+      const root = queryClient.getQueryData<TreeListingDto>(queryKeys.tree.dir(scope, ''))?.root
       const text = paths.map((path) => (absolute && root ? `${root}/${path}` : path)).join('\n')
       void copyText(text).then((ok) =>
         setNotice(
           ok
             ? {
                 tone: 'info',
-                text: t(paths.length > 1 ? 'filetree.paths.copied.other' : 'filetree.paths.copied.one', {
+                text: t(`filetree.paths.copied.${pluralOf(paths.length)}`, {
                   count: paths.length,
                 }),
               }
@@ -490,7 +488,7 @@ export function FileTree({
             >
               <FolderGit2 size={14} className="shrink-0 text-ink-faint" />
               <span className="min-w-0 truncate">{label}</span>
-              {operations.isPending ? <Loader size={11} className="shrink-0 animate-spin text-ink-faint" /> : null}
+              {operations.isPending ? <Spinner size={11} tone="faint" /> : null}
             </TooltipButton>
           }
         >
@@ -530,10 +528,10 @@ export function FileTree({
         {/* Les créations visent le dossier de l'entrée désignée, la racine à défaut :
             l'infobulle le nomme, puisque la cible change sans que le bouton bouge. */}
         <span className="hidden shrink-0 gap-1.5 @min-[13rem]:flex">
-          <IconTool label={newFileLabel} onClick={() => startDraft('file')}><FilePlus2 size={14} /></IconTool>
-          <IconTool label={newFolderLabel} onClick={() => startDraft('directory')}><FolderPlus size={14} /></IconTool>
+          <IconButton type="button" size="tool" label={newFileLabel} onClick={() => startDraft('file')}><FilePlus2 size={14} /></IconButton>
+          <IconButton type="button" size="tool" label={newFolderLabel} onClick={() => startDraft('directory')}><FolderPlus size={14} /></IconButton>
         </span>
-        <IconTool label={t('panel.tree.hide')} onClick={onCollapse}><PanelLeftClose size={14} /></IconTool>
+        <IconButton type="button" size="tool" label={t('panel.tree.hide')} onClick={onCollapse}><PanelLeftClose size={14} /></IconButton>
       </PanelToolbar>
 
       {banner}
@@ -683,7 +681,7 @@ function handleTreeKey(
       toggleSelected(scope, path, isDirectory)
       break
     case 'F2':
-      actions.setDraft({ mode: 'rename', path, name: row.dataset.treeName ?? nameOf(path) })
+      actions.setDraft({ mode: 'rename', path, name: row.dataset.treeName ?? baseName(path) })
       break
     case 'Delete':
       actions.onDelete(targets)
@@ -832,7 +830,7 @@ function SelectionBar({ actions }: { actions: Actions }) {
       className="flex h-11 shrink-0 items-center gap-px border-b border-line bg-accent-wash pr-1 pl-3 md:h-9 pointer-coarse:h-11"
     >
       <span className="min-w-0 flex-1 truncate text-xs font-medium whitespace-nowrap text-ink">
-        {t(count > 1 ? 'filetree.selection.count.other' : 'filetree.selection.count.one', { count })}
+        {t(`filetree.selection.count.${pluralOf(count)}`, { count })}
       </span>
       <SelectionAction
         label={t('filetree.entry.cut')}
@@ -1026,13 +1024,9 @@ function Level({
 
   if (isPending || !data) {
     return (
-      <p
-        className="flex items-center gap-1.5 px-2 py-1 text-xs text-ink-faint"
-        style={{ paddingLeft: depth * INDENT_PX + 8 }}
-      >
-        <Loader size={11} className="animate-spin" />
-        {t('filetree.loading')}
-      </p>
+      <div style={{ paddingLeft: depth * INDENT_PX + 8 }}>
+        <InlineLoading className="py-1 pr-2">{t('filetree.loading')}</InlineLoading>
+      </div>
     )
   }
 
@@ -1055,12 +1049,8 @@ function Level({
       ) : null}
 
       {data.entries.length === 0 && !creatingHere ? (
-        <li
-          role="none"
-          className="px-2 py-1 text-xs text-ink-faint"
-          style={{ paddingLeft: depth * INDENT_PX + 8 }}
-        >
-          {t('filetree.empty')}
+        <li role="none" style={{ paddingLeft: depth * INDENT_PX + 8 }}>
+          <EmptyLine className="py-1 pr-2">{t('filetree.empty')}</EmptyLine>
         </li>
       ) : null}
 

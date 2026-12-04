@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, RunStrip, cx } from '@solera/ui'
 import { stripOf } from '../../lib/action-panel'
-import { cadenceText, inShort, liveText, natureOf, reviewReason, type Automation, type Section } from '../../lib/automations'
+import { formatIn } from '../../lib/format'
+import { cadenceText, liveText, natureOf, reviewReason, type Automation, type Section } from '../../lib/automations'
 import { conversationPath } from '../../lib/conversation-route'
 import { locale, useTranslate } from '../../lib/i18n'
 import type { ServedVersion } from '../../lib/served'
@@ -177,7 +178,7 @@ function ScheduleFacts({ item }: { item: Automation }) {
   const next = !schedule.enabled
     ? t('actionsTab.row.paused')
     : schedule.nextRunAt !== null
-      ? inShort(schedule.nextRunAt, Date.now(), t)
+      ? formatIn(schedule.nextRunAt - Date.now(), t)
       : '—'
   const strip = stripOf(item.runs, t, lang, timeZone).slice(-ROW_RUNS)
   return (

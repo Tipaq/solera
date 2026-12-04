@@ -8,11 +8,13 @@ import {
   Card,
   CardBody,
   CardHeader,
+  EmptyLine,
   IconButton,
   SegmentedControl,
   SwitchRow,
 } from '@solera/ui'
 import { ApiRequestError } from '../lib/api'
+import { formatDate } from '../lib/format'
 import { useLocale, useTranslate, type MessageKey } from '../lib/i18n'
 import {
   pushAvailability,
@@ -177,7 +179,7 @@ function Devices() {
       />
       <CardBody>
         {data.devices.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('push.devices.none')}</p>
+          <EmptyLine>{t('push.devices.none')}</EmptyLine>
         ) : (
           <ul className="flex flex-col divide-y divide-line">
             {data.devices.map((device) => (
@@ -192,7 +194,7 @@ function Devices() {
                   <p className="text-xs text-ink-faint">
                     {t(device.service === 'other' ? 'push.devices.since' : 'push.devices.meta', {
                       service: device.service === 'other' ? '' : SERVICES[device.service],
-                      date: new Date(device.createdAt).toLocaleDateString(locale),
+                      date: formatDate(device.createdAt, locale),
                     })}
                   </p>
                 </div>

@@ -1,23 +1,16 @@
-import { ArrowUpRight, Server, SquareTerminal } from 'lucide-react'
+import { ArrowUpRight, SquareTerminal } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
-import { isService, liveText, type Automation } from '../../lib/automations'
+import { isService, liveText, natureOf, type Automation } from '../../lib/automations'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { listStateOf, type ListState, type RunningEntry } from '../../lib/portfolio-actions'
 import { humanLabel } from '../../lib/session-works'
-import { AgentIcon } from '../AgentIcon'
+import { NatureIcon } from '../automations/ActionMarks'
 import { ProjectPip } from '../places/ProjectPip'
 import { SectionTitle } from '../places/SectionTitle'
 
 type PipProject = Pick<ProjectDto, 'id' | 'name' | 'image' | 'color'>
-
-/** L'icône de nature d'une action : son CLI pour un agent, un serveur ou un terminal pour une commande. */
-function NatureIcon({ item }: { item: Automation }) {
-  if (item.what === 'agent' && item.agent) return <AgentIcon agent={item.agent} size={13} decorative />
-  const Icon = isService(item) ? Server : SquareTerminal
-  return <Icon size={13} aria-hidden className="shrink-0 text-ink-faint" />
-}
 
 /**
  * Tourne maintenant, tous projets (PF-33) : une pastille par chose vivante — une action en
@@ -68,7 +61,7 @@ export function PortfolioRunningNow({
                 className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-lg border border-line px-3 py-2 text-left text-sm transition-colors hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <span aria-hidden className="size-2 shrink-0 rounded-full bg-positive motion-safe:animate-pulse" />
-                {entry.kind === 'action' ? <NatureIcon item={entry.item} /> : <SquareTerminal size={13} aria-hidden className="shrink-0 text-ink-faint" />}
+                {entry.kind === 'action' ? <NatureIcon nature={natureOf(entry.item)} size={13} decorative /> : <SquareTerminal size={13} aria-hidden className="shrink-0 text-ink-faint" />}
                 <span className="min-w-0 truncate font-medium">{label}</span>
                 {text ? <span className="min-w-0 shrink-[2] truncate text-xs text-ink-faint">{text}</span> : null}
                 {project ? <ProjectPip project={project} plain className="shrink-0" /> : null}

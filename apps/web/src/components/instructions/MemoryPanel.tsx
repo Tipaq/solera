@@ -1,9 +1,10 @@
 import { Check, ChevronRight, FilePlus2, Pencil, Trash2, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, type ProjectMemoryDto } from '@solera/protocol'
-import { Badge, Banner, Button, Field, cx } from '@solera/ui'
+import { Badge, Banner, Button, Checkbox, EmptyLine, Field, InlineLoading, cx } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
-import { relativeDate, shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useLocale, useTranslate, pluralOf } from '../../lib/i18n'
 import { useDeleteMemoryFile, useProjectMemory, useWriteMemoryFile } from '../../lib/memory'
 import {
@@ -55,7 +56,7 @@ export function MemoryPanel({ projectId }: { projectId: string }) {
   const { data } = useProjectMemory(projectId)
   const write = useWriteMemoryFile(projectId)
   const remove = useDeleteMemoryFile(projectId)
-  if (!data) return <p className="text-sm text-ink-faint">{t('memory.loading')}</p>
+  if (!data) return <InlineLoading>{t('memory.loading')}</InlineLoading>
   return (
     <MemoryNotes
       data={data}
@@ -157,7 +158,7 @@ export function MemoryNotes({ data, writes }: { data: ProjectMemoryDto; writes: 
       ) : null}
 
       {shown.length === 0 ? (
-        <p className="text-sm text-ink-faint">{t(notes.length === 0 ? 'memory.empty' : 'memory.noMatch')}</p>
+        <EmptyLine>{t(notes.length === 0 ? 'memory.empty' : 'memory.noMatch')}</EmptyLine>
       ) : (
         <ul className="flex flex-col divide-y divide-line border-y border-line">
           {shown.map((note) => (
@@ -272,7 +273,7 @@ function NoteLine({
         <span className="flex-1 sm:hidden" />
         {!indexed ? <span className="shrink-0 text-xs text-caution">{t('memory.outOfIndex')}</span> : null}
         <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums sm:inline">{relativeDate(note.updatedAt)}</span>
-        <span className="shrink-0 text-xs text-ink-faint tabular-nums sm:hidden">{shortAge(note.updatedAt)}</span>
+        <span className="shrink-0 text-xs text-ink-faint tabular-nums sm:hidden">{formatAge(note.updatedAt)}</span>
       </button>
       {open ? (
         <div className="flex flex-col gap-3 pb-4 pl-6">
@@ -342,10 +343,9 @@ function NoteActions({
       <div role="group" aria-label={t('memory.delete.title', { file: note.file })} className="flex flex-wrap items-center gap-3 rounded-md bg-critical/10 px-3 py-2 text-sm">
         <span className="text-critical">{t('memory.delete.title', { file: note.file })}</span>
         {indexed ? (
-          <label className="inline-flex items-center gap-1.5 text-xs text-ink-soft pointer-coarse:min-h-11">
-            <input type="checkbox" checked={alsoIndex} onChange={(event) => setAlsoIndex(event.target.checked)} className="accent-accent" />
+          <Checkbox checked={alsoIndex} onCheckedChange={setAlsoIndex} className="text-xs text-ink-soft pointer-coarse:py-3.5">
             {t('memory.delete.alsoIndex')}
-          </label>
+          </Checkbox>
         ) : null}
         <span className="ml-auto" />
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
@@ -444,10 +444,9 @@ function NoteEditor({
           {t('dialog.cancel')}
         </Button>
         {creating ? (
-          <label className="inline-flex items-center gap-1.5 text-xs text-ink-soft pointer-coarse:min-h-11">
-            <input type="checkbox" checked={addToIndex} onChange={(event) => setAddToIndex(event.target.checked)} className="accent-accent" />
+          <Checkbox checked={addToIndex} onCheckedChange={setAddToIndex} className="text-xs text-ink-soft pointer-coarse:py-3.5">
             {t('memory.editor.addToIndex')}
-          </label>
+          </Checkbox>
         ) : null}
       </div>
     </div>

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,12 +14,13 @@ import type { ProjectDto, ProjectPrototypesDto } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import { DESIGN_SYSTEM_LINE, StorybookSupervisor, type StorybookState } from '../src/design-system/storybooks.js'
 import { registerDesignSystemRelay, rewriteHtml } from '../src/http/routes/design-system-relay.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 async function harness(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-design-system-'))
@@ -36,7 +36,7 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  const ctx = { db, config: { paths: { data: dir } } as Config }
+  const ctx = { db, config: { paths: dataPaths(dir) } as Config }
   registerProjectRoutes(app, ctx, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager)
   t.after(() => app.close())
 
@@ -326,41 +326,29 @@ test('MCP : les outils du design system lisent le manifeste du Storybook lancé'
   const dbPath = join(root, 'test.sqlite')
   const { db, sqlite } = openDatabase(dbPath)
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
-  sqlite.close()
+  t.after(() => sqlite.close())
 
-  // Attendu ici et non par le MCP : `spawnSync` bloque la boucle de ce process, où le
-  // superviseur n'aurait alors jamais lancé le Storybook.
   supervisor.ensure(ds)
   await waitFor(() => (readState(supervisor.statePath(ds))?.status === 'ready' ? true : null))
-  const mcp = (state: string, ...calls: [string, object][]) => {
-    const input = [
-      { jsonrpc: '2.0', id: 0, method: 'tools/list' },
-      ...calls.map(([name, args], index) => ({ jsonrpc: '2.0', id: index + 1, method: 'tools/call', params: { name, arguments: args } })),
-    ]
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'c', SOLERA_MCP_DESIGN_SYSTEM: state },
-      encoding: 'utf8',
-      timeout: 30_000,
-      input: input.map((line) => JSON.stringify(line)).join('\n') + '\n',
-    })
-    assert.equal(run.status, 0, run.stderr)
-    const replies = run.stdout.trim().split('\n').map((line) => JSON.parse(line) as { id: number; result: any })
-    const byId = new Map(replies.map((reply) => [reply.id, reply.result]))
-    return {
-      tools: (byId.get(0).tools as { name: string }[]).map((tool) => tool.name),
-      results: calls.map((_, index) => byId.get(index + 1) as { content: { text: string }[]; isError?: boolean }),
-    }
+  const { app, tokens } = await mcpApp(t, db, dbPath)
+  /** Le catalogue et les réponses d'une session dont le DS est décrit par `state`. */
+  const mcp = async (state: string, ...calls: [string, object][]) => {
+    const client = mcpClient(app, tokens.issue('c', sessionScope({ projectId: 'project', conversationId: 'c', designSystemState: state })))
+    const tools = await client.toolNames()
+    const results = []
+    for (const [name, args] of calls) results.push(await client.call(name, args))
+    return { tools, results }
   }
 
   const own = supervisor.projectPrototypes(ds, 'project')
   await writeFile(join(own, 'Profil.stories.tsx'), '')
   await writeFile(join(own, 'Vide.stories.tsx'), '')
 
-  const linked = mcp(
+  const linked = await mcp(
     supervisor.statePath(ds),
     ['list_components', {}],
     ['read_component', { id: 'button' }],
-    ['read_ds_page', { id: 'principes--docs' }],
+    ['read_component', { id: 'principes--docs' }],
     ['read_component', { id: 'Card' }],
     ['read_component', { id: 'primitives-choicelist' }],
     ['read_component', { id: 'OtherCard' }],
@@ -379,12 +367,12 @@ test('MCP : les outils du design system lisent le manifeste du Storybook lancé'
   assert.doesNotMatch(list, /Ecran|OtherCard/)
   assert.match(list.split('## Candidats')[0]!, /^Design system : 2 composant\(s\)\./)
   assert.equal(linked.results[5]!.isError, true)
-  assert.match(foreign, /Aucun composant « OtherCard »/)
+  assert.match(foreign, /Aucun composant ni page « OtherCard »/)
 
   // Un DS sans la ligne : le Storybook tourne, mais l'agent apprend quoi demander.
   const unhooked = join(root, 'unhooked.json')
   await writeFile(unhooked, JSON.stringify({ ...readState(supervisor.statePath(ds)), hooked: false }))
-  const missingLine = mcp(unhooked, ['show_prototype', { file: 'Profil.stories.tsx' }]).results[0]!
+  const missingLine = (await mcp(unhooked, ['show_prototype', { file: 'Profil.stories.tsx' }])).results[0]!
   assert.equal(missingLine.isError, true)
   assert.ok(missingLine.content[0]!.text.includes(DESIGN_SYSTEM_LINE))
 
@@ -420,12 +408,12 @@ test('MCP : les outils du design system lisent le manifeste du Storybook lancé'
 
   assert.match(page, /# Principes\n\nSource : \.\/src\/Principes\.mdx/)
   assert.equal(linked.results[3]!.isError, true)
-  assert.match(missing, /Aucun composant « Card »/)
+  assert.match(missing, /Aucun composant ni page « Card »/)
 
   // Sans DS lié, les outils du design system ne sont pas annoncés du tout.
-  const unlinked = mcp('')
+  const unlinked = await mcp('')
   assert.equal(
-    unlinked.tools.some((name) => ['list_components', 'read_component', 'read_ds_page', 'show_prototype'].includes(name)),
+    unlinked.tools.some((name) => ['list_components', 'read_component', 'show_prototype'].includes(name)),
     false,
   )
 })
@@ -578,7 +566,6 @@ test('relais : les websockets de Vite gardent le préfixe, le canal de Storybook
 test('catalogue : le DS de Solera porte la ligne que Solera attend, mot pour mot', () => {
   const main = readFileSync(fileURLToPath(new URL('../../catalog/.storybook/main.ts', import.meta.url)), 'utf8')
   assert.ok(main.includes(DESIGN_SYSTEM_LINE))
-  // Et le serveur MCP en garde la même copie.
-  const mcp = readFileSync(fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url)), 'utf8')
-  assert.ok(mcp.includes(`'${DESIGN_SYSTEM_LINE}'`))
+  // L'outil MCP qui la réclame la tire de la même constante, sans copie : le test MCP
+  // plus haut vérifie que `show_prototype` la rend à un DS qui ne la porte pas.
 })

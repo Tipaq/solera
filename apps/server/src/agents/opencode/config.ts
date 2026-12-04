@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { Config, MCPStatus, PermissionConfig } from '@solera/opencode-bindings'
 import type { McpServer, McpServerState, McpServerStatus, OpencodeConfig } from '@solera/protocol'
+import { BUILTIN_MCP_SERVER_ID, BUILTIN_MCP_TOOL_TIMEOUT_SEC } from '../mcp-builtin.js'
 
 /**
  * Traduction d'une configuration de conversation vers celle d'opencode.
@@ -17,8 +18,11 @@ export interface LaunchInputs {
   mcpServers: McpServer[]
   /** Racines de plugin de la bibliothèque de skills ; leurs skills sont sous `skills/`. */
   skillRoots: string[]
-  /** Dossiers hors du répertoire de travail que l'agent lit sans demander. */
-  readableDirs: string[]
+  /**
+   * Dossiers hors du répertoire de travail ouverts sans demander, réglages compris
+   * (voir `extraDirectories`).
+   */
+  extraDirs: string[]
   /**
    * Un chemin de l'hôte tel que le CLI le voit : `/mnt/c/…` dans un dev container sous
    * Windows natif (#152). Les dossiers ci-dessus sont des chemins de l'hôte.
@@ -41,7 +45,12 @@ function toMcpEntry(server: McpServer): McpEntry {
   // opencode ne distingue pas `http` de `sse` : il essaie l'un puis l'autre. `oauth`
   // coupé, sans quoi il tente une découverte OAuth sur un serveur dont Solera fournit
   // déjà les en-têtes.
-  return { type: 'remote', url: transport.url, headers: transport.headers, oauth: false, enabled: true }
+  const entry: McpEntry = { type: 'remote', url: transport.url, headers: transport.headers, oauth: false, enabled: true }
+  // Sans `timeout`, un appel d'outil s'arrête à 60 s, le défaut du SDK MCP qu'opencode
+  // emploie (1.19.3), et les outils du serveur intégré attendent parfois plus. La même
+  // valeur borne aussi la connexion et `tools/list` (30 s sinon) : sans effet pour un
+  // serveur local qui répond.
+  return server.id === BUILTIN_MCP_SERVER_ID ? { ...entry, timeout: BUILTIN_MCP_TOOL_TIMEOUT_SEC * 1000 } : entry
 }
 
 /**
@@ -52,9 +61,9 @@ function toMcpEntry(server: McpServer): McpEntry {
  * générale d'opencode (demander hors du répertoire de travail) reste celle du poste,
  * Solera n'ouvre que ce qu'il fournit lui-même.
  */
-function toPermission({ config, skillRoots, readableDirs, inside }: LaunchInputs): PermissionConfig {
+function toPermission({ config, skillRoots, extraDirs, inside }: LaunchInputs): PermissionConfig {
   const { edit, bash, webfetch } = config.permissions
-  const external = [...config.additionalDirectories, ...skillRoots, ...readableDirs]
+  const external = [...extraDirs, ...skillRoots]
 
   return {
     ...(edit ? { edit } : {}),

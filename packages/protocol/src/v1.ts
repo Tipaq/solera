@@ -241,7 +241,7 @@ export interface WebhookPayload {
   status: z.infer<typeof conversationStatusSchema>
   title: string
   url: string
-  /** task.completed */
+  /** task.completed : le mot commun aux CLI, voir `turn.completed` dans `events.ts`. */
   stopReason?: string
   lastMessage?: string | null
   /**

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,9 +12,10 @@ import type { ProjectDto } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 
 const SVG = '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>'
@@ -37,7 +37,7 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  const ctx = { db, config: { paths: { data: dir } } as Config }
+  const ctx = { db, config: { paths: dataPaths(dir) } as Config }
   registerProjectRoutes(app, ctx, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager)
   t.after(() => app.close())
 
@@ -55,15 +55,8 @@ async function harness(t: TestContext) {
   }
   const listed = async () => (await app.inject({ url: '/api/projects' })).json<ProjectDto[]>()[0]!
 
-  const mcp = (args: object) => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'c' },
-      encoding: 'utf8', timeout: 10000,
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_project_image', arguments: args } }) + '\n',
-    })
-    assert.equal(run.status, 0, run.stderr)
-    return JSON.parse(run.stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
+  const session = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'c' }))
+  const mcp = (args: object) => session.call('set_project_image', args)
   const overview = (soleraMcp = true) =>
     projectOverview(db, { projectId: 'project', conversationId: 'c', soleraMcp })
 
@@ -102,22 +95,22 @@ test("rappel aux agents : absent, puis provisoire, puis plus rien", async (t) =>
   assert.equal(overview(false), null)
 
   await writeFile(join(dir, 'notes.txt'), 'rien à voir')
-  assert.equal(mcp({ path: join(dir, 'notes.txt') }).isError, true)
-  assert.equal(mcp({ path: join(dir, 'absent.png') }).isError, true)
+  assert.equal((await mcp({ path: join(dir, 'notes.txt') })).isError, true)
+  assert.equal((await mcp({ path: join(dir, 'absent.png') })).isError, true)
   assert.match(overview() ?? '', /n'a pas d'image/)
 
   await writeFile(join(dir, 'draft.svg'), SVG)
-  assert.equal(mcp({ path: join(dir, 'draft.svg'), provisional: true }).isError, undefined)
+  assert.equal((await mcp({ path: join(dir, 'draft.svg'), provisional: true })).isError, undefined)
   assert.equal((await listed()).image?.provisional, true)
   assert.match(overview() ?? '', /provisoire/)
 
   await writeFile(join(dir, 'logo.png'), PNG)
-  assert.equal(mcp({ path: join(dir, 'logo.png') }).isError, undefined)
+  assert.equal((await mcp({ path: join(dir, 'logo.png') })).isError, undefined)
   assert.equal((await listed()).image?.provisional, false)
   assert.equal(overview(), null)
 
   // Une image choisie à la main remplace celle d'un agent, et n'est jamais provisoire.
-  mcp({ path: join(dir, 'draft.svg'), provisional: true })
+  await mcp({ path: join(dir, 'draft.svg'), provisional: true })
   assert.equal((await upload(PNG)).statusCode, 200)
   assert.equal(overview(), null)
 })

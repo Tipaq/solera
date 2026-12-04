@@ -1,24 +1,14 @@
 import { MessageSquare } from 'lucide-react'
-import { useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react'
-import { createPortal } from 'react-dom'
+import type { FocusEvent, MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
+import { HoverCard, useHoverCard } from '@solera/ui'
 import { cardHref } from '../../lib/card-refs'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { ColumnDot } from './ColumnDot'
 import { columnLabel } from './columns'
 
-/** Le temps de survol avant l'aperçu : le pointeur qui ne fait que passer n'en ouvre pas. */
-const HOVER_DELAY_MS = 250
-const WIDTH_PX = 320
-/** Hauteur supposée de l'aperçu, pour décider s'il tient sous la référence. */
-const ROOM_PX = 220
 const EXCERPT_CHARS = 240
-
-interface Shown {
-  card: CardDto
-  rect: DOMRect
-}
 
 /** Le bouton de référence sous un événement, et le numéro qu'il porte. */
 function referenceOf(target: EventTarget | null): { element: HTMLElement; number: number } | null {
@@ -38,36 +28,31 @@ function referenceOf(target: EventTarget | null): { element: HTMLElement; number
  */
 export function useCardRefPreview(projectId: string | null, cards: Map<number, CardDto>) {
   const navigate = useNavigate()
-  const [shown, setShown] = useState<Shown | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+  const { shown, show: showCard, hide: hideCard } = useHoverCard<CardDto>()
 
-  const show = (target: EventTarget | null, delay: number) => {
+  const show = (target: EventTarget | null, immediate: boolean) => {
     const reference = referenceOf(target)
     const card = reference ? cards.get(reference.number) : undefined
-    if (!reference || !card) return
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setShown({ card, rect: reference.element.getBoundingClientRect() }), delay)
+    if (reference && card) showCard(reference.element, card, { immediate })
   }
   const hide = (target: EventTarget | null, next: EventTarget | null) => {
     const reference = referenceOf(target)
     // Passer du bouton à son propre texte n'est pas le quitter.
     if (!reference || (next instanceof Node && reference.element.contains(next))) return
-    if (timer.current) clearTimeout(timer.current)
-    setShown(null)
+    hideCard()
   }
 
   const handlers = {
-    onMouseOver: (event: MouseEvent) => show(event.target, HOVER_DELAY_MS),
+    onMouseOver: (event: MouseEvent) => show(event.target, false),
     onMouseOut: (event: MouseEvent) => hide(event.target, event.relatedTarget),
-    onFocus: (event: FocusEvent) => show(event.target, 0),
+    onFocus: (event: FocusEvent) => show(event.target, true),
     onBlur: (event: FocusEvent) => hide(event.target, event.relatedTarget),
     onClickCapture: (event: MouseEvent) => {
       const reference = referenceOf(event.target)
       if (!reference || !projectId || !cards.has(reference.number)) return
       event.preventDefault()
       event.stopPropagation()
-      setShown(null)
+      hideCard()
       const href = cardHref(projectId, reference.number)
       // Ctrl ou Cmd : dans un nouvel onglet, comme un lien, sans quitter le fil.
       if (event.metaKey || event.ctrlKey) window.open(href, '_blank', 'noopener')
@@ -75,23 +60,22 @@ export function useCardRefPreview(projectId: string | null, cards: Map<number, C
     },
   }
 
-  return { handlers, preview: shown ? <CardPreview shown={shown} /> : null }
+  return {
+    handlers,
+    preview: shown ? (
+      <HoverCard anchor={shown.anchor}>
+        <CardPreview card={shown.value} />
+      </HoverCard>
+    ) : null,
+  }
 }
 
-function CardPreview({ shown }: { shown: Shown }) {
+function CardPreview({ card }: { card: CardDto }) {
   const t = useTranslate()
-  const { card, rect } = shown
   const excerpt = card.description.trim().replace(/\s+/g, ' ')
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - WIDTH_PX - 8))
-  const below = rect.bottom + ROOM_PX < window.innerHeight
-  const position = below ? { top: rect.bottom + 6 } : { bottom: window.innerHeight - rect.top + 6 }
 
-  return createPortal(
-    <div
-      role="tooltip"
-      style={{ left, width: WIDTH_PX, ...position }}
-      className="surface pointer-events-none fixed z-50 flex flex-col gap-2 rounded-lg border border-line p-3 text-left shadow-pop"
-    >
+  return (
+    <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-meta text-ink-faint">
         <ColumnDot column={card.column} />
         <span>{columnLabel(card.column)}</span>
@@ -106,10 +90,9 @@ function CardPreview({ shown }: { shown: Shown }) {
       {card.conversations.length > 0 ? (
         <span className="inline-flex items-center gap-1 text-meta text-ink-faint">
           <MessageSquare size={11} />
-          {t('board.card.sessions', { count: card.conversations.length })}
+          {t(`board.card.sessions.${pluralOf(card.conversations.length)}`, { count: card.conversations.length })}
         </span>
       ) : null}
-    </div>,
-    document.body,
+    </div>
   )
 }

@@ -326,7 +326,7 @@ function servicePods(data: string, pod: () => PodObject | null = () => null) {
       previewTag: null,
       hostImage: null,
     },
-    { data } as Paths,
+    { data, containerAgents: join(data, 'container-agents') } as Paths,
   )
   pods.deleteTimeoutMs = 0
   const volume = join(data, 'service-data', 'p1', 'pgdata')
@@ -361,7 +361,7 @@ test("réinitialiser supprime le pod, efface ses volumes puis le recrée ; refus
     const project = { id: 'p1', workspacePath: join(data, 'shop') }
     const pending = pods.resetServiceData(project)
     // Un second clic pendant que le premier tourne est refusé.
-    await assert.rejects(pods.resetServiceData(project), /starting/)
+    assert.throws(() => pods.resetServiceData(project), /starting/)
     // La recréation échoue ici faute de devcontainer.json : les données sont effacées avant.
     await assert.rejects(pending, ContainerRefusal)
     assert.deepEqual(calls.filter((call) => call.startsWith('DELETE')), [`DELETE /api/v1/namespaces/solera-envs/pods/${pods.podName('p1')}`])

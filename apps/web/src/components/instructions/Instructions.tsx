@@ -7,11 +7,12 @@ import {
   type ProjectInstructionsMode,
 } from '@solera/protocol'
 import { ApiRequestError } from '../../lib/api'
+import { conversationPath } from '../../lib/conversation-route'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { useGlobalInstructions, useSaveGlobalInstructions } from '../../lib/instructions'
 import { useUserSettings } from '../../lib/user-settings'
 import { Markdown } from '../chat/Markdown'
-import { Banner, Button, SegmentedControl, Select } from '@solera/ui'
+import { Banner, Button, EmptyLine, SegmentedControl, Select } from '@solera/ui'
 
 /**
  * Éditeur d'une partie de consignes : du markdown, un aperçu, un bouton d'enregistrement.
@@ -69,7 +70,7 @@ export function MarkdownEditor({
           {text.trim() ? (
             <Markdown text={text} />
           ) : (
-            <p className="text-ink-faint">{t('instructions.empty')}</p>
+            <EmptyLine>{t('instructions.empty')}</EmptyLine>
           )}
         </div>
       ) : (
@@ -121,7 +122,7 @@ function AuthorLine({ author, updatedAt }: { author: InstructionsAuthorDto | nul
           {t('instructions.author.session', { when })}{' '}
           {author.projectId ? (
             <Link
-              to={`/p/${author.projectId}/c/${author.conversationId}`}
+              to={conversationPath({ id: author.conversationId, projectId: author.projectId })}
               className="text-accent hover:underline"
             >
               {author.title ?? t('instructions.author.session.untitled')}

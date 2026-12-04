@@ -14,10 +14,9 @@ import type {
 } from '@solera/protocol'
 import { api } from './api'
 import { uuidv4 } from './uuid'
+import { queryKeys } from './query-keys'
 
 /** `null` est la clé des fils libres : ils forment leur propre groupe, pas un projet. */
-export const conversationsKey = (projectId: string | null) => ['conversations', projectId]
-const ALL_CONVERSATIONS_KEY = ['conversations', 'all']
 
 /** Toutes les conversations visibles, pour la sidebar. Une requête, pas une par projet. */
 /**
@@ -28,7 +27,7 @@ const ALL_CONVERSATIONS_KEY = ['conversations', 'all']
  */
 export function useAllConversations<T = ConversationDto[]>(select?: (list: ConversationDto[]) => T) {
   return useQuery({
-    queryKey: ALL_CONVERSATIONS_KEY,
+    queryKey: queryKeys.conversations.everywhere,
     queryFn: () => api.get<ConversationDto[]>('/api/conversations'),
     staleTime: 10_000,
     select,
@@ -48,8 +47,8 @@ export function usePinConversation() {
     mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) =>
       api.patch<{ ok: true }>(`/api/conversations/${id}`, { pinned }),
     onSuccess: (_result, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(id) })
     },
   })
 }
@@ -60,8 +59,8 @@ export function useRenameConversation() {
     mutationFn: ({ id, title }: { id: string; title: string }) =>
       api.patch<{ ok: true }>(`/api/conversations/${id}`, { title }),
     onSuccess: (_result, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(id) })
     },
   })
 }
@@ -72,8 +71,8 @@ export function useArchiveConversation() {
     mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
       api.patch<{ ok: true }>(`/api/conversations/${id}`, { archived }),
     onSuccess: (_result, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(id) })
     },
   })
 }
@@ -88,8 +87,8 @@ export function useContinueAtProjectRoot() {
     mutationFn: (id: string) =>
       api.post<ConversationDto>(`/api/conversations/${id}/project-root`, {}),
     onSuccess: (conversation) => {
-      queryClient.setQueryData(['conversation', conversation.id], conversation)
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      queryClient.setQueryData(queryKeys.conversation.one(conversation.id), conversation)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
     },
   })
 }
@@ -104,18 +103,18 @@ export function useReturnToProjectRoot() {
     mutationFn: (id: string) =>
       api.post<ConversationDto>(`/api/conversations/${id}/return-to-root`, {}),
     onSuccess: (conversation) => {
-      queryClient.setQueryData(['conversation', conversation.id], conversation)
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['worktree-status'] })
+      queryClient.setQueryData(queryKeys.conversation.one(conversation.id), conversation)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all })
       // La pastille de l'en-tête dit la branche de la racine, plus celle de l'arbre.
-      void queryClient.invalidateQueries({ queryKey: ['git-head', conversation.id] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.gitHead(conversation.id) })
     },
   })
 }
 
 export function useConversations(projectId: string | undefined) {
   return useQuery({
-    queryKey: conversationsKey(projectId ?? ''),
+    queryKey: queryKeys.conversations.ofProject(projectId ?? ''),
     queryFn: () => api.get<ConversationDto[]>(`/api/projects/${projectId}/conversations`),
     enabled: Boolean(projectId),
     staleTime: 15_000,
@@ -134,20 +133,16 @@ export function useProjectBackground(projectId: string | undefined) {
 /** La requête de `useProjectBackground`, pour qui en lit plusieurs (`useQueries`) : même clé, même cache. */
 export function projectBackgroundQuery(projectId: string) {
   return {
-    queryKey: projectBackgroundKey(projectId),
+    queryKey: queryKeys.projectBackground(projectId),
     queryFn: () => api.get<ProjectBackgroundDto[]>(`/api/projects/${projectId}/background`),
     staleTime: 15_000,
   }
 }
 
-/** Sans projet, la clé de tous : un fil dont on ignore le projet les fait tous relire. */
-export function projectBackgroundKey(projectId?: string | null) {
-  return projectId ? ['project-background', projectId] : ['project-background']
-}
 
 export function useConversation(conversationId: string | undefined) {
   return useQuery({
-    queryKey: ['conversation', conversationId],
+    queryKey: queryKeys.conversation.one(conversationId),
     queryFn: () => api.get<ConversationDto>(`/api/conversations/${conversationId}`),
     enabled: Boolean(conversationId),
   })
@@ -201,11 +196,11 @@ export function useCreateConversation(projectId: string | null) {
             ...input,
           }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
       // Lancer depuis une carte lui ajoute une session et peut la faire changer de
       // colonne : le board affiché derrière serait faux sans cette relecture.
-      void queryClient.invalidateQueries({ queryKey: ['cards'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.all })
     },
   })
 }
@@ -223,10 +218,10 @@ export function useMoveConversation() {
     mutationFn: ({ id, projectId }: { id: string; projectId: string | null }) =>
       api.post<ConversationDto>(`/api/conversations/${id}/project`, { projectId }),
     onSuccess: (_result, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
-      void queryClient.invalidateQueries({ queryKey: ['projects'] })
-      void queryClient.invalidateQueries({ queryKey: ['cards'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(id) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.all })
     },
   })
 }
@@ -236,8 +231,8 @@ export function useDeleteConversation() {
   return useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/conversations/${id}`),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
     },
   })
 }
@@ -378,7 +373,7 @@ export function handoffConversation(
 /** Ce qu'une suite a reçu de sa source ; absent pour toute autre conversation. */
 export function useHandoff(conversationId: string | undefined, enabled: boolean) {
   return useQuery({
-    queryKey: ['conversation', conversationId, 'handoff'],
+    queryKey: queryKeys.conversation.handoff(conversationId),
     queryFn: () => api.get<HandoffDto>(`/api/conversations/${conversationId}/handoff`),
     enabled: Boolean(conversationId) && enabled,
     staleTime: Infinity,
@@ -498,9 +493,9 @@ export function useAttachCard(projectId: string) {
     mutationFn: ({ id, cardId }: { id: string; cardId: string | null }) =>
       api.patch<{ ok: true }>(`/api/conversations/${id}`, { cardId }),
     onSuccess: (_result, { id }) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-      void queryClient.invalidateQueries({ queryKey: ['cards', projectId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(id) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
     },
   })
 }

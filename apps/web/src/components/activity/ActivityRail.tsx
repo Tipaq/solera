@@ -2,7 +2,8 @@ import { ChevronDown, Diamond } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { JOURNAL_FAMILY_OF, type AgentKind, type JournalEntryDto, type JournalFamily, type MilestoneRunDto } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, InlineLoading, cx } from '@solera/ui'
+import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
 import { MilestoneTag } from '../code/MilestoneChip'
 import { AskInbox } from '../inbox/AskInbox'
@@ -10,7 +11,8 @@ import { JOURNAL_KIND_ICONS } from '../journal/journal-marks'
 import { MilestoneBanner } from '../project/MilestoneBanner'
 import { SessionRow } from '../project/SessionRow'
 import type { ActivityRow } from '../../lib/activity-rows'
-import { locale, useTranslate } from '../../lib/i18n'
+import { formatDayLong, formatTime } from '../../lib/format'
+import { useTranslate } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import { JOURNAL_KIND_LABELS, type JournalDay } from '../../lib/journal'
 import { clustersOf, type Cluster, type MilestoneRef } from '../../lib/travail-model'
@@ -115,7 +117,7 @@ export function ActivityRail({
                       </ul>
                       {milestone || aside ? (
                         <div className="-mt-1.5 flex flex-wrap items-center gap-2 px-3 pb-1.5">
-                          {milestone ? <MilestoneTag milestone={milestone} to={`/p/${model.projectId}/timeline/${milestone.number}`} /> : null}
+                          {milestone ? <MilestoneTag milestone={milestone} to={milestoneHref(model.projectId, milestone.number)} /> : null}
                           {aside}
                         </div>
                       ) : null}
@@ -125,16 +127,16 @@ export function ActivityRail({
               </div>
             </section>
           ) : model.narrowed && model.inbox.length === 0 ? (
-            <Quiet className={INDENT}>{t('activityRail.noLive')}</Quiet>
+            <EmptyLine className={INDENT}>{t('activityRail.noLive')}</EmptyLine>
           ) : null}
         </li>
 
         {model.days.length === 0 ? (
           <li className="relative pb-6">
             <RailHead label={t('activityRail.before')} />
-            <Quiet className={cx('pt-2', INDENT)}>
+            <EmptyLine className={cx('pt-2', INDENT)}>
               {model.narrowed ? t('activityRail.noHistory') : t('activityRail.quiet', { count: model.journalDays })}
-            </Quiet>
+            </EmptyLine>
           </li>
         ) : (
           model.days.map((day) => (
@@ -170,11 +172,7 @@ function dayLabel(at: number, t: Translate): string {
   const gap = Math.round((today.getTime() - at) / 86_400_000)
   if (gap === 0) return t('activityRail.today')
   if (gap === 1) return t('activityRail.yesterday')
-  return new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long' }).format(at)
-}
-
-function timeOf(at: number): string {
-  return new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' }).format(at)
+  return formatDayLong(at)
 }
 
 /** L'en-tête d'un tronçon du fil, collé en haut de la zone qui défile. */
@@ -190,10 +188,6 @@ function RailHead({ label, pulse = false }: { label: string; pulse?: boolean }) 
       <h2 className="text-xs font-semibold text-ink-soft first-letter:uppercase">{label}</h2>
     </div>
   )
-}
-
-function Quiet({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx('text-sm text-ink-faint', className)}>{children}</p>
 }
 
 /**
@@ -248,7 +242,7 @@ function RailEntry({ entry, model, aside }: { entry: JournalEntryDto; model: Rai
   const to = model.entryHref(entry)
   return (
     <li className={cx(ROW, to && 'transition-colors hover:bg-sunken/60')}>
-      <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{timeOf(entry.at)}</span>
+      <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{formatTime(entry.at)}</span>
       <Pip entry={entry} model={model} />
       <EntryText entry={entry} model={model} to={to} aside={aside} />
     </li>
@@ -282,7 +276,7 @@ function EntryText({ entry, model, to, compact = false, aside }: { entry: Journa
           {entry.source ? <span className="min-w-0 truncate">{entry.source}</span> : null}
           {milestone && !delivered ? (
             <span className="relative z-[1] -ml-1 flex min-w-0 shrink">
-              <MilestoneTag milestone={milestone} to={`/p/${model.projectId}/timeline/${milestone.number}`} />
+              <MilestoneTag milestone={milestone} to={milestoneHref(model.projectId, milestone.number)} />
             </span>
           ) : null}
           {aside ? <span className="relative z-[1] flex min-w-0 shrink">{aside}</span> : null}
@@ -305,7 +299,7 @@ function RailCluster({ cluster, model, aside }: { cluster: Cluster; model: RailM
   return (
     <li>
       <div className={cx(ROW, 'transition-colors hover:bg-sunken/60')}>
-        <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{timeOf(head.at)}</span>
+        <span className={cx(TIME_CELL, 'pt-0.5 text-xs')}>{formatTime(head.at)}</span>
         <span className="relative z-[1] flex size-5 shrink-0 items-center justify-center rounded-full bg-canvas text-micro font-semibold text-ink-soft tabular-nums ring-1 ring-line">
           {cluster.entries.length}
         </span>
@@ -315,7 +309,7 @@ function RailCluster({ cluster, model, aside }: { cluster: Cluster; model: RailM
           </button>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-faint">
             <span className="shrink-0 tabular-nums">{label}</span>
-            <span className="min-w-0 truncate">· {t('activityRail.cluster', { count: cluster.entries.length, time: timeOf(oldest.at) })}</span>
+            <span className="min-w-0 truncate">· {t('activityRail.cluster', { count: cluster.entries.length, time: formatTime(oldest.at) })}</span>
             <ChevronDown size={12} aria-hidden className={cx('shrink-0 transition-transform', !open && '-rotate-90')} />
             {aside ? <span className="relative z-[1] flex min-w-0 shrink">{aside}</span> : null}
           </span>
@@ -327,7 +321,7 @@ function RailCluster({ cluster, model, aside }: { cluster: Cluster; model: RailM
             const to = model.entryHref(entry)
             return (
               <li key={entry.id} className={cx('group relative flex items-center gap-3 rounded-md py-1 pr-2', to && 'transition-colors hover:bg-sunken/60')}>
-                <span className={cx(TIME_CELL, 'text-micro')}>{timeOf(entry.at)}</span>
+                <span className={cx(TIME_CELL, 'text-micro')}>{formatTime(entry.at)}</span>
                 <span className="flex w-5 shrink-0 justify-center">
                   <Pip entry={entry} model={model} size="sm" />
                 </span>
@@ -362,7 +356,7 @@ function Older({ model }: { model: RailModel }) {
   }, [can, load, loading])
 
   let content: ReactNode
-  if (loading) content = <span className="text-xs text-ink-faint">{t('activityRail.loading')}</span>
+  if (loading) content = <InlineLoading>{t('activityRail.loading')}</InlineLoading>
   else if (!can) content = <span className="text-xs text-ink-faint">{t('activityRail.start')}</span>
   else
     content = (

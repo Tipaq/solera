@@ -1,4 +1,5 @@
 import type { CardDraft } from '@solera/protocol'
+import { milestoneHref } from './hrefs'
 import { pullRequestItemKey, sessionItemKey, type HeavyInboxItem, type InboxExtra, type InboxMilestone } from './inbox'
 import type { MilestoneAsk } from './milestone-model'
 
@@ -44,7 +45,7 @@ export function milestoneInbox(input: MilestoneInboxInput): InboxExtra {
   const link = (card: Ask<'merge'>['milestone']): InboxMilestone => ({
     number: card.number,
     title: card.title,
-    to: `/p/${projectId}/timeline/${card.number}`,
+    to: milestoneHref(projectId, card.number),
   })
   // Un brouillon ne se valide pas tant que la session a des questions ouvertes (AFF-6).
   const asking = new Set(input.asks.flatMap((ask) => (ask.kind === 'refine' ? [ask.milestone.id] : [])))

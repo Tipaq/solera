@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { and, count, eq, isNull } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { conversations, projects, worktrees, type ProjectRow } from '@solera/db'
+import { conversations, projects, worktrees } from '@solera/db'
 import {
   createWorktreeBodySchema,
   type PortfolioWorktreeStatusDto,
@@ -12,6 +12,7 @@ import {
   type WorktreeStatusListDto,
 } from '@solera/protocol'
 import { GitError, readGitStatus, removeWorktree } from '../../git.js'
+import { requireVisibleProject, visibilityFilter } from '../../projects/scope.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
 import type { WorktreeCleanup } from '../../worktrees/cleanup.js'
 import { createWorktree } from '../../worktrees/create.js'
@@ -20,7 +21,6 @@ import type { WorktreeStatusService } from '../../worktrees/status-service.js'
 import type { AppContext } from '../context.js'
 import { conflict, forbidden, notFound } from '../errors.js'
 import { parentBranchFor } from '../../cards/parent-branch.js'
-import { visibilityFilter } from '../../projects/scope.js'
 import { requireUser } from '../require-user.js'
 
 /**
@@ -35,15 +35,6 @@ export function registerWorktreeRoutes(
   worktreeStatus: WorktreeStatusService,
   cleanup: WorktreeCleanup,
 ): void {
-  const loadProject = (projectId: string, userId: string): ProjectRow => {
-    const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== userId && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
-    return project
-  }
-
   const toDto = async (row: typeof worktrees.$inferSelect): Promise<WorktreeDto> => {
     const [usage] = ctx.db
       .select({ total: count() })
@@ -66,7 +57,7 @@ export function registerWorktreeRoutes(
   app.get('/api/projects/:id/worktrees', async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    loadProject(id, user.id)
+    requireVisibleProject(ctx.db, id, user.id)
 
     const rows = ctx.db
       .select()
@@ -86,7 +77,7 @@ export function registerWorktreeRoutes(
   app.get('/api/projects/:id/worktrees/status', async (request): Promise<WorktreeStatusListDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (!(await readGitStatus(project.workspacePath))) {
       return { base: null, computedAt: Date.now(), fresh: true, worktrees: [], branches: [], branchesPending: false, rootSizeBytes: null, sizesPending: false }
     }
@@ -124,7 +115,7 @@ export function registerWorktreeRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { path } = request.query as { path?: string }
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (project.ownerId !== user.id) throw forbidden('worktree_delete_forbidden', 'Only the project owner can clean a worktree.')
     const plan = path ? await cleanup.plan(project, path) : null
     if (!plan) throw notFound('worktree_not_found', 'Worktree not found.')
@@ -135,7 +126,7 @@ export function registerWorktreeRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = worktreeCleanupBodySchema.parse(request.body)
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (project.ownerId !== user.id) throw forbidden('worktree_delete_forbidden', 'Only the project owner can clean a worktree.')
     const result = await cleanup.run(project, body)
     if (!result) throw notFound('worktree_not_found', 'Worktree not found.')
@@ -147,7 +138,7 @@ export function registerWorktreeRoutes(
     const { id } = request.params as { id: string }
     const body = createWorktreeBodySchema.parse(request.body)
 
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     // Une carte enfant part de la branche de sa parente, où elle sera fusionnée (#68).
     const base = (await parentBranchFor(ctx.db, project, body.cardId ?? null)) ?? body.baseRef
     const row = await createWorktree(ctx, project, user.id, body.name, base, body.cardId ?? null)
@@ -164,7 +155,7 @@ export function registerWorktreeRoutes(
     const row = ctx.db.select().from(worktrees).where(eq(worktrees.id, id)).get()
     if (!row || row.removedAt) throw notFound('worktree_not_found', 'Worktree not found.')
 
-    const project = loadProject(row.projectId, user.id)
+    const project = requireVisibleProject(ctx.db, row.projectId, user.id)
     if (project.ownerId !== user.id) {
       throw forbidden('worktree_delete_forbidden', 'Only the project owner can delete a worktree.')
     }

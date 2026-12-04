@@ -25,6 +25,7 @@ import { dayInputValue } from './dates'
 import { horizonOf, type MilestoneEntry } from './milestone-model'
 import { additionHref, additionPrompt, draftUnderMilestone, type ProposedAddition } from './refinement'
 import { useSessionRequests } from './session-requests'
+import { queryKeys } from './query-keys'
 
 /**
  * Lancer un jalon (#72) : l'aperçu, le pilotage et sa conduite. Le serveur pilote ; ces
@@ -97,7 +98,7 @@ export function useCardRefinement(cardId: string, enabled: boolean) {
 /** La requête du détail, partagée avec « Ce qui t'attend », qui lit le brouillon d'un jalon. */
 function cardRefinementQuery(cardId: string) {
   return {
-    queryKey: ['card-refinement', cardId],
+    queryKey: queryKeys.cardRefinement(cardId),
     queryFn: () => api.get<CardRefinementDetailDto>(`/api/cards/${cardId}/refinement`),
     refetchInterval: (query: { state: { data?: CardRefinementDetailDto } }) => {
       const status = query.state.data?.session?.status
@@ -125,9 +126,9 @@ export function useRefinementDrafts(cardIds: readonly string[]): ReadonlyMap<str
  */
 function refreshRefinement(queryClient: ReturnType<typeof useQueryClient>, projectId: string, cardId: string) {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['card-refinement', cardId] }),
-    queryClient.invalidateQueries({ queryKey: ['cards', projectId] }),
-    queryClient.invalidateQueries({ queryKey: ['prompts'] }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.cardRefinement(cardId) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.prompts.all }),
   ])
 }
 
@@ -206,7 +207,7 @@ export function useAddToMilestone(projectId: string, milestone: Pick<CardDto, 'i
  */
 export function useSettleMilestone(projectId: string) {
   const queryClient = useQueryClient()
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['cards', projectId] })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
   return {
     /**
      * La précision part à la session qui a posé la carte « à préciser » : c'est elle qui
@@ -264,7 +265,7 @@ export function useLaunchMilestone(projectId: string, cardId: string) {
       api.post<MilestoneRunDto>(`/api/cards/${cardId}/milestone`, body),
     onSuccess: (run) => {
       queryClient.setQueryData(runKey(cardId), run)
-      void queryClient.invalidateQueries({ queryKey: ['cards', projectId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
       // Celle du projet et celle du portefeuille.
       void queryClient.invalidateQueries({ queryKey: [ACTIVE_PREFIX] })
     },
@@ -295,7 +296,7 @@ export function useLaunchMilestoneCard(projectId: string, cardId: string) {
     onSuccess: (run) => {
       queryClient.setQueryData(runKey(cardId), run)
       // La carte passe « en cours » et sa session apparaît.
-      void queryClient.invalidateQueries({ queryKey: ['cards', projectId] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
       void queryClient.invalidateQueries({ queryKey: [ACTIVE_PREFIX] })
     },
   })

@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ConversationDto, ConversationStatus } from '@solera/protocol'
-import type { StatusTone } from '@solera/ui'
 import { useMemo } from 'react'
 import { api } from './api'
 import { useConversations } from './conversations'
 import { useWorktrees } from './worktrees'
+import { queryKeys } from './query-keys'
 
 /**
  * Les **coéquipiers** d'une session (#74) : les sessions qu'elle a lancées avec
@@ -24,14 +24,6 @@ export interface Teammate {
 }
 
 /** La clé des coéquipiers d'une session ; sans identifiant, celle de toutes. */
-export const teammatesKey = (conversationId?: string) => (conversationId ? ['teammates', conversationId] : ['teammates'])
-
-export function teammateTone(status: ConversationStatus): StatusTone {
-  if (status === 'running') return 'accent'
-  if (status === 'awaiting_input') return 'caution'
-  if (status === 'error' || status === 'interrupted') return 'critical'
-  return 'neutral'
-}
 
 export function useTeammates(conversationId: string | undefined, projectId: string | undefined): Teammate[] {
   const { data: list } = useConversations(projectId)
@@ -40,7 +32,7 @@ export function useTeammates(conversationId: string | undefined, projectId: stri
     // Le flux des listes la relit quand une session naît (`useStatusFeed`). Pas sous
     // `conversations` : ces clés-là portent des listes de conversations, que d'autres
     // parcourent et réécrivent.
-    queryKey: teammatesKey(conversationId),
+    queryKey: queryKeys.teammates(conversationId),
     queryFn: () => api.get<string[]>(`/api/conversations/${conversationId}/teammates`),
     enabled: Boolean(conversationId && projectId),
     staleTime: 15_000,

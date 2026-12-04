@@ -1,4 +1,4 @@
-import { TooltipButton, cx } from '@solera/ui'
+import { EmptyLine, Field, TooltipButton, cx } from '@solera/ui'
 import { Check, ChevronLeft, Search, X } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useTranslate } from '../../lib/i18n'
@@ -78,10 +78,10 @@ export function SettingOptions({ group, onPick, disabled = false, compact = fals
   return (
     <>
       {searchable ? (
-        <label className="mb-2 flex min-h-11 items-center gap-2 rounded-md border border-line px-3 text-ink-faint">
-          <Search size={16} className="shrink-0" />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t('composer.settings.searchModels')} placeholder={t('composer.settings.searchModels')} className="min-w-0 flex-1 bg-transparent py-2 text-sm text-ink outline-none focus-visible:outline-2 focus-visible:outline-accent" />
-        </label>
+        <div className="mb-2">
+          <Field type="search" icon={<Search size={16} />} hideLabel label={t('composer.settings.searchModels')} value={query}
+            onChange={(event) => setQuery(event.target.value)} placeholder={t('composer.settings.searchModels')} />
+        </div>
       ) : null}
       <div role="radiogroup" aria-label={group.label} className={cx(compact ? 'grid gap-1.5' : 'flex flex-col gap-1', compact && (options.length <= 2 ? 'grid-cols-2' : 'grid-cols-3'))}>
         {options.map((option, index) => {
@@ -114,7 +114,7 @@ export function SettingOptions({ group, onPick, disabled = false, compact = fals
           )
         })}
       </div>
-      {options.length === 0 ? <p className="px-3 py-4 text-sm text-ink-faint">{t('composer.settings.empty')}</p> : null}
+      {options.length === 0 ? <EmptyLine className="px-3 py-4">{t('composer.settings.empty')}</EmptyLine> : null}
       {compact && selected?.hint ? <p id={`${id}-hint`} className={quietHint ? 'sr-only' : 'mt-2 text-xs text-ink-faint'}>{selected.hint}</p> : null}
     </>
   )

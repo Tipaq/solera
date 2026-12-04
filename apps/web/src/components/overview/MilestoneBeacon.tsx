@@ -2,9 +2,11 @@ import { ArrowRight, ArrowUpRight, Check } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { AgentKind } from '@solera/protocol'
-import { Button, ProgressRing, cx } from '@solera/ui'
+import { Button, EmptyLine, ProgressRing, cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
+import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { WaitingMark } from '../inbox/WaitingMark'
 import { MaturityTag } from '../milestones/MaturityTag'
 import { cardDestinationHref } from '../../lib/card-destination'
@@ -25,6 +27,7 @@ import {
 import { nextAction, nextActionText, type MilestoneEntry } from '../../lib/milestone-model'
 import { useAllConversations } from '../../lib/conversations'
 import { useMilestones } from '../../lib/milestones'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /** Ce qui attend dans chaque jalon, par numéro : le repère « N t'attend » et la demande qu'il ouvre. */
 type Waiting = ReadonlyMap<number, MilestoneWaiting>
@@ -36,7 +39,6 @@ const SESSIONS_SHOWN = 6
 /** Lignes de chaque file avant « +N autres ». */
 const QUEUE_SHOWN = 4
 
-const milestoneHref = (projectId: string, number: number) => `/p/${projectId}/timeline/${number}`
 
 /**
  * Le **phare des jalons** de l'Aperçu (#174, `projet.md` A-3) : la seule surface teintée
@@ -79,7 +81,7 @@ export function MilestoneBeaconView({
   if (!current) {
     return (
       <section aria-label={t('project.overview.beacon.label')} className="rounded-xl bg-surface p-6">
-        <p className="text-sm text-ink-faint">{t('project.overview.beacon.empty')}</p>
+        <EmptyLine>{t('project.overview.beacon.empty')}</EmptyLine>
       </section>
     )
   }
@@ -216,18 +218,12 @@ function Sessions({ projectId, sessions }: { projectId: string; sessions: Beacon
         {sessions.slice(0, SESSIONS_SHOWN).map((session) => (
           <Link
             key={session.id}
-            to={`/p/${projectId}/c/${session.id}`}
+            to={conversationPath({ id: session.id, projectId })}
             title={t(`project.overview.beacon.session.${session.tone}`, { title: session.title })}
             className="inline-flex h-6 items-center gap-1.5 rounded-full bg-canvas px-2 ring-1 ring-line hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent"
           >
             <AgentIcon agent={session.agent} size={12} decorative />
-            <span
-              aria-hidden
-              className={cx(
-                'size-1.5 rounded-full',
-                session.tone === 'awaiting' ? 'bg-caution' : 'bg-accent motion-safe:animate-pulse',
-              )}
-            />
+            <SessionStateDot state={session.tone} labelled={false} />
             <span className="max-w-[9rem] truncate">{session.title}</span>
           </Link>
         ))}
@@ -257,7 +253,7 @@ function Waves({
 }) {
   const t = useTranslate()
   const [search] = useSearchParams()
-  if (waves.length === 0) return <p className="text-sm text-ink-faint">{t('project.overview.beacon.waves.empty')}</p>
+  if (waves.length === 0) return <EmptyLine>{t('project.overview.beacon.waves.empty')}</EmptyLine>
   const current = currentWave(waves)
   return (
     <div className="flex flex-col gap-2">
@@ -302,7 +298,7 @@ function Waves({
                         aria-label={label}
                         className={cx(
                           'size-3.5 rounded-full ring-2 ring-transparent transition-transform hover:scale-125 hover:ring-line-strong focus-visible:outline-2 focus-visible:outline-accent',
-                          STATE_DOT[state],
+                          CARD_DOT[state],
                           state === 'running' && 'motion-safe:animate-pulse',
                         )}
                       />
@@ -339,7 +335,7 @@ function Queue({
         {t('project.overview.beacon.queue.count', { title, count: entries.length })}
       </h3>
       {entries.length === 0 ? (
-        <p className="py-1 text-sm text-ink-faint">{t('project.overview.beacon.queue.empty')}</p>
+        <EmptyLine className="py-1">{t('project.overview.beacon.queue.empty')}</EmptyLine>
       ) : (
         <ul className="flex flex-col">
           {entries.slice(0, QUEUE_SHOWN).map((entry) => {

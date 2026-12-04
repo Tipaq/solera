@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -39,7 +38,7 @@ import { sessionMcp, sessionScope } from './session-mcp-support.js'
 /**
  * Les décisions, du dépôt par le serveur MCP à la réponse remise en message.
  *
- * Testées de bout en bout parce que le chemin traverse quatre endroits — le daemon qui
+ * Testées de bout en bout parce que le chemin traverse quatre endroits — l'outil qui
  * valide et dépose, la route qui tranche, le balayage qui fait échoir et retire, le
  * relais qui remet — et qu'une décision n'est vraie que si la session finit par lire sa
  * réponse.
@@ -109,14 +108,17 @@ async function harness(t: TestContext, { push }: { push?: PushSender } = {}) {
   const sessions = { statusBus: bus } as unknown as SessionManager
   const requests = new AgentRequests(ctx, sessions, {} as AgentRegistry, log, decisions)
 
-  /** Dépose une demande comme le serveur MCP le fait, et laisse le daemon la traiter. */
+  /** Les demandes de décision, dans l'ordre où elles ont été déposées. */
+  const decisionRows = () =>
+    db.select().from(agentRequests).where(eq(agentRequests.kind, 'request_decision')).orderBy(asc(agentRequests.createdAt)).all()
+  /**
+   * Dépose une demande comme l'outil MCP, traitée à l'appel. Une décision attend un clic :
+   * sa ligne reste dans la table, et c'est la nouvelle qu'on relit.
+   */
   const ask = async (conversationId: string, payload: object, projectId: string | null = 'project') => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId, conversationId, kind: 'request_decision', payload: JSON.stringify(payload), createdAt: Date.now() })
-      .run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
+    const before = new Set(decisionRows().map((request) => request.id))
+    await requests.perform({ conversationId, projectId, userId: null }, 'request_decision', { ...payload })
+    return decisionRows().find((request) => !before.has(request.id))!
   }
   const row = (id: string) => db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
   const messages = (to: string) =>
@@ -134,7 +136,7 @@ async function harness(t: TestContext, { push }: { push?: PushSender } = {}) {
   registerDecisionRoutes(app, decisions)
   t.after(() => app.close())
 
-  // Par le chemin d'une session : un jeton qui porte la portée, et le pont HTTP.
+  // Par le chemin d'une session : un jeton qui porte la portée, et la route MCP.
   const tools = async (conversationId: string, scope: Partial<McpSessionScope>) =>
     (await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId, ...scope }))).toolNames()
 
@@ -147,25 +149,24 @@ test('décisions : la colonne se relit après la clôture, et un push lent ne re
   const held = new Promise<void>((resolve) => { release = resolve })
   t.after(() => release())
   let pushed = 0
-  const { db, bus, decisions, requests, row } = await harness(t, {
+  const { db, bus, decisions, requests } = await harness(t, {
     push: { notify: async () => { pushed += 1; await held } },
   })
   // Ce qu'un onglet relirait au signal : la section « À décider » au moment de l'émettre.
   const seen: string[][] = []
   bus.on('awaiting', () => seen.push(decisions.awaiting('owner').map((entry) => entry.id)))
 
-  const id = randomUUID()
-  db.insert(agentRequests)
-    .values({ id, projectId: 'project', conversationId: ALLOWED, kind: 'request_decision', payload: JSON.stringify({ question: 'On pousse ?' }), createdAt: Date.now() })
-    .run()
-  const swept = await Promise.race([
-    requests.sweep().then(() => 'fini'),
+  const performed = await Promise.race([
+    requests
+      .perform({ conversationId: ALLOWED, projectId: 'project', userId: null }, 'request_decision', { question: 'On pousse ?' })
+      .then(() => 'fini'),
     new Promise((resolve) => setTimeout(() => resolve('retenu par le push'), 2_000)),
   ])
 
-  assert.equal(swept, 'fini')
+  assert.equal(performed, 'fini')
   assert.equal(pushed, 1, 'Le push est bien parti')
-  const deposited = row(id)
+  const deposited = db.select().from(agentRequests).where(eq(agentRequests.conversationId, ALLOWED)).get()!
+  const id = deposited.id
   assert.ok(deposited.settledAt, "L'agent a sa réponse sans attendre le push")
   assert.equal(deposited.isError, false, deposited.result ?? '')
   assert.deepEqual(seen, [[id]], 'Au signal, la décision est déjà dans « À décider »')
@@ -349,7 +350,7 @@ test('décisions : archiver la session retire sa demande, et la session l’appr
 })
 
 test('« À décider » liste aussi les rangements de cartes en attente, pour le propriétaire du projet', async (t) => {
-  const { db, app, requests } = await harness(t)
+  const { db, app } = await harness(t)
   db.update(conversations)
     .set({ config: JSON.stringify({ ...DEFAULT_CLAUDE_CONFIG, cardFiling: true }) })
     .where(eq(conversations.id, PLAIN))
@@ -360,19 +361,15 @@ test('« À décider » liste aussi les rangements de cartes en attente, pour le
     {} as AgentRegistry,
     new EventLog(db),
   )
-  db.insert(agentRequests)
-    .values({
-      id: 'move', projectId: 'project', conversationId: PLAIN, kind: 'request_card_change',
-      payload: JSON.stringify({ changes: [{ card: 7, column: 'done', reason: 'PR fusionnée.' }] }), createdAt: Date.now(),
-    })
-    .run()
-  await ctxRequests.sweep()
-  await requests.sweep()
+  await ctxRequests.perform({ conversationId: PLAIN, projectId: 'project', userId: null }, 'request_card_change', {
+    changes: [{ card: 7, column: 'done', reason: 'PR fusionnée.' }],
+  })
+  const move = db.select().from(agentRequests).where(eq(agentRequests.kind, 'request_card_change')).get()!.id
 
   const mine = (await app.inject({ method: 'GET', url: '/api/awaiting' })).json()
   assert.deepEqual(mine.requests, [
     {
-      kind: 'request_card_change', id: 'move', conversationId: PLAIN, projectId: 'project',
+      kind: 'request_card_change', id: move, conversationId: PLAIN, projectId: 'project',
       conversationTitle: `Session ${PLAIN}`, count: 1, createdAt: mine.requests[0].createdAt,
     },
   ])
@@ -381,27 +378,23 @@ test('« À décider » liste aussi les rangements de cartes en attente, pour le
 })
 
 test('l’accord se relit dans son journal (#121)', async (t) => {
-  const { db, app, requests } = await harness(t)
+  const { db, app } = await harness(t)
   const ctxRequests = new AgentRequests(
     { db, config: { mcp: { cardFiling: true } } as unknown as Config },
     { statusBus: new EventEmitter() } as unknown as SessionManager,
     {} as AgentRegistry,
     new EventLog(db),
   )
-  db.insert(agentRequests)
-    .values({
-      id: 'move', projectId: 'project', conversationId: PLAIN, kind: 'request_card_change',
-      payload: JSON.stringify({ changes: [{ card: 7, column: 'done', reason: 'PR fusionnée.' }] }), createdAt: Date.now(),
-    })
-    .run()
-  await ctxRequests.sweep()
-  await requests.sweep()
+  await ctxRequests.perform({ conversationId: PLAIN, projectId: 'project', userId: null }, 'request_card_change', {
+    changes: [{ card: 7, column: 'done', reason: 'PR fusionnée.' }],
+  })
+  const move = db.select().from(agentRequests).where(eq(agentRequests.kind, 'request_card_change')).get()!.id
 
-  const entry = await app.inject({ method: 'GET', url: '/api/awaiting/move/request' })
+  const entry = await app.inject({ method: 'GET', url: `/api/awaiting/${move}/request` })
   assert.equal(entry.statusCode, 200)
   assert.equal(entry.json().conversationId, PLAIN)
   assert.equal(entry.json().event.type, 'card_filing.requested')
-  const stranger = await app.inject({ method: 'GET', url: '/api/awaiting/move/request', headers: { 'x-as': 'other' } })
+  const stranger = await app.inject({ method: 'GET', url: `/api/awaiting/${move}/request`, headers: { 'x-as': 'other' } })
   assert.equal(stranger.statusCode, 404)
 })
 

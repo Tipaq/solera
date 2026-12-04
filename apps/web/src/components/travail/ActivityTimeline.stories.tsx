@@ -41,7 +41,7 @@ const TREES: TimelineTree[] = [
     events: [],
   },
   {
-    tree: tree('feat/907-vagues', { sessions: [{ id: 'c', title: 'Vagues', agent: 'codex', tone: 'running' }] }),
+    tree: tree('feat/907-vagues', { sessions: [{ id: 'c', title: 'Vagues', agent: 'codex', tone: 'working' }] }),
     bars: sessionBars([bar('c', 'running', 28 * HOUR, 0, 'codex'), bar('d', 'done', 3 * DAY, 2 * DAY)], FRAME, NOW),
     events: [event('note', 50 * HOUR, 'Décision : vagues de trois'), event('cardClosed', 3 * HOUR, 'Carte #907 fermée')],
   },

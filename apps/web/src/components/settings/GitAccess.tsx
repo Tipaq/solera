@@ -10,7 +10,8 @@ import {
 import { Banner, Button, Card, CardBody, ChoiceList, ConfirmDialog, Field, type Choice } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { normalizeHost, useDeleteGitCredential, usePutGitCredential } from '../../lib/git-credentials'
-import { locale, useTranslate, type MessageKey } from '../../lib/i18n'
+import { formatTimestamp } from '../../lib/format'
+import { useTranslate, type MessageKey } from '../../lib/i18n'
 
 /**
  * Le formulaire d'un accès git et la ligne d'un accès enregistré.
@@ -219,7 +220,7 @@ export function GitAccessRow({ credential }: { credential: GitCredential }) {
           )}
           <p className="text-xs text-ink-faint">
             {t('gitCredentials.updatedAt', {
-              date: new Date(credential.updatedAt).toLocaleString(locale()),
+              date: formatTimestamp(credential.updatedAt),
             })}
           </p>
         </div>

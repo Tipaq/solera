@@ -1,9 +1,10 @@
 import { ExternalLink } from 'lucide-react'
 import type { CardDto, CardIssueDto } from '@solera/protocol'
 import { useCardIssueComments } from '../../lib/issues'
-import { locale, useTranslate } from '../../lib/i18n'
+import { formatDay } from '../../lib/format'
+import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
-import { Badge } from '@solera/ui'
+import { Badge, EmptyLine, InlineLoading } from '@solera/ui'
 
 /** `propriétaire/nom#12`, tel que GitHub l'écrit, lu dans l'adresse de l'issue. */
 export function issueLabel(issue: CardIssueDto): string {
@@ -51,11 +52,11 @@ export function CardIssueComments({ card }: { card: CardDto }) {
     <section className="flex flex-col gap-2" aria-label={t('board.card.issue.comments')}>
       <h3 className="text-micro font-semibold tracking-wide text-ink-faint uppercase">{t('board.card.issue.comments')}</h3>
       {isPending ? (
-        <p className="text-sm text-ink-faint">{t('board.card.issue.loading')}</p>
+        <InlineLoading>{t('board.card.issue.loading')}</InlineLoading>
       ) : data?.error ? (
         <p role="alert" className="text-sm text-critical">{t('board.card.issue.commentsError', { error: data.error })}</p>
       ) : !data || data.comments.length === 0 ? (
-        <p className="text-sm text-ink-faint">{t('board.card.issue.noComments')}</p>
+        <EmptyLine>{t('board.card.issue.noComments')}</EmptyLine>
       ) : (
         <ol className="flex flex-col gap-3">
           {data.comments.map((comment) => (
@@ -63,7 +64,7 @@ export function CardIssueComments({ card }: { card: CardDto }) {
               <p className="flex items-center gap-2 text-meta text-ink-faint">
                 <span className="font-medium text-ink-soft">@{comment.author}</span>
                 <a href={comment.url} target="_blank" rel="noreferrer" className="hover:text-accent hover:underline">
-                  {new Date(comment.createdAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}
+                  {formatDay(comment.createdAt)}
                 </a>
               </p>
               <div className="min-w-0 break-words text-sm leading-relaxed text-ink-soft">

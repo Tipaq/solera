@@ -299,7 +299,7 @@ function renderItem(item: HandoffItem): string {
 export type HandoffKind = 'handoff' | 'relocation'
 
 /** L'en-tête, qui dit d'où vient ce fil et comment relire ce qui manque. */
-export function renderHandoffHeader(
+function renderHandoffHeader(
   source: HandoffSource,
   target: AgentKind,
   kind: HandoffKind = 'handoff',

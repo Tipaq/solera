@@ -20,9 +20,9 @@ import { SettingsPage, type SettingsCategory } from '../components/settings-page
 import type { SettingItem } from '../components/settings-page/SettingRow'
 import { ProjectSkills } from '../components/skills/ProjectSkills'
 import { ApiRequestError } from '../lib/api'
-import { formatBytes } from '../lib/attachments'
+import { formatBytes } from '../lib/format'
 import { useConfigLayerDraft } from '../lib/config-layers'
-import { useTranslate, type MessageKey } from '../lib/i18n'
+import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useCapability } from '../lib/instance'
 import {
   changedFields,
@@ -114,7 +114,7 @@ function useSettingsDraft(project: ProjectDto) {
       await update.mutateAsync({ id: project.id, ...settingsPatchOf(base, edits), ...(configLayer.length > 0 ? { configLayer } : {}) })
       setEdits((current) => unsentEdits(current, base, edits))
       layer.settle()
-      setNotice(t(count > 1 ? 'projectSettings.save.done.other' : 'projectSettings.save.done.one', { count: String(count) }))
+      setNotice(t(`projectSettings.save.done.${pluralOf(count)}`, { count: String(count) }))
     },
     busy: update.isPending,
     error: update.error instanceof ApiRequestError ? update.error.message : null,
@@ -358,7 +358,7 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
           labels={{
             pending: (
               <>
-                {t(count > 1 ? 'projectSettings.save.pending.other' : 'projectSettings.save.pending.one', { count: String(count) })}
+                {t(`projectSettings.save.pending.${pluralOf(count)}`, { count: String(count) })}
                 {message ? <span className="block text-critical">{message}</span> : null}
               </>
             ),

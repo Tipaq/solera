@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { CloneError, cloneRepository, setCredentialHelper, type CloneProgress } from './git.js'
+import { errorMessage } from './text.js'
 
 export interface CloneJob {
   id: string
@@ -90,7 +91,7 @@ export class CloneJobs {
           ? { code: err.code, message: err.message }
           : // Tout ce qui n'est pas un échec de git : l'écriture de la configuration du
             // dépôt, ou la création du projet en base.
-            { code: 'clone_failed', message: err instanceof Error ? err.message : String(err) }
+            { code: 'clone_failed', message: errorMessage(err) }
       job.status = 'failed'
     } finally {
       setTimeout(() => this.jobs.delete(job.id), CloneJobs.RETENTION_MS).unref()

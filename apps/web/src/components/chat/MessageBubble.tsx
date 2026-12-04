@@ -2,8 +2,9 @@ import { Brain, ChevronRight, FileText, GitBranch, MessagesSquare } from 'lucide
 import { memo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { parseSessionMessage, type ContentBlock, type SessionMessageEnvelope } from '@solera/protocol'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes, formatTimestamp } from '../../lib/format'
 import { renderableBlocks, type MessageItem } from '../../lib/chat-fold'
+import { conversationPath } from '../../lib/conversation-route'
 import { locale, useTranslate } from '../../lib/i18n'
 import { cx } from '@solera/ui'
 import { ImageThumbnail } from '../ImageThumbnail'
@@ -17,7 +18,7 @@ import { Markdown } from './Markdown'
  * ce matin, « 14:32 » situe mieux qu'une date répétée à chaque ligne, alors qu'un fil
  * repris trois jours plus tard a besoin du jour.
  */
-function formatTimestamp(ts: number): string {
+function messageTime(ts: number): string {
   const date = new Date(ts)
   const sameDay = new Date().toDateString() === date.toDateString()
 
@@ -53,8 +54,8 @@ function MessageFooter({
     >
       {/* Toujours visible, contrairement aux actions : c'est un repère de lecture, pas
           une commande, et le faire apparaître au survol le rendrait inutile. */}
-      <time dateTime={new Date(ts).toISOString()} title={new Date(ts).toLocaleString(locale())}>
-        {formatTimestamp(ts)}
+      <time dateTime={new Date(ts).toISOString()} title={formatTimestamp(ts)}>
+        {messageTime(ts)}
       </time>
       <CopyButton text={text} label={label} />
       {onFork ? (
@@ -205,7 +206,7 @@ function PeerMessage({
           {/* Un commentaire d'issue vient de l'outil, pas d'une conversation à ouvrir. */}
           {projectId && envelope.kind !== 'issue_comment' ? (
             <Link
-              to={`/p/${projectId}/c/${envelope.from}`}
+              to={conversationPath({ id: envelope.from, projectId })}
               title={t('message.peer.open')}
               className="min-w-0 truncate font-medium text-ink hover:text-accent hover:underline"
             >

@@ -7,9 +7,9 @@ import {
   type GitCredentialListDto,
   type GitRepoListDto,
 } from '@solera/protocol'
-import type { RepoCatalog } from '../../git-credentials/catalog.js'
-import { ForgeError, type ForgeClient } from '../../git-credentials/forges.js'
-import type { GitCredentialInput, GitCredentialStore } from '../../git-credentials/store.js'
+import type { RepoCatalog } from '../../git-credential/catalog.js'
+import { ForgeTokenError, type ForgeClient } from '../../git-credential/forges.js'
+import type { GitCredentialInput, GitCredentialStore } from '../../git-credential/store.js'
 import { HttpError, badRequest, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
@@ -113,7 +113,7 @@ async function forgeCall<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call()
   } catch (err) {
-    if (!(err instanceof ForgeError)) throw err
+    if (!(err instanceof ForgeTokenError)) throw err
     // 400 pour ce qui se corrige dans le formulaire (le jeton, l'adresse), 502 pour ce
     // qui tient à la forge ou au réseau entre elle et le serveur.
     const status = ['git_forge_token_rejected', 'git_forge_forbidden', 'git_forge_api_missing'].includes(err.code)

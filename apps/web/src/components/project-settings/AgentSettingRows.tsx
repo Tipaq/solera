@@ -1,8 +1,8 @@
 import { RotateCcw, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
-import { agentKindSchema, type AgentKind, type ConfigSource, type ProjectDto } from '@solera/protocol'
+import { type AgentKind, type ConfigSource, type ProjectDto } from '@solera/protocol'
 import { SegmentedControl, Select } from '@solera/ui'
-import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
+import { AgentPick } from '../AgentPick'
 import { requestAvailabilityOf, requestSettings, useAgentSettings } from '../chat/agent-settings'
 import { SETTING_FIELDS, type SettingGroup } from '../chat/ComposerSettings'
 import { ADVANCED_KEYS, LENT_KEYS, MCP_FIELDS, MODEL_KEYS, REFLEX_KEYS, pick } from '../settings/LayeredSettings'
@@ -83,24 +83,6 @@ export function Inheritance({ local, onReset }: { local: boolean; onReset: () =>
   )
 }
 
-/** Le CLI dont on règle ce qui ne vaut que pour lui. */
-export function AgentPick({ agent, onChange }: { agent: AgentKind; onChange: (agent: AgentKind) => void }) {
-  const t = useTranslate()
-  return (
-    <SegmentedControl<AgentKind>
-      label={t('projectSettings.item.cli.label')}
-      value={agent}
-      className="flex w-full flex-wrap md:inline-flex md:w-auto"
-      segments={agentKindSchema.options.map((value) => ({
-        value,
-        label: AGENT_LABELS[value],
-        icon: <AgentIcon agent={value} size={14} />,
-      }))}
-      onChange={onChange}
-    />
-  )
-}
-
 /**
  * Les rangées de la catégorie Agents, pour le propriétaire : un projet partagé n'en
  * montre à ses membres que « Ce que les agents savent ».
@@ -162,7 +144,14 @@ export function useAgentSettingItems(project: ProjectDto, draft: ConfigLayerDraf
         const [scope, field] = key.split('.')
         return field !== undefined && scope !== agent && fields.has(field)
       }),
-      render: () => <AgentPick agent={agent} onChange={setAgent} />,
+      render: () => (
+        <AgentPick
+          agent={agent}
+          onChange={setAgent}
+          label={t('projectSettings.item.cli.label')}
+          className="flex w-full flex-wrap md:inline-flex md:w-auto"
+        />
+      ),
     }
   }
   /* Les réglages avancés ne se règlent plus au projet (R-5.4) ; un projet qui en change un

@@ -19,8 +19,7 @@ import {
 } from '@solera/protocol'
 import { catalogModel, effortLabel, effortsFor, supportsFastMode, useAgentAuth, useAgentModels } from '../../lib/agents'
 import { useClaudeAccounts } from '../../lib/claude-accounts'
-import { useCodexAccounts } from '../../lib/codex-accounts'
-import { useGrokAccounts } from '../../lib/grok-accounts'
+import { useDeviceAccounts } from '../../lib/device-accounts'
 import { useMcpServers } from '../../lib/mcp'
 import { useSkillLibrary } from '../../lib/skill-library'
 import { useTranslate, type MessageKey, type MessageParams } from '../../lib/i18n'
@@ -718,9 +717,9 @@ export function useAgentSettings({
    */
   const { data: claudeAccountList } = useClaudeAccounts(claude !== null)
   // Codex : seuls les comptes connectés se choisissent, un home vide refuserait le tour.
-  const { data: codexAccountList } = useCodexAccounts(codex !== null)
+  const { data: codexAccountList } = useDeviceAccounts('codex', codex !== null)
   // Grok, sur le même modèle que Codex : un home par compte, connecté ou non.
-  const { data: grokAccountList } = useGrokAccounts(grok !== null)
+  const { data: grokAccountList } = useDeviceAccounts('grok', grok !== null)
   const { data: agentAuth } = useAgentAuth()
   const claudeCliLoggedOut =
     agentAuth?.entries.find((entry) => entry.agent === 'claude' && entry.account === null)?.status === 'logged_out'

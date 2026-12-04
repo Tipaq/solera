@@ -8,7 +8,6 @@ const {
   NO_FILTERS,
   RUN_VERDICTS,
   actionState,
-  ago,
   automationsOf,
   byNextRun,
   cadenceText,
@@ -18,11 +17,9 @@ const {
   failStreakOf,
   filterCount,
   formatCost,
-  formatDuration,
   fromAction,
   fromTask,
   healthOf,
-  inShort,
   launchTrees,
   launcherGroupOf,
   liveText,
@@ -130,26 +127,7 @@ const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
   ...over,
 })
 
-/* ------------------------------------------------------------------ MOD-6 : ago */
-
-test('ago : minutes (au moins une), heures, jours', () => {
-  assert.equal(ago(NOW - 10_000, NOW, t), '1 min')
-  assert.equal(ago(NOW - 3 * MIN, NOW, t), '3 min')
-  assert.equal(ago(NOW - 2 * HOUR, NOW, t), '2 h')
-  assert.equal(ago(NOW - 3 * DAY, NOW, t), '3 j')
-  assert.equal(ago(NOW - 3 * DAY, NOW, tEn), '3 d')
-  // Une horloge en retard ne fait pas de durée négative.
-  assert.equal(ago(NOW + 5 * MIN, NOW, t), '1 min')
-})
-
-test('inShort, formatDuration, formatCost', () => {
-  assert.equal(inShort(NOW - 1, NOW, t), 'maintenant')
-  assert.equal(inShort(NOW + 20 * MIN, NOW, t), 'dans 20 min')
-  assert.equal(inShort(NOW + 3 * HOUR, NOW, t), 'dans 3 h')
-  assert.equal(inShort(NOW + 2 * DAY, NOW, tEn), 'in 2 d')
-  assert.equal(formatDuration(20_000, t), '20 s')
-  assert.equal(formatDuration(12 * MIN, t), '12 min')
-  assert.equal(formatDuration(65 * MIN, t), '1 h 05')
+test('formatCost', () => {
   assert.equal(formatCost(null, t, 'fr'), '—')
   assert.equal(formatCost(0.004, t, 'en'), '< $0.01')
   assert.equal(formatCost(1.5, t, 'en'), '$1.50')

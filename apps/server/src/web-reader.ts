@@ -4,6 +4,7 @@ import { fork } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { Agent, fetch, type Response } from 'undici'
 import { readerUrl, type WebPageDto } from '@solera/protocol'
+import { errorMessage } from './text.js'
 import type { WebArticle } from './web-article.js'
 
 export { sanitizeHtml } from './web-article.js'
@@ -150,7 +151,7 @@ export async function readWebPage(target: string, { frameOnly = false } = {}): P
     if (signal.aborted) throw new WebReadError('The page took too long to answer.')
     // `fetch` enveloppe l'échec de la connexion : le refus de `checkedLookup` est dessous.
     if ((err as { cause?: { code?: string } }).cause?.code === 'SOLERA_RESERVED') throw new WebReadError(RESERVED)
-    throw new WebReadError(err instanceof Error ? err.message : String(err))
+    throw new WebReadError(errorMessage(err))
   }
 }
 

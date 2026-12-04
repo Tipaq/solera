@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { EventBodyRef, ToolOutputDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 /**
  * Sortie complète d'un appel d'outil, quand la relecture ne l'a pas transmise.
@@ -12,7 +13,7 @@ import { api } from './api'
  */
 export function useToolOutput(conversationId: string, toolCallId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['tool-output', conversationId, toolCallId],
+    queryKey: queryKeys.toolOutput(conversationId, toolCallId),
     queryFn: ({ signal }) =>
       api.get<ToolOutputDto>(
         `/api/conversations/${conversationId}/tools/${encodeURIComponent(toolCallId)}/output`,
@@ -33,7 +34,7 @@ export function useToolOutput(conversationId: string, toolCallId: string, enable
  */
 export function useEventBody(conversationId: string, ref: EventBodyRef | undefined) {
   return useQuery({
-    queryKey: ['event-body', conversationId, ref?.seq, ref?.field, ref?.block],
+    queryKey: queryKeys.eventBody(conversationId, ref?.seq, ref?.field, ref?.block),
     queryFn: ({ signal }) =>
       api.get<{ value: unknown }>(
         `/api/conversations/${conversationId}/events/${ref!.seq}/body/${ref!.field}${ref!.block === undefined ? '' : `?block=${ref!.block}`}`,

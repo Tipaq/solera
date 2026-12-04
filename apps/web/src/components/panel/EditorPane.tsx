@@ -1,5 +1,5 @@
-import { TooltipButton } from '@solera/ui'
-import { Archive, Code2, Download, Eye, Link2, Loader, MoreHorizontal, PanelLeft, Save, Search, Trash2, Undo2, X } from 'lucide-react'
+import { EmptyState, Spinner, TooltipButton } from '@solera/ui'
+import { Archive, Code2, Download, Eye, Link2, MoreHorizontal, PanelLeft, Save, Search, Trash2, Undo2, X } from 'lucide-react'
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import {
   OPENABLE_MODEL_EXTENSIONS,
@@ -31,11 +31,11 @@ import { useTranslate } from '../../lib/i18n'
 import { isMarkdownPath, setMarkdownView, useMarkdownView } from '../../lib/markdown-view'
 import { Markdown } from '../chat/Markdown'
 import { FileLinkContext } from '../../lib/file-links'
-import { Banner, Button, Menu, MenuItem, MenuSeparator, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
-import { IconTool, iconToolClass } from '../toolbar/OneLineToolbar'
+import { Banner, Button, IconButton, Menu, MenuItem, MenuSeparator, PanelToolbar, cx } from '@solera/ui'
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
 import { ImageView } from './ImageView'
 import { MediaView } from './MediaView'
+import { baseName } from '../../lib/paths'
 
 /** Chargé à la demande : le visualiseur entraîne `three`, plus lourd que tout le reste. */
 const ModelView = lazy(() => import('./ModelView').then((m) => ({ default: m.ModelView })))
@@ -103,10 +103,10 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
           {treeOpen ? null : (
             // `px-1.5` : le bouton se pose où il est dans la rangée des onglets.
             <PanelToolbar className="px-1.5">
-              <IconTool label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconTool>
+              <IconButton type="button" size="tool" label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconButton>
             </PanelToolbar>
           )}
-          <p className="px-4 py-8 text-center text-sm text-ink-faint">{t('editor.empty')}</p>
+          <EmptyState title={t('editor.empty')} />
         </>
       ) : <>
       {/* La hauteur de la ligne d'outils du cadre : son filet prolonge celui de
@@ -114,19 +114,19 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
       <div className="flex h-12 shrink-0 items-stretch border-b border-line">
         {treeOpen ? null : (
           <span className="flex shrink-0 items-center px-1.5">
-            <IconTool label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconTool>
+            <IconButton type="button" size="tool" label={t('panel.tree.show')} onClick={onShowTree}><PanelLeft size={14} /></IconButton>
           </span>
         )}
         <div ref={tabList} data-file-tabs className="flex min-w-0 flex-1 items-stretch gap-px overflow-x-auto">
           {paths.map((path, index) => (
-            <Tab
+            <EditorTab
               key={path}
               path={path}
               index={index}
               active={path === active}
               preview={path === preview}
               dirty={drafts.includes(path)}
-              showParent={paths.some((other) => other !== path && other.split('/').pop() === path.split('/').pop())}
+              showParent={paths.some((other) => other !== path && baseName(other) === baseName(path))}
               onActivate={() => activateTab(scope, path)}
               onPin={() => pinTab(scope, path)}
               onClose={() => closeTab(scope, path)}
@@ -136,19 +136,17 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
         </div>
 
         <span className="flex shrink-0 items-center gap-0.5 border-l border-line px-1.5">
-        {active ? <IconTool
+        {active ? <IconButton
+          type="button"
+          size="tool"
           label={t(drafts.includes(active) ? 'editor.download.saved' : 'editor.download', { path: active })}
           onClick={() => downloadFile(scope, active)}
-        ><Download size={14} /></IconTool> : null}
+        ><Download size={14} /></IconButton> : null}
         <Menu
           trigger={
-            <TooltipButton
-              type="button"
-              aria-label={t('editor.tabs.actions')}
-              className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
-            >
+            <IconButton type="button" size="tool" label={t('editor.tabs.actions')}>
               <MoreHorizontal size={14} />
-            </TooltipButton>
+            </IconButton>
           }
         >
           {/* La liste des fichiers ouverts a quitté ce menu : la rangée les montre
@@ -212,7 +210,7 @@ function UserEditorPane({ userId, scope, treeOpen, onShowTree }: {
  * L'ordre d'ouverture ne dit rien de l'usage : on regroupe volontiers ce qui va
  * ensemble. Le clic du milieu ferme, comme dans un navigateur.
  */
-function Tab({
+function EditorTab({
   path,
   index,
   active,
@@ -291,14 +289,14 @@ function Tab({
         className="flex h-full min-w-0 items-center gap-1.5"
       >
         <img
-          src={fileIconUrl(path.split('/').pop() ?? path, false)}
+          src={fileIconUrl(baseName(path), false)}
           alt=""
           aria-hidden
           className="size-4 shrink-0"
         />
         {/* L'italique dit que l'onglet ne survivra pas au fichier suivant. */}
         <span className="flex min-w-0 flex-col text-left">
-          <span className={cx('max-w-40 truncate text-xs', preview && 'italic')}>{path.split('/').pop()}</span>
+          <span className={cx('max-w-40 truncate text-xs', preview && 'italic')}>{baseName(path)}</span>
           {showParent ? <span className="max-w-40 truncate text-micro text-ink-faint">{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'}</span> : null}
         </span>
       </button>
@@ -350,7 +348,7 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
   if (mediaType) return <MediaView scope={scope} path={path} type={mediaType} />
   if (isModel) {
     return <Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center text-ink-faint">
-      <Loader size={22} className="animate-spin" aria-label={t('editor.loading')} />
+      <Spinner size={22} label={t('editor.loading')} />
     </div>}>
       <ModelView scope={scope} path={path} />
     </Suspense>
@@ -361,7 +359,7 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
       <Banner>{error.message}</Banner>
       <Button size="sm" variant="ghost" className="mt-2" disabled={loading} onClick={() => void load()}>{t('editor.retry')}</Button>
     </div> : <div className="flex min-h-0 flex-1 items-center justify-center text-ink-faint">
-      <Loader size={22} className="animate-spin" aria-label={t('editor.loading')} />
+      <Spinner size={22} label={t('editor.loading')} />
     </div>
   }
 
@@ -417,13 +415,13 @@ function FileView({ userId, scope, path }: { userId: string; scope: string; path
         </div>
         {dirty ? <p>{t(persisted ? 'editor.drafts.kept' : 'editor.drafts.memory')}</p> : null}
         <div className="flex flex-wrap items-center justify-end gap-1">
-          {isMarkdown && view === 'preview' ? null : <IconTool label={t('editor.find')} onClick={() => editor.current?.find()}><Search size={14} /></IconTool>}
+          {isMarkdown && view === 'preview' ? null : <IconButton type="button" size="tool" label={t('editor.find')} onClick={() => editor.current?.find()}><Search size={14} /></IconButton>}
           {isMarkdown ? <Button size="sm" variant="ghost" icon={view === 'preview' ? <Code2 size={14} /> : <Eye size={14} />}
             onClick={() => setMarkdownView(view === 'preview' ? 'source' : 'preview')}>
             {t(view === 'preview' ? 'editor.markdown.source' : 'editor.markdown.preview')}
           </Button> : null}
           {dirty && !conflict ? <Button size="sm" variant="ghost" aria-label={t('editor.discard')} title={t('editor.discard')} disabled={saving || loading} onClick={discard}>{t('editor.discard.short')}</Button> : null}
-          <Button size="sm" variant={dirty ? 'primary' : 'ghost'} icon={saving ? <Loader size={14} className="animate-spin" /> : <Save size={14} />}
+          <Button size="sm" variant={dirty ? 'primary' : 'ghost'} icon={saving ? <Spinner /> : <Save size={14} />}
             disabled={!dirty || saving || loading || conflict} onClick={() => void save()}>{t(saving ? 'editor.saving' : 'editor.save')}</Button>
         </div>
       </div>

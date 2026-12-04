@@ -33,7 +33,7 @@ const tree = (over: Partial<TreeFields> = {}): TreeRow => {
   }
   return { ...base, ...verdictOf(base, NOW) }
 }
-const session = (id: string, tone: 'running' | 'awaiting' | 'broken' = 'running') => ({ id, title: id, agent: 'claude' as const, tone })
+const session = (id: string, tone: 'working' | 'awaiting' | 'broken' = 'working') => ({ id, title: id, agent: 'claude' as const, tone })
 const pr = (state: 'draft' | 'checks' | 'failing' | 'ready' | 'merged', url: string | null = 'https://forge/pr/4') => ({ number: 4, url, state })
 
 /* ------------------------------------------------------------------ T-13.1 les gestes d'un arbre */

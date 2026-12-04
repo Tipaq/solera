@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 import type { ForwardedPortDto, WebPageDto } from '@solera/protocol'
 import { api } from './api'
 import { setPanelOpen, setPanelTab } from './panel'
+import { queryKeys } from './query-keys'
 
 /**
  * La vue *Web* du panneau : la page ouverte, son historique et son mode, par portée.
@@ -129,7 +130,7 @@ export function closeWeb(scope: string): void {
 export function useWebPage(url: string | null, mode: WebMode) {
   const frame = mode === 'live'
   return useQuery({
-    queryKey: ['web-page', url, frame ? 'frame' : 'reader'],
+    queryKey: queryKeys.webPage.view(url, frame),
     queryFn: () => api.get<WebPageDto>(`/api/web/read?url=${encodeURIComponent(url ?? '')}${frame ? '&frame=1' : ''}`),
     // Un Storybook relayé est encadrable par construction, et le serveur ne saurait
     // pas joindre l'origine publique de Solera pour le vérifier.
@@ -156,7 +157,10 @@ export function useForwardedPorts(source: PortsSource | null, enabled: boolean) 
       ? `/api/projects/${source.projectId}/ports`
       : `/api/conversations/${source.conversationId}/ports`
   return useQuery({
-    queryKey: source && 'projectId' in source ? ['projects', source.projectId, 'ports'] : ['conversations', source?.conversationId, 'ports'],
+    queryKey:
+      source && 'projectId' in source
+        ? queryKeys.ports('project', source.projectId)
+        : queryKeys.ports('conversation', source?.conversationId),
     queryFn: () => api.get<ForwardedPortDto[]>(path!),
     enabled: enabled && path !== null,
     refetchInterval: 3000,

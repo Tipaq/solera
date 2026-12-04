@@ -5,7 +5,7 @@ import { DEVCONTAINER_CONFINED_ENVIRONMENT, type ConfinedServices, type Executio
 import { removeEmptyFile } from '../confined/confined.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import { ContainerRefusal } from './refusal.js'
 import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
 import { containerPathOf, hostPathOf } from './paths.js'
@@ -119,7 +119,7 @@ export class EphemeralContainer implements EnvironmentProvider {
    * Les pièces jointes d'un message, copiées dans le tmp du conteneur : leur dossier
    * mêle tous les projets, il n'est pas monté (comme sous bwrap, #144).
    */
-  async shareAttachments<T extends { id: string; filename: string; path: string; inlineImage: boolean }>(
+  async shareAttachments<T extends SharedAttachment>(
     attachments: T[],
   ): Promise<T[]> {
     const inner = this.ready()
@@ -176,7 +176,7 @@ export function ephemeralPlan(scope: ConfinementScope): ConfinementPlan {
 }
 
 /** Un montage tel que `docker run --mount` le lit. */
-export function bindMount(source: string, target: string, readonly = false): string {
+function bindMount(source: string, target: string, readonly = false): string {
   return `type=bind,source=${source},target=${target}${readonly ? ',readonly' : ''}`
 }
 

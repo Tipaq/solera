@@ -12,7 +12,7 @@ export function MilestoneChip({ milestone, to }: { milestone: { number: number; 
   const t = useTranslate()
   const body = (
     <>
-      <Flag size={10} />
+      <Flag size={10} aria-hidden />
       {t('code.milestone', { number: milestone.number })}
     </>
   )

@@ -23,7 +23,7 @@ import { PlacePlanned } from './PlacePlanned'
 import { PlaceProjects, useFocusFollowsConversation } from './PlaceProjects'
 import { PlaceThreads } from './PlaceThreads'
 import { PLACE_ICONS, PLACE_LABELS, SidebarPlaces, type PlaceSpec } from './SidebarPlaces'
-import { IconButton } from '@solera/ui'
+import { cx, IconButton } from '@solera/ui'
 
 const EMPTY: ConversationDto[] = []
 
@@ -170,12 +170,16 @@ export function Sidebar({
           la colonne : *Rechercher* et *Nouvelle conversation* restent les deux boutons
           sobres d'avant, mais rien ne disait qu'ils ne sont pas eux-mêmes des lieux. */}
       <div className="shrink-0 overflow-y-hidden border-b border-line px-2 py-1.5 [scrollbar-gutter:stable]">
-        {/* Le raccourci n'existe pas au doigt : sans cette entrée, la recherche serait
-            inatteignable depuis un téléphone. */}
+        {/* Optionnelle et masquée par défaut (#369) : Ctrl K ouvre la même palette. Mais
+            le raccourci n'existe pas au doigt, et sans cette entrée la recherche serait
+            inatteignable depuis un téléphone : là, elle reste quel que soit le réglage. */}
         <button
           type="button"
           onClick={onSearch}
-          className="flex h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-ink-soft transition-colors hover:bg-surface-high hover:text-ink md:h-9 pointer-coarse:h-11"
+          className={cx(
+            display.searchEntry ? 'flex' : 'hidden pointer-coarse:flex',
+            'h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-ink-soft transition-colors hover:bg-surface-high hover:text-ink md:h-9 pointer-coarse:h-11',
+          )}
         >
           <Search size={16} className="shrink-0" />
           <span className="flex-1">{t('shell.search')}</span>

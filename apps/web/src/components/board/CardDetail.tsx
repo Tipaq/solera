@@ -1,12 +1,21 @@
 import { Ban, CalendarDays, Check, ChevronDown, CircleDot, CircleHelp, Copy, ListTree, MessageSquare, MoreHorizontal, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto } from '@solera/protocol'
+import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto, type ProjectDto } from '@solera/protocol'
+import { useLiveConversations } from '../../lib/activity'
+import { sheetSessions } from '../../lib/card-sheet'
 import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useToggleSubtask, useTriageCard, useUpdateCard } from '../../lib/cards'
 import { useCardDraft } from '../../lib/card-drafts'
+import { conversationPath } from '../../lib/conversation-route'
+import { newSessionHref } from '../../lib/hrefs'
+import { useAllConversations } from '../../lib/conversations'
+import { buildInbox } from '../../lib/inbox'
+import { useSessionRequests } from '../../lib/session-requests'
 import { useCurrentUser } from '../../lib/session'
-import { locale, translate, useTranslate } from '../../lib/i18n'
+import { formatDay } from '../../lib/format'
+import { translate, useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
+import { AskInbox } from '../inbox/AskInbox'
 import { Badge, Banner, Button, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, cx } from '@solera/ui'
 import { CardAttachments } from './CardAttachments'
 import { CardBlocks } from './CardBlocks'
@@ -14,24 +23,30 @@ import { CardEditor } from './CardEditor'
 import { CardIssueComments, CardIssueLink } from './CardIssue'
 import { CardChooser } from './CardChooser'
 import { CardMilestone } from './CardMilestone'
+import { CardMilestoneFlag } from './CardMilestoneFlag'
 import { CardChildren, CardDue, CardParent } from './CardMeta'
 import { CardProgress } from './CardProgress'
 import { PromoteSubtask } from './PromoteSubtask'
 import { CardDuplicateOf, CardRelated } from './CardRelations'
 import { CardThread } from './CardThread'
 import { ColumnDot } from './ColumnDot'
-import { COLUMN_TONES, columnLabel } from './columns'
+import { columnLabel, columnTone } from './columns'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
- * La fiche d'une carte, où qu'on la lise : le tiroir du board, le panneau d'une session.
+ * La fiche d'une carte, où qu'on la lise : le tableau, les autres pages, le panneau
+ * d'une session. `CardSheet` la pose dans le tiroir commun ou en pile ; c'est la seule
+ * fiche (#343, après la fiche de lecture de #199 et l'éditeur du tableau de #180). Le
+ * panneau Projet garde un résumé à plat de la carte de la session (`CurrentCard`), qui
+ * mène ici.
  *
- * Une seule fiche et pas deux, décidé le 2026-10-17 (`docs/audits/2026-10-17-onglet-projet`,
- * maquettes F2 et F3). Elle se lit d'un seul tenant, sans onglets — propriétés, énoncé,
- * puis le fil — parce que les notes et les sessions cachées derrière un onglet étaient
- * précisément ce qu'on venait chercher en ouvrant la carte depuis une session.
+ * Elle se lit d'un seul tenant, sans onglets — propriétés, énoncé, puis le fil — parce
+ * que les notes et les sessions cachées derrière un onglet étaient précisément ce qu'on
+ * venait chercher (`docs/audits/2026-10-17-onglet-projet`, maquettes F2 et F3). Une
+ * session qui attend se répond en tête de l'énoncé, sans quitter la fiche.
  *
  * Sa mise en page suit **sa** largeur et non celle de la fenêtre : le même composant vit
- * dans un tiroir de 44 rem et dans un panneau accolé de 22. Au-delà de 42 rem les
+ * dans un tiroir de 48 rem et dans un panneau accolé de 22. Au-delà de 42 rem les
  * propriétés passent dans une colonne à droite ; en deçà elles se rangent après
  * l'énoncé et avant le fil — à l'étroit, c'est ce qu'il y a à faire qu'on cherche
  * d'abord, et les propriétés le repoussaient sous la ligne de flottaison.
@@ -152,7 +167,7 @@ export function CardDetail({
         <Menu align="start" trigger={
           <button type="button" disabled={saving} aria-label={t('board.card.changeColumn', { column: columnLabel(card.column) })}
             className="flex min-h-11 items-center gap-1 rounded-md px-1 text-ink-faint hover:bg-surface-high md:min-h-9 pointer-coarse:min-h-11">
-            <Badge tone={COLUMN_TONES[card.column]}>{columnLabel(card.column)}</Badge>
+            <Badge tone={columnTone(card.column)}>{columnLabel(card.column)}</Badge>
             <ChevronDown size={14} />
           </button>
         }>
@@ -188,13 +203,13 @@ export function CardDetail({
         ) : null}
         <div className="flex-1" />
         {resumable ? (
-          <Button size="sm" variant="secondary" icon={<Play size={14} />} onClick={() => navigate(`/p/${projectId}/c/${resumable.id}`)}>
+          <Button size="sm" variant="secondary" icon={<Play size={14} />} onClick={() => navigate(conversationPath({ id: resumable.id, projectId }))}>
             {t('card.detail.resume')}
           </Button>
         ) : null}
         <Button size="sm" disabled={dirty || saving || !accepted}
           title={!accepted ? t('board.card.triage.launch') : dirty ? t('board.editor.saveBeforeLaunch') : t('board.card.launch')}
-          icon={<Plus size={14} />} onClick={() => navigate(`/p/${projectId}/c/new?card=${card.id}`)}>
+          icon={<Plus size={14} />} onClick={() => navigate(newSessionHref(projectId, { card: card.id }))}>
           {t('card.detail.session')}
         </Button>
         <Menu trigger={
@@ -265,6 +280,7 @@ export function CardDetail({
                 </Property>
               ) : null}
             </dl>
+            <CardMilestoneFlag card={card} projectId={projectId} />
             <CardChildren card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardBlocks card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardRelated card={card} projectId={projectId} onSelectCard={onSelectCard} />
@@ -274,12 +290,13 @@ export function CardDetail({
             <p className="text-meta text-ink-faint">
               {t('card.detail.author', {
                 name: card.createdByName,
-                date: new Date(card.createdAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }),
+                date: formatDay(card.createdAt),
               })}
             </p>
           </aside>
 
           <div className="flex min-w-0 flex-col gap-5 pb-5 [grid-area:desc]">
+            <CardAwaiting card={card} projectId={projectId} />
             <CardStateBanners card={card} projectId={projectId} accepted={accepted} triage={triage} updateCard={updateCard}
               currentConversationId={currentConversationId} />
             {/* Une parente se lance comme un jalon (#72) : ses enfants partent en sessions. */}
@@ -377,7 +394,7 @@ function CardStateBanners({
           <div className="flex flex-wrap items-center gap-1.5">
             {openThread ? (
               <Button size="sm" icon={<MessageSquare size={14} />}
-                onClick={() => navigate(`/p/${projectId}/c/${openThread.id}`)}>
+                onClick={() => navigate(conversationPath({ id: openThread.id, projectId }))}>
                 {t('board.card.toClarify.openThread')}
               </Button>
             ) : null}
@@ -418,6 +435,34 @@ function CardStateBanners({
   )
 }
 
+const NO_PROJECTS: ReadonlyMap<string, Pick<ProjectDto, 'id' | 'name'>> = new Map()
+
+/**
+ * Les sessions de la carte qui attendent une réponse, et leur demande, pour y répondre
+ * sans quitter la fiche (FCH-4) : c'est là qu'un clic sur une carte qui t'attend mène
+ * (`cardDestination`). Rien quand aucune n'attend.
+ */
+function CardAwaiting({ card, projectId }: { card: CardDto; projectId: string }) {
+  const sessions = useMemo(() => sheetSessions(card), [card])
+  /* L'état vivant : celui du socket, pas celui du chargement des cartes. Les sessions de
+     la carte et elles seules : une session archivée qui attend encore ne répond pas ici. */
+  const { data: all } = useAllConversations()
+  const mine = useMemo(
+    () => (all ?? []).filter((entry) => sessions.some((session) => session.id === entry.id)),
+    [all, sessions],
+  )
+  const live = useLiveConversations(mine)
+  const requests = useSessionRequests(projectId, live)
+  const inbox = useMemo(
+    () =>
+      buildInbox({ live, requests, projects: NO_PROJECTS, prefixProject: false }).filter(
+        (item) => item.kind === 'session' && item.tone === 'awaiting',
+      ),
+    [live, requests],
+  )
+  return inbox.length ? <AskInbox items={inbox} bare /> : null
+}
+
 /** Une ligne du tableau des propriétés : le nom à gauche, la valeur réglable à droite. */
 function Property({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
@@ -451,8 +496,7 @@ function CardLinkList({
               onClick={() => onSelect(link.number)}
               className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink"
             >
-              <span className="shrink-0 text-meta text-ink-faint">#{link.number}</span>
-              <span className="min-w-0 flex-1 truncate">{link.title}</span>
+              <CardLabel number={link.number} title={link.title} className="flex-1" />
               <ColumnDot column={link.column} />
             </button>
           </li>

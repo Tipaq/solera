@@ -22,7 +22,7 @@ const dir = mkdtempSync(join(tmpdir(), 'solera-secret-'))
 const { db } = openDatabase(join(dir, 'check.db'))
 runPendingMigrations(db, migrationsFolder())
 
-const store = new SecretStore(db, loadOrCreateKey(dir))
+const store = new SecretStore(db, loadOrCreateKey(join(dir, 'secret.key')))
 store.put('GITHUB_TOKEN', 'ghp_valeur_ultra_secrete')
 
 const check = (label: string, ok: boolean, detail = '') =>

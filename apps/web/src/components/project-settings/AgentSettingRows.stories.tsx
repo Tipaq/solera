@@ -2,7 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import type { AgentKind } from '@solera/protocol'
 import type { SettingGroup } from '../chat/ComposerSettings'
-import { AgentPick, GroupControl, Inheritance } from './AgentSettingRows'
+import { AgentPick } from '../AgentPick'
+import { GroupControl, Inheritance } from './AgentSettingRows'
 
 function group(key: string, label: string, options: SettingGroup['options'], value: string, onChange: (value: string) => void): SettingGroup {
   return { key, label, options, value, onChange }
@@ -16,7 +17,7 @@ function Controls() {
   const [local, setLocal] = useState(true)
   return (
     <div className="flex max-w-[18rem] flex-col gap-6">
-      <AgentPick agent={agent} onChange={setAgent} />
+      <AgentPick label="CLI" agent={agent} onChange={setAgent} className="flex w-full flex-wrap" />
       <div className="flex flex-col gap-1">
         <GroupControl
           group={group('queue', 'Envoi pendant un tour', [

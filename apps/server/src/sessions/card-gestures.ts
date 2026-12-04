@@ -1,6 +1,13 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
-import { cardNotes, cards, conversations, writeTransaction, type CardRow, type ConversationRow, type Db, type Tx } from '@solera/db'
+import {
+  cards,
+  conversations,
+  writeTransaction,
+  type CardRow,
+  type ConversationRow,
+  type Db,
+  type Tx,
+} from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   CARD_RELATION_KINDS,
@@ -10,11 +17,13 @@ import {
   toggleSubtask,
 } from '@solera/protocol'
 import { addCardBlock } from '../cards/blocks.js'
+import { addCardNote } from '../cards/notes.js'
 import { addCardRelation, duplicateOf, removeCardRelation } from '../cards/relations.js'
 import { createCard, syncCardReferences } from '../cards/create.js'
 import { promoteSubtask } from '../cards/promote.js'
 import { recordCardMove } from '../cards/moves.js'
 import { HttpError } from '../http/errors.js'
+import { clip } from '../text.js'
 import { Refusal } from './refusal.js'
 
 /**
@@ -39,9 +48,9 @@ export const DESCRIPTION_MAX = 20_000
 export const MAX_PRECISION_CHARS = 4000
 /** Une sous-tâche est un petit pas ; au-delà de quelques dizaines, c'est des cartes. */
 export const MAX_SUBTASKS = 30
-const SUBTASK_LABEL_MAX = 300
+export const SUBTASK_LABEL_MAX = 300
 /** Liens « bloque » qu'une création peut poser d'un coup. */
-export const MAX_CARD_LINKS = 20
+const MAX_CARD_LINKS = 20
 
 type Requester = Pick<ConversationRow, 'id' | 'projectId' | 'userId' | 'title'>
 
@@ -81,7 +90,7 @@ export function cardByNumber(db: Db | Tx, projectId: string, number: number): Ca
 
 /** Une note sur la carte, signée de la session. */
 function noteFrom(db: Db | Tx, cardId: string, conversationId: string, body: string, at = Date.now()): void {
-  db.insert(cardNotes).values({ id: randomUUID(), cardId, conversationId, userId: null, body, createdAt: at }).run()
+  addCardNote(db, { cardId, conversationId, body, at })
 }
 
 /** La note qu'un ajout de sous-tâches laisse sur la carte, par un agent ou par un clic. */
@@ -140,7 +149,7 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
     // Un enfant sous une carte close ne la rouvrirait pas, et resterait orphelin d'un
     // travail déclaré fini : c'est une personne qui rouvre.
     if (CARD_CLOSED_COLUMNS.includes(parent.column)) {
-      throw new Refusal(`Refusé : la carte #${parent.number} est close. Choisis une parente ouverte, ou propose de la rouvrir avec request_card_change.`)
+      throw new Refusal(`Refusé : la carte #${parent.number} est close. Choisis une parente ouverte, ou propose de la rouvrir avec update_cards.`)
     }
   }
   const dueAt = payload.due === undefined ? null : parseDueDay(payload.due, 'due')
@@ -211,6 +220,26 @@ function rewriteDescription(db: Db, card: CardRow, description: string, note: st
   })
 }
 
+/** Qui signe une précision : la session par son titre. */
+const precisionAuthor = (title: string) => (title.trim() ? `session « ${title.trim()} »` : 'une session')
+
+/**
+ * La description de la carte une fois la précision ajoutée, ou un refus. Sans écrire :
+ * `update_cards` s'en sert pour tout valider avant son premier geste.
+ */
+export function planPrecision(card: Pick<CardRow, 'description'>, title: string, payload: Record<string, unknown>): { description: string; body: string } {
+  const body = typeof payload.text === 'string' ? payload.text.trim() : ''
+  if (!body) throw new Refusal('Le paramètre `text` est requis.')
+  if (body.length > MAX_PRECISION_CHARS) {
+    throw new Refusal(`Ajout trop long (${body.length} caractères, ${MAX_PRECISION_CHARS} au plus). Le détail va dans une note, ou dans un fichier du dépôt.`)
+  }
+  const description = appendCardPrecision(card.description, { day: today(), author: precisionAuthor(title), body })
+  if (description.length > DESCRIPTION_MAX) {
+    throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec add_card_note.')
+  }
+  return { description, body }
+}
+
 /**
  * Ajoute une précision à la description de sa carte, en fin, dans la section
  * « Précisions », datée et signée. Ce qui précède n'est pas touché.
@@ -221,44 +250,28 @@ export function appendOwnDescription(
   projectId: string,
   payload: Record<string, unknown>,
 ): string {
-  const body = typeof payload.text === 'string' ? payload.text.trim() : ''
-  if (!body) throw new Refusal('Le paramètre `text` est requis.')
-  if (body.length > MAX_PRECISION_CHARS) {
-    throw new Refusal(`Ajout trop long (${body.length} caractères, ${MAX_PRECISION_CHARS} au plus). Le détail va dans une note, ou dans un fichier du dépôt.`)
-  }
   const card = ownCard(db, requester, projectId)
-  const author = requester.title.trim() ? `session « ${requester.title.trim()} »` : 'une session'
-  const description = appendCardPrecision(card.description, { day: today(), author, body })
-  if (description.length > DESCRIPTION_MAX) {
-    throw new Refusal('La description dépasserait 20 000 caractères. Mets la suite dans une note avec add_card_note.')
-  }
-  const excerpt = body.length > 200 ? `${body.slice(0, 200).trimEnd()}…` : body
+  const { description, body } = planPrecision(card, requester.title, payload)
+  const excerpt = clip(body, 200)
   rewriteDescription(db, card, description, `Description complétée, section « Précisions » :\n\n> ${excerpt.replace(/\n/g, '\n> ')}`, requester.id)
   syncCardReferences(db, card, description)
   return `Précision ajoutée en fin de description de #${card.number} « ${card.title} », section « Précisions ». Une note sur la carte le dit.`
 }
 
 /**
- * Coche, décoche ou ajoute des sous-tâches à sa carte.
- *
- * Désignées par leur libellé et non par leur rang : l'agent les lit dans `read_card`,
- * où elles sont écrites, et un rang compté de tête serait faux à la première case
- * qu'une personne insère. Deux cases au même libellé se cochent dans l'ordre du texte.
+ * La description de la carte une fois les sous-tâches cochées, décochées ou ajoutées, ou
+ * un refus. Sans écrire, comme `planPrecision`.
  */
-export function editOwnSubtasks(
-  db: Db,
-  requester: ConversationRow,
-  projectId: string,
+export function planSubtaskEdit(
+  card: Pick<CardRow, 'number' | 'description'>,
   payload: Record<string, unknown>,
-): string {
+): { description: string; changed: string[]; add: string[] } {
   const check = labelList(payload.check, 'check')
   const uncheck = labelList(payload.uncheck, 'uncheck')
   const add = labelList(payload.add, 'add')
   if (check.length + uncheck.length + add.length === 0) {
     throw new Refusal('Donne au moins une sous-tâche dans `check`, `uncheck` ou `add`.')
   }
-  const card = ownCard(db, requester, projectId)
-
   let description = card.description
   const changed: string[] = []
   for (const [labels, checked] of [[check, true], [uncheck, false]] as const) {
@@ -282,6 +295,27 @@ export function editOwnSubtasks(
   }
   description = appendSubtasks(description, add)
   if (description.length > DESCRIPTION_MAX) throw new Refusal('La description dépasserait 20 000 caractères.')
+  return { description, changed, add }
+}
+
+/**
+ * Coche, décoche ou ajoute des sous-tâches à sa carte.
+ *
+ * Désignées par leur libellé et non par leur rang : l'agent les lit dans `read_card`,
+ * où elles sont écrites, et un rang compté de tête serait faux à la première case
+ * qu'une personne insère. Deux cases au même libellé se cochent dans l'ordre du texte.
+ */
+export function editOwnSubtasks(
+  db: Db,
+  requester: ConversationRow,
+  projectId: string,
+  payload: Record<string, unknown>,
+): string {
+  // Les paramètres d'abord : ils se refusent même sans carte.
+  const count = ['check', 'uncheck', 'add'].reduce((total, field) => total + labelList(payload[field], field).length, 0)
+  if (count === 0) throw new Refusal('Donne au moins une sous-tâche dans `check`, `uncheck` ou `add`.')
+  const card = ownCard(db, requester, projectId)
+  const { description, changed, add } = planSubtaskEdit(card, payload)
   if (description === card.description) return `Rien à changer : les sous-tâches de #${card.number} sont déjà dans cet état.`
 
   // Cocher se voit dans la barre d'avancement de la carte, et une note par case
@@ -365,7 +399,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
     throw new Refusal(`Refusé : la carte #${card.number} est arrivée de l'extérieur et personne ne l'a encore acceptée.`)
   }
   if (CARD_CLOSED_COLUMNS.includes(card.column)) {
-    throw new Refusal(`Refusé : la carte #${card.number} est close. Si le travail la rouvre, propose-le avec request_card_change.`)
+    throw new Refusal(`Refusé : la carte #${card.number} est close. Si le travail la rouvre, propose-le avec update_cards.`)
   }
 
   writeTransaction(db, (tx) => {
@@ -457,7 +491,7 @@ export function relateCardsFor(db: Db, requester: ConversationRow, projectId: st
   if (outcome.kind === 'unchanged') return `Rien à changer : #${card.number} est déjà ${words}.`
   const closing =
     relation === 'duplicate_of' && !CARD_CLOSED_COLUMNS.includes(card.column)
-      ? ` La fiche de #${card.number} propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande request_card_change.`
+      ? ` La fiche de #${card.number} propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande par update_cards.`
       : ''
   return `#${card.number} « ${card.title} » est désormais ${words} « ${target.title} ».${closing}`
 }

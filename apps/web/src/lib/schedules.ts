@@ -11,11 +11,10 @@ import type {
   ScheduledTaskDto,
 } from '@solera/protocol'
 import { api } from './api'
-import { cadenceWords, formatDateTime as dateTimeIn } from './automations'
-import { locale, translate, type MessageKey } from './i18n'
+import type { MessageKey } from './i18n'
 import { useInstance } from './instance'
+import { queryKeys } from './query-keys'
 
-export const SCHEDULES_KEY = ['schedules']
 
 /**
  * Toutes les tâches planifiées visibles, tous projets confondus : la sidebar et la page
@@ -27,7 +26,7 @@ export const SCHEDULES_KEY = ['schedules']
  */
 export function useSchedules() {
   return useQuery({
-    queryKey: SCHEDULES_KEY,
+    queryKey: queryKeys.schedules,
     queryFn: () => api.get<ScheduledTaskDto[]>('/api/schedules'),
     staleTime: 10_000,
     refetchInterval: 20_000,
@@ -56,7 +55,7 @@ export interface ScheduleInput {
 
 /**
  * Le fuseau où le serveur lit un motif cron : celui où l'aperçu d'une planification
- * calcule et affiche ses passages (`nextScheduleRun`, `formatDateTime`).
+ * calcule et affiche ses passages (`nextScheduleRun`, `formatDateTime` de `format.ts`).
  *
  * Celui du navigateur tant que l'instance n'est pas chargée, ou qu'un serveur plus
  * ancien que l'interface ne le donne pas : c'était l'aperçu d'avant.
@@ -69,9 +68,9 @@ export function useServerTimeZone(): string {
 function useInvalidate() {
   const queryClient = useQueryClient()
   return () => {
-    void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
     // Un tir lancé ou une tâche supprimée changent aussi la liste des fils.
-    void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
   }
 }
 
@@ -190,22 +189,4 @@ export function scheduleState(task: ScheduledTaskDto): ScheduleState {
   return 'waiting'
 }
 
-/** Date et heure d'un tir ; `timeZone` les lit à l'heure du serveur plutôt qu'à celle du poste. */
-export function formatDateTime(ts: number, timeZone?: string): string {
-  return dateTimeIn(ts, locale(), timeZone)
-}
 
-/**
- * La cadence en clair, « À la demande » sans cadence ; le motif cron est traduit par
- * l'appelant, qui a `cronToHuman`.
- */
-export function describeCadence(
-  cadence: ScheduleCadence | null,
-  cronHuman: (expression: string) => string | null,
-  timeZone?: string,
-): string {
-  if (cadence === null) return translate('automation.when.demand')
-  if (cadence.kind === 'cron') return cronHuman(cadence.expression) ?? cadence.expression
-  if (cadence.kind === 'once') return translate('schedule.cadence.onceAt', { date: formatDateTime(cadence.at, timeZone) })
-  return cadenceWords(cadence, translate, locale())
-}

@@ -1,4 +1,6 @@
-import { ago, liveText, primaryGestureOf, reviewReason, sectionOf, type Automation, type Translate } from './automations'
+import { formatAge } from './format'
+import { liveText, primaryGestureOf, reviewReason, sectionOf, type Automation, type Translate } from './automations'
+import { actionHref } from './portfolio-actions'
 
 /**
  * Le bloc « Actions » de l'Aperçu (`projet.md` A-5) : ce qui **tourne** ou **attend**
@@ -7,12 +9,6 @@ import { ago, liveText, primaryGestureOf, reviewReason, sectionOf, type Automati
  *
  * Pur : le texte passe par le `t` de l'appelant, l'heure par `now`.
  */
-
-/** L'onglet Actions du projet, ou le détail d'une action (`?action=`, AO-7). */
-export function actionsTabPath(projectId: string, automationId?: string): string {
-  const base = `/p/${projectId}/actions`
-  return automationId ? `${base}?action=${encodeURIComponent(automationId)}` : base
-}
 
 export interface ActionsDigest {
   /** Ce qui tourne d'abord, puis ce qui attend une relecture : l'ordre de l'onglet. */
@@ -55,7 +51,7 @@ export interface OverviewLine {
  * service mène à son adresse, une commande à son terminal, un passage à sa session.
  */
 export function overviewLine(item: Automation, projectId: string, now: number, t: Translate): OverviewLine {
-  const detailPath = actionsTabPath(projectId, item.id)
+  const detailPath = actionHref(projectId, item.id)
   const { live } = item
   switch (primaryGestureOf(item)) {
     case 'review':
@@ -68,7 +64,7 @@ export function overviewLine(item: Automation, projectId: string, now: number, t
       if (live?.kind === 'terminal') {
         return {
           tone: 'live',
-          detail: t('project.overview.actions.terminal', { ago: ago(live.since, now, t) }),
+          detail: t('project.overview.actions.terminal', { ago: formatAge(live.since, now, t) }),
           gesture: { kind: 'terminal', terminalId: live.terminalId },
         }
       }

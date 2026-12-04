@@ -374,6 +374,9 @@ type SoleraEvent =
   | { type: 'turn.started' }
   | { type: 'turn.completed';    stopReason: string; costUsd: number;
                                  inputTokens: number; outputTokens: number }
+                                 // stopReason : completed | interrupted | failed | limit
+                                 // | refused | permission_denied depuis #351 ; un tour
+                                 // plus ancien garde le mot natif de son CLI.
 
   // Contenu
   | { type: 'message.started';   messageId: string; role: 'user' | 'assistant' }
@@ -1999,8 +2002,9 @@ permission sont réservées au propriétaire de la conversation, et l'événemen
 - **Type déterminé par le contenu**, jamais par l'extension : celle-ci est choisie par
   l'appelant et ne prouve rien. Un PNG renommé `.txt` est reconnu comme une image.
 - Les images d'un format accepté par l'API (jpeg, png, gif, webp) partent en ligne :
-  base64 pour Claude, `localImage` avec un chemin pour Codex, chacun selon son
-  protocole. Tout le reste est transmis par son chemin absolu, que l'agent ouvre avec
+  par leur contenu, lu sur l'hôte (base64 ou URL `data:` selon le protocole de chaque
+  CLI), jamais par leur chemin : confiné ou en conteneur, le CLI ne voit pas le dossier
+  des pièces jointes (#338). Tout le reste est transmis par son chemin absolu, que l'agent ouvre avec
   ses propres outils. La racine de stockage est ajoutée aux dossiers autorisés du
   runner, sans quoi la lecture serait refusée puisqu'elle est hors du workspace.
 - Une pièce jointe est téléversée **avant** que la conversation existe, puisqu'une

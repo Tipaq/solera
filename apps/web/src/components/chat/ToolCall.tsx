@@ -11,7 +11,6 @@ import {
   Image,
   ListChecks,
   ListTodo,
-  Loader,
   Pencil,
   Search,
   SquareTerminal,
@@ -21,11 +20,12 @@ import { memo, useCallback, useLayoutEffect, useMemo, useState, type ReactNode }
 import { isSpawnTool, type ToolOutputDto } from '@solera/protocol'
 import type { ToolItem } from '../../lib/chat-fold'
 import { languageFromPath } from '../../lib/highlight'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { formatDuration } from '../../lib/format'
+import { pluralOf, useTranslate, type MessageKey } from '../../lib/i18n'
 import { showSubAgent } from '../../lib/panel'
 import { useEventBody, useToolOutput } from '../../lib/tool-output'
 import { readableView } from '../tools/registry'
-import { cx } from '@solera/ui'
+import { InlineLoading, Spinner, cx } from '@solera/ui'
 import { HighlightedCode } from './HighlightedCode'
 import { ArtifactBlock } from './ArtifactBlock'
 import { ScheduleApprovalStrip } from './ScheduleApprovalStrip'
@@ -71,25 +71,10 @@ const TOOL_ICONS: Record<string, ReactNode> = {
  * n'existe pas.
  */
 export function ToolStatusIcon({ status }: { status: ToolItem['status'] }) {
-  if (status === 'running') return <Loader size={14} className="shrink-0 animate-spin text-accent" />
+  if (status === 'running') return <Spinner tone="accent" />
   if (status === 'failed') return <CircleAlert size={14} className="shrink-0 text-critical" />
   if (status === 'interrupted') return <CircleSlash size={14} className="shrink-0 text-ink-faint" />
   return <CircleCheck size={14} className="shrink-0 text-positive" />
-}
-
-/**
- * Une durée, à la précision qu'elle mérite.
- *
- * Les minutes sont nommées plutôt que comptées en secondes : un sous-agent tourne
- * couramment plusieurs minutes, et « 185.0 s » demande une conversion mentale à
- * chaque coup d'œil.
- */
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
-
-  const seconds = Math.round(ms / 1000)
-  return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')} s`
 }
 
 /** Langage du fichier que l'appel déclare, quand il en déclare un. */
@@ -147,10 +132,7 @@ function OutputSlot({
 
   if (!ready) {
     return (
-      <p className="flex items-center gap-1.5 text-meta text-ink-faint">
-        <Loader size={11} className="animate-spin" />
-        {t('toolcall.output.loading')}
-      </p>
+      <InlineLoading>{t('toolcall.output.loading')}</InlineLoading>
     )
   }
 
@@ -316,7 +298,7 @@ export const ToolCall = memo(function ToolCall({
           {tool.status === 'failed' ? <span className="text-meta font-medium text-critical">{statusLabel}</span> : null}
         </span>
         {tool.durationMs !== null ? (
-          <span className="shrink-0 text-meta text-ink-faint max-sm:hidden">{formatDuration(tool.durationMs)}</span>
+          <span className="shrink-0 text-meta text-ink-faint max-sm:hidden">{formatDuration(tool.durationMs, 'precise')}</span>
         ) : null}
       </button>
 
@@ -410,7 +392,7 @@ function ToolDetail({
           {inputBody.error.message || t('journal.content.error')}
         </p>
       ) : null}
-      {!inputReady && !inputBody.error ? <p className="text-xs text-ink-faint">{t('journal.content.loading')}</p> : null}
+      {!inputReady && !inputBody.error ? <InlineLoading>{t('journal.content.loading')}</InlineLoading> : null}
       {readable ? <ViewSwitch raw={raw} onChange={setRaw} /> : null}
 
       {readable && !raw ? (
@@ -599,13 +581,13 @@ const ToolCallGroupInner = function ToolCallGroup({
         >
           <ChevronRight size={14} className={cx('shrink-0 text-ink-faint transition-transform', !folded && 'rotate-90')} />
           <span className="shrink-0 font-medium text-ink">
-            {t(tools.length > 1 ? 'toolcall.group.count.other' : 'toolcall.group.count.one', { count: tools.length })}
+            {t(`toolcall.group.count.${pluralOf(tools.length)}`, { count: tools.length })}
           </span>
           <span className="min-w-0 flex-1 truncate text-ink-faint" title={summarizeNames(tools)}>
             {summarizeNames(tools)}
           </span>
           {solera > 0 ? (
-            <span className="flex shrink-0 items-center gap-1 text-meta text-accent" title={t(solera > 1 ? 'toolStyle.origin.solera.many' : 'toolStyle.origin.solera.one', { count: solera })}>
+            <span className="flex shrink-0 items-center gap-1 text-meta text-accent" title={t(`toolStyle.origin.solera.${pluralOf(solera)}`, { count: solera })}>
               <Logo size={14} />
               {solera}
             </span>
@@ -614,7 +596,7 @@ const ToolCallGroupInner = function ToolCallGroup({
             <span
               className="flex shrink-0 items-center gap-1 text-meta text-ink-soft"
               title={servers}
-              aria-label={`${t(external.length > 1 ? 'toolStyle.origin.mcp.many' : 'toolStyle.origin.mcp.one', { count: external.length })} : ${servers}`}
+              aria-label={`${t(`toolStyle.origin.mcp.${pluralOf(external.length)}`, { count: external.length })} : ${servers}`}
             >
               <McpMark />
               {external.length}
@@ -622,16 +604,16 @@ const ToolCallGroupInner = function ToolCallGroup({
           ) : null}
           {failed > 0 ? (
             <span className="shrink-0 text-meta font-medium text-critical">
-              {t(failed > 1 ? 'toolcall.group.failed.other' : 'toolcall.group.failed.one', { count: failed })}
+              {t(`toolcall.group.failed.${pluralOf(failed)}`, { count: failed })}
             </span>
           ) : null}
           {interrupted > 0 ? (
-            <span className="flex shrink-0 items-center gap-1 text-meta text-ink-faint" title={t(interrupted > 1 ? 'toolStyle.interrupted.many' : 'toolStyle.interrupted.one', { count: interrupted })}>
+            <span className="flex shrink-0 items-center gap-1 text-meta text-ink-faint" title={t(`toolStyle.interrupted.${pluralOf(interrupted)}`, { count: interrupted })}>
               <CircleSlash size={13} />
               {interrupted}
             </span>
           ) : null}
-          {total > 0 ? <span className="shrink-0 text-meta text-ink-faint max-sm:hidden">{formatDuration(total)}</span> : null}
+          {total > 0 ? <span className="shrink-0 text-meta text-ink-faint max-sm:hidden">{formatDuration(total, 'precise')}</span> : null}
         </button>
       ) : null}
 

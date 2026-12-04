@@ -14,6 +14,7 @@ import {
 import type { Message, Session } from '@solera/opencode-bindings'
 import type { Config } from '../../config.js'
 import type { EventLog } from '../../events/event-log.js'
+import { errorMessage } from '../../text.js'
 import { ForkError, type AgentAdapter, type DescribeEditArgs, type ForkTarget } from '../registry.js'
 import type { AgentRunner, RunnerContext } from '../types.js'
 import { OpencodeCatalog } from './model-catalog.js'
@@ -120,7 +121,7 @@ export class OpencodeAdapter implements AgentAdapter {
       })
     } catch (err) {
       throw new ForkError(
-        `OpenCode could not fork the session: ${err instanceof Error ? err.message : String(err)}`,
+        `OpenCode could not fork the session: ${errorMessage(err)}`,
       )
     }
   }

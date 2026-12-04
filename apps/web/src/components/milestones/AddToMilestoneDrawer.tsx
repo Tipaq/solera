@@ -11,6 +11,7 @@ import { BriefField } from '../writing/BriefField'
 import { BriefSpotted } from '../writing/BriefSpotted'
 import { ComposerFooter, ComposerHeader, SubmitShortcut } from '../writing/ComposerChrome'
 import { useBriefAttachments } from '../writing/use-brief-attachments'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * **Ajouter au jalon** (#196, spec jalons ADD-1..4) : le champ du composer, plus court,
@@ -70,8 +71,8 @@ export function AddToMilestoneDrawer({
     <Drawer open={open} onClose={onClose} label={t('milestone.add.title')}>
       <div className="flex min-h-0 flex-1 flex-col">
         <ComposerHeader eyebrow={t('milestone.add.title')} onClose={onClose}>
-          <h2 className="min-w-0 truncate text-xl leading-tight font-semibold tracking-tight text-ink">
-            #{milestone.number} {milestone.title}
+          <h2 className="min-w-0 text-xl leading-tight font-semibold tracking-tight text-ink">
+            <CardLabel number={milestone.number} title={milestone.title} />
           </h2>
         </ComposerHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-5">

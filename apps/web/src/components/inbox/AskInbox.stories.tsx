@@ -90,7 +90,7 @@ const FIVE: InboxItem[] = [
     project: null,
     projectId: 'p1',
     number: 158,
-    to: '/p/p1/board?carte=158',
+    to: '/p/p1/board?fiche=158',
     external: false,
     since: Date.now() - 3 * 60 * MINUTE,
   },

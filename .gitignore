@@ -18,3 +18,6 @@ apps/catalog/storybook-static/
 
 # Arbre d’exécution assemblé par scripts/stage-runtime.mjs (CI, app de bureau)
 /out/
+
+# Cache et journaux de Turborepo
+.turbo/

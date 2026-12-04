@@ -1,8 +1,8 @@
 import { Bot, HandHelping, ShieldAlert, ShieldQuestion, SlidersHorizontal, Users } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { agentKindSchema, type AgentKind } from '@solera/protocol'
-import { Banner, Card, CardBody, CardHeader, ChoiceList, SegmentedControl, Select } from '@solera/ui'
-import { AGENT_LABELS, AGENT_META, AgentIcon } from '../AgentIcon'
+import type { AgentKind } from '@solera/protocol'
+import { Banner, Card, CardBody, CardHeader, EmptyLine, SegmentedControl, Select } from '@solera/ui'
+import { AgentPick } from '../AgentPick'
 import { requestAvailabilityOf, requestSettings, useAgentSettings } from '../chat/agent-settings'
 import { type SettingGroup } from '../chat/ComposerSettings'
 import { useAccountConfig } from '../../lib/config-layers'
@@ -72,18 +72,6 @@ function LayeredRow({ group }: { group: SettingGroup }) {
   )
 }
 
-/** Le choix du CLI, pour les réglages qui restent par CLI. */
-function AgentPicker({ agent, onChange }: { agent: AgentKind; onChange: (agent: AgentKind) => void }) {
-  const t = useTranslate()
-  const agents = agentKindSchema.options.map((value) => ({
-    value,
-    label: AGENT_LABELS[value],
-    hint: AGENT_META[value].vendor,
-    icon: <AgentIcon agent={value} size={16} />,
-  }))
-  return <ChoiceList label={t('draft.cli.legend')} value={agent} options={agents} onChange={onChange} />
-}
-
 function Rows({ groups, empty }: { groups: SettingGroup[]; empty?: ReactNode }) {
   if (groups.length === 0) return <>{empty ?? null}</>
   return (
@@ -117,7 +105,7 @@ export function AgentRequestsCard() {
       <CardBody className="flex flex-col gap-4">
         {shared.error ? <Banner>{t('settings.layer.saveError')}</Banner> : null}
         {shared.ready ? (
-          <Rows groups={groups} empty={<p className="text-sm text-ink-faint">{t('settings.permissions.requests.none')}</p>} />
+          <Rows groups={groups} empty={<EmptyLine>{t('settings.permissions.requests.none')}</EmptyLine>} />
         ) : null}
       </CardBody>
     </Card>
@@ -139,7 +127,7 @@ export function CliReflexCard() {
         icon={<ShieldQuestion size={16} />}
       />
       <CardBody className="flex flex-col gap-5">
-        <AgentPicker agent={agent} onChange={setAgent} />
+        <AgentPick as="list" label={t('draft.cli.legend')} agent={agent} onChange={setAgent} />
         {current.error ? <Banner>{t('settings.layer.saveError')}</Banner> : null}
         {current.ready ? <Rows groups={pick(groups, REFLEX_KEYS)} /> : null}
       </CardBody>

@@ -36,7 +36,7 @@ export const TREES: TreeRow[] = [
     uncommitted: 3,
   }),
   tree('feat/178-graphe', {
-    sessions: [{ id: 'c-run', title: 'Vue Graphe', agent: 'codex', tone: 'running' }],
+    sessions: [{ id: 'c-run', title: 'Vue Graphe', agent: 'codex', tone: 'working' }],
     card: { id: 'k178', number: 178, title: 'Travail : vue Graphe', milestone, source: 'name' },
     pr: { number: 151, url: 'https://github.com/o/r/pull/151', state: 'checks' },
     behind: 24,

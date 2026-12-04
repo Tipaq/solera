@@ -1,6 +1,5 @@
-import { execFile } from 'node:child_process'
 import { realpath as fsRealpath } from 'node:fs/promises'
-import { promisify } from 'node:util'
+import { git } from '../git/exec.js'
 import { isVaultNotePath } from './notes.js'
 
 /**
@@ -14,19 +13,8 @@ import { isVaultNotePath } from './notes.js'
  * le statut d'un dépôt de travail.
  */
 
-const run = promisify(execFile)
-
 /** Un rattrapage de plusieurs semaines reste une opération de démarrage, pas une requête. */
 const GIT_TIMEOUT_MS = 30_000
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, {
-    cwd,
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 32 * 1024 * 1024,
-  })
-  return stdout
-}
 
 /**
  * Le commit de `HEAD`, ou `null` si le vault n'est pas un dépôt git — ce qui reste un
@@ -36,7 +24,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
  */
 export async function headCommit(root: string): Promise<string | null> {
   try {
-    const inside = (await git(root, ['rev-parse', '--is-inside-work-tree'])).trim()
+    const inside = (await git(root, ['rev-parse', '--is-inside-work-tree'], { timeout: GIT_TIMEOUT_MS })).trim()
     if (inside !== 'true') return null
 
     /**
@@ -46,10 +34,10 @@ export async function headCommit(root: string): Promise<string | null> {
      * rogner les préfixes, on renonce au rattrapage git et on refait des passes
      * complètes — ce qui reste correct, et ne coûte qu'une seconde.
      */
-    const toplevel = (await git(root, ['rev-parse', '--show-toplevel'])).trim()
+    const toplevel = (await git(root, ['rev-parse', '--show-toplevel'], { timeout: GIT_TIMEOUT_MS })).trim()
     if ((await realpath(toplevel)) !== (await realpath(root))) return null
 
-    return (await git(root, ['rev-parse', 'HEAD'])).trim() || null
+    return (await git(root, ['rev-parse', 'HEAD'], { timeout: GIT_TIMEOUT_MS })).trim() || null
   } catch {
     return null
   }
@@ -90,14 +78,14 @@ export async function changesSince(root: string, since: string): Promise<VaultCh
   const removed = new Set<string>()
 
   try {
-    const diff = await git(root, ['diff', '--name-status', '-z', '--no-renames', since, 'HEAD'])
+    const diff = await git(root, ['diff', '--name-status', '-z', '--no-renames', since, 'HEAD'], { timeout: GIT_TIMEOUT_MS })
     collectNameStatus(diff, changed, removed)
   } catch {
     return null
   }
 
   try {
-    const status = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+    const status = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { timeout: GIT_TIMEOUT_MS })
     collectStatus(status, changed, removed)
   } catch {
     // Le statut est un supplément : son échec ne doit pas déclencher une passe complète
@@ -203,7 +191,7 @@ export async function noteHistory(root: string, path: string): Promise<NoteRevis
       '-z',
       '--',
       path,
-    ])
+    ], { timeout: GIT_TIMEOUT_MS })
 
     return stdout
       .split('\0')
@@ -226,7 +214,7 @@ export async function noteHistory(root: string, path: string): Promise<NoteRevis
 /** Vrai quand le fichier porte des modifications qu'aucun commit ne connaît encore. */
 export async function isUncommitted(root: string, path: string): Promise<boolean> {
   try {
-    const stdout = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', path])
+    const stdout = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', path], { timeout: GIT_TIMEOUT_MS })
     return stdout.split('\0').some((entry) => entry.length > 0 && entry[2] === ' ')
   } catch {
     return false

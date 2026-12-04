@@ -286,10 +286,12 @@ test('import : le titre vient du premier message, et un import raté ne laisse p
   assert.equal(f.db.select().from(conversations).all().length, count)
 })
 
-test('synchronisation : un premier import de 80 Mo et la reprise au point commun tiennent dans 64 Mio de tas', { timeout: 90_000 }, async () => {
+test('synchronisation : un premier import de 80 Mo et la reprise au point commun tiennent dans 64 Mio de tas', { timeout: 300_000 }, async () => {
   const { execFile } = await import('node:child_process')
   const { promisify } = await import('node:util')
+  // Le délai ne garde que contre un blocage : c'est la mémoire qui se mesure ici. Sur une
+  // machine chargée (le pod de Solera), « recover » dépasse 40 s sans manquer de tas (#390).
   for (const mode of ['import', 'recover']) {
-    await promisify(execFile)(process.execPath, ['--max-old-space-size=64', '--import', import.meta.resolve('tsx'), fileURLToPath(new URL('./fixtures/transcript-memory.mts', import.meta.url)), mode], { timeout: 40_000 })
+    await promisify(execFile)(process.execPath, ['--max-old-space-size=64', '--import', import.meta.resolve('tsx'), fileURLToPath(new URL('./fixtures/transcript-memory.mts', import.meta.url)), mode], { timeout: 120_000 })
   }
 })

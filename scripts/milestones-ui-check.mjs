@@ -725,7 +725,7 @@ async function mount(page, entry, view = 'list') {
     reactDom: await viteDependency(origin, 'react-dom/client', '/src/main.tsx'),
     ui: await viteDependency(origin, '@solera/ui', '/src/components/shell/Drawer.tsx'),
     query: await viteDependency(origin, '@tanstack/react-query', '/src/lib/cards.ts'),
-    router: await viteDependency(origin, 'react-router-dom', '/src/components/cards/CardInfoButton.tsx'),
+    router: await viteDependency(origin, 'react-router-dom', '/src/lib/address.ts'),
   }
   await page.goto(`${origin}/__milestones_check`)
   await page.evaluate(async ({ modules, project, entry, view }) => {
@@ -2092,15 +2092,12 @@ try {
     assert.equal(await where(), `/p/${PROJECT}/timeline?fiche=199`, 'Le clic sur ℹ ne suit pas le lien de la ligne')
     assert.equal(await sheet(199).evaluate((element) => element.parentElement.id), 'drawer-layer', 'La fiche se pose dans le tiroir commun')
 
-    console.log(width, 'en-tête : titre, #, t’attend, jalon parent, échéance en retard')
+    console.log(width, 'tête : #, colonne, titre ; propriétés : jalon parent')
     const fiche = sheet(199)
     assert.equal(await fiche.getByRole('heading', { name: 'Fiche de carte sur place' }).isVisible(), true)
-    assert.equal(await fiche.getByText('#199', { exact: true }).isVisible(), true)
-    assert.equal(await fiche.getByText('t’attend').first().isVisible(), true, 'Une session attend : l’état le dit')
-    const parent = fiche.getByRole('link', { name: 'Jalon #182 Page projet v2 · Jalons' })
-    assert.equal(await parent.getAttribute('href'), `/p/${PROJECT}/timeline/182`)
-    const due = fiche.locator('header .text-critical')
-    assert.equal(await due.count(), 1, 'L’échéance dépassée est en rouge')
+    assert.equal(await fiche.getByText('#199', { exact: true }).first().isVisible(), true)
+    assert.equal(await fiche.getByRole('button', { name: /^Changer la colonne/ }).isVisible(), true)
+    await fiche.getByRole('button', { name: /^#182 / }).first().waitFor()
     await page.screenshot({ path: `/tmp/milestones-fiche-${width}.png` })
 
     console.log(width, 'la demande et la réponse sur place')
@@ -2111,33 +2108,16 @@ try {
     await inbox.getByRole('paragraph').filter({ hasText: 'Je garde l’ancien composant derrière un réglage ?' }).waitFor()
     assert.equal(await inbox.getByText('Le garder').first().isVisible(), true, 'Les options de la question, pour répondre ici')
 
-    console.log(width, 'sessions : les vivantes et au repos, archivées exclues, état en mots')
-    const sessions = fiche.getByRole('region', { name: 'Sessions' })
-    assert.equal(await sessions.getByRole('link').count(), 2, 'La session rangée n’y est pas')
-    assert.equal(await sessions.getByRole('link').first().getAttribute('href'), `/p/${PROJECT}/c/s-wait`, 'La plus récente d’abord')
-    assert.equal(await sessions.getByText('au repos').isVisible(), true)
-    assert.equal(await sessions.getByText('feat/199-fiche-de-carte').isVisible(), !phone, 'La branche dès sm')
-
-    console.log(width, 'sous-tâches : x / y, barre, case cochée par la route du board')
-    const subtasks = fiche.getByRole('region', { name: 'Sous-tâches' })
-    assert.equal(await subtasks.getByText('1 / 3').isVisible(), true)
-    assert.equal(await subtasks.getByRole('progressbar').getAttribute('aria-valuenow'), '1')
-    await subtasks.getByRole('checkbox', { name: 'Les composants' }).check()
-    await subtasks.getByText('2 / 3').waitFor()
+    console.log(width, 'sous-tâches : x/y, barre, case cochée dans l’énoncé par la route du board')
+    assert.equal(await fiche.getByText('1/3', { exact: true }).isVisible(), true)
+    assert.equal(await fiche.getByRole('progressbar').first().getAttribute('aria-valuenow'), '1')
+    await fiche.locator('input[data-sg-task="1"]').click()
+    await fiche.getByText('2/3', { exact: true }).waitFor()
     assert.deepEqual(writes.at(-1), { kind: 'subtask', id: 'card-199', index: 1, checked: true, label: 'Les composants' })
 
-    console.log(width, 'description sans ses cases, notes récentes « 3 sur 5 »')
-    const description = fiche.getByRole('region', { name: 'Description' })
-    assert.equal(await description.getByText('hors du board').isVisible(), true)
-    assert.equal(await description.getByText('Le module pur').count(), 0, 'Les cases ne se répètent pas dans la description')
-    const notes = fiche.getByRole('region', { name: 'Notes récentes' })
-    assert.equal(await notes.getByText('3 sur 5').isVisible(), true)
-    assert.equal(await notes.getByRole('listitem').count(), 3)
-    assert.equal(await notes.getByRole('listitem').first().getByText('Note numéro 1.').isVisible(), true, 'La plus récente d’abord')
-
-    console.log(width, 'pied : ouvrir la session la plus active, voir dans le tableau')
-    assert.equal(await fiche.getByRole('link', { name: 'Ouvrir la session' }).getAttribute('href'), `/p/${PROJECT}/c/s-wait`)
-    assert.equal(await fiche.getByRole('link', { name: 'Voir dans le tableau' }).getAttribute('href'), `/p/${PROJECT}/board?carte=199`)
+    console.log(width, 'énoncé et fil : la description, les notes')
+    assert.equal(await fiche.getByText('hors du board').first().isVisible(), true)
+    await fiche.getByRole('region', { name: 'Fil', exact: true }).getByText('Note numéro 1.').waitFor()
 
     console.log(width, 'case « C’est un jalon » grisée sous une parente')
     const flag = (locator) => locator.getByRole('checkbox', { name: 'C’est un jalon' })
@@ -2146,14 +2126,12 @@ try {
     assert.equal(await fiche.getByText('Une carte rangée dans un jalon ne peut pas en être un').isVisible(), phone, 'Au doigt, la raison s’écrit sous la case')
 
     console.log(width, 'liens : « Bloquée par » passe à la fiche de la carte liée')
-    const links = fiche.getByRole('region', { name: 'Liens' })
-    await links.getByRole('button', { name: /#161/ }).click()
+    await fiche.getByRole('button', { name: /^#161 / }).first().click()
     await sheet(161).waitFor()
     assert.equal(await where(), `/p/${PROJECT}/timeline?fiche=161`)
-    await sheet(161).getByRole('region', { name: 'Liens' }).getByRole('button', { name: /#199/ }).waitFor()
-    assert.equal(await sheet(161).getByRole('link', { name: 'Lancer une session' }).getAttribute('href'), `/p/${PROJECT}/c/new?card=card-161`, 'Sans session, le pied en lance une')
-    assert.equal(await sheet(161).getByText('Aucune session sur cette carte pour l’instant.').isVisible(), true)
-    assert.equal(await sheet(161).getByText('Pas de description.').isVisible(), true)
+    await sheet(161).getByRole('button', { name: /^#199 / }).first().waitFor()
+    assert.equal(await sheet(161).getByRole('button', { name: 'Session', exact: true }).isVisible(), true, 'Sans session, la tête en lance une')
+    assert.equal(await sheet(161).getByText('Ajouter une description').isVisible(), true)
 
     console.log(width, 'un lien partagé rouvre la fiche ; le jalon a sa case cochée d’office')
     await mount(page, `/p/${PROJECT}/timeline?vue=gantt&fiche=182`)
@@ -2161,9 +2139,7 @@ try {
     await settle()
     assert.equal(await flag(sheet(182)).isChecked(), true)
     assert.equal(await flag(sheet(182)).isDisabled(), true)
-    const inside = sheet(182).getByRole('region', { name: 'Liens' })
-    assert.equal(await inside.getByText('Dedans').isVisible(), true)
-    assert.equal(await inside.getByRole('button').count(), 2)
+    await sheet(182).getByRole('button', { name: /^#199 / }).first().waitFor()
 
     console.log(width, 'Échap ferme et garde les autres paramètres de l’adresse')
     await page.keyboard.press('Escape')
@@ -2200,7 +2176,7 @@ try {
   console.log('OK : à régler et ajout — préciser (à la session, sinon dans la description), accepter, rompre un cycle, liste absente quand vide ; « Ajouter au jalon » (à la session d’affinage, sinon brouillon pré-rempli), absent d’un jalon livré ; ajout proposé en sous-tâches (déjà là signalée) accepté, en cartes laissé ; ordinateur et téléphone.')
   console.log('OK : lancer — à la main (environnements du projet, cartes, lancer une carte, refus lu), autonome (confiné d’office, avertissement, concurrence jusqu’aux vagues, quota, branche, CLI, vérifications échecs d’abord, lancer), livré, rien à lancer ; ordinateur et téléphone.')
   console.log('OK : suivi — titre et durée, mode, places en cours, branche, confinement (refus lu), statuts (ambre et raison), lancer à la main, ajout de carte, pause, reprise, arrêt confirmé ; PR finale ouverte (fusion, lien, erreur de forge) et fermée ; ordinateur et téléphone.')
-  console.log('OK : fiche — ℹ sans la session, ?fiche= partageable, en-tête, réponse sur place, sessions, sous-tâches, description, notes, pied, liens qui changent de fiche, case « C’est un jalon » (d’office, grisée, cochable) ; ordinateur et téléphone.')
+  console.log('OK : fiche — ℹ sans la session, ?fiche= partageable, tête, réponse sur place, sous-tâches, énoncé, fil, liens qui changent de fiche, case « C’est un jalon » (d’office, grisée, cochable) ; ordinateur et téléphone.')
 } finally {
   await browser?.close()
   vite.kill('SIGTERM')

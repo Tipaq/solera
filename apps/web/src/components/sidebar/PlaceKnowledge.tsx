@@ -1,6 +1,6 @@
 import { FileText, Pencil, Plus, Unlink, Waypoints } from 'lucide-react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import type { VaultNoteDto, VaultStateDto } from '@solera/protocol'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { useCreateNote, useVaultNotes } from '../../lib/vault'
@@ -40,7 +40,7 @@ export function PlaceKnowledge({ state, onNavigate }: {
   if (!configured) {
     return (
       <div className="px-2 pb-4">
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.knowledge.unconfigured')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.knowledge.unconfigured')}</EmptyLine>
         <NavLink
           to="/vault"
           onClick={onNavigate}
@@ -111,7 +111,7 @@ export function PlaceKnowledge({ state, onNavigate }: {
       </ul>
 
       {recent !== undefined && recent.length === 0 ? (
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.knowledge.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.knowledge.empty')}</EmptyLine>
       ) : null}
     </div>
   )

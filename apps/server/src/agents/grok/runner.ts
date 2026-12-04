@@ -24,14 +24,17 @@ import {
   type SoleraEvent,
   type ToolPresentation,
 } from '@solera/protocol'
+import { errorMessage } from '../../text.js'
 import { AcpClient, AcpRpcError } from '../acp/client.js'
 import { CLIENT_INFO } from '../codex/client-info.js'
-import { PendingInteractions } from '../interactions.js'
+import type { PendingInteractions } from '../interactions.js'
+import { TurnGuard, toStopReason } from '../turn.js'
 import { failedStatuses } from '../mcp-registry.js'
 import { describeOutgoingMessage } from '../outgoing.js'
 import { fileUrlInside, toWorkspacePath } from '../paths.js'
 import { agentProcessEnv } from '../process-env.js'
-import { journalDeath } from '../session-close.js'
+import { allExtraDirectories, extraDirectories } from '../extra-directories.js'
+import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { ToolDurations } from '../tool-durations.js'
 import type {
   AgentRunner,
@@ -99,8 +102,6 @@ const USD_PER_TICK = 1e-10
  */
 const SESSION_OPEN_TIMEOUT_MS = 180_000
 
-/** Délai accordé à Grok pour clore un tour annulé avant de forcer la fin. */
-const CANCEL_GRACE_MS = 15_000
 
 /**
  * Suites proposées à la validation d'un plan. Grok repasse de lui-même en mode
@@ -181,6 +182,7 @@ function grantKey(tool: string, input: unknown): string {
 
 export class GrokRunner implements AgentRunner {
   readonly conversationId: string
+  readonly steersImagesByPath = true
 
   private client: AcpClient | null = null
   private sessionId: string | null = null
@@ -188,6 +190,10 @@ export class GrokRunner implements AgentRunner {
   private launched: GrokLaunch | null = null
   /** Serveurs MCP avec lesquels la session a été ouverte. */
   private launchedMcp = ''
+  private readonly ctx: RunnerContext
+  private readonly turn: TurnGuard
+  /** Le texte de projet à jour, à joindre au premier message d'une session reprise. */
+  private resumedRules: string | null = null
   private readonly interactions: PendingInteractions
   private readonly durations = new ToolDurations()
 
@@ -218,7 +224,6 @@ export class GrokRunner implements AgentRunner {
    * le garde-fou a clos son tour et qu'un autre a commencé : elle ne doit clore que le sien.
    */
   private turnSeq = 0
-  private cancelWatchdog: NodeJS.Timeout | null = null
   /**
    * Accords « pour la session », tenus par Solera. L'option `allow_always` de Grok peut
    * devenir une règle permanente dans `~/.grok`, valable pour tous les projets : un accord
@@ -244,10 +249,12 @@ export class GrokRunner implements AgentRunner {
     return this.config
   }
 
-  constructor(private readonly ctx: RunnerContext) {
+  constructor(ctx: RunnerContext) {
+    this.turn = new TurnGuard(ctx)
+    this.ctx = this.turn.context
+    this.interactions = this.turn.interactions
     this.conversationId = ctx.conversationId
     this.config = ctx.config as GrokConfig
-    this.interactions = new PendingInteractions(ctx)
   }
 
   private launchFor(config: GrokConfig): GrokLaunch {
@@ -273,7 +280,7 @@ export class GrokRunner implements AgentRunner {
       onNotification: (method, params) => {
         try { this.onNotification(method, params) }
         catch (error) {
-          this.notice('translation_failed', `Impossible de lire la notification Grok ${method} : ${error instanceof Error ? error.message : String(error)}`, 'warning', params)
+          this.notice('translation_failed', `Impossible de lire la notification Grok ${method} : ${errorMessage(error)}`, 'warning', params)
         }
       },
       onRequest: (method, params) => this.onRequest(method, params),
@@ -281,6 +288,12 @@ export class GrokRunner implements AgentRunner {
     })
 
     const init = await this.client.initialize(CLIENT_INFO)
+    // Ce que l'ACP rend optionnel, et que Grok 0.x n'annonce pas : les envoyer sans
+    // l'annonce serait refusé (`additionalDirectories` à la reprise) ou ignoré.
+    const capabilities = init.agentCapabilities?.sessionCapabilities
+    const directories = capabilities?.additionalDirectories
+      ? { additionalDirectories: allExtraDirectories(extraDirectories(this.ctx, this.config)).map((dir) => this.ctx.environment.pathInside(dir)) }
+      : {}
     this.readModels(fields(fields(init._meta).modelState))
 
     const flags = permissionFlags(this.config.permissionMode)
@@ -298,27 +311,35 @@ export class GrokRunner implements AgentRunner {
 
     let session: NewSessionResponse | ResumeSessionResponse
     let sessionId: string
+    // Le texte de projet (SOLERA.md, mémoire, transfert) est relu à chaque lancement,
+    // reprise comprise, comme chez les autres CLI.
+    const rules = this.ctx.projectOverview(this.config)
     if (this.ctx.resumeSessionId) {
       // `session/resume` et non `session/load` : la seconde rejoue tout l'historique en
-      // `session/update`, que le journal a déjà. Elle refuse `additionalDirectories`.
+      // `session/update`, que le journal a déjà.
       session = await this.client.request<ResumeSessionResponse>('session/resume', {
         sessionId: this.ctx.resumeSessionId,
         cwd: this.ctx.environment.pathInside(this.ctx.cwd),
         mcpServers,
+        ...directories,
+        ...(rules && capabilities?.systemPrompt
+          ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: rules }] } }
+          : {}),
         _meta: meta,
       }, SESSION_OPEN_TIMEOUT_MS)
       sessionId = this.ctx.resumeSessionId
+      // Sans `systemPrompt`, une reprise garde le prompt système enregistré à la
+      // création : le texte à jour part avec le premier message.
+      this.resumedRules = rules && !capabilities?.systemPrompt ? rules : null
     } else {
-      // Le texte de projet (SOLERA.md, mémoire, transfert) part en `rules`, que Grok
-      // ajoute à son prompt système dans un bloc `<human_rules>`. Lu à la création
-      // seulement : une reprise garde le prompt système enregistré avec la session.
-      // Le champ `systemPrompt` de l'ACP, lui, est ignoré (sondé).
-      const rules = this.ctx.projectOverview(this.config)
+      // `rules`, que Grok ajoute à son prompt système dans un bloc `<human_rules>`. Le
+      // champ `systemPrompt` de l'ACP, lui, est ignoré (sondé).
       const created = await this.client.request<NewSessionResponse>('session/new', {
         // Le dossier tel que le CLI le voit : `/mnt/c/…` dans un dev container sous
         // Windows natif (#152). Le process, lui, est lancé par l'environnement, qui traduit.
         cwd: this.ctx.environment.pathInside(this.ctx.cwd),
         mcpServers,
+        ...directories,
         _meta: {
           ...meta,
           ...(rules ? { rules } : {}),
@@ -414,22 +435,14 @@ export class GrokRunner implements AgentRunner {
     const wasStarted = this.sessionId !== null
     this.turnActive = false
     this.compacting = null
-    this.clearCancelWatchdog()
+    this.turn.disarm()
     // Les appels ouverts se referment dans le fil avec la fin de session (`session.ended`),
     // comme chez les autres CLI ; ici, il reste à ne plus les attendre.
     this.forgetTurnState()
     // Mort pendant le démarrage : `start()` échoue et le gestionnaire remonte l'erreur.
     if (!wasStarted) return
 
-    this.interactions.expireAll()
-    this.ctx.setStatus('error')
-    const tail = stderr.trim().split('\n').slice(-3).join('\n')
-    journalDeath(this.ctx, {
-      type: 'error',
-      code: 'runner_failed',
-      message: `grok agent stopped unexpectedly (code ${code ?? 'unknown'})${tail ? ` : ${tail}` : '.'}`,
-      recoverable: true,
-    })
+    reportUnexpectedExit(this.ctx, this.turn, unexpectedExitMessage('grok agent', code, stderr))
   }
 
   // ─── Flux entrant ────────────────────────────────────────────────────────────
@@ -892,6 +905,10 @@ export class GrokRunner implements AgentRunner {
   private promptBlocks(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[]): AcpContentBlock[] {
     const { promptText } = describeOutgoingMessage(text, attachments, this.ctx.sessionReferenceContext?.(text, this.appliedConfig))
     const blocks: AcpContentBlock[] = []
+    if (this.resumedRules) {
+      blocks.push({ type: 'text', text: resumedRulesText(this.resumedRules) })
+      this.resumedRules = null
+    }
     if (promptText) blocks.push({ type: 'text', text: promptText })
     for (const mention of mentions) {
       blocks.push({ type: 'resource_link', name: mention.relativePath, uri: fileUrlInside(this.ctx.environment, mention.path) })
@@ -944,7 +961,7 @@ export class GrokRunner implements AgentRunner {
       this.ctx.emit({
         type: 'error',
         code: 'turn_failed',
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
         recoverable: true,
       })
       this.endTurn('failed', undefined, null, turn)
@@ -954,18 +971,13 @@ export class GrokRunner implements AgentRunner {
   private endTurn(stopReason: string, usage: PromptUsage | undefined, raw: unknown, turn: number): void {
     if (!this.turnActive || turn !== this.turnSeq) return
     this.turnActive = false
-    this.clearCancelWatchdog()
     this.closeText()
-    for (const [id] of this.tools) {
-      this.ctx.emit({ type: 'tool.completed', toolCallId: id, output: 'Tool execution aborted', isError: true, durationMs: this.durations.stop(id) })
-    }
+    for (const [id] of this.tools) this.durations.stop(id)
     this.forgetTurnState()
-    this.interactions.expireAll()
 
-    this.ctx.emit(
-      {
-        type: 'turn.completed',
-        stopReason: stopReason === 'end_turn' ? 'completed' : stopReason === 'cancelled' ? 'interrupted' : stopReason,
+    this.turn.complete({
+      stopReason: toStopReason(stopReason),
+      totals: {
         costUsd: (usage?.costUsdTicks ?? 0) * USD_PER_TICK,
         // `inputTokens` compte le cache chez Grok, qui le détaille à part : le journal,
         // lui, sépare les deux comme pour les autres CLI.
@@ -975,7 +987,7 @@ export class GrokRunner implements AgentRunner {
         cacheCreationTokens: usage?.cacheCreationTokens ?? 0,
       },
       raw,
-    )
+    })
     this.ctx.setStatus('idle')
   }
 
@@ -985,16 +997,13 @@ export class GrokRunner implements AgentRunner {
       this.ctx.setStatus('idle')
       return
     }
-    // Une demande en attente bloque le tour : Grok la laisse tomber à l'annulation, et
-    // la réponse « annulée » qu'elle recevra ici ne change plus rien.
-    this.interactions.expireAll()
     this.client.notify('session/cancel', { sessionId: this.sessionId })
     // La réponse au `session/prompt` (`cancelled`) clôt le tour. Le garde-fou couvre le
-    // cas où elle ne vient jamais.
-    this.clearCancelWatchdog()
+    // cas où elle ne vient jamais. Une demande en attente bloque le tour : Grok la
+    // laisse tomber à l'annulation, et la réponse « annulée » qu'elle reçoit du
+    // garde-fou ne change plus rien.
     const turn = this.turnSeq
-    this.cancelWatchdog = setTimeout(() => this.endTurn('cancelled', undefined, null, turn), CANCEL_GRACE_MS)
-    this.cancelWatchdog.unref()
+    this.turn.interrupted(() => this.endTurn('cancelled', undefined, null, turn))
   }
 
   /** Ce que le runner retient des appels d'un tour, à oublier quand il se clôt. */
@@ -1004,19 +1013,16 @@ export class GrokRunner implements AgentRunner {
     this.elicitations.clear()
   }
 
-  private clearCancelWatchdog(): void {
-    if (this.cancelWatchdog) clearTimeout(this.cancelWatchdog)
-    this.cancelWatchdog = null
-  }
-
   /**
    * Infléchit le tour en cours par `_x.ai/interject` : Grok glisse le texte au prochain
    * point sûr du tour (sondé). Un second `session/prompt`, lui, attendrait la fin du tour
-   * dans la file de Grok. Les pièces jointes partent par leur chemin.
+   * dans la file de Grok. `_x.ai/interject` porte du texte seul : les images aussi
+   * partent par leur chemin, que le serveur a rendu lisible (`steersImagesByPath`).
    */
   async steer(text: string, attachments: OutgoingAttachment[]): Promise<boolean> {
     if (!this.client || !this.sessionId || !this.turnActive) return false
-    const { blocks, promptText } = describeOutgoingMessage(
+    const { blocks } = describeOutgoingMessage(text, attachments)
+    const { promptText } = describeOutgoingMessage(
       text,
       attachments.map((attachment) => ({ ...attachment, inlineImage: false })),
       this.ctx.sessionReferenceContext?.(text, this.appliedConfig),
@@ -1052,7 +1058,7 @@ export class GrokRunner implements AgentRunner {
       (err: unknown) => {
         if (!this.client) return
         this.compacting = null
-        this.notice('compaction_failed', `La compaction a échoué : ${err instanceof Error ? err.message : String(err)}`, 'warning')
+        this.notice('compaction_failed', `La compaction a échoué : ${errorMessage(err)}`, 'warning')
         settle()
       },
     )
@@ -1112,7 +1118,7 @@ export class GrokRunner implements AgentRunner {
   async reloadSkillLibrary(): Promise<void> {
     if (!this.client) return
     await this.client.request('_x.ai/plugins/reload', { sessionId: this.sessionId }).catch((err: unknown) => {
-      process.stderr.write(`[grok ${this.conversationId}] relecture des skills impossible : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[grok ${this.conversationId}] relecture des skills impossible : ${errorMessage(err)}\n`)
     })
   }
 
@@ -1121,10 +1127,9 @@ export class GrokRunner implements AgentRunner {
   }
 
   async stop(): Promise<void> {
-    this.clearCancelWatchdog()
     const client = this.client
     this.client = null
-    this.interactions.expireAll()
+    this.turn.stop()
     client?.close()
   }
 }
@@ -1148,4 +1153,12 @@ function toolOutput(track: ToolTrack): unknown {
     }
   }
   return track.rawOutput ?? ''
+}
+
+/**
+ * Le texte de projet joint au premier message d'une reprise. Il dit qu'il remplace
+ * celui du prompt système : SOLERA.md ou la mémoire ont pu changer depuis la création.
+ */
+function resumedRulesText(rules: string): string {
+  return `<human_rules_update>\nThe project rules below are current and supersede the human_rules from the start of this session.\n\n${rules}\n</human_rules_update>`
 }

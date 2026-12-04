@@ -211,34 +211,30 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const cwd = cwdOf(ctx.db, id, user.id)
       const projectId = projectIdOf(ctx.db, id)
 
-      try {
-        const window = await readGraphWindow(cwd, query)
-        if (!window) return { nodes: null, lanes: 1, runs: [], hasMore: false, branch: null, filtered: false }
+      const window = await readGraphWindow(cwd, query)
+      if (!window) return { nodes: null, lanes: 1, runs: [], hasMore: false, branch: null, filtered: false }
 
-        const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
-        // Les fils sans worktree travaillent à la racine du projet : c'est là que le
-        // recoupement par dates a un sens, et nulle part ailleurs.
-        const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
-        const nodes = applyFilters(graphNodes(window, threads, rootPath), query)
+      const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
+      // Les fils sans worktree travaillent à la racine du projet : c'est là que le
+      // recoupement par dates a un sens, et nulle part ailleurs.
+      const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
+      const nodes = applyFilters(graphNodes(window, threads, rootPath), query)
 
-        // Le nœud « en cours » n'est posé qu'en tête de la première page et hors
-        // filtre : il n'est pas un commit, donc il ne répond à aucune recherche.
-        const working =
-          query.skip === 0 && !isFiltered(query) && window.status.changedFiles > 0
-            ? [workingNode(window.status, nodes[0])]
-            : []
+      // Le nœud « en cours » n'est posé qu'en tête de la première page et hors
+      // filtre : il n'est pas un commit, donc il ne répond à aucune recherche.
+      const working =
+        query.skip === 0 && !isFiltered(query) && window.status.changedFiles > 0
+          ? [workingNode(window.status, nodes[0])]
+          : []
 
-        const filtered = isFiltered(query)
-        return {
-          nodes: filtered ? flatten(nodes) : [...working, ...nodes],
-          lanes: filtered ? 1 : window.lanes,
-          runs: window.runs,
-          hasMore: window.hasMore,
-          branch: window.branch,
-          filtered,
-        }
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
+      const filtered = isFiltered(query)
+      return {
+        nodes: filtered ? flatten(nodes) : [...working, ...nodes],
+        lanes: filtered ? 1 : window.lanes,
+        runs: window.runs,
+        hasMore: window.hasMore,
+        branch: window.branch,
+        filtered,
       }
     })
 
@@ -258,14 +254,10 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const projectId = projectIdOf(ctx.db, id)
       const byPath = threadByPath(projectId ? readThreadWindows(ctx.db, projectId) : [])
 
-      try {
-        const sections = await readRefSections(cwd, (line) =>
-          line.worktreePath ? byPath.get(line.worktreePath) ?? null : null,
-        )
-        return { sections }
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
-      }
+      const sections = await readRefSections(cwd, (line) =>
+        line.worktreePath ? byPath.get(line.worktreePath) ?? null : null,
+      )
+      return { sections }
     })
 
     /**
@@ -284,55 +276,50 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const parsed = commitHashSchema.safeParse(hash)
       if (!parsed.success) throw badRequest('bad_commit', 'This is not a commit hash.')
 
-      try {
-        const [facts, diff, worktrees] = await Promise.all([
-          readCommitFacts(cwd, parsed.data),
-          readCommitDiff(cwd, parsed.data),
-          worktreeBranches(cwd),
-        ])
-        if (!facts) throw badRequest('bad_commit', 'This commit does not exist.')
+      const [facts, diff, worktrees] = await Promise.all([
+        readCommitFacts(cwd, parsed.data),
+        readCommitDiff(cwd, parsed.data),
+        worktreeBranches(cwd),
+      ])
+      if (!facts) throw badRequest('bad_commit', 'This commit does not exist.')
 
-        const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
-        const byPath = threadByPath(threads)
-        const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
+      const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
+      const byPath = threadByPath(threads)
+      const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
 
-        // Même règle que pour le graphe, par un autre chemin : une seule branche locale
-        // contient ce commit, et elle est sortie dans un worktree — il n'existe que par
-        // ce chantier-là. Voir `git-threads.ts`.
-        const locals = facts.containedIn
-          .filter((name) => name.startsWith('refs/heads/'))
-          .map((name) => name.slice('refs/heads/'.length))
-        const only = locals.length === 1 ? worktrees.get(locals[0] as string) : undefined
-        const thread = (only ? byPath.get(only) ?? null : null) ?? threadAt(threads, rootPath, facts.entry.ts)
-        // `threadAt` se tait quand ils sont zéro ou plusieurs : ce sont alors les candidats.
-        const candidates = thread ? [] : threadsAt(threads, rootPath, facts.entry.ts)
+      // Même règle que pour le graphe, par un autre chemin : une seule branche locale
+      // contient ce commit, et elle est sortie dans un worktree — il n'existe que par
+      // ce chantier-là. Voir `git-threads.ts`.
+      const locals = facts.containedIn
+        .filter((name) => name.startsWith('refs/heads/'))
+        .map((name) => name.slice('refs/heads/'.length))
+      const only = locals.length === 1 ? worktrees.get(locals[0] as string) : undefined
+      const thread = (only ? byPath.get(only) ?? null : null) ?? threadAt(threads, rootPath, facts.entry.ts)
+      // `threadAt` se tait quand ils sont zéro ou plusieurs : ce sont alors les candidats.
+      const candidates = thread ? [] : threadsAt(threads, rootPath, facts.entry.ts)
 
-        return {
-          hash: facts.entry.hash,
-          shortHash: facts.entry.shortHash,
-          subject: facts.entry.subject,
-          body: facts.body,
-          author: facts.entry.author,
-          authorEmail: facts.entry.email,
-          agent: agentOf(facts.entry.coAuthors),
-          ts: facts.entry.ts,
-          parents: facts.entry.parents.map((parent) => ({
-            hash: parent,
-            shortHash: parent.slice(0, 7),
-          })),
-          refs: parseDecoration(facts.entry.decoration, new Set(worktrees.keys())),
-          containedIn: facts.containedIn.map((name) =>
-            name.replace(/^refs\/(heads|remotes|tags)\//, ''),
-          ),
-          thread,
-          threadCandidates: candidates,
-          files: diff.files,
-          patch: diff.patch,
-          truncated: diff.truncated,
-        }
-      } catch (err) {
-        if (err instanceof Error && 'statusCode' in err) throw err
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
+      return {
+        hash: facts.entry.hash,
+        shortHash: facts.entry.shortHash,
+        subject: facts.entry.subject,
+        body: facts.body,
+        author: facts.entry.author,
+        authorEmail: facts.entry.email,
+        agent: agentOf(facts.entry.coAuthors),
+        ts: facts.entry.ts,
+        parents: facts.entry.parents.map((parent) => ({
+          hash: parent,
+          shortHash: parent.slice(0, 7),
+        })),
+        refs: parseDecoration(facts.entry.decoration, new Set(worktrees.keys())),
+        containedIn: facts.containedIn.map((name) =>
+          name.replace(/^refs\/(heads|remotes|tags)\//, ''),
+        ),
+        thread,
+        threadCandidates: candidates,
+        files: diff.files,
+        patch: diff.patch,
+        truncated: diff.truncated,
       }
     })
 
@@ -353,12 +340,8 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       if (!parsed.success) throw badRequest('bad_commit', 'This is not a commit hash.')
 
       let commit
-      try {
-        commit = await resolveCommit(cwd, parsed.data)
-        if (commit && projectId) return await findCommitTurn(ctx.db, cwd, projectId, commit)
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
-      }
+      commit = await resolveCommit(cwd, parsed.data)
+      if (commit && projectId) return await findCommitTurn(ctx.db, cwd, projectId, commit)
       if (!commit) throw badRequest('bad_commit', 'This commit does not exist.')
       return null
     })
@@ -376,15 +359,11 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const { id } = request.params as { id: string }
       const cwd = cwdOf(ctx.db, id, user.id)
 
-      try {
-        const state = await readWriteState(cwd)
-        if (!state || state.conflicted.length === 0) {
-          return { origin: null, oursLabel: '', theirsLabel: '', files: [] }
-        }
-        return await readConflicts(cwd, state.conflicted)
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
+      const state = await readWriteState(cwd)
+      if (!state || state.conflicted.length === 0) {
+        return { origin: null, oursLabel: '', theirsLabel: '', files: [] }
       }
+      return await readConflicts(cwd, state.conflicted)
     })
 
     /**
@@ -401,43 +380,39 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const cwd = cwdOf(ctx.db, id, user.id)
       const projectId = projectIdOf(ctx.db, id)
 
-      try {
-        const state = await readWriteState(cwd)
-        if (!state) return { onto: null, commits: [], branch: null, guessed: false }
+      const state = await readWriteState(cwd)
+      if (!state) return { onto: null, commits: [], branch: null, guessed: false }
 
-        const guessed = !query.onto
-        const onto = query.onto?.trim() || state.upstream
-        if (!onto) return { onto: null, commits: [], branch: state.branch, guessed }
+      const guessed = !query.onto
+      const onto = query.onto?.trim() || state.upstream
+      if (!onto) return { onto: null, commits: [], branch: state.branch, guessed }
 
-        // `--reverse` : l'écran liste du plus ancien au plus récent, c'est-à-dire dans
-        // l'ordre où git les rejouera. L'inverse du graphe, et c'est voulu — un plan
-        // de rebase se lit comme une recette.
-        const entries = await readEntries(cwd, ['--reverse', '--max-count=200', `${onto}..HEAD`])
-        const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
-        const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
-        const window = await readGraphWindow(cwd, { ...graphQuerySchema.parse({}), limit: 200 })
-        const threadOf = window ? threadLookup(window, threads, rootPath) : () => null
+      // `--reverse` : l'écran liste du plus ancien au plus récent, c'est-à-dire dans
+      // l'ordre où git les rejouera. L'inverse du graphe, et c'est voulu — un plan
+      // de rebase se lit comme une recette.
+      const entries = await readEntries(cwd, ['--reverse', '--max-count=200', `${onto}..HEAD`])
+      const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
+      const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
+      const window = await readGraphWindow(cwd, { ...graphQuerySchema.parse({}), limit: 200 })
+      const threadOf = window ? threadLookup(window, threads, rootPath) : () => null
 
-        const head = await readCommitFacts(cwd, onto).catch(() => null)
-        return {
-          onto: head
-            ? { ref: onto, shortHash: head.entry.shortHash, subject: head.entry.subject }
-            : null,
-          branch: state.branch,
-          guessed,
-          commits: entries.map((entry) => ({
-            hash: entry.hash,
-            shortHash: entry.shortHash,
-            subject: entry.subject,
-            body: '',
-            author: entry.author,
-            agent: agentOf(entry.coAuthors),
-            ts: entry.ts,
-            thread: threadOf(entry.hash, entry.ts),
-          })),
-        }
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
+      const head = await readCommitFacts(cwd, onto).catch(() => null)
+      return {
+        onto: head
+          ? { ref: onto, shortHash: head.entry.shortHash, subject: head.entry.subject }
+          : null,
+        branch: state.branch,
+        guessed,
+        commits: entries.map((entry) => ({
+          hash: entry.hash,
+          shortHash: entry.shortHash,
+          subject: entry.subject,
+          body: '',
+          author: entry.author,
+          agent: agentOf(entry.coAuthors),
+          ts: entry.ts,
+          thread: threadOf(entry.hash, entry.ts),
+        })),
       }
     })
 
@@ -449,32 +424,28 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const cwd = cwdOf(ctx.db, id, user.id)
       const projectId = projectIdOf(ctx.db, id)
 
-      try {
-        const window = await readGraphWindow(cwd, { ...graphQuerySchema.parse({}), limit: 200 })
-        if (!window) return { commits: null, threads: 0, truncated: false }
+      const window = await readGraphWindow(cwd, { ...graphQuerySchema.parse({}), limit: 200 })
+      if (!window) return { commits: null, threads: 0, truncated: false }
 
-        const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
-        const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
-        const threadOf = threadLookup(window, threads, rootPath)
+      const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
+      const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
+      const threadOf = threadLookup(window, threads, rootPath)
 
-        const entries = await readEntries(cwd, [`--max-count=${FILE_LOG + 1}`, '--', path])
-        const commits = entries.slice(0, FILE_LOG).map((entry) => ({
-          hash: entry.hash,
-          shortHash: entry.shortHash,
-          subject: entry.subject,
-          author: entry.author,
-          agent: agentOf(entry.coAuthors),
-          ts: entry.ts,
-          thread: threadOf(entry.hash, entry.ts),
-        }))
+      const entries = await readEntries(cwd, [`--max-count=${FILE_LOG + 1}`, '--', path])
+      const commits = entries.slice(0, FILE_LOG).map((entry) => ({
+        hash: entry.hash,
+        shortHash: entry.shortHash,
+        subject: entry.subject,
+        author: entry.author,
+        agent: agentOf(entry.coAuthors),
+        ts: entry.ts,
+        thread: threadOf(entry.hash, entry.ts),
+      }))
 
-        return {
-          commits,
-          threads: new Set(commits.map((commit) => commit.thread?.id).filter(Boolean)).size,
-          truncated: entries.length > FILE_LOG,
-        }
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
+      return {
+        commits,
+        threads: new Set(commits.map((commit) => commit.thread?.id).filter(Boolean)).size,
+        truncated: entries.length > FILE_LOG,
       }
     })
 
@@ -494,41 +465,37 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
       const cwd = cwdOf(ctx.db, id, user.id)
       const projectId = projectIdOf(ctx.db, id)
 
-      try {
-        const window = await readGraphWindow(cwd, { ...graphQuerySchema.parse({}), limit: 200 })
-        if (!window) return { lines: null, truncated: false }
+      const window = await readGraphWindow(cwd, { ...graphQuerySchema.parse({}), limit: 200 })
+      if (!window) return { lines: null, truncated: false }
 
-        const rows = await readBlame(cwd, path, BLAME_LINES)
-        const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
-        const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
-        const threadOf = threadLookup(window, threads, rootPath)
+      const rows = await readBlame(cwd, path, BLAME_LINES)
+      const threads = projectId ? readThreadWindows(ctx.db, projectId) : []
+      const rootPath = projectId ? projectWorkspace(ctx.db, projectId, user.id) : cwd
+      const threadOf = threadLookup(window, threads, rootPath)
 
-        // Un seul `log` pour tous les commits cités : le `Co-Authored-By` ne figure pas
-        // dans la sortie de `blame`, et le demander ligne par ligne ferait mille
-        // process git sur un fichier de mille lignes.
-        const hashes = [...new Set(rows.map((row) => row.hash))]
-        const agents = new Map(
-          (await readEntries(cwd, ['--no-walk', ...hashes])).map((entry) => [
-            entry.hash,
-            agentOf(entry.coAuthors),
-          ]),
-        )
+      // Un seul `log` pour tous les commits cités : le `Co-Authored-By` ne figure pas
+      // dans la sortie de `blame`, et le demander ligne par ligne ferait mille
+      // process git sur un fichier de mille lignes.
+      const hashes = [...new Set(rows.map((row) => row.hash))]
+      const agents = new Map(
+        (await readEntries(cwd, ['--no-walk', ...hashes])).map((entry) => [
+          entry.hash,
+          agentOf(entry.coAuthors),
+        ]),
+      )
 
-        return {
-          lines: rows.slice(0, BLAME_LINES).map((row) => ({
-            line: row.line,
-            text: row.text,
-            hash: row.hash,
-            shortHash: row.hash.slice(0, 7),
-            author: row.author,
-            agent: agents.get(row.hash) ?? null,
-            ts: row.ts,
-            thread: threadOf(row.hash, row.ts),
-          })),
-          truncated: rows.length > BLAME_LINES,
-        }
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
+      return {
+        lines: rows.slice(0, BLAME_LINES).map((row) => ({
+          line: row.line,
+          text: row.text,
+          hash: row.hash,
+          shortHash: row.hash.slice(0, 7),
+          author: row.author,
+          agent: agents.get(row.hash) ?? null,
+          ts: row.ts,
+          thread: threadOf(row.hash, row.ts),
+        })),
+        truncated: rows.length > BLAME_LINES,
       }
     })
   }
@@ -546,11 +513,7 @@ export function registerGitViewRoutes(app: FastifyInstance, ctx: AppContext): vo
     if (!parsed.success) throw badRequest('bad_ref', parsed.error.issues[0]?.message ?? 'Invalid reference.')
 
     let diff
-    try {
-      diff = await readRangeDiff(cwd, parsed.data.base, parsed.data.head)
-    } catch (err) {
-      throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
-    }
+    diff = await readRangeDiff(cwd, parsed.data.base, parsed.data.head)
     if (!diff) throw badRequest('bad_ref', 'This reference does not exist.')
     return diff
   })

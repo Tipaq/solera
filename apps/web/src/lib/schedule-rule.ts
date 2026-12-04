@@ -2,6 +2,7 @@ import { Cron, CronPattern } from 'croner'
 import { cronScheduleSchema, nextScheduleRun, type ScheduleCadence } from '@solera/protocol'
 import { cadenceWords, type Translate } from './automations'
 import { cronToHuman } from './cron'
+import { formatIn } from './format'
 import { pluralOf } from './i18n'
 
 /**
@@ -545,9 +546,8 @@ export function marksOf(runs: number[], timeZone: string): Map<number, number> {
 /** « dans 20 min », « dans 5 h » le jour même, « demain », « dans 3 j » : en jours du fuseau. */
 export function relativeDay(at: number, now: number, t: Translate, timeZone: string): string {
   const delta = at - now
-  if (delta < 60 * MIN) return t('scheduleRule.relative.minutes', { count: Math.max(1, Math.round(delta / MIN)) })
   const days = dayNumber(dayOf(at, timeZone)) - dayNumber(dayOf(now, timeZone))
-  if (days <= 0) return t('scheduleRule.relative.hours', { count: Math.round(delta / (60 * MIN)) })
+  if (delta < 60 * MIN || days <= 0) return formatIn(Math.max(MIN, delta), t)
   if (days === 1) return t('scheduleRule.relative.tomorrow')
-  return t('scheduleRule.relative.days', { count: days })
+  return formatIn(days * 24 * 60 * MIN, t)
 }

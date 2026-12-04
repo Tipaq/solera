@@ -2,7 +2,6 @@ import { useMemo } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ProjectActionDto, ScheduledTaskDto } from '@solera/protocol'
 import {
-  ACTIONS_KEY,
   useActions,
   useApproveAction,
   useCreateAction,
@@ -26,6 +25,7 @@ import {
   type ScheduleTarget,
 } from './schedules'
 import { useAllSessionWorks, useSessionWorks } from './session-works-query'
+import { queryKeys } from './query-keys'
 
 export interface AutomationsData {
   items: Automation[]
@@ -115,7 +115,7 @@ export function useAutomationMutations(projectId: string | null) {
   const actionRequest = useMutation({
     mutationFn: ({ path, body, method }: { path: string; body?: unknown; method: 'post' | 'patch' }) =>
       method === 'post' ? api.post<ProjectActionDto | undefined>(path, body) : api.patch<ProjectActionDto>(path, body),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ACTIONS_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all }),
   })
 
   /** Le geste qui convient à la table de l'action. */

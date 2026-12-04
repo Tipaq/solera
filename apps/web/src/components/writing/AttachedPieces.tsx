@@ -5,7 +5,7 @@ import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
 import type { LinkPiece } from '../../lib/writing'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { columnLabel } from '../board/columns'
 import type { BriefAttachments, CardMode } from './use-brief-attachments'
 

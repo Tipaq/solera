@@ -18,6 +18,8 @@ import { toolPresentationSchema } from './tools.js'
 
 export const agentKindSchema = z.enum(['claude', 'codex', 'opencode', 'grok'])
 export type AgentKind = z.infer<typeof agentKindSchema>
+/** Les CLI qui se connectent à un compte d'abonnement ; OpenCode règle ses fournisseurs lui-même. */
+export type AccountAgentKind = Exclude<AgentKind, 'opencode'>
 
 export const planStatusSchema = z.enum(['pending', 'in_progress', 'completed'])
 
@@ -260,6 +262,12 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('turn.started') }),
   z.object({
     type: z.literal('turn.completed'),
+    /**
+     * Depuis #351, l'un de `completed`, `interrupted`, `failed`, `limit`, `refused`,
+     * `permission_denied`, pour les quatre CLI (`toStopReason` du serveur). Reste une
+     * chaîne : les tours journalisés avant gardent le mot natif de leur CLI (`success`,
+     * `end_turn`…), et les webhooks comme l'API v1 le relaient tel quel.
+     */
     stopReason: z.string(),
     costUsd: z.number(),
     inputTokens: z.number(),

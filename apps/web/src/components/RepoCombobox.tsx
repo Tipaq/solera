@@ -1,9 +1,10 @@
 import { GitBranch, Globe, Lock } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useState, type KeyboardEvent } from 'react'
 import type { GitRepoDto } from '@solera/protocol'
 import { useGitRepos } from '../lib/git-credentials'
 import { useTranslate } from '../lib/i18n'
 import { cx } from '@solera/ui'
+import { SuggestList } from './SuggestList'
 
 /**
  * Choix d'un dépôt à cloner.
@@ -31,7 +32,6 @@ export function RepoCombobox({
 }) {
   const t = useTranslate()
   const id = useId()
-  const list = useRef<HTMLUListElement>(null)
 
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
@@ -43,10 +43,6 @@ export function RepoCombobox({
   // Une nouvelle liste rend l'index précédent arbitraire : il ne désigne plus le même
   // dépôt, et le laisser tel quel ferait valider une ligne que personne n'a visée.
   useEffect(() => setActive(0), [dataKey])
-
-  useEffect(() => {
-    list.current?.children[active]?.scrollIntoView({ block: 'nearest' })
-  }, [active])
 
   const pick = (repo: GitRepoDto) => {
     onPick(repo)
@@ -95,6 +91,7 @@ export function RepoCombobox({
             aria-expanded={open && listing}
             aria-controls={`${id}-list`}
             aria-autocomplete="list"
+            aria-activedescendant={open && listing && repos[active] ? `${id}-list-${active}` : undefined}
             value={value}
             onChange={(event) => {
               onChange(event.target.value)
@@ -113,57 +110,33 @@ export function RepoCombobox({
         </div>
 
         {open && listing ? (
-          <ul
-            ref={list}
+          <SuggestList
             id={`${id}-list`}
-            role="listbox"
-            aria-label={t('clone.repo.listAria')}
-            className="surface absolute z-20 mt-1.5 max-h-64 w-full overflow-y-auto rounded-lg border border-line p-1 shadow-float"
+            items={repos}
+            active={active}
+            // L'URL et non le nom complet : `moi/site` peut exister sur deux forges.
+            itemKey={(repo) => repo.cloneUrl}
+            label={t('clone.repo.listAria')}
+            empty={isFetching ? t('clone.repo.loading') : t('clone.repo.noMatch')}
+            footer={truncated ? t('clone.repo.truncated') : null}
+            className="absolute z-20 mt-1.5 w-full"
+            onPick={pick}
+            onHover={setActive}
           >
-            {repos.map((repo, index) => (
-              // L'URL et non le nom complet : `moi/site` peut exister sur deux forges.
-              <li key={repo.cloneUrl}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={index === active}
-                  // `onMouseDown` : un `onClick` laisserait d'abord le champ perdre le
-                  // focus, ce qui referme la liste avant que le choix soit pris en compte.
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                    pick(repo)
-                  }}
-                  onMouseEnter={() => setActive(index)}
-                  className={cx(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm',
-                    index === active ? 'bg-accent-wash text-ink' : 'text-ink-soft',
-                  )}
-                >
-                  {repo.isPrivate ? (
-                    <Lock size={14} className="shrink-0 text-ink-faint" />
-                  ) : (
-                    <Globe size={14} className="shrink-0 text-ink-faint" />
-                  )}
-                  <span className="shrink-0 font-medium">{repo.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-right text-xs text-ink-faint">
-                    {repo.description ?? repo.fullName}
-                  </span>
-                </button>
-              </li>
-            ))}
-
-            {repos.length === 0 ? (
-              <li className="px-2 py-1.5 text-xs text-ink-faint">
-                {isFetching ? t('clone.repo.loading') : t('clone.repo.noMatch')}
-              </li>
-            ) : null}
-
-            {truncated ? (
-              <li className="border-t border-line px-2 py-1.5 text-xs text-ink-faint">
-                {t('clone.repo.truncated')}
-              </li>
-            ) : null}
-          </ul>
+            {(repo) => (
+              <>
+                {repo.isPrivate ? (
+                  <Lock size={14} className="shrink-0 text-ink-faint" />
+                ) : (
+                  <Globe size={14} className="shrink-0 text-ink-faint" />
+                )}
+                <span className="shrink-0 font-medium">{repo.name}</span>
+                <span className="min-w-0 flex-1 truncate text-right text-xs text-ink-faint">
+                  {repo.description ?? repo.fullName}
+                </span>
+              </>
+            )}
+          </SuggestList>
         ) : null}
       </div>
 

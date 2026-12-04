@@ -4,6 +4,7 @@ import type { TreeListingDto, TreeSearchDto } from '@solera/protocol'
 import { api } from './api'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
 import { wsClient } from './ws-client'
+import { queryKeys } from './query-keys'
 
 /**
  * Un niveau de l'arborescence du workspace.
@@ -25,7 +26,7 @@ export function useTreeLevel(scope: WorkspaceScope, path: string, enabled: boole
   }, [scope, path, enabled])
 
   return useQuery({
-    queryKey: ['tree', scope, path],
+    queryKey: queryKeys.tree.dir(scope, path),
     queryFn: () =>
       api.get<TreeListingDto>(`${workspaceApiBase(scope)}/tree?path=${encodeURIComponent(path)}`),
     enabled,
@@ -48,7 +49,7 @@ export function useTreeSync(scope: WorkspaceScope): void {
     () =>
       wsClient.onTreeChanged((changed, path) => {
         if (changed !== scope) return
-        void queryClient.invalidateQueries({ queryKey: ['tree', scope, path] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.tree.dir(scope, path) })
       }),
     [queryClient, scope],
   )
@@ -64,7 +65,7 @@ export function useTreeSync(scope: WorkspaceScope): void {
 export function useFileSearch(scope: WorkspaceScope, query: string) {
   const trimmed = query.trim()
   return useQuery({
-    queryKey: ['tree-search', scope, trimmed],
+    queryKey: queryKeys.treeSearch.query(scope, trimmed),
     queryFn: () =>
       api.get<TreeSearchDto>(
         `${workspaceApiBase(scope)}/tree/search?q=${encodeURIComponent(trimmed)}`,
@@ -78,9 +79,9 @@ export function useFileSearch(scope: WorkspaceScope, query: string) {
 export function useRefreshTree(scope: WorkspaceScope): () => void {
   const queryClient = useQueryClient()
   return useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['tree', scope] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tree.ofScope(scope) })
     // La recherche est une requête à part, avec sa propre péremption : sans ça, une
     // liste de résultats gardait des fichiers déjà supprimés après le rafraîchissement.
-    void queryClient.invalidateQueries({ queryKey: ['tree-search', scope] })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.treeSearch.ofScope(scope) })
   }, [queryClient, scope])
 }

@@ -6,7 +6,6 @@ import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
   cardBlocks,
-  cardNotes,
   conversationPaths,
   cards,
   conversations,
@@ -74,19 +73,21 @@ import type { AgentRegistry } from '../agents/registry.js'
 import { isCloseTarget, type CardClosure } from '../cards/close.js'
 import { readAgentDraft } from '../cards/drafts.js'
 import { advanceCardOnLaunch } from '../cards/create.js'
+import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { recordCardMove } from '../cards/moves.js'
 import { resolveParent, setToClarify } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import { inheritedConfig } from '../conversations/config-inheritance.js'
+import { canSeeProject } from '../projects/scope.js'
 import { acceptCardFiling, acceptDraft, acceptFiling, type AcceptDeps } from './request-accept.js'
 import { adoptSessionTitle } from '../conversations/title.js'
 import { moveConversation, planSessionCarry } from '../conversations/move.js'
 import { conversationVisibleTo, inProject } from '../conversations/scope.js'
 import type { EventLog } from '../events/event-log.js'
 import { readGitStatus } from '../git.js'
-import { DecisionRefusal, type DecisionDeposit, type Decisions } from '../decisions/decisions.js'
+import type { DecisionDeposit, Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
 import { describeHttpError, HttpError } from '../http/errors.js'
 import { Refusal } from './refusal.js'
@@ -127,43 +128,37 @@ import {
 import type { SessionManager } from './session-manager.js'
 
 /**
- * Traite les demandes que les sessions adressent au daemon par le serveur MCP :
+ * Traite les demandes que les sessions adressent au daemon par leurs outils MCP :
  * lancer une autre session, créer une carte, planifier une tâche, lire le catalogue des
  * modèles, déclarer un projet, demander le rangement d'une conversation ou celui de
  * cartes du board, demander une décision.
  *
- * Le serveur MCP n'a que la base. Il dépose la demande et attend que ce balayage y
- * écrive le résultat ; plus court que celui du relais, parce qu'ici un agent est
- * suspendu à la réponse.
+ * L'outil MCP appelle `perform`, qui traite la demande tout de suite (ADR 0004). La
+ * table ne garde que ce qui doit survivre à l'appel : les lancements, les projets
+ * déclarés, et les demandes qui attendent une personne.
  *
- * Les deux rangements font exception à ce rythme : l'agent apprend tout de suite que sa
- * demande est déposée, et c'est un clic, plus tard, qui l'accorde.
+ * Les rangements sont de celles-là : l'agent apprend tout de suite que sa demande est
+ * déposée, et c'est un clic, plus tard, qui l'accorde.
  *
  * Pour une **conversation**, la promesse vit alors dans la ligne (`accepted_at`) et non
- * en mémoire, pour survivre à un redémarrage du serveur, et c'est ce même balayage qui
+ * en mémoire, pour survivre à un redémarrage du serveur, et c'est le balayage qui
  * l'applique — il tente, et le refus de `releaseRunner` devient la condition de réessai :
  * le déplacement a lieu dès que la conversation se tait.
  *
- * Une **décision** suit le même rythme : déposée tout de suite, tranchée plus tard par la
- * route, et c'est ce balayage qui la fait échoir ou la retire d'une session archivée
+ * Une **décision** aussi : déposée tout de suite, tranchée plus tard par la route, et
+ * c'est le balayage qui la fait échoir ou la retire d'une session archivée
  * (`decisions/decisions.ts`).
  *
  * Pour des **cartes**, rien à attendre ni à relâcher : le clic applique lui-même, dans
- * une transaction, et ce balayage ne revoit jamais la demande. C'est le seul écart de
+ * une transaction, et le balayage ne revoit jamais la demande. C'est le seul écart de
  * fond entre les deux, et il vient de ce qu'une carte n'héberge aucun process.
  *
  * Toutes les réponses sont du texte rédigé pour le modèle, en français comme le reste
  * des outils : c'est lui qui les lit, et une erreur doit lui dire quoi corriger.
  */
 
-const POLL_MS = 500
-
-/**
- * Au-delà, une demande n'est plus traitée : le serveur MCP qui l'attendait a rendu la
- * main depuis longtemps, et lancer une session dont personne n'a l'identifiant serait
- * pire que ne rien lancer.
- */
-const STALE_MS = 5 * 60 * 1000
+/** Le rythme du balayage : les rangements accordés, les décisions échues, les PR à fusionner. */
+const SWEEP_MS = 500
 
 /** Les genres qui, une fois déposés, attendent le clic d'une personne. */
 const AWAITS_CLICK = new Set<AgentRequestRow['kind']>(AWAITING_KINDS)
@@ -173,7 +168,7 @@ const AWAITS_CLICK = new Set<AgentRequestRow['kind']>(AWAITING_KINDS)
  * en lance une, qui peut en lancer une dernière. Au-delà, chaque étage s'éloigne d'une
  * personne qui regarde, et c'est ainsi qu'un essaim se forme sans que personne l'ait voulu.
  */
-export const MAX_LAUNCH_DEPTH = 2
+const MAX_LAUNCH_DEPTH = 2
 
 /**
  * Lancements réussis par heure et par compte, pour ce qui vient hors session. Une session
@@ -195,7 +190,7 @@ const HOUR_MS = 60 * 60 * 1000
 export const MIN_AGENT_SCHEDULE_MINUTES = 15
 
 /** Tâches par projet au-delà desquelles un agent n'en ajoute plus. */
-export const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
+const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
 
 /**
  * Projets qu'une session peut déclarer en une heure.
@@ -205,11 +200,11 @@ export const MAX_AGENT_SCHEDULES_PER_PROJECT = 20
  * d'erreur poserait cinquante projets avant que quiconque les voie. Le déplacement, lui,
  * est tenu par son invariant — une demande en attente à la fois.
  */
-export const PROJECTS_PER_HOUR = 1
+const PROJECTS_PER_HOUR = 1
 
 /**
- * Cartes qu'une seule demande de changement peut porter. Doit rester d'accord avec
- * `MAX_CARD_CHANGES` de `apps/server/src/mcp/solera-mcp.mjs`, qui le dit à l'agent.
+ * Cartes qu'une seule demande de changement peut porter. L'outil `update_cards`
+ * (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Une liste existe pour le cas qui a ouvert la carte #54 — treize cartes finies restées
  * en « en cours » — et vingt le couvre largement. Au-delà, ce n'est plus une proposition
@@ -218,7 +213,7 @@ export const PROJECTS_PER_HOUR = 1
 export const MAX_CARD_CHANGES = 20
 
 /** Au-delà, la raison n'est plus une phrase et la demande ne se lit plus d'un coup. */
-export const MAX_CARD_MOVE_REASON_CHARS = 500
+const MAX_CARD_MOVE_REASON_CHARS = 500
 
 /** Les colonnes en toutes lettres, pour le texte rendu à l'agent. */
 const COLUMN_WORDS: Record<CardColumn, string> = {
@@ -263,18 +258,17 @@ const CHANGES_LISTS = new Set<AgentRequestRow['kind']>([
 ])
 
 /**
- * Les colonnes où un agent range sa carte seul, par `move_card`, dans un sens comme dans
- * l'autre. Doit rester d'accord avec `AGENT_CARD_COLUMNS` de
- * `apps/server/src/mcp/solera-mcp.mjs`, qui le dit à l'agent.
+ * Les colonnes où un agent range sa carte seul, par `update_cards`, dans un sens comme
+ * dans l'autre. L'outil (`apps/server/src/cards/mcp-tools.ts`) le dit à l'agent.
  *
  * Elles disent où en est le travail, et se reprennent d'un geste. `done` et `abandoned`
  * n'y sont pas, ni à l'arrivée ni au départ : ce sont des verdicts, et une personne les
- * pose — par l'interface, ou en accordant un `request_card_change`.
+ * pose — par l'interface, ou en accordant la demande que `update_cards` dépose.
  */
 export const AGENT_CARD_COLUMNS: readonly CardColumn[] = ['todo', 'in_progress', 'review']
 
 /**
- * Ce que `move_card` accepte : ces colonnes, plus « à préciser », qui n'en est pas une
+ * Ce que `update_cards` applique seul sur sa carte : ces colonnes, plus « à préciser », qui n'en est pas une
  * mais un état de « à faire » (#83). La session y met sa carte quand elle attend des
  * réponses avant d'écrire du code (#67), et l'en sort en reprenant le travail.
  */
@@ -285,7 +279,7 @@ export const AGENT_CARD_TARGETS = [...AGENT_CARD_COLUMNS, 'to_clarify'] as const
 /**
  * Qui demande : une session, ou un compte sans session.
  *
- * Le second cas est celui du serveur MCP en mode global, branché de l'extérieur sur
+ * Le second cas est celui du MCP en mode global, un client branché de l'extérieur sur
  * toute l'instance (`docs/mcp.md`) : la demande porte un `user_id` et une conversation
  * vide. Il a l'`id` vide, pas de worktree ni de tâche d'origine, et tout ce qui tient à
  * une session (chaîne de lancements, note de provenance) ne s'y applique pas. Un `Pick`
@@ -305,6 +299,34 @@ const GLOBAL_KINDS = new Set<AgentRequestRow['kind']>([
   'interrupt_session',
   'reply_session',
 ])
+
+/**
+ * Les genres dont la ligne survit à l'appel, et qu'un outil servi par le serveur écrit
+ * donc quand même : ceux qui attendent un clic, la chaîne et la cadence des lancements,
+ * la cadence des projets déclarés.
+ */
+const RECORDED_KINDS = new Set<AgentRequestRow['kind']>([...AWAITING_KINDS, 'start_session', 'create_project'])
+
+/** Qui demande, pour une demande qui ne passe pas par la table. */
+export interface AgentRequestOrigin {
+  /** Vide pour un compte sans session (mode global). */
+  conversationId: string
+  projectId: string | null
+  userId: string | null
+}
+
+/** Ce que l'outil rend à l'agent. */
+export interface AgentRequestOutcome {
+  text: string
+  isError: boolean
+}
+
+/** Une demande traitée : son texte, la session née d'un lancement, et ce qui suit l'écriture. */
+interface Settled {
+  text: string
+  launchedId?: string
+  announce?: () => void
+}
 
 /** Les gestes sur une session existante, réservés au mode global. */
 type SessionGesture = 'message_session' | 'interrupt_session' | 'reply_session'
@@ -386,7 +408,8 @@ export class AgentRequests {
     this.logger = logger
     this.decisions?.setLogger(logger)
     this.parentPullRequests?.setLogger(logger)
-    this.timer = setInterval(() => void this.sweep(), POLL_MS)
+    this.closeInterrupted()
+    this.timer = setInterval(() => void this.sweep(), SWEEP_MS)
     this.timer.unref()
   }
 
@@ -399,26 +422,6 @@ export class AgentRequests {
     if (this.busy) return
     this.busy = true
     try {
-      const pending = this.ctx.db
-        .select()
-        .from(agentRequests)
-        .where(isNull(agentRequests.settledAt))
-        .orderBy(asc(agentRequests.createdAt))
-        .limit(20)
-        .all()
-
-      for (const request of pending) {
-        if (request.createdAt < Date.now() - STALE_MS) {
-          // Une demande qui attend un clic se ferme aussi : sans `resolved_at`, elle
-          // tiendrait pour toujours la place de l'unique demande en attente de la
-          // conversation, sans jamais apparaître nulle part (#119).
-          if (AWAITS_CLICK.has(request.kind)) this.closeFiling(request.id)
-          this.settle(request, "Demande expirée : Solera ne l'a pas traitée à temps.", true)
-          continue
-        }
-        await this.handle(request)
-      }
-
       this.withdrawOrphans()
       await this.applyFilings()
       // Les échéances des décisions, sur le même balayage que les rangements accordés :
@@ -435,118 +438,61 @@ export class AgentRequests {
     }
   }
 
-  private async handle(request: AgentRequestRow): Promise<void> {
+  /**
+   * Traite la demande d'un outil MCP, et rend le texte que l'agent lira.
+   *
+   * La ligne n'est écrite que pour les genres dont la base garde la trace après coup
+   * (`RECORDED_KINDS`).
+   */
+  async perform(
+    origin: AgentRequestOrigin,
+    kind: AgentRequestRow['kind'],
+    payload: Record<string, unknown>,
+  ): Promise<AgentRequestOutcome> {
+    const request: AgentRequestRow = {
+      id: randomUUID(),
+      projectId: origin.projectId,
+      conversationId: origin.conversationId,
+      userId: origin.userId,
+      kind,
+      payload: JSON.stringify(payload),
+      createdAt: Date.now(),
+      settledAt: null,
+      result: null,
+      isError: false,
+      launchedConversationId: null,
+      acceptedAt: null,
+      resolvedAt: null,
+      expiresAt: null,
+      answer: null,
+      worktreePath: null,
+    }
+    if (RECORDED_KINDS.has(kind)) this.ctx.db.insert(agentRequests).values(request).run()
+    return this.run(request)
+  }
+
+  /**
+   * Ferme les demandes qu'un arrêt du serveur a laissées en cours de traitement. Une
+   * demande qui attend un clic se ferme aussi : sans `resolved_at`, elle tiendrait pour
+   * toujours la place de l'unique demande en attente de la conversation, sans jamais
+   * apparaître nulle part (#119).
+   */
+  private closeInterrupted(): void {
+    const interrupted = this.ctx.db.select().from(agentRequests).where(isNull(agentRequests.settledAt)).all()
+    for (const request of interrupted) {
+      if (AWAITS_CLICK.has(request.kind)) this.closeFiling(request.id)
+      this.settle(request, 'Demande interrompue par un redémarrage de Solera.', true)
+    }
+  }
+
+  /** Traite la demande et y écrit le résultat ; une erreur devient le texte rendu à l'agent. */
+  private async run(request: AgentRequestRow): Promise<AgentRequestOutcome> {
     try {
       const payload = JSON.parse(request.payload) as Record<string, unknown>
-      if (request.conversationId === '') {
-        await this.handleGlobal(request, payload)
-        return
-      }
-      // La conversation d'abord, son projet ensuite et seulement pour les genres qui en
-      // ont besoin : un fil libre dépose lui aussi des demandes, et `project_id` est
-      // alors nul des deux côtés. `inProject` et non `eq`, parce que `project_id = NULL`
-      // ne rend jamais vrai en SQL — la demande semblerait venir d'une autre session.
-      const requester = this.ctx.db
-        .select()
-        .from(conversations)
-        .where(and(eq(conversations.id, request.conversationId), inProject(request.projectId)))
-        .get()
-      if (!requester) throw new Refusal("La session qui demande n'existe plus dans ce projet.")
-
-      // Les trois genres qui ne parlent pas d'un projet passent avant qu'on en exige
-      // un : un fil libre en dépose aussi. Les mettre après `requireProject` les lui
-      // refuserait, alors que déclarer un projet est justement ce qu'il a à faire.
-      if (request.kind === 'create_card') {
-        this.settle(request, createCardFor(this.ctx.db, requester, payload), false)
-        return
-      }
-      if (request.kind === 'create_project') {
-        this.settle(request, await this.createProject(request, requester, payload), false)
-        return
-      }
-      if (request.kind === 'move_conversation') {
-        this.settle(request, await this.requestFiling(request, requester, payload), false)
-        return
-      }
-
-      // Avant `requireProject` lui aussi : un fil libre se nomme comme les autres.
-      if (request.kind === 'rename_session') {
-        this.settle(request, this.renameOwnSession(requester, payload), false)
-        return
-      }
-
-      if (request.kind === 'request_decision') {
-        const deposit = this.requestDecision(request, requester, payload)
-        this.settle(request, deposit.text, false)
-        deposit.announce()
-        return
-      }
-
-      const project = this.requireProject(request.projectId)
-      // Après `requireProject`, à la différence des trois ci-dessus : une carte
-      // appartient à un projet, et un fil libre n'a aucun board à proposer de ranger.
-      // C'est aussi pourquoi `request_card_change` n'entre pas dans `FREE_THREAD_TOOLS`.
-      if (request.kind === 'request_card_change') {
-        this.settle(request, await this.requestCardChange(request, requester, project, payload), false)
-        return
-      }
-      if (request.kind === 'request_review' || request.kind === 'submit_review') {
-        if (!this.reviews) throw new Refusal("La revue des PR n'est pas branchée sur cette instance.")
-        this.settle(
-          request,
-          request.kind === 'request_review'
-            ? await this.reviews.request(requester, project, payload)
-            : this.reviews.submit(requester, project, payload),
-          false,
-        )
-        return
-      }
-      if (request.kind === 'move_card') {
-        this.settle(request, this.moveOwnCard(requester, project, payload), false)
-        return
-      }
-      if (request.kind === 'append_card_description') {
-        this.settle(request, appendOwnDescription(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'edit_subtasks') {
-        this.settle(request, editOwnSubtasks(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'promote_subtask') {
-        this.settle(request, promoteOwnSubtask(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'link_card') {
-        this.settle(request, linkOwnConversation(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'relate_cards') {
-        this.settle(request, relateCardsFor(this.ctx.db, requester, project.id, payload), false)
-        return
-      }
-      if (request.kind === 'propose_cards') {
-        this.settle(request, this.proposeCards(request, requester, project, payload), false)
-        return
-      }
-      if (request.kind === 'start_session') {
-        const { text, launchedId } = await this.startSession(request, requester, project, payload)
-        this.settle(request, text, false, launchedId)
-      } else if (request.kind === 'schedule_task') {
-        this.settle(request, await this.scheduleTask(requester, project, payload), false)
-      } else if (request.kind === 'create_worktree') {
-        this.settle(request, await this.createWorktreeFor(requester, project, payload), false)
-      } else if (request.kind === 'list_worktrees') {
-        this.settle(request, await this.listWorktrees(requester, project), false)
-      } else if (request.kind === 'register_action') {
-        this.settle(request, this.registerAction(requester, project, payload), false)
-      } else if (request.kind === 'remove_action') {
-        this.settle(request, await this.removeAction(requester, payload), false)
-      } else if (request.kind === 'run_action') {
-        this.settle(request, await this.runAction(requester, project, payload), false)
-      } else {
-        this.settle(request, await this.listModels(requester, project, payload), false)
-      }
+      const done = request.conversationId === '' ? await this.handleGlobal(request, payload) : await this.dispatch(request, payload)
+      this.settle(request, done.text, false, done.launchedId ?? null)
+      done.announce?.()
+      return { text: done.text, isError: false }
     } catch (err) {
       if (!(err instanceof Refusal) && !(err instanceof HttpError)) {
         this.logger?.warn({ err, request: request.id, kind: request.kind }, 'demande d’agent en échec')
@@ -554,45 +500,124 @@ export class AgentRequests {
       // Un rangement refusé d'entrée n'attend plus rien : sans cette clôture il tiendrait
       // indéfiniment la place de l'unique demande en attente de la conversation.
       if (AWAITS_CLICK.has(request.kind)) this.closeFiling(request.id)
-      this.settle(request, describeHttpError(err), true)
+      const text = describeHttpError(err)
+      this.settle(request, text, true)
+      return { text, isError: true }
     }
   }
 
+  /** Une demande d'une session, ou d'un fil libre. */
+  private async dispatch(request: AgentRequestRow, payload: Record<string, unknown>): Promise<Settled> {
+    // La conversation d'abord, son projet ensuite et seulement pour les genres qui en
+    // ont besoin : un fil libre dépose lui aussi des demandes, et `project_id` est
+    // alors nul des deux côtés. `inProject` et non `eq`, parce que `project_id = NULL`
+    // ne rend jamais vrai en SQL — la demande semblerait venir d'une autre session.
+    const requester = this.ctx.db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, request.conversationId), inProject(request.projectId)))
+      .get()
+    if (!requester) throw new Refusal("La session qui demande n'existe plus dans ce projet.")
+
+    // Les trois genres qui ne parlent pas d'un projet passent avant qu'on en exige
+    // un : un fil libre en dépose aussi. Les mettre après `requireProject` les lui
+    // refuserait, alors que déclarer un projet est justement ce qu'il a à faire.
+    if (request.kind === 'create_card') {
+      return { text: createCardFor(this.ctx.db, requester, payload) }
+    }
+    if (request.kind === 'create_project') {
+      return { text: await this.createProject(request, requester, payload) }
+    }
+    if (request.kind === 'move_conversation') {
+      return { text: await this.requestFiling(request, requester, payload) }
+    }
+
+    // Avant `requireProject` lui aussi : un fil libre se nomme comme les autres.
+    if (request.kind === 'rename_session') {
+      return { text: this.renameOwnSession(requester, payload) }
+    }
+
+    if (request.kind === 'request_decision') {
+      const deposit = this.requestDecision(request, requester, payload)
+      return { text: deposit.text, announce: () => deposit.announce() }
+    }
+
+    const project = this.requireProject(request.projectId)
+    // Après `requireProject`, à la différence des trois ci-dessus : une carte
+    // appartient à un projet, et un fil libre n'a aucun board à proposer de ranger.
+    // C'est aussi pourquoi `update_cards` n'est pas offert à un fil libre.
+    if (request.kind === 'request_card_change') {
+      return { text: await this.requestCardChange(request, requester, project, payload) }
+    }
+    if (request.kind === 'request_review' || request.kind === 'submit_review') {
+      if (!this.reviews) throw new Refusal("La revue des PR n'est pas branchée sur cette instance.")
+      return {
+        text:
+          request.kind === 'request_review'
+            ? await this.reviews.request(requester, project, payload)
+            : this.reviews.submit(requester, project, payload),
+      }
+    }
+    if (request.kind === 'move_card') {
+      return { text: this.moveOwnCard(requester, project, payload) }
+    }
+    if (request.kind === 'append_card_description') {
+      return { text: appendOwnDescription(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'edit_subtasks') {
+      return { text: editOwnSubtasks(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'promote_subtask') {
+      return { text: promoteOwnSubtask(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'link_card') {
+      return { text: linkOwnConversation(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'relate_cards') {
+      return { text: relateCardsFor(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'propose_cards') {
+      return { text: this.proposeCards(request, requester, project, payload) }
+    }
+    if (request.kind === 'start_session') return await this.startSession(request, requester, project, payload)
+    if (request.kind === 'schedule_task') return { text: await this.scheduleTask(requester, project, payload) }
+    if (request.kind === 'create_worktree') return { text: await this.createWorktreeFor(requester, project, payload) }
+    if (request.kind === 'list_worktrees') return { text: await this.listWorktrees(requester, project) }
+    if (request.kind === 'register_action') return { text: this.registerAction(requester, project, payload) }
+    if (request.kind === 'remove_action') return { text: await this.removeAction(requester, payload) }
+    if (request.kind === 'run_action') return { text: await this.runAction(requester, project, payload) }
+    return { text: await this.listModels(requester, project, payload) }
+  }
+
   /**
-   * Une demande du serveur MCP en mode global : un compte, pas de session.
+   * Une demande du mode global : un compte, pas de session.
    *
-   * Le serveur MCP a déjà borné le compte à ses projets ; le daemon revérifie ce que la
-   * base seule peut garantir, à savoir que le compte voit le projet visé, comme le fait
-   * `loadProjectForToken` pour l'API. Les rangements et les décisions sont refusés : ce
+   * L'outil a déjà borné le compte aux projets du jeton (`globalVariant`) ; le service
+   * revérifie ce que la base seule peut garantir, à savoir que le compte voit le projet visé, comme le fait
+   * `loadProjectForToken` pour l'API. Voir suffit, comme dans l'interface : un membre
+   * d'un projet partagé y crée des cartes, y lance des sessions et y planifie des tâches
+   * sans en être propriétaire. Les rangements et les décisions sont refusés : ce
    * sont des propositions qui attendent le clic d'une personne, et l'appelant est cette
    * personne.
    */
-  private async handleGlobal(request: AgentRequestRow, payload: Record<string, unknown>): Promise<void> {
+  private async handleGlobal(request: AgentRequestRow, payload: Record<string, unknown>): Promise<Settled> {
     const requester = this.principal(request)
     if (!GLOBAL_KINDS.has(request.kind)) {
       throw new Refusal("Cet outil n'existe que dans une session Solera : hors session, il n'y a personne à qui proposer ce geste.")
     }
     if (request.kind === 'message_session' || request.kind === 'interrupt_session' || request.kind === 'reply_session') {
-      this.settle(request, await this.actOnSession(request.kind, requester, payload), false)
-      return
+      return { text: await this.actOnSession(request.kind, requester, payload) }
     }
 
     const project = this.requireProject(request.projectId)
-    if (project.archivedAt !== null || (project.ownerId !== requester.userId && project.visibility !== 'shared')) {
+    if (project.archivedAt !== null || !canSeeProject(project, requester.userId)) {
       throw new Refusal("Ce projet n'existe pas pour ce compte. list_projects donne ceux qu'il voit.")
     }
-    if (request.kind === 'start_session') {
-      const { text, launchedId } = await this.startSession(request, requester, project, payload)
-      this.settle(request, text, false, launchedId)
-    } else if (request.kind === 'create_card') {
-      this.settle(request, createCardFor(this.ctx.db, requester, payload), false)
-    } else if (request.kind === 'schedule_task') {
-      this.settle(request, await this.scheduleTask(requester, project, payload), false)
-    } else if (request.kind === 'list_worktrees') {
-      this.settle(request, await this.listWorktrees(requester, project), false)
-    } else {
-      this.settle(request, await this.listModels(requester, project, payload), false)
-    }
+    if (request.kind === 'start_session') return await this.startSession(request, requester, project, payload)
+    if (request.kind === 'create_card') return { text: createCardFor(this.ctx.db, requester, payload) }
+    if (request.kind === 'schedule_task') return { text: await this.scheduleTask(requester, project, payload) }
+    if (request.kind === 'list_worktrees') return { text: await this.listWorktrees(requester, project) }
+    return { text: await this.listModels(requester, project, payload) }
   }
 
   /**
@@ -710,37 +735,7 @@ export class AgentRequests {
     // L'id du compte, comme un clic dans l'interface : `permission_requests` référence
     // `users.id`.
     const decidedBy = requester.userId
-    let resolved: boolean
-    switch (body.kind) {
-      case 'permission':
-        resolved = this.sessions.resolvePermission(target.id, pending.requestId, {
-          decision: body.decision,
-          scope: body.scope,
-          decidedBy,
-        })
-        break
-      case 'question':
-        resolved = await this.sessions.answerQuestion(target.id, pending.requestId, {
-          status: body.status,
-          answers: body.answers,
-          decidedBy,
-        })
-        break
-      case 'plan':
-        resolved = this.sessions.reviewPlan(target.id, pending.requestId, {
-          decision: body.decision,
-          followUpMode: body.followUpMode,
-          decidedBy,
-        })
-        break
-      case 'elicitation':
-        resolved = this.sessions.resolveElicitation(target.id, pending.requestId, {
-          action: body.action,
-          content: body.content,
-          decidedBy,
-        })
-        break
-    }
+    const resolved = await this.sessions.reply(target.id, pending.requestId, body, decidedBy)
     if (!resolved) {
       throw new Refusal("Cette sollicitation a expiré : la session s'est arrêtée entre-temps. send_session_message la fait reprendre.")
     }
@@ -862,10 +857,11 @@ export class AgentRequests {
     } catch (err) {
       // Le refus se lit aussi sur la carte, pas seulement dans la réponse à l'agent.
       if (card && err instanceof EnvironmentUnavailableError) {
-        this.ctx.db
-          .insert(cardNotes)
-          .values({ id: randomUUID(), cardId: card.id, conversationId: requester.id, userId: null, body: `Session non lancée : ${err.message}`, createdAt: Date.now() })
-          .run()
+        addCardNote(this.ctx.db, {
+          cardId: card.id,
+          conversationId: requester.id,
+          body: `Session non lancée : ${err.message}`,
+        })
       }
       throw err
     }
@@ -1497,7 +1493,7 @@ export class AgentRequests {
     // demander de ranger dans un projet qu'il ne voit pas n'aurait aucun sens.
     if (
       !destination ||
-      (destination.ownerId !== target.userId && destination.visibility !== 'shared')
+      !canSeeProject(destination, target.userId)
     ) {
       throw new Refusal(`Aucun projet « ${destinationId} » où ranger cette conversation.`)
     }
@@ -1825,8 +1821,8 @@ export class AgentRequests {
   /**
    * Les deux outils de rangement sont une portée accordée, pas une capacité par défaut.
    *
-   * Vérifié ici et pas seulement à la liste des outils du serveur MCP : c'est la base qui
-   * tranche, et le serveur, lui, n'est qu'un process lancé par le CLI.
+   * Vérifié ici et pas seulement à la liste des outils (`McpSessionScope`) : la portée du
+   * jeton date du lancement du CLI, et c'est la base qui tranche.
    */
   private assertFilingAllowed(requester: ConversationRow): AgentRequestPolicy {
     if (!this.ctx.config.mcp.projectFiling) {
@@ -2179,8 +2175,8 @@ export class AgentRequests {
   /**
    * `request_card_change` est une portée accordée, pas une capacité par défaut.
    *
-   * Vérifié ici et pas seulement à la liste des outils du serveur MCP : c'est la base qui
-   * tranche, et le serveur, lui, n'est qu'un process lancé par le CLI.
+   * Vérifié ici et pas seulement à la liste des outils (`McpSessionScope`) : la portée du
+   * jeton date du lancement du CLI, et c'est la base qui tranche.
    */
   private assertCardFilingAllowed(requester: ConversationRow): AgentRequestPolicy {
     if (!this.ctx.config.mcp.cardFiling) {
@@ -2226,9 +2222,9 @@ export class AgentRequests {
    *
    * La part de #66 « agir sur ce qui se réverse » : l'agent dit où en est son travail en
    * rangeant sa propre carte entre `AGENT_CARD_COLUMNS`. Tout le reste — un verdict, ou
-   * la carte d'une autre session — passe par `request_card_change`, et c'est pourquoi
-   * l'outil n'a pas de paramètre de numéro : il n'y a rien à valider sur une carte qu'il
-   * ne peut pas désigner.
+   * la carte d'une autre session — devient une demande `request_card_change`, et c'est
+   * `update_cards` qui trie : ce genre ne reçoit jamais de numéro de carte, il n'y a rien
+   * à valider sur une carte qu'il ne peut pas désigner.
    *
    * Dans le socle et non dans la famille `cardFiling` : le critère de
    * `packages/protocol/src/agent-config.ts` retient cette famille pour ce qui défait un
@@ -2243,7 +2239,7 @@ export class AgentRequests {
     const target = AGENT_CARD_TARGETS.find((value) => value === payload.column)
     if (!target) {
       throw new Refusal(
-        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec request_card_change.`,
+        `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
       )
     }
     const card = requester.cardId
@@ -2261,12 +2257,12 @@ export class AgentRequests {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, request_card_change.",
+        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
       )
     }
     if (!AGENT_CARD_COLUMNS.includes(card.column)) {
       throw new Refusal(
-        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec request_card_change.`,
+        `Refusé : la carte #${card.number} est en « ${COLUMN_WORDS[card.column]} », un verdict posé par une personne. Si elle doit en ressortir, propose-le avec update_cards et une raison.`,
       )
     }
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
@@ -2280,17 +2276,11 @@ export class AgentRequests {
       if (target === 'to_clarify' && clarifying) return `La carte #${card.number} « ${card.title} » est déjà « à préciser ».`
       const on = target === 'to_clarify'
       setToClarify(this.ctx.db, card.id, on, { userId: requester.userId, conversationId: requester.id })
-      this.ctx.db
-        .insert(cardNotes)
-        .values({
-          id: randomUUID(),
-          cardId: card.id,
-          conversationId: requester.id,
-          userId: null,
-          body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
-          createdAt: Date.now(),
-        })
-        .run()
+      addCardNote(this.ctx.db, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `${on ? `Mise « à préciser » depuis « ${where} »` : 'Plus rien à préciser, de retour « à faire »'}.${reason ? ` ${reason}` : ''}`,
+      })
       return on
         ? `Carte #${card.number} « ${card.title} » mise « à préciser ». Pose tes questions dans ta réponse, et laisse-les aussi en note avec add_card_note ; ramène-la en in_progress quand tu reprends.`
         : `Carte #${card.number} « ${card.title} » : plus rien à préciser, elle reste « à faire ».`
@@ -2318,16 +2308,12 @@ export class AgentRequests {
         conversationId: requester.id,
         at: now,
       })
-      tx.insert(cardNotes)
-        .values({
-          id: randomUUID(),
-          cardId: card.id,
-          conversationId: requester.id,
-          userId: null,
-          body: `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} ».${reason ? ` ${reason}` : ''}`,
-          createdAt: now,
-        })
-        .run()
+      addCardNote(tx, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} ».${reason ? ` ${reason}` : ''}`,
+        at: now,
+      })
     })
 
     return `Carte #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ». Une note sur la carte le dit.`
@@ -2365,12 +2351,7 @@ export class AgentRequests {
     }
     const project = this.requireProject(requester.projectId)
     if (!this.decisions) throw new Refusal('Les décisions ne sont pas disponibles sur ce serveur.')
-    try {
-      return this.decisions.request(request, requester, project, payload, policy === 'auto')
-    } catch (err) {
-      if (err instanceof DecisionRefusal) throw new Refusal(err.message)
-      throw err
-    }
+    return this.decisions.request(request, requester, project, payload, policy === 'auto')
   }
 
   // --- actions -------------------------------------------------------------------

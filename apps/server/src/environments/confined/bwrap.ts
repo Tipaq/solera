@@ -5,17 +5,17 @@ import { anchorDirs, isWithin, realPathOf } from './paths.js'
 import type { Backend, Launch, PrivateDirs, Unavailable } from './backend.js'
 
 /** Le home privé, vu de l'intérieur. */
-export const BWRAP_HOME = '/home/agent'
+const BWRAP_HOME = '/home/agent'
 const BWRAP_TMP = '/tmp'
 
 /** Ce que tout bac à sable voit en lecture seule : la chaîne d'outils du système. */
-export const BWRAP_SYSTEM_DIRS = ['/usr', '/etc', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/opt']
+const BWRAP_SYSTEM_DIRS = ['/usr', '/etc', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/opt']
 
 /**
  * Cachés même quand le `PATH` les nomme : les lecteurs Windows et l'interopérabilité de
  * WSL, pour qu'aucun `.exe` ne tourne hors du confinement.
  */
-export const BWRAP_DENIED_ROOTS = ['/mnt', '/run/WSL']
+const BWRAP_DENIED_ROOTS = ['/mnt', '/run/WSL']
 
 const INSTALL_COMMANDS: Array<{ ids: string[]; command: string }> = [
   { ids: ['debian', 'ubuntu'], command: 'sudo apt install bubblewrap' },
@@ -26,7 +26,7 @@ const INSTALL_COMMANDS: Array<{ ids: string[]; command: string }> = [
 ]
 
 /** Le profil AppArmor qui rend les espaces de noms à bwrap (Ubuntu 24.04 et suivantes). */
-export const APPARMOR_FIX =
+const APPARMOR_FIX =
   `printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap %s flags=(unconfined) {\\n  userns,\\n}\\n' "$(command -v bwrap)"` +
   ' | sudo tee /etc/apparmor.d/bwrap >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/bwrap'
 
@@ -112,7 +112,7 @@ export function anchorArgs(writable: readonly string[], protectedPaths: readonly
  * sa session : `--new-session` lui retirerait son terminal de contrôle, et il n'a
  * personne d'autre à qui injecter des frappes.
  */
-export function bwrapArgs(plan: ConfinementPlan, dirs: PrivateDirs, launch: Launch, extraReadable: readonly string[]): string[] {
+function bwrapArgs(plan: ConfinementPlan, dirs: PrivateDirs, launch: Launch, extraReadable: readonly string[]): string[] {
   const writable = plan.writable
   const readable = [...plan.readable, ...plan.toolchain.readableDirs, ...extraReadable].filter(
     (dir) => !BWRAP_SYSTEM_DIRS.some((system) => isWithin(dir, system)) && !writable.some((root) => isWithin(dir, root)),
