@@ -52,6 +52,13 @@ elle passe derrière un contrat commun (`EnvironmentProvider`, par exemple) ou s
 à l'exécution, et le comportement existant reste celui par défaut ailleurs. Un réglage
 qui n'a de sens que sur une cible se cache sur les autres, il ne casse pas.
 
+**Le dev container de Solera** (`.devcontainer/`, #388) porte Node, pnpm, de quoi
+compiler node-pty, un git récent, `gh` et le Chromium des suites. Dans le cluster, une
+session choisie en « Dev container » tourne dans le pod du projet, avec sa propre limite
+de mémoire : un débordement n'y coupe que les sessions de Solera. L'image se reconstruit
+en CI (`.github/workflows/devcontainer.yml`) quand le dev container, le lockfile ou
+`package.json` changent sur main. Le mode hôte reste le défaut.
+
 ## L'interface a une référence, et une seule
 
 **Le design system vit dans son propre dépôt, [`Tipaq/solera-ds`](https://github.com/Tipaq/solera-ds),

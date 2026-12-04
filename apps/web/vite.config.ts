@@ -203,6 +203,9 @@ export default defineConfig({
   ],
   server: {
     port: 5417,
+    // Le dev container de Solera (#388) écoute sur toutes les interfaces, pour l'aperçu du
+    // tailnet ; ailleurs, la boucle locale par défaut de Vite.
+    host: process.env.SOLERA_VITE_HOST || undefined,
     // Comme le serveur en production (`frame-guard.ts`) : l'interface ne s'affiche dans
     // le cadre de personne, y compris celui du mode Direct de la vue Web.
     headers: { 'content-security-policy': "frame-ancestors 'none'" },

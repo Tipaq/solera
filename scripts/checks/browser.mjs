@@ -21,7 +21,9 @@ import './cleanup.mjs'
 export function launchBrowser({ scrollbars = false, ...options } = {}) {
   return chromium.launch({
     channel: 'chromium',
-    chromiumSandbox: true,
+    // `SOLERA_CHROMIUM_SANDBOX=off` : dans un conteneur dont le profil seccomp refuse les
+    // espaces de noms (pod de projet, Docker), le bac à sable ne démarre pas (#388).
+    chromiumSandbox: process.env.SOLERA_CHROMIUM_SANDBOX !== 'off',
     ignoreDefaultArgs: [
       ...roomyDevShm() ? ['--disable-dev-shm-usage'] : [],
       // Sans barres, une gouttière réservée mesure 0 px : une suite qui vérifie que rien
