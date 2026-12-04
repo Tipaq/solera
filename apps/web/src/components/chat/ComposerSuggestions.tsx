@@ -6,6 +6,7 @@ import { useTranslate } from '../../lib/i18n'
 import { AgentIcon } from '../AgentIcon'
 import { columnLabel } from '../board/columns'
 import { SuggestList } from '../SuggestList'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Les listes que le composer propose sous le sigle en cours de saisie.
@@ -99,8 +100,7 @@ export function CardPicker({
       {(card) => (
         <>
           <SquareKanban size={14} className="shrink-0 text-ink-faint" />
-          <span className="shrink-0 text-ink-faint">#{card.number}</span>
-          <span className="min-w-0 flex-1 truncate">{card.title}</span>
+          <CardLabel number={card.number} title={card.title} className="flex-1" />
           <span className="shrink-0 text-meta text-ink-faint">{columnLabel(card.column)}</span>
         </>
       )}

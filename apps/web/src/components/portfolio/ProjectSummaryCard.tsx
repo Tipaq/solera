@@ -5,6 +5,7 @@ import { relativeDate } from '../../lib/dates'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import type { ProjectSummary } from '../../lib/portfolio-overview'
 import { ProjectAvatar } from '../ProjectAvatar'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * La carte d'un projet à l'Aperçu du portefeuille (PF-10) : son nom, ce qui l'attend,
@@ -38,8 +39,7 @@ export function ProjectSummaryCard({ summary }: { summary: ProjectSummary }) {
       {milestone ? (
         <span className="flex flex-col gap-1.5">
           <span className="flex min-w-0 items-baseline gap-2 text-xs text-ink-faint">
-            <span className="tabular-nums">#{milestone.number}</span>
-            <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{milestone.title}</span>
+            <CardLabel number={milestone.number} title={milestone.title} className="flex-1 text-sm text-ink-soft" />
           </span>
           <span
             role="progressbar"

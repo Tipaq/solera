@@ -25,6 +25,7 @@ import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { useLaunchMilestone, useMilestonePlan, useMilestoneRun, useUpdateMilestone } from '../../lib/milestones'
 import { useProjectEnvironments, useProjects } from '../../lib/projects'
 import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
+import { CardLabel } from '../cards/CardLabel'
 
 type Tone = 'neutral' | 'accent' | 'positive' | 'caution' | 'critical'
 
@@ -150,8 +151,8 @@ function RunRow({ entry, projectId, onSelectCard }: { entry: MilestoneRunCardDto
     <li className="flex min-w-0 items-start gap-2 rounded-md py-1">
       <span className="w-6 shrink-0 pt-0.5 text-right text-meta tabular-nums text-ink-faint">{entry.layer >= 0 ? entry.layer + 1 : '–'}</span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <button type="button" onClick={() => onSelectCard(entry.number)} className="min-w-0 truncate text-left text-sm text-ink hover:text-accent">
-          <span className="text-ink-faint tabular-nums">#{entry.number}</span> {entry.title}
+        <button type="button" onClick={() => onSelectCard(entry.number)} className="flex min-w-0 text-left text-sm text-ink hover:text-accent">
+          <CardLabel number={entry.number} title={entry.title} />
         </button>
         {detail ? <span className="min-w-0 truncate text-xs text-ink-faint">{detail}</span> : null}
       </div>
@@ -230,7 +231,7 @@ function LaunchDialog({ card, projectId, onClose }: { card: CardDto; projectId: 
                 {section.cards.map((entry) => (
                   <li key={entry.cardId} className="flex min-w-0 items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-sm text-ink">
-                      <span className="text-ink-faint tabular-nums">#{entry.number}</span> {entry.title}
+                      <CardLabel wrap number={entry.number} title={entry.title} />
                       {entry.status === 'waiting' ? <span className="text-xs text-ink-faint"> · {waitingOn(t, entry.blockedBy)}</span> : null}
                       {entry.excludedReason ? <span className="text-xs text-ink-faint"> · {t(`milestone.excluded.${entry.excludedReason}`)}</span> : null}
                     </span>

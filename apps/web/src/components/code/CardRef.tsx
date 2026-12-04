@@ -4,10 +4,11 @@ import { withSheet } from '../../lib/card-sheet'
 import type { CodeCard } from '../../lib/code-model'
 import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
+import { CardLabel } from '../cards/CardLabel'
 import { MilestoneChip } from './MilestoneChip'
 
 /**
- * La carte d'un arbre ou d'une branche : « #n titre », qui ouvre sa fiche sur place
+ * La carte d'un arbre ou d'une branche : son `CardLabel`, qui ouvre sa fiche sur place
  * (`?fiche=`, la page monte `CardSheetHost`), et « ⚑ Jalon #m », qui mène au jalon.
  *
  * `size` : `xs` en méta d'une ligne, `sm` dans les faits d'un tiroir.
@@ -28,9 +29,9 @@ export function CardRef({ projectId, card, size = 'xs', className }: { projectId
           write((current) => withSheet(current, card.number))
         }}
         title={deduced ? t('code.card.deduced') : card.title}
-        className="min-w-0 truncate rounded text-left underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex min-w-0 rounded text-left underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <span className={cx('tabular-nums', size === 'sm' && 'text-ink-faint')}>#{card.number}</span> {card.title}
+        <CardLabel number={card.number} title={card.title} />
         {deduced ? <span className="sr-only"> — {t('code.card.deduced')}</span> : null}
       </button>
       {card.milestone ? <MilestoneChip milestone={card.milestone} to={milestoneHref(projectId, card.milestone.number)} /> : null}

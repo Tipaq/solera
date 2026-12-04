@@ -18,6 +18,7 @@ import { SessionStateWord } from '../sessions/SessionState'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { WorkspaceScope } from '../../lib/workspace-scope'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Ce que Solera sait des sessions du projet, pour dire lesquelles touchent un commit. */
 export interface CommitSessionSources {
@@ -124,7 +125,7 @@ export function CommitSessions({
         <section className="flex flex-wrap items-center gap-2">
           {codeCard ? (
             <Chip onClick={() => openSheet(codeCard.number)} title={codeCard.source === 'name' ? t('travail.commit.cardDeduced') : codeCard.title}>
-              <span className="tabular-nums text-ink-faint">#{codeCard.number}</span> <span className="truncate">{codeCard.title}</span>
+              <CardLabel number={codeCard.number} title={codeCard.title} />
             </Chip>
           ) : null}
           {codeCard?.milestone ? (

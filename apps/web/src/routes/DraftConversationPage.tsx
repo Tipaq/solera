@@ -44,6 +44,7 @@ import { useProjectEnvironments, useProjects } from '../lib/projects'
 import { locale, useTranslate } from '../lib/i18n'
 import { inheritedConfigFor, useUserSettings } from '../lib/user-settings'
 import { uuidv4 } from '../lib/uuid'
+import { CardLabel } from '../components/cards/CardLabel'
 
 
 /** Jour et heure courts : assez pour situer une session, sans manger la ligne. */
@@ -450,8 +451,7 @@ export function DraftConversationPage() {
           {splitCard ? (
             <div className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2">
               <span className="shrink-0 text-xs text-ink-faint">{t('split.draft.from')}</span>
-              <span className="text-xs font-medium text-ink-faint">#{splitCard.number}</span>
-              <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{splitCard.title}</span>
+              <CardLabel number={splitCard.number} title={splitCard.title} className="flex-1 text-sm text-ink-soft" />
               <IconButton label={t('split.draft.detach')} onClick={() => setDetached(true)}>
                 <X size={14} />
               </IconButton>
@@ -460,8 +460,7 @@ export function DraftConversationPage() {
 
           {card ? (
             <div className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2">
-              <span className="text-xs font-medium text-ink-faint">#{card.number}</span>
-              <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{card.title}</span>
+              <CardLabel number={card.number} title={card.title} className="flex-1 text-sm text-ink-soft" />
               <IconButton label={t('draft.card.detach')} onClick={() => setDetached(true)}>
                 <X size={14} />
               </IconButton>

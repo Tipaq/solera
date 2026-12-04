@@ -5,6 +5,7 @@ import { useTranslate } from '../../lib/i18n'
 import { Button, EmptyLine, IconButton } from '@solera/ui'
 import { CardChooser } from './CardChooser'
 import { ColumnDot } from './ColumnDot'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Les liens « bloque », posés à la main et tenus à l'écart des références `#12`.
@@ -126,8 +127,7 @@ export function LinkButton({
       onClick={() => onSelect(link.number)}
       className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink"
     >
-      <span className="shrink-0 text-meta text-ink-faint">#{link.number}</span>
-      <span className="min-w-0 flex-1 truncate">{link.title}</span>
+      <CardLabel number={link.number} title={link.title} className="flex-1" />
       <ColumnDot column={link.column} />
     </button>
   )

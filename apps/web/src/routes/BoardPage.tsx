@@ -34,6 +34,7 @@ import { NEW_PARAM } from '../lib/place'
 import { useProjects } from '../lib/projects'
 import { useStoredPref, useView } from '../lib/use-view'
 import { viewStorageKey } from '../lib/view-pref'
+import { CardLabel } from '../components/cards/CardLabel'
 
 /**
  * L'ancienne adresse de l'éditeur du tableau (#180), avant qu'il ne reste qu'une fiche
@@ -131,7 +132,8 @@ export function BoardPage() {
         >
           {milestone ? (
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden style={tintDot(milestone.tint)} className="size-1.5 shrink-0 rounded-full" />#{milestone.card.number} {shortTitle(milestone.card.title, 18)}
+              <span aria-hidden style={tintDot(milestone.tint)} className="size-1.5 shrink-0 rounded-full" />
+              <CardLabel number={milestone.card.number} title={shortTitle(milestone.card.title, 18)} />
             </span>
           ) : (
             t('board.filter.noMilestone')
@@ -171,8 +173,7 @@ export function BoardPage() {
         >
           <span className="flex min-w-0 items-center gap-1.5" title={milestone.card.title}>
             <span aria-hidden style={tintDot(milestone.tint)} className="size-2 shrink-0 rounded-full" />
-            <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{milestone.card.number}</span>
-            <span className="truncate">{shortTitle(milestone.card.title, 30)}</span>
+            <CardLabel number={milestone.card.number} title={shortTitle(milestone.card.title, 30)} />
           </span>
         </MenuCheck>
       ))}

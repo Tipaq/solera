@@ -74,6 +74,7 @@ import { AskInbox } from '../inbox/AskInbox'
 import { SessionStateWord, sessionPulses, sessionTone } from '../sessions/SessionState'
 import { statusState } from '../../lib/session-state'
 import { PrStateWord, prTone } from '../project/PrBadge'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Ce que la vue lit de la session, tenu par la page de la conversation. */
 export interface ProjectPaneSession {
@@ -337,8 +338,7 @@ function NoCard({ projectId, conversationId, session, cards, fail }: {
       {suggestion ? (
         <div className={panelRowClass}>
           <PanelStatusIcon icon={<SquareKanban size={14} aria-hidden />} dot="accent" />
-          <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{suggestion.card.number}</span>
-          <span className="min-w-0 flex-1 truncate text-sm text-ink">{suggestion.card.title}</span>
+          <CardLabel number={suggestion.card.number} title={suggestion.card.title} className="flex-1 text-sm text-ink" />
           <span className="hidden shrink-0 text-xs text-ink-faint @min-[22rem]:inline">{t('panel.project.cited', { count: suggestion.mentions })}</span>
           <button type="button" disabled={busy} onClick={() => attachTo(suggestion.card.id)} className={cx(panelGestureClass, 'shrink-0 text-accent')}>
             {t('panel.project.attachNumber', { number: suggestion.card.number })}
@@ -461,15 +461,14 @@ function CurrentCard({ card, projectId, conversationId, statusOf, onOpen, fail }
     <>
       <section aria-label={t('panel.project.card')} className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5">
         <button type="button" onClick={() => onOpen(card.number)} className="flex min-w-0 items-baseline gap-1.5 text-left hover:text-accent">
-          <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{card.number}</span>
-          <span className="min-w-0 text-sm font-medium text-ink">{card.title}</span>
+          <CardLabel wrap number={card.number} title={card.title} className="min-w-0 text-sm font-medium text-ink" />
         </button>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
           <span className="inline-flex items-center gap-1.5"><ColumnDot column={card.column} />{columnLabel(card.column)}</span>
           {card.parent ? (
             <button type="button" onClick={() => navigate(milestoneHref(projectId, card.parent!.number))} className="inline-flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
               <Flag size={12} aria-hidden className="shrink-0 text-ink-faint" />
-              <span className="truncate">#{card.parent.number} {card.parent.title}</span>
+              <CardLabel number={card.parent.number} title={card.parent.title} />
             </button>
           ) : null}
           {card.dueAt !== null ? (
@@ -563,8 +562,7 @@ function Dependencies({ card, onOpen }: { card: CardDto; onOpen: (number: number
             <button type="button" onClick={() => onOpen(link.number)} className={panelRowClass}>
               <span className="w-20 shrink-0 truncate text-xs text-ink-faint">{t(`panel.project.relation.${relation}`)}</span>
               <ColumnDot column={link.column} />
-              <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{link.number}</span>
-              <span className={cx('min-w-0 flex-1 truncate text-sm', isOpen(link) ? 'text-ink' : 'text-ink-faint line-through')}>{link.title}</span>
+              <CardLabel number={link.number} title={link.title} className="flex-1 text-sm" titleClassName={isOpen(link) ? 'text-ink' : 'text-ink-faint line-through'} />
             </button>
           </li>
         ))}
@@ -773,8 +771,7 @@ function ReadyCards({ projectId, cards, statusOf, onOpen }: {
             <li key={card.id} className={panelRowClass}>
               <button type="button" onClick={() => onOpen(card.number)} className="flex h-full min-w-0 flex-1 items-center gap-2.5 text-left">
                 <ColumnDot column={card.column} />
-                <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{card.number}</span>
-                <span className="min-w-0 flex-1 truncate text-sm text-ink">{card.title}</span>
+                <CardLabel number={card.number} title={card.title} className="flex-1 text-sm text-ink" />
               </button>
               <button
                 type="button"

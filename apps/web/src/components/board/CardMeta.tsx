@@ -7,6 +7,7 @@ import { useTranslate } from '../../lib/i18n'
 import { Button, EmptyLine, IconButton, cx } from '@solera/ui'
 import { CardChooser } from './CardChooser'
 import { ColumnDot } from './ColumnDot'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * L'échéance et la place dans l'arbre d'une carte : ce qu'on règle sur place.
@@ -84,8 +85,7 @@ export function CardParent({
             onClick={() => onSelectCard(card.parent?.number ?? card.number)}
             className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-ink-soft hover:bg-surface-high hover:text-ink"
           >
-            <span className="shrink-0 text-meta text-ink-faint">#{card.parent.number}</span>
-            <span className="min-w-0 truncate">{card.parent.title}</span>
+            <CardLabel number={card.parent.number} title={card.parent.title} />
           </button>
           <IconButton
             label={t('board.card.parent.clear')}
@@ -204,8 +204,7 @@ export function CardChildren({
                 onClick={() => onSelectCard(child.number)}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink"
               >
-                <span className="shrink-0 text-meta text-ink-faint">#{child.number}</span>
-                <span className="min-w-0 flex-1 truncate">{child.title}</span>
+                <CardLabel number={child.number} title={child.title} className="flex-1" />
                 <ColumnDot column={child.column} />
               </button>
             </li>

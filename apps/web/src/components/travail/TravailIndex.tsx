@@ -8,6 +8,7 @@ import { BranchDot } from '../code/VerdictDot'
 import { DriftSigns } from '../code/DriftSigns'
 import { WorktreeLine } from '../code/WorktreeLine'
 import { PrBadge } from '../project/PrBadge'
+import { CardLabel } from '../cards/CardLabel'
 
 const ITEM = 'flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent'
 
@@ -102,9 +103,7 @@ function IndexBranch({ branch, className, current, onClick }: { branch: BranchIn
         </span>
         {branch.card ? (
           <span className="flex min-w-0 items-center gap-1.5 text-micro text-ink-faint">
-            <span className="min-w-0 truncate">
-              #{branch.card.number} {branch.card.title}
-            </span>
+            <CardLabel number={branch.card.number} title={branch.card.title} />
             {branch.card.milestone ? <MilestoneChip milestone={branch.card.milestone} /> : null}
           </span>
         ) : null}

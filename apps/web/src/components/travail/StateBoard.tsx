@@ -14,6 +14,7 @@ import type { InboxItem } from '../../lib/inbox'
 import type { MilestoneRef } from '../../lib/travail-model'
 import type { SessionState } from '../../lib/session-state'
 import { SessionStateDot } from '../sessions/SessionState'
+import { CardLabel } from '../cards/CardLabel'
 
 type Tone = 'running' | 'review' | 'done'
 
@@ -103,9 +104,7 @@ function SessionCard({ row, tone, model }: { row: ActivityRow; tone: Tone; model
         <span className="flex min-w-0 flex-wrap items-center gap-1.5 pl-7 text-xs text-ink-faint">
           {tree ? <TreeChip tree={tree} active={tree.key === model.targetKey} onSelect={model.onSelectTree} /> : null}
           {card ? (
-            <span className="min-w-0 truncate">
-              #{card.number} {card.title}
-            </span>
+            <CardLabel number={card.number} title={card.title} />
           ) : null}
           {milestone ? <MilestoneChip milestone={milestone} /> : null}
         </span>

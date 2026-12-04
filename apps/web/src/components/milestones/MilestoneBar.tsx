@@ -6,6 +6,7 @@ import { useTranslate, pluralOf } from '../../lib/i18n'
 import { liveSessionCount, milestoneBar, type MilestoneBarGeometry } from '../../lib/milestone-horizon'
 import { maturityTooltip, type MilestoneEntry } from '../../lib/milestone-model'
 import type { Scale } from '../gantt/scale'
+import { CardLabel } from '../cards/CardLabel'
 
 export const MILESTONE_BAR_H = 22
 const DIAMOND = 12
@@ -136,9 +137,8 @@ function MilestoneTip({ entry, bar, live }: { entry: MilestoneEntry; bar: Milest
   const added = entry.addedSinceLaunch.length
   return (
     <div className="text-xs">
-      <p className="flex items-start gap-1.5 text-sm leading-snug font-medium text-ink">
-        <span className="shrink-0 font-normal text-ink-faint tabular-nums">#{entry.card.number}</span>
-        <span className="min-w-0">{entry.card.title}</span>
+      <p className="text-sm leading-snug font-medium text-ink">
+        <CardLabel wrap number={entry.card.number} title={entry.card.title} />
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ink-soft">
         <dt className="text-ink-faint">{t('milestones.tooltip.maturity')}</dt>

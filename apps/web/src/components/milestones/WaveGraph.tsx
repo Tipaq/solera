@@ -13,6 +13,7 @@ import { useTranslate, pluralOf } from '../../lib/i18n'
 import { layersOf, waveProgress, wavesOf } from '../../lib/milestone-model'
 import { STATE_NODE } from './tones'
 import { useElementSize } from '../../lib/element-size'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Largeur minimale d'une colonne : en dessous, le titre ne tient plus sur deux lignes. */
 const MIN_COL = 160
@@ -213,9 +214,7 @@ function WaveNode({
             !asking && state === 'running' && 'animate-pulse',
           )}
         />
-        <span className="line-clamp-2 min-w-0 flex-1 text-ink">
-          <span className="text-xs text-ink-faint tabular-nums">#{card.number}</span> {card.title}
-        </span>
+        <CardLabel wrap number={card.number} title={card.title} className="line-clamp-2 min-w-0 flex-1 text-ink" />
         <CardInfoButton card={card} className="-mt-0.5 -mr-1" />
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-faint">
