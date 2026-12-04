@@ -1,22 +1,23 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Container, Eraser, FileText, Hammer, Play, RotateCw, Server, ShieldCheck, Square, SquareTerminal, Unplug, X } from 'lucide-react'
+import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Eraser, FileText, Hammer, Play, RotateCw, Server, Square, SquareTerminal, Unplug, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  DEVCONTAINER_ENVIRONMENT,
+  HOST_CONFINED_ENVIRONMENT,
   nearMemoryLimit,
   type ServiceAppAction,
   type ServiceAppDto,
   type ServiceDto,
   type ServiceEnvironmentAction,
   type ServiceEnvironmentDto,
-  type ServiceEnvironmentLogDto,
   type ForwardedPortDto,
 } from '@solera/protocol'
+import { EnvironmentIcon } from '../components/Environment'
+import { PortLink } from '../components/automations/session-works/parts'
 import { HeaderBand } from '../components/HeaderBand'
-import { Badge, Banner, Button, ConfirmDialog, EmptyState, IconButton, cx } from '@solera/ui'
-import { api } from '../lib/api'
-import { formatBytes } from '../lib/attachments'
-import { useServices, useStopService } from '../lib/services'
+import { Badge, Banner, Button, ConfirmDialog, EmptyLine, EmptyState, IconButton, InlineLoading, cx } from '@solera/ui'
+import { formatAge, formatBytes, formatTimestamp } from '../lib/format'
+import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, useServices, useStopService } from '../lib/services'
 import { conversationPath } from '../lib/conversation-route'
 import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad'
 import { useTranslate, type MessageKey } from '../lib/i18n'
@@ -25,20 +26,11 @@ type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId
 
 export function ServicesPage() {
   const t = useTranslate()
-  const client = useQueryClient()
   const [chosen, setChosen] = useState('all')
   const query = useServices()
   const stop = useStopService()
-  const control = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: ServiceAppAction }) =>
-      api.post(`/api/services/apps/${encodeURIComponent(id)}/${action}`),
-    onSuccess: () => { void client.invalidateQueries({ queryKey: ['services'] }) },
-  })
-  const operate = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: ServiceEnvironmentAction }) =>
-      api.post(`/api/services/environments/${encodeURIComponent(id)}/${action}`),
-    onSuccess: () => { void client.invalidateQueries({ queryKey: ['services'] }) },
-  })
+  const control = useServiceAppControl()
+  const operate = useServiceEnvironmentAction()
   const [confirming, setConfirming] = useState<{ environment: ServiceEnvironmentDto; action: ServiceEnvironmentAction } | null>(null)
   const scannedAt = query.data?.scannedAt ?? Date.now()
   const services = query.data?.services ?? []
@@ -180,7 +172,7 @@ export function ServicesPage() {
           {stop.error ? <Banner>{stop.error.message}</Banner> : null}
           {control.error ? <Banner>{control.error.message}</Banner> : null}
           {operate.error ? <Banner>{operate.error.message}</Banner> : null}
-          {query.isPending ? <p role="status" className="text-sm text-ink-faint">{t('services.loading')}</p>
+          {query.isPending ? <InlineLoading>{t('services.loading')}</InlineLoading>
             : query.data && !query.data.supported ? <EmptyState icon={<Server size={22} />} title={t('services.unsupported')} />
               : query.data && nothing ? <EmptyState icon={<Server size={22} />} title={t('services.empty')} description={t('services.emptyHint')} />
                 : query.data ? (
@@ -205,7 +197,7 @@ export function ServicesPage() {
                               onAction={(action) => control.mutate({ id: app.id, action })} />
                           ))}
                         </List>
-                      ) : <p className="text-sm text-ink-faint">{t('services.apps.empty')}</p>}
+                      ) : <EmptyLine>{t('services.apps.empty')}</EmptyLine>}
                     </Section>
                     <Section id="services-launchers" title={t('services.launchers.title')} count={commands.length + stray.length} help={t('services.launchers.description')}>
                       {launchers.length || stray.length ? (
@@ -216,7 +208,7 @@ export function ServicesPage() {
                           ))}
                           {stray.map((entry) => <ProcessRow key={entry.id} entry={entry} attributed scannedAt={scannedAt} busy={busy} onStop={(id) => stop.mutate(id)} />)}
                         </List>
-                      ) : <p className="text-sm text-ink-faint">{t('services.launchers.empty')}</p>}
+                      ) : <EmptyLine>{t('services.launchers.empty')}</EmptyLine>}
                     </Section>
                     {detached.length ? (
                       <Section id="services-detached" title={t('services.detached.title')} count={detached.length} help={t('services.detached.description')}>
@@ -279,13 +271,10 @@ function List({ children }: { children: ReactNode }) {
   return <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">{children}</ul>
 }
 
-function useDuration(scannedAt: number) {
+/** « Depuis 4 min », avec l'instant exact en infobulle. */
+function Since({ at, scannedAt }: { at: number; scannedAt: number }) {
   const t = useTranslate()
-  return (startedAt: number | null) => {
-    if (startedAt === null) return null
-    const minutes = Math.max(0, Math.floor((scannedAt - startedAt) / 60000))
-    return minutes < 60 ? t('services.minutes', { count: minutes }) : t('services.hours', { count: Math.floor(minutes / 60) })
-  }
+  return <span title={formatTimestamp(at)}>{t('services.since', { duration: formatAge(at, scannedAt) })}</span>
 }
 
 /**
@@ -325,12 +314,17 @@ function Attribution({ entry }: { entry: Attributed }) {
  * actions à droite, et tout ce qui est technique — PID, dossier, ligne de commande
  * entière, journal — replié sous « Détails ».
  */
-function Row({ dot, icon, name, fullName, ports, badges, meta, actions, details, indent = false }: {
+function Row({ dot, icon, name, fullName, ports, linkPorts = true, badges, meta, actions, details, indent = false }: {
   dot?: string
   icon?: ReactNode
   name: ReactNode
   fullName: string
   ports: number[]
+  /**
+   * Les ports en liens vers `localhost` : vrai pour ce qui écoute sur l'hôte. Ceux d'un
+   * environnement (conteneur non relayé, pod) n'y sont pas joignables : pastilles inertes.
+   */
+  linkPorts?: boolean
   /** D'autres pastilles de port : celles qu'un dev container sert sur l'hôte. */
   badges?: ReactNode
   meta: ReactNode[]
@@ -350,7 +344,11 @@ function Row({ dot, icon, name, fullName, ports, badges, meta, actions, details,
             {ports.length || badges ? (
               <span className="flex shrink-0 gap-1" aria-label={t('services.ports')}>
                 {badges}
-                {ports.map((port) => <Badge key={port} tone="accent">:{port}</Badge>)}
+                {ports.map((port) => (
+                  <Badge key={port} tone="accent">
+                    {linkPorts ? <PortLink port={port} className="inline-flex items-center gap-0.5 hover:underline" /> : `:${port}`}
+                  </Badge>
+                ))}
               </span>
             ) : null}
           </div>
@@ -399,7 +397,6 @@ function LauncherGroup({ launcher, entries, scannedAt, busy, onStop }: {
   onStop: (id: string) => void
 }) {
   const t = useTranslate()
-  const duration = useDuration(scannedAt)
   const commands = entries.filter((entry) => entry.kind === 'command')
   const helpers = entries.filter((entry) => entry.kind === 'helper')
   const agent = launcher.origin === 'agent'
@@ -416,7 +413,7 @@ function LauncherGroup({ launcher, entries, scannedAt, busy, onStop }: {
           <span aria-hidden>·</span>
           <Attribution entry={launcher} />
           <span className="ml-auto flex shrink-0 items-center gap-2">
-            <span title={new Date(launcher.startedAt).toLocaleString()}>{duration(launcher.startedAt)}</span>
+            <Since at={launcher.startedAt} scannedAt={scannedAt} />
             <span aria-hidden>·</span>
             <span title={helpers.length ? t('services.launcher.helpersHint', { names: helperNames }) : undefined}>{formatBytes(memory)}</span>
           </span>
@@ -428,7 +425,7 @@ function LauncherGroup({ launcher, entries, scannedAt, busy, onStop }: {
                 attributed={entry.conversationId !== launcher.conversationId || entry.projectId !== launcher.projectId} />
             ))}
           </ul>
-        ) : <p className="px-3 py-2.5 pl-9 text-xs text-ink-faint">{t('services.launcher.idle')}</p>}
+        ) : <EmptyLine className="px-3 py-2.5 pl-9">{t('services.launcher.idle')}</EmptyLine>}
       </section>
     </li>
   )
@@ -445,7 +442,6 @@ function ProcessRow({ entry, attributed, scannedAt, busy, onStop, indent = false
 }) {
   const t = useTranslate()
   const cores = useContext(Cores)
-  const duration = useDuration(scannedAt)
   const title = entry.command ?? entry.name
   const names = entry.processes.map((process) => process.count > 1 ? `${process.name} ×${process.count}` : process.name).join(', ')
   return (
@@ -458,7 +454,7 @@ function ProcessRow({ entry, attributed, scannedAt, busy, onStop, indent = false
       ports={entry.ports}
       meta={[
         attributed ? <Attribution entry={entry} /> : null,
-        <span title={new Date(entry.startedAt).toLocaleString()}>{duration(entry.startedAt)}</span>,
+        <Since at={entry.startedAt} scannedAt={scannedAt} />,
         cpuText(entry.cpu, cores),
         formatBytes(entry.memoryBytes),
         entry.kind === 'detached' ? t(entry.stopsWithSolera ? 'services.stopsWithSolera' : 'services.shutdownUnknown') : null,
@@ -513,7 +509,6 @@ function AppRow({ app, scannedAt, busy, onAction }: {
 }) {
   const t = useTranslate()
   const cores = useContext(Cores)
-  const duration = useDuration(scannedAt)
   const state = APP_STATES[app.state]
   const name = appName(app.unit)
   const manageable = app.canStop || app.canRestart || app.canReset
@@ -526,7 +521,7 @@ function AppRow({ app, scannedAt, busy, onAction }: {
       meta={[
         <span className={cx(app.state === 'failed' && 'text-critical')}>{state ? t(state.key, { result: app.result }) : app.state}</span>,
         <Attribution entry={app} />,
-        app.startedAt !== null ? <span title={new Date(app.startedAt).toLocaleString()}>{duration(app.startedAt)}</span> : null,
+        app.startedAt !== null ? <Since at={app.startedAt} scannedAt={scannedAt} /> : null,
         cpuText(app.cpu, cores),
         app.memoryBytes !== null ? formatBytes(app.memoryBytes) : null,
         app.enabled ? <span title={t('services.app.enabledHint', { unit: app.unit })}>{t('services.app.enabled')}</span> : null,
@@ -594,11 +589,9 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
 }) {
   const t = useTranslate()
   const cores = useContext(Cores)
-  const duration = useDuration(scannedAt)
   const [log, setLog] = useState(false)
   const state = ENVIRONMENT_STATES[environment.state]
   const devcontainer = environment.kind === 'devcontainer'
-  const Icon = devcontainer ? Container : ShieldCheck
   const kind = t(devcontainer ? 'services.environment.kind.devcontainer' : 'services.environment.kind.sandbox')
   const shown = new Set(launchers.map((launcher) => launcher.pid))
   // Une session sans lanceur visible (le CLI d'un autre utilisateur) garde sa ligne, sans détail.
@@ -615,8 +608,9 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
       <section aria-label={`${kind} ${environment.name ?? environment.projectName ?? ''}`}>
         <ul>
           <Row
+            linkPorts={false}
             dot={state.dot}
-            icon={<span className="relative flex shrink-0 text-ink-faint"><Icon size={14} aria-hidden /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
+            icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : HOST_CONFINED_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
             name={<span className="font-sans font-medium">{kind}{environment.name ? <span className="font-mono font-normal text-ink-soft"> · {environment.name}</span> : null}</span>}
             fullName={environment.name ?? kind}
             ports={environment.ports.filter((port) =>
@@ -628,7 +622,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
                 ? <Link to={`/p/${environment.projectId}`} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
                 : null,
               environment.startedAt !== null && environment.state === 'running'
-                ? <span title={new Date(environment.startedAt).toLocaleString()}>{duration(environment.startedAt)}</span> : null,
+                ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,
               cpuText(environment.cpu, cores),
               environmentMemory(environment, t),
               environment.diskBytes !== null ? t('services.environment.disk', { size: formatBytes(environment.diskBytes) }) : null,
@@ -691,7 +685,9 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
             ))}
           </ul>
         ) : (
-          <p className="border-t border-line px-3 py-2.5 pl-9 text-xs text-ink-faint">{t('services.environment.unused')}</p>
+          <div className="border-t border-line">
+            <EmptyLine className="px-3 py-2.5 pl-9">{t('services.environment.unused')}</EmptyLine>
+          </div>
         )}
       </section>
     </li>
@@ -745,7 +741,12 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
   if (port.hostPort === null) return <Badge>{name}</Badge>
   return (
     <Badge tone="accent">
-      <span title={port.label ?? undefined}>{port.remapped || port.host ? `${name} → localhost:${port.hostPort}` : name}</span>
+      <PortLink
+        port={port.hostPort}
+        href={`${port.protocol}://localhost:${port.hostPort}`}
+        label={<span title={port.label ?? undefined}>{port.remapped || port.host ? `${name} → localhost:${port.hostPort}` : name}</span>}
+        className="inline-flex items-center gap-0.5 hover:underline"
+      />
     </Badge>
   )
 }
@@ -753,11 +754,7 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
 /** Le journal d'un dev container : son dernier démarrage par Solera, puis sa sortie. Suivi en direct pendant un démarrage. */
 function EnvironmentLog({ id, live }: { id: string; live: boolean }) {
   const t = useTranslate()
-  const query = useQuery({
-    queryKey: ['services', 'environment-log', id],
-    queryFn: () => api.get<ServiceEnvironmentLogDto>(`/api/services/environments/${encodeURIComponent(id)}/log`),
-    refetchInterval: live ? 2000 : false,
-  })
+  const query = useEnvironmentLog(id, live)
   const parts: [MessageKey, string][] = query.data
     ? [
         ['services.environment.log.startup', query.data.startup.join('\n')],
@@ -768,8 +765,8 @@ function EnvironmentLog({ id, live }: { id: string; live: boolean }) {
   return (
     <div className="flex flex-col gap-2 border-t border-line bg-sunken px-3 py-2.5 text-xs">
       {query.error ? <span className="text-critical">{query.error.message}</span>
-        : query.isPending ? <span role="status" className="text-ink-faint">{t('services.environment.log.loading')}</span>
-          : filled.length === 0 ? <span className="text-ink-faint">{t('services.environment.log.empty')}</span>
+        : query.isPending ? <InlineLoading>{t('services.environment.log.loading')}</InlineLoading>
+          : filled.length === 0 ? <EmptyLine>{t('services.environment.log.empty')}</EmptyLine>
             : filled.map(([label, text]) => (
               <div key={label} className="flex min-w-0 flex-col gap-1">
                 <span className="text-ink-faint">{t(label)}</span>

@@ -1,11 +1,13 @@
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto, JournalKind } from '@solera/protocol'
 import { cx } from '@solera/ui'
+import { conversationPath } from '../../lib/conversation-route'
 import { AgentIcon } from '../AgentIcon'
 import { BranchDot, VerdictDot, verdictReason } from '../code/VerdictDot'
 import { positionOf, timelineTicks, type BarTone, type SessionBar, type Tick, type TimelineWindow } from '../../lib/activity-timeline'
 import { shortBranch, type BranchInfo, type TreeRow } from '../../lib/code-model'
-import { elapsed, formatDay, relativeDate } from '../../lib/dates'
+import { formatAge, formatDay } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useTranslate } from '../../lib/i18n'
 
 /** Une rangée d'arbre : ses sessions en barres, ses événements en points. */
@@ -117,7 +119,7 @@ export function ActivityTimeline({
                 {bars.map((bar) => (
                   <Link
                     key={bar.id}
-                    to={`/p/${projectId}/c/${bar.id}`}
+                    to={conversationPath({ id: bar.id, projectId })}
                     title={t('travail.timeline.bar', { title: bar.title, state: t(`travail.timeline.tone.${bar.tone}`) })}
                     className={cx(
                       'absolute flex h-4 items-center overflow-hidden rounded px-1 hover:ring-1 hover:ring-accent focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none',
@@ -137,7 +139,7 @@ export function ActivityTimeline({
                 {events.map((entry) => (
                   <span
                     key={entry.id}
-                    title={t('travail.timeline.event', { title: entry.title, age: elapsed(entry.at) })}
+                    title={t('travail.timeline.event', { title: entry.title, age: formatAge(entry.at) })}
                     className={cx('absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-canvas', EVENT_DOT[entry.kind])}
                     style={{ left: x(entry.at) }}
                   />
@@ -166,7 +168,7 @@ export function ActivityTimeline({
                 {commits.map((commit) => (
                   <span
                     key={commit.hash}
-                    title={t('travail.timeline.event', { title: commit.title, age: elapsed(commit.at) })}
+                    title={t('travail.timeline.event', { title: commit.title, age: formatAge(commit.at) })}
                     className={cx('absolute top-1/2 -translate-x-1/2 -translate-y-1/2', COMMIT_MARK)}
                     style={{ left: x(commit.at) }}
                   />

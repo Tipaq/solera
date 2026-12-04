@@ -9,6 +9,7 @@ import type {
   WorktreeStatusListDto,
 } from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
+import { serverLog } from '../logger.js'
 import {
   UNREADABLE,
   assessWorktree,
@@ -197,7 +198,7 @@ export class WorktreeStatusService {
           for (const listener of this.listeners) {
             void Promise.resolve()
               .then(() => listener(project, value))
-              .catch((err: unknown) => console.warn('[worktrees] abonné en échec :', err))
+              .catch((err: unknown) => serverLog().warn({ err }, 'worktrees : abonné en échec'))
           }
           return value
         })
@@ -207,7 +208,7 @@ export class WorktreeStatusService {
       // Servie périmée, la liste n'attend pas ce calcul : son échec ne doit pas devenir
       // un rejet que personne n'écoute, et faire tomber le daemon. Ceux qui l'attendent
       // le reçoivent quand même, par la promesse elle-même.
-      entry.pending.catch((err: unknown) => console.warn('[worktrees] calcul en échec :', err))
+      entry.pending.catch((err: unknown) => serverLog().warn({ err }, 'worktrees : calcul en échec'))
     }
     // Une liste connue mais périmée part tout de suite, signalée comme telle ; le
     // calcul lancé servira la lecture suivante.
@@ -333,7 +334,7 @@ export class WorktreeStatusService {
         ? assessWorktree(repo, base, tree, { landed: tree.branch ? landed.get(tree.branch) : undefined })
         : assessWorktree(repo, 'HEAD', { ...tree, head: null })).catch(
         (err: unknown) => {
-          console.warn(`[worktrees] arbre illisible ${tree.path} :`, err)
+          serverLog().warn({ err, path: tree.path }, 'worktrees : arbre illisible')
           return UNREADABLE
         },
       ),
@@ -373,7 +374,7 @@ export class WorktreeStatusService {
     const checkedOut = new Set(entries.flatMap((entry) => (entry.branch ? [entry.branch] : [])))
     const [loose, baseHead] = await Promise.all([
       looseBranches(repo, base, checkedOut, landed).catch((err: unknown) => {
-        console.warn('[worktrees] branches illisibles :', err)
+        serverLog().warn({ err }, 'worktrees : branches illisibles')
         return []
       }),
       base ? commitOf(repo, base) : null,
@@ -399,7 +400,7 @@ export class WorktreeStatusService {
 
     const details = async (): Promise<WorktreeStatusListDto> => {
       const read = await branchFacts(repo, base, missing).catch((err: unknown) => {
-        console.warn('[worktrees] faits des branches illisibles :', err)
+        serverLog().warn({ err }, 'worktrees : faits des branches illisibles')
         return new Map<string, BranchFacts>()
       })
       const byHead = new Map<string, BranchFacts>()

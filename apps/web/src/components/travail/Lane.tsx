@@ -1,17 +1,14 @@
-import { FolderGit2, GitBranch, Layers } from 'lucide-react'
+import { Layers } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { Pip, type RailModel } from '../activity/ActivityRail'
-import { CardRef } from '../code/CardRef'
 import { ServiceMark } from '../code/ServiceMark'
-import { SessionStack } from '../code/SessionStack'
-import { TreeFacts } from '../code/TreeFacts'
-import { REASON_TONE, VerdictDot, verdictReason } from '../code/VerdictDot'
+import { WorktreeLine } from '../code/WorktreeLine'
 import { SessionRow } from '../project/SessionRow'
 import type { ActivityRow } from '../../lib/activity-rows'
-import { shortAge } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { JOURNAL_KIND_LABELS } from '../../lib/journal'
 import type { ServedMark } from '../../lib/served'
@@ -30,17 +27,11 @@ export function laneFrame(highlight: boolean, ring = 'ring-line'): string {
   return cx('flex scroll-mt-4 flex-col overflow-hidden rounded-xl ring-1 transition-shadow', highlight ? 'ring-2 ring-accent' : ring)
 }
 
-/** Ce qui se pose au-dessus du lien étiré d'un en-tête : il reste un geste à part. */
-const ABOVE = 'relative z-[1]'
-
 /**
  * Le couloir d'un arbre (`projet.md` T-4.3, T-4.4), en mode dense : l'en-tête est la
- * ligne de l'arbre, le corps **son fil** — ses sessions vivantes, puis ses derniers
- * événements. Un couloir où rien ne vit ni ne s'est passé se réduit à son en-tête.
- *
- * Tout l'en-tête ouvre le tiroir de l'arbre, par un bouton étiré sur son nom : la
- * carte, le service, les sessions et le menu `⋯` restent des gestes à part, posés
- * au-dessus de lui.
+ * ligne pleine de l'arbre (`WorktreeLine`), ses faits sous son nom, et ouvre son tiroir ;
+ * le corps **son fil** — ses sessions vivantes, puis ses derniers événements. Un couloir
+ * où rien ne vit ni ne s'est passé se réduit à son en-tête.
  */
 export function Lane({
   projectId,
@@ -78,38 +69,17 @@ export function Lane({
       data-highlight={highlight || undefined}
       className={cx(laneFrame(highlight, tree.verdict === 'waiting' ? 'ring-caution/50' : 'ring-line'), dim && 'opacity-80')}
     >
-      <header className={cx('relative flex min-w-0 items-start gap-2.5 px-3 py-2 transition-colors hover:bg-surface-high/70', tree.root ? 'bg-surface/60' : 'bg-surface/30')}>
-        <VerdictDot verdict={tree.verdict} className="mt-1.5" />
-        <div className="flex max-w-[44rem] min-w-0 flex-initial flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            {tree.root ? <FolderGit2 size={13} aria-hidden className="shrink-0 text-ink-faint" /> : <GitBranch size={13} aria-hidden className="shrink-0 text-ink-faint" />}
-            <button
-              type="button"
-              onClick={() => onOpen(tree.key)}
-              title={t('travail.lane.open', { branch: name })}
-              className={cx(
-                'min-w-0 truncate text-left font-mono text-sm outline-none',
-                'after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
-                tree.root ? 'font-semibold' : 'font-medium',
-              )}
-            >
-              {name}
-            </button>
-            <span className={cx('text-xs', REASON_TONE[tree.verdict])}>{verdictReason(t, tree.reason)}</span>
-            <ServiceMark projectId={projectId} marks={served} />
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <TreeFacts tree={tree} />
-            {tree.card ? <CardRef projectId={projectId} card={tree.card} /> : null}
-          </div>
-        </div>
-        <span aria-hidden className="flex-1" />
-        <span className={cx(ABOVE, 'shrink-0')}>
-          <SessionStack projectId={projectId} sessions={tree.sessions} />
-        </span>
-        <span className={cx(ABOVE, 'shrink-0')}>
-          <GestureMenu label={t('travail.lane.gestures', { branch: name })} gestures={actions} />
-        </span>
+      <header>
+        <WorktreeLine
+          tree={tree}
+          density="full"
+          layout="stacked"
+          projectId={projectId}
+          open={{ onClick: () => onOpen(tree.key), title: t('travail.lane.open', { branch: name }) }}
+          badges={<ServiceMark projectId={projectId} marks={served} />}
+          end={<GestureMenu label={t('travail.lane.gestures', { branch: name })} gestures={actions} />}
+          className={cx('px-3 py-2 transition-colors hover:bg-surface-high/70', tree.root ? 'bg-surface/60' : 'bg-surface/30')}
+        />
       </header>
 
       {empty ? null : (
@@ -179,7 +149,7 @@ function LaneEntry({ entry, rail }: { entry: JournalEntryDto; rail: LaneRail }) 
   const to = rail.entryHref(entry)
   const body = (
     <>
-      <span className="w-12 shrink-0 text-right text-xs tabular-nums text-ink-faint">{shortAge(entry.at)}</span>
+      <span className="w-12 shrink-0 text-right text-xs tabular-nums text-ink-faint">{formatAge(entry.at)}</span>
       <Pip entry={entry} model={rail} size="sm" />
       <span className="min-w-0 flex-1 truncate text-sm">{entry.title}</span>
       <span className="hidden shrink-0 text-meta font-medium tracking-wide text-ink-faint uppercase sm:inline">{t(JOURNAL_KIND_LABELS[entry.kind])}</span>

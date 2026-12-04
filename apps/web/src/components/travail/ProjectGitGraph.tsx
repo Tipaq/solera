@@ -1,8 +1,8 @@
-import { Loader } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Banner, cx } from '@solera/ui'
-import { PrTag } from '../code/PrTag'
+import { useNavigate } from 'react-router-dom'
+import { Banner, EmptyLine, InlineLoading, cx } from '@solera/ui'
+import { useParamWriter } from '../../lib/address'
+import { conversationPath } from '../../lib/conversation-route'
 import { ServiceMark } from '../code/ServiceMark'
 import { SessionStack } from '../code/SessionStack'
 import { BranchDot, VerdictDot, verdictLabel } from '../code/VerdictDot'
@@ -20,6 +20,7 @@ import { useTranslate } from '../../lib/i18n'
 import type { ServedMark } from '../../lib/served'
 import { projectScope } from '../../lib/workspace-scope'
 import { CommitSessions, type CommitSessionSources } from './CommitSessions'
+import { PrBadge } from '../project/PrBadge'
 
 /** La colonne « Dans Solera », à partir de `lg`. */
 const SOLERA_COLUMN = 'hidden w-[24rem] shrink-0 border-l lg:flex'
@@ -92,7 +93,7 @@ export function ProjectGitGraph({
     branch: data?.branch ?? null,
     locked: true,
     projectId,
-    onOpenThread: (id) => navigate(`/p/${projectId}/c/${id}`),
+    onOpenThread: (id) => navigate(conversationPath({ id, projectId })),
     onRebase: () => undefined,
   }
   const opened = commit === null ? undefined : nodes.find((node) => node.hash === commit)
@@ -104,14 +105,12 @@ export function ProjectGitGraph({
   // Une relecture qui échoue garde le graphe déjà lu : la bannière n'a lieu que sans lui.
   if (isPending) {
     return (
-      <p className="flex items-center gap-1.5 text-sm text-ink-faint">
-        <Loader size={13} className="animate-spin" /> {t('travail.graph.loading')}
-      </p>
+      <InlineLoading>{t('travail.graph.loading')}</InlineLoading>
     )
   }
   if (error && !data) return <Banner>{error instanceof Error ? error.message : t('git.graph.error')}</Banner>
-  if (data?.nodes === null) return <p className="text-sm text-ink-faint">{t('travail.graph.noRepo')}</p>
-  if (nodes.length === 0) return <p className="text-sm text-ink-faint">{t('travail.graph.empty')}</p>
+  if (data?.nodes === null) return <EmptyLine>{t('travail.graph.noRepo')}</EmptyLine>
+  if (nodes.length === 0) return <EmptyLine>{t('travail.graph.empty')}</EmptyLine>
 
   return (
     <GitActionsProvider scope={scope} lock={null}>
@@ -242,7 +241,7 @@ function Annotation({ projectId, entry, served, active, onOpenTree, onSelect }: 
         </button>
         <SessionStack projectId={projectId} sessions={tree.sessions} />
         <CardMark card={tree.card} />
-        {tree.pr ? <PrTag pr={tree.pr} /> : null}
+        {tree.pr ? <PrBadge pr={tree.pr} linked /> : null}
         <ServiceMark projectId={projectId} marks={served.get(tree.key)} />
       </>
     )
@@ -261,7 +260,7 @@ function Annotation({ projectId, entry, served, active, onOpenTree, onSelect }: 
         {t('travail.graph.noTree')}
       </button>
       <CardMark card={branch.card} />
-      {branch.pr ? <PrTag pr={branch.pr} /> : null}
+      {branch.pr ? <PrBadge pr={branch.pr} linked /> : null}
     </>
   )
 }
@@ -269,7 +268,7 @@ function Annotation({ projectId, entry, served, active, onOpenTree, onSelect }: 
 /** « #n » et « Jalon #m », serrés : la colonne n'a pas la place d'un titre. Ouvre la fiche. */
 function CardMark({ card }: { card: CodeCard | null }) {
   const t = useTranslate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   if (!card) return null
   const title = card.source === 'name'
     ? t('travail.graph.cardDeduced', { number: card.number, title: card.title, deduced: t('travail.commit.cardDeduced') })
@@ -278,7 +277,7 @@ function CardMark({ card }: { card: CodeCard | null }) {
     <span className="flex min-w-0 items-center gap-1 text-xs text-ink-faint">
       <button
         type="button"
-        onClick={() => setParams((current) => withSheet(current, card.number))}
+        onClick={() => write((current) => withSheet(current, card.number))}
         title={title}
         className="shrink-0 rounded tabular-nums text-ink-soft hover:text-ink hover:underline"
       >
@@ -287,7 +286,7 @@ function CardMark({ card }: { card: CodeCard | null }) {
       {card.milestone ? (
         <button
           type="button"
-          onClick={() => setParams((current) => withSheet(current, card.milestone!.number))}
+          onClick={() => write((current) => withSheet(current, card.milestone!.number))}
           title={card.milestone.title}
           className="truncate rounded bg-surface-high px-1 text-micro hover:text-ink"
         >

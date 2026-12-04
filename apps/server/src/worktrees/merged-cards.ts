@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq, gte, inArray, max } from 'drizzle-orm'
-import { cardMoves, cardNotes, cards, conversations, writeTransaction, type Db, type ProjectRow } from '@solera/db'
+import { cardMoves, cards, conversations, writeTransaction, type Db, type ProjectRow } from '@solera/db'
 import type { CardColumn, WorktreeStatusListDto } from '@solera/protocol'
 import { recordCardMove } from '../cards/moves.js'
+import { addCardNote } from '../cards/notes.js'
 import type { WorktreeStatusService } from './status-service.js'
 
 /** Les colonnes d'où une fusion fait passer une carte en « Terminé ». */
@@ -82,16 +82,11 @@ export function closeMergedCards(db: Db, project: ProjectRow, list: WorktreeStat
         recordCardMove(tx, { cardId: card.id, from: card.column, to: 'done', userId: null, at: now })
         // Une ligne dans le fil : sans elle, une carte qui change de colonne seule
         // ressemble à une erreur.
-        tx.insert(cardNotes)
-          .values({
-            id: randomUUID(),
-            cardId: card.id,
-            conversationId: null,
-            userId: null,
-            body: `Passée en « Terminé » : la branche \`${tree.branch ?? tree.name}\` est fusionnée dans \`${list.base}\`.`,
-            createdAt: now,
-          })
-          .run()
+        addCardNote(tx, {
+          cardId: card.id,
+          body: `Passée en « Terminé » : la branche \`${tree.branch ?? tree.name}\` est fusionnée dans \`${list.base}\`.`,
+          at: now,
+        })
       })
       closed += 1
     }

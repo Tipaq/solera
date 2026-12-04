@@ -228,13 +228,13 @@ test('un ajout au jalon se range en sous-tâches d’une carte existante, ou en 
 
   const granted = h.briefing('refine')
   assert.match(granted, /Ajout au jalon/)
-  assert.match(granted, /`request_card_change` avec `add_subtasks`/)
+  assert.match(granted, /`update_cards` avec `subtasks\.add` et `reason`/)
   assert.match(granted, /`propose_cards`, `blocked_by`/)
 
   // Sans le rangement de carte, l'outil n'est pas listé : la consigne ne le cite pas.
   const denied = h.briefing('refine', false)
   assert.match(denied, /Ajout au jalon/)
-  assert.doesNotMatch(denied, /add_subtasks/)
+  assert.doesNotMatch(denied, /subtasks\.add|update_cards/)
 })
 
 test('sans cap, la consigne d’affinage ne parle pas de cap ; un découpage hors jalon garde la consigne ordinaire', async (t) => {

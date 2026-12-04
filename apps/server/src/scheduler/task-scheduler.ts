@@ -21,6 +21,7 @@ import type { AppContext } from '../http/context.js'
 import { HttpError, conflict, describeHttpError } from '../http/errors.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import { vaultRoot } from '../settings/app-settings.js'
+import { clip } from '../text.js'
 import { placeDirectory } from '../workspace.js'
 import { directoryGone } from '../worktrees/gone.js'
 import { defaultBase } from '../worktrees/assess.js'
@@ -243,7 +244,7 @@ export class TaskScheduler {
     const update = (patch: Partial<ScheduledRunRow>) =>
       this.ctx.db.update(scheduledRuns).set(patch).where(eq(scheduledRuns.id, run.id)).run()
     try {
-      const stateDir = checkStateDir(this.ctx.config.paths.data, task.id)
+      const stateDir = checkStateDir(this.ctx.config.paths.scheduleState, task.id)
       // Le script joue où le tir s'ouvrira : la racine du projet, le vault, le dossier de
       // données. Sans projet ni lieu, dans son dossier d'état : il n'y a rien d'autre où le poser.
       const placeDir = this.placeDirectoryOf(task)
@@ -636,10 +637,6 @@ export class TaskScheduler {
   private projectPathOf(tree: WorktreeRow): string | null {
     return this.ctx.db.select({ path: projects.workspacePath }).from(projects).where(eq(projects.id, tree.projectId)).get()?.path ?? null
   }
-}
-
-function clip(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`
 }
 
 /** Date et heure locales du serveur, compactes : c'est ce qui titre un tir. */

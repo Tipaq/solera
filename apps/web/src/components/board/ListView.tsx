@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { CardColumn } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyState, cx } from '@solera/ui'
 import {
   DEFAULT_LIST_SORT,
   listGroups,
@@ -14,11 +14,12 @@ import {
   type ListSortKey,
 } from '../../lib/board-model'
 import { isOpen } from '../../lib/card-state'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { CardFlags, DueLabel, LiveAgents, SubtaskBar } from './BoardTile'
-import { COLUMN_DOTS, columnLabel } from './columns'
+import { columnDot, columnLabel } from './columns'
 import { tintDot } from './tints'
+import { CardLabel } from '../cards/CardLabel'
 
 export interface ListViewProps {
   /** Les tuiles qui passent la recherche et les filtres. */
@@ -162,7 +163,7 @@ export function ListView({ entries, milestones, display, column, onOpen, onMove,
             </section>
           )
         })}
-        {groups.length === 0 ? <p className="py-10 text-center text-sm text-ink-faint">{t('board.list.empty')}</p> : null}
+        {groups.length === 0 ? <EmptyState title={t('board.list.empty')} /> : null}
         {doneTotal !== null ? (
           <div className="mt-3">
             <Button variant="ghost" size="sm" onClick={onSeeAllDone}>
@@ -192,12 +193,11 @@ function Row({ entry, active, onOpen }: { entry: BoardCard; active: boolean; onO
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
-        <span aria-hidden className={cx('size-2 shrink-0 rounded-full', COLUMN_DOTS[card.column])} />
+        <span aria-hidden className={cx('size-2 shrink-0 rounded-full', columnDot(card.column))} />
         <span className="truncate">{columnLabel(card.column)}</span>
       </span>
       <span className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{card.number}</span>
-        <span data-row-title className={cx('truncate', !isOpen(card) && 'text-ink-faint line-through decoration-line-strong')}>{card.title}</span>
+        <CardLabel rowTitle number={card.number} title={card.title} titleClassName={cx(!isOpen(card) && 'text-ink-faint line-through decoration-line-strong')} />
       </span>
       <span className="flex min-w-0 items-center gap-1 overflow-hidden">
         <CardFlags entry={entry} />
@@ -211,7 +211,7 @@ function Row({ entry, active, onOpen }: { entry: BoardCard; active: boolean; onO
       <span>
         <DueLabel entry={entry} />
       </span>
-      <span className="text-right text-xs tabular-nums text-ink-faint">{elapsed(card.updatedAt)}</span>
+      <span className="text-right text-xs tabular-nums text-ink-faint">{formatAge(card.updatedAt)}</span>
     </li>
   )
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { errorMessage } from '../../text.js'
 import { agentProcessEnv } from '../process-env.js'
 import {
   CLI_DEFAULT,
@@ -72,9 +73,11 @@ import type {
   QuestionAnswer,
   RunnerContext,
 } from '../types.js'
-import { PendingInteractions } from '../interactions.js'
-import { describeOutgoingMessage } from '../outgoing.js'
-import { journalDeath } from '../session-close.js'
+import type { PendingInteractions } from '../interactions.js'
+import { TurnGuard, toStopReason } from '../turn.js'
+import { describeOutgoingMessage, inlineImageDataUrl } from '../outgoing.js'
+import { extraDirectories } from '../extra-directories.js'
+import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { ToolDurations } from '../tool-durations.js'
 import { failedStatuses } from '../mcp-registry.js'
 import { CodexAppServerClient, CodexRpcError } from './app-server-client.js'
@@ -107,30 +110,30 @@ type ExperimentalTurnStartParams = TurnStartParams & {
 }
 
 /**
- * Notifications volontairement ignorées : progression interne ou redondante avec ce
- * que `item/completed` apporte déjà. Liste nommée plutôt qu'un `default:` muet, pour
- * qu'une notification inconnue reste visible.
+ * La seule consigne propre à Codex, ajoutée au texte de projet commun. Ses outils de
+ * question (`request_user_input`, et sa variante asynchrone) sont optionnels pour le
+ * modèle, qui liste sinon ses choix en prose ; Claude, OpenCode et Grok posent leurs
+ * questions par leur outil sans qu'on le leur demande.
  */
-/** Délai accordé au CLI pour clore un tour interrompu avant de forcer `idle`. */
-const INTERRUPT_GRACE_MS = 15_000
+const STRUCTURED_QUESTIONS_HINT = 'Solera displays structured user questions as interactive forms. When asking the user to choose or clarify, use the available request_user_input or request_user_input_async tool instead of listing choices in a plain message. Never treat a suggested option as a submitted answer.'
 
 /**
  * Traduit un message et ses pièces jointes pour l'app-server. Les blocs journalisés
  * viennent du module commun.
  *
- * Codex accepte un chemin local pour les images (`localImage`), là où Claude exige du
- * base64 : c'est le protocole de chacun qui décide, pas une préférence de Solera.
- * Ces chemins sont lus par le CLI : `inside` les lui donne tels qu'il les voit (#152).
+ * Les images partent par leur contenu, en URL `data:`, pas en `localImage` : le CLI ne
+ * voit pas toujours le dossier des pièces jointes (#338). Les mentions sont des chemins
+ * lus par le CLI : `inside` les lui donne tels qu'il les voit (#152).
  * Les compétences gardent le leur, que le CLI a lui-même publié.
  */
-function buildUserInput(
+async function buildUserInput(
   text: string,
   attachments: OutgoingAttachment[],
   mentions: OutgoingMention[],
   skills: Map<string, string>,
   inside: (path: string) => string,
   referenceContext?: string | null,
-): { blocks: ContentBlock[]; input: UserInput[] } {
+): Promise<{ blocks: ContentBlock[]; input: UserInput[] }> {
   const { blocks, promptText } = describeOutgoingMessage(text, attachments, referenceContext)
   const input: UserInput[] = []
 
@@ -152,7 +155,7 @@ function buildUserInput(
 
   for (const attachment of attachments) {
     if (attachment.inlineImage) {
-      input.push({ type: 'localImage', path: inside(attachment.path) })
+      input.push({ type: 'image', url: await inlineImageDataUrl(attachment) })
     }
   }
 
@@ -203,6 +206,8 @@ export class CodexRunner implements AgentRunner {
   /** Racines de la bibliothèque de skills que l'app-server a acceptées. */
   private skillRoots: string[] = []
   private config: CodexConfig
+  private readonly ctx: RunnerContext
+  private readonly turn: TurnGuard
   private readonly interactions: PendingInteractions
   /**
    * Un chemin de l'hôte tel que le CLI le voit, et l'inverse : dans un dev container
@@ -239,8 +244,6 @@ export class CodexRunner implements AgentRunner {
   private suggested: string | null = null
   /** Tour en cours : `turn/interrupt` l'exige, contrairement au SDK Claude. */
   private turnId: string | null = null
-  /** Garde-fou d'interruption : force `idle` si le CLI ne clôt jamais le tour. */
-  private interruptWatchdog: NodeJS.Timeout | null = null
   /**
    * Tour dont la panne est déjà au journal. Le CLI l'annonce deux fois : par une
    * notification `error`, puis dans le `turn/completed` qui la clôt. Un seul bandeau.
@@ -255,11 +258,13 @@ export class CodexRunner implements AgentRunner {
     return this.config
   }
 
-  constructor(private readonly ctx: RunnerContext) {
+  constructor(ctx: RunnerContext) {
+    this.turn = new TurnGuard(ctx)
+    this.ctx = this.turn.context
+    this.interactions = this.turn.interactions
     this.conversationId = ctx.conversationId
     this.config = ctx.config as CodexConfig
-    this.interactions = new PendingInteractions(ctx)
-    this.asyncQuestions = new CodexAsyncQuestions(ctx)
+    this.asyncQuestions = new CodexAsyncQuestions(this.ctx)
   }
 
   /**
@@ -283,14 +288,10 @@ export class CodexRunner implements AgentRunner {
       case 'workspace-write':
         return {
           type: 'workspaceWrite',
-          // Les prototypes du design system lié vivent hors du workspace (carte #63).
-          // Les worktrees où la session travaille hors de son cwd, relus à chaque tour :
-          // un arbre créé en cours de session s'ouvre au suivant.
-          writableRoots: [
-            ...this.config.additionalDirectories,
-            ...(this.ctx.prototypesDir ? [this.ctx.prototypesDir] : []),
-            ...(this.ctx.workTrees?.() ?? []),
-          ].map(this.inside),
+          // Les dossiers communs aux CLI, relus à chaque tour : un worktree créé en cours
+          // de session s'ouvre au suivant. Seuls ceux qu'on écrit : le bac à sable de
+          // Codex lit partout, les pièces jointes comprises.
+          writableRoots: extraDirectories(this.ctx, this.config).writable.map(this.inside),
           networkAccess: this.config.webSearch,
           excludeTmpdirEnvVar: false,
           excludeSlashTmp: false,
@@ -307,11 +308,11 @@ export class CodexRunner implements AgentRunner {
       onNotification: (method, params) => {
         try { this.translate(method, params) }
         catch (error) {
-          this.notice('translation_failed', `Impossible de lire l'événement Codex ${method} : ${error instanceof Error ? error.message : String(error)}`, 'warning', params)
+          this.notice('translation_failed', `Impossible de lire l'événement Codex ${method} : ${errorMessage(error)}`, 'warning', params)
         }
       },
       onServerRequest: (method, params, id) => this.handleServerRequest(method, params, id),
-      onExit: (code) => this.onProcessExit(code),
+      onExit: (code, stderr) => this.onProcessExit(code, stderr),
     })
 
     await this.client.initialize(CLIENT_INFO)
@@ -345,10 +346,8 @@ export class CodexRunner implements AgentRunner {
     // `developer_instructions` nul que le mode de collaboration porte à chaque tour ne
     // l'efface pas. Repassé au `thread/resume` par le même raisonnement que la
     // configuration MCP.
-    const developerInstructions = [
-      this.ctx.projectOverview(this.config),
-      'Solera displays structured user questions as interactive forms. When asking the user to choose or clarify, use the available request_user_input or request_user_input_async tool instead of listing choices in a plain message. Never treat a suggested option as a submitted answer.',
-    ].filter(Boolean).join('\n\n')
+    const developerInstructions = [this.ctx.projectOverview(this.config), STRUCTURED_QUESTIONS_HINT]
+      .filter(Boolean).join('\n\n')
 
     const started = this.ctx.resumeSessionId
       ? await this.client.call<ThreadStartResponse, 'thread/resume'>('thread/resume', {
@@ -435,7 +434,7 @@ export class CodexRunner implements AgentRunner {
       // Sans inventaire, le composer ne propose rien et le reste de la conversation
       // fonctionne : rien qui justifie de faire tomber la session.
       process.stderr.write(
-        `[codex ${this.conversationId}] compétences indisponibles : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[codex ${this.conversationId}] compétences indisponibles : ${errorMessage(err)}\n`,
       )
     }
   }
@@ -496,7 +495,7 @@ export class CodexRunner implements AgentRunner {
       // Le thread reste utilisable sans son inventaire : seul l'écran d'état est en
       // retard, et la prochaine annonce de démarrage le rattrapera.
       process.stderr.write(
-        `[codex ${this.conversationId}] inventaire MCP indisponible : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[codex ${this.conversationId}] inventaire MCP indisponible : ${errorMessage(err)}\n`,
       )
     }
   }
@@ -507,10 +506,10 @@ export class CodexRunner implements AgentRunner {
    * le dire dans le journal, et passer en erreur pour que le gestionnaire libère la
    * session. Le prochain message repartira en reprise du fil.
    */
-  private onProcessExit(code: number | null): void {
+  private onProcessExit(code: number | null, stderr: string): void {
     this.client = null
     this.turnId = null
-    this.clearInterruptWatchdog()
+    this.turn.disarm()
 
     // Mort pendant le démarrage : la session n'a jamais existé. L'appel `initialize`
     // ou `thread/start` en vol est rejeté, `start()` échoue, et le gestionnaire
@@ -518,17 +517,8 @@ export class CodexRunner implements AgentRunner {
     // session et un statut d'erreur pour une conversation qui n'a rien commencé.
     if (!this.threadId) return
 
-    this.interactions.expireAll()
     this.asyncQuestions.expireAll()
-    // Le statut avant le journal : une écriture refusée ne doit pas laisser la
-    // conversation en `running` alors que le process est déjà mort.
-    this.ctx.setStatus('error')
-    journalDeath(this.ctx, {
-      type: 'error',
-      code: 'runner_failed',
-      message: `codex app-server stopped unexpectedly (code ${code ?? 'unknown'}).`,
-      recoverable: true,
-    })
+    reportUnexpectedExit(this.ctx, this.turn, unexpectedExitMessage('codex app-server', code, stderr))
   }
 
   private translate(method: string, params: unknown): void {
@@ -749,11 +739,9 @@ export class CodexRunner implements AgentRunner {
       case 'turn/completed': {
         const p = params as TurnCompletedNotification
         if (this.completedTurns.has(p.turn.id)) return
-        this.completedTurns.add(p.turn.id)
-        if (this.completedTurns.size > 64) this.completedTurns.delete(this.completedTurns.values().next().value!)
+        this.markTurnCompleted(p.turn.id)
         if (this.turnId && this.turnId !== p.turn.id) return
         this.turnId = null
-        this.clearInterruptWatchdog()
         // Un tour échoué porte sa cause. C'est ce qui manquait quand un quota épuisé
         // laissait la conversation s'arrêter sans un mot : le `turn.completed` seul
         // ne dit rien de plus qu'un tour réussi.
@@ -771,17 +759,15 @@ export class CodexRunner implements AgentRunner {
         // Filet : une réponse coupée sans steer derrière (interruption, panne) se clôt
         // avec le tour, avant lui, pour rester dans le même tour du journal.
         this.closeCutAnswers(p)
-        this.ctx.emit(
-          {
-            type: 'turn.completed',
-            stopReason: p.turn.status,
-            // L'app-server ne chiffre pas le coût : sur abonnement il ne serait de
-            // toute façon pas facturé, et l'inventer serait pire que l'omettre.
-            costUsd: 0,
-            ...this.turnUsage.finish(),
-          },
-          p,
-        )
+        this.turn.complete({
+          stopReason: toStopReason(p.turn.status),
+          // L'app-server ne chiffre pas le coût : sur abonnement il ne serait de
+          // toute façon pas facturé, et l'inventer serait pire que l'omettre.
+          totals: { costUsd: 0, ...this.turnUsage.finish() },
+          raw: p,
+          keepPending: true,
+          background: this.runningSubAgentTools(),
+        })
         this.ctx.setStatus(this.interactions.hasBlocking ? 'awaiting_input' : 'idle')
         return
       }
@@ -1259,7 +1245,7 @@ export class CodexRunner implements AgentRunner {
   ): Promise<void> {
     if (!this.client || !this.threadId) throw new Error('La session Codex n\'est pas démarrée.')
 
-    const { blocks, input } = buildUserInput(
+    const { blocks, input } = await buildUserInput(
       text,
       attachments,
       mentions,
@@ -1350,7 +1336,7 @@ export class CodexRunner implements AgentRunner {
   ): Promise<boolean> {
     if (!this.client || !this.threadId || !this.turnId) return false
 
-    const { blocks, input } = buildUserInput(
+    const { blocks, input } = await buildUserInput(
       text,
       attachments,
       mentions,
@@ -1447,7 +1433,7 @@ export class CodexRunner implements AgentRunner {
       this.skillRoots = roots
     } catch (err) {
       process.stderr.write(
-        `[codex ${this.conversationId}] bibliothèque de skills indisponible : ${err instanceof Error ? err.message : String(err)}\n`,
+        `[codex ${this.conversationId}] bibliothèque de skills indisponible : ${errorMessage(err)}\n`,
       )
     }
   }
@@ -1474,26 +1460,37 @@ export class CodexRunner implements AgentRunner {
     // file pendant que le tour interrompu se termine encore. Le garde-fou couvre le
     // cas où cette clôture ne vient jamais (approbation restée sans réponse, par
     // exemple) : sans lui, la conversation resterait occupée jusqu'à l'échéance
-    // d'inactivité et les messages suivants seraient mis en file pour rien.
-    this.clearInterruptWatchdog()
-    this.interruptWatchdog = setTimeout(() => {
+    // d'inactivité et les messages suivants seraient mis en file pour rien. Il clôt
+    // le tour comme `turn/completed` l'aurait fait : le fil web ne retombe que sur
+    // `turn.completed`, un simple passage à `idle` le laissait « en cours ».
+    this.turn.interrupted(() => {
       if (this.turnId !== interrupted) return
       this.turnId = null
-      this.interactions.expireAll()
+      this.markTurnCompleted(interrupted)
+      this.reportedErrorTurn = null
+      this.closeCutAnswers(undefined)
+      this.turn.complete({
+        stopReason: 'interrupted',
+        totals: { costUsd: 0, ...this.turnUsage.finish() },
+        background: this.runningSubAgentTools(),
+      })
       this.ctx.setStatus('idle')
-    }, INTERRUPT_GRACE_MS)
-    this.interruptWatchdog.unref()
+    })
   }
 
-  private clearInterruptWatchdog(): void {
-    if (this.interruptWatchdog) clearTimeout(this.interruptWatchdog)
-    this.interruptWatchdog = null
+  /** Les appels des sous-agents qui travaillent encore : ils survivent au tour. */
+  private runningSubAgentTools(): string[] {
+    return [...this.childThreads.values()].filter((agent) => agent.running).map((agent) => agent.toolId)
+  }
+
+  private markTurnCompleted(id: string): void {
+    this.completedTurns.add(id)
+    if (this.completedTurns.size > 64) this.completedTurns.delete(this.completedTurns.values().next().value!)
   }
 
   async stop(): Promise<void> {
     this.asyncQuestions.expireAll()
-    this.clearInterruptWatchdog()
-    this.interactions.expireAll()
+    this.turn.stop()
     this.client?.close()
     this.client = null
   }

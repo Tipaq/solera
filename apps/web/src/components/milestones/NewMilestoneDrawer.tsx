@@ -12,7 +12,7 @@ import {
   agentLine,
   gestureBlock,
   milestoneDescription,
-  milestoneHref,
+  milestoneSessionHref,
   primaryIntent,
   type MilestoneIntent,
 } from '../../lib/new-milestone'
@@ -122,7 +122,7 @@ function Composer({
             href:
               intent === 'note'
                 ? null
-                : milestoneHref(projectId, created.card, intent, {
+                : milestoneSessionHref(projectId, created.card, intent, {
                     brief: sent.text,
                     cards: joined.map((entry) => ({ number: entry.card.number, include: entry.include })),
                     links,

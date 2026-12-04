@@ -37,19 +37,6 @@ export function buildLoops(state: ChatState): ArmedLoop[] {
 }
 
 /**
- * L'ancienneté d'un réveil, à la maille où elle apprend quelque chose.
- *
- * Les unités s'écrivent pareil en français et en anglais, seule la phrase qui les
- * entoure est traduite.
- */
-export function formatAgo(ms: number): string {
-  const minutes = Math.floor(ms / 60_000)
-  if (minutes < 1) return '< 1 min'
-  if (minutes < 60) return `${minutes} min`
-  return `${Math.floor(minutes / 60)} h`
-}
-
-/**
  * La cadence en clair, pour les expressions que `/loop` produit.
  *
  * Volontairement partiel : `/loop` n'écrit que des pas et des valeurs fixes sur le

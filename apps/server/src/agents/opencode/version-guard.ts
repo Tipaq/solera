@@ -12,7 +12,7 @@ import { HttpError } from '../../http/errors.js'
  * la conversation reste muette, sans rien qui dise pourquoi. On refuse donc avant de
  * lancer le serveur, avec une raison lisible.
  */
-export const SUPPORTED_OPENCODE_MAJOR = 1
+const SUPPORTED_OPENCODE_MAJOR = 1
 
 const VERSION_TIMEOUT_MS = 5_000
 
@@ -63,7 +63,7 @@ async function readVersion(environment: EnvironmentProvider, binary: string): Pr
   }
 }
 
-export function opencodeVersion(environment: EnvironmentProvider, binary: string): Promise<string | null> {
+function opencodeVersion(environment: EnvironmentProvider, binary: string): Promise<string | null> {
   const key = fileKey(binary)
   // Le même chemin peut désigner deux binaires dans deux environnements.
   const slot = `${environmentKey(environment.environment)}:${binary}`

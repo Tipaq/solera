@@ -10,6 +10,7 @@ import { cards, conversationPaths, conversations, openDatabase, projects, runMig
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { EventLog } from '../src/events/event-log.js'
 import { touchedPaths } from '../src/events/touched-paths.js'
+import { gitVersionAtLeast } from '../src/git/exec.js'
 import { assessWorktree, branchFacts, defaultBase, listWorktrees, looseBranches, parseWorktreeList } from '../src/worktrees/assess.js'
 import { backfillCommandPaths } from '../src/worktrees/backfill.js'
 import { WorktreeCleanup } from '../src/worktrees/cleanup.js'
@@ -247,7 +248,9 @@ test('git antérieur à 2.40 : le non commité se juge par le stash entier, sans
   commitAll(pending, 'p')
   write(pending, 'README.md', 'base 2\n')
   assert.equal((await assess(repo, pending, legacy)).state, 'dirty')
-  assert.equal((await assess(repo, pending)).state, 'unmerged', 'le chemin moderne sait que la modification est déjà dans la base')
+  if (await gitVersionAtLeast(2, 40)) {
+    assert.equal((await assess(repo, pending)).state, 'unmerged', 'le chemin moderne sait que la modification est déjà dans la base')
+  } else t.diagnostic('git antérieur à 2.40 : le chemin moderne n’est pas vérifié ici')
 })
 
 test('introuvable : dossier disparu, entrée prunable', async (t) => {
@@ -448,7 +451,7 @@ test('nettoyer : plan puis exécution, arbre connu et arbre externe, branche et 
   const terminals = { underCwd: () => [] as string[], close: (id: string) => closed.push(id) } as unknown as TerminalManager
   const dropped: string[] = []
   const released: string[] = []
-  const cleanup = new WorktreeCleanup(db, dir, status, terminals, {
+  const cleanup = new WorktreeCleanup(db, join(dir, 'process-origins'), status, terminals, {
     dropCheckpoints: async (id) => { dropped.push(id) },
     releaseRunner: async (id) => { released.push(id); return true },
   })
@@ -520,7 +523,7 @@ test('nettoyer : un arbre que git refuse de retirer reste, et sa perte de commit
   const projectRow = db.select().from(projects).where(sqlEq(projects.id, 'project')).get()!
   const status = new WorktreeStatusService(db, new EventLog(db))
   const terminals = { underCwd: () => [] as string[], close: () => {} } as unknown as TerminalManager
-  const cleanup = new WorktreeCleanup(db, dir, status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
+  const cleanup = new WorktreeCleanup(db, join(dir, 'process-origins'), status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
 
   // Un commit que la base n'a pas, puis du non commité par-dessus : l'état dit « non
   // commité », mais le plan sait aussi que supprimer la branche perdrait le commit.
@@ -627,8 +630,10 @@ test('les branches distantes seules : sans locale, HEAD et base exclues, fusion 
   assert.equal(remote.head, git(repo, 'rev-parse', 'origin/distante'))
 })
 
+const aheadBehind = await gitVersionAtLeast(2, 41)
 for (const legacyGit of [false, true]) {
-  test(`les faits d'une branche sans arbre : date, avance, retard, trois derniers commits${legacyGit ? ' (git antérieur à 2.41)' : ''}`, async (t) => {
+  const skip = !legacyGit && !aheadBehind && '`%(ahead-behind)` demande git 2.41'
+  test(`les faits d'une branche sans arbre : date, avance, retard, trois derniers commits${legacyGit ? ' (git antérieur à 2.41)' : ''}`, { skip }, async (t) => {
     const { repo } = withRemote(t)
     const branches = await looseBranches(repo, 'main', new Set(['main']))
     const facts = await branchFacts(repo, 'main', branches, { legacyGit })
@@ -814,7 +819,7 @@ test('le service rend la liste sans attendre les tailles, puis la complète ; le
   assert.deepEqual(disk.read(vanished), { bytes: null, pending: true })
 
   const terminals = { underCwd: () => [] as string[], close: () => {} } as unknown as TerminalManager
-  const cleanup = new WorktreeCleanup(db, dir, status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
+  const cleanup = new WorktreeCleanup(db, join(dir, 'process-origins'), status, terminals, { dropCheckpoints: async () => {}, releaseRunner: async () => true })
   await cleanup.run(projectRow, { path: heavy, deleteBranch: false, stopServices: false })
   assert.deepEqual(disk.read(heavy), { bytes: null, pending: true }, 'un arbre nettoyé se remesure s\'il revient au même chemin')
   await disk.idle()

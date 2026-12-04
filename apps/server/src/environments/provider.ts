@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { IPty } from 'node-pty'
-import { environmentKey, type ExecutionEnvironment } from '@solera/protocol'
+import { environmentKey, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { HttpError } from '../http/errors.js'
 
 /**
@@ -62,8 +62,27 @@ export interface EnvironmentProvider {
    * `onLog`. Absent : il n'y a rien à démarrer.
    */
   open?(onLog?: (line: string) => void): Promise<void>
+  /**
+   * Les pièces jointes d'un message, rendues lisibles de l'intérieur, chemins compris.
+   * Pour qui ne monte pas leur dossier, qui mêle tous les projets : le confinement et
+   * le conteneur éphémère en copient chacune. Absent : `pathInside` suffit.
+   */
+  shareAttachments?<T extends SharedAttachment>(attachments: T[]): Promise<T[]>
+  /**
+   * Les ports que l'environnement sert à lui seul sur la boucle locale de l'hôte :
+   * l'aperçu web d'une session confinée dans un dev container (#145). Absent : aucun.
+   */
+  forwardedPorts?(): ForwardedPortDto[]
   /** Libère ce que l'environnement tient pour Solera. Sans effet sur l'hôte. */
   close(): Promise<void>
+}
+
+/** Ce que `shareAttachments` lit d'une pièce jointe. */
+export interface SharedAttachment {
+  id: string
+  filename: string
+  path: string
+  inlineImage: boolean
 }
 
 export interface SpawnRequest {

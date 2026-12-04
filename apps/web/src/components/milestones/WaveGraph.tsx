@@ -1,17 +1,19 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { CardInfoButton } from '../cards/CardInfoButton'
-import { STATE_DOT } from '../gantt/tones'
+import { CARD_DOT } from '../board/columns'
 import { chainOf } from '../gantt/scale'
 import { cardDestinationHref } from '../../lib/card-destination'
 import { awaitsMe, cardState, isLate, isOpen, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
-import { formatDay } from '../../lib/dates'
+import { formatDay } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { layersOf, waveProgress, wavesOf } from '../../lib/milestone-model'
 import { STATE_NODE } from './tones'
+import { useElementSize } from '../../lib/element-size'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Largeur minimale d'une colonne : en dessous, le titre ne tient plus sur deux lignes. */
 const MIN_COL = 160
@@ -50,17 +52,8 @@ export function WaveGraph({
 }) {
   const t = useTranslate()
   const box = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
+  const { width } = useElementSize(box)
   const [hovered, setHovered] = useState<string | null>(null)
-  useLayoutEffect(() => {
-    const element = box.current
-    if (!element) return
-    const measure = () => setWidth(element.clientWidth)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
 
   const waves = useMemo(() => wavesOf(cards), [cards])
   const shown = useMemo(() => waves.flat(), [waves])
@@ -148,7 +141,7 @@ function WaveHead({ index, wave, concurrency }: { index: number; wave: readonly 
       </div>
       <span aria-hidden className="flex gap-0.5">
         {wave.map((card) => (
-          <span key={card.id} className={cx('h-1 flex-1 rounded-full', STATE_DOT[cardState(card)])} />
+          <span key={card.id} className={cx('h-1 flex-1 rounded-full', CARD_DOT[cardState(card)])} />
         ))}
       </span>
     </div>
@@ -217,13 +210,11 @@ function WaveNode({
           aria-hidden
           className={cx(
             'mt-1.5 size-2 shrink-0 rounded-full',
-            asking ? 'bg-caution' : STATE_DOT[state],
+            asking ? 'bg-caution' : CARD_DOT[state],
             !asking && state === 'running' && 'animate-pulse',
           )}
         />
-        <span className="line-clamp-2 min-w-0 flex-1 text-ink">
-          <span className="text-xs text-ink-faint tabular-nums">#{card.number}</span> {card.title}
-        </span>
+        <CardLabel wrap number={card.number} title={card.title} className="line-clamp-2 min-w-0 flex-1 text-ink" />
         <CardInfoButton card={card} className="-mt-0.5 -mr-1" />
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-faint">

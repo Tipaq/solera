@@ -85,13 +85,18 @@ async function harness(t: TestContext, as: 'owner' | 'other' = 'owner', splitCar
   registerConversationRoutes(app, ctx, log, sessions, {} as AgentRegistry, {} as AttachmentStore, {} as WebhookService)
   t.after(() => app.close())
 
+  /**
+   * L'appel de l'outil, traité tout de suite. Un brouillon attend un clic : sa ligne est
+   * écrite, et c'est son id que la route décide. Deux appels peuvent tomber dans la même
+   * milliseconde : on retrouve la ligne née de l'appel plutôt que la plus récente.
+   */
   const propose = async (payload: Record<string, unknown>) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({ id, projectId: 'project', conversationId: 'session', kind: 'propose_cards', payload: JSON.stringify(payload), createdAt: Date.now() })
-      .run()
-    await requests.sweep()
-    return { id, row: db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()! }
+    const ids = () => db.select({ id: agentRequests.id }).from(agentRequests)
+      .where(and(eq(agentRequests.conversationId, 'session'), eq(agentRequests.kind, 'propose_cards'))).all().map((r) => r.id)
+    const before = new Set(ids())
+    const outcome = await requests.perform({ conversationId: 'session', projectId: 'project', userId: null }, 'propose_cards', payload)
+    const id = ids().find((candidate) => !before.has(candidate))!
+    return { id, ...outcome, row: db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()! }
   }
 
   const decide = (requestId: string, body: { decision: 'created'; draft: CardDraft } | { decision: 'refused' }) =>
@@ -116,7 +121,7 @@ test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leur
   const existing = card('Le serveur MCP existant')
   const neighbour = card('Une carte voisine')
 
-  const { id, row } = await propose({
+  const { id, text, isError } = await propose({
     milestone: { title: 'Découper en cartes', description: 'La cible.' },
     cards: [
       { key: 'api', title: 'Le protocole', description: 'Le schéma.', subtasks: ['Le type', 'Le fold'], blocked_by: [existing.number] },
@@ -124,8 +129,8 @@ test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leur
       { key: 'doc', title: 'Une doc de trop', after: ['ui'] },
     ],
   })
-  assert.equal(row.isError, false, row.result ?? '')
-  assert.match(row.result ?? '', /Rien n'est créé/)
+  assert.equal(isError, false, text)
+  assert.match(text, /Rien n'est créé/)
   assert.equal(allCards().length, 2)
 
   // La personne renomme une carte et en retire une, comme le bloc le permet.
@@ -175,8 +180,8 @@ test('un nouveau brouillon remplace celui qui attendait', async (t) => {
   const { propose, decide, journal, proposed } = await harness(t)
   const first = await propose({ cards: [{ title: 'Une' }] })
   const second = await propose({ cards: [{ title: 'Une' }, { title: 'Deux', after: ['1'] }] })
-  assert.equal(second.row.isError, false, second.row.result ?? '')
-  assert.match(second.row.result ?? '', /remplace le précédent/)
+  assert.equal(second.isError, false, second.text)
+  assert.match(second.text, /remplace le précédent/)
 
   const superseded = journal().find((e) => e.type === 'card_draft.resolved' && e.requestId === first.id)
   assert.ok(superseded && superseded.type === 'card_draft.resolved')
@@ -190,16 +195,16 @@ test('au dépôt, une boucle, une clé inconnue ou une parente close sont refus�
   const closed = card('Finie', 'done')
 
   const cycle = await propose({ cards: [{ key: 'a', title: 'A', after: ['b'] }, { key: 'b', title: 'B', after: ['a'] }] })
-  assert.equal(cycle.row.isError, true)
-  assert.match(cycle.row.result ?? '', /en boucle/)
+  assert.equal(cycle.isError, true)
+  assert.match(cycle.text, /en boucle/)
   // Refusé d'entrée, il ne tient pas la place d'un brouillon en attente.
   assert.notEqual(cycle.row.resolvedAt, null)
 
   const unknown = await propose({ cards: [{ key: 'a', title: 'A', after: ['z'] }] })
-  assert.match(unknown.row.result ?? '', /n'est pas une clé du brouillon/)
+  assert.match(unknown.text, /n'est pas une clé du brouillon/)
 
   const parent = await propose({ parent: closed.number, cards: [{ title: 'A' }] })
-  assert.match(parent.row.result ?? '', /est close/)
+  assert.match(parent.text, /est close/)
 })
 
 test('lancé depuis une carte, le brouillon la propose comme parente', async (t) => {

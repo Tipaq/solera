@@ -1,6 +1,6 @@
 import { ChevronLeft, FileText, History, Layers, Link2, ListTree, Unlink, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { IconButton, TooltipButton, cx } from '@solera/ui'
+import { EmptyLine, IconButton, cx } from '@solera/ui'
 import type { VaultNoteFactsDto, VaultNoteHistoryDto, VaultTreeDto } from '@solera/protocol'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { setPanelExpanded, setPanelOpen, setDockedPanelWidth, setPanelWidth, restorePanelWidth } from '../../lib/panel'
@@ -9,6 +9,7 @@ import { resizeHandle } from '../../lib/resize-handle'
 import { useMediaQuery } from '../../lib/viewport'
 import { PanelFocus } from '../PanelFocus'
 import { HeaderBand } from '../HeaderBand'
+import { PanelTabButton } from '../panel/PanelTabButton'
 import { NoteTree } from './NoteTree'
 
 /**
@@ -189,17 +190,17 @@ function ViewBar({ band, closable, tab, facts }: {
   const t = useTranslate()
   const views = (
     <>
-      <Tab icon={<ListTree size={15} />} label={t('vault.panel.notes')} keepLabel={!band}
+      <PanelTabButton fold="narrow" icon={<ListTree size={15} />} label={t('vault.panel.notes')} keepLabel={!band}
         active={tab === 'notes'} onSelect={() => setVaultPanelTab('notes')} />
-      <Tab icon={<Layers size={15} />} label={t('vault.panel.rapprochements')} keepLabel={!band}
+      <PanelTabButton fold="narrow" icon={<Layers size={15} />} label={t('vault.panel.rapprochements')} keepLabel={!band}
         active={tab === 'rapprochements'} onSelect={() => setVaultPanelTab('rapprochements')} />
       {/* Le décompte est celui des liens entrants : c'est le fait, et il ne se replie
           jamais — une note citée quatre fois doit le dire même l'onglet fermé. */}
-      <Tab icon={<Link2 size={15} />} label={t('vault.panel.links')} keepLabel={!band}
+      <PanelTabButton fold="narrow" icon={<Link2 size={15} />} label={t('vault.panel.links')} keepLabel={!band}
         badge={facts?.incoming.length ?? 0}
-        announce={t(`vault.panel.links.badge.${pluralOf(facts?.incoming.length ?? 0)}`, { count: String(facts?.incoming.length ?? 0) })}
+        badgeLabel={t(`vault.panel.links.badge.${pluralOf(facts?.incoming.length ?? 0)}`, { count: String(facts?.incoming.length ?? 0) })}
         active={tab === 'links'} onSelect={() => setVaultPanelTab('links')} />
-      <Tab icon={<History size={15} />} label={t('vault.panel.history')} keepLabel={!band}
+      <PanelTabButton fold="narrow" icon={<History size={15} />} label={t('vault.panel.history')} keepLabel={!band}
         active={tab === 'history'} onSelect={() => setVaultPanelTab('history')} />
     </>
   )
@@ -221,51 +222,6 @@ function ViewBar({ band, closable, tab, facts }: {
       <div className={inner}>{views}</div>
       {close}
     </div>
-  )
-}
-
-/**
- * Même bouton que la bande du Travail, et même règle : les noms tombent **tous
- * ensemble** sous 30 rem. À 20 rem le panneau du Savoir est donc une rangée d'icônes,
- * ce qui rend l'icône de chaque vue décisive.
- */
-function Tab({ icon, label, active, badge = 0, keepLabel = false, announce, onSelect }: {
-  icon: React.ReactNode
-  label: string
-  active: boolean
-  badge?: number
-  keepLabel?: boolean
-  /**
-   * Ce que le décompte **dit**, quand « en cours » serait faux.
-   *
-   * Le panneau du Travail compte des choses qui tournent ; celui du Savoir compte des
-   * liens entrants, qui ne tournent pas. Un seul gabarit pour les deux aurait fait
-   * annoncer « Liens, 5 en cours » à un lecteur d'écran.
-   */
-  announce?: string
-  onSelect: () => void
-}) {
-  const t = useTranslate()
-  return (
-    <TooltipButton
-      type="button"
-      onClick={onSelect}
-      aria-pressed={active}
-      aria-label={badge > 0 ? (announce ?? t('panel.tab.badge', { label, count: badge })) : label}
-      title={label}
-      className={cx(
-        'flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors md:h-8 md:min-w-0 pointer-coarse:h-11 pointer-coarse:min-w-11',
-        active ? 'bg-accent-wash text-ink' : 'text-ink-faint hover:text-ink',
-      )}
-    >
-      <span className="shrink-0">{icon}</span>
-      <span className={cx(keepLabel && active ? null : '@max-[30rem]:hidden')}>{label}</span>
-      {badge > 0 ? (
-        <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-accent text-micro font-semibold text-accent-ink">
-          {badge}
-        </span>
-      ) : null}
-    </TooltipButton>
   )
 }
 
@@ -306,7 +262,7 @@ function LinksPane({ facts, onOpenNote }: {
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-safe">
       <Section label={t('vault.links.incoming', { count: facts.incoming.length })}>
         {facts.incoming.length === 0 ? (
-          <Empty>{t('vault.links.noIncoming')}</Empty>
+          <li><EmptyLine className="px-2 py-1.5">{t('vault.links.noIncoming')}</EmptyLine></li>
         ) : (
           facts.incoming.map((link, index) => (
             <li key={`${link.path}:${link.line}:${index}`}>
@@ -326,7 +282,7 @@ function LinksPane({ facts, onOpenNote }: {
 
       <Section label={t('vault.links.outgoing', { count: facts.outgoing.length })}>
         {facts.outgoing.length === 0 ? (
-          <Empty>{t('vault.links.noOutgoing')}</Empty>
+          <li><EmptyLine className="px-2 py-1.5">{t('vault.links.noOutgoing')}</EmptyLine></li>
         ) : (
           facts.outgoing.map((link, index) => (
             <li key={`${link.target}:${link.line}:${index}`}>
@@ -373,7 +329,7 @@ function HistoryPane({ history }: { history: VaultNoteHistoryDto | undefined }) 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 pb-safe">
       {!history.versioned ? (
-        <Empty>{t('vault.history.unversioned')}</Empty>
+        <EmptyLine className="px-2 py-1.5">{t('vault.history.unversioned')}</EmptyLine>
       ) : (
         <>
           {history.uncommitted ? (
@@ -382,7 +338,7 @@ function HistoryPane({ history }: { history: VaultNoteHistoryDto | undefined }) 
             </p>
           ) : null}
           {history.revisions.length === 0 ? (
-            <Empty>{t('vault.history.empty')}</Empty>
+            <EmptyLine className="px-2 py-1.5">{t('vault.history.empty')}</EmptyLine>
           ) : (
             <ul>
               {history.revisions.map((revision) => (
@@ -419,8 +375,4 @@ function Section({ label, children }: { label: string; children: React.ReactNode
       <ul>{children}</ul>
     </section>
   )
-}
-
-function Empty({ children }: { children: React.ReactNode }) {
-  return <li className="px-2 py-1.5 text-sm text-ink-faint">{children}</li>
 }

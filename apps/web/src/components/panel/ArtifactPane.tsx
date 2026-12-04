@@ -1,15 +1,13 @@
-import { Download, Loader, Share2, X } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
+import { Download, Share2, X } from 'lucide-react'
 import { useState } from 'react'
-import { Banner, Button, PanelToolbar, cx, panelGestureClass } from '@solera/ui'
+import { Banner, Button, IconButton, InlineLoading, PanelToolbar } from '@solera/ui'
 import { closeArtifact, isTextArtifact, useArtifactPane } from '../../lib/artifact-pane'
-import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact } from '../../lib/artifacts'
+import { canShareFiles, downloadArtifact, isImageArtifact, shareArtifact, useArtifactText } from '../../lib/artifacts'
 import { htmlArtifactDocument, HTML_SANDBOX, renderKindOf, svgDataUrl } from '../../lib/artifact-render'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
 import { MermaidDiagram } from '../chat/MermaidDiagram'
-import { iconToolClass } from '../toolbar/OneLineToolbar'
 
 /** Au-delà, le texte ne se lit plus dans un panneau : on propose de l'enregistrer. */
 const TEXT_LIMIT = 512 * 1024
@@ -27,17 +25,7 @@ export function ArtifactPane({ scope }: { scope: string }) {
   const [failed, setFailed] = useState<'save' | 'share' | null>(null)
   const kind = artifact ? renderKindOf(artifact) : 'none'
   const text = artifact !== null && (isTextArtifact(artifact) || kind !== 'none') && artifact.sizeBytes <= TEXT_LIMIT
-  const content = useQuery({
-    queryKey: ['artifact-text', artifact?.id],
-    queryFn: async () => {
-      const response = await fetch(artifact?.url ?? '', { credentials: 'same-origin' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return response.text()
-    },
-    enabled: text,
-    staleTime: Infinity,
-    retry: false,
-  })
+  const content = useArtifactText(artifact, text)
   if (!artifact) return null
 
   const image = isImageArtifact(artifact)
@@ -74,15 +62,9 @@ export function ArtifactPane({ scope }: { scope: string }) {
             {t('artifact.share')}
           </Button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => closeArtifact(scope)}
-          title={t('artifact.close')}
-          aria-label={t('artifact.close')}
-          className={cx(panelGestureClass, 'shrink-0', iconToolClass)}
-        >
+        <IconButton type="button" size="tool" label={t('artifact.close')} onClick={() => closeArtifact(scope)}>
           <X size={15} />
-        </button>
+        </IconButton>
       </PanelToolbar>
 
       {failed ? <Banner>{t(failed === 'share' ? 'artifact.shareFailed' : 'artifact.saveFailed')}</Banner> : null}
@@ -95,10 +77,7 @@ export function ArtifactPane({ scope }: { scope: string }) {
           <iframe src={artifact.url} title={artifact.filename} className="min-h-0 w-full flex-1 border-0 bg-white" />
         ) : text ? (
           content.isPending ? (
-            <p className="flex items-center gap-1.5 px-4 py-3 text-xs text-ink-faint">
-              <Loader size={11} className="animate-spin" />
-              {t('artifact.loading')}
-            </p>
+            <InlineLoading className="px-4 py-3">{t('artifact.loading')}</InlineLoading>
           ) : content.error ? (
             <div className="p-3"><Banner>{t('artifact.loadFailed')}</Banner></div>
           ) : kind === 'markdown' ? (

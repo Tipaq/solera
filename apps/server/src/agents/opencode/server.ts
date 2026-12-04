@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import type { Config, Event } from '@solera/opencode-bindings'
 import type { EnvironmentProvider } from '../../environments/provider.js'
 import { assertSupportedOpencode } from './version-guard.js'
+import { StderrTail } from '../stderr-tail.js'
 
 /**
  * Un `opencode serve` et le client HTTP qui lui parle.
@@ -24,7 +25,7 @@ const REQUEST_TIMEOUT_MS = 30_000
 const MAX_STREAM_RETRIES = 5
 
 /** Conserve le statut HTTP : un refus d'opencode n'est pas une panne de transport. */
-export class OpencodeHttpError extends Error {
+class OpencodeHttpError extends Error {
   constructor(message: string, readonly status: number, readonly body: unknown) {
     super(message)
     this.name = 'OpencodeHttpError'
@@ -50,8 +51,11 @@ export interface OpencodeServerOptions {
    * à l'appelant de relire l'état qu'il suit.
    */
   onReconnect?: () => void
-  /** Mort du process, ou flux définitivement perdu, hors d'un `close()` demandé. */
-  onExit?: (code: number | null) => void
+  /**
+   * Mort du process, ou flux définitivement perdu, hors d'un `close()` demandé, avec la
+   * fin de ce que le process a écrit sur stderr.
+   */
+  onExit?: (code: number | null, stderrTail: string) => void
 }
 
 export class OpencodeServer {
@@ -60,6 +64,7 @@ export class OpencodeServer {
   private connection = new AbortController()
   /** Rebranchement demandé par `reloadInstance`, à résoudre au premier événement reçu. */
   private restart: (() => void) | null = null
+  private readonly stderrTail = new StderrTail()
 
   private constructor(
     private readonly child: ChildProcessWithoutNullStreams,
@@ -112,12 +117,14 @@ export class OpencodeServer {
     }
 
     // Passé l'annonce, la sortie n'est plus qu'un diagnostic.
-    const relay = (chunk: Buffer) => process.stderr.write(`[opencode] ${chunk.toString()}`)
-    child.stdout.on('data', relay)
-    child.stderr.on('data', relay)
-
     const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`
     const server = new OpencodeServer(child, baseUrl, authorization, options, reach)
+    const relay = (chunk: Buffer) => process.stderr.write(`[opencode] ${chunk.toString()}`)
+    child.stdout.on('data', relay)
+    child.stderr.on('data', (chunk: Buffer) => {
+      server.stderrTail.push(chunk.toString())
+      relay(chunk)
+    })
     child.on('exit', (code) => server.fail(code))
     child.on('error', () => server.fail(null))
 
@@ -138,7 +145,7 @@ export class OpencodeServer {
     this.connection.abort()
     this.child.kill()
     this.reach.close()
-    this.options.onExit?.(code)
+    this.options.onExit?.(code, this.stderrTail.toString())
   }
 
   /**

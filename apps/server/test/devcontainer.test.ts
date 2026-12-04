@@ -13,11 +13,10 @@ import Fastify from 'fastify'
 import { DEVCONTAINER_CONFINED_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT, HOST_ENVIRONMENT, type ProjectDevcontainerDto } from '@solera/protocol'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config, type Paths } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
-import type { Paths } from '../src/config.js'
 import { AGENTS_MOUNT, ContainerAgents, linuxPackage } from '../src/environments/devcontainer/agents.js'
 import { Devcontainers, parseEnv, targetArch, unreachableAdvice } from '../src/environments/devcontainer/containers.js'
 import { DevcontainerEnvironment, type RunningContainer } from '../src/environments/devcontainer/environment.js'
@@ -295,7 +294,7 @@ test("le dev container n'est proposé qu'à un projet qui a un devcontainer.json
   const workspace = join(dir, 'workspace')
   await mkdir(workspace)
   db.insert(projects).values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
-  const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths))
+  const environments = new Environments(db, new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths))
 
   assert.equal(environments.hasDevcontainer('p'), false)
   assert.equal(environments.choices('p').some((choice) => choice.where === 'devcontainer'), false)
@@ -328,7 +327,7 @@ async function projectDatabase(t: TestContext) {
 
 test('un projet sans .devcontainer a le dev container que Solera lui garde, et celui du dépôt prévaut', async (t) => {
   const { dir, db, workspace } = await projectDatabase(t)
-  const devcontainers = new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths)
+  const devcontainers = new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths)
   const environments = new Environments(db, devcontainers)
   const project = { id: 'p', workspacePath: workspace }
 
@@ -390,7 +389,7 @@ test('les réglages du projet créent, lisent et retirent le devcontainer.json g
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  registerProjectRoutes(app, { db, config: { paths: { data: dir } } as Config }, {} as AttachmentStore, {} as CloneJobs, {} as TerminalManager)
+  registerProjectRoutes(app, { db, config: { paths: dataPaths(dir) } as Config }, {} as AttachmentStore, {} as CloneJobs, {} as TerminalManager)
   t.after(() => app.close())
   await writeFile(join(workspace, 'go.mod'), 'module x\n')
 

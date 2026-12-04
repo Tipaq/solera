@@ -1,5 +1,3 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import { X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -16,7 +14,8 @@ import { conversationPath } from '../../lib/conversation-route'
 import { useTranslate } from '../../lib/i18n'
 import { useProjects } from '../../lib/projects'
 import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
-import { Banner, Button, ChoiceList, IconButton, Select } from '@solera/ui'
+import { Banner, Button, ChoiceList, Dialog, DialogBody, DialogClose, DialogFooter, Select } from '@solera/ui'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Continuer la conversation avec un autre CLI.
@@ -109,7 +108,7 @@ export function HandoffDialog({
         config: { ...effective, model: resolvedModel } as AgentConfig,
         budgetTokens: budget,
       })
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
       onOpenChange(false)
       navigate(conversationPath(created))
     } catch (err) {
@@ -120,64 +119,54 @@ export function HandoffDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content className="surface fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col rounded-t-xl border border-line shadow-pop sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[min(560px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl">
-          <header className="flex items-center justify-between border-b border-line px-5 py-4">
-            <Dialog.Title className="text-heading font-semibold">
-              {t('conversation.handoff.title')}
-            </Dialog.Title>
-            <Dialog.Close asChild>
-              <IconButton label={t('common.close')}><X size={18} /></IconButton>
-            </Dialog.Close>
-          </header>
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4">
-            <Dialog.Description className="text-sm text-ink-soft">
-              {t('conversation.handoff.description', { agent: AGENT_LABELS[source.agent] })}
-            </Dialog.Description>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('conversation.handoff.title')}
+      description={t('conversation.handoff.description', { agent: AGENT_LABELS[source.agent] })}
+      width="form"
+      dismissible={!busy}
+    >
+      <DialogBody className="gap-3">
+        <ChoiceList
+          label={t('conversation.handoff.agent')}
+          value={agent}
+          options={agentOptions}
+          onChange={(value) => {
+            setChosen(value)
+            setConfig(null)
+          }}
+        />
+        {blocked ? <Banner>{blocked}</Banner> : null}
 
-            <ChoiceList
-              label={t('conversation.handoff.agent')}
-              value={agent}
-              options={agentOptions}
-              onChange={(value) => {
-                setChosen(value)
-                setConfig(null)
-              }}
-            />
-            {blocked ? <Banner>{blocked}</Banner> : null}
+        <Select
+          label={t('composer.setting.model')}
+          value={resolvedModel}
+          options={modelOptions}
+          placeholder={modelsPending ? t('conversation.handoff.modelsLoading') : undefined}
+          disabled={modelOptions.length === 0 || blocked !== null}
+          onChange={(model) => setConfig({ ...effective, model } as AgentConfig)}
+        />
 
-            <Select
-              label={t('composer.setting.model')}
-              value={resolvedModel}
-              options={modelOptions}
-              placeholder={modelsPending ? t('conversation.handoff.modelsLoading') : undefined}
-              disabled={modelOptions.length === 0 || blocked !== null}
-              onChange={(model) => setConfig({ ...effective, model } as AgentConfig)}
-            />
+        <Select
+          label={t('conversation.handoff.budget.label')}
+          value={String(budget)}
+          options={budgetOptions}
+          onChange={(value) => setBudget(Number(value))}
+        />
+        <p className="text-xs text-ink-faint">{t('conversation.handoff.budget.hint')}</p>
 
-            <Select
-              label={t('conversation.handoff.budget.label')}
-              value={String(budget)}
-              options={budgetOptions}
-              onChange={(value) => setBudget(Number(value))}
-            />
-            <p className="text-xs text-ink-faint">{t('conversation.handoff.budget.hint')}</p>
+        {error ? <Banner tone="critical">{error}</Banner> : null}
 
-            {error ? <Banner tone="critical">{error}</Banner> : null}
-
-          </div>
-          <footer className="flex justify-end gap-2 border-t border-line px-5 py-4">
-            <Dialog.Close asChild>
-              <Button variant="ghost">{t('dialog.cancel')}</Button>
-            </Dialog.Close>
-            <Button variant="primary" disabled={busy || blocked !== null} onClick={() => void confirm()}>
-              {busy ? t('conversation.handoff.running') : t('conversation.handoff.action', { agent: AGENT_LABELS[agent] })}
-            </Button>
-          </footer>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="ghost">{t('dialog.cancel')}</Button>
+        </DialogClose>
+        <Button variant="primary" disabled={busy || blocked !== null} onClick={() => void confirm()}>
+          {busy ? t('conversation.handoff.running') : t('conversation.handoff.action', { agent: AGENT_LABELS[agent] })}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   )
 }

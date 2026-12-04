@@ -1,3 +1,4 @@
+import { errorMessage } from './text.js'
 import { extractArticle } from './web-article.js'
 
 /**
@@ -10,7 +11,7 @@ process.once('message', (message: { bytes: Uint8Array; url: string }) => {
   try {
     reply = { article: extractArticle(new TextDecoder().decode(message.bytes), message.url) }
   } catch (err) {
-    reply = { error: err instanceof Error ? err.message : String(err) }
+    reply = { error: errorMessage(err) }
   }
   process.send?.(reply, () => process.exit(0))
 })

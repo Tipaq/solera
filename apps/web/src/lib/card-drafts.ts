@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
+import { readJson, storage } from './storage'
 
-export interface CardDraft {
+export interface ComposerCardDraft {
   title: string
   description: string
 }
@@ -16,22 +17,16 @@ function createDraftStore<T>(prefix: string, valid: (value: unknown) => value is
 
   function read(key: string): T | null {
     if (!drafts.has(key)) {
-      let draft: T | null = null
-      try {
-        const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null')
-        if (valid(value)) draft = value
-      } catch { /* Le brouillon reste en mémoire si le stockage est indisponible. */ }
-      drafts.set(key, draft)
+      const value = readJson(storage.session.get(key))
+      drafts.set(key, valid(value) ? value : null)
     }
     return drafts.get(key) ?? null
   }
 
   function write(key: string, draft: T | null): void {
     drafts.set(key, draft)
-    try {
-      if (draft) sessionStorage.setItem(key, JSON.stringify(draft))
-      else sessionStorage.removeItem(key)
-    } catch { /* La fermeture du panneau reste sans perte dans cet onglet. */ }
+    // Stockage refusé : la fermeture du panneau reste sans perte dans cet onglet.
+    storage.session.set(key, draft ? JSON.stringify(draft) : null)
     for (const notify of listeners) notify()
   }
 
@@ -52,7 +47,7 @@ function createDraftStore<T>(prefix: string, valid: (value: unknown) => value is
   }
 }
 
-export const useCardDraft = createDraftStore<CardDraft>('solera.cardDraft', (value): value is CardDraft =>
+export const useCardDraft = createDraftStore<ComposerCardDraft>('solera.cardDraft', (value): value is ComposerCardDraft =>
   typeof value === 'object' && value !== null && 'title' in value && 'description' in value &&
   typeof value.title === 'string' && typeof value.description === 'string',
 )

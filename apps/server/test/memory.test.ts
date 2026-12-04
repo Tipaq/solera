@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,9 +8,10 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { ProjectMemoryDto } from '@solera/protocol'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerMemoryRoutes } from '../src/http/routes/memory.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 import {
   claudeNativeMemoryDir,
   ensureProjectMemory,
@@ -45,20 +45,12 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
   })
   registerErrorHandler(app)
-  registerMemoryRoutes(app, { db, config: { paths: { data: dir, memory: root } } as Config })
+  registerMemoryRoutes(app, { db, config: { paths: { ...dataPaths(dir), memory: root } } as Config })
   t.after(() => app.close())
 
   const memoryDir = projectMemoryDir(root, 'project')
-  const mcp = (name: string, args: object = {}) => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'c', SOLERA_MCP_MEMORY: memoryDir },
-      encoding: 'utf8', timeout: 10000,
-      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n',
-    })
-    assert.equal(run.status, 0, run.stderr)
-    const result = JSON.parse(run.stdout).result as { content: { text: string }[]; isError?: boolean }
-    return { ...result, text: result.content[0]!.text }
-  }
+  const session = await sessionMcp(t, db, dbPath, sessionScope({ projectId: 'project', conversationId: 'c', memoryDir }))
+  const mcp = (name: string, args: object = {}) => session.call(name, args)
   const memory = async () => (await app.inject({ url: '/api/projects/project/memory' })).json<ProjectMemoryDto>()
 
   return { root, workspace, memoryDir, app, mcp, memory }
@@ -114,10 +106,10 @@ test('outils MCP : Codex lit, écrit et retire des notes, l’index suit', async
   const { memoryDir, mcp, memory } = await harness(t)
   await memory()
 
-  assert.match(mcp('read_memory').text, /Mémoire vide/)
-  assert.equal(mcp('write_memory', { file: '../evil.md', content: 'x' }).isError, true)
+  assert.match((await mcp('read_memory')).text, /Mémoire vide/)
+  assert.equal((await mcp('write_memory', { file: '../evil.md', content: 'x' })).isError, true)
 
-  const written = mcp('write_memory', { file: 'port-du-serveur.md', content: NOTE })
+  const written = await mcp('write_memory', { file: 'port-du-serveur.md', content: NOTE })
   assert.equal(written.isError, undefined)
   assert.match(written.text, /ajoutée à MEMORY\.md/)
   assert.equal(
@@ -125,13 +117,13 @@ test('outils MCP : Codex lit, écrit et retire des notes, l’index suit', async
     '- [port-du-serveur](port-du-serveur.md) — Le serveur de dev écoute sur 4242\n',
   )
   // Réécrire une note déjà indexée ne double pas sa ligne.
-  mcp('write_memory', { file: 'port-du-serveur.md', content: NOTE.replace('4242.', '4243.') })
+  await mcp('write_memory', { file: 'port-du-serveur.md', content: NOTE.replace('4242.', '4243.') })
   assert.equal((await readFile(join(memoryDir, 'MEMORY.md'), 'utf8')).split('\n').filter(Boolean).length, 1)
-  assert.match(mcp('read_memory', { file: 'port-du-serveur.md' }).text, /4243/)
-  assert.match(mcp('read_memory').text, /Notes : port-du-serveur\.md/)
+  assert.match((await mcp('read_memory', { file: 'port-du-serveur.md' })).text, /4243/)
+  assert.match((await mcp('read_memory')).text, /Notes : port-du-serveur\.md/)
 
-  assert.equal(mcp('delete_memory', { file: 'port-du-serveur.md' }).isError, undefined)
-  assert.equal(mcp('delete_memory', { file: 'port-du-serveur.md' }).isError, true)
+  assert.equal((await mcp('write_memory', { file: 'port-du-serveur.md', delete: true })).isError, undefined)
+  assert.equal((await mcp('write_memory', { file: 'port-du-serveur.md', delete: true })).isError, true)
   assert.equal((await readFile(join(memoryDir, 'MEMORY.md'), 'utf8')).trim(), '')
 })
 

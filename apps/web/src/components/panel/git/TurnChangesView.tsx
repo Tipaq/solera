@@ -1,12 +1,12 @@
-import { Loader, Undo2, X } from 'lucide-react'
+import { Undo2, X } from 'lucide-react'
 import { useMemo } from 'react'
 import type { CheckpointFile } from '@solera/protocol'
 import type { EditedFile, TurnCheckpoint } from '../../../lib/chat-fold'
 import { openerLabel, sumLines, useCheckpointFileDiff } from '../../../lib/checkpoints'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { pluralOf, useTranslate } from '../../../lib/i18n'
-import { Banner, Button, IconButton } from '@solera/ui'
-import { FileDiffBody, FileRow, SectionTitle } from '../diff-parts'
+import { Banner, Button, EmptyLine, IconButton, InlineLoading, PanelEmpty } from '@solera/ui'
+import { FileDiffBody, FileRow, DiffSectionTitle } from '../diff-parts'
 
 /**
  * Les changements d'un seul tour, dans la vue Git.
@@ -65,9 +65,9 @@ export function TurnChangesView({
         ) : null}
       </div>
 
-      <SectionTitle>
-        {t(pluralOf(count) === 'one' ? 'git.commit.filesOne' : 'git.commit.files', { count, added, removed })}
-      </SectionTitle>
+      <DiffSectionTitle>
+        {t(`git.commit.files.${pluralOf(count)}`, { count, added, removed })}
+      </DiffSectionTitle>
 
       {checkpoint.excluded > 0 || checkpoint.truncated ? (
         <p className="border-b border-line/60 px-2.5 py-1.5 text-meta text-ink-faint">
@@ -83,7 +83,7 @@ export function TurnChangesView({
         </p>
       ) : null}
 
-      {count === 0 ? <p className="px-2.5 py-2 text-xs text-ink-faint">{t('checkpoint.view.empty')}</p> : null}
+      {count === 0 ? <PanelEmpty>{t('checkpoint.view.empty')}</PanelEmpty> : null}
 
       {checkpoint.files.map((file) => (
         <FileRow
@@ -135,10 +135,7 @@ function CheckpointFileBody({
 
   if (isPending) {
     return (
-      <p className="flex items-center gap-1.5 px-2.5 py-1.5 text-meta text-ink-faint">
-        <Loader size={11} className="animate-spin" />
-        {t('changes.commits.diffLoading')}
-      </p>
+      <InlineLoading className="px-2.5 py-1.5">{t('changes.commits.diffLoading')}</InlineLoading>
     )
   }
   if (error) {
@@ -153,7 +150,7 @@ function CheckpointFileBody({
       {parsed ? (
         <FileDiffBody file={parsed} onOpenFile={onOpenFile} />
       ) : (
-        <p className="px-2.5 py-2 text-xs text-ink-faint">{t('checkpoint.view.diffEmpty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('checkpoint.view.diffEmpty')}</EmptyLine>
       )}
       {data?.truncated ? <p className="px-2.5 py-1.5 text-meta text-caution">{t('changes.diff.truncated')}</p> : null}
     </>

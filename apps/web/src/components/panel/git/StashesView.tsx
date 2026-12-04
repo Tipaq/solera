@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, FileCode2, GitBranch, Loader, MoreHorizontal, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, FileCode2, GitBranch, MoreHorizontal, Trash2 } from 'lucide-react'
 import type { StashDto } from '@solera/protocol'
-import { shortAge } from '../../../lib/dates'
+import { formatAge } from '../../../lib/format'
 import { useTranslate } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
 import {
@@ -11,6 +11,7 @@ import {
   MenuItem,
   MenuSeparator,
   PanelEmpty,
+  PanelLoading,
   PanelStatusIcon,
   cx,
   panelGestureClass,
@@ -37,10 +38,7 @@ export function StashesView({ scope }: { scope: WorkspaceScope }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto py-1 pb-safe">
       {isPending ? (
-        <p className="flex items-center gap-1.5 px-3 py-2 text-xs text-ink-faint">
-          <Loader size={11} className="animate-spin" />
-          {t('git.stashes.loading')}
-        </p>
+        <PanelLoading>{t('git.stashes.loading')}</PanelLoading>
       ) : null}
 
       {error ? <Banner>{error instanceof Error ? error.message : t('git.stashes.error')}</Banner> : null}
@@ -73,7 +71,7 @@ function Stash({ stash }: { stash: StashDto }) {
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{stash.message}</span>
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-ink-faint">
           {stash.branch ? <span className="max-w-[8rem] truncate font-mono">{stash.branch}</span> : null}
-          <span className="tabular-nums">{shortAge(stash.ts)}</span>
+          <span className="tabular-nums">{formatAge(stash.ts)}</span>
         </span>
         <button
           type="button"

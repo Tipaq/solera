@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { answerDecisionBodySchema } from '@solera/protocol'
+import { answerDecisionBodySchema, type AwaitingRequestListDto } from '@solera/protocol'
 import type { Decisions } from '../../decisions/decisions.js'
 import { requireUser } from '../require-user.js'
 
@@ -8,7 +8,7 @@ import { requireUser } from '../require-user.js'
  * t'attend dans l'Activité de la colonne (#121), qui y ajoute les accords en attente.
  */
 export function registerDecisionRoutes(app: FastifyInstance, decisions: Decisions): void {
-  app.get('/api/awaiting', async (request) => {
+  app.get('/api/awaiting', async (request): Promise<AwaitingRequestListDto> => {
     const user = requireUser(request)
     return { requests: decisions.awaiting(user.id) }
   })

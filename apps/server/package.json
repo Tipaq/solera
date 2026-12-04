@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/main.ts",
-    "build": "tsup && mkdir -p dist/migrations dist/mcp dist/git-credential dist/storybook && cp -r ../../packages/db/migrations/. dist/migrations/ && cp src/mcp/*.mjs dist/mcp/ && cp src/storybook/*.mjs dist/storybook/ && cp src/git-credential/*.mjs dist/git-credential/",
+    "build": "tsup && mkdir -p dist/migrations dist/git-credential dist/storybook && cp -r ../../packages/db/migrations/. dist/migrations/ && cp src/storybook/*.mjs dist/storybook/ && cp src/git-credential/*.mjs dist/git-credential/",
     "start": "node --max-old-space-size=256 dist/main.js",
     "migrate": "tsx src/cli/migrate.ts",
     "user:create": "tsx src/cli/user-create.ts",
@@ -19,7 +19,7 @@
     "codex:steer-probe": "tsx src/cli/codex-steer-probe.ts",
     "opencode:probe": "tsx src/cli/opencode-probe.ts",
     "secrets:check": "tsx src/cli/secret-check.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
     "test": "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null tsx --test test/*.test.ts",
     "claude:probe": "tsx src/cli/claude-settings-probe.ts"
   },
@@ -30,6 +30,8 @@
     "@fastify/multipart": "^10.1.0",
     "@fastify/static": "^8.0.4",
     "@fastify/websocket": "^11.3.0",
+    "@modelcontextprotocol/fastify": "^2.0.1",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@mozilla/readability": "^0.6.0",
     "@node-rs/argon2": "^2.0.2",
     "@solera/codex-bindings": "workspace:*",
@@ -47,7 +49,8 @@
     "undici": "^7.29.1",
     "web-push": "^3.6.7",
     "yaml": "^2.9.1",
-    "zod": "^3.24.1"
+    "zod": "^3.24.1",
+    "zod4": "npm:zod@^4.2.0"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "1.9.0",

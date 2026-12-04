@@ -9,6 +9,7 @@ import {
 } from '@solera/protocol'
 import type { GrokLoginService } from '../../grok-accounts/login.js'
 import type { GrokAccountStore } from '../../grok-accounts/store.js'
+import { errorMessage } from '../../text.js'
 import { HttpError, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
@@ -34,7 +35,7 @@ export function registerGrokAccountRoutes(
   /** Ce que Grok a refusé, tel quel : c'est lui qui sait pourquoi. */
   const grokRefused = (err: unknown) =>
     new HttpError(502, 'grok_login_failed', 'Grok could not sign in: {error}.', {
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     })
 
   app.get('/api/grok-accounts', async (request): Promise<GrokAccountListDto> => {

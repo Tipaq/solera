@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { ConversationDto, ConversationMetrics, ConversationStatus } from '@solera/protocol'
-import { projectBackgroundKey } from './conversations'
-import { teammatesKey } from './teammates'
 import { wsClient } from './ws-client'
+import { queryKeys } from './query-keys'
 
 /**
  * Statuts poussés par le socket, hors du cache REST.
@@ -131,20 +130,6 @@ export function useLiveSeq(conversationId: string): number {
   )
 }
 
-/**
- * Derniers relevés poussés, `undefined` tant que rien n'est arrivé pour ce fil.
- *
- * L'appelant garde alors ceux de la liste REST : le socket ne pousse que ce qui change,
- * il n'a pas de valeur de départ à donner.
- */
-export function useLiveMetrics(conversationId: string): ConversationMetrics | undefined {
-  return useSyncExternalStore(
-    subscribeStatus,
-    () => metrics.get(conversationId),
-    () => undefined,
-  )
-}
-
 /** Lecture directe, pour les instantanés composés par les abonnés de `subscribeStatus`. */
 export function liveSeq(conversationId: string): number {
   return seqs.get(conversationId) ?? 0
@@ -190,11 +175,11 @@ export function useStatusFeed(): void {
         // Une session créée ailleurs doit rejoindre l'overview sans rechargement.
         // Le premier statut suffit ; les jetons suivants ne relancent pas la requête.
         if (!statuses.has(conversationId)) {
-          const known = queryClient.getQueryData<ConversationDto[]>(['conversations', 'all'])
+          const known = queryClient.getQueryData<ConversationDto[]>(queryKeys.conversations.everywhere)
           if (known && !known.some((entry) => entry.id === conversationId)) {
-            void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
             // Un fil inconnu est peut-être un tir planifié qui vient de partir.
-            void queryClient.invalidateQueries({ queryKey: ['schedules'] })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
           }
         }
         const metricsChanged = !sameMetrics(metrics.get(conversationId), pushed)
@@ -209,7 +194,7 @@ export function useStatusFeed(): void {
         const wasBusy = previous === 'running' || previous === 'awaiting_input' || (backgrounds.get(conversationId) ?? 0) > 0
         const busy = status === 'running' || status === 'awaiting_input' || background > 0
         const projectOf = () => queryClient
-          .getQueryData<ConversationDto[]>(['conversations', 'all'])
+          .getQueryData<ConversationDto[]>(queryKeys.conversations.everywhere)
           ?.find((entry) => entry.id === conversationId)?.projectId
         if (wasBusy && !busy) {
           settledAt.set(conversationId, Date.now())
@@ -219,16 +204,16 @@ export function useStatusFeed(): void {
           // Un fil libre, ou dont on ne connaît pas le projet, relit tout comme avant.
           const projectId = projectOf()
           if (projectId) {
-            void queryClient.invalidateQueries({ queryKey: ['worktree-status', projectId] })
-            void queryClient.invalidateQueries({ queryKey: ['worktree-status'], exact: true })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.ofProject(projectId) })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all, exact: true })
           } else {
-            void queryClient.invalidateQueries({ queryKey: ['worktree-status'] })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all })
           }
         }
         if (busy) settledAt.delete(conversationId)
         // La liste détaillée des travaux de fond d'un projet suit leur nombre.
         if ((backgrounds.get(conversationId) ?? 0) !== background) {
-          void queryClient.invalidateQueries({ queryKey: projectBackgroundKey(projectOf()) })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.projectBackground(projectOf()) })
         }
         statuses.set(conversationId, status)
         backgrounds.set(conversationId, background)
@@ -249,22 +234,22 @@ export function useStatusFeed(): void {
         seqs.clear()
         metrics.clear()
         emit()
-        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-        void queryClient.invalidateQueries({ queryKey: projectBackgroundKey() })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.projectBackground() })
       },
       onListsChanged: () => {
         if (listsTimer !== null) return
         listsTimer = window.setTimeout(() => {
           listsTimer = null
-          void queryClient.invalidateQueries({ queryKey: ['conversations'] })
-          void queryClient.invalidateQueries({ queryKey: ['projects'] })
-          void queryClient.invalidateQueries({ queryKey: ['schedules'] })
-          void queryClient.invalidateQueries({ queryKey: ['worktree-status'] })
-          void queryClient.invalidateQueries({ queryKey: ['actions'] })
-          void queryClient.invalidateQueries({ queryKey: teammatesKey() })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.all })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.actions.all })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.teammates() })
           // L'en-tête du fil ouvert aussi : renommé ou supprimé ailleurs, il doit le
           // montrer sans attendre qu'on en sorte.
-          void queryClient.invalidateQueries({ queryKey: ['conversation'] })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.all })
         }, LISTS_REFRESH_DELAY_MS)
       },
     })
@@ -285,7 +270,7 @@ export function useRevalidateLists(): () => void {
   const queryClient = useQueryClient()
   return useCallback(() => {
     wsClient.check()
-    void queryClient.refetchQueries({ queryKey: ['conversations'], type: 'active', stale: true })
+    void queryClient.refetchQueries({ queryKey: queryKeys.conversations.all, type: 'active', stale: true })
   }, [queryClient])
 }
 
@@ -313,8 +298,8 @@ export function useRefreshLists(): { refreshing: boolean; refresh: () => void } 
       // `cancelRefetch: false` : la reconnexion vient de relancer la liste, cette
       // lecture-là est rejointe plutôt qu'interrompue pour une autre identique.
       await Promise.all([
-        queryClient.refetchQueries({ queryKey: ['conversations'], type: 'active' }, { cancelRefetch: false }),
-        queryClient.refetchQueries({ queryKey: ['projects'], type: 'active' }, { cancelRefetch: false }),
+        queryClient.refetchQueries({ queryKey: queryKeys.conversations.all, type: 'active' }, { cancelRefetch: false }),
+        queryClient.refetchQueries({ queryKey: queryKeys.projects.all, type: 'active' }, { cancelRefetch: false }),
       ])
     }
 

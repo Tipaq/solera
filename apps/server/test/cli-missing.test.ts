@@ -14,7 +14,7 @@ import {
   type AgentKind,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { describeHttpError, HttpError } from '../src/http/errors.js'
 import { TaskScheduler } from '../src/scheduler/task-scheduler.js'
@@ -68,7 +68,7 @@ async function harness(t: TestContext, agent: AgentKind, label: string, binary =
     }),
   } as unknown as AgentRegistry
   const config = {
-    paths: { threads: join(dir, 'threads'), worktrees: join(dir, 'worktrees'), data: join(dir, 'data') },
+    paths: { ...dataPaths(join(dir, 'data')), threads: join(dir, 'threads'), worktrees: join(dir, 'worktrees') },
     server: { publicUrl: 'https://solera.example/' },
     limits: { maxConcurrentSessions: 1, sessionIdleTimeoutMin: 30 },
     retention: { autoArchiveDays: 0, autoArchiveSchedule: '0 4 * * *' },

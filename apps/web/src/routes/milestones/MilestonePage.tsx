@@ -1,6 +1,6 @@
 import { ArrowLeft, Flag, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { DEFAULT_MILESTONE_CONCURRENCY } from '@solera/protocol'
 import type { CardDto } from '@solera/protocol'
 import { Badge, Button, EmptyState, cx } from '@solera/ui'
@@ -14,15 +14,18 @@ import { RefinementPanel } from '../../components/milestones/RefinementPanel'
 import { RunPanel } from '../../components/milestones/RunPanel'
 import { SettleList } from '../../components/milestones/SettleList'
 import { WaveGraph } from '../../components/milestones/WaveGraph'
+import { useParamWriter } from '../../lib/address'
 import { withSheet } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
-import { formatDay, relativeDate } from '../../lib/dates'
+import { formatDay } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useTranslate } from '../../lib/i18n'
 import { gestureOf, nextAction, nextActionText, refinePending, type MilestoneEntry } from '../../lib/milestone-model'
 import { launchStage } from '../../lib/milestone-launch'
 import { useMilestones } from '../../lib/milestones'
 import { useMergeBranchPullRequest } from '../../lib/pull-requests'
 import { refineHref } from '../../lib/refinement'
+import { CardLabel } from '../../components/cards/CardLabel'
 
 /**
  * **La page d'un jalon** (spec jalons JAL-1..8), sous l'onglet Jalons : où il en est et
@@ -76,7 +79,7 @@ function MilestoneView({
 }) {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   const merge = useMergeBranchPullRequest(projectId)
   const [adding, setAdding] = useState(false)
   // Choisie dans Lancer, montrée par les vagues (VAG-1) ; celle du pilotage, une fois lancé.
@@ -98,7 +101,7 @@ function MilestoneView({
           case 'link':
             return window.open(gesture.url, '_blank', 'noreferrer')
           case 'sheet':
-            return setParams((current) => withSheet(current, gesture.number))
+            return write((current) => withSheet(current, gesture.number))
         }
       }
     : null
@@ -124,7 +127,7 @@ function MilestoneView({
         <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <Flag size={18} aria-hidden className={cx('shrink-0', entry.maturity === 'launched' ? 'text-accent' : 'text-ink-faint')} />
           <h2 className="min-w-0 text-lg leading-snug font-semibold text-ink">
-            <span className="text-ink-faint tabular-nums">#{card.number}</span> {card.title}
+            <CardLabel wrap number={card.number} title={card.title} />
           </h2>
           <CardInfoButton card={card} />
           <MaturityPill maturity={entry.maturity} entry={entry} />

@@ -20,7 +20,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
 import type { ProjectActionDto } from '@solera/protocol'
-import { Banner, Button, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
+import { Banner, Button, EmptyLine, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
 import { useActionRuns, useRunAction } from '../../lib/actions'
 import {
@@ -36,22 +36,8 @@ import {
   type ReviewContent,
 } from '../../lib/action-panel'
 import { useAutomationMutations } from '../../lib/automations-query'
-import {
-  RUN_VERDICTS,
-  VERDICT_FILL,
-  cadenceWords,
-  duplicateDraft,
-  formatDateTime,
-  formatDuration,
-  actionOf,
-  fromAction,
-  isService,
-  natureOf,
-  stateSentence,
-  whenWords,
-  type Automation,
-  type UnifiedRun,
-} from '../../lib/automations'
+import { formatDateTime, formatDuration } from '../../lib/format'
+import { RUN_VERDICTS, VERDICT_FILL, cadenceWords, duplicateDraft, actionOf, fromAction, isService, natureOf, stateSentence, whenWords, type Automation, type UnifiedRun } from '../../lib/automations'
 import { conversationPath } from '../../lib/conversation-route'
 import { useEscapeLayer } from '../../lib/escape-layers'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
@@ -610,7 +596,7 @@ function When({ item, now, timeZone }: { item: Automation; now: number; timeZone
               <span className="flex flex-col text-xs text-ink-faint tabular-nums">
                 {next.map((at, index) => (
                   <span key={at}>
-                    {t(index === 0 ? 'actionDetail.when.next' : 'actionDetail.when.then', { date: formatDateTime(at, lang, timeZone) })}
+                    {t(index === 0 ? 'actionDetail.when.next' : 'actionDetail.when.then', { date: formatDateTime(at, { lang: lang, timeZone }) })}
                   </span>
                 ))}
               </span>
@@ -633,11 +619,11 @@ function Runs({ item, projectId, timeZone }: { item: Automation; projectId: stri
   // d'office — l'extrait d'une commande arrive après la liste (`useActionRuns`).
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
   const openRun = chosen === undefined ? firstOpenRun(item.runs) : chosen
-  if (item.runs.length === 0) return <p className="text-sm text-ink-faint">{t('actionDetail.runs.empty')}</p>
+  if (item.runs.length === 0) return <EmptyLine>{t('actionDetail.runs.empty')}</EmptyLine>
   const strip = stripOf(item.runs, t, lang, timeZone)
   return (
     <div className="flex flex-col gap-3">
-      <RunStrip size="md" runs={strip} label={t('actionDetail.runs.strip', { count: strip.length })} caption={t('actionDetail.runs.latestRight')} />
+      <RunStrip size="md" runs={strip} label={t(`actionDetail.runs.strip.${pluralOf(strip.length)}`, { count: strip.length })} caption={t('actionDetail.runs.latestRight')} />
       <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
         {item.runs.slice(0, LISTED_RUNS).map((run) => (
           <RunLine
@@ -686,9 +672,9 @@ function RunLine({
         >
           {expandable ? <Chevron size={13} aria-hidden className="shrink-0 text-ink-faint" /> : <span className="w-[13px] shrink-0" />}
           <span aria-hidden className={cx('size-2 shrink-0 rounded-full', VERDICT_FILL[verdict.tone], verdict.live && 'motion-safe:animate-pulse')} />
-          <span className="w-36 shrink-0 text-ink-soft tabular-nums">{formatDateTime(run.startedAt, locale(), timeZone)}</span>
+          <span className="w-36 shrink-0 text-ink-soft tabular-nums">{formatDateTime(run.startedAt, { timeZone })}</span>
           <span className="w-16 shrink-0 text-xs text-ink-faint tabular-nums">
-            {run.finishedAt ? formatDuration(run.finishedAt - run.startedAt, t) : '—'}
+            {run.finishedAt ? formatDuration(run.finishedAt - run.startedAt, 'minutes', t) : '—'}
           </span>
           <span className={cx('min-w-0 truncate text-xs', verdict.tone === 'critical' ? 'text-critical' : 'text-ink-faint')}>{runVerdict(run, t)}</span>
         </button>
@@ -719,7 +705,7 @@ const SLOT = '\u0000'
 function OriginLine({ item, projectId, timeZone }: { item: Automation; projectId: string; timeZone: string }) {
   const t = useTranslate()
   const origin = originOf(item)
-  const date = <span className="text-ink-faint"> · {formatDateTime(origin.at, locale(), timeZone)}</span>
+  const date = <span className="text-ink-faint"> · {formatDateTime(origin.at, { timeZone })}</span>
   if (origin.by === 'agent') {
     // La phrase est traduite d'un bloc ; le lien s'y pose là où la langue le place.
     const [before, after] = t('actionDetail.origin.agent', { session: SLOT }).split(SLOT)

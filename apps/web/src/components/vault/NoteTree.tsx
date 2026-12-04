@@ -1,6 +1,6 @@
 import { ChevronRight, FileText, FolderClosed, FolderOpen, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
 import type { VaultTreeDto } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
 import { RenameInput } from '../sidebar/RenameInput'
@@ -140,7 +140,7 @@ export function NoteTree({ tree, current, onOpen, onCreate }: {
       </ul>
 
       {tree.notes.length === 0 && creating === null ? (
-        <p className="px-2 py-2 text-sm text-ink-faint">{t('vault.tree.empty')}</p>
+        <EmptyLine className="px-2 py-2">{t('vault.tree.empty')}</EmptyLine>
       ) : null}
     </div>
   )

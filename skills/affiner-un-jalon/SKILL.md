@@ -40,8 +40,8 @@ proposition par défaut (« Je partirais sur X — ça te va ? ») :
 
 Ne pose pas une question dont la réponse est dans le code, les cartes ou le brief. Sans
 outil de question, écris-les dans ta réponse et termine ton tour.
-Après les réponses, complète la description du jalon (`append_card_description`) avec
-ce qui a été décidé — c'est elle que les sessions des cartes liront.
+Après les réponses, complète la description du jalon (`update_cards` avec
+`append_description`) avec ce qui a été décidé — c'est elle que les sessions des cartes liront.
 
 `--decouper` avec un point vraiment ouvert : une seule question, puis le découpage.
 
@@ -78,8 +78,8 @@ veut lancer, il le fera depuis la page du jalon.
 
 Un message « Ajout au jalon : … » prolonge un jalon déjà découpé. Lis-le comme au 1,
 puis range-le **là où il tient** :
-- une carte existante en parle déjà : ses **sous-tâches**, par `request_card_change` sur
-  cette carte avec `add_subtasks`, la raison disant pourquoi elle ;
+- une carte existante en parle déjà : ses **sous-tâches**, par `update_cards` sur
+  cette carte avec `subtasks.add`, la raison disant pourquoi elle ;
 - sinon, des **nouvelles cartes** : `propose_cards` avec `parent: N`, `blocked_by` la
   carte la plus proche.
 

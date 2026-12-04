@@ -3,12 +3,13 @@ import { eq, isNotNull, min } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { getSessionInfo, listSessions } from '@anthropic-ai/claude-agent-sdk'
-import { conversations, projects, type ConversationRow } from '@solera/db'
+import { conversations, type ConversationRow } from '@solera/db'
 import {
   type ClaudeSessionsDto,
   type ClaudeSyncDto,
   HOST_ENVIRONMENT,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import { environmentColumns } from '../../environments/environments.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import type { TranslatedEvent } from '../../agents/claude/transcript.js'
@@ -20,8 +21,10 @@ import {
 } from '../../agents/claude/transcript-sync.js'
 import { TranscriptChanged } from '../../agents/claude/transcript-reader.js'
 import type { EventLog } from '../../events/event-log.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import { inheritedConfig } from '../../conversations/config-inheritance.js'
+import { errorMessage } from '../../text.js'
 import { agentCwd } from '../../workspace.js'
 import { samePath } from '../../agents/paths.js'
 import { badRequest, notFound } from '../errors.js'
@@ -67,15 +70,6 @@ export function registerClaudeSessionRoutes(
 ): void {
   /** Une synchronisation en cours par conversation : deux onglets qui s'ouvrent la partagent. */
   const syncing = new Map<string, Promise<ClaudeSyncDto>>()
-  const loadProject = (projectId: string, userId: string) => {
-    const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    if (project.ownerId !== userId && project.visibility !== 'shared') {
-      throw notFound('project_not_found', 'Project not found.')
-    }
-    return project
-  }
-
   /** Identifiants de session déjà rattachés à une conversation, tous projets confondus. */
   const linkedSessionIds = () =>
     new Set(
@@ -90,7 +84,7 @@ export function registerClaudeSessionRoutes(
   app.get('/api/projects/:id/claude-sessions', async (request): Promise<ClaudeSessionsDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
 
     let found
     try {
@@ -99,7 +93,7 @@ export function registerClaudeSessionRoutes(
       throw badRequest(
         'sessions_unavailable',
         'Unable to list CLI sessions: {reason}.',
-        { reason: err instanceof Error ? err.message : String(err) },
+        { reason: errorMessage(err) },
       )
     }
 
@@ -124,11 +118,11 @@ export function registerClaudeSessionRoutes(
     }
   })
 
-  app.post('/api/projects/:id/claude-sessions/:sessionId/import', async (request, reply) => {
+  app.post('/api/projects/:id/claude-sessions/:sessionId/import', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const params = request.params as { id: string; sessionId: string }
     const sessionId = sessionIdSchema.parse(params.sessionId)
-    const project = loadProject(params.id, user.id)
+    const project = requireVisibleProject(ctx.db, params.id, user.id)
 
     if (linkedSessionIds().has(sessionId)) {
       throw badRequest('session_already_imported', 'This session already has a conversation.')

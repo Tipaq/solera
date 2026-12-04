@@ -1,9 +1,9 @@
-import { FolderX, GitBranch, Info, SquareKanban } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { GitBranch, Info, SquareKanban } from 'lucide-react'
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { sessionReference, type ConversationDto } from '@solera/protocol'
-import { Popover, cx } from '@solera/ui'
+import { HoverCard, Popover, cx, useHoverCard } from '@solera/ui'
 import { useLiveBackground, useLiveStatus } from '../../lib/conversation-status'
 import { conversationPath } from '../../lib/conversation-route'
 import { relativeDate } from '../../lib/dates'
@@ -11,13 +11,9 @@ import { useTranslate } from '../../lib/i18n'
 import { threadState } from '../../lib/signals'
 import { useWorktrees } from '../../lib/worktrees'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
-import { STATE_LABEL, StateDot } from './Signals'
-
-/** Le temps de survol avant l'aperçu, comme pour les cartes : le pointeur qui passe n'en ouvre pas. */
-const HOVER_DELAY_MS = 250
-const WIDTH_PX = 300
-/** Hauteur supposée de l'aperçu, pour décider s'il tient sous la référence. */
-const ROOM_PX = 180
+import { SessionStateDot, sessionWord } from '../sessions/SessionState'
+import { WorktreeGoneMark } from './WorktreeGoneNotice'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * Ce qu'on sait d'une session citée sans ouvrir son fil : son CLI et son état, où elle
@@ -42,8 +38,8 @@ function SessionDetails({ conversation }: { conversation: ConversationDto }) {
         <span>{AGENT_LABELS[conversation.agent]}</span>
         {state ? (
           <span className="flex items-center gap-1.5">
-            <StateDot state={state} labelled={false} />
-            {t(STATE_LABEL[state])}
+            <SessionStateDot state={state} labelled={false} />
+            {t(sessionWord(state, status))}
           </span>
         ) : null}
         {conversation.archivedAt !== null ? <span className="ml-auto">{t('sessionRef.archived')}</span> : null}
@@ -52,7 +48,7 @@ function SessionDetails({ conversation }: { conversation: ConversationDto }) {
       {place ? (
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
           {conversation.worktreeGone ? (
-            <FolderX size={12} className="shrink-0 text-caution" aria-label={t('conversation.worktreeGone.marker')} />
+            <WorktreeGoneMark />
           ) : (
             <GitBranch size={12} className="shrink-0 text-ink-faint" />
           )}
@@ -62,31 +58,13 @@ function SessionDetails({ conversation }: { conversation: ConversationDto }) {
       {conversation.card ? (
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-soft">
           <SquareKanban size={12} className="shrink-0 text-ink-faint" />
-          <span className="shrink-0 text-ink-faint">#{conversation.card.number}</span>
-          <span className="truncate">{conversation.card.title}</span>
+          <CardLabel number={conversation.card.number} title={conversation.card.title} />
         </span>
       ) : null}
       <span className="text-meta text-ink-faint">
         {t('sessionRef.lastActivity', { when: relativeDate(conversation.updatedAt) })}
       </span>
     </div>
-  )
-}
-
-/** L'aperçu au survol : il se lit, il ne s'utilise pas, d'où l'absence de pointeur. */
-function HoverPreview({ anchor, children }: { anchor: DOMRect; children: ReactNode }) {
-  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - WIDTH_PX - 8))
-  const below = anchor.bottom + ROOM_PX < window.innerHeight
-  const position = below ? { top: anchor.bottom + 6 } : { bottom: window.innerHeight - anchor.top + 6 }
-  return createPortal(
-    <div
-      role="tooltip"
-      style={{ left, width: WIDTH_PX, ...position }}
-      className="surface pointer-events-none fixed z-50 rounded-lg border border-line p-3 shadow-pop"
-    >
-      {children}
-    </div>,
-    document.body,
   )
 }
 
@@ -107,10 +85,8 @@ export function SessionReference({
   loading: boolean
 }) {
   const t = useTranslate()
-  const [hovered, setHovered] = useState<DOMRect | null>(null)
+  const { shown: hovered, show, hide } = useHoverCard()
   const [open, setOpen] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
 
   if (!conversation) {
     // Supprimée, d'un autre projet, ou pas encore chargée : rien de la session ne se montre.
@@ -121,14 +97,6 @@ export function SessionReference({
     )
   }
 
-  const show = (element: HTMLElement, delay: number) => {
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setHovered(element.getBoundingClientRect()), delay)
-  }
-  const hide = () => {
-    if (timer.current) clearTimeout(timer.current)
-    setHovered(null)
-  }
   const label = t('sessionRef.preview', { title: conversation.title })
 
   return (
@@ -137,9 +105,9 @@ export function SessionReference({
         to={conversationPath(conversation)}
         data-session-reference={id}
         className="sg-session-link"
-        onMouseEnter={(event) => show(event.currentTarget, HOVER_DELAY_MS)}
+        onMouseEnter={(event) => show(event.currentTarget, null)}
         onMouseLeave={hide}
-        onFocus={(event) => show(event.currentTarget, 0)}
+        onFocus={(event) => show(event.currentTarget, null, { immediate: true })}
         onBlur={hide}
         onClick={hide}
       >
@@ -168,9 +136,9 @@ export function SessionReference({
         </Link>
       </Popover>
       {hovered && !open ? (
-        <HoverPreview anchor={hovered}>
+        <HoverCard anchor={hovered.anchor}>
           <SessionDetails conversation={conversation} />
-        </HoverPreview>
+        </HoverCard>
       ) : null}
     </span>
   )

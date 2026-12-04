@@ -3,7 +3,6 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
-  Flag,
   GitMerge,
   GitPullRequest,
   ListTree,
@@ -14,18 +13,19 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
+import { MilestoneChip } from '../code/MilestoneChip'
 import { SessionRequestBody } from '../project/SessionRequestPreview'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import {
   inboxSummary,
   isHeavy,
   type HeavyInboxItem,
   type InboxItem,
-  type InboxMilestone,
   type LightInboxItem,
 } from '../../lib/inbox'
 import { requestSummary } from '../../lib/session-request-summary'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /** Lignes visibles avant « N de plus ». */
 const SHOWN = 3
@@ -92,7 +92,7 @@ export function AskInbox({ items, bare = false, className }: { items: InboxItem[
 
   const { requests, review } = inboxSummary(ordered)
   const summary = [
-    requests ? t(requests > 1 ? 'inbox.summary.requests.many' : 'inbox.summary.requests.one', { count: requests }) : null,
+    requests ? t(`inbox.summary.requests.${pluralOf(requests)}`, { count: requests }) : null,
     review ? t('inbox.summary.review', { count: review }) : null,
   ]
     .filter(Boolean)
@@ -166,26 +166,9 @@ function rowId(key: string): string {
 
 const ROW = 'group -mx-2 flex min-h-10 min-w-0 items-center gap-2.5 rounded-lg px-2'
 
-function MilestoneChip({ milestone }: { milestone: InboxMilestone | null }) {
-  const t = useTranslate()
-  if (!milestone) return null
-  return (
-    <Link
-      to={milestone.to}
-      title={milestone.title}
-      // L'étiquette mène au jalon : elle n'ouvre pas la ligne.
-      onClick={(event) => event.stopPropagation()}
-      className="hidden shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 text-meta text-ink-soft hover:bg-line hover:text-ink @sm:inline-flex"
-    >
-      <Flag size={10} aria-hidden />
-      {t('inbox.milestone', { number: milestone.number })}
-    </Link>
-  )
-}
-
 function Age({ at }: { at: number | null }) {
   if (!at) return null
-  return <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums @sm:inline">{elapsed(at)}</span>
+  return <span className="hidden shrink-0 text-xs text-ink-faint tabular-nums @sm:inline">{formatAge(at)}</span>
 }
 
 function withProject(t: ReturnType<typeof useTranslate>, project: string | null, title: string): string {
@@ -204,13 +187,7 @@ function describe(
         icon: (
           <span className="relative shrink-0">
             <AgentIcon agent={item.agent} size={14} decorative />
-            <span
-              aria-hidden
-              className={cx(
-                'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2 ring-canvas',
-                item.tone === 'broken' ? 'bg-critical' : 'bg-caution',
-              )}
-            />
+            <SessionStateDot state={item.tone} labelled={false} className="absolute -right-0.5 -bottom-0.5 ring-2 ring-canvas" />
           </span>
         ),
         title: withProject(t, item.project, title),
@@ -228,7 +205,7 @@ function describe(
     case 'refine':
       return {
         icon: <MessageCircleQuestion size={14} aria-hidden className="shrink-0 text-caution" />,
-        title: t(item.questions.length > 1 ? 'inbox.refine.title.many' : 'inbox.refine.title.one', {
+        title: t(`inbox.refine.title.${pluralOf(item.questions.length)}`, {
           count: item.questions.length,
         }),
         hint: item.error ? t('inbox.refine.failed', { error: item.error }) : (item.questions[0]?.text ?? ''),
@@ -279,7 +256,12 @@ function HeavyRow({
           <span className="min-w-0 max-w-[18rem] truncate @xl:shrink-0 text-sm text-ink">{line.title}</span>
           <span className="hidden min-w-0 truncate text-sm text-ink-faint @xl:block">{line.hint}</span>
         </button>
-        <MilestoneChip milestone={item.milestone} />
+        {item.milestone ? (
+          // Au téléphone, la ligne garde sa place pour le titre.
+          <span className="hidden shrink-0 @sm:inline-flex">
+            <MilestoneChip milestone={item.milestone} to={item.milestone.to} />
+          </span>
+        ) : null}
         <Age at={line.since} />
         {/* Nu, comme le titre : le geste déplie la même ligne, il n'est pas une action à
             part. Au doigt, il garde la cible de 44 px. */}

@@ -30,7 +30,10 @@ export function DrawerLayer({ id = DRAWER_LAYER_ID }: { id?: string }) {
 
 const WIDTH = {
   normal: 'md:w-[min(36rem,calc(100%-3rem))]',
-  /** L'éditeur d'une action, et rien d'autre : deux largeurs, pas plus. */
+  /**
+   * L'éditeur d'une action et la fiche d'une carte, qui passe sur deux colonnes au-delà
+   * de 42 rem : deux largeurs, pas plus.
+   */
   wide: 'md:w-[min(48rem,calc(100%-3rem))]',
 } as const
 
@@ -140,7 +143,8 @@ function DrawerPanel({ open, onClose, label, title, subtitle, width = 'normal', 
             'pointer-events-auto flex flex-col overflow-hidden border-l border-line bg-canvas shadow-drawer outline-none',
             inLayer ? 'absolute inset-y-0 right-0 w-full' : 'fixed inset-y-0 right-0 z-40 w-full',
             WIDTH[width],
-            // `translate` et non `transform` : voir `CardPanel`.
+            // `translate` et non `transform` : Tailwind v4 pose les utilitaires de
+            // translation sur cette propriété CSS, distincte de `transform`.
             'transition-[translate] duration-200 ease-out',
             shown ? 'translate-x-0' : 'translate-x-full',
           )}

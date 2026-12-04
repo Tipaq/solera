@@ -52,12 +52,12 @@ const card = (number: number, title: string, milestone: number | null = null) =>
 const NIMBUS = [
   tree(nimbus, 'root', { root: true, id: null, state: 'root', branch: 'main', uncommitted: 3, ahead: 0, sizeBytes: 1_800_000_000 }),
   tree(nimbus, 'feat/905-vue-horizon', { sessions: [session('s2', 'awaiting', 'codex')], card: card(905, 'Graphe de dépendances', 901), uncommitted: 6 }),
-  tree(nimbus, 'feat/903-schema-des-jalons', { sessions: [session('s1', 'running')], card: card(903, 'Bloc « Le code en cours »', 901), pr: { number: 212, url: null, state: 'checks' } }),
+  tree(nimbus, 'feat/903-schema-des-jalons', { sessions: [session('s1', 'working')], card: card(903, 'Bloc « Le code en cours »', 901), pr: { number: 212, url: null, state: 'checks' } }),
   tree(nimbus, 'fix/911-gantt-largeur', { pr: { number: 209, url: null, state: 'ready' }, behind: 4 }),
 ]
 const ATLAS = [
   tree(atlas, 'root', { root: true, id: null, state: 'root', branch: 'main', ahead: 0, sizeBytes: 640_000_000 }),
-  tree(atlas, 'feat/12-export-pdf', { sessions: [session('s3', 'running', 'grok')], pr: { number: 41, url: null, state: 'draft' }, sizeBytes: null }),
+  tree(atlas, 'feat/12-export-pdf', { sessions: [session('s3', 'working', 'grok')], pr: { number: 41, url: null, state: 'draft' }, sizeBytes: null }),
 ]
 const MERGED = [
   tree(nimbus, 'feat/880-ancien-portail', { state: 'merged', unmergedCommits: false, ahead: 0, pr: { number: 180, url: null, state: 'merged' }, lastUsedAt: NOW - 9 * 24 * HOUR }),

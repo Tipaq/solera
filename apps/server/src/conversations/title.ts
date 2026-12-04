@@ -1,7 +1,7 @@
-import type { EventEmitter } from 'node:events'
 import { and, eq, ne, or } from 'drizzle-orm'
 import { conversations, type Db } from '@solera/db'
 import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
+import type { ServerBus } from '../events/server-bus.js'
 
 /**
  * Adopte un titre de session venu de l'agent (`rename_session`) ou du CLI (son résumé).
@@ -15,7 +15,7 @@ import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
  */
 export function adoptSessionTitle(
   db: Db,
-  bus: Pick<EventEmitter, 'emit'>,
+  bus: Pick<ServerBus, 'emit'>,
   conversationId: string,
   title: string,
   source: 'agent' | 'cli',

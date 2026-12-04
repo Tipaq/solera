@@ -13,7 +13,7 @@ import { syncParentColumn } from './tree.js'
  * Journal lit cette table, et elle ne vaut que si les chemins qui changent une
  * colonne passent tous par ici — le menu de la carte, le passage
  * automatique en « en cours » au lancement d'une session, la demande accordée d'un
- * clic, `move_card`, par lequel un agent déplace sa propre carte, et la fusion d'un
+ * clic, `update_cards`, par lequel un agent déplace sa propre carte, et la fusion d'un
  * worktree, qui termine les cartes de ses sessions (`worktrees/merged-cards.ts`).
  *
  * Parce que c'est le seul passage obligé, ses conséquences y vivent aussi :
@@ -40,7 +40,7 @@ export function recordCardMove(
     from: CardColumn
     to: CardColumn
     userId: string | null
-    /** La session qui déplace d'elle-même, par `move_card` ; absente pour une personne. */
+    /** La session qui déplace d'elle-même, par `update_cards` ; absente pour une personne. */
     conversationId?: string
     at?: number
     /** Profondeur de la remontée vers les parentes, tenue par `syncParentColumn`. */

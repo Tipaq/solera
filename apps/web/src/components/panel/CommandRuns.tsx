@@ -1,9 +1,12 @@
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react'
-import { ChevronRight, CircleCheck, CircleX, FileCode2, Loader, RotateCcw, Square, SquareTerminal, X } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, FileCode2, RotateCcw, Square, SquareTerminal, X } from 'lucide-react'
 import {
+  EmptyLine,
   IconButton,
+  InlineLoading,
   PanelGroup,
   PanelNotice,
+  Spinner,
   StackHeader,
   TerminalOutput,
   cx,
@@ -107,7 +110,7 @@ function RunIcon({ status }: { status: CommandRun['status'] }) {
   return (
     <span aria-hidden className="grid size-5 shrink-0 place-items-center">
       {status === 'running' ? (
-        <Loader size={14} className="animate-spin text-accent motion-reduce:animate-none" />
+        <Spinner tone="accent" />
       ) : status === 'succeeded' ? (
         <CircleCheck size={14} className="text-positive" />
       ) : status === 'failed' ? (
@@ -339,12 +342,9 @@ export function CommandRunDetail({
           {unreadable ? (
             <p className="px-3 pb-3 text-xs text-ink-faint">{t('panel.runs.unreadable')}</p>
           ) : output == null ? (
-            <p className="flex items-center gap-1.5 px-3 pb-3 text-xs text-ink-faint">
-              <Loader size={11} className="animate-spin" aria-hidden />
-              {t('panel.runs.reading')}
-            </p>
+            <InlineLoading className="px-3 pb-3">{t('panel.runs.reading')}</InlineLoading>
           ) : output === '' ? (
-            <p className="px-3 pb-3 text-xs text-ink-faint">{t('panel.runs.noOutput')}</p>
+            <EmptyLine className="px-3 pb-3">{t('panel.runs.noOutput')}</EmptyLine>
           ) : (
             <div className="px-3 pb-3">
               <TerminalOutput text={output} label={t('panel.runs.outputLabel', { label: run.label })} follow={run.status === 'running'} />

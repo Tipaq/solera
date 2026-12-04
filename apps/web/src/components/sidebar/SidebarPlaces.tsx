@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import type { MessageKey } from '../../lib/i18n'
 import { useTranslate } from '../../lib/i18n'
 import { setSidebarPlace, type Place } from '../../lib/sidebar'
-import { StateDot } from '../chat/Signals'
 import { cx, Tooltip } from '@solera/ui'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /**
  * Le raccourci de création qu'un lieu peut porter, à droite de sa ligne.
@@ -168,7 +168,7 @@ export function SidebarPlaces({ places, current, onNavigate }: {
                 <span aria-hidden className="shrink-0 text-meta tabular-nums text-ink-faint group-hover/place:hidden">
                   {place.count !== null
                     ? place.count
-                    : place.dot ? <StateDot state="unread" labelled={false} /> : null}
+                    : place.dot ? <SessionStateDot state="unread" labelled={false} /> : null}
                 </span>
                 <ArrowUpRight size={14} className="hidden shrink-0 text-ink-faint group-hover/place:block" />
               </div>

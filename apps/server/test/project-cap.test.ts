@@ -10,7 +10,7 @@ import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { ProjectDto } from '@solera/protocol'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
@@ -32,7 +32,7 @@ async function harness(t: TestContext) {
     request.user = db.select().from(users).where(eq(users.id, String(request.headers['x-user'] ?? 'owner'))).get()
   })
   registerErrorHandler(app)
-  registerProjectRoutes(app, { db, config: { paths: { data: dir } } as Config }, {} as AttachmentStore, {} as CloneJobs, {
+  registerProjectRoutes(app, { db, config: { paths: dataPaths(dir) } as Config }, {} as AttachmentStore, {} as CloneJobs, {
     aliveCount: () => 0,
   } as unknown as TerminalManager)
   t.after(() => app.close())

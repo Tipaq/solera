@@ -1,4 +1,6 @@
+import { liveState, type SessionState } from './session-state'
 import { agentKindSchema, type AgentKind, type CardColumn, type ConversationDto, type ConversationStatus, type ProjectDto } from '@solera/protocol'
+import { conversationPath } from './conversation-route'
 
 /*
  * La page `/sessions` (#232) : toutes les conversations, de tous les projets et sans
@@ -11,24 +13,19 @@ import { agentKindSchema, type AgentKind, type CardColumn, type ConversationDto,
  */
 
 /** L'état qu'on lit d'un coup d'œil, dans l'ordre où il réclame Tim. */
-export type SessionState = 'awaiting' | 'error' | 'review' | 'running' | 'done'
+export type SessionsPageState = Exclude<SessionState, 'unread'>
 
-export const SESSION_STATES: readonly SessionState[] = ['awaiting', 'error', 'review', 'running', 'done']
+export const SESSION_STATES: readonly SessionsPageState[] = ['awaiting', 'broken', 'review', 'working', 'done']
 
-const STATE_RANK: Record<SessionState, number> = { awaiting: 0, error: 1, review: 2, running: 3, done: 4 }
+const STATE_RANK: Record<SessionsPageState, number> = { awaiting: 0, broken: 1, review: 2, working: 3, done: 4 }
 
 /**
- * L'état d'une session : ce que dit son statut vivant, puis sa carte.
- *
- * Une interruption compte comme une erreur, comme pour `threadState` : l'agent a été
- * coupé sans qu'on le lui demande. Une session qui travaille travaille, même si sa
- * carte est déjà passée « à vérifier » : on relira quand elle aura fini.
+ * L'état d'une session : ce que dit son statut vivant (`liveState`), puis sa carte. Une
+ * session qui travaille travaille, même si sa carte est déjà passée « à vérifier » : on
+ * relira quand elle aura fini.
  */
-export function sessionState(input: { status: ConversationStatus; busy: boolean; cardColumn: CardColumn | null }): SessionState {
-  if (input.status === 'awaiting_input') return 'awaiting'
-  if (input.status === 'error' || input.status === 'interrupted') return 'error'
-  if (input.status === 'running' || input.busy) return 'running'
-  return input.cardColumn === 'review' ? 'review' : 'done'
+export function sessionState(input: { status: ConversationStatus; busy: boolean; cardColumn: CardColumn | null }): SessionsPageState {
+  return liveState(input) ?? (input.cardColumn === 'review' ? 'review' : 'done')
 }
 
 /** Une ligne de la page. */
@@ -37,7 +34,9 @@ export interface SessionRow {
   title: string
   agent: AgentKind
   project: ProjectDto | null
-  state: SessionState
+  state: SessionsPageState
+  /** Son statut, pour le mot d'une session interrompue. */
+  status: ConversationStatus
   /** La branche de son arbre, ou celle de la racine du projet ; `null` quand on ne la sait pas. */
   branch: string | null
   cardNumber: number | null
@@ -66,18 +65,20 @@ export function sessionRows(input: {
     .map((entry) => {
       const project = entry.projectId ? (input.projects.get(entry.projectId) ?? null) : null
       const live = input.live.get(entry.id)
+      const status = live?.status ?? entry.status
       return {
         id: entry.id,
         title: entry.title,
         agent: entry.agent,
         project,
-        state: sessionState({ status: live?.status ?? entry.status, busy: live?.busy ?? false, cardColumn: entry.card?.column ?? null }),
+        state: sessionState({ status, busy: live?.busy ?? false, cardColumn: entry.card?.column ?? null }),
+        status,
         branch: entry.worktreeId ? (input.branches.get(entry.worktreeId) ?? null) : (project?.git?.branch ?? null),
         cardNumber: entry.card?.number ?? null,
         pinned: entry.pinned,
         archived: entry.archivedAt !== null,
         at: entry.updatedAt,
-        path: entry.projectId ? `/p/${entry.projectId}/c/${entry.id}` : `/c/${entry.id}`,
+        path: conversationPath({ id: entry.id, projectId: entry.projectId }),
       }
     })
 }
@@ -91,7 +92,7 @@ export type SessionPeriod = 'all' | 'day' | 'week' | 'month'
 /** `projects` contient des identifiants de projet, et `none` pour les fils sans projet. */
 export interface SessionFilters {
   projects: ReadonlySet<string>
-  states: ReadonlySet<SessionState>
+  states: ReadonlySet<SessionsPageState>
   agents: ReadonlySet<AgentKind>
   period: SessionPeriod
   pinned: boolean
@@ -110,7 +111,7 @@ export const NO_PROJECT = 'none'
 const SORTS: readonly SessionSort[] = ['recent', 'attente', 'nom']
 
 /** Les mots de l'adresse, en français comme ses clés : `?etat=attend,erreur`. */
-const STATE_SLUG: Record<SessionState, string> = { awaiting: 'attend', error: 'erreur', review: 'relire', running: 'travaille', done: 'terminee' }
+const STATE_SLUG: Record<SessionsPageState, string> = { awaiting: 'attend', broken: 'erreur', review: 'relire', working: 'travaille', done: 'terminee' }
 const PERIOD_SLUG: Record<Exclude<SessionPeriod, 'all'>, string> = { day: 'jour', week: 'semaine', month: 'mois' }
 
 const KEYS = { search: 'q', projects: 'projet', states: 'etat', agents: 'agent', period: 'periode', pinned: 'epinglees', scope: 'portee', sort: 'tri' } as const
@@ -288,7 +289,7 @@ export function byProject(rows: readonly SessionRow[]): { key: string; project: 
 
 export type StateColumn = 'waiting' | 'running' | 'review' | 'done'
 
-const COLUMN_OF: Record<SessionState, StateColumn> = { awaiting: 'waiting', error: 'waiting', running: 'running', review: 'review', done: 'done' }
+const COLUMN_OF: Record<SessionsPageState, StateColumn> = { awaiting: 'waiting', broken: 'waiting', working: 'running', review: 'review', done: 'done' }
 
 /** Par état : les quatre colonnes de Travail ; une session en erreur t'attend aussi. */
 export function byState(rows: readonly SessionRow[]): { key: StateColumn; rows: SessionRow[] }[] {

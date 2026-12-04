@@ -2,7 +2,7 @@ import { Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
-import { actionsTabPath } from '../../lib/overview-actions'
+import { actionHref } from '../../lib/portfolio-actions'
 import type { ServedMark } from '../../lib/served'
 
 /**
@@ -19,7 +19,7 @@ export function ServiceMark({ projectId, marks, className }: { projectId: string
         return (
         <Link
           key={mark.automationId}
-          to={actionsTabPath(projectId, mark.automationId)}
+          to={actionHref(projectId, mark.automationId)}
           onClick={(event) => event.stopPropagation()}
           title={title}
           aria-label={title}

@@ -1,6 +1,6 @@
 import { FolderTree, Library, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Badge, Banner, Button, Card, CardBody, CardHeader, EmptyState } from '@solera/ui'
+import { Badge, Banner, Button, Card, CardBody, CardHeader, EmptyLine, EmptyState } from '@solera/ui'
 import { SectionHeader } from '../components/settings/SectionHeader'
 import { PathField } from '../components/PathField'
 import { ApiRequestError } from '../lib/api'
@@ -111,7 +111,7 @@ export function VaultSettingsPage() {
         <CardHeader title={t('vault.index.title')} icon={<Library size={16} />} />
         <CardBody>
           {state?.configured !== true ? (
-            <p className="text-sm text-ink-faint">{t('vault.index.unconfigured')}</p>
+            <EmptyLine>{t('vault.index.unconfigured')}</EmptyLine>
           ) : (
             <div className="flex flex-col gap-4">
               <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">

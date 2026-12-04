@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { conversations, worktrees, type Db } from '@solera/db'
-import { conversationWorkspace, projectWorkspace, worktreeWorkspace } from '../../workspace.js'
+import { WORKSPACE_OF } from '../../workspace.js'
 
 /**
  * Les routes du panneau (arborescence, fichiers, git) existent en trois portées : par
@@ -26,7 +26,7 @@ export interface WorkspaceScope {
 export const workspaceScopes: readonly WorkspaceScope[] = [
   {
     base: '/api/conversations/:id',
-    cwdOf: conversationWorkspace,
+    cwdOf: WORKSPACE_OF.conversation,
     projectIdOf: (db, id) =>
       db
         .select({ projectId: conversations.projectId })
@@ -34,10 +34,10 @@ export const workspaceScopes: readonly WorkspaceScope[] = [
         .where(eq(conversations.id, id))
         .get()?.projectId ?? null,
   },
-  { base: '/api/projects/:id', cwdOf: projectWorkspace, projectIdOf: (_db, id) => id },
+  { base: '/api/projects/:id', cwdOf: WORKSPACE_OF.project, projectIdOf: (_db, id) => id },
   {
     base: '/api/worktrees/:id',
-    cwdOf: worktreeWorkspace,
+    cwdOf: WORKSPACE_OF.worktree,
     projectIdOf: (db, id) =>
       db.select({ projectId: worktrees.projectId }).from(worktrees).where(eq(worktrees.id, id)).get()?.projectId ?? null,
   },

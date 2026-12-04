@@ -4,6 +4,7 @@ import { isSoleraTool } from './solera-tools'
 import { toolEdits, type EditPresentation } from './tool-edits'
 import { fields, scalar, text } from './tool-payload'
 import { toolWebInput } from './tool-web-input'
+import { isWebTool, toolKind } from './tool-kinds'
 
 /** `mono` distingue un fragment de code d'une phrase : les deux ne se lisent pas pareil. */
 export interface ToolSummary {
@@ -16,18 +17,19 @@ const NUMERIC_IDS = ['card_number', 'number', 'issue_number', 'taskId', 'task_id
 
 /** Le paramètre qui identifie l'appel, dans l'ordre où on le cherche. */
 function identifyingKeys(name: string, input: Record<string, unknown> | null): string[] {
-  const web = name === 'WebSearch' || name === 'WebFetch'
+  const kind = toolKind(name)
+  const web = isWebTool(name)
   if (web && input?.type === 'findInPage') return ['pattern', 'query', 'url']
   if (web && input?.type === 'openPage') return ['url', 'query']
-  if (name === 'Bash') return ['command']
+  if (kind === 'shell') return ['command']
   if (name === 'Skill') return ['skill', 'name']
   if (name.startsWith('Hook/')) return ['source']
   if (['TaskGet', 'TaskUpdate', 'TaskStop', 'TaskOutput'].includes(name)) return ['taskId', 'task_id', 'id']
   if (['ReadMcpResource', 'ReadMcpResourceDir'].includes(name)) return ['uri', 'server']
   // Un motif cherché dit plus que le dossier où on le cherche.
-  if (name === 'Grep' || name === 'Glob') return ['pattern', 'query', 'path']
-  if (name === 'WebFetch') return ['url', 'query']
-  if (name === 'WebSearch') return ['query', 'pattern', 'url']
+  if (kind === 'search') return ['pattern', 'query', 'path']
+  if (kind === 'webFetch') return ['url', 'query']
+  if (kind === 'webSearch') return ['query', 'pattern', 'url']
   return ['file_path', 'path', 'notebook_path', 'file', 'title', 'subject', 'query', 'pattern', 'skill', 'url', 'uri',
     'command', 'prompt', 'card_number', 'number', 'issue_number', 'conversation_id', 'name']
 }
@@ -64,10 +66,10 @@ function commandSummary(value: unknown): string | null {
  */
 export function toolSummary(tool: ToolItem, edits: EditPresentation | null = toolEdits(tool)): ToolSummary | null {
   const input = fields(toolWebInput(tool))
-  const description = ['Bash', 'Agent', 'Task'].includes(tool.name) ? text(input, 'description')?.trim() : null
+  const description = ['shell', 'agent'].includes(toolKind(tool.name) ?? '') ? text(input, 'description')?.trim() : null
   const title = description || tool.presentation?.title?.trim()
   if (title) return { text: title, mono: false }
-  if (tool.name === 'Bash') {
+  if (toolKind(tool.name) === 'shell') {
     const action = commandSummary(input?.commandActions)
     if (action) return { text: action, mono: false }
   }
@@ -78,7 +80,7 @@ export function toolSummary(tool: ToolItem, edits: EditPresentation | null = too
   }
   if (edits?.paths.length) return { text: edits.paths.join(' · '), mono: true }
 
-  const web = tool.name === 'WebSearch' || tool.name === 'WebFetch'
+  const web = isWebTool(tool.name)
   if (web && Array.isArray(input?.queries)) {
     const queries = input.queries.filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     if (queries.length > 0) return { text: queries.join(' · '), mono: true }
@@ -98,7 +100,7 @@ export function toolSummary(tool: ToolItem, edits: EditPresentation | null = too
   if (tool.presentation?.paths?.length) return { text: tool.presentation.paths.join(' · '), mono: true }
   if (Array.isArray(input?.todos)) {
     const count = input.todos.length
-    return { text: translate(pluralOf(count) === 'one' ? 'tool.todo.count.one' : 'tool.todo.count.many', { count }), mono: false }
+    return { text: translate(`tool.todo.count.${pluralOf(count)}`, { count }), mono: false }
   }
   return null
 }

@@ -1,8 +1,10 @@
-import { ArrowUpRight, FolderGit2, GitPullRequest, Loader } from 'lucide-react'
+import { ArrowUpRight, FolderGit2, GitPullRequest } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import type { AgentKind, CardDto, ConversationDto, ConversationStatus } from '@solera/protocol'
-import { cx } from '@solera/ui'
+import { EmptyLine, InlineLoading, cx } from '@solera/ui'
+import { useParamWriter } from '../../lib/address'
+import { conversationPath } from '../../lib/conversation-route'
 import { AgentIcon } from '../AgentIcon'
 import { AskInbox } from '../inbox/AskInbox'
 import { useCommitDetail, useCommitTurn } from '../panel/git/queries'
@@ -10,10 +12,13 @@ import type { LiveConversation } from '../../lib/activity'
 import { withSheet } from '../../lib/card-sheet'
 import type { TreeScope } from '../../lib/code-model'
 import { relativeDate } from '../../lib/dates'
-import { commitHome, knownCard, knownName, knownPr, linkedSessions, sessionStateOf, type GraphKnown, type LinkedSession, type SessionState } from '../../lib/graph-model'
+import { commitHome, knownCard, knownName, knownPr, linkedSessions, type GraphKnown, type LinkedSession } from '../../lib/graph-model'
+import { statusState } from '../../lib/session-state'
+import { SessionStateWord } from '../sessions/SessionState'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
 import type { WorkspaceScope } from '../../lib/workspace-scope'
+import { CardLabel } from '../cards/CardLabel'
 
 /** Ce que Solera sait des sessions du projet, pour dire lesquelles touchent un commit. */
 export interface CommitSessionSources {
@@ -25,14 +30,6 @@ export interface CommitSessionSources {
   cards: CardDto[]
   /** La liste unique des demandes : on y prend la réponse d'une session qui t'attend. */
   inbox: InboxItem[]
-}
-
-const STATE_TONE: Record<SessionState, string> = {
-  waiting: 'text-caution',
-  error: 'text-critical',
-  working: 'text-ink-soft',
-  done: '',
-  unknown: '',
 }
 
 /**
@@ -64,7 +61,7 @@ export function CommitSessions({
   onOpenTree: (key: string) => void
 }) {
   const t = useTranslate()
-  const [, setParams] = useSearchParams()
+  const write = useParamWriter()
   const { data: detail, isPending } = useCommitDetail(scope, hash)
   const { data: turn, isPending: turnPending } = useCommitTurn(scope, hash)
 
@@ -89,7 +86,7 @@ export function CommitSessions({
     })
   }, [turn, detail, tree, sources.scopes, card, byId])
 
-  const openSheet = (number: number) => setParams((current) => withSheet(current, number))
+  const openSheet = (number: number) => write((current) => withSheet(current, number))
 
   return (
     <div className="flex flex-col gap-4 border-b border-line px-4 py-4">
@@ -97,11 +94,9 @@ export function CommitSessions({
         <h3 className="text-micro font-semibold tracking-wide text-ink-faint uppercase">{t('travail.commit.sessions')}</h3>
         {/* Attendre le détail et le tour : ils disent qui a écrit le commit, et la liste ne se réordonne pas sous les yeux. */}
         {isPending || turnPending ? (
-          <p className="flex items-center gap-1.5 text-sm text-ink-faint">
-            <Loader size={13} className="animate-spin" /> {t('travail.commit.loading')}
-          </p>
+          <InlineLoading>{t('travail.commit.loading')}</InlineLoading>
         ) : sessions.length === 0 ? (
-          <p className="text-sm text-ink-faint">{t('travail.commit.none')}</p>
+          <EmptyLine>{t('travail.commit.none')}</EmptyLine>
         ) : (
           <ul className="flex flex-col divide-y divide-line/60 rounded-lg border border-line">
             {sessions.map((session) => {
@@ -116,7 +111,7 @@ export function CommitSessions({
                   agent={conversation?.agent ?? null}
                   status={status}
                   at={conversation?.updatedAt ?? null}
-                  href={`/p/${projectId}/c/${session.id}`}
+                  href={conversationPath({ id: session.id, projectId })}
                 >
                   {status === 'awaiting_input' && replies.length > 0 ? <AskInbox items={replies} bare /> : null}
                 </SessionLine>
@@ -130,7 +125,7 @@ export function CommitSessions({
         <section className="flex flex-wrap items-center gap-2">
           {codeCard ? (
             <Chip onClick={() => openSheet(codeCard.number)} title={codeCard.source === 'name' ? t('travail.commit.cardDeduced') : codeCard.title}>
-              <span className="tabular-nums text-ink-faint">#{codeCard.number}</span> <span className="truncate">{codeCard.title}</span>
+              <CardLabel number={codeCard.number} title={codeCard.title} />
             </Chip>
           ) : null}
           {codeCard?.milestone ? (
@@ -179,7 +174,6 @@ function SessionLine({
   children: ReactNode
 }) {
   const t = useTranslate()
-  const state = sessionStateOf(status)
   const provenance =
     session.provenance === 'turn'
       ? session.turn?.number != null
@@ -193,7 +187,7 @@ function SessionLine({
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm text-ink">{title}</span>
           <span className="truncate text-xs text-ink-faint">
-            <span className={STATE_TONE[state]}>{t(`travail.commit.state.${state}`)}</span>{' '}
+            {status ? <SessionStateWord state={statusState(status)} status={status} /> : t('travail.commit.stateUnknown')}{' '}
             {at ? t('travail.commit.meta', { provenance, age: relativeDate(at) }) : t('travail.commit.metaNoDate', { provenance })}
           </span>
           {session.turn?.message ? <span className="truncate text-xs text-ink-soft">{t('travail.commit.message', { message: session.turn.message })}</span> : null}

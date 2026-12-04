@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -20,7 +19,7 @@ import {
 import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import type { McpSessionScope } from '../src/agents/mcp-builtin.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { conversationVisibleTo, inProject } from '../src/conversations/scope.js'
 import { EventLog } from '../src/events/event-log.js'
 import { HttpError } from '../src/http/errors.js'
@@ -82,7 +81,7 @@ test('un fil libre n’a pas de répertoire de travail, mais l’agent tourne qu
   // Un dossier à lui, vide et créé à la demande : le home donnerait la machine entière
   // à lire à un agent dont l'interface annonce qu'il n'a pas de dossier.
   const threads = join(dir, 'threads')
-  const config = { paths: { threads, data: join(dir, 'data') }, vault: { path: '' } } as never
+  const config = { paths: { ...dataPaths(join(dir, 'data')), threads }, vault: { path: '' } } as never
   const cwd = agentCwd(db, config, free)
   assert.equal(cwd, join(threads, 'free'))
   assert.ok(existsSync(cwd))
@@ -155,7 +154,7 @@ test('« les fils de ce projet » comprend le groupe des fils libres', async (t)
 test('le serveur MCP démarre sans projet, et n’expose alors que ce qui n’en parle pas', async (t) => {
   const { db, dir } = await harness(t)
 
-  // Par le chemin d'une session : un jeton qui porte la portée, et le pont HTTP.
+  // Par le chemin d'une session : un jeton qui porte la portée, et la route MCP.
   const list = async (projectId: string | null, memory = join(dir, 'memory'), scope: Partial<McpSessionScope> = {}) =>
     (await sessionMcp(t, db, join(dir, 'test.sqlite'), sessionScope({ projectId, conversationId: 'free', memoryDir: memory, ...scope }))).tools()
 
@@ -164,13 +163,13 @@ test('le serveur MCP démarre sans projet, et n’expose alors que ce qui n’en
   const free = await list(null)
   assert.deepEqual(
     free.map((tool) => tool.name).sort(),
-    ['delete_memory', 'edit_instructions', 'read_instructions', 'read_memory', 'rename_session', 'share_artifact', 'write_instructions', 'write_memory'],
+    ['read_instructions', 'read_memory', 'rename_session', 'share_artifact', 'update_instructions', 'write_memory'],
   )
 
   // Et le serveur du projet, lui, les porte tous : ce qui tombe n'est que ce qui parle
   // d'un projet, pas la moitié du serveur par accident.
   const scoped = (await list('private')).map((tool) => tool.name)
-  assert.equal(scoped.length, 38)
+  assert.equal(scoped.length, 31)
   for (const tool of free) assert.ok(scoped.includes(tool.name), tool.name)
 
   // Pas de `scope` à offrir : des trois portées de SOLERA.md, un fil libre n'a que la
@@ -178,26 +177,27 @@ test('le serveur MCP démarre sans projet, et n’expose alors que ce qui n’en
   const read = free.find((tool) => tool.name === 'read_instructions')!
   assert.deepEqual(Object.keys(read.inputSchema.properties), [])
 
-  // La famille « Mémoire » refusée arrive ici en dossier vide, et retire les trois
+  // La famille « Mémoire » refusée arrive ici en dossier vide, et retire ses deux
   // outils du catalogue au lieu de les laisser refuser à l'appel. Dans un fil libre il
   // n'en reste alors que SOLERA.md, son titre et `share_artifact` : c'est le cas où les deux filtres se cumulent.
   assert.deepEqual(
     (await list(null, '')).map((tool) => tool.name).sort(),
-    ['edit_instructions', 'read_instructions', 'rename_session', 'share_artifact', 'write_instructions'],
+    ['read_instructions', 'rename_session', 'share_artifact', 'update_instructions'],
   )
   const scopedWithoutMemory = (await list('private', '')).map((tool) => tool.name)
-  assert.equal(scopedWithoutMemory.length, 35)
-  for (const tool of ['read_memory', 'write_memory', 'delete_memory']) {
+  assert.equal(scopedWithoutMemory.length, 29)
+  for (const tool of ['read_memory', 'write_memory']) {
     assert.ok(!scopedWithoutMemory.includes(tool), tool)
   }
 
-  // `request_card_change` est la troisième famille, et le seul outil qu'un fil libre ne
-  // voit **jamais**, accordé ou non : une carte appartient à un projet, il n'y aurait
-  // rien à désigner. C'est pourquoi il n'entre pas dans `FREE_THREAD_TOOLS`.
+  // `update_cards`, qui porte la famille cardFiling, est un outil qu'un fil libre ne voit
+  // **jamais**, accordée ou non : une carte appartient à un projet, il n'y aurait rien à
+  // désigner. C'est pourquoi il n'entre pas dans `FREE_THREAD_TOOLS`. Dans un projet, il
+  // s'offre sans la famille : seule la demande la requiert.
   const granted = { cardFiling: true }
-  assert.ok((await list('private', undefined, granted)).some((tool) => tool.name === 'request_card_change'))
-  assert.ok(!scoped.includes('request_card_change'))
-  assert.ok(!(await list(null, undefined, granted)).some((tool) => tool.name === 'request_card_change'))
+  assert.ok((await list('private', undefined, granted)).some((tool) => tool.name === 'update_cards'))
+  assert.ok(scoped.includes('update_cards'))
+  assert.ok(!(await list(null, undefined, granted)).some((tool) => tool.name === 'update_cards'))
 
   // `propose_cards` a son réglage depuis #120 : sans lui, l'outil n'est pas listé.
   assert.ok(!scoped.includes('propose_cards'))
@@ -214,28 +214,22 @@ test('une demande venue d’un fil libre est reconnue, `project_id` nul des deux
     {} as AgentRegistry,
   )
 
-  const ask = async (kind: 'create_card' | 'list_models', payload: object) => {
-    const id = randomUUID()
-    db.insert(agentRequests).values({
-      id, projectId: null, conversationId: 'free', kind, payload: JSON.stringify(payload), createdAt: Date.now(),
-    }).run()
-    await requests.sweep()
-    return db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()!
-  }
+  const ask = (kind: 'create_card' | 'list_models', payload: Record<string, unknown>) =>
+    requests.perform({ conversationId: 'free', projectId: null, userId: null }, kind, payload)
 
-  // Le refus dit *pourquoi*, et c'est tout le test : sans `isNull` dans le préambule de
-  // `handle()`, `project_id = NULL` ne rendrait aucune ligne et le daemon répondrait
+  // Le refus dit *pourquoi*, et c'est tout le test : sans `inProject` dans le préambule de
+  // `dispatch()`, `project_id = NULL` ne rendrait aucune ligne et l'outil répondrait
   // « la session qui demande n'existe plus », à une session bien vivante.
   const card = await ask('create_card', { title: 'Une carte sans board' })
   assert.equal(card.isError, true)
-  assert.match(card.result ?? '', /n’appartient à aucun projet|n'appartient à aucun projet/)
-  assert.doesNotMatch(card.result ?? '', /n’existe plus|n'existe plus/)
+  assert.match(card.text, /n’appartient à aucun projet|n'appartient à aucun projet/)
+  assert.doesNotMatch(card.text, /n’existe plus|n'existe plus/)
 
   // Et le projet n'est réclamé que par les genres qui en ont un besoin propre, au lieu
   // d'être exigé de tous par le préambule.
   const models = await ask('list_models', {})
   assert.equal(models.isError, true)
-  assert.match(models.result ?? '', /aucun projet/)
+  assert.match(models.text, /aucun projet/)
 })
 
 test('un déplacement accordé s’applique au premier balayage où la conversation se tait', async (t) => {

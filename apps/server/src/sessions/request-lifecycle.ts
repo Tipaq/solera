@@ -1,15 +1,8 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
-import {
-  agentRequests,
-  conversations,
-  sessionMessages,
-  type AgentRequestRow,
-  type ConversationRow,
-  type Db,
-} from '@solera/db'
+import { agentRequests, conversations, type AgentRequestRow, type ConversationRow, type Db } from '@solera/db'
 import { allowsRequest, parseAgentConfig, type PendingRequestCounts } from '@solera/protocol'
 import type { Config } from '../config.js'
+import { postSessionMessage } from './messages.js'
 
 /**
  * Le cycle de vie des demandes qui attendent le clic d'une personne (#119) :
@@ -50,7 +43,7 @@ export type StaleReason =
   | 'background_running'
 
 /** Les mêmes, rédigés pour le modèle. */
-export const STALE_WORDS: Record<StaleReason, string> = {
+const STALE_WORDS: Record<StaleReason, string> = {
   conversation_archived: 'le fil a été archivé',
   conversation_deleted: "le fil n'existe plus",
   project_changed: 'le fil a changé de projet depuis la demande',
@@ -134,18 +127,14 @@ export function tellOutcome(db: Db, request: Pick<AgentRequestRow, 'id' | 'conve
     .where(eq(conversations.id, request.conversationId))
     .get()
   if (!requester?.projectId) return
-  db.insert(sessionMessages)
-    .values({
-      id: randomUUID(),
-      projectId: requester.projectId,
-      fromConversationId: requester.id,
-      toConversationId: requester.id,
-      kind: 'outcome',
-      body,
-      replyTo: request.id,
-      createdAt: Date.now(),
-    })
-    .run()
+  postSessionMessage(db, {
+    projectId: requester.projectId,
+    from: requester.id,
+    to: requester.id,
+    kind: 'outcome',
+    body,
+    replyTo: request.id,
+  })
 }
 
 /**

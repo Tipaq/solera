@@ -12,6 +12,7 @@ import {
 } from '@solera/protocol'
 import type { Config } from '../../config.js'
 import type { EventLog } from '../../events/event-log.js'
+import { errorMessage } from '../../text.js'
 import { CLIENT_INFO } from '../codex/client-info.js'
 import { ForkError, type AgentAdapter, type DescribeEditArgs, type ForkTarget } from '../registry.js'
 import type { AgentRunner, RunnerContext } from '../types.js'
@@ -115,7 +116,7 @@ export class GrokAdapter implements AgentAdapter {
       if (typeof forked.newSessionId !== 'string') throw new Error('no session id in the response')
       return forked.newSessionId
     } catch (err) {
-      throw new ForkError(`Grok Build could not fork the session: ${err instanceof Error ? err.message : String(err)}`)
+      throw new ForkError(`Grok Build could not fork the session: ${errorMessage(err)}`)
     } finally {
       client.close()
     }

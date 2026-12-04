@@ -1,6 +1,6 @@
 import { AlarmClock } from 'lucide-react'
 import { Suspense, lazy, useRef, useState, type ReactNode } from 'react'
-import { Button } from '@solera/ui'
+import { Button, EmptyLine } from '@solera/ui'
 import { editorKey, panelBack, panelItem, panelLabel, pickable, type ActionPanel } from '../../lib/action-panel'
 import { actionOf, natureOf, scheduleTargetOf, type Automation } from '../../lib/automations'
 import { commandRunOf } from '../../lib/command-runs'
@@ -222,7 +222,7 @@ function Pick({
       <ActionBody>
         <ActionBlock title={t('actionDrawer.pick.block', { count: choices.length })}>
           {choices.length === 0 ? (
-            <p className="text-sm text-ink-faint">{t('actionDrawer.pick.empty')}</p>
+            <EmptyLine>{t('actionDrawer.pick.empty')}</EmptyLine>
           ) : (
             <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
               {choices.map((choice) => (

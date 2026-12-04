@@ -1,6 +1,6 @@
 import { ArrowDown, GitBranch } from 'lucide-react'
 import { cx } from '@solera/ui'
-import { useTranslate } from '../../../lib/i18n'
+import { pluralOf, useTranslate } from '../../../lib/i18n'
 import { servedName, shortBranch, type ServedVersion } from '../../../lib/served'
 
 /**
@@ -26,17 +26,17 @@ export function ServedLine({
       {behind > 0 ? (
         <span
           className="inline-flex shrink-0 items-center tabular-nums"
-          title={t(behind > 1 ? 'served.behind.other' : 'served.behind.one', { count: behind })}
+          title={t(`served.behind.${pluralOf(behind)}`, { count: behind })}
         >
           <ArrowDown size={10} aria-hidden />
           <span aria-hidden>{behind}</span>
-          <span className="sr-only">{t(behind > 1 ? 'served.behind.other' : 'served.behind.one', { count: behind })}</span>
+          <span className="sr-only">{t(`served.behind.${pluralOf(behind)}`, { count: behind })}</span>
         </span>
       ) : null}
       {uncommitted > 0 ? (
         <span className="shrink-0 tabular-nums text-caution" title={t('served.uncommittedTitle')}>
           <span aria-hidden>●{uncommitted}</span>
-          <span className="sr-only">{t(uncommitted > 1 ? 'served.uncommitted.other' : 'served.uncommitted.one', { count: uncommitted })}</span>
+          <span className="sr-only">{t(`served.uncommitted.${pluralOf(uncommitted)}`, { count: uncommitted })}</span>
         </span>
       ) : null}
     </span>

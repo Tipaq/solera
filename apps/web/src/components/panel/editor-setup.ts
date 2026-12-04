@@ -6,6 +6,7 @@ import {
 } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
+import { baseName } from '../../lib/paths'
 
 /**
  * Habillage de CodeMirror par les jetons de Solera.
@@ -259,7 +260,7 @@ const NAMED: { prefix: string; extension: string }[] = [
  * au sens de Node, ce qui ne désigne aucun langage.
  */
 export function extensionOfPath(path: string): string {
-  const name = (path.split('/').pop() ?? '').toLowerCase()
+  const name = baseName(path).toLowerCase()
   const named = NAMED.find((entry) => name === entry.prefix || name.startsWith(entry.prefix + '.'))
   if (named) return named.extension
 

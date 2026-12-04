@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { serverLog } from '../logger.js'
 
 /**
  * Une taille mesurée reste servie ce temps-là sans être remesurée : un `du` sur un
@@ -84,7 +85,7 @@ export class DiskUsage {
       this.queue.delete(path)
       const measuring = (this.measuring = { path, forgotten: false })
       const bytes = await this.measure(path).catch((err: unknown) => {
-        console.warn(`[worktrees] taille illisible ${path} :`, err)
+        serverLog().warn({ err, path }, 'worktrees : taille illisible')
         return null
       })
       this.measuring = null

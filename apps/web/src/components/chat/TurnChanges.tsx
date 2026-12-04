@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { GitCompare, Undo2 } from 'lucide-react'
 import type { TurnCheckpoint } from '../../lib/chat-fold'
 import { hasChanges, sumLines } from '../../lib/checkpoints'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { cx } from '@solera/ui'
 
 /**
@@ -45,9 +45,7 @@ export const TurnChanges = memo(function TurnChanges({
       >
         <GitCompare size={13} className="shrink-0" />
         <span>
-          {count > 1
-            ? t('checkpoint.summary.many', { count })
-            : t('checkpoint.summary.one', { count })}
+          {t(`checkpoint.summary.${pluralOf(count)}`, { count })}
         </span>
         {added > 0 ? <span className="font-mono text-[0.6875rem] text-positive">+{added}</span> : null}
         {removed > 0 ? <span className="font-mono text-[0.6875rem] text-critical">-{removed}</span> : null}

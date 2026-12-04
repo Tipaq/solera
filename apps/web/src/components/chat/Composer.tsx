@@ -1,7 +1,7 @@
 import { TooltipButton } from '@solera/ui'
 import { openSettings } from '../../lib/settings-dialog'
 import { useCanOpenSection } from '../settings/sections'
-import { ArrowUp, Clock, Loader2, Mic, Square } from 'lucide-react'
+import { ArrowUp, Clock, Mic, Square } from 'lucide-react'
 import {
   memo,
   useCallback,
@@ -28,6 +28,7 @@ import {
   type ConversationStatus,
   type McpServerStatus,
   type SlashCommandDto,
+  type FileMatchDto,
 } from '@solera/protocol'
 import type { ContextState } from '../../lib/chat-fold'
 import { readDraft, saveDraft } from '../../lib/composer-drafts'
@@ -35,23 +36,20 @@ import { useComposerDrops, useComposerPrefill, useComposerReferences } from '../
 import { ContextButton } from './ContextMeter'
 import { discardAttachment, uploadAttachment } from '../../lib/attachments'
 import { useCardSuggestions } from '../../lib/cards'
-import { useFileSuggestions, type FileMatchDto } from '../../lib/files'
+import { useFileSuggestions } from '../../lib/files'
 import { useDictation, useSttEnabled } from '../../lib/stt'
 import { useTranslate } from '../../lib/i18n'
 import { matchCommands, matchSkills, type PickerEntry } from '../../lib/composer-tokens'
-import { ConfirmDialog, IconButton, cx } from '@solera/ui'
+import { ConfirmDialog, IconButton, Spinner, cx } from '@solera/ui'
 import { AttachmentTray } from './AttachmentTray'
 import { DictationStrip } from './DictationStrip'
 import { useAgentSettings } from './agent-settings'
-import { TokenPicker } from './TokenPicker'
+import { CardPicker, MentionPicker, SessionPicker, TokenPicker } from './ComposerSuggestions'
 import { markChangedHere, settingsStatus } from './ComposerSettings'
 
 const NO_OVERRIDES: readonly string[] = []
 import { ComposerPlusMenu } from './ComposerPlusMenu'
 import { ModelControl } from './ModelControl'
-import { CardPicker } from './CardPicker'
-import { MentionPicker } from './MentionPicker'
-import { SessionPicker } from './SessionPicker'
 import { SessionReference } from './SessionReference'
 import { useInsertEntries, withPrefix, type InsertPrefix } from './ComposerInsert'
 import { matchSessions, useSessionReferences } from '../../lib/session-references'
@@ -1073,7 +1071,7 @@ export const Composer = memo(function Composer({
               )}
             >
               {dictation.state === 'transcribing' ? (
-                <Loader2 size={16} className="animate-spin" />
+                <Spinner size={16} />
               ) : (
                 <Mic size={16} />
               )}

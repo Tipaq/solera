@@ -22,7 +22,7 @@ const TREES = indexTrees(
   [
     tree('root', { root: true, id: null, name: 'main', branch: 'main', state: 'root', ahead: 0, behind: 0, sizeBytes: 1480 * MB, lastUsedAt: NOW - DAY }),
     tree('feat/175-travail', { sessions: [{ id: 's1', title: 'Travail', agent: 'claude', tone: 'awaiting' }], lastUsedAt: NOW - 3 * HOUR }),
-    tree('feat/178-graphe', { sessions: [{ id: 's2', title: 'Graphe', agent: 'codex', tone: 'running' }], lastUsedAt: NOW - HOUR }),
+    tree('feat/178-graphe', { sessions: [{ id: 's2', title: 'Graphe', agent: 'codex', tone: 'working' }], lastUsedAt: NOW - HOUR }),
     tree('feat/162-barre', { pr: { number: 140, url: null, state: 'ready' }, lastUsedAt: NOW - 5 * HOUR }),
     tree('spike/terminal', { lastUsedAt: NOW - 30 * DAY, sizeBytes: null }),
     tree('feat/160-coque', { state: 'merged', ahead: 0, unmergedCommits: false }),

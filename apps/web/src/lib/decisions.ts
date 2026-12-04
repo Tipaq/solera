@@ -1,10 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AwaitingRequestDto, DecisionDto } from '@solera/protocol'
+import type { AwaitingRequestEntryDto, AwaitingRequestListDto, DecisionDto } from '@solera/protocol'
 import { api } from './api'
-import { formatAgo } from './loops'
+import { formatDuration } from './format'
 import { translate } from './i18n'
 import { wsClient } from './ws-client'
+import { queryKeys } from './query-keys'
 
 /**
  * Les décisions qu'une session demande (`request_decision`), et ce qui t'attend dans
@@ -15,13 +16,11 @@ import { wsClient } from './ws-client'
  * et le serveur ne prévient que de ce qu'il a lui-même changé.
  */
 
-export const AWAITING_KEY = ['awaiting']
-const DECISIONS_KEY = ['decisions']
 
 export function useAwaiting() {
   return useQuery({
-    queryKey: AWAITING_KEY,
-    queryFn: async () => (await api.get<{ requests: AwaitingRequestDto[] }>('/api/awaiting')).requests,
+    queryKey: queryKeys.awaiting,
+    queryFn: async () => (await api.get<AwaitingRequestListDto>('/api/awaiting')).requests,
     staleTime: 15_000,
     refetchInterval: 60_000,
   })
@@ -29,7 +28,7 @@ export function useAwaiting() {
 
 export function useDecision(id: string | null) {
   return useQuery({
-    queryKey: ['decision', id],
+    queryKey: queryKeys.decision.one(id),
     queryFn: () => api.get<DecisionDto>(`/api/decisions/${id}`),
     enabled: id !== null,
   })
@@ -41,9 +40,9 @@ export function useAnswerDecision() {
     mutationFn: ({ id, option, text }: { id: string; option: string | null; text: string }) =>
       api.post<DecisionDto>(`/api/decisions/${id}/answer`, { option, text }),
     onSuccess: (decision) => {
-      queryClient.setQueryData(['decision', decision.id], decision)
-      void queryClient.invalidateQueries({ queryKey: AWAITING_KEY })
-      return queryClient.invalidateQueries({ queryKey: DECISIONS_KEY })
+      queryClient.setQueryData(queryKeys.decision.one(decision.id), decision)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.awaiting })
+      return queryClient.invalidateQueries({ queryKey: queryKeys.decisions })
     },
   })
 }
@@ -62,9 +61,9 @@ export function useAwaitingLive(): void {
   useEffect(
     () =>
       wsClient.onAwaitingChanged(() => {
-        void queryClient.invalidateQueries({ queryKey: AWAITING_KEY })
-        void queryClient.invalidateQueries({ queryKey: DECISIONS_KEY })
-        void queryClient.invalidateQueries({ queryKey: ['decision'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.awaiting })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.decisions })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.decision.all })
       }),
     [queryClient],
   )
@@ -84,7 +83,7 @@ export function decisionDue(expiresAt: number | null, now = Date.now()): string 
   if (expiresAt === null) return translate('decision.noDeadline')
   const left = expiresAt - now
   return left > 0
-    ? translate('decision.expiresIn', { left: formatAgo(left) })
+    ? translate('decision.expiresIn', { left: formatDuration(left, 'coarse') })
     : translate('decision.expiring')
 }
 
@@ -108,4 +107,17 @@ export function useOpenDecision(): string | null {
     () => openId,
     () => openId,
   )
+}
+
+/**
+ * L'événement du fil qui a ouvert une demande en attente, pour la rejouer hors du fil.
+ * Il ne change plus : lu une fois, et une demande partie entre-temps ne se relit pas.
+ */
+export function useAwaitingRequest(id: string) {
+  return useQuery({
+    queryKey: queryKeys.awaitingRequest(id),
+    queryFn: () => api.get<AwaitingRequestEntryDto>(`/api/awaiting/${id}/request`),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
 }

@@ -6,6 +6,9 @@ import { createInterface } from 'node:readline'
 let initialized = false
 let turn = null
 let nextTurn = 1
+// Un tour lancé avec `deafInterrupt` ignore `turn/interrupt` : le cas d'une approbation
+// restée sans réponse, où la clôture promise par l'app-server ne vient jamais.
+let deafInterrupt = false
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const notify = (method, params) => {
   if (method === 'turn/completed' && params.threadId === 'root') turn = null
@@ -38,6 +41,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     case 'turn/start': {
       const text = params.input.find((input) => input.type === 'text')?.text ?? ''
       const scenario = text.startsWith('fixture:') ? JSON.parse(text.slice(8)) : {}
+      deafInterrupt = Boolean(scenario.deafInterrupt)
       if (!turn) {
         turn = { id: `turn-${nextTurn++}`, status: 'inProgress', items: [], error: null }
         if (!scenario.silentStart) notify('turn/started', { threadId: 'root', turn })
@@ -64,7 +68,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       break
     }
     case 'turn/interrupt':
-      if (turn) notify('turn/completed', { threadId: 'root', turn: { ...turn, status: 'interrupted' } })
+      if (turn && !deafInterrupt) notify('turn/completed', { threadId: 'root', turn: { ...turn, status: 'interrupted' } })
       send({ id, result: {} })
       break
     // Le code d'appareil tel que sondé sur 0.162.1 : l'URL et le code au retour, puis

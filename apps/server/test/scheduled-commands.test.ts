@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -20,7 +19,7 @@ import { ActionRunner, approveAction, createAction, loadAction, rejectAction, up
 import { CommandScheduler } from '../src/actions/scheduled.js'
 import { runDetached, type DetachedCommand, type DetachedResult } from '../src/scheduler/detached.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { Environments } from '../src/environments/environments.js'
 import { EventLog } from '../src/events/event-log.js'
 import { registerErrorHandler } from '../src/http/errors.js'
@@ -31,6 +30,7 @@ import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { fakeUnits } from './service-units-support.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 /**
  * Commandes planifiées (AC-03) : le Quand d'une commande. Une commande `task` porte une
@@ -57,7 +57,7 @@ async function harness(t: TestContext) {
   }).run()
 
   const config = {
-    paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
+    paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees'), agents: join(dir, 'agents') },
     limits: { ptyIdleTimeoutMin: 5 },
     server: { publicUrl: 'https://solera.example/' },
   } as unknown as Config
@@ -92,21 +92,9 @@ async function harness(t: TestContext) {
   registerActionRoutes(app, { db, config } as never, sessions, runner)
   t.after(() => app.close())
 
-  const mcp = async (name: string, args: object) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'agent' },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
-    const deadline = Date.now() + 10000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 50))
-    }
-    child.kill()
-    return JSON.parse(stdout).result as { content: { text: string }[]; isError?: boolean }
-  }
+  const served = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
+  const client = mcpClient(served.app, served.tokens.issue('agent', sessionScope({ conversationId: 'agent', projectId: 'project' })))
+  const mcp = (name: string, args: object) => client.call(name, args)
 
   /** Une commande planifiée écrite dans l'interface, donc relue. */
   const scheduled = (overrides: Partial<Parameters<typeof createAction>[2]> = {}, agent: string | null = null) =>

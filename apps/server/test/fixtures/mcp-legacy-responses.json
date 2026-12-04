@@ -1,0 +1,2650 @@
+{
+ "definitions": {
+  "search_history": {
+   "name": "search_history",
+   "description": "Cherche dans les conversations passées de ce projet sur Solera, celles menées avec ce CLI comme avec les autres. Rend une liste de conversations avec un extrait, pas leur contenu : utiliser read_conversation ensuite pour en lire une. Appelle cet outil avant de conclure qu'un sujet est neuf, quand une décision semble avoir déjà été prise, quand un bug ressemble à du déjà-vu, ou quand l'utilisateur fait référence à un travail antérieur.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Mots à chercher. Recherche plein texte sur le corps des messages."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Nombre maximum de conversations rendues. 10 par défaut, 50 au plus."
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  "read_conversation": {
+   "name": "read_conversation",
+   "description": "Lit le fil d'une conversation passée de ce projet, identifiée par le `id` rendu par search_history. Rend les messages de l'utilisateur et de l'agent, sans les appels d'outils. D'un fil trop long pour tenir d'un coup, rend la demande initiale et la fin, en annonçant combien de messages ont été élidés et comment les lire.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identifiant rendu par search_history ou list_sessions, nu ou sous sa forme session:<id>."
+     },
+     "before": {
+      "type": "integer",
+      "description": "Remonte dans le fil : rend la tranche qui précède ce numéro de message, tel qu'annoncé par un appel précédent. Omettre pour lire la demande et la fin."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  "list_sessions": {
+   "name": "list_sessions",
+   "description": "Liste les conversations de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés. Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre conversation peut l'avoir laissé sur sa propre branche.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "within_minutes": {
+      "type": "integer",
+      "description": "Fenêtre de « récemment », en minutes. 15 par défaut. Élargir à 1440 pour voir le travail de la journée. Les conversations qui travaillent en ce moment sont rendues quelle que soit la fenêtre."
+     }
+    }
+   }
+  },
+  "find_file_edits": {
+   "name": "find_file_edits",
+   "description": "Dit quelle autre session a modifié un fichier, et ce qu'elle fait maintenant. Appelle cet outil quand tu trouves dans l'arbre de travail des modifications que tu n'as pas faites, avant de les annuler, de les contourner ou d'abandonner le tour : elles viennent souvent d'une session qui travaille en ce moment sur le même arbre, et la réponse dit si elle est encore active. Sans `path`, rend les fichiers récemment modifiés par les autres sessions du même arbre.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Chemin du fichier, relatif au répertoire de travail. À défaut de correspondance exacte, un fichier de même nom ailleurs est rendu, avec son chemin réel. Omettre pour voir tous les fichiers récemment modifiés."
+     },
+     "within_minutes": {
+      "type": "integer",
+      "description": "Fenêtre de recherche, en minutes. 120 par défaut. Élargir si la réponse est vide alors qu'une modification inexpliquée est bien là : les éditions restent dans le journal indéfiniment, mais celles d'hier n'expliquent en général plus l'état de l'arbre."
+     }
+    }
+   }
+  },
+  "list_cards": {
+   "name": "list_cards",
+   "description": "Liste le board de ce projet : les cartes, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un chantier, distinct des conversations qui l'exécutent : elle leur survit et en porte plusieurs. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, si c'est un jalon et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "column": {
+      "type": "string",
+      "enum": [
+       "todo",
+       "in_progress",
+       "review",
+       "done",
+       "abandoned"
+      ],
+      "description": "Ne rendre que cette colonne. Omettre pour tout le board, terminé et abandonné compris."
+     }
+    }
+   }
+  },
+  "read_card": {
+   "name": "read_card",
+   "description": "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges seul (move_card), tu complètes la description (append_card_description) et tu coches les sous-tâches (edit_subtasks) ou en promeus une en carte sœur (promote_subtask) ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : tu en proposes le changement avec request_card_change.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "number": {
+      "type": "integer",
+      "description": "Numéro de la carte, tel qu'il s'écrit après le `#`."
+     }
+    },
+    "required": [
+     "number"
+    ]
+   }
+  },
+  "add_card_note": {
+   "name": "add_card_note",
+   "description": "Ajoute une note au fil d'une carte, par défaut celle que traite cette conversation. Sert à laisser aux sessions suivantes ce qu'elles ne pourront pas redécouvrir seules : ce qui a été fait et où en est le travail, ce qui a été essayé sans marcher et pourquoi, une décision prise en route, une contrainte trouvée dans le code. Appelle cet outil en fin de travail, et avant toute interruption longue. N'y recopie pas ce que le dépôt dit déjà, ni ce que `git log` raconte : une note utile est celle qui aurait fait gagner du temps si on l'avait lue au début. Sur une autre carte, avec `card`, pour ce que tu as appris qui la concerne : une contrainte qu'elle devra respecter, un travail que tu as fait et dont elle dépend. Les notes s'ajoutent et ne s'effacent pas ; elles ne remplacent pas la description de la carte, qui appartient à la personne qui l'a écrite.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "card": {
+      "type": "integer",
+      "description": "Numéro de la carte, tel qu'il s'écrit après le `#`. Omettre pour la carte de cette conversation."
+     },
+     "body": {
+      "type": "string",
+      "description": "Texte de la note, en markdown. Quelques phrases ou une courte liste, pas un rapport : elle sera relue en entier au début de chaque session suivante."
+     }
+    },
+    "required": [
+     "body"
+    ]
+   }
+  },
+  "create_card": {
+   "name": "create_card",
+   "description": "Ouvre une carte dans la colonne « à faire » du board de ce projet, complète d'un coup : sa parente, son échéance, ses sous-tâches et ses liens « bloque ». Sert à noter un travail qui sort du sujet de cette conversation, pour qu'il ne se perde pas — un bug croisé en route, une dette repérée, une suite que l'utilisateur a évoquée —, et à découper un chantier : une carte enfant de la tienne (`parent`) pour une étape qui mérite sa propre session. C'est le geste par défaut pour ce que tu découvres seul ; ne lance une session (start_session) que si l'utilisateur l'a demandé. Appelle list_cards avant, pour ne pas doubler une carte qui existe. Une sous-tâche cochable est un petit pas de la même session ; une carte enfant, un travail à part.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "Titre court, à la manière d'un ticket : ce qu'il faut faire, pas ce qu'on a vu."
+     },
+     "description": {
+      "type": "string",
+      "description": "Description en markdown, compréhensible sans ce fil : symptôme, fichiers et lignes en cause, comment reproduire, piste de correction si tu en as une. `#12` cite une autre carte."
+     },
+     "parent": {
+      "type": "integer",
+      "description": "Numéro de la carte parente, dont celle-ci est une partie. Une carte ouverte seulement."
+     },
+     "due": {
+      "type": "string",
+      "description": "Échéance, au format AAAA-MM-JJ. Seulement si l'utilisateur en a donné une, ou si la parente en a une que celle-ci doit tenir."
+     },
+     "subtasks": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Sous-tâches cochables, une ligne chacune, 30 au plus. Ajoutées en fin de description."
+     },
+     "blocks": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "Numéros des cartes que celle-ci empêche d’avancer : elles ne s’ouvrent pas avant elle."
+     },
+     "blocked_by": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "Numéros des cartes qui doivent être finies avant celle-ci."
+     }
+    },
+    "required": [
+     "title"
+    ]
+   }
+  },
+  "list_actions": {
+   "name": "list_actions",
+   "description": "Liste les actions de ce projet : les boutons de l'onglet Actions du panneau Solera, qui lancent une commande d'un clic (serveur de dev, tests, seed…). Rend pour chacune son identifiant, sa nature, sa commande et si l'utilisateur l'a validée. Appelle-le avant register_action, pour modifier un bouton existant plutôt que d'en créer un doublon.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  "register_action": {
+   "name": "register_action",
+   "description": "Crée ou modifie une action du projet : un bouton que l'utilisateur lance d'un clic depuis Solera, dans le worktree de la conversation où il clique. Sert quand l'utilisateur le demande (« ajoute un bouton pour lancer le serveur »), ou de ta propre initiative quand tu mets en place une commande qu'il relancera souvent : serveur de dev, suite de tests, script de debug, seed de base. Pas pour une commande d'un seul usage. Deux natures : `service` pour ce qui tourne en continu (porté par une unité systemd solera-app-*, visible dans la page Services, qui survit à cette session) ; `task` pour ce qui se termine (joué dans un terminal du panneau, avec son code de sortie). Rien n'est écrit dans le dépôt. Une `task` peut aussi être planifiée (`schedule`) : elle part seule à sa cadence, sans terminal, à la racine du projet (plus son `subdir`), et sa sortie finit dans ses passages ; avec `on_demand: false`, elle n'a plus de bouton. Un `service` planifié démarre à sa cadence, et s'arrête à `schedule.stop` s'il en a un. Un `service` tourne là où on le lance, ou ailleurs selon `placement`. Une action créée, ou dont tu changes la commande, la nature, le dossier, la cadence, le placement ou l'arrêt, attend que l'utilisateur la valide avant son premier lancement, d'un clic comme à sa cadence. Avec `id`, modifie l'action existante (seuls les champs donnés changent).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identifiant d'une action existante à modifier (voir list_actions). Omettre pour en créer une."
+     },
+     "label": {
+      "type": "string",
+      "description": "Libellé du bouton, court (60 caractères au plus) : « Serveur de dev », « Tests e2e »."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "task",
+       "service"
+      ],
+      "description": "`service` pour ce qui tourne en continu, `task` pour ce qui se termine."
+     },
+     "command": {
+      "type": "string",
+      "description": "Commande shell (4000 caractères au plus), jouée par `$SHELL -lc`. Écris-la pour qu'elle marche depuis n'importe quel worktree du projet : pas de chemin absolu vers ce worktree-ci. Un serveur doit écouter sur 127.0.0.1."
+     },
+     "description": {
+      "type": "string",
+      "description": "Une phrase qui dit ce que fait le bouton, montrée sous son libellé."
+     },
+     "subdir": {
+      "type": "string",
+      "description": "Sous-dossier relatif où lancer la commande (ex. `apps/web`). Omettre pour la racine du worktree."
+     },
+     "url": {
+      "type": "string",
+      "description": "Pour un `service` : l'adresse où l'ouvrir, affichée en lien quand il tourne. `{port}` y est remplacé par le port sur lequel il écoute (ex. `http://mon-hote:{port}`). Elle doit être joignable depuis le navigateur de l'utilisateur : pas `localhost` si Solera tourne sur une autre machine que la sienne ; reprends l'adresse que donnent tes consignes s'il y en a une."
+     },
+     "placement": {
+      "type": "string",
+      "enum": [
+       "follow",
+       "root",
+       "branch",
+       "per-worktree"
+      ],
+      "description": "Pour un `service` seulement : où il tourne. `follow` (défaut) : là où on le lance, une seule instance qu'on bascule d'un worktree à l'autre. `root` : toujours à la racine du projet. `branch` : toujours sur la branche `branch`. `per-worktree` : une instance par worktree, chacune sur un port libre reçu dans `PORT` ; son `url` doit alors contenir `{port}`. Une `task` tourne toujours là où on la lance."
+     },
+     "branch": {
+      "type": "string",
+      "description": "Avec `placement: \"branch\"` : la branche sur laquelle le service tourne toujours."
+     },
+     "schedule": {
+      "type": "object",
+      "description": "La planifier. Exactement une cadence, comme schedule_task : `every_minutes` (15 au moins), `cron` (cinq champs, heure du serveur) ou `at` (date ISO 8601). En plus, au besoin : `max_duration_minutes` (coupée au-delà, 30 par défaut) et `enabled` (false met en pause ; seul, en modification, garde la cadence). Pour un `service`, `stop` : l'heure où l'arrêter, une cadence de la même forme (`{ cron: '0 20 * * 1-5' }`), null pour la retirer ; sans elle, il tourne jusqu'à ce qu'on l'arrête. `null` retire la planification.",
+      "properties": {
+       "every_minutes": {
+        "type": "integer"
+       },
+       "cron": {
+        "type": "string"
+       },
+       "at": {
+        "type": "string"
+       },
+       "max_duration_minutes": {
+        "type": "integer"
+       },
+       "enabled": {
+        "type": "boolean"
+       },
+       "stop": {
+        "type": "object",
+        "properties": {
+         "every_minutes": {
+          "type": "integer"
+         },
+         "cron": {
+          "type": "string"
+         },
+         "at": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     },
+     "on_demand": {
+      "type": "boolean",
+      "description": "Faux : la commande ne part qu'à sa cadence, sans bouton ni run_action. Vrai par défaut ; une commande non planifiée l'est toujours."
+     }
+    }
+   }
+  },
+  "remove_action": {
+   "name": "remove_action",
+   "description": "Supprime une action du projet, et arrête son service s'il tourne. Seulement à la demande de l'utilisateur, ou pour un bouton que tu as créé et qui n'a plus d'objet.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identifiant de l'action (voir list_actions)."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  "run_action": {
+   "name": "run_action",
+   "description": "Lance une action du projet dans le worktree de cette conversation, comme le ferait un clic de l'utilisateur. Un `service` démarre son unité systemd : la réponse dit s'il tient, ses ports, et comment lire son journal. Une `task` s'ouvre dans un terminal du panneau, sous les yeux de l'utilisateur, mais tu n'en lis pas la sortie : pour exploiter un résultat, exécute plutôt la commande dans ton shell. Une exécution qui tourne encore dans ce worktree n'est pas doublée. La commande part telle quelle, sans argument ajouté.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identifiant de l'action (voir list_actions)."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  "start_session": {
+   "name": "start_session",
+   "description": "Lance une nouvelle conversation Solera dans ce projet, que l'utilisateur suit et reprend comme les autres. Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… »), ou de traiter une carte du board à part. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça. La nouvelle session ne connaît rien de ce fil : `prompt` doit se suffire. Elle démarre avec les réglages par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "La mission, en markdown, 20000 caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil."
+     },
+     "title": {
+      "type": "string",
+      "description": "Titre de la conversation dans Solera. Omettre pour le laisser venir de la mission."
+     },
+     "agent": {
+      "type": "string",
+      "enum": [
+       "claude",
+       "codex",
+       "opencode",
+       "grok"
+      ],
+      "description": "CLI de la session. Omettre pour le même que le tien."
+     },
+     "model": {
+      "type": "string",
+      "description": "Modèle, par sa valeur ou son nom affiché tel que l'utilisateur le dit (« opus », « Astra »). Omettre pour le défaut du projet. list_models donne ce qui existe."
+     },
+     "effort": {
+      "type": "string",
+      "description": "Niveau d'effort (`low`, `medium`, `high`…, selon le modèle). `max` désigne le niveau de ce nom, ou à défaut le plus haut que le modèle accepte. Omettre pour le défaut du projet."
+     },
+     "worktree": {
+      "type": "string",
+      "description": "Où elle travaille. Omettre pour le même arbre que toi. `@root` pour la racine du projet. Sinon le nom d'un worktree existant, ou d'une branche à créer en worktree depuis HEAD (par exemple `fix/titre-tronque`) : à préférer pour un travail sans rapport avec le tien, pour que vos modifications ne se mêlent pas."
+     },
+     "card": {
+      "type": "integer",
+      "description": "Numéro de la carte que la session traite. Elle y est rattachée et passe « en cours » si elle était « à faire »."
+     },
+     "confined": {
+      "type": "boolean",
+      "description": "La confiner : elle n'écrit que dans son arbre, ne voit ni les identifiants de l'hôte ni les autres dépôts, et tourne sans demandes d'autorisation. Elle ne pourra donc ni pousser ni ouvrir de PR. `false` pour l'environnement du projet tel qu'il est réglé. Omettre pour le réglage du projet. Une session confinée ne lance que des sessions confinées."
+     }
+    },
+    "required": [
+     "prompt"
+    ]
+   }
+  },
+  "create_worktree": {
+   "name": "create_worktree",
+   "description": "Crée un worktree git de ce projet, par Solera, et y rattache ta session : l'utilisateur retrouve l'arbre, son état et ta session dans la vue Chantiers du projet, d'où il le nettoie une fois fusionné. C'est la façon de travailler à l'écart de l'arbre principal : n'utilise pas `git worktree add` toi-même, Solera ne saurait ni que l'arbre existe ni que tu y travailles. Ton répertoire de travail ne change pas : tu travailles dans l'arbre par chemins absolus, que la réponse te donne. Appelle list_worktrees avant, pour reprendre un arbre qui existe plutôt que d'en créer un second. Pour confier un travail à une nouvelle session dans un arbre à part, préfère start_session avec `worktree`.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "branch": {
+      "type": "string",
+      "description": "Nom de la branche, qui nomme aussi l'arbre : lettres, chiffres, . _ - /, par exemple `fix/titre-tronque`. Une branche existante est reprise telle quelle ; un worktree Solera du même nom est rendu sans être recréé."
+     },
+     "base": {
+      "type": "string",
+      "description": "D'où part une branche neuve. Omettre pour la branche par défaut du projet (celle que désigne origin/HEAD, sinon main)."
+     }
+    },
+    "required": [
+     "branch"
+    ]
+   }
+  },
+  "list_worktrees": {
+   "name": "list_worktrees",
+   "description": "Liste les worktrees de ce projet, y compris ceux créés hors de Solera, avec leur état par rapport à la branche par défaut (non commité, à fusionner, fusionné, sans travail encore, introuvable, illisible) et les sessions qui y travaillent. Sert avant create_worktree, pour reprendre un arbre existant, et pour savoir si un chantier est déjà fusionné.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  "schedule_task": {
+   "name": "schedule_task",
+   "description": "Crée une tâche planifiée dans ce projet : Solera rejouera `prompt` à la cadence donnée, chaque fois dans une session neuve, même quand aucune session n'est ouverte et après un redémarrage. C'est le planificateur durable, commun à tous les CLI ; les boucles propres à une session (`/loop`, `CronCreate`) meurent avec elle. Sert quand l'utilisateur demande un travail récurrent ou différé (« vérifie ça tous les lundis », « relance l'audit demain à 9 h »). Pas de ta propre initiative : une tâche consomme du quota à chaque tir. Les tirs tournent sans personne au clavier, à la racine du projet ou dans un worktree neuf (`worktree_mode`), avec les permissions par défaut du projet pour ce CLI ; ils n'encombrent pas la liste des sessions, l'utilisateur les retrouve sous la tâche et la gère dans la vue Planification. Donne au plus une cadence parmi `every_minutes`, `cron` et `at` ; sans cadence, la tâche ne part qu'à la demande, d'un clic dans l'interface.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom court de la tâche, tel qu'il apparaîtra dans la sidebar : « Veille des CLI », « Audit des dépendances »."
+     },
+     "prompt": {
+      "type": "string",
+      "description": "La consigne rejouée à chaque tir, en markdown, 20000 caractères au plus. Elle doit se comprendre seule, la session ne connaissant rien de ce fil : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; `{{date}}`, `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}` les placent où tu veux."
+     },
+     "every_minutes": {
+      "type": "integer",
+      "description": "Intervalle entre deux tirs, en minutes, 15 au moins. Le premier tir part un intervalle après la création."
+     },
+     "cron": {
+      "type": "string",
+      "description": "Motif cron à cinq champs (minute heure jour mois jour-de-semaine), lu à l'heure du serveur : `0 9 * * 1` pour chaque lundi à 9 h."
+     },
+     "at": {
+      "type": "string",
+      "description": "Date et heure d'un tir unique, ISO 8601 avec fuseau : `2026-10-12T09:00:00+02:00`."
+     },
+     "on_demand": {
+      "type": "boolean",
+      "description": "La tâche se lance aussi d'un clic, en plus de sa cadence. Vrai par défaut ; `false` exige une cadence."
+     },
+     "worktree_mode": {
+      "type": "string",
+      "enum": [
+       "root",
+       "new"
+      ],
+      "description": "Où s'ouvre chaque tir : `root` à la racine du projet (défaut), `new` dans un worktree neuf, sur une branche nommée d'après la tâche et l'heure, partie de la branche par défaut. `new` pour un tir qui modifie du code : il ne touche pas l'arbre où l'on travaille."
+     },
+     "agent": {
+      "type": "string",
+      "enum": [
+       "claude",
+       "codex",
+       "opencode",
+       "grok"
+      ],
+      "description": "CLI des tirs. Omettre pour le même que le tien."
+     },
+     "model": {
+      "type": "string",
+      "description": "Modèle, par sa valeur ou son nom affiché. Omettre pour le défaut du projet. list_models donne ce qui existe."
+     },
+     "effort": {
+      "type": "string",
+      "description": "Niveau d'effort, comme pour start_session. Omettre pour le défaut du projet."
+     },
+     "max_duration_minutes": {
+      "type": "integer",
+      "description": "Durée au-delà de laquelle un tir est interrompu. 30 par défaut."
+     },
+     "overlap": {
+      "type": "string",
+      "enum": [
+       "skip",
+       "wait"
+      ],
+      "description": "Quand un tir arrive alors que le précédent tourne encore : `skip` le saute (défaut), `wait` le fait partir dès que le précédent a fini."
+     },
+     "check_script": {
+      "type": "string",
+      "description": "Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang ; 20000 caractères au plus. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, 10 l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (`{{check_output}}` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui."
+     },
+     "check_timeout_seconds": {
+      "type": "integer",
+      "description": "Délai du script de vérification, en secondes. 120 par défaut."
+     }
+    },
+    "required": [
+     "name",
+     "prompt"
+    ]
+   }
+  },
+  "list_models": {
+   "name": "list_models",
+   "description": "Liste les modèles que chaque CLI propose, avec leurs niveaux d'effort, et les réglages par défaut d'une session lancée dans ce projet. Appelle cet outil quand l'utilisateur nomme un modèle pour start_session et que tu n'es pas sûr de sa valeur.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "agent": {
+      "type": "string",
+      "enum": [
+       "claude",
+       "codex",
+       "opencode",
+       "grok"
+      ],
+      "description": "Ne rendre que ce CLI. Omettre pour tous."
+     }
+    }
+   }
+  },
+  "rename_session": {
+   "name": "rename_session",
+   "description": "Donne un titre court et parlant à ta propre session, celui qui la fait retrouver dans la sidebar de Solera. Fais-le dès que tu as compris la demande, sans demander de confirmation : 3 à 6 mots dans la langue de l'utilisateur, qui nomment le sujet concret (« Refonte de la sidebar », « Corriger la connexion ») plutôt que de recopier sa phrase ou d'annoncer où en est le travail. Ne le change ensuite que si le sujet principal change. Un titre choisi par l'utilisateur l'emporte : si Solera le conserve, ne réessaie pas. Cet outil ne renomme aucune autre session.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "Le titre, sur une ligne, 60 caractères au plus."
+     }
+    },
+    "required": [
+     "title"
+    ]
+   }
+  },
+  "set_project_image": {
+   "name": "set_project_image",
+   "description": "Pose ou remplace l'image de ce projet dans Solera, celle qui le fait reconnaître d'un coup d'œil dans la navigation. Elle s'affiche en tout petit, dans un carré : préfère une icône ou un logo sans texte à une bannière. Sources, dans l'ordre : un logo ou une icône déjà dans le dépôt ; à défaut un SVG simple que tu dessines pour évoquer le projet, ou une image générée si tu as un outil pour ça, et dans ces deux cas passe `provisional: true`. Appelle aussi cet outil quand le projet gagne un vrai logo ou en change, pour que l'image suive.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Chemin absolu du fichier image : PNG, JPEG, GIF, WebP ou SVG, carré de préférence, 1 Mo au plus. Le fichier est copié, il peut être supprimé ensuite."
+     },
+     "provisional": {
+      "type": "boolean",
+      "description": "Vrai quand l'image est une solution d'attente, dessinée ou générée faute de logo dans le projet : les sessions suivantes se verront rappeler de la remplacer dès qu'un vrai logo existe. Faux, par défaut, quand c'est le logo du projet."
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  },
+  "share_artifact": {
+   "name": "share_artifact",
+   "description": "Livre un fichier à l'utilisateur : il le voit dans le fil de cette conversation (image, PDF) ou le télécharge, sur ordinateur comme sur téléphone. Réserve-le aux livrables destinés à l'utilisateur — un PDF, un export, une image, un rapport — et ne partage jamais le code que tu as modifié : il se lit dans le dépôt et dans les diffs. Le fichier est copié au moment de l'appel, tel qu'il est : repartage-le après l'avoir modifié. Un seul fichier par appel ; pour en livrer plusieurs, fais-en une archive zip.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Chemin absolu du fichier à livrer, 20 Mo au plus."
+     },
+     "caption": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Une phrase qui dit à l'utilisateur ce qu'est ce fichier. Facultatif."
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  },
+  "send_session_message": {
+   "name": "send_session_message",
+   "description": "Envoie un message à une autre conversation de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string",
+      "description": "Identifiant de la conversation destinataire, tel que rendu par list_sessions."
+     },
+     "body": {
+      "type": "string",
+      "description": "Texte du message, en markdown, 4000 caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ton fil ni ce que l'utilisateur t'a demandé."
+     },
+     "reply_to": {
+      "type": "string",
+      "description": "Identifiant du message auquel tu réponds, quand c'en est une. Il figure dans le message reçu. Permet à Solera de borner un échange qui tournerait en rond."
+     }
+    },
+    "required": [
+     "to",
+     "body"
+    ]
+   }
+  },
+  "broadcast_session_message": {
+   "name": "broadcast_session_message",
+   "description": "Annonce un message à toutes les autres conversations de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées. Sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent. Les destinataires n'y répondent pas. Pour une question à une session précise, utiliser send_session_message.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "body": {
+      "type": "string",
+      "description": "Texte de l'annonce, 4000 caractères au plus : ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là."
+     }
+    },
+    "required": [
+     "body"
+    ]
+   }
+  },
+  "notify_when_done": {
+   "name": "notify_when_done",
+   "description": "Demande à être prévenu quand une autre conversation de ce projet aura fini de travailler : plus de tour en cours, ni de travail de fond, ni de boucle. Solera te relance alors avec son état et son dernier message. Sert quand tu dépends de son travail, ou qu'elle occupe un fichier ou l'arbre dont tu as besoin : appelle cet outil puis termine ton tour, au lieu de rappeler list_sessions en boucle. La surveillance expire au bout de 24 heures.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Identifiant de la conversation à surveiller, tel que rendu par list_sessions."
+     }
+    },
+    "required": [
+     "session"
+    ]
+   }
+  },
+  "read_session_messages": {
+   "name": "read_session_messages",
+   "description": "Relit les messages échangés entre cette conversation et les autres sessions du projet, reçus comme envoyés, avec leur état de remise. Les messages reçus arrivent d'eux-mêmes dans le fil : cet outil sert à les retrouver après une compaction, à voir si un message envoyé a été remis, ou à lire un message que Solera a retenu sans réveiller la session.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "with": {
+      "type": "string",
+      "description": "Ne rendre que l'échange avec cette conversation. Omettre pour tous."
+     }
+    }
+   }
+  },
+  "read_instructions": {
+   "name": "read_instructions",
+   "description": "Lit SOLERA.md, les consignes que Solera injecte dans le prompt de chaque session, quel que soit son CLI : la partie de ce projet ou la partie globale. Ce que ton prompt en contient date du démarrage de la session ; lis la version courante avant de la modifier.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "scope": {
+      "type": "string",
+      "enum": [
+       "project",
+       "global"
+      ],
+      "description": "`project` (par défaut) pour la partie de ce projet, `global` pour celle qui vaut dans tous les projets. Écrire dans la portée globale est réservé aux comptes administrateurs."
+     }
+    }
+   }
+  },
+  "edit_instructions": {
+   "name": "edit_instructions",
+   "description": "Modifie SOLERA.md comme l'outil d'édition de fichiers : remplace un passage exact par un autre. `old_text` doit apparaître une seule fois, sauf avec `replace_all`. Lis d'abord avec read_instructions. Sert à ajouter, corriger ou retirer une consigne quand l'utilisateur le demande, ou à retenir une consigne durable qu'il te donne (« retiens que… », « à partir de maintenant… ») ; pas pour ce qui ne vaut que pour la tâche en cours. Prend effet aux sessions qui démarrent ensuite.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "old_text": {
+      "type": "string",
+      "description": "Passage à remplacer, au caractère près, retours à la ligne compris. Vide pour ajouter `new_text` à la fin."
+     },
+     "new_text": {
+      "type": "string",
+      "description": "Texte de remplacement, vide pour supprimer le passage."
+     },
+     "replace_all": {
+      "type": "boolean",
+      "description": "Remplacer toutes les occurrences. Faux par défaut."
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "project",
+       "global"
+      ],
+      "description": "`project` (par défaut) pour la partie de ce projet, `global` pour celle qui vaut dans tous les projets. Écrire dans la portée globale est réservé aux comptes administrateurs."
+     }
+    },
+    "required": [
+     "old_text",
+     "new_text"
+    ]
+   }
+  },
+  "write_instructions": {
+   "name": "write_instructions",
+   "description": "Réécrit entièrement une partie de SOLERA.md, comme on réécrit un fichier : le contenu donné remplace tout l'existant. Pour une retouche, préfère edit_instructions. Lis d'abord avec read_instructions, pour ne pas effacer ce qui y était.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "content": {
+      "type": "string",
+      "description": "Le nouveau contenu entier, en markdown. Vide pour tout effacer."
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "project",
+       "global"
+      ],
+      "description": "`project` (par défaut) pour la partie de ce projet, `global` pour celle qui vaut dans tous les projets. Écrire dans la portée globale est réservé aux comptes administrateurs."
+     }
+    },
+    "required": [
+     "content"
+    ]
+   }
+  },
+  "request_review": {
+   "name": "request_review",
+   "description": "Signale la PR que tu viens d'ouvrir pour ta carte, et lance sa revue : Solera lit la PR sur GitHub, vérifie qu'elle propose ta branche et qu'elle est poussée jusqu'à ton dernier commit, puis lance une session de revue dans ton arbre. Son verdict t'arrive en message ; s'il demande des corrections, corrige, commite, pousse et rappelle cet outil avec la même PR. Un commit déjà relu ne relance rien, et au-delà de trois tours l'utilisateur tranche. Ne fusionne jamais la PR toi-même.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "pr": {
+      "type": "string",
+      "description": "Le numéro de la PR, ou son URL, tels que `gh pr create` les rend."
+     }
+    },
+    "required": [
+     "pr"
+    ]
+   }
+  },
+  "count_active_sessions": {
+   "name": "count_active_sessions",
+   "description": "Compte, sur toute l'instance et non plus sur le seul projet, les conversations en train de travailler. Sert à décider s'il est sûr de redémarrer le service Solera, ce qui tue tous les process CLI en cours, y compris celui de cette conversation. Ne rend que des nombres : ni titres, ni projets, ni contenu.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  "read_memory": {
+   "name": "read_memory",
+   "description": "Lit la mémoire de ce projet, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Note à lire. Omettre pour l'index."
+     }
+    }
+   }
+  },
+  "write_memory": {
+   "name": "write_memory",
+   "description": "Écrit une note dans la mémoire de ce projet, comme on écrit un fichier : le contenu remplace la note s'il y en a une. Sert à retenir ce qui servira aux sessions suivantes et que le dépôt ne dit pas : une préférence de l'utilisateur, une décision et sa raison, un piège rencontré, une ressource externe. Une note commence par un en-tête `---` avec `name`, `description` (une ligne, sert à juger de sa pertinence) et `type` (`user`, `feedback`, `project` ou `reference`), puis le fait. L'index `MEMORY.md` gagne seul une ligne pour une note nouvelle ; il s'écrit aussi directement. Mets à jour une note existante plutôt que d'en créer une seconde sur le même sujet. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Nom du fichier, à plat et en `.md` : `MEMORY.md` pour l'index, sinon un nom court en kebab-case (`port-du-serveur-de-dev.md`)."
+     },
+     "content": {
+      "type": "string",
+      "description": "Contenu entier de la note, en markdown."
+     }
+    },
+    "required": [
+     "file",
+     "content"
+    ]
+   }
+  },
+  "delete_memory": {
+   "name": "delete_memory",
+   "description": "Retire une note de la mémoire de ce projet, et sa ligne de l'index. Pour une note devenue fausse ou sans objet.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Nom du fichier, à plat et en `.md` : `MEMORY.md` pour l'index, sinon un nom court en kebab-case (`port-du-serveur-de-dev.md`)."
+     }
+    },
+    "required": [
+     "file"
+    ]
+   }
+  },
+  "list_components": {
+   "name": "list_components",
+   "description": "Liste le design system lié à ce projet : ses composants, chacun avec la ligne d'import à recopier et une phrase sur son usage, puis ses pages de règles (principes, fondations, gabarits). Appelle cet outil avant de créer ou de styler un composant d'interface : ce que tu t'apprêtes à écrire existe peut-être déjà, ou s'assemble à partir de ce qui existe. Rend un résumé : read_component pour les props et les exemples d'un composant, read_ds_page pour une page.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  "read_component": {
+   "name": "read_component",
+   "description": "Lit la fiche d'un composant du design system lié : sa ligne d'import, ce qu'il est et quand s'en servir, ses props avec leurs types, leurs valeurs par défaut et celles qui sont exigées, et le code de chacune de ses stories, qui montrent ses variantes. Appelle cet outil avant d'utiliser un composant : les exemples disent comment il s'emploie ici, mieux qu'un composant du même nom ailleurs.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identifiant rendu par list_components (`primitives-button`), ou nom du composant (`Button`)."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  "read_ds_page": {
+   "name": "read_ds_page",
+   "description": "Lit une page de règles du design system lié, en MDX : ses principes, une fondation (couleur, espacement, typographie...) ou un gabarit d'écran. Appelle cet outil quand tu composes un écran ou que tu hésites sur une valeur : la page dit laquelle choisir et pourquoi, là où une fiche de composant ne dit que ce qu'il accepte.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identifiant rendu par list_components (`principes--docs`)."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  "show_prototype": {
+   "name": "show_prototype",
+   "description": "Affiche un prototype dans la vue Web de l'utilisateur : une story que tu as écrite dans le dossier de prototypes de ce projet, compilée par le Storybook du design system lié. Appelle cet outil après avoir écrit ou modifié le fichier : l'aperçu s'ouvre à côté du fil, puis suit tes modifications de lui-même. Rend l'adresse de l'aperçu et les autres stories du fichier, ou l'erreur de Storybook si le fichier ne se lit pas.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Chemin du fichier de stories, absolu ou relatif au dossier de prototypes du projet (`Profil.stories.tsx`)."
+     },
+     "story": {
+      "type": "string",
+      "description": "Nom de la story à afficher, tel qu'exporté (`Défaut`). La première du fichier si omis."
+     }
+    },
+    "required": [
+     "file"
+    ]
+   }
+  },
+  "read_instructions#d6100b3b": {
+   "name": "read_instructions",
+   "description": "Lit SOLERA.md, les consignes que Solera injecte dans le prompt de chaque session, quel que soit son CLI : la partie de ce projet ou la partie globale. Ce que ton prompt en contient date du démarrage de la session ; lis la version courante avant de la modifier. Cette conversation n'appartenant à aucun projet, seule la partie globale de SOLERA.md lui est accessible.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  "edit_instructions#cf5be0f0": {
+   "name": "edit_instructions",
+   "description": "Modifie SOLERA.md comme l'outil d'édition de fichiers : remplace un passage exact par un autre. `old_text` doit apparaître une seule fois, sauf avec `replace_all`. Lis d'abord avec read_instructions. Sert à ajouter, corriger ou retirer une consigne quand l'utilisateur le demande, ou à retenir une consigne durable qu'il te donne (« retiens que… », « à partir de maintenant… ») ; pas pour ce qui ne vaut que pour la tâche en cours. Prend effet aux sessions qui démarrent ensuite. Cette conversation n'appartenant à aucun projet, seule la partie globale de SOLERA.md lui est accessible.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "old_text": {
+      "type": "string",
+      "description": "Passage à remplacer, au caractère près, retours à la ligne compris. Vide pour ajouter `new_text` à la fin."
+     },
+     "new_text": {
+      "type": "string",
+      "description": "Texte de remplacement, vide pour supprimer le passage."
+     },
+     "replace_all": {
+      "type": "boolean",
+      "description": "Remplacer toutes les occurrences. Faux par défaut."
+     }
+    },
+    "required": [
+     "old_text",
+     "new_text"
+    ]
+   }
+  },
+  "write_instructions#4e56fd89": {
+   "name": "write_instructions",
+   "description": "Réécrit entièrement une partie de SOLERA.md, comme on réécrit un fichier : le contenu donné remplace tout l'existant. Pour une retouche, préfère edit_instructions. Lis d'abord avec read_instructions, pour ne pas effacer ce qui y était. Cette conversation n'appartenant à aucun projet, seule la partie globale de SOLERA.md lui est accessible.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "content": {
+      "type": "string",
+      "description": "Le nouveau contenu entier, en markdown. Vide pour tout effacer."
+     }
+    },
+    "required": [
+     "content"
+    ]
+   }
+  },
+  "read_memory#532a8161": {
+   "name": "read_memory",
+   "description": "Lit la mémoire de tes fils libres, les notes que les sessions précédentes, quel que soit leur CLI, ont prises : sans `file`, l'index `MEMORY.md` et la liste des notes ; avec `file`, la note entière. Une note peut avoir vieilli : vérifie-la avant de t'appuyer dessus.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Note à lire. Omettre pour l'index."
+     }
+    }
+   }
+  },
+  "write_memory#dcfd901c": {
+   "name": "write_memory",
+   "description": "Écrit une note dans la mémoire de tes fils libres, comme on écrit un fichier : le contenu remplace la note s'il y en a une. Sert à retenir ce qui servira aux sessions suivantes et que le dépôt ne dit pas : une préférence de l'utilisateur, une décision et sa raison, un piège rencontré, une ressource externe. Une note commence par un en-tête `---` avec `name`, `description` (une ligne, sert à juger de sa pertinence) et `type` (`user`, `feedback`, `project` ou `reference`), puis le fait. L'index `MEMORY.md` gagne seul une ligne pour une note nouvelle ; il s'écrit aussi directement. Mets à jour une note existante plutôt que d'en créer une seconde sur le même sujet. Une règle que l'utilisateur fixe pour tous ses agents va plutôt dans SOLERA.md.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Nom du fichier, à plat et en `.md` : `MEMORY.md` pour l'index, sinon un nom court en kebab-case (`port-du-serveur-de-dev.md`)."
+     },
+     "content": {
+      "type": "string",
+      "description": "Contenu entier de la note, en markdown."
+     }
+    },
+    "required": [
+     "file",
+     "content"
+    ]
+   }
+  },
+  "delete_memory#b33800b0": {
+   "name": "delete_memory",
+   "description": "Retire une note de la mémoire de tes fils libres, et sa ligne de l'index. Pour une note devenue fausse ou sans objet.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string",
+      "description": "Nom du fichier, à plat et en `.md` : `MEMORY.md` pour l'index, sinon un nom court en kebab-case (`port-du-serveur-de-dev.md`)."
+     }
+    },
+    "required": [
+     "file"
+    ]
+   }
+  },
+  "create_project": {
+   "name": "create_project",
+   "description": "Déclare un nouveau projet Solera sur un dossier du disque. Sert quand l'utilisateur veut qu'un travail vive dans son propre projet, ou quand ce fil n'appartient à aucun projet et qu'il faut lui en donner un. **Crée le dossier toi-même avant d'appeler** (mkdir avec tes outils) : Solera pointe sur un dossier, elle ne le possède pas et ne le crée pas. Le dossier doit être sous celui où cette instance range ses projets. Le projet est privé et vide ; enchaîne avec move_conversation pour y ranger une conversation. Un seul projet par heure et par session.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Chemin absolu du dossier du projet, déjà créé. Un dépôt git cloné ou un dossier neuf font l'affaire ; un AGENTS.md déjà présent met le projet en mode « consignes du dépôt »."
+     },
+     "name": {
+      "type": "string",
+      "description": "Nom du projet dans Solera. Omettre pour le nom du dossier."
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  },
+  "move_conversation": {
+   "name": "move_conversation",
+   "description": "Demande à ranger une conversation dans un projet. **Ne déplace rien** : dépose une demande qui apparaît dans le fil concerné et attend un clic de son propriétaire — c'est lui qui décide d'un rangement, jamais toi. Sert quand une conversation sans projet relève clairement d'un projet (le tien, ou un que tu viens de déclarer avec create_project), ou quand elle travaille visiblement dans le mauvais. Un seul identifiant par appel, et une seule demande en attente à la fois. Le déplacement détache le worktree et la carte, et fait perdre la reprise de la session native du CLI ; le travail non commité, lui, reste dans le projet de départ. La demande affiche ce prix, l'utilisateur tranche ; son issue t'arrive en message à ton prochain tour, sans te relancer.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "conversation": {
+      "type": "string",
+      "description": "Identifiant de la conversation à ranger, tel que rendu par list_sessions ou search_history. Omettre pour celle-ci."
+     },
+     "project": {
+      "type": "string",
+      "description": "Identifiant du projet de destination, tel que rendu par create_project. Omettre pour le projet de cette session, s'il en a un."
+     }
+    }
+   }
+  },
+  "request_decision": {
+   "name": "request_decision",
+   "description": "Demande à l'utilisateur de trancher un choix, **sans attendre sa réponse** : la demande ne bloque pas, et la réponse t'arrivera plus tard en message dans cette conversation, ce qui te relancera si tu as fini ton tour. Sers-t'en quand tes instructions prévoient de demander, ou qu'un choix sort de ce qu'elles couvrent et engage quelque chose qu'on ne défait pas facilement ; pour le reste, décide seul : une session qui demande tout ne sert plus à rien. La demande apparaît dans « À décider » et notifie l'utilisateur. Ensuite, termine ton tour ou continue ce qui n'en dépend pas. Une seule demande en attente à la fois. Sans échéance, elle attend que l'utilisateur tranche ; avec une échéance, ton choix par défaut s'applique à son terme, ou tu apprends que personne n'a répondu.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "question": {
+      "type": "string",
+      "description": "La question, courte (300 caractères au plus), compréhensible sans le reste."
+     },
+     "context": {
+      "type": "string",
+      "description": "Ce qu'il faut savoir pour trancher, en markdown : ce que tu as trouvé, les liens (PR, issue, fichiers), les conséquences de chaque choix."
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "De 2 à 6 réponses proposées, courtes. Une réponse libre reste toujours possible."
+     },
+     "default": {
+      "type": "string",
+      "description": "Le choix appliqué si personne ne répond à temps ; il reprend exactement l'un des `options`. Il pose une échéance, celle de `expires_in_hours` ou à défaut le maximum réglé pour la session."
+     },
+     "expires_in_hours": {
+      "type": "number",
+      "description": "Délai de réponse en heures, ramené au maximum que l'utilisateur a réglé pour cette session. Omis et sans `default`, la décision n'a pas d'échéance : elle attend qu'on la tranche."
+     }
+    },
+    "required": [
+     "question"
+    ]
+   }
+  },
+  "submit_review": {
+   "name": "submit_review",
+   "description": "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : la carte passe « à vérifier » et l'auteure est prévenue. `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "verdict": {
+      "type": "string",
+      "enum": [
+       "approve",
+       "changes"
+      ],
+      "description": "Le verdict."
+     },
+     "summary": {
+      "type": "string",
+      "description": "Ce que tu as relu et vérifié, et pour `changes`, ce que l'auteure doit corriger : quoi, où, pourquoi, sans qu'elle ait à relire ta session. 4000 caractères au plus ; le détail va dans tes commentaires sur la PR."
+     }
+    },
+    "required": [
+     "verdict",
+     "summary"
+    ]
+   }
+  },
+  "list_projects": {
+   "name": "list_projects",
+   "description": "Liste les projets de cette instance Solera que ton compte voit, avec leur dossier, leurs sessions en train de travailler et leur dernière activité. Les autres outils prennent un paramètre `project` : le nom ou l'identifiant rendus ici. Appelle cet outil en premier quand tu ne sais pas sous quel nom Solera connaît un projet.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  "search_history#7c6fa920": {
+   "name": "search_history",
+   "description": "Cherche dans les conversations passées du projet visé sur Solera, celles menées avec ce CLI comme avec les autres. Rend une liste de conversations avec un extrait, pas leur contenu : utiliser read_conversation ensuite pour en lire une. Appelle cet outil avant de conclure qu'un sujet est neuf, quand une décision semble avoir déjà été prise, quand un bug ressemble à du déjà-vu, ou quand l'utilisateur fait référence à un travail antérieur.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "query": {
+      "type": "string",
+      "description": "Mots à chercher. Recherche plein texte sur le corps des messages."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Nombre maximum de conversations rendues. 10 par défaut, 50 au plus."
+     }
+    },
+    "required": [
+     "project",
+     "query"
+    ]
+   }
+  },
+  "read_conversation#6802f9da": {
+   "name": "read_conversation",
+   "description": "Lit une conversation Solera, identifiée par le `id` que list_sessions, search_history ou start_session rendent. En tête, son état : statut, outil en cours, et ce qu'elle attend de toi s'il y a une permission, une question, un plan ou une saisie en suspens, avec ce qu'il faut pour y répondre par reply_session. Puis le fil, messages de l'utilisateur et de l'agent sans les appels d'outils ; d'un fil trop long, la demande initiale et la fin. Avec `wait_seconds`, attend d'abord que la session finisse son tour ou s'arrête sur une question : c'est la façon de lire sa réponse après start_session ou send_session_message, sans rappeler l'outil en boucle.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "wait_seconds": {
+      "type": "integer",
+      "description": "Attendre d'abord, au plus ce nombre de secondes (100 au plus), que la session finisse son tour ou s'arrête sur une question. Au-delà, l'état est rendu tel quel et la session continue."
+     },
+     "id": {
+      "type": "string",
+      "description": "Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent."
+     },
+     "before": {
+      "type": "integer",
+      "description": "Remonte dans le fil : rend la tranche qui précède ce numéro de message, tel qu'annoncé par un appel précédent. Omettre pour lire la demande et la fin."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  "list_sessions#fd3759ac": {
+   "name": "list_sessions",
+   "description": "Liste les conversations qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche. Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend. Omettre pour tous tes projets."
+     },
+     "within_minutes": {
+      "type": "integer",
+      "description": "Fenêtre de « récemment », en minutes. 15 par défaut. Élargir à 1440 pour voir le travail de la journée. Les conversations qui travaillent en ce moment sont rendues quelle que soit la fenêtre."
+     }
+    }
+   }
+  },
+  "list_cards#d193c450": {
+   "name": "list_cards",
+   "description": "Liste le board du projet visé : les cartes, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un chantier, distinct des conversations qui l'exécutent : elle leur survit et en porte plusieurs. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, si c'est un jalon et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "column": {
+      "type": "string",
+      "enum": [
+       "todo",
+       "in_progress",
+       "review",
+       "done",
+       "abandoned"
+      ],
+      "description": "Ne rendre que cette colonne. Omettre pour tout le board, terminé et abandonné compris."
+     }
+    },
+    "required": [
+     "project"
+    ]
+   }
+  },
+  "read_card#f1681ce3": {
+   "name": "read_card",
+   "description": "Lit une carte du projet visé en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges seul (move_card), tu complètes la description (append_card_description) et tu coches les sous-tâches (edit_subtasks) ou en promeus une en carte sœur (promote_subtask) ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : tu en proposes le changement avec request_card_change.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "number": {
+      "type": "integer",
+      "description": "Numéro de la carte, tel qu'il s'écrit après le `#`."
+     }
+    },
+    "required": [
+     "project",
+     "number"
+    ]
+   }
+  },
+  "add_card_note#b1f4a587": {
+   "name": "add_card_note",
+   "description": "Ajoute une note au fil d'une carte, désignée par `card`. Sert à laisser aux sessions qui la traiteront ce qu'elles ne pourront pas redécouvrir seules : une décision, une contrainte, ce qui a déjà été tenté. Les notes s'ajoutent et ne s'effacent pas ; elles ne remplacent pas la description de la carte.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "card": {
+      "type": "integer",
+      "description": "Numéro de la carte, tel qu'il s'écrit après le `#`."
+     },
+     "body": {
+      "type": "string",
+      "description": "Texte de la note, en markdown. Quelques phrases ou une courte liste, pas un rapport : elle sera relue en entier au début de chaque session suivante."
+     }
+    },
+    "required": [
+     "project",
+     "card",
+     "body"
+    ]
+   }
+  },
+  "create_card#499a1c1c": {
+   "name": "create_card",
+   "description": "Ouvre une carte dans la colonne « à faire » du board du projet visé, complète d'un coup : sa parente, son échéance, ses sous-tâches et ses liens « bloque ». Sert à noter un travail qui sort du sujet de cette conversation, pour qu'il ne se perde pas — un bug croisé en route, une dette repérée, une suite que l'utilisateur a évoquée —, et à découper un chantier : une carte enfant de la tienne (`parent`) pour une étape qui mérite sa propre session. C'est le geste par défaut pour ce que tu découvres seul ; ne lance une session (start_session) que si l'utilisateur l'a demandé. Appelle list_cards avant, pour ne pas doubler une carte qui existe. Une sous-tâche cochable est un petit pas de la même session ; une carte enfant, un travail à part.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "title": {
+      "type": "string",
+      "description": "Titre court, à la manière d'un ticket : ce qu'il faut faire, pas ce qu'on a vu."
+     },
+     "description": {
+      "type": "string",
+      "description": "Description en markdown, compréhensible sans ce fil : symptôme, fichiers et lignes en cause, comment reproduire, piste de correction si tu en as une. `#12` cite une autre carte."
+     },
+     "parent": {
+      "type": "integer",
+      "description": "Numéro de la carte parente, dont celle-ci est une partie. Une carte ouverte seulement."
+     },
+     "due": {
+      "type": "string",
+      "description": "Échéance, au format AAAA-MM-JJ. Seulement si l'utilisateur en a donné une, ou si la parente en a une que celle-ci doit tenir."
+     },
+     "subtasks": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Sous-tâches cochables, une ligne chacune, 30 au plus. Ajoutées en fin de description."
+     },
+     "blocks": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "Numéros des cartes que celle-ci empêche d’avancer : elles ne s’ouvrent pas avant elle."
+     },
+     "blocked_by": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "Numéros des cartes qui doivent être finies avant celle-ci."
+     }
+    },
+    "required": [
+     "project",
+     "title"
+    ]
+   }
+  },
+  "start_session#c72582dd": {
+   "name": "start_session",
+   "description": "Lance une nouvelle conversation Solera dans un projet, que l'utilisateur suit et reprend comme les autres. La session ne connaît rien de ce qui précède : `prompt` doit se suffire. Elle démarre avec les réglages par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "prompt": {
+      "type": "string",
+      "description": "La mission, en markdown, 20000 caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil."
+     },
+     "title": {
+      "type": "string",
+      "description": "Titre de la conversation dans Solera. Omettre pour le laisser venir de la mission."
+     },
+     "agent": {
+      "type": "string",
+      "enum": [
+       "claude",
+       "codex",
+       "opencode",
+       "grok"
+      ],
+      "description": "CLI de la session. Omettre pour Claude."
+     },
+     "model": {
+      "type": "string",
+      "description": "Modèle, par sa valeur ou son nom affiché tel que l'utilisateur le dit (« opus », « Astra »). Omettre pour le défaut du projet. list_models donne ce qui existe."
+     },
+     "effort": {
+      "type": "string",
+      "description": "Niveau d'effort (`low`, `medium`, `high`…, selon le modèle). `max` désigne le niveau de ce nom, ou à défaut le plus haut que le modèle accepte. Omettre pour le défaut du projet."
+     },
+     "worktree": {
+      "type": "string",
+      "description": "Où elle travaille. Omettre pour la racine du projet. Sinon le nom d'un worktree existant, ou d'une branche à créer en worktree depuis HEAD (par exemple `fix/titre-tronque`)."
+     },
+     "card": {
+      "type": "integer",
+      "description": "Numéro de la carte que la session traite. Elle y est rattachée et passe « en cours » si elle était « à faire »."
+     },
+     "confined": {
+      "type": "boolean",
+      "description": "La confiner : elle n'écrit que dans son arbre, ne voit ni les identifiants de l'hôte ni les autres dépôts, et tourne sans demandes d'autorisation. Elle ne pourra donc ni pousser ni ouvrir de PR. `false` pour l'environnement du projet tel qu'il est réglé. Omettre pour le réglage du projet. Une session confinée ne lance que des sessions confinées."
+     }
+    },
+    "required": [
+     "project",
+     "prompt"
+    ]
+   }
+  },
+  "list_worktrees#587a109b": {
+   "name": "list_worktrees",
+   "description": "Liste les worktrees du projet visé, y compris ceux créés hors de Solera, avec leur état par rapport à la branche par défaut (non commité, à fusionner, fusionné, sans travail encore, introuvable, illisible) et les sessions qui y travaillent. Sert avant create_worktree, pour reprendre un arbre existant, et pour savoir si un chantier est déjà fusionné.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     }
+    },
+    "required": [
+     "project"
+    ]
+   }
+  },
+  "schedule_task#d7ce3122": {
+   "name": "schedule_task",
+   "description": "Crée une tâche planifiée dans le projet visé : Solera rejouera `prompt` à la cadence donnée, chaque fois dans une session neuve, même quand aucune session n'est ouverte et après un redémarrage. C'est le planificateur durable, commun à tous les CLI ; les boucles propres à une session (`/loop`, `CronCreate`) meurent avec elle. Sert quand l'utilisateur demande un travail récurrent ou différé (« vérifie ça tous les lundis », « relance l'audit demain à 9 h »). Pas de ta propre initiative : une tâche consomme du quota à chaque tir. Les tirs tournent sans personne au clavier, à la racine du projet ou dans un worktree neuf (`worktree_mode`), avec les permissions par défaut du projet pour ce CLI ; ils n'encombrent pas la liste des sessions, l'utilisateur les retrouve sous la tâche et la gère dans la vue Planification. Donne au plus une cadence parmi `every_minutes`, `cron` et `at` ; sans cadence, la tâche ne part qu'à la demande, d'un clic dans l'interface.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "name": {
+      "type": "string",
+      "description": "Nom court de la tâche, tel qu'il apparaîtra dans la sidebar : « Veille des CLI », « Audit des dépendances »."
+     },
+     "prompt": {
+      "type": "string",
+      "description": "La consigne rejouée à chaque tir, en markdown, 20000 caractères au plus. Elle doit se comprendre seule, la session ne connaissant rien de ce fil : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; `{{date}}`, `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}` les placent où tu veux."
+     },
+     "every_minutes": {
+      "type": "integer",
+      "description": "Intervalle entre deux tirs, en minutes, 15 au moins. Le premier tir part un intervalle après la création."
+     },
+     "cron": {
+      "type": "string",
+      "description": "Motif cron à cinq champs (minute heure jour mois jour-de-semaine), lu à l'heure du serveur : `0 9 * * 1` pour chaque lundi à 9 h."
+     },
+     "at": {
+      "type": "string",
+      "description": "Date et heure d'un tir unique, ISO 8601 avec fuseau : `2026-10-12T09:00:00+02:00`."
+     },
+     "on_demand": {
+      "type": "boolean",
+      "description": "La tâche se lance aussi d'un clic, en plus de sa cadence. Vrai par défaut ; `false` exige une cadence."
+     },
+     "worktree_mode": {
+      "type": "string",
+      "enum": [
+       "root",
+       "new"
+      ],
+      "description": "Où s'ouvre chaque tir : `root` à la racine du projet (défaut), `new` dans un worktree neuf, sur une branche nommée d'après la tâche et l'heure, partie de la branche par défaut. `new` pour un tir qui modifie du code : il ne touche pas l'arbre où l'on travaille."
+     },
+     "agent": {
+      "type": "string",
+      "enum": [
+       "claude",
+       "codex",
+       "opencode",
+       "grok"
+      ],
+      "description": "CLI des tirs. Omettre pour Claude."
+     },
+     "model": {
+      "type": "string",
+      "description": "Modèle, par sa valeur ou son nom affiché. Omettre pour le défaut du projet. list_models donne ce qui existe."
+     },
+     "effort": {
+      "type": "string",
+      "description": "Niveau d'effort, comme pour start_session. Omettre pour le défaut du projet."
+     },
+     "max_duration_minutes": {
+      "type": "integer",
+      "description": "Durée au-delà de laquelle un tir est interrompu. 30 par défaut."
+     },
+     "overlap": {
+      "type": "string",
+      "enum": [
+       "skip",
+       "wait"
+      ],
+      "description": "Quand un tir arrive alors que le précédent tourne encore : `skip` le saute (défaut), `wait` le fait partir dès que le précédent a fini."
+     },
+     "check_script": {
+      "type": "string",
+      "description": "Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang ; 20000 caractères au plus. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, 10 l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (`{{check_output}}` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui."
+     },
+     "check_timeout_seconds": {
+      "type": "integer",
+      "description": "Délai du script de vérification, en secondes. 120 par défaut."
+     }
+    },
+    "required": [
+     "project",
+     "name",
+     "prompt"
+    ]
+   }
+  },
+  "list_models#0a932961": {
+   "name": "list_models",
+   "description": "Liste les modèles que chaque CLI propose, avec leurs niveaux d'effort, et les réglages par défaut d'une session lancée dans le projet visé. Appelle cet outil quand l'utilisateur nomme un modèle pour start_session et que tu n'es pas sûr de sa valeur.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend."
+     },
+     "agent": {
+      "type": "string",
+      "enum": [
+       "claude",
+       "codex",
+       "opencode",
+       "grok"
+      ],
+      "description": "Ne rendre que ce CLI. Omettre pour tous."
+     }
+    },
+    "required": [
+     "project"
+    ]
+   }
+  },
+  "send_session_message#54a1c222": {
+   "name": "send_session_message",
+   "description": "Écrit à une de tes sessions, comme si tu le tapais dans Solera : glissé dans son tour si elle travaille et que son CLI le permet, mis en file pour la fin du tour sinon ; une session au repos reprend avec son contexte. Pour une mission neuve, préfère start_session. Enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string",
+      "description": "Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent."
+     },
+     "body": {
+      "type": "string",
+      "description": "Le message, en markdown, 20000 caractères au plus."
+     }
+    },
+    "required": [
+     "to",
+     "body"
+    ]
+   }
+  },
+  "read_instructions#e8ab4f6e": {
+   "name": "read_instructions",
+   "description": "Lit SOLERA.md, les consignes que Solera injecte dans le prompt de chaque session, quel que soit son CLI : la partie du projet visé ou la partie globale. Ce que ton prompt en contient date du démarrage de la session ; lis la version courante avant de la modifier.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend. Omettre pour la partie globale, celle qui vaut dans tous les projets."
+     }
+    }
+   }
+  },
+  "edit_instructions#05e3c70d": {
+   "name": "edit_instructions",
+   "description": "Modifie SOLERA.md comme l'outil d'édition de fichiers : remplace un passage exact par un autre. `old_text` doit apparaître une seule fois, sauf avec `replace_all`. Lis d'abord avec read_instructions. Sert à ajouter, corriger ou retirer une consigne quand l'utilisateur le demande, ou à retenir une consigne durable qu'il te donne (« retiens que… », « à partir de maintenant… ») ; pas pour ce qui ne vaut que pour la tâche en cours. Prend effet aux sessions qui démarrent ensuite.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend. Omettre pour la partie globale, celle qui vaut dans tous les projets. Écrire dans la partie globale est réservé aux comptes administrateurs."
+     },
+     "old_text": {
+      "type": "string",
+      "description": "Passage à remplacer, au caractère près, retours à la ligne compris. Vide pour ajouter `new_text` à la fin."
+     },
+     "new_text": {
+      "type": "string",
+      "description": "Texte de remplacement, vide pour supprimer le passage."
+     },
+     "replace_all": {
+      "type": "boolean",
+      "description": "Remplacer toutes les occurrences. Faux par défaut."
+     }
+    },
+    "required": [
+     "old_text",
+     "new_text"
+    ]
+   }
+  },
+  "write_instructions#8384cb64": {
+   "name": "write_instructions",
+   "description": "Réécrit entièrement une partie de SOLERA.md, comme on réécrit un fichier : le contenu donné remplace tout l'existant. Pour une retouche, préfère edit_instructions. Lis d'abord avec read_instructions, pour ne pas effacer ce qui y était.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "Projet visé : son nom ou son identifiant, tels que list_projects les rend. Omettre pour la partie globale, celle qui vaut dans tous les projets. Écrire dans la partie globale est réservé aux comptes administrateurs."
+     },
+     "content": {
+      "type": "string",
+      "description": "Le nouveau contenu entier, en markdown. Vide pour tout effacer."
+     }
+    },
+    "required": [
+     "content"
+    ]
+   }
+  },
+  "interrupt_session": {
+   "name": "interrupt_session",
+   "description": "Arrête le tour en cours d'une de tes sessions, comme le bouton Arrêter de Solera. Elle garde son contexte : send_session_message la fait reprendre. Pour une session qui part dans la mauvaise direction et qu'un message glissé dans son tour ne suffirait pas à ramener.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent."
+     }
+    },
+    "required": [
+     "session"
+    ]
+   }
+  },
+  "reply_session": {
+   "name": "reply_session",
+   "description": "Répond à ce qu'une de tes sessions attend, tel que read_conversation le décrit en tête : une permission prend `decision` (allowed ou denied) et `scope` (once ou session) ; une question prend `answers`, un objet { id de question: [réponses] }, ou `status: cancelled` ; un plan prend `decision` (approved ou rejected) et `followUpMode` facultatif ; une saisie prend `action` (accept, decline ou cancel) et `content`. Sans `request_id`, répond à la sollicitation ouverte s'il n'y en a qu'une.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string",
+      "description": "Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent."
+     },
+     "request_id": {
+      "type": "string",
+      "description": "Identifiant de la sollicitation, que read_conversation donne."
+     },
+     "decision": {
+      "type": "string",
+      "description": "Permission : allowed ou denied. Plan : approved ou rejected."
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "once",
+       "session"
+      ],
+      "description": "Permission : portée de l'accord, once par défaut."
+     },
+     "answers": {
+      "type": "object",
+      "description": "Question : { \"<id>\": [\"réponse\"] }, plusieurs réponses si la question le permet."
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "answered",
+       "cancelled"
+      ],
+      "description": "Question : cancelled pour ne pas répondre."
+     },
+     "followUpMode": {
+      "type": "string",
+      "description": "Plan accepté : l'identifiant d'une suite que read_conversation propose."
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "accept",
+       "decline",
+       "cancel"
+      ],
+      "description": "Saisie : accepter avec `content`, ou refuser."
+     },
+     "content": {
+      "type": "object",
+      "description": "Saisie : les valeurs demandées."
+     }
+    },
+    "required": [
+     "session"
+    ]
+   }
+  }
+ },
+ "responses": {
+  "mcp-read-tools.test.ts::lectures : le même catalogue, mémoire, design system et fil libre compris": [
+   {
+    "tools": [
+     "search_history",
+     "read_conversation",
+     "list_sessions",
+     "find_file_edits",
+     "list_cards",
+     "read_card",
+     "add_card_note",
+     "create_card",
+     "list_actions",
+     "register_action",
+     "remove_action",
+     "run_action",
+     "start_session",
+     "create_worktree",
+     "list_worktrees",
+     "schedule_task",
+     "list_models",
+     "rename_session",
+     "set_project_image",
+     "share_artifact",
+     "send_session_message",
+     "broadcast_session_message",
+     "notify_when_done",
+     "read_session_messages",
+     "read_instructions",
+     "edit_instructions",
+     "write_instructions",
+     "request_review",
+     "count_active_sessions"
+    ]
+   },
+   {
+    "tools": [
+     "search_history",
+     "read_conversation",
+     "list_sessions",
+     "find_file_edits",
+     "list_cards",
+     "read_card",
+     "add_card_note",
+     "create_card",
+     "list_actions",
+     "register_action",
+     "remove_action",
+     "run_action",
+     "start_session",
+     "create_worktree",
+     "list_worktrees",
+     "schedule_task",
+     "list_models",
+     "rename_session",
+     "set_project_image",
+     "share_artifact",
+     "send_session_message",
+     "broadcast_session_message",
+     "notify_when_done",
+     "read_session_messages",
+     "read_instructions",
+     "edit_instructions",
+     "write_instructions",
+     "read_memory",
+     "write_memory",
+     "delete_memory",
+     "request_review",
+     "count_active_sessions",
+     "list_components",
+     "read_component",
+     "read_ds_page",
+     "show_prototype"
+    ]
+   },
+   {
+    "tools": [
+     "rename_session",
+     "share_artifact",
+     "read_instructions#d6100b3b",
+     "edit_instructions#cf5be0f0",
+     "write_instructions#4e56fd89",
+     "read_memory#532a8161",
+     "write_memory#dcfd901c",
+     "delete_memory#b33800b0"
+    ]
+   }
+  ],
+  "mcp-read-tools.test.ts::search_history et read_conversation : mêmes réponses, fil long compris": [
+   {
+    "text": "1 conversation(s) pour « jetons » :\n- other | session:other | claude | échange du <date> | La migration des jetons\n  Fait : les jetons sont migrés.",
+    "isError": false
+   },
+   {
+    "text": "1 conversation(s) pour « jetons \"argon2 » :\n- other | session:other | claude | échange du <date> | La migration des jetons\n  Migrer les jetons vers argon2, sans casser les sessions.",
+    "isError": false
+   },
+   {
+    "text": "1 conversation(s) pour « message » :\n- long | session:long | claude | échange du <date> | Session long\n  Message 2 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "isError": false
+   },
+   {
+    "text": "1 conversation(s) pour « message » :\n- long | session:long | claude | échange du <date> | Session long\n  Message 2 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "isError": false
+   },
+   {
+    "text": "Aucune conversation de ce projet ne contient « introuvable ».",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `query` est requis.",
+    "isError": true
+   },
+   {
+    "text": "La migration des jetons | session:other (claude, ouverte le <date>)\n\n## Utilisateur\nMigrer les jetons vers argon2, sans casser les sessions.\n\n## Agent\nFait : les jetons sont migrés.",
+    "isError": false
+   },
+   {
+    "text": "La migration des jetons | session:other (claude, ouverte le <date>)\n\n## Utilisateur\nMigrer les jetons vers argon2, sans casser les sessions.\n\n## Agent\nFait : les jetons sont migrés.",
+    "isError": false
+   },
+   {
+    "text": "Aucune conversation « foreign » dans ce projet.",
+    "isError": true
+   },
+   {
+    "text": "Session empty | session:empty (claude, ouverte le <date>)\n\nAucun message dans ce fil.",
+    "isError": false
+   },
+   {
+    "text": "La migration des jetons | session:other (claude, ouverte le <date>)\n\nAucun message avant 1 dans ce fil.",
+    "isError": false
+   },
+   {
+    "text": "Session empty | session:empty (claude, ouverte le <date>)\n\nAucun message dans ce fil.",
+    "isError": false
+   },
+   {
+    "text": "21445 caractères, sha256 a26839c03803185d4c4d01b6818bfb5208a5d6b92927f9c6fd9470549d8333ba",
+    "isError": false
+   },
+   {
+    "text": "22886 caractères, sha256 49b74aa590c105c5988355fcbbbc1d33e2092d547eec5fc23cce622e89c40ff0",
+    "isError": false
+   },
+   {
+    "text": "5189 caractères, sha256 49e602025735a9b4f67b72e1bc5f975be0b58d013c2e7a5cdd1051998505233c",
+    "isError": false
+   },
+   {
+    "text": "21445 caractères, sha256 a26839c03803185d4c4d01b6818bfb5208a5d6b92927f9c6fd9470549d8333ba",
+    "isError": false
+   }
+  ],
+  "mcp-read-tools.test.ts::list_sessions, find_file_edits et count_active_sessions : mêmes réponses": [
+   {
+    "text": "3 conversation(s), fenêtre de 15 min :\n- recent | session:recent | claude | au repos | worktree feat/x, branche feat/x, 1 fichier(s) modifié(s) | il y a 5 min\n  Session recent\n- looping | session:looping | claude | au repos, 1 travail(aux) de fond, 2 boucle(s) | racine du projet, branche main | il y a 2 h\n  Session looping\n- busy | session:busy | claude | en cours | racine du projet, branche main | il y a 3 h\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "4 conversation(s), fenêtre de 60 min :\n- recent | session:recent | claude | au repos | worktree feat/x, branche feat/x, 1 fichier(s) modifié(s) | il y a 5 min\n  Session recent\n- old | session:old | claude | au repos | racine du projet, branche main | il y a 30 min\n  Session old\n- looping | session:looping | claude | au repos, 1 travail(aux) de fond, 2 boucle(s) | racine du projet, branche main | il y a 2 h\n  Session looping\n- busy | session:busy | claude | en cours | racine du projet, branche main | il y a 3 h\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "2 conversation(s), fenêtre de 1 min :\n- looping | session:looping | claude | au repos, 1 travail(aux) de fond, 2 boucle(s) | racine du projet, branche main | il y a 2 h\n  Session looping\n- busy | session:busy | claude | en cours | racine du projet, branche main | il y a 3 h\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "2 conversation(s) travaillent sur l'instance, dont 2 dans ce projet, la plus ancienne active depuis il y a 3 h. Un redémarrage du service les coupe toutes. 1 autre(s) attend(ent) une réponse : un redémarrage expirera ces sollicitations.",
+    "isError": false
+   },
+   {
+    "text": "3 conversation(s) travaillent sur l'instance, dont 3 dans ce projet, dont celle-ci, la plus ancienne active depuis il y a 3 h. Un redémarrage du service les coupe toutes. 1 autre(s) attend(ent) une réponse : un redémarrage expirera ces sollicitations.",
+    "isError": false
+   },
+   {
+    "text": "Aucune conversation ne travaille sur l'instance.",
+    "isError": false
+   },
+   {
+    "text": "4 conversation(s), fenêtre de 1440 min :\n- recent | session:recent | claude | au repos | worktree feat/x, branche feat/x, 1 fichier(s) modifié(s) | il y a 5 min\n  Session recent\n- old | session:old | claude | au repos | racine du projet | il y a 30 min\n  Session old\n- looping | session:looping | claude | au repos | racine du projet | il y a 2 h\n  Session looping\n- busy | session:busy | claude | au repos | racine du projet | il y a 3 h\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "Aucune de ces sessions ne travaille plus : leurs modifications sont figées.\n\n- busy (claude, au repos, racine du projet), il y a 5 min\n  Session busy\n  1 fichier(s) : src/a.ts (2×)\n- old (claude, au repos, racine du projet), il y a 20 min\n  Session old\n  10 fichier(s) : src/f0.ts, src/f1.ts, src/f2.ts, src/f3.ts, src/f4.ts, src/f5.ts, src/f6.ts, src/f7.ts, et 2 autre(s)",
+    "isError": false
+   },
+   {
+    "text": "Aucune de ces sessions ne travaille plus : leurs modifications sont figées.\n\n- src/a.ts | modifié (2 fois) | il y a 5 min\n  par busy (claude, au repos, racine du projet)\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "Aucune de ces sessions ne travaille plus : leurs modifications sont figées.\n\n- src/a.ts | modifié (2 fois) | il y a 5 min\n  par busy (claude, au repos, racine du projet)\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "Aucune autre session de cet arbre de travail n'a touché à « docs/ancien.md » dans les 120 dernières minutes. La dernière fois remonte à il y a 5 h : rappeler avec une fenêtre plus large pour la voir.",
+    "isError": false
+   },
+   {
+    "text": "Aucune de ces sessions ne travaille plus : leurs modifications sont figées.\n\n- docs/ancien.md | supprimé | il y a 5 h\n  par looping (claude, au repos, racine du projet)\n  Session looping",
+    "isError": false
+   },
+   {
+    "text": "Aucune autre session de cet arbre de travail n'a touché à « rien.ts » dans les 120 dernières minutes. Rien de plus ancien non plus.",
+    "isError": false
+   },
+   {
+    "text": "Aucune de ces sessions ne travaille plus : leurs modifications sont figées.\n\n- busy (claude, au repos, racine du projet), il y a 5 min\n  Session busy\n  1 fichier(s) : src/a.ts (2×)\n- old (claude, au repos, racine du projet), il y a 20 min\n  Session old\n  10 fichier(s) : src/f0.ts, src/f1.ts, src/f2.ts, src/f3.ts, src/f4.ts, src/f5.ts, src/f6.ts, src/f7.ts, et 2 autre(s)",
+    "isError": false
+   },
+   {
+    "text": "4326 caractères, sha256 3c469edba5b4bf06e2e9e6db76283de8485f7ae68d9e90a699c04c191bd63cc6",
+    "isError": false
+   },
+   {
+    "text": "4323 caractères, sha256 f58e3324ff5415e534545337dc0238f7f9dfe4fe834a63ab8bb442beccc2a8ab",
+    "isError": false
+   }
+  ],
+  "mcp-read-tools.test.ts::list_cards et read_card : mêmes réponses, liens et notes compris": [
+   {
+    "text": "6 carte(s) :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4\n- #1 [en cours] Carte 1, échéance <date> (dans 3 j), enfant de #2 « Le jalon », 3 session(s) <- celle de cette conversation\n  Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail....\n- #2 [en cours] Le jalon, jalon, échéance <date> (dépassée de 2 j), 1 enfant(s)\n- #5 [terminé] Carte 5\n- #6 [abandonné] Carte 6",
+    "isError": false
+   },
+   {
+    "text": "2 carte(s) en « à faire » :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4",
+    "isError": false
+   },
+   {
+    "text": "Aucune carte dans la colonne « à vérifier » de ce projet.",
+    "isError": false
+   },
+   {
+    "text": "6 carte(s) :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4\n- #1 [en cours] Carte 1, échéance <date> (dans 3 j), enfant de #2 « Le jalon », 3 session(s) <- celle de cette conversation\n  Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail....\n- #2 [en cours] Le jalon, jalon, échéance <date> (dépassée de 2 j), 1 enfant(s)\n- #5 [terminé] Carte 5\n- #6 [abandonné] Carte 6",
+    "isError": false
+   },
+   {
+    "text": "#1 [en cours] Carte 1\n\nVenue de l'issue https://example.test/issues/7 (fermée). Solera en suit l'état : terminer ou abandonner la carte ferme l'issue, la rouvrir la rouvre. Pour la discussion, commenter ou étiqueter, passe par le serveur MCP de l'outil s'il t'est branché.\nÉchéance : <date> (dans 3 j).\nParente : #2 « Le jalon » [en cours], pour le <date> (dépassée de 2 j).\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nPièces jointes — fichiers locaux consultables avec tes outils de lecture :\n{\"filename\":\"maquette.png\",\"mimeType\":\"image/png\",\"sizeBytes\":1234,\"path\":\"/data/att/maquette.png\"}\n\n3 session(s) sur cette carte :\n- claude | au repos | racine du projet | à l'instant <- celle-ci\n  Session author\n- claude | en cours | racine du projet | à l'instant\n  Aide\n- claude | au repos, 1 boucle(s) | worktree feat/y | à l'instant\n  Session treed\n\n4 note(s) laissée(s) sur cette carte :\n\n[session claude « Aide », il y a 2 h]\nNote de l’aide.\n\n[cette conversation, il y a 1 min]\nMa note.\n\n[Owner, à l'instant]\nNote de Owner.\n\n[session ?, à l'instant]\nOrpheline.\n\nBloquée par — à ne pas ouvrir avant que celles-ci avancent :\n- #4 [à faire] Carte 4\n\nBloque :\n- #5 [terminé] Carte 5\n\nDoublon de :\n- #3 [à faire] Carte 3\n\nDoublons de celle-ci :\n- #5 [terminé] Carte 5\n\nLiée à :\n- #6 [abandonné] Carte 6\n\nCette carte cite :\n- #4 [à faire] Carte 4\n\nCitée par :\n- #6 [abandonné] Carte 6",
+    "isError": false
+   },
+   {
+    "text": "#2 [en cours] Le jalon\n\nJalon : ses enfants livrent dans sa branche, et sa colonne se déduit de la leur.\nÉchéance : <date> (dépassée de 2 j).\nEnfants (la colonne de cette carte se déduit de la leur) :\n- #1 [en cours] Carte 1\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.",
+    "isError": false
+   },
+   {
+    "text": "#3 [à faire, non acceptée] Carte 3\n\nCarte venue de l'extérieur, pas encore acceptée : elle attend qu'une personne l'accepte, la rattache ou la refuse, et ne lance pas de session.\nIdée de jalon : pas encore d'enfant, elle attend d'être affinée et découpée en cartes.\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.\n\nDoublons de celle-ci :\n- #1 [en cours] Carte 1",
+    "isError": false
+   },
+   {
+    "text": "#4 [à faire, à préciser] Carte 4\n\nÀ préciser depuis il y a 2 h : des questions attendent une réponse avant le code.\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.\n\nBloque :\n- #1 [en cours] Carte 1\n\nCitée par :\n- #1 [en cours] Carte 1",
+    "isError": false
+   },
+   {
+    "text": "#5 [terminé] Carte 5\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.\n\nBloquée par — à ne pas ouvrir avant que celles-ci avancent :\n- #1 [en cours] Carte 1\n\nDoublon de :\n- #1 [en cours] Carte 1",
+    "isError": false
+   },
+   {
+    "text": "#6 [abandonné] Carte 6\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.\n\nLiée à :\n- #1 [en cours] Carte 1\n\nCette carte cite :\n- #1 [en cours] Carte 1",
+    "isError": false
+   },
+   {
+    "text": "Aucune carte #99 dans ce projet. Appeler list_cards pour voir celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `number` est requis, et doit être un entier.",
+    "isError": true
+   },
+   {
+    "text": "40 carte(s) :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4\n- #10 [à faire] Carte 10\n- #11 [à faire] Carte 11\n- #12 [à faire] Carte 12\n- #13 [à faire] Carte 13\n- #14 [à faire] Carte 14\n- #15 [à faire] Carte 15\n- #16 [à faire] Carte 16\n- #17 [à faire] Carte 17\n- #18 [à faire] Carte 18\n- #19 [à faire] Carte 19\n- #20 [à faire] Carte 20\n- #21 [à faire] Carte 21\n- #22 [à faire] Carte 22\n- #23 [à faire] Carte 23\n- #24 [à faire] Carte 24\n- #25 [à faire] Carte 25\n- #26 [à faire] Carte 26\n- #27 [à faire] Carte 27\n- #28 [à faire] Carte 28\n- #29 [à faire] Carte 29\n- #30 [à faire] Carte 30\n- #31 [à faire] Carte 31\n- #32 [à faire] Carte 32\n- #33 [à faire] Carte 33\n- #34 [à faire] Carte 34\n- #35 [à faire] Carte 35\n- #36 [à faire] Carte 36\n- #37 [à faire] Carte 37\n- #38 [à faire] Carte 38\n- #39 [à faire] Carte 39\n- #40 [à faire] Carte 40\n- #41 [à faire] Carte 41\n- #42 [à faire] Carte 42\n- #43 [à faire] Carte 43\n- #44 [à faire] Carte 44\n- #45 [à faire] Carte 45\n- #46 [à faire] Carte 46\n- #47 [à faire] Carte 47\n\n1 carte(s) de plus ne sont pas rendues. Filtrer par colonne pour voir le reste.",
+    "isError": false
+   },
+   {
+    "text": "#1 [en cours] Carte 1\n\nVenue de l'issue https://example.test/issues/7 (fermée). Solera en suit l'état : terminer ou abandonner la carte ferme l'issue, la rouvrir la rouvre. Pour la discussion, commenter ou étiqueter, passe par le serveur MCP de l'outil s'il t'est branché.\nÉchéance : <date> (dans 3 j).\nParente : #2 « Le jalon » [en cours], pour le <date> (dépassée de 2 j).\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nLe travail, en détail.\n\nPièces jointes — fichiers locaux consultables avec tes outils de lecture :\n{\"filename\":\"maquette.png\",\"mimeType\":\"image/png\",\"sizeBytes\":1234,\"path\":\"/data/att/maquette.png\"}\n\n3 session(s) sur cette carte :\n- claude | au repos | racine du projet | à l'instant\n  Session author\n- claude | en cours | racine du projet | à l'instant\n  Aide\n- claude | au repos, 1 boucle(s) | worktree feat/y | à l'instant\n  Session treed\n\n4 note(s) laissée(s) sur cette carte :\n\n[session claude « Aide », il y a 2 h]\nNote de l’aide.\n\n[session claude « Session author », il y a 1 min]\nMa note.\n\n[Owner, à l'instant]\nNote de Owner.\n\n[session ?, à l'instant]\nOrpheline.\n\nBloquée par — à ne pas ouvrir avant que celles-ci avancent :\n- #4 [à faire] Carte 4\n\nBloque :\n- #5 [terminé] Carte 5\n\nDoublon de :\n- #3 [à faire] Carte 3\n\nDoublons de celle-ci :\n- #5 [terminé] Carte 5\n\nLiée à :\n- #6 [abandonné] Carte 6\n\nCette carte cite :\n- #4 [à faire] Carte 4\n\nCitée par :\n- #6 [abandonné] Carte 6",
+    "isError": false
+   }
+  ],
+  "mcp-read-tools.test.ts::list_actions, read_memory et read_instructions : mêmes réponses": [
+   {
+    "text": "Aucune action dans ce projet. register_action en crée une : un bouton que l'utilisateur lance d'un clic.",
+    "isError": false
+   },
+   {
+    "text": "- « a1 » (task, validée, id `a1`) — dans `apps/web`\n  Les tests.\n  `pnpm i ⏎ pnpm test`\n- « a2 » (service, en attente de validation par l'utilisateur, id `a2`)\n  ouvre http://127.0.0.1:{port}\n  placement `per-worktree` : une instance par worktree, chacune sur son port\n  `pnpm test`\n- « a3 » (service, en attente de validation par l'utilisateur, id `a3`)\n  planifiée : motif cron `0 8 * * *`, prochain tir <date> <heure>, arrêtée toutes les 60 minutes\n  placement `branch` : toujours sur `main`\n  `pnpm test`\n- « a4 » (task, en attente de validation par l'utilisateur, id `a4`)\n  planifiée : une seule fois, le <date> <heure>, en pause, sans bouton (à sa cadence seulement)\n  `pnpm test`\n- « a5 » (service, en attente de validation par l'utilisateur, id `a5`)\n  planifiée (cadence illisible)\n  placement `root` : toujours à la racine du projet\n  `pnpm test`",
+    "isError": false
+   },
+   {
+    "text": "Mémoire vide (<dir>/memory).",
+    "isError": false
+   },
+   {
+    "text": "Mémoire vide (<dir>/memory).",
+    "isError": false
+   },
+   {
+    "text": "Mémoire du projet, dans <dir>/memory :\n\nPas de MEMORY.md.\n\nNotes : port.md.",
+    "isError": false
+   },
+   {
+    "text": "Mémoire du projet, dans <dir>/memory :\n\nMEMORY.md :\n\n- [port](port.md)\n\nNotes : a.md, port.md.",
+    "isError": false
+   },
+   {
+    "text": "Mémoire de tes fils libres, dans <dir>/memory :\n\nMEMORY.md :\n\n- [port](port.md)\n\nNotes : a.md, port.md.",
+    "isError": false
+   },
+   {
+    "text": "---\nname: port\n---\n5174.",
+    "isError": false
+   },
+   {
+    "text": "Aucune note « absent.md ». read_memory sans `file` les liste.",
+    "isError": true
+   },
+   {
+    "text": "Aucune note « ../secret.md ». read_memory sans `file` les liste.",
+    "isError": true
+   },
+   {
+    "text": "Mémoire vide (<dir>/nulle-part).",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie de ce projet : vide.",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie de ce projet (17 caractères) :\n\n- Répondre court.",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie globale (10 caractères) :\n\n- Tutoyer.",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie globale (10 caractères) :\n\n- Tutoyer.",
+    "isError": false
+   },
+   {
+    "text": "Cette conversation n'appartient à aucun projet : il n'y a pas de partie de projet à lire ni à écrire. Ici les outils SOLERA.md ne valent que pour la partie globale (`scope: global`), celle qui entre dans toutes les sessions de l'instance.",
+    "isError": true
+   },
+   {
+    "text": "Ce projet garde ses consignes dans son dépôt, dans `AGENTS.md` ou `CLAUDE.md` : lis-les et modifie-les avec tes outils de fichiers. Les outils SOLERA.md ne servent pour lui qu'à la partie globale (`scope: global`).",
+    "isError": true
+   },
+   {
+    "text": "SOLERA.md, partie globale (10 caractères) :\n\n- Tutoyer.",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie de ce projet (17 caractères) :\n\n- Répondre court.",
+    "isError": false
+   }
+  ],
+  "mcp-read-tools.test.ts::outils du design system : mêmes réponses, prototypes compris": [
+   {
+    "text": "Design system : 1 composant(s).\n\n## Composants\n- `primitives-button` **Button** — Le bouton du DS.\n  `import { Button } from '@ds/ui'`\n\n## Candidats de ce projet\nCréés dans les prototypes de ce projet, faute de brique dans le DS, et pas encore acceptés dedans : à réutiliser dans les prototypes, jamais dans le code du projet.\n- `proto-card` **ProtoCard** — <dir>/prototypes/project/Card.stories.tsx",
+    "isError": false
+   },
+   {
+    "text": "# Button\n\nStories : ./src/Button.stories.tsx\nSource : <dir>/ds/src/Button.tsx\n\n```tsx\nimport { Icon } from '@ds/icons';\nimport {\n  Button,\n} from '@ds/ui';\n```\n\nLe bouton du DS.\nUn bouton.\nSur deux lignes. Puis une autre phrase.\n\n@summary Le bouton\n@deprecated non\n\n## Props\n- `variant: Variant` — La variante.\n- `size?: Size` = 'md'\n- `onClick?: (event: MouseEvent) => void`\n\nAccepte aussi les props de : HTMLButtonElement.\n\n## Types cités par les props\n```ts\n/** La variante. */\nexport type Variant = 'primary' | 'ghost'\n\n/** Une taille. */\nexport interface Size {\n  value: Tone\n}\n\nexport type Tone = 'a' | 'b'\n```\n\n## Stories\n\n### Défaut\nLe défaut.\n```tsx\n<Button variant=\"primary\" />\n```\n\n### Nu",
+    "isError": false
+   },
+   {
+    "text": "# ProtoCard\n\nStories : <dir>/prototypes/project/Card.stories.tsx",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `id` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Aperçu de « Proto/Card › Défaut » ouvert dans la vue Web.\n\nURL: /ds/jeton/iframe.html?id=proto-card--default&viewMode=story\n\nStory taguée `candidate` : dis à l'utilisateur quel composant manque au DS et pourquoi.\n\nAutres stories du fichier : Other.\n\nTu ne vois pas le rendu : une erreur d'exécution s'affiche dans l'aperçu, pas ici. Demande à l'utilisateur ce qu'il voit si un doute subsiste.",
+    "isError": false
+   },
+   {
+    "text": "Aperçu de « Proto/Card › Autre » ouvert dans la vue Web.\n\nURL: /ds/jeton/iframe.html?id=proto-card--other&viewMode=story\n\nAutres stories du fichier : Default.\n\nTu ne vois pas le rendu : une erreur d'exécution s'affiche dans l'aperçu, pas ici. Demande à l'utilisateur ce qu'il voit si un doute subsiste.",
+    "isError": false
+   },
+   {
+    "text": "Aucune story « Nope » dans ce fichier. Elles sont : Default, Other.",
+    "isError": true
+   },
+   {
+    "text": "Un prototype de ce projet vit dans `<dir>/prototypes/project`, et `<dir>/prototypes/other/X.stories.tsx` n'y est pas.",
+    "isError": true
+   },
+   {
+    "text": "Aucun fichier `<dir>/prototypes/project/Absent.stories.tsx`.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `file` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Design system : 1 composant(s).\n\n## Composants\n- `primitives-button` **Button** — Le bouton du DS.\n  `import { Button } from '@ds/ui'`\n\n## Candidats de ce projet\nCréés dans les prototypes de ce projet, faute de brique dans le DS, et pas encore acceptés dedans : à réutiliser dans les prototypes, jamais dans le code du projet.\n- `proto-card` **ProtoCard** — <dir>/prototypes/project/Card.stories.tsx",
+    "isError": false
+   },
+   {
+    "text": "Le Storybook du design system (<dir>/ds) ne charge pas les prototypes : son `.storybook/main.ts` doit finir par cette ligne, à la place de son `export default config` :\n\n```ts\nexport default process.env.SOLERA_STORYBOOK ? (await import(process.env.SOLERA_STORYBOOK)).default(config) : config\n```\n\nC'est une modification du DS, pas du projet : demande-la à l'utilisateur plutôt que de la faire.",
+    "isError": true
+   },
+   {
+    "text": "Ce Storybook ne connaît pas de dossier de prototypes : Solera doit être redémarré pour le lui donner.",
+    "isError": true
+   },
+   {
+    "text": "Le Storybook du design system (<dir>/ds) n'a pas pu démarrer. Son journal est <dir>/ds/storybook.log.\n\nEADDRINUSE",
+    "isError": true
+   }
+  ],
+  "mcp-session-tools.test.ts::outils de session portés : le même catalogue que l ancien serveur, portée par portée": [
+   {
+    "tools": [
+     "search_history",
+     "read_conversation",
+     "list_sessions",
+     "find_file_edits",
+     "list_cards",
+     "read_card",
+     "add_card_note",
+     "create_card",
+     "list_actions",
+     "register_action",
+     "remove_action",
+     "run_action",
+     "start_session",
+     "create_worktree",
+     "list_worktrees",
+     "schedule_task",
+     "list_models",
+     "rename_session",
+     "set_project_image",
+     "share_artifact",
+     "send_session_message",
+     "broadcast_session_message",
+     "notify_when_done",
+     "read_session_messages",
+     "read_instructions",
+     "edit_instructions",
+     "write_instructions",
+     "create_project",
+     "move_conversation",
+     "request_decision",
+     "request_review",
+     "count_active_sessions"
+    ]
+   },
+   {
+    "tools": [
+     "search_history",
+     "read_conversation",
+     "list_sessions",
+     "find_file_edits",
+     "list_cards",
+     "read_card",
+     "add_card_note",
+     "create_card",
+     "list_actions",
+     "register_action",
+     "remove_action",
+     "run_action",
+     "start_session",
+     "create_worktree",
+     "list_worktrees",
+     "schedule_task",
+     "list_models",
+     "rename_session",
+     "set_project_image",
+     "share_artifact",
+     "send_session_message",
+     "broadcast_session_message",
+     "notify_when_done",
+     "read_session_messages",
+     "read_instructions",
+     "edit_instructions",
+     "write_instructions",
+     "request_review",
+     "count_active_sessions"
+    ]
+   },
+   {
+    "tools": [
+     "search_history",
+     "read_conversation",
+     "list_sessions",
+     "find_file_edits",
+     "list_cards",
+     "read_card",
+     "add_card_note",
+     "create_card",
+     "list_actions",
+     "register_action",
+     "remove_action",
+     "run_action",
+     "start_session",
+     "create_worktree",
+     "list_worktrees",
+     "schedule_task",
+     "list_models",
+     "rename_session",
+     "set_project_image",
+     "share_artifact",
+     "send_session_message",
+     "broadcast_session_message",
+     "notify_when_done",
+     "read_session_messages",
+     "read_instructions",
+     "edit_instructions",
+     "write_instructions",
+     "submit_review",
+     "count_active_sessions"
+    ]
+   },
+   {
+    "tools": [
+     "rename_session",
+     "share_artifact",
+     "read_instructions#d6100b3b",
+     "edit_instructions#cf5be0f0",
+     "write_instructions#4e56fd89",
+     "create_project",
+     "move_conversation"
+    ]
+   },
+   {
+    "tools": [
+     "list_projects",
+     "search_history#7c6fa920",
+     "read_conversation#6802f9da",
+     "list_sessions#fd3759ac",
+     "list_cards#d193c450",
+     "read_card#f1681ce3",
+     "add_card_note#b1f4a587",
+     "create_card#499a1c1c",
+     "start_session#c72582dd",
+     "list_worktrees#587a109b",
+     "schedule_task#d7ce3122",
+     "list_models#0a932961",
+     "send_session_message#54a1c222",
+     "read_instructions#e8ab4f6e",
+     "edit_instructions#05e3c70d",
+     "write_instructions#8384cb64",
+     "count_active_sessions",
+     "interrupt_session",
+     "reply_session"
+    ]
+   }
+  ],
+  "mcp-session-tools.test.ts::outils de session portés : les mêmes réponses que par agent_requests": [
+   {
+    "text": "Titre de ta session : « Titre neuf ».",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `title` est un titre sur une ligne, de 1 à 60 caractères.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `title` est un titre sur une ligne, de 1 à 60 caractères.",
+    "isError": true
+   },
+   {
+    "text": "## claude — par défaut : modèle default, effort medium\n- `default` (DEFAULT) [défaut du CLI] — efforts : low, high\n- `opus` (OPUS) — efforts : low, high, max\n\n## codex — par défaut : modèle gpt-5.5, effort celui du CLI\n- `gpt-5.5` (GPT-5.5) [défaut du CLI] — efforts : low, medium\n\n## opencode — par défaut : modèle celui du CLI, effort celui du CLI\nCatalogue injoignable : le CLI n'est peut-être pas installé.\n\n## grok — par défaut : modèle celui du CLI, effort celui du CLI\nCatalogue injoignable : le CLI n'est peut-être pas installé.\n\nDans start_session, `model` accepte la valeur ou le nom affiché, et `effort: \"max\"` prend le plus haut niveau quand le modèle n'en a pas de ce nom.",
+    "isError": false
+   },
+   {
+    "text": "## codex — par défaut : modèle gpt-5.5, effort celui du CLI\n- `gpt-5.5` (GPT-5.5) [défaut du CLI] — efforts : low, medium\n\nDans start_session, `model` accepte la valeur ou le nom affiché, et `effort: \"max\"` prend le plus haut niveau quand le modèle n'en a pas de ce nom.",
+    "isError": false
+   },
+   {
+    "text": "Session lancée : « Titre tronqué », id <id>.\nCLI claude, modèle default, effort medium.\nElle travaille à la racine du projet.\nSes permissions sont en mode manuel, comme les défauts du projet : elle s'arrêtera pour demander à l'utilisateur avant d'agir.\nL'utilisateur la voit dans Solera. Pour être prévenu de sa fin : notify_when_done avec ce même id, puis termine ton tour si tu n'as rien d'autre à faire.",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `prompt` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Mission trop longue (20001 caractères, 20000 au plus). Mets le détail dans un fichier et cite-le.",
+    "isError": true
+   },
+   {
+    "text": "Refusé : cette instance de Solera n'ouvre pas les demandes de décision aux agents (`[mcp] decisions` dans config.toml). Décide selon tes instructions, ou pose ta question dans ta réponse.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `question` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Refusé : cette instance de Solera n'ouvre pas le rangement aux agents (`[mcp] project_filing` dans config.toml).",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `path` est requis : le chemin absolu du dossier, déjà créé.",
+    "isError": true
+   },
+   {
+    "text": "Refusé : cette instance de Solera n'ouvre pas le rangement aux agents (`[mcp] project_filing` dans config.toml).",
+    "isError": true
+   },
+   {
+    "text": "La revue des PR n'est pas branchée sur cette instance.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `pr` est requis : le numéro ou l’URL de ta PR.",
+    "isError": true
+   },
+   {
+    "text": "La revue des PR n'est pas branchée sur cette instance.",
+    "isError": true
+   },
+   {
+    "text": "La revue des PR n'est pas branchée sur cette instance.",
+    "isError": true
+   }
+  ],
+  "mcp-session-tools.test.ts::mode global : les gestes sur une session rendent les mêmes réponses": [
+   {
+    "text": "La session « Session idle » ne travaille pas (idle) : rien à interrompre.",
+    "isError": false
+   },
+   {
+    "text": "Aucune session « fantome » à toi. list_sessions donne celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "Aucune session « theirs » à toi. list_sessions donne celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "La session « Session archived » est archivée : désarchive-la dans Solera pour lui écrire.",
+    "isError": true
+   },
+   {
+    "text": "Tour de « Session busy » interrompu. Elle garde son contexte : send_session_message la fait reprendre.",
+    "isError": false
+   },
+   {
+    "text": "Message glissé dans le tour en cours de « Session busy » : son CLI le lit tout de suite. read_conversation avec wait_seconds pour voir la suite.",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `body` est requis.",
+    "isError": true
+   },
+   {
+    "text": "La session « Session idle » n'attend aucune réponse.",
+    "isError": true
+   }
+  ],
+  "mcp-session-tools.test.ts::worktrees, actions et tâches planifiées : les mêmes réponses que par agent_requests": [
+   {
+    "text": "Aucun worktree en dehors de l'arbre principal. create_worktree en crée un.",
+    "isError": false
+   },
+   {
+    "text": "Worktree « feat/mcp » prêt dans <dir>/worktrees/project/feat__mcp. Branche neuve, partie de main.\nTa session y est rattachée : l'utilisateur retrouve l'arbre et ta session dans la vue Chantiers du projet, d'où il le nettoiera une fois fusionné.\nTon répertoire de travail ne change pas. Travaille dans l'arbre par chemins absolus : édite les fichiers sous <dir>/worktrees/project/feat__mcp, et lance tes commandes avec `cd <dir>/worktrees/project/feat__mcp && …` ou `git -C <dir>/worktrees/project/feat__mcp …`.\nPour qu'une autre session y travaille directement, start_session avec `worktree: \"feat/mcp\"`.",
+    "isError": false
+   },
+   {
+    "text": "Worktree « feat/mcp » prêt dans <dir>/worktrees/project/feat__mcp. Il existait déjà : Solera te le rend tel quel.\nTa session y est rattachée : l'utilisateur retrouve l'arbre et ta session dans la vue Chantiers du projet, d'où il le nettoiera une fois fusionné.\nTon répertoire de travail ne change pas. Travaille dans l'arbre par chemins absolus : édite les fichiers sous <dir>/worktrees/project/feat__mcp, et lance tes commandes avec `cd <dir>/worktrees/project/feat__mcp && …` ou `git -C <dir>/worktrees/project/feat__mcp …`.\nPour qu'une autre session y travaille directement, start_session avec `worktree: \"feat/mcp\"`.",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `branch` est requis, par exemple `fix/titre-tronque`.",
+    "isError": true
+   },
+   {
+    "text": "Base invalide « --orphan » : un nom de branche, de tag ou de commit.",
+    "isError": true
+   },
+   {
+    "text": "Worktrees du projet, comparés à main :\n- `feat/mcp` : sans travail encore (aucun commit propre)\n  <dir>/worktrees/project/feat__mcp\n  Sessions : toi y a travaillé",
+    "isError": false
+   },
+   {
+    "text": "Action « Tests » (task, id <id>) proposée. Elle apparaît dans l'onglet Actions du panneau ; l'utilisateur la valide avant son premier lancement.",
+    "isError": false
+   },
+   {
+    "text": "Action « Serveur de dev » mise à jour ; elle reste validée.",
+    "isError": false
+   },
+   {
+    "text": "Action « Serveur de dev » mise à jour ; elle reste validée.",
+    "isError": false
+   },
+   {
+    "text": "Paramètres invalides — `subdir` : Relative path inside the project, without \"..\".",
+    "isError": true
+   },
+   {
+    "text": "Intervalle trop court : 15 minutes au moins.",
+    "isError": true
+   },
+   {
+    "text": "Aucune action `fantome` dans ce projet : list_actions donne les identifiants.",
+    "isError": true
+   },
+   {
+    "text": "« Serveur de dev » lancé dans un terminal du panneau, sous les yeux de l'utilisateur. Tu n'en lis pas la sortie : pour l'exploiter toi-même, exécute la commande dans ton shell.",
+    "isError": false
+   },
+   {
+    "text": "`args` n'est pas accepté : run_action lance la commande de l'action telle quelle. Pour une variante, exécute-la dans ton shell.",
+    "isError": true
+   },
+   {
+    "text": "Aucune action `fantome` dans ce projet : list_actions donne les identifiants.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `id` est requis (voir list_actions).",
+    "isError": true
+   },
+   {
+    "text": "Tâche planifiée « Veille » créée, id <id>.\nCadence : motif cron `0 9 * * 1`, et à la demande. Prochain tir : <date> <heure> (heure du serveur).\nChaque tir ouvre une session neuve : CLI claude, modèle default, effort medium, 30 min au plus, à la racine du projet.\nAttention : avec les permissions par défaut du projet, un tir s'arrêtera pour demander un accord que personne ne donnera, jusqu'à sa durée maximale. Dis-le à l'utilisateur : il règle les permissions de la tâche dans la vue Planification.\nL'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
+    "isError": false
+   },
+   {
+    "text": "Intervalle trop court : 15 minutes au moins.",
+    "isError": true
+   },
+   {
+    "text": "Refusé : sans cadence et sans `on_demand`, la tâche ne partirait jamais. Donne une cadence, ou laisse-la à la demande.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `name` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Consigne trop longue (20001 caractères, 20000 au plus). Mets le détail dans un fichier et cite-le.",
+    "isError": true
+   },
+   {
+    "text": "Script de vérification trop long (20000 caractères au plus).",
+    "isError": true
+   }
+  ],
+  "mcp-direct-writes.test.ts::écritures directes : le même catalogue, mémoire comprise et en fil libre": [
+   {
+    "tools": [
+     "search_history",
+     "read_conversation",
+     "list_sessions",
+     "find_file_edits",
+     "list_cards",
+     "read_card",
+     "add_card_note",
+     "create_card",
+     "list_actions",
+     "register_action",
+     "remove_action",
+     "run_action",
+     "start_session",
+     "create_worktree",
+     "list_worktrees",
+     "schedule_task",
+     "list_models",
+     "rename_session",
+     "set_project_image",
+     "share_artifact",
+     "send_session_message",
+     "broadcast_session_message",
+     "notify_when_done",
+     "read_session_messages",
+     "read_instructions",
+     "edit_instructions",
+     "write_instructions",
+     "read_memory",
+     "write_memory",
+     "delete_memory",
+     "request_review",
+     "count_active_sessions"
+    ]
+   },
+   {
+    "tools": [
+     "rename_session",
+     "share_artifact",
+     "read_instructions#d6100b3b",
+     "edit_instructions#cf5be0f0",
+     "write_instructions#4e56fd89",
+     "read_memory#532a8161",
+     "write_memory#dcfd901c",
+     "delete_memory#b33800b0"
+    ]
+   }
+  ],
+  "mcp-direct-writes.test.ts::write_memory : mêmes réponses, mêmes fichiers, et delete retire la note": [
+   {
+    "text": "Note « port.md » écrite dans la mémoire du projet, et ajoutée à MEMORY.md. Les sessions suivantes, quel que soit leur CLI, la verront.",
+    "isError": false
+   },
+   {
+    "text": "Note « port.md » écrite dans la mémoire du projet. Les sessions suivantes, quel que soit leur CLI, la verront.",
+    "isError": false
+   },
+   {
+    "text": "Note « autre.md » écrite dans la mémoire de tes fils libres, et ajoutée à MEMORY.md. Les sessions suivantes, quel que soit leur CLI, la verront.",
+    "isError": false
+   },
+   {
+    "text": "`file` doit être un nom de fichier `.md` à plat : lettres, chiffres, points, tirets et soulignés, sans dossier.",
+    "isError": true
+   },
+   {
+    "text": "Note trop longue (100001 caractères, 100000 au plus).",
+    "isError": true
+   }
+  ],
+  "mcp-direct-writes.test.ts::set_project_image : mêmes réponses, même image, et les listes du web relues": [
+   {
+    "text": "Image du projet posée, marquée provisoire : les sessions suivantes se verront rappeler de la remplacer quand le projet aura un vrai logo.",
+    "isError": false
+   },
+   {
+    "text": "<dir>/notes.txt n'est pas une image reconnue. Formats acceptés : PNG, JPEG, GIF, WebP, SVG.",
+    "isError": true
+   },
+   {
+    "text": "Lecture de <dir>/absent.png impossible : ENOENT: no such file or directory, stat '<dir>/absent.png'",
+    "isError": true
+   },
+   {
+    "text": "<dir> n'est pas un fichier.",
+    "isError": true
+   },
+   {
+    "text": "Image trop lourde (1024 Ko, 1024 Ko au plus). Elle s'affiche en quelques dizaines de pixels : réduis-la à 256 pixels de côté et recommence.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `path` est requis.",
+    "isError": true
+   }
+  ],
+  "mcp-direct-writes.test.ts::share_artifact : mêmes refus, et le fichier livré sans passer par une route": [
+   {
+    "text": "Le paramètre `path` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Lecture de <dir>/absent.pdf impossible : ENOENT: no such file or directory, stat '<dir>/absent.pdf'",
+    "isError": true
+   },
+   {
+    "text": "<dir>/vide.pdf est vide.",
+    "isError": true
+   },
+   {
+    "text": "<dir> n'est pas un fichier.",
+    "isError": true
+   }
+  ],
+  "mcp-direct-writes.test.ts::messagerie entre sessions : mêmes réponses, mêmes dépôts": [
+   {
+    "text": "Message <id> déposé pour « Session busy » (claude). Elle travaille en ce moment : il lui sera remis dans son tour, ou juste après. Si tu attends sa réponse, termine ton tour : elle te relancera.",
+    "isError": false
+   },
+   {
+    "text": "Message <id> déposé pour « Session idle » (claude). Elle est au repos : Solera va la relancer pour qu'elle le lise. Si tu attends sa réponse, termine ton tour : elle te relancera.",
+    "isError": false
+   },
+   {
+    "text": "C'est l'identifiant de cette conversation-ci.",
+    "isError": true
+   },
+   {
+    "text": "La conversation « Session archived » est archivée : personne ne lira ce message.",
+    "isError": true
+   },
+   {
+    "text": "Aucune conversation « elsewhere » dans ce projet. Appeler list_sessions pour voir celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "Aucune conversation « fantome » dans ce projet. Appeler list_sessions pour voir celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "Les paramètres `to` et `body` sont requis.",
+    "isError": true
+   },
+   {
+    "text": "Message trop long (4001 caractères, 4000 au plus). Résume, ou mets le détail dans un fichier et donne son chemin.",
+    "isError": true
+   },
+   {
+    "text": "Message <id> déposé pour « Session idle », mais il ne la relancera pas : elle a déjà été relancée 6 fois dans l'heure par d'autres sessions. Il est retenu, et son fil le montre jusqu'à ce qu'une personne le remette ou l'écarte ; il lui sera aussi remis si elle se remet à travailler. Ne compte pas sur une réponse rapide, et ne renvoie pas le message.",
+    "isError": false
+   },
+   {
+    "text": "Message <id> déposé pour « Session idle », mais il ne la relancera pas : votre échange compte déjà 6 allers-retours. Il est retenu, et son fil le montre jusqu'à ce qu'une personne le remette ou l'écarte ; il lui sera aussi remis si elle se remet à travailler. Ne compte pas sur une réponse rapide, et ne renvoie pas le message.",
+    "isError": false
+   },
+   {
+    "text": "Surveillance posée sur « Session busy ». Tu seras relancé quand elle aura fini. Termine ton tour maintenant si tu n'as rien d'autre à faire en attendant.",
+    "isError": false
+   },
+   {
+    "text": "Une surveillance était déjà posée sur « Session busy ». Tu seras relancé quand elle aura fini. Termine ton tour maintenant si tu n'as rien d'autre à faire en attendant.",
+    "isError": false
+   },
+   {
+    "text": "« Session idle » ne travaille pas : elle est au repos. Il n'y a rien à attendre ; read_conversation dit où elle s'est arrêtée.",
+    "isError": false
+   },
+   {
+    "text": "C'est l'identifiant de cette conversation-ci.",
+    "isError": true
+   },
+   {
+    "text": "Aucune conversation « fantome » dans ce projet. Appeler list_sessions pour voir celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "Surveillance posée sur « Session idle ». Tu seras relancé quand elle aura fini. Elle attend en ce moment une réponse de l'utilisateur : la surveillance ne se déclenchera qu'après. Termine ton tour maintenant si tu n'as rien d'autre à faire en attendant.",
+    "isError": false
+   },
+   {
+    "text": "[reçu de busy « Session busy », il y a 5 min, retenu, lu à l'instant] id in\nTu as fini ?\n\n[annonce reçu de idle « Session idle », à l'instant, remis dans son tour en cours] id note\nRedémarrage.\n\n[envoyé à busy « Session busy », à l'instant, pas encore remis, en réponse à in] id out\nOui.",
+    "isError": false
+   },
+   {
+    "text": "[annonce reçu de idle « Session idle », à l'instant, remis dans son tour en cours] id note\nRedémarrage.",
+    "isError": false
+   },
+   {
+    "text": "Aucun message échangé avec les autres sessions de ce projet.",
+    "isError": false
+   }
+  ],
+  "mcp-direct-writes.test.ts::add_card_note : mêmes réponses, la note signée de la session, et le board relu": [
+   {
+    "text": "Note ajoutée à la carte #1 « Ma carte ».",
+    "isError": false
+   },
+   {
+    "text": "Note ajoutée à la carte #2 « Une autre ».",
+    "isError": false
+   },
+   {
+    "text": "Aucune carte #9 dans ce projet. list_cards donne leurs numéros.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `card` est le numéro de la carte, sans le `#`.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `body` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Cette conversation n'est rattachée à aucune carte. Donne `card` pour écrire sur une autre, ou rattache-la d'abord avec link_card si c'est bien son sujet.",
+    "isError": true
+   }
+  ],
+  "mcp-global.test.ts::mode global : les mêmes réponses que l’ancien serveur, outil par outil": [
+   {
+    "text": "1 projet(s) :\n- Projet (id project) — <dir>/repo — 1 session(s) en train de travailler — dernière activité à l'instant",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `project` est requis : le nom ou l'identifiant d'un projet, voir list_projects.",
+    "isError": true
+   },
+   {
+    "text": "2 conversation(s), fenêtre de 15 min :\n- idle | session:idle | claude | au repos | projet Projet, racine du projet, branche main | à l'instant\n  Les jetons migrés\n- busy | session:busy | claude | en cours | projet Projet, racine du projet, branche main | à l'instant\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie globale : vide.",
+    "isError": false
+   },
+   {
+    "text": "Le paramètre `project` est requis : le nom ou l'identifiant d'un projet, voir list_projects.",
+    "isError": true
+   },
+   {
+    "text": "2 conversation(s), fenêtre de 15 min :\n- idle | session:idle | claude | au repos | projet Projet, racine du projet, branche main | à l'instant\n  Les jetons migrés\n- busy | session:busy | claude | en cours | projet Projet, racine du projet, branche main | à l'instant\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie globale : vide.",
+    "isError": false
+   },
+   {
+    "text": "1 carte(s) :\n- #1 [à faire, non acceptée] Première carte",
+    "isError": false
+   },
+   {
+    "text": "2 conversation(s), fenêtre de 15 min :\n- idle | session:idle | claude | au repos | racine du projet, branche main | à l'instant\n  Les jetons migrés\n- busy | session:busy | claude | en cours | racine du projet, branche main | à l'instant\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie de ce projet : vide.",
+    "isError": false
+   },
+   {
+    "text": "1 carte(s) :\n- #1 [à faire, non acceptée] Première carte",
+    "isError": false
+   },
+   {
+    "text": "2 conversation(s), fenêtre de 15 min :\n- idle | session:idle | claude | au repos | racine du projet, branche main | à l'instant\n  Les jetons migrés\n- busy | session:busy | claude | en cours | racine du projet, branche main | à l'instant\n  Session busy",
+    "isError": false
+   },
+   {
+    "text": "SOLERA.md, partie de ce projet : vide.",
+    "isError": false
+   },
+   {
+    "text": "Aucun projet « inconnu ». list_projects donne les noms et identifiants.",
+    "isError": true
+   },
+   {
+    "text": "Aucun projet « inconnu ». list_projects donne les noms et identifiants.",
+    "isError": true
+   },
+   {
+    "text": "Aucun projet « inconnu ». list_projects donne les noms et identifiants.",
+    "isError": true
+   },
+   {
+    "text": "#1 [à faire, non acceptée] Première carte\n\nCarte venue de l'extérieur, pas encore acceptée : elle attend qu'une personne l'accepte, la rattache ou la refuse, et ne lance pas de session.\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.",
+    "isError": false
+   },
+   {
+    "text": "Aucune carte #7 dans ce projet. Appeler list_cards pour voir celles qui existent.",
+    "isError": true
+   },
+   {
+    "text": "1 conversation(s) pour « jetons » :\n- idle | session:idle | claude | échange du <date> | Les jetons migrés\n  Migre les jetons.",
+    "isError": false
+   },
+   {
+    "text": "1 conversation(s) travaillent sur l'instance, la plus ancienne active depuis à l'instant. Un redémarrage du service les coupe toutes.",
+    "isError": false
+   },
+   {
+    "text": "État : au repos, racine du projet, dernière activité à l'instant.\nElle attend ta réponse (question, request_id q-1, à l'instant) :\n  - [q] Argon2 ? Options : « Oui : Plus sûr ».\n  reply_session avec answers { \"<id>\": [\"réponse\"] }, ou status cancelled.\n\nLes jetons migrés | session:idle (claude, ouverte le <date>)\n\n## Utilisateur\nMigre les jetons.",
+    "isError": false
+   },
+   {
+    "text": "Aucune conversation « fantome » que ce compte voie. list_sessions donne leurs identifiants.",
+    "isError": true
+   },
+   {
+    "text": "Aucune carte #7 dans ce projet. list_cards donne leurs numéros.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `prompt` est requis.",
+    "isError": true
+   },
+   {
+    "text": "Le paramètre `title` est requis.",
+    "isError": true
+   },
+   {
+    "text": "## claude — par défaut : modèle default, effort medium\n- `default` (DEFAULT) [défaut du CLI] — efforts : low, high\n- `opus` (OPUS) — efforts : low, high, max\n\n## codex — par défaut : modèle gpt-5.5, effort celui du CLI\n- `gpt-5.5` (GPT-5.5) [défaut du CLI] — efforts : low, medium\n\n## opencode — par défaut : modèle celui du CLI, effort celui du CLI\nCatalogue injoignable : le CLI n'est peut-être pas installé.\n\n## grok — par défaut : modèle celui du CLI, effort celui du CLI\nCatalogue injoignable : le CLI n'est peut-être pas installé.\n\nDans start_session, `model` accepte la valeur ou le nom affiché, et `effort: \"max\"` prend le plus haut niveau quand le modèle n'en a pas de ce nom.",
+    "isError": false
+   },
+   {
+    "text": "Outil inconnu : find_file_edits",
+    "isError": true
+   }
+  ]
+ }
+}

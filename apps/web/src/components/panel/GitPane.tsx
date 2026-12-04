@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TurnCheckpoint } from '../../lib/chat-fold'
+import { conversationPath } from '../../lib/conversation-route'
 import { clearCheckpoint, usePanelCheckpoint } from '../../lib/panel'
 import { decodeScope, type WorkspaceScope } from '../../lib/workspace-scope'
 import { RestoreCheckpointDialog } from '../chat/RestoreCheckpointDialog'
@@ -19,6 +20,7 @@ import { StashesView } from './git/StashesView'
 import { TurnChangesView } from './git/TurnChangesView'
 import { WorkingView } from './git/WorkingView'
 import type { MenuContext } from './git/menus'
+import { queryKeys } from '../../lib/query-keys'
 import {
   GRAPH_PAGE,
   useGitState,
@@ -27,6 +29,7 @@ import {
   useStashes,
   type GraphFilters,
 } from './git/queries'
+import { useElementSize } from '../../lib/element-size'
 
 /**
  * La vue Git du panneau : une ligne d'outils (`GitLine`) qui choisit la destination et
@@ -124,9 +127,7 @@ export const GitPane = memo(function GitPane({
   const stashes = useStashes(scope, true)
 
   const refresh = (): void => {
-    for (const key of ['git-graph', 'git-refs', 'git-state', 'git-stashes']) {
-      void client.invalidateQueries({ queryKey: [key, scope] })
-    }
+    for (const queryKey of queryKeys.git.overview(scope)) void client.invalidateQueries({ queryKey })
   }
 
   // Un tour qui se termine a pu commiter : tout se relit — c'est de la lecture, elle
@@ -145,7 +146,7 @@ export const GitPane = memo(function GitPane({
   }, [turnRunning])
 
   const openThread = (id: string): void => {
-    if (projectId) navigate(`/p/${projectId}/c/${id}`)
+    if (projectId) navigate(conversationPath({ id, projectId }))
   }
 
   // Le fil où écrire pour passer la main à l'agent : il n'y en a pas en portée
@@ -388,16 +389,7 @@ const BESIDE_REM = 56
 
 /** Vrai quand l'élément est plus large que `rem` : le panneau se redimensionne à la main. */
 function useWiderThan(target: RefObject<HTMLElement | null>, rem: number): boolean {
-  const [wider, setWider] = useState(false)
-  useEffect(() => {
-    const node = target.current
-    if (!node) return
-    const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-    const observer = new ResizeObserver(([entry]) => {
-      setWider((entry?.contentRect.width ?? 0) >= rem * unit)
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [target, rem])
-  return wider
+  const { width } = useElementSize(target)
+  const unit = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  return width >= rem * unit
 }

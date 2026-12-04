@@ -1,12 +1,12 @@
 import { ArrowUpRight, ChevronDown, GitMerge, GitPullRequest, GitPullRequestClosed, Pause, Play, Plus, Square } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { MAX_MILESTONE_CONCURRENCY, type MilestoneRunDto, type MilestoneRunMode } from '@solera/protocol'
-import { Button, ConfirmDialog, Field, Menu, MenuRadioGroup, MenuRadioItem, SegmentedControl, Tooltip, cx } from '@solera/ui'
+import { Button, Checkbox, ConfirmDialog, Field, Menu, MenuRadioGroup, MenuRadioItem, SegmentedControl, Tooltip, cx } from '@solera/ui'
 import { CardInfoButton } from '../cards/CardInfoButton'
 import { MilestoneCardLink } from './MilestoneCardLink'
 import { loadedStatus, type StatusOf } from '../../lib/card-state'
 import { useCreateCard } from '../../lib/cards'
-import { elapsed } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
 import { useTranslate, type MessageKey, type MessageParams } from '../../lib/i18n'
 import { prStage, type MilestoneEntry } from '../../lib/milestone-model'
 import {
@@ -166,7 +166,7 @@ function Run({
       <div className="flex items-center gap-2">
         <span aria-hidden className={cx('size-2 shrink-0 rounded-full', heading === 'paused' ? 'bg-caution' : 'animate-pulse bg-accent')} />
         <h3 className="text-sm font-semibold text-ink">{t(`milestone.run.title.${heading}`)}</h3>
-        <span className="ml-auto text-xs text-ink-faint">{t('milestone.run.since', { duration: elapsed(run.createdAt) })}</span>
+        <span className="ml-auto text-xs text-ink-faint">{t('milestone.run.since', { duration: formatAge(run.createdAt) })}</span>
       </div>
 
       <SegmentedControl<MilestoneRunMode>
@@ -192,16 +192,14 @@ function Run({
       </p>
 
       {confinable ? (
-        <label className="flex cursor-pointer items-start gap-2 text-xs text-ink-soft pointer-coarse:min-h-11 pointer-coarse:items-center">
-          <input
-            type="checkbox"
-            className="mt-px size-4 shrink-0 accent-accent pointer-coarse:mt-0"
-            checked={confined === true}
-            disabled={confined === null || update.isPending}
-            onChange={(event) => update.mutate({ confined: event.target.checked })}
-          />
+        <Checkbox
+          checked={confined === true}
+          disabled={confined === null || update.isPending}
+          onCheckedChange={(checked) => update.mutate({ confined: checked })}
+          className="text-xs text-ink-soft pointer-coarse:py-3.5"
+        >
           {t('milestone.run.confined')}
-        </label>
+        </Checkbox>
       ) : null}
 
       <ul aria-label={t('milestone.run.cards')} className="flex flex-col divide-y divide-line overflow-hidden rounded-lg border border-line bg-canvas">

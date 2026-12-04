@@ -9,6 +9,7 @@ import {
 } from '@solera/protocol'
 import type { CodexLoginService } from '../../codex-accounts/login.js'
 import type { CodexAccountStore } from '../../codex-accounts/store.js'
+import { errorMessage } from '../../text.js'
 import { HttpError, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
@@ -34,7 +35,7 @@ export function registerCodexAccountRoutes(
   /** Ce que Codex a refusé, tel quel : c'est lui qui sait pourquoi. */
   const codexRefused = (err: unknown) =>
     new HttpError(502, 'codex_login_failed', 'Codex could not sign in: {error}.', {
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage(err),
     })
 
   app.get('/api/codex-accounts', async (request): Promise<CodexAccountListDto> => {

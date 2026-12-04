@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, FolderX, MoreHorizontal, Pencil, Pin, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useGuardedArchive } from '../ArchiveRequestsDialog'
@@ -17,15 +17,21 @@ import { useTranslate } from '../../lib/i18n'
 import { useMediaQuery } from '../../lib/viewport'
 import { isUnreadSettled } from '../../lib/reads'
 import { buildSidebarSignals, threadState } from '../../lib/signals'
-import { AgentIcon } from '../AgentIcon'
+import { AGENT_LABELS } from '../AgentIcon'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { SignalDot, StateDot } from '../chat/Signals'
+import { rowDotState, SignalDot } from '../chat/Signals'
 import { RenameInput } from './RenameInput'
-import { openRowMenu } from './row-menu'
+import { useRowMenu } from './row-menu'
 import { cx, IconButton, Menu, MenuItem, MenuSeparator } from '@solera/ui'
+import { SessionStateDot } from '../sessions/SessionState'
 
 /**
- * Un fil en une ligne, 32 px : agent, titre tronqué, puce du projet, signaux.
+ * Un fil en une ligne, 32 px : titre tronqué, puce du projet, et une seule case au bout.
+ *
+ * La case porte la pastille du fil : son état, sinon son worktree disparu, sinon son
+ * épingle. Au survol, elle laisse place au « ⋯ », et l'épingle s'ouvre à sa gauche. Plus
+ * d'icône d'agent ni de dossier barré à côté du titre (#354) : ils le coupaient sur
+ * chaque ligne, et l'agent se lit dans l'infobulle.
  *
  * Elle en prenait deux — titre replié et relevé de volume dessous. Le relevé passe au
  * réglage *Affichage*, et le titre se tronque : la colonne liste, elle ne détaille pas.
@@ -63,6 +69,7 @@ export const ConversationLine = memo(function ConversationLine({
   const [editing, setEditing] = useState(false)
   // Tenu ici et non dans le menu, qui démonte son contenu en se refermant.
   const arrange = useArrangeConversation(conversation)
+  const rowMenu = useRowMenu()
   // Le statut du socket prime sur celui de la liste, qui date de son chargement.
   const status = useLiveStatus(conversation.id) ?? conversation.status
   const background = useLiveBackground(conversation.id)
@@ -99,10 +106,11 @@ export const ConversationLine = memo(function ConversationLine({
   const isActive = openId === conversation.id
   const unread = !isActive && isUnreadSettled(conversation, pushedSeq, status === 'running' || background > 0)
   const state = threadState({ status, busy: background > 0, unread })
+  const mark = <RowMark state={rowDotState(state)} loop={loop} gone={conversation.worktreeGone} pinned={conversation.pinned} />
 
   return (
     <li
-      onContextMenu={openRowMenu}
+      onContextMenu={rowMenu.onContextMenu}
       className={cx(
         // Au doigt, le ⋯ de 44 px touche le bord du conteneur : son centre tombe à
         // l'aplomb du × de la bande, du chevron des projets et des compteurs des lieux.
@@ -113,7 +121,7 @@ export const ConversationLine = memo(function ConversationLine({
     >
       <NavLink
         to={conversationPath(conversation)}
-        title={conversation.title}
+        title={`${conversation.title} · ${AGENT_LABELS[conversation.agent]}`}
         onClick={onNavigate}
         onDoubleClick={(event) => {
           event.preventDefault()
@@ -125,64 +133,29 @@ export const ConversationLine = memo(function ConversationLine({
            13 px n'en est pas un. */
         className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-2.5 text-xs"
       >
-        {/* Le créneau de 16 px de la colonne d'icônes : une icône de 14 px s'y centre
-            sur la verticale des lieux et des projets. */}
-        <span className="flex w-4 shrink-0 justify-center text-ink-faint"><AgentIcon agent={conversation.agent} size={14} /></span>
         <span className={cx('min-w-0 flex-1 truncate', unread && 'font-medium')}>{conversation.title}</span>
-        {/* Une propriété durable du fil, pas un moment : avec le titre plutôt que parmi
-            les points d'état, qui s'effacent au survol. */}
-        {conversation.worktreeGone ? (
-          <span
-            role="img"
-            className="shrink-0 text-caution"
-            title={t('conversation.worktreeGone.marker')}
-            aria-label={t('conversation.worktreeGone.marker')}
-            data-worktree-gone-marker
-          >
-            <FolderX size={12} />
-          </span>
-        ) : null}
+        {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
+        {unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
         {project && display.projectDot ? <ProjectAvatar project={project} className="size-3" /> : null}
-        {/* Au doigt, le ⋯ reste affiché : les points ne peuvent plus partager sa case,
-            ils s'y posaient dessus. Ils passent au bout du titre. */}
-        {coarse && (state || loop) ? (
-          <span className="flex shrink-0 items-center gap-1"><RowDots state={state} loop={loop} /></span>
-        ) : null}
+        {/* Au doigt, le ⋯ reste affiché : la pastille ne peut plus partager sa case,
+            elle s'y posait dessus. Elle passe au bout du titre. */}
+        {coarse ? mark : null}
       </NavLink>
 
-      {/* L'épingle a son propre emplacement, à gauche du menu : marque quand elle est
-          posée, bouton dès qu'on survole la ligne. Même case pour les deux, parce que
-          c'est la même chose — voir qu'un fil est épinglé et le dépingler ne demandent
-          pas deux endroits, et épingler ne vaut pas d'ouvrir un menu.
-
-          Hors du groupe des points d'état : ceux-là disent le moment et changent sous
-          les yeux, l'épingle est une propriété qui ne bouge que si on la retire. Les
-          mêler faisait disparaître la seconde dès que le premier avait quelque chose à
-          dire — c'est-à-dire sur les fils qu'on suit, ceux qu'on épingle. */}
-      {/* Au doigt, la case n'existe que pour un fil épinglé : une épingle vide sur chaque
-          ligne chargeait la liste, et épingler passe par le ⋯. */}
-      {(conversation.isOwner && !coarse) || conversation.pinned ? (
-        <span className="flex size-11 shrink-0 items-center justify-center md:size-7 pointer-coarse:size-11">
-          <IconButton
-            label={pinLabel}
-            size="sm"
-            disabled={!conversation.isOwner}
-            onClick={togglePin}
-            className={cx(
-              'transition-opacity',
-              conversation.pinned
-                ? 'text-ink-soft'
-                : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100',
-            )}
-          >
+      {/* L'épingle n'a plus de case à elle : elle s'ouvre à gauche du ⋯ au survol, au
+          clavier et menu ouvert, et le titre ne cède sa place que le temps du geste. Au
+          repos, un fil épinglé le dit par sa pastille. Au doigt, épingler passe par le ⋯. */}
+      {conversation.isOwner && !coarse ? (
+        <span className="hidden size-7 shrink-0 items-center justify-center group-hover/row:flex group-has-[:focus-visible]/row:flex group-has-[[data-state=open]]/row:flex">
+          <IconButton label={pinLabel} size="sm" onClick={togglePin} className="text-ink-soft">
             <Pin size={13} className={cx(conversation.pinned && 'fill-current')} />
           </IconButton>
         </span>
       ) : null}
 
-      {/* Les points et le « ⋯ » partagent un seul emplacement, à l'aplomb du « + » de
+      {/* La pastille et le « ⋯ » partagent un seul emplacement, à l'aplomb du « + » de
           *Sessions* et du chevron du projet : une colonne d'icônes et non trois
-          alignements voisins. Au survol les points s'effacent et le menu prend leur
+          alignements voisins. Au survol la pastille s'efface et le menu prend sa
           place — le même échange que le compteur d'un lieu et sa flèche. La boîte a la
           taille du bouton pour que le remplacement ne décale rien.
 
@@ -191,16 +164,17 @@ export const ConversationLine = memo(function ConversationLine({
       <span className="relative flex size-11 shrink-0 items-center justify-center md:size-7 pointer-coarse:size-11">
         {coarse ? null : (
           <span className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0">
-            <RowDots state={state} loop={loop} />
+            {mark}
           </span>
         )}
 
         <Menu
+          open={rowMenu.open}
+          onOpenChange={rowMenu.onOpenChange}
           trigger={
             <IconButton
               label={t('shell.conversation.actions')}
               size="sm"
-              data-row-menu
               className="opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
             >
               <MoreHorizontal size={14} />
@@ -260,15 +234,47 @@ export const ConversationLine = memo(function ConversationLine({
   )
 })
 
-/** Deux points au plus : l'état, selon la charte de la colonne, et la boucle. */
-function RowDots({ state, loop }: {
-  state: ReturnType<typeof threadState>
+/**
+ * La pastille d'un fil, dans sa case : l'état et la boucle quand il y en a (sauf le
+ * non-lu, que dit le gras du titre), sinon un
+ * anneau pour un worktree disparu, sinon une épingle pour un fil épinglé. Un état
+ * actif l'emporte : il dit ce qui se passe maintenant, les deux autres sont durables,
+ * et le bandeau du fil redit le worktree disparu dès qu'on l'ouvre.
+ */
+function RowMark({ state, loop, gone, pinned }: {
+  state: ReturnType<typeof rowDotState>
   loop: ReturnType<typeof buildSidebarSignals>[number] | null
+  gone: boolean
+  pinned: boolean
 }) {
-  return (
-    <>
-      {state ? <StateDot state={state} /> : null}
-      {loop ? <SignalDot signal={loop} /> : null}
-    </>
-  )
+  const t = useTranslate()
+  if (state || loop) {
+    return (
+      <span className="flex shrink-0 items-center gap-1">
+        {state ? <SessionStateDot state={state} /> : null}
+        {loop ? <SignalDot signal={loop} /> : null}
+      </span>
+    )
+  }
+  if (gone) {
+    const label = t('conversation.worktreeGone.marker')
+    return (
+      <span
+        role="img"
+        aria-label={label}
+        title={label}
+        data-worktree-gone-marker
+        className="block size-2 shrink-0 rounded-full border-[1.5px] border-caution"
+      />
+    )
+  }
+  if (pinned) {
+    const label = t('shell.conversation.pinned')
+    return (
+      <span role="img" aria-label={label} title={label} data-pinned-marker className="flex shrink-0 text-ink-faint">
+        <Pin size={11} className="fill-current" />
+      </span>
+    )
+  }
+  return null
 }

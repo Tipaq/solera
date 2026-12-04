@@ -1,6 +1,6 @@
 import type { MessageKey } from './i18n'
-import { useSyncExternalStore } from 'react'
 import { THEMES, type Theme } from '@solera/ui/tokens'
+import { createStoredStore } from './storage'
 
 // La liste vient du design system, qui définit les thèmes dans sa feuille de jetons.
 export { THEMES, type Theme } from '@solera/ui/tokens'
@@ -11,8 +11,6 @@ export const THEME_LABELS: Record<Theme, MessageKey> = {
   'dark-contrast': 'theme.darkContrast',
 }
 
-const STORAGE_KEY = 'solera.theme'
-const listeners = new Set<() => void>()
 
 /**
  * Recopie le canevas résolu dans `theme-color`.
@@ -52,23 +50,25 @@ export function watchThemeColor(): void {
   })
 }
 
-export function currentTheme(): Theme {
-  const value = document.documentElement.dataset.theme
-  return THEMES.includes(value as Theme) ? (value as Theme) : 'dark'
-}
+/**
+ * Le thème vit sur `<html>`, où `index.html` le pose depuis `localStorage` avant le
+ * premier rendu : c'est donc là qu'il se relit, et le magasin n'en garde que l'écho.
+ */
+const store = createStoredStore<Theme>({
+  key: 'solera.theme',
+  read: () => {
+    const value = document.documentElement.dataset.theme
+    return THEMES.includes(value as Theme) ? (value as Theme) : 'dark'
+  },
+  apply: (next) => {
+    document.documentElement.dataset.theme = next
+  },
+})
 
-export function subscribeTheme(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function applyTheme(next: Theme): void {
-  document.documentElement.dataset.theme = next
-  localStorage.setItem(STORAGE_KEY, next)
-  for (const listener of listeners) listener()
-}
+export const currentTheme = store.get
+export const subscribeTheme = store.subscribe
+export const applyTheme = (next: Theme): void => store.set(next)
 
 export function useTheme(): [Theme, (theme: Theme) => void] {
-  const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => 'dark' as Theme)
-  return [theme, applyTheme]
+  return [store.use(), applyTheme]
 }

@@ -15,7 +15,9 @@ import {
   type ScheduleScope,
   type ScheduledTaskDto,
 } from '@solera/protocol'
+import { listsChanged } from '../../events/server-bus.js'
 import type { AgentRegistry } from '../../agents/registry.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import { checkStateDir, runCheck } from '../../scheduler/check.js'
 import type { TaskScheduler } from '../../scheduler/task-scheduler.js'
 import {
@@ -47,14 +49,6 @@ export function registerScheduleRoutes(
   registry: AgentRegistry,
   tasks: TaskScheduler,
 ): void {
-  const loadProject = (projectId: string, userId: string) => {
-    const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project || (project.ownerId !== userId && project.visibility !== 'shared')) {
-      throw notFound('project_not_found', 'Project not found.')
-    }
-    return project
-  }
-
   const assertAdmin = (userId: string) => {
     const user = ctx.db.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId)).get()
     if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
@@ -65,7 +59,7 @@ export function registerScheduleRoutes(
     if (!task) throw notFound('schedule_not_found', 'Scheduled task not found.')
     // Sans projet, il n'y a pas de propriétaire de projet pour partager l'écriture :
     // reste le créateur de la tâche, et lui seul.
-    const owner = task.projectId === null ? null : loadProject(task.projectId, userId).ownerId
+    const owner = task.projectId === null ? null : requireVisibleProject(ctx.db, task.projectId, userId).ownerId
     if (task.userId !== userId && owner !== userId) {
       throw forbidden('schedule_write_forbidden', 'Only the task creator or the project owner can change it.')
     }
@@ -101,7 +95,7 @@ export function registerScheduleRoutes(
     user: UserRow,
     target: { scope: ScheduleScope; projectId?: string },
   ): { project: ProjectRow | null; directory: string | null } => {
-    if (target.scope === 'project') return { project: loadProject(target.projectId!, user.id), directory: null }
+    if (target.scope === 'project') return { project: requireVisibleProject(ctx.db, target.projectId!, user.id), directory: null }
     if (target.scope === 'instance') assertAdmin(user.id)
     if (target.scope === 'none') return { project: null, directory: null }
     return { project: null, directory: placeDirectory(ctx.db, ctx.config, target.scope) }
@@ -145,11 +139,11 @@ export function registerScheduleRoutes(
     )
   })
 
-  app.post('/api/projects/:id/schedules', async (request, reply) => {
+  app.post('/api/projects/:id/schedules', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = createScheduledTaskBodySchema.parse(request.body)
-    return reply.status(201).send(await create(user, loadProject(id, user.id), 'project', body))
+    return reply.status(201).send(await create(user, requireVisibleProject(ctx.db, id, user.id), 'project', body))
   })
 
   /** Création depuis la page Planifiées : dans un projet, le vault, l'instance ou nulle part. */
@@ -160,7 +154,7 @@ export function registerScheduleRoutes(
     return reply.status(201).send(await create(user, project, scope, body))
   })
 
-  app.patch('/api/schedules/:id', async (request): Promise<ScheduledTaskDto> => {
+  app.patch('/api/schedules/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ScheduledTaskDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = updateScheduledTaskBodySchema.parse(request.body)
@@ -173,7 +167,7 @@ export function registerScheduleRoutes(
     return one(updateScheduledTask(ctx.db, task, { ...body, config }))
   })
 
-  app.delete('/api/schedules/:id', async (request, reply) => {
+  app.delete('/api/schedules/:id', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     loadWritable(id, user.id)
@@ -182,12 +176,12 @@ export function registerScheduleRoutes(
     // Un tir en vol n'a plus de tâche pour le borner : il s'arrête avec elle.
     await Promise.all(running.map((conversationId) => sessions.terminate(conversationId)))
     // Ce que sa vérification gardait d'un tir à l'autre ne sert plus à personne.
-    await rm(checkStateDir(ctx.config.paths.data, id), { recursive: true, force: true })
+    await rm(checkStateDir(ctx.config.paths.scheduleState, id), { recursive: true, force: true })
     return reply.status(204).send()
   })
 
   /** « Lancer maintenant » : un tir hors cadence, qui ne décale pas le suivant. */
-  app.post('/api/schedules/:id/run', async (request, reply) => {
+  app.post('/api/schedules/:id/run', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     loadWritable(id, user.id)
@@ -204,7 +198,7 @@ export function registerScheduleRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = testScheduleCheckBodySchema.parse(request.body)
-    const project = loadProject(id, user.id)
+    const project = requireVisibleProject(ctx.db, id, user.id)
     const task = body.taskId ? loadWritable(body.taskId, user.id) : null
     if (task && task.projectId !== project.id) throw notFound('schedule_not_found', 'Scheduled task not found.')
     return runCheck(body.script, {
@@ -213,7 +207,7 @@ export function registerScheduleRoutes(
       projectId: project.id,
       cwd: project.workspacePath,
       // Sans tâche, un dossier vide : l'essai le copie sans jamais y écrire.
-      stateDir: checkStateDir(ctx.config.paths.data, task?.id ?? '_draft'),
+      stateDir: checkStateDir(ctx.config.paths.scheduleState, task?.id ?? '_draft'),
       firedAt: Date.now(),
       trigger: 'test',
       previous: task ? previousRun(task.id) : null,
@@ -233,7 +227,7 @@ export function registerScheduleRoutes(
     if (task && (task.scope !== body.scope || task.projectId !== (project?.id ?? null))) {
       throw notFound('schedule_not_found', 'Scheduled task not found.')
     }
-    const stateDir = checkStateDir(ctx.config.paths.data, task?.id ?? '_draft')
+    const stateDir = checkStateDir(ctx.config.paths.scheduleState, task?.id ?? '_draft')
     return runCheck(body.script, {
       taskId: task?.id ?? '',
       taskName: task?.name ?? '',
@@ -248,7 +242,7 @@ export function registerScheduleRoutes(
   })
 
   /** Valide le script qu'un agent a proposé, tel qu'il a été relu. */
-  app.post('/api/schedules/:id/check/approve', async (request): Promise<ScheduledTaskDto> => {
+  app.post('/api/schedules/:id/check/approve', { onResponse: listsChanged(sessions.statusBus) }, async (request): Promise<ScheduledTaskDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = approveScheduleCheckBodySchema.parse(request.body)

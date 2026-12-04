@@ -4,7 +4,7 @@ import { parseSessionMessage } from '@solera/protocol'
 import type { QueuedMessage } from '../../lib/chat-fold'
 import { cancelQueuedMessage, steerQueuedMessage } from '../../lib/conversations'
 import { IconButton, cx } from '@solera/ui'
-import { useTranslate } from '../../lib/i18n'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 
 /**
  * Messages écrits pendant qu'un tour est en cours.
@@ -54,7 +54,7 @@ export function QueuedMessages({
         <Clock size={11} />
         {messages.length === 1
           ? t('queued.waiting.one')
-          : t('queued.waiting.many', { count: messages.length })}
+          : t('queued.waiting.other', { count: messages.length })}
       </p>
 
       {messages.map((message) => (
@@ -73,12 +73,7 @@ export function QueuedMessages({
             {message.attachmentCount > 0 ? (
               <p className="mt-1 flex items-center gap-1 text-meta text-ink-faint">
                 <Paperclip size={11} />
-                {t(
-                  message.attachmentCount > 1
-                    ? 'queued.attachments.many'
-                    : 'queued.attachments.one',
-                  { count: message.attachmentCount },
-                )}
+                {t(`queued.attachments.${pluralOf(message.attachmentCount)}`, { count: message.attachmentCount })}
               </p>
             ) : null}
           </div>

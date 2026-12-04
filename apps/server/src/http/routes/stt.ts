@@ -1,16 +1,15 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { Multipart } from '@fastify/multipart'
-import { projects } from '@solera/db'
 import type { TranscriptionDto } from '@solera/protocol'
+import { requireVisibleProject } from '../../projects/scope.js'
 import type { SecretStore } from '../../secrets/store.js'
 import { readAppSettings } from '../../settings/app-settings.js'
 import { projectLexicon, type ChatCall, type Lexicon } from '../../stt/lexicon.js'
 import { complete, transcribe, type SttProvider } from '../../stt/provider.js'
 import type { AppContext } from '../context.js'
-import { badRequest, notFound } from '../errors.js'
+import { badRequest } from '../errors.js'
 import { requireAdmin, requireUser } from '../require-user.js'
 
 /**
@@ -140,11 +139,7 @@ function workspaceOf(
   userId: string,
 ): { projectId: string; path: string } | null {
   if (!projectId) return null
-  const project = ctx.db.select().from(projects).where(eq(projects.id, projectId)).get()
-  if (!project) throw notFound('project_not_found', 'Project not found.')
-  if (project.ownerId !== userId && project.visibility !== 'shared') {
-    throw notFound('project_not_found', 'Project not found.')
-  }
+  const project = requireVisibleProject(ctx.db, projectId, userId)
   return { projectId: project.id, path: project.workspacePath }
 }
 

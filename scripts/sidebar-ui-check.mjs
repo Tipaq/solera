@@ -49,6 +49,12 @@ function centersFromLeft(locator) {
   }))
 }
 
+/** Le bord gauche de chaque élément, mesuré depuis le bord gauche de la colonne. */
+function lefts(locator) {
+  return locator.evaluateAll((nodes) => nodes.map((node) =>
+    Math.round(node.getBoundingClientRect().left - node.closest('aside').getBoundingClientRect().left)))
+}
+
 /** Le bord droit de chaque élément, mesuré depuis le bord droit de la colonne. */
 function rightsFromRight(locator) {
   return locator.evaluateAll((nodes) => nodes.map((node) => {
@@ -109,6 +115,9 @@ try {
       // Un nombre fixe : la colonne déborde à coup sûr, et ce qu'on y cherche ne dépend
       // pas de la hauteur. « Ajuster à la hauteur » a son propre contexte, plus bas.
       localStorage.setItem('solera.display.sessionLimit', '20')
+      // *Rechercher* est masquée par défaut (#369) : la colonne mesurée ici la montre,
+      // son bord droit en dépend. Le défaut a son propre contexte, plus bas.
+      localStorage.setItem('solera.display.searchEntry', '1')
     }
   }, new URL(base).origin)
   const login = await context.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })
@@ -231,7 +240,7 @@ try {
   const placeTexts = await places.locator('li button > span').evaluateAll((nodes) => nodes.map((node) =>
     node.getBoundingClientRect().left - node.closest('aside').getBoundingClientRect().left))
   assert.deepEqual(distinct(placeTexts), [44], 'les libellés partent à 44 px')
-  const treeSessions = await centersFromLeft(column.locator('[data-sidebar-scroll] ul > li > a[href*="/c/"]:not([role=group] a) > :first-child'))
+  const treeSessions = await lefts(column.locator('[data-sidebar-scroll] ul > li > a[href*="/c/"]:not([role=group] a) > :first-child'))
   assert.equal(distinct(treeSessions).length, 1, `les sessions de l'arbre forment une colonne : ${treeSessions}`)
 
   /*
@@ -332,15 +341,17 @@ try {
   assert.equal(await allProject.textContent(), `Toutes les sessions du projet${projectTotal}`)
   assert.equal(await column.getByText(/autres sessions…$/).count(), 0)
   assert.equal(await column.getByText(/^Archivées/).count(), 0)
-  // La ligne de fin pose son icône sur la colonne des sessions du groupe.
+  // La ligne de fin pose son icône au bord gauche des titres des sessions du groupe, qui
+  // n'ont plus d'icône d'agent devant eux (#354).
   assert.deepEqual(
     distinct([
-      ...await centersFromLeft(projectGroup.locator('[data-session-list] > li > a > :first-child')),
-      ...await centersFromLeft(allProject.locator(':scope > :first-child')),
+      ...await lefts(projectGroup.locator('[data-session-list] > li > a > :first-child')),
+      ...await lefts(allProject.locator(':scope > :first-child')),
     ]).length,
     1,
-    'la ligne de fin sur la colonne des sessions',
+    'la ligne de fin au bord des titres',
   )
+  assert.equal(await projectGroup.locator('[data-session-list] > li > a svg').count(), 0, 'pas d’icône d’agent sur les lignes')
   await allProject.screenshot({ path: join(shots, 'ligne-de-fin-projet.png') })
 
   /*
@@ -362,8 +373,8 @@ try {
     return route.fulfill({ status: 204 })
   })
   const busyRow = column.getByRole('link', { name: /Session de travail 1(?!\d)/ }).first().locator('xpath=ancestor::li[1]')
-  await busyRow.hover()
-  await busyRow.getByRole('button', { name: 'Actions de la conversation' }).click()
+  // Par le clic droit sur la ligne : il ouvre le même menu que le `⋯`, *Ranger* compris.
+  await busyRow.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Ranger…' }).click()
   await page.getByRole('menuitem', { name: /^Dans / }).first().click()
   const busy = page.getByRole('dialog', { name: 'Un tour est en cours' })
@@ -373,7 +384,8 @@ try {
   await page.getByRole('dialog', { name: 'Ce fil n’a pas été rangé' }).or(page.getByRole('dialog', { name: "Ce fil n'a pas été rangé" })).waitFor()
   assert.deepEqual(interrupts, ['POST'])
   assert.equal(moveAttempts, 2)
-  await page.getByRole('button', { name: 'Fermer' }).click()
+  // Le bouton du pied, pas le × du Dialog partagé (#344), qui porte le même nom.
+  await page.getByRole('dialog').getByText('Fermer', { exact: true }).click()
   await page.unroute('**/api/conversations/fixture-0/project')
   await page.unroute('**/api/conversations/fixture-0/interrupt')
 
@@ -494,11 +506,13 @@ try {
     bouton de repli de la bande sont deux boutons de 28 px sur la même verticale, à
     26 px du bord droit utile.
   */
+  assert.deepEqual(distinct(await centersFromLeft(focusLine.locator(':scope > a:first-child > :first-child'))), [26], 'l’avatar sur la colonne d’icônes')
+  // Les titres des sessions partent du bord de la colonne d'icônes, sans icône d'agent (#354).
   const focusColumn = [
-    ...await centersFromLeft(focusLine.locator(':scope > a:first-child > :first-child')),
-    ...await centersFromLeft(focusLine.locator('xpath=..').locator('ul > li > a > :first-child')),
+    ...await lefts(focusLine.locator(':scope > a:first-child > :first-child')),
+    ...await lefts(focusLine.locator('xpath=..').locator('ul > li > a > :first-child')),
   ]
-  assert.deepEqual(distinct(focusColumn), [26], `mode projet sur la colonne d'icônes : ${focusColumn}`)
+  assert.equal(distinct(focusColumn).length, 1, `mode projet sur la colonne d'icônes : ${focusColumn}`)
   const focusName = focusLine.getByRole('link', { name: project.name, exact: true })
   await focusName.hover()
   // Les fonds sont en transition : laisser la couleur arriver avant de la lire.
@@ -844,7 +858,7 @@ try {
   const touchFocus = touchColumn.locator('[data-project-focus]')
   await touchFocus.waitFor()
   await touchPage.waitForTimeout(400)
-  const rowMenus = touchColumn.locator('[data-session-list] [data-row-menu]')
+  const rowMenus = touchColumn.locator('[data-session-list] [aria-haspopup="menu"]')
   const rightColumn = [
     ...await centersFromRight(touchColumn.getByRole('button', { name: 'Fermer la navigation', exact: true })),
     ...await centersFromRight(touchFocus.getByRole('button', { name: /^Changer de projet/ })),
@@ -861,17 +875,34 @@ try {
     'pas d’épingle vide au doigt',
   )
   const overlaps = await touchColumn.locator('[data-session-list] > li').evaluateAll((rows) => rows.flatMap((row) => {
-    const menu = row.querySelector('[data-row-menu]')?.getBoundingClientRect()
+    const menu = row.querySelector('[aria-haspopup=menu]')?.getBoundingClientRect()
     return [...row.querySelectorAll('[role=img]')]
       .filter((dot) => menu && dot.getBoundingClientRect().right > menu.left)
       .map(() => row.textContent)
   }))
   assert.deepEqual(overlaps, [], 'aucun point sur le ⋯')
+  // *Rechercher* masquée par défaut (#369), mais pas au doigt : c'est là le seul accès
+  // à la palette.
+  assert.ok(await touchColumn.getByRole('button', { name: /^Rechercher/ }).isVisible(), 'Rechercher reste au doigt')
   await touchPage.screenshot({ path: join(shots, 'tiroir-doigt-mode-projet.png') })
   await touchContext.close()
 
+  // Sur grand écran, sans réglage, l'entrée n'est pas là, et Ctrl K ouvre la palette.
+  const plainContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', serviceWorkers: 'block' })
+  await plainContext.addInitScript(() => localStorage.setItem('solera.locale', 'fr'))
+  assert.ok((await plainContext.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })).ok())
+  const plainPage = await plainContext.newPage()
+  plainPage.on('pageerror', (error) => errors.push(error.message))
+  await plainPage.goto(`${base}/p/${project.id}/c/${hero.id}`)
+  const plainColumn = plainPage.locator('aside').first()
+  await plainColumn.getByRole('button', { name: 'Nouvelle conversation', exact: true }).waitFor()
+  assert.equal(await plainColumn.getByRole('button', { name: /^Rechercher/ }).isVisible(), false, 'Rechercher masquée par défaut')
+  await plainPage.keyboard.press('Control+k')
+  await plainPage.getByRole('dialog', { name: 'Rechercher', exact: true }).waitFor()
+  await plainContext.close()
+
   assert.deepEqual(errors, [])
-  console.log('OK : lieux et leur raccourci de création, historique daté, arbre des projets, planifiées, défilement d’un seul bloc, colonne d’icônes et bord droit commun, modale d’activité, mode un seul projet, menu ⋯ d’un projet, menu du compte, consommation (vide, servie, lente, en panne, par compte), refus de rangement pendant un tour, Fils vers /sessions, lignes de fin, Ajuster à la hauteur et repli de l’Activité, 10 / 20 / 50, tiroir mobile, colonne de droite au doigt.')
+  console.log('OK : lieux et leur raccourci de création, historique daté, arbre des projets, planifiées, défilement d’un seul bloc, colonne d’icônes et bord droit commun, modale d’activité, mode un seul projet, menu ⋯ d’un projet, menu du compte, consommation (vide, servie, lente, en panne, par compte), refus de rangement pendant un tour, Fils vers /sessions, lignes de fin, Ajuster à la hauteur et repli de l’Activité, 10 / 20 / 50, tiroir mobile, colonne de droite au doigt, Rechercher optionnelle.')
 } finally {
   await browser?.close()
   await Promise.all(processes.map(async (child) => {

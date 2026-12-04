@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { CardColumn } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
 import { doneCut, listRows, openColumn, type LaneMode, type PortfolioEntry, type PortfolioLane } from '../../lib/portfolio-board'
 import { isOpen } from '../../lib/card-state'
 import { useTranslate } from '../../lib/i18n'
@@ -8,6 +8,7 @@ import { StillTile } from '../board/BoardTile'
 import { columnLabel } from '../board/columns'
 import { tintDot } from '../board/tints'
 import { ProjectGroupHeader, ProjectPip } from '../places/ProjectPip'
+import { CardLabel } from '../cards/CardLabel'
 
 export type PortfolioView = 'kanban' | 'liste'
 
@@ -72,8 +73,8 @@ function LaneHeader({ lane, mode }: { lane: PortfolioLane; mode: LaneMode }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1">
       <span aria-hidden style={tintDot(milestone.tint)} className="size-2 shrink-0 rounded-full" />
-      <h2 className="min-w-0 truncate text-sm font-medium text-ink" title={milestone.card.title}>
-        <span className="tabular-nums">#{milestone.card.number}</span> {milestone.card.title}
+      <h2 className="min-w-0 text-sm font-medium text-ink" title={milestone.card.title}>
+        <CardLabel number={milestone.card.number} title={milestone.card.title} />
       </h2>
       <ProjectPip project={milestone.project} />
       <span className="text-xs tabular-nums text-ink-faint">
@@ -108,7 +109,7 @@ function LaneKanban({
               <div className="flex items-center gap-2 px-1 text-xs font-medium text-ink-soft">
                 {columnLabel(column)} <span className="tabular-nums text-ink-faint">{total}</span>
               </div>
-              {shown.length === 0 ? <p className="px-1 py-2 text-xs text-ink-faint">{t('board.column.quietEmpty')}</p> : null}
+              {shown.length === 0 ? <EmptyLine className="px-1 py-2">{t('board.column.quietEmpty')}</EmptyLine> : null}
               {shown.map((entry) => (
                 <div key={entry.card.id} className="flex flex-col gap-1">
                   {mode !== 'project' ? <ProjectPip project={entry.project} className="px-1" /> : null}
@@ -152,9 +153,7 @@ function LaneList({ lane, mode, onOpen }: { lane: PortfolioLane; mode: LaneMode;
             {/* Au téléphone, la pastille passe sous le titre, qui garde la ligne ; en couloirs
                 par projet, l'en-tête la dit déjà. */}
             <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="truncate text-sm">
-                <span className="text-xs tabular-nums text-ink-faint">#{entry.card.number}</span> {entry.card.title}
-              </span>
+              <CardLabel number={entry.card.number} title={entry.card.title} className="text-sm" />
               {mode !== 'project' ? <ProjectPip project={entry.project} plain className="sm:hidden" /> : null}
             </span>
             <span className="hidden truncate text-xs text-ink-faint sm:block" title={entry.milestone?.card.title}>

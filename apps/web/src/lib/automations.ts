@@ -12,7 +12,8 @@ import {
   type WorktreeDto,
 } from '@solera/protocol'
 import { cronToHuman } from './cron'
-import type { MessageKey, MessageParams } from './i18n'
+import { formatAge, formatDateTime } from './format'
+import type { MessageKey, Translate } from './i18n'
 import type { ScheduleInput, ScheduleTarget } from './schedules'
 
 /**
@@ -36,7 +37,7 @@ const MIN = 60_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 
-export type Translate = (key: MessageKey, params?: MessageParams) => string
+export type { Translate } from './i18n'
 
 export type What = 'command' | 'agent'
 export type CommandKind = 'task' | 'service'
@@ -290,36 +291,6 @@ export const VERDICT_FILL: Record<VerdictTone, string> = {
   critical: 'bg-critical',
 }
 
-/* ------------------------------------------------------------------ durées */
-
-/** Un écart en minutes (au moins une), heures ou jours. */
-function roughSpan(delta: number): { unit: 'minutes' | 'hours' | 'days'; count: number } {
-  if (delta < HOUR) return { unit: 'minutes', count: Math.max(1, Math.round(delta / MIN)) }
-  if (delta < DAY) return { unit: 'hours', count: Math.round(delta / HOUR) }
-  return { unit: 'days', count: Math.round(delta / DAY) }
-}
-
-/** « 3 min », « 2 h », « 4 j » : depuis quand. */
-export function ago(ts: number, now: number, t: Translate): string {
-  const { unit, count } = roughSpan(Math.max(0, now - ts))
-  return t(`automation.ago.${unit}`, { count })
-}
-
-/** « dans 3 h » : la prochaine échéance, en court. */
-export function inShort(ts: number, now: number, t: Translate): string {
-  if (ts <= now) return t('automation.next.now')
-  const { unit, count } = roughSpan(ts - now)
-  return t(`automation.next.${unit}`, { count })
-}
-
-/** « 20 s », « 12 min », « 1 h 05 » : la durée d'un passage. */
-export function formatDuration(ms: number, t: Translate): string {
-  const minutes = Math.round(ms / MIN)
-  if (minutes < 1) return t('automation.duration.seconds', { count: Math.max(1, Math.round(ms / 1000)) })
-  if (minutes < 60) return t('automation.duration.minutes', { count: minutes })
-  return t('automation.duration.hours', { hours: Math.floor(minutes / 60), minutes: String(minutes % 60).padStart(2, '0') })
-}
-
 /** Le coût d'un passage ou d'une période, en dollars ; « — » quand on ne le connaît pas. */
 export function formatCost(usd: number | null, t: Translate, locale: string): string {
   if (usd === null) return '—'
@@ -328,10 +299,6 @@ export function formatCost(usd: number | null, t: Translate, locale: string): st
   return usd > 0 && usd < 0.01 ? t('automation.cost.under', { amount: format(0.01) }) : format(usd)
 }
 
-/** `timeZone` lit la date à l'heure du serveur, celle d'un motif cron ; absent, à celle du poste. */
-export function formatDateTime(ts: number, locale: string, timeZone?: string): string {
-  return new Date(ts).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone })
-}
 
 /* ------------------------------------------------------------------ nature, quand */
 
@@ -364,7 +331,7 @@ export function cadenceWords(cadence: ScheduleCadence, t: Translate, locale: str
     if (minutes % 60 === 0) return t('schedule.cadence.hours', { count: minutes / 60 })
     return t('schedule.cadence.minutes', { count: minutes })
   }
-  if (cadence.kind === 'once') return t('schedule.cadence.onceAt', { date: formatDateTime(cadence.at, locale) })
+  if (cadence.kind === 'once') return t('schedule.cadence.onceAt', { date: formatDateTime(cadence.at, { lang: locale }) })
   return cronToHuman(cadence.expression, locale) ?? cadence.expression
 }
 
@@ -404,7 +371,7 @@ const serviceFailed = (item: Automation) =>
 function serviceFacts(live: Extract<Live, { kind: 'service' }>, now: number, t: Translate): string[] {
   return [
     live.ports.length ? live.ports.map((port) => `:${port}`).join(' ') : null,
-    live.since !== null ? t('automation.state.since', { ago: ago(live.since, now, t) }) : null,
+    live.since !== null ? t('automation.state.since', { ago: formatAge(live.since, now, t) }) : null,
   ].filter((fact): fact is string => fact !== null)
 }
 
@@ -417,7 +384,7 @@ export function liveText(item: Automation, now: number, t: Translate): string | 
   if (!live) return null
   if (live.kind === 'service') return [t('automation.live.service'), ...serviceFacts(live, now, t)].join(' · ')
   if (live.kind === 'terminal') return t('automation.live.terminal')
-  return t('automation.live.run', { ago: ago(live.since, now, t) })
+  return t('automation.live.run', { ago: formatAge(live.since, now, t) })
 }
 
 /**
@@ -430,7 +397,7 @@ export function actionState(item: Automation, now: number, t: Translate): { tone
   if (live?.kind === 'service') return { tone: 'live', text: [t('automation.state.running'), ...serviceFacts(live, now, t)].join(' · ') }
   if (live?.kind === 'terminal') return { tone: 'live', text: t('automation.state.inTerminal') }
   if (live?.kind === 'run') {
-    return { tone: 'live', text: t(live.checking ? 'automation.state.checking' : 'automation.state.inProgress', { ago: ago(live.since, now, t) }) }
+    return { tone: 'live', text: t(live.checking ? 'automation.state.checking' : 'automation.state.inProgress', { ago: formatAge(live.since, now, t) }) }
   }
   if (isService(item)) {
     return serviceFailed(item)
@@ -440,7 +407,7 @@ export function actionState(item: Automation, now: number, t: Translate): { tone
   if (item.failStreak >= 2) return { tone: 'fail', text: t('automation.state.failStreak', { count: item.failStreak }) }
   const run = lastFinished(item)
   if (!run) return { tone: 'idle', text: t('automation.state.neverRun') }
-  const when = ago(run.startedAt, now, t)
+  const when = formatAge(run.startedAt, now, t)
   switch (run.status) {
     case 'succeeded':
       return { tone: 'idle', text: t('automation.state.last.succeeded', { ago: when }) }
@@ -478,19 +445,19 @@ export function stateSentence(
     return say(facts.length ? t('automation.sentence.service', { facts: facts.join(' · ') }) : t('automation.sentence.serviceBare'))
   }
   if (live?.kind === 'terminal') return say(t('automation.sentence.terminal'))
-  if (live?.kind === 'run') return say(t('automation.sentence.run', { ago: ago(live.since, now, t) }))
+  if (live?.kind === 'run') return say(t('automation.sentence.run', { ago: formatAge(live.since, now, t) }))
   if (isService(item)) return say(t(serviceFailed(item) ? 'automation.sentence.serviceFailed' : 'automation.sentence.serviceStopped'))
   if (item.failStreak >= 2) {
     // Le dernier échec, pas un passage sauté ou arrêté depuis.
     const failure = verdictRuns(item.runs)[0]!
-    return say(t('automation.sentence.failStreak', { count: item.failStreak, ago: ago(failure.startedAt, now, t) }), 'fail')
+    return say(t('automation.sentence.failStreak', { count: item.failStreak, ago: formatAge(failure.startedAt, now, t) }), 'fail')
   }
   if (item.schedule && !item.schedule.enabled) {
     return say(t(item.onDemand ? 'automation.sentence.paused' : 'automation.sentence.pausedOnly'))
   }
   const run = lastFinished(item)
   if (!run) return say(t('automation.sentence.never'))
-  const params = { verdict: t(RUN_VERDICTS[run.status].label), ago: ago(run.startedAt, now, t) }
+  const params = { verdict: t(RUN_VERDICTS[run.status].label), ago: formatAge(run.startedAt, now, t) }
   return say(
     run.exitCode != null
       ? t('automation.sentence.lastCode', { ...params, code: run.exitCode })

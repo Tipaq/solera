@@ -13,6 +13,7 @@ import {
 } from '@solera/protocol'
 import type { Config } from '../../config.js'
 import type { EventLog } from '../../events/event-log.js'
+import { errorMessage } from '../../text.js'
 import { ForkError, type AgentAdapter, type DescribeEditArgs, type ForkTarget } from '../registry.js'
 import type { AgentRunner, RunnerContext } from '../types.js'
 import { ClaudeCommandCatalog } from './command-catalog.js'
@@ -112,7 +113,7 @@ export class ClaudeAdapter implements AgentAdapter {
       return forked.sessionId
     } catch (err) {
       throw new ForkError(
-        `Claude Code could not fork the session: ${err instanceof Error ? err.message : String(err)}`,
+        `Claude Code could not fork the session: ${errorMessage(err)}`,
       )
     }
   }

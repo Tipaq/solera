@@ -24,6 +24,7 @@ import type {
   Session,
   ToolPart,
 } from '@solera/opencode-bindings'
+import { errorMessage } from '../../text.js'
 import type {
   AgentRunner,
   ElicitationAnswer,
@@ -34,12 +35,14 @@ import type {
   QuestionAnswer,
   RunnerContext,
 } from '../types.js'
-import { PendingInteractions } from '../interactions.js'
+import type { PendingInteractions } from '../interactions.js'
+import { TurnGuard } from '../turn.js'
 import { failedStatuses } from '../mcp-registry.js'
-import { describeOutgoingMessage } from '../outgoing.js'
+import { describeOutgoingMessage, inlineImageDataUrl } from '../outgoing.js'
 import { fileUrlInside } from '../paths.js'
 import { agentProcessEnv } from '../process-env.js'
-import { journalDeath } from '../session-close.js'
+import { allExtraDirectories, extraDirectories } from '../extra-directories.js'
+import { reportUnexpectedExit, unexpectedExitMessage } from '../session-close.js'
 import { fromOpencodeMcpStatus, sameLaunchConfig, toOpencodeConfig } from './config.js'
 import { describeSessionError, isAbort, type SessionError } from './errors.js'
 import { parseModel } from './model.js'
@@ -57,9 +60,6 @@ import { describePermission, describeTool, fileEdits, QUESTION_TOOL } from './to
  *
  * Tout ce qui est affirmé ici du comportement d'opencode a été sondé sur la 1.18.25, et revérifié sur la 1.19.0 puis la 1.19.3 (ligne 1.x, la dernière avant OpenCode 2).
  */
-
-/** Délai accordé à opencode pour clore un tour interrompu avant de forcer `idle`. */
-const INTERRUPT_GRACE_MS = 15_000
 
 /** Titre qu'opencode pose en attendant d'en générer un : ce n'en est pas un. */
 const PLACEHOLDER_TITLE = /^(New session|Child session) - \d{4}-/
@@ -106,6 +106,8 @@ export class OpencodeRunner implements AgentRunner {
   private mcpServers: McpServer[] = []
   private mcpFailures: McpServerStatus[] = []
   private lastMcpPayload: string | null = null
+  private readonly ctx: RunnerContext
+  private readonly turn: TurnGuard
   private readonly interactions: PendingInteractions
   /** Demande native (`per_…`, `que_…`) vers l'identifiant de la demande Solera. */
   private readonly nativeRequests = new Map<string, string>()
@@ -125,13 +127,12 @@ export class OpencodeRunner implements AgentRunner {
   private readonly noticed = new Set<string>()
 
   private turnActive = false
-  private turn = { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  private usage = { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   private turnAborted = false
   private turnFailed = false
   /** Une compaction est annoncée et pas encore close. */
   private compacting = false
   private lastAssistantMessageId: string | null = null
-  private interruptWatchdog: NodeJS.Timeout | null = null
 
   /** Fenêtre de contexte par `fournisseur/modèle`, lue au lancement. */
   private readonly contextLimits = new Map<string, number>()
@@ -148,28 +149,24 @@ export class OpencodeRunner implements AgentRunner {
     return this.config
   }
 
-  constructor(private readonly ctx: RunnerContext) {
+  constructor(ctx: RunnerContext) {
+    this.turn = new TurnGuard(ctx)
+    this.ctx = this.turn.context
+    this.interactions = this.turn.interactions
     this.conversationId = ctx.conversationId
     this.config = ctx.config as OpencodeConfig
-    this.interactions = new PendingInteractions(ctx)
   }
 
   private launchConfig(config: OpencodeConfig): { launch: Config; servers: McpServer[]; failures: McpServerStatus[] } {
     const resolved = this.ctx.resolveMcpServers(config)
-    const memoryDir = this.ctx.memoryDir(config)
     return {
       launch: toOpencodeConfig({
         config,
         mcpServers: resolved.servers,
         skillRoots: this.ctx.skillRoots(config),
-        // Les pièces jointes, la mémoire du projet et les prototypes du design system
-        // lié vivent hors du répertoire de travail : sans règle, opencode demanderait la
-        // permission d'y accéder.
-        readableDirs: [
-          this.ctx.attachmentsRoot,
-          ...(memoryDir ? [memoryDir] : []),
-          ...(this.ctx.prototypesDir ? [this.ctx.prototypesDir] : []),
-        ],
+        // Les dossiers communs aux CLI vivent hors du répertoire de travail : sans
+        // règle, opencode demanderait la permission d'y accéder.
+        extraDirs: allExtraDirectories(extraDirectories(this.ctx, config)),
         inside: (path) => this.ctx.environment.pathInside(path),
       }),
       servers: resolved.servers,
@@ -200,11 +197,11 @@ export class OpencodeRunner implements AgentRunner {
       onEvent: (event) => {
         try { this.translate(event) }
         catch (error) {
-          this.notice('translation_failed', `Impossible de lire l'événement opencode ${event.type} : ${error instanceof Error ? error.message : String(error)}`, 'warning', event)
+          this.notice('translation_failed', `Impossible de lire l'événement opencode ${event.type} : ${errorMessage(error)}`, 'warning', event)
         }
       },
       onReconnect: () => void this.resync(),
-      onExit: (code) => this.onProcessExit(code),
+      onExit: (code, stderr) => this.onProcessExit(code, stderr),
     })
 
     // Les sessions vivent dans la base d'opencode, pas dans le process : reprendre,
@@ -252,7 +249,7 @@ export class OpencodeRunner implements AgentRunner {
       const fallback = first ? listing.default[first.id] : undefined
       this.defaultModel = configured ?? (first && fallback ? `${first.id}/${fallback}` : null)
     } catch (err) {
-      process.stderr.write(`[opencode ${this.conversationId}] catalogue indisponible : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] catalogue indisponible : ${errorMessage(err)}\n`)
     }
   }
 
@@ -271,7 +268,7 @@ export class OpencodeRunner implements AgentRunner {
       this.lastMcpPayload = payload
       this.ctx.emit({ type: 'mcp.updated', servers })
     } catch (err) {
-      process.stderr.write(`[opencode ${this.conversationId}] inventaire MCP indisponible : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] inventaire MCP indisponible : ${errorMessage(err)}\n`)
     }
   }
 
@@ -288,7 +285,7 @@ export class OpencodeRunner implements AgentRunner {
       this.commandNames = new Set(commands.map((command) => command.name))
       this.ctx.emit({ type: 'commands.updated', commands })
     } catch (err) {
-      process.stderr.write(`[opencode ${this.conversationId}] commandes indisponibles : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] commandes indisponibles : ${errorMessage(err)}\n`)
     }
   }
 
@@ -297,24 +294,17 @@ export class OpencodeRunner implements AgentRunner {
    * dire dans le journal, et passer en erreur pour que le gestionnaire libère la
    * session. Le prochain message repartira en reprise.
    */
-  private onProcessExit(code: number | null): void {
+  private onProcessExit(code: number | null, stderr: string): void {
     this.server = null
     this.turnActive = false
-    this.clearInterruptWatchdog()
+    this.turn.disarm()
 
     // Mort pendant le démarrage : la session n'a jamais existé, `start()` échoue et le
     // gestionnaire remonte l'erreur. Journaliser ici écrirait une fin de session pour
     // une conversation qui n'a rien commencé.
     if (!this.sessionId) return
 
-    this.interactions.expireAll()
-    this.ctx.setStatus('error')
-    journalDeath(this.ctx, {
-      type: 'error',
-      code: 'runner_failed',
-      message: `opencode serve stopped unexpectedly (code ${code ?? 'unknown'}).`,
-      recoverable: true,
-    })
+    reportUnexpectedExit(this.ctx, this.turn, unexpectedExitMessage('opencode serve', code, stderr))
   }
 
   /** Après une coupure du flux : un tour a pu finir sans qu'on l'entende. */
@@ -470,7 +460,7 @@ export class OpencodeRunner implements AgentRunner {
     this.turnActive = true
     this.turnAborted = false
     this.turnFailed = false
-    this.turn = { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    this.usage = { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     this.ctx.emit({ type: 'turn.started' })
     this.ctx.setStatus(this.interactions.hasBlocking ? 'awaiting_input' : 'running')
   }
@@ -485,31 +475,28 @@ export class OpencodeRunner implements AgentRunner {
   private endTurn(): void {
     if (!this.turnActive) return
     this.turnActive = false
-    this.clearInterruptWatchdog()
 
     for (const id of [...this.openParts.keys()]) this.closePart(id)
+    // Les outils encore ouverts sont clos par le tour ; leur fin tardive est ignorée.
     for (const id of [...this.tools.keys()]) {
       this.tools.delete(id)
       boundedAdd(this.closedTools, id)
-      this.ctx.emit({ type: 'tool.completed', toolCallId: id, output: 'Tool execution aborted', isError: true, durationMs: 0 })
     }
     for (const native of this.nativeRequests.keys()) this.settledNatively.add(native)
-    this.interactions.expireAll()
     this.compacting = false
 
-    this.ctx.emit(
-      {
-        type: 'turn.completed',
-        stopReason: this.turnAborted ? 'interrupted' : this.turnFailed ? 'failed' : 'completed',
-        costUsd: this.turn.cost,
-        inputTokens: this.turn.input,
-        outputTokens: this.turn.output,
-        cacheReadTokens: this.turn.cacheRead,
-        cacheCreationTokens: this.turn.cacheWrite,
+    this.turn.complete({
+      stopReason: this.turnAborted ? 'interrupted' : this.turnFailed ? 'failed' : 'completed',
+      totals: {
+        costUsd: this.usage.cost,
+        inputTokens: this.usage.input,
+        outputTokens: this.usage.output,
+        cacheReadTokens: this.usage.cacheRead,
+        cacheCreationTokens: this.usage.cacheWrite,
       },
       // Le dernier message du tour : c'est sur lui que le fork retrouve son point de coupe.
-      { sessionID: this.sessionId, messageID: this.lastAssistantMessageId },
-    )
+      raw: { sessionID: this.sessionId, messageID: this.lastAssistantMessageId },
+    })
     this.ctx.setStatus('idle')
     if (this.reloadPending) void this.reloadInstance()
   }
@@ -698,11 +685,11 @@ export class OpencodeRunner implements AgentRunner {
    */
   private onStepFinish(part: PartOf<'step-finish'>, model: string | null): void {
     const { tokens } = part
-    this.turn.cost += part.cost
-    this.turn.input += tokens.input
-    this.turn.output += tokens.output + tokens.reasoning
-    this.turn.cacheRead += tokens.cache.read
-    this.turn.cacheWrite += tokens.cache.write
+    this.usage.cost += part.cost
+    this.usage.input += tokens.input
+    this.usage.output += tokens.output + tokens.reasoning
+    this.usage.cacheRead += tokens.cache.read
+    this.usage.cacheWrite += tokens.cache.write
 
     const used = tokens.input + tokens.cache.read + tokens.cache.write
     const limit = model ? this.contextLimits.get(model) : undefined
@@ -779,7 +766,7 @@ export class OpencodeRunner implements AgentRunner {
     const server = this.server
     if (!server) return
     server.post(path, body).catch((err: unknown) => {
-      process.stderr.write(`[opencode ${this.conversationId}] réponse refusée sur ${path} : ${err instanceof Error ? err.message : String(err)}\n`)
+      process.stderr.write(`[opencode ${this.conversationId}] réponse refusée sur ${path} : ${errorMessage(err)}\n`)
     })
   }
 
@@ -807,11 +794,12 @@ export class OpencodeRunner implements AgentRunner {
   /**
    * Corps d'un message pour opencode.
    *
-   * Images et fichiers mentionnés partent en parts `file` désignées par une URL
-   * `file://` : opencode lit lui-même le fichier, comme son TUI le fait pour un `@`.
-   * Les autres pièces jointes restent un chemin dans le texte.
+   * Images et fichiers mentionnés partent en parts `file`. Un fichier mentionné est
+   * désigné par une URL `file://` : opencode le lit lui-même, comme son TUI pour un `@`.
+   * Une image part par son contenu, en URL `data:` : le dossier des pièces jointes
+   * n'est pas toujours visible du CLI (#338). Les autres restent un chemin dans le texte.
    */
-  private promptBody(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[]): PromptBody {
+  private async promptBody(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[]): Promise<PromptBody> {
     const parts: PromptPart[] = []
     if (text) parts.push({ type: 'text', text })
     for (const mention of mentions) {
@@ -828,7 +816,7 @@ export class OpencodeRunner implements AgentRunner {
         type: 'file',
         mime: attachment.mimeType,
         filename: attachment.filename,
-        url: fileUrlInside(this.ctx.environment, attachment.path),
+        url: await inlineImageDataUrl(attachment),
       })
     }
 
@@ -864,7 +852,7 @@ export class OpencodeRunner implements AgentRunner {
     }
 
     try {
-      await this.server.post(`/session/${this.sessionId}/prompt_async`, this.promptBody(promptText, attachments, mentions))
+      await this.server.post(`/session/${this.sessionId}/prompt_async`, await this.promptBody(promptText, attachments, mentions))
     } catch (error) {
       if (!this.turnActive && this.server) this.ctx.setStatus('idle')
       throw error
@@ -888,7 +876,7 @@ export class OpencodeRunner implements AgentRunner {
       this.ctx.emit({
         type: 'error',
         code: 'turn_failed',
-        message: err instanceof Error ? err.message : String(err),
+        message: errorMessage(err),
         recoverable: true,
       })
       if (!this.turnActive) this.ctx.setStatus('idle')
@@ -906,7 +894,7 @@ export class OpencodeRunner implements AgentRunner {
     if (!this.server || !this.sessionId || !this.turnActive) return false
 
     const { blocks, promptText } = describeOutgoingMessage(text, attachments, this.ctx.sessionReferenceContext?.(text, this.appliedConfig))
-    await this.server.post(`/session/${this.sessionId}/prompt_async`, this.promptBody(promptText, attachments, mentions))
+    await this.server.post(`/session/${this.sessionId}/prompt_async`, await this.promptBody(promptText, attachments, mentions))
     this.ctx.emit({ type: 'message.completed', messageId: randomUUID(), role: 'user', blocks, parentToolCallId: null })
     return true
   }
@@ -927,7 +915,7 @@ export class OpencodeRunner implements AgentRunner {
       .catch((err: unknown) => {
         if (!this.server) return
         this.compacting = false
-        this.notice('compaction_failed', `La compaction a échoué : ${err instanceof Error ? err.message : String(err)}`, 'warning')
+        this.notice('compaction_failed', `La compaction a échoué : ${errorMessage(err)}`, 'warning')
         if (!this.turnActive) this.ctx.setStatus('idle')
       })
     return true
@@ -973,7 +961,7 @@ export class OpencodeRunner implements AgentRunner {
         return this.publishCommands()
       })
       .catch((err: unknown) => {
-        process.stderr.write(`[opencode ${this.conversationId}] relecture des skills impossible : ${err instanceof Error ? err.message : String(err)}\n`)
+        process.stderr.write(`[opencode ${this.conversationId}] relecture des skills impossible : ${errorMessage(err)}\n`)
       })
       .finally(() => { this.reloading = null })
     return this.reloading
@@ -992,28 +980,23 @@ export class OpencodeRunner implements AgentRunner {
       return
     }
     await this.server.post(`/session/${this.sessionId}/abort`)
+    // L'abandon emporte les demandes en attente côté opencode : leur expiration ne lui
+    // répond pas, comme à la clôture du tour.
+    for (const native of this.nativeRequests.keys()) this.settledNatively.add(native)
 
     // `session.idle` clôt le tour et fait foi. Le garde-fou couvre le cas où il ne
     // vient jamais.
-    this.clearInterruptWatchdog()
-    this.interruptWatchdog = setTimeout(() => {
+    this.turn.interrupted(() => {
       this.turnAborted = true
       this.endTurn()
-    }, INTERRUPT_GRACE_MS)
-    this.interruptWatchdog.unref()
-  }
-
-  private clearInterruptWatchdog(): void {
-    if (this.interruptWatchdog) clearTimeout(this.interruptWatchdog)
-    this.interruptWatchdog = null
+    })
   }
 
   async stop(): Promise<void> {
-    this.clearInterruptWatchdog()
     // Le serveur part avec ses demandes : inutile de les lui refuser une à une.
     const server = this.server
     this.server = null
-    this.interactions.expireAll()
+    this.turn.stop()
     server?.close()
   }
 

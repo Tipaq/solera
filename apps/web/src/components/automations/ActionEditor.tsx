@@ -14,7 +14,7 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   MAX_ACTION_COMMAND_CHARS,
   MAX_ACTION_DESCRIPTION_CHARS,
@@ -24,7 +24,6 @@ import {
   MAX_SCHEDULE_PROMPT_CHARS,
   MIN_CHECK_TIMEOUT_SECONDS,
   MIN_SCHEDULE_DURATION_MINUTES,
-  agentKindSchema,
   resolveActionUrl,
   type ActionSuggestion,
   type ScheduleCadence,
@@ -74,7 +73,8 @@ import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
 import { projectScope } from '../../lib/workspace-scope'
 import { useBranches } from '../../lib/worktrees'
 import { PlacementField } from './served/PlacementField'
-import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
+import { AGENT_LABELS } from '../AgentIcon'
+import { AgentPick } from '../AgentPick'
 import { AutonomousConfinementSelect } from '../Environment'
 import { useAgentSettings } from '../chat/agent-settings'
 import { CheckSection } from '../schedule/CheckSection'
@@ -82,6 +82,7 @@ import { ScopeMark } from '../planned/ScopeMarks'
 import { NatureIcon } from './ActionMarks'
 import { ActionFooter, ActionHeader, Chip, useActionChrome, useActionPad } from './ActionSheet'
 import { ScheduleBuilder } from './ScheduleBuilder'
+import { useElementSize } from '../../lib/element-size'
 
 /*
  * L'éditeur unifié d'une action (`actions.md` §1.E) : **1 · Quoi** (une commande — tâche
@@ -94,8 +95,8 @@ import { ScheduleBuilder } from './ScheduleBuilder'
  * - les deux étapes sont des blocs numérotés, chacun avec son choix principal en cartes.
  *
  * L'état, ses erreurs et ce qu'il enregistre sont dans `lib/action-editor.ts` ; ici, le
- * rendu et les requêtes. Rendu dans un tiroir (`ActionEditorDrawer`) ou à la place de la
- * liste dans le panneau (`ActionChromeProvider inline`).
+ * rendu et les requêtes. Rendu à la place de la liste dans le panneau
+ * (`ActionChromeProvider inline`).
  */
 
 /** Un exemple se lit comme un exemple : pâle et penché, jamais comme une valeur. */
@@ -193,14 +194,8 @@ export function ActionEditor({
 
   /* Dans le panneau, trop étroit pour éditer (EDI-21). */
   const root = useRef<HTMLDivElement>(null)
-  const [narrow, setNarrow] = useState(false)
-  useLayoutEffect(() => {
-    const element = root.current
-    if (!chrome.inline || !element) return
-    const observer = new ResizeObserver(([entry]) => setNarrow(Boolean(entry && entry.contentRect.width < NARROW_PX)))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [chrome.inline])
+  const { width } = useElementSize(root, Boolean(chrome.inline))
+  const narrow = Boolean(chrome.inline) && width > 0 && width < NARROW_PX
 
   const save = async () => {
     setTouched(new Set(ALL_FIELDS))
@@ -329,22 +324,12 @@ export function ActionEditor({
             ) : (
               <>
                 <FieldRow label={t('actionEditor.field.cli')}>
-                  <span className="flex flex-wrap gap-1.5" role="group" aria-label={t('actionEditor.field.cli')}>
-                    {agentKindSchema.options.map((agent) => (
-                      <button
-                        key={agent}
-                        type="button"
-                        aria-pressed={state.agent === agent}
-                        onClick={() => set({ agent })}
-                        className={cx(
-                          'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-sm transition-colors',
-                          state.agent === agent ? 'border-accent bg-accent-wash/40 text-ink' : 'border-line text-ink-soft hover:border-line-strong hover:text-ink',
-                        )}
-                      >
-                        <AgentIcon agent={agent} size={13} /> {AGENT_LABELS[agent]}
-                      </button>
-                    ))}
-                  </span>
+                  <AgentPick
+                    label={t('actionEditor.field.cli')}
+                    agent={state.agent}
+                    onChange={(agent) => set({ agent })}
+                    className="flex flex-wrap"
+                  />
                 </FieldRow>
                 {catalogError ? <Banner tone="caution">{t('composer.catalog.unavailable')}</Banner> : null}
                 <div className="grid gap-4 @min-[30rem]/action:grid-cols-2">

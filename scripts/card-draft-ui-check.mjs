@@ -11,13 +11,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
+import { writeFakeClaude } from './checks/fake-clis.mjs'
+import { mcp } from './checks/mcp.mjs'
 
 // Le découpage en cartes (#70) de bout en bout, avec les vrais composants et la vraie
 // API, dans une base temporaire : l'entrée du board ouvre le brouillon de conversation
-// en mode « découper », une session de découpage dépose un brouillon par la même file
-// que le serveur MCP, le bloc apparaît dans le fil et dans l'Activité de la colonne, on
+// en mode « découper », une session de découpage dépose un brouillon par le vrai serveur
+// MCP, le bloc apparaît dans le fil et dans l'Activité de la colonne, on
 // le corrige (renommer, retirer une carte, retirer un lien), et « Créer » pose les cartes
-// sur le board. Aucun CLI ne tourne : le message rendu à la session reste en file.
+// sur le board. La session tourne sur le faux CLI Claude : il lui donne son jeton MCP, et
+// le message rendu à la session ne fait que jouer un tour.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -59,7 +62,8 @@ try {
   const apiPort = await freePort()
   const webPort = await freePort()
   const config = join(data, 'config.toml')
-  await writeFile(config, '[agents.claude]\nenabled = false\n[agents.codex]\nenabled = false\n[agents.opencode]\nenabled = false\n')
+  const fakeClaude = await writeFakeClaude(data)
+  await writeFile(config, `[agents.claude]\nbinary = "${fakeClaude}"\n[agents.codex]\nenabled = false\n[agents.opencode]\nenabled = false\n`)
   const env = {
     ...process.env,
     SOLERA_PORT: String(apiPort),
@@ -67,6 +71,7 @@ try {
     SOLERA_CONFIG: config,
     SOLERA_DATA_DIR: join(data, 'data'),
     SOLERA_WEB_ROOT: join(data, 'web'),
+    FAKE_CLAUDE_LOG: join(data, 'claude.jsonl'),
   }
   const server = run(['--import', 'tsx', 'src/main.ts'], serverDir, env)
   const vite = run([join(webDir, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], webDir, env)
@@ -105,14 +110,14 @@ try {
   const milestoneCard = db.prepare('SELECT id, number FROM cards WHERE project_id = ? ORDER BY number LIMIT 1').get(project.id)
   const brief = `/affiner-un-jalon #${milestoneCard.number} --decouper\n\nLe brief du jalon, pré-rempli.`
   await page.goto(`${base}/p/${project.id}/c/new?split=${milestoneCard.id}&mode=direct&prompt=${encodeURIComponent(brief)}`)
-  // Aucun CLI n'est activé : le composer est grisé, mais son texte est là.
+  // Le composer porte le texte, sans l'envoyer.
   await page.waitForFunction((text) => [...document.querySelectorAll('textarea')].some((field) => field.value === text), brief)
 
-  // La session de découpage, créée par la route (sans premier message, aucun CLI ne
-  // tourne), puis son brouillon, déposé par la même file que le serveur MCP.
-  // La ligne écrite à la main : la route créerait la conversation en résolvant les
-  // défauts du CLI, qu'aucun CLI activé ne donne ici. La configuration est celle du
-  // protocole, pour que le fil se lise comme un vrai.
+  // La session de découpage, puis son brouillon, déposé par le vrai serveur MCP : depuis
+  // #365, une ligne écrite à la main dans `agent_requests` n'est plus traitée.
+  // La conversation écrite à la main : la route la créerait en résolvant les défauts du
+  // CLI, que le faux ne donne pas. La configuration est celle du protocole, pour que le
+  // fil se lise comme un vrai.
   const sessionConfig = execFileSync(
     process.execPath,
     ['--import', 'tsx', '-e', "import('@solera/protocol').then((m) => process.stdout.write(JSON.stringify(m.DEFAULT_CLAUDE_CONFIG)))"],
@@ -124,8 +129,7 @@ try {
     `INSERT INTO conversations (id, project_id, user_id, title, agent, config, status, purpose, created_at, updated_at)
      VALUES (?, ?, ?, 'Découper : le mode hors ligne', 'claude', ?, 'idle', 'split', ?, ?)`,
   ).run(session, project.id, project.ownerId, sessionConfig, now, now)
-  db.prepare("INSERT INTO agent_requests (id, project_id, conversation_id, kind, payload, created_at) VALUES (?, ?, ?, 'propose_cards', ?, ?)")
-    .run(randomUUID(), project.id, session, JSON.stringify({
+  const proposed = await mcp(env, session, 'propose_cards', {
       milestone: { title: 'Le mode hors ligne', description: 'Ouvrir l’application sans réseau, et rattraper en revenant.' },
       cards: [
         { key: 'cache', title: 'Mettre les prévisions en cache', description: 'Le service worker garde les sept derniers jours.', subtasks: ['La stratégie de cache', 'La purge'], related: [neighbour.number] },
@@ -133,14 +137,13 @@ try {
         { key: 'sync', title: 'Rattraper au retour du réseau', after: ['cache'] },
         { key: 'doc', title: 'Une page de doc de trop', after: ['banner'] },
       ],
-    }), Date.now())
-
-  for (let i = 0; i < 50 && !db.prepare("SELECT settled_at FROM agent_requests WHERE kind = 'propose_cards'").get()?.settled_at; i++) await delay(100)
+  })
+  assert.ok(!proposed.isError, proposed.content[0].text)
   const deposit = db.prepare("SELECT is_error AS isError, result FROM agent_requests WHERE kind = 'propose_cards'").get()
   assert.equal(deposit.isError, 0, deposit.result)
   await page.goto(`${base}/p/${project.id}/c/${session}`)
   const block = page.getByRole('region', { name: 'Brouillon de cartes', exact: true })
-  await block.getByText('Brouillon : 4 carte(s) à créer').waitFor({ timeout: 15000 })
+  await block.getByText('Brouillon : 4 cartes à créer').waitFor({ timeout: 15000 })
   // « À décider » a laissé sa place à l'Activité de la colonne (#121). À cette hauteur
   // elle se replie en son en-tête (#234), dont le badge signale l'attente sans un clic ;
   // la demande se lit dans la modale qu'il ouvre.
@@ -164,10 +167,10 @@ try {
   await block.getByRole('textbox', { name: 'Sous-tâches', exact: true }).waitFor()
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-edited.png') })
 
-  await block.getByRole('button', { name: 'Créer le jalon et 3 carte(s)', exact: true }).click()
+  await block.getByRole('button', { name: 'Créer le jalon et 3 cartes', exact: true }).click()
   await block.getByText('Créé', { exact: true }).waitFor({ timeout: 10000 })
   // Le bloc montre ce qui a été créé, corrections comprises, et non le brouillon d'origine.
-  await block.getByText('Brouillon de 3 carte(s)').waitFor()
+  await block.getByText('Brouillon de 3 cartes').waitFor()
   assert.equal(await block.getByText('Une page de doc de trop').count(), 0)
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-created.png') })
 

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  // Pas de `cacheDir` : sans lui, Turborepo (2.8 et après) range le cache de tous les
+  // worktrees dans le `.turbo/cache` du dépôt principal. Un paquet vérifié dans un
+  // worktree ne l'est plus dans un autre tant que ses entrées n'ont pas bougé (#387).
+  "ui": "stream",
+  // `loose` : les tâches gardent tout l'environnement (LD_LIBRARY_PATH, SOLERA_*…).
+  // Seules les variables listées dans `env` entrent dans l'empreinte.
+  "envMode": "loose",
+  "globalDependencies": ["tsconfig.base.json"],
+  "tasks": {
+    // Les paquets du workspace exportent leurs sources : vérifier `server`, c'est aussi lire
+    // celles de `protocol` et de `db`. `transit` ne lance rien, il fait seulement entrer
+    // l'empreinte des dépendances dans celle du paquet.
+    "transit": { "dependsOn": ["^transit"] },
+    "typecheck": { "dependsOn": ["transit"], "outputs": [] },
+    "test": { "dependsOn": ["transit"], "outputs": [], "env": ["SOLERA_ENVS"] }
+    // Pas de `build` : il inscrit `git describe` dans le bundle, et un build restauré d'un
+    // autre worktree porterait la version d'un autre commit.
+  }
+}

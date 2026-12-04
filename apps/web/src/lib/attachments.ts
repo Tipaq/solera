@@ -1,15 +1,8 @@
 import { MAX_ATTACHMENT_BYTES, type AttachmentDto } from '@solera/protocol'
 import { ApiRequestError, api } from './api'
-import { locale, translate } from './i18n'
-import { sizeParts } from './writing'
+import { translate } from './i18n'
 
-/**
- * Téléverse un fichier et retourne sa fiche.
- *
- * Passe par `fetch` directement plutôt que par le client JSON : un envoi multipart
- * doit laisser le navigateur composer lui-même son en-tête `content-type`, frontière
- * comprise.
- */
+/** Téléverse un fichier et retourne sa fiche. */
 export async function uploadAttachment(file: File, endpoint = '/api/attachments'): Promise<AttachmentDto> {
   if (file.size > MAX_ATTACHMENT_BYTES) {
     throw new ApiRequestError(
@@ -24,25 +17,9 @@ export async function uploadAttachment(file: File, endpoint = '/api/attachments'
 
   const body = new FormData()
   body.append('file', file, file.name)
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    credentials: 'same-origin',
-    body,
+  return api.upload<AttachmentDto>(endpoint, body, {
+    fallback: { code: 'upload_failed', message: translate('composer.attachments.uploadFailed', { name: file.name }) },
   })
-
-  const text = await response.text()
-  const parsed: unknown = text ? JSON.parse(text) : null
-
-  if (!response.ok) {
-    const payload = parsed as { error?: { code: string; message: string } } | null
-    throw new ApiRequestError(
-      response.status,
-      payload?.error?.code ?? 'upload_failed',
-      payload?.error?.message ?? `Envoi de « ${file.name} » impossible.`,
-    )
-  }
-  return parsed as AttachmentDto
 }
 
 /** Retire une pièce jointe qui n'a pas encore été envoyée. */
@@ -50,8 +27,3 @@ export function discardAttachment(id: string): Promise<void> {
   return api.delete<void>(`/api/attachments/${id}`)
 }
 
-/** « 21,5 Mo », « 21.5 MB » : le nombre et l'unité dans la langue de l'interface (#274). */
-export function formatBytes(bytes: number): string {
-  const { unit, value } = sizeParts(bytes)
-  return translate(`attachments.size.${unit}`, { value: new Intl.NumberFormat(locale()).format(value) })
-}

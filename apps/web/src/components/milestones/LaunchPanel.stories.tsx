@@ -5,6 +5,7 @@ import { DEFAULT_MILESTONE_CONCURRENCY, type CardConversationDto, type CardDto, 
 import { horizonOf, type MilestoneEntry } from '../../lib/milestone-model'
 import { PROJECT_ID, SeededBoard, fixtureCard } from '../board/card-fixtures'
 import { LaunchPanel } from './LaunchPanel'
+import { queryKeys } from '../../lib/query-keys'
 
 const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, number, title, column })
 
@@ -65,7 +66,7 @@ const ENVIRONMENTS: ProjectEnvironmentsDto = {
 function Seeded({ entry, children }: { entry: MilestoneEntry; children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(['projects', PROJECT_ID, 'environments'], ENVIRONMENTS)
+    client.setQueryData(queryKeys.projects.environments(PROJECT_ID), ENVIRONMENTS)
     client.setQueryData(['milestone-plan', entry.card.id], { cardId: entry.card.id, cards: [], cycle: [], branch: `jalon/${entry.card.number}-acces-distant-fiable` })
     return null
   })

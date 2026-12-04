@@ -6,7 +6,7 @@ import type { ToolItem } from '../../lib/chat-fold'
 import { FileLinkContext } from '../../lib/file-links'
 import { openArtifact } from '../../lib/artifact-pane'
 import { renderKindOf } from '../../lib/artifact-render'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import {
   artifactOf,
   canShareFiles,

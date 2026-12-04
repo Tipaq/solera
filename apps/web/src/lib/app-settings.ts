@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AppSettingsDto, ArchiveRunDto } from '@solera/protocol'
 import { api } from './api'
+import { queryKeys } from './query-keys'
 
 const APP_SETTINGS_KEY = ['app-settings']
 
@@ -28,6 +29,6 @@ export function useRunArchivePass() {
     mutationFn: () => api.post<ArchiveRunDto>('/api/settings/archiving/run', {}),
     // Le passage vide la sidebar de ce qu'il range : sans invalidation, les fils
     // archivés y resteraient jusqu'au prochain chargement.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['conversations'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all }),
   })
 }

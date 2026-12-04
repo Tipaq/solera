@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, GripVertical, Loader, Lock, Play } from 'lucide-react'
+import { ChevronDown, GripVertical, Lock, Play } from 'lucide-react'
 import type { GitStateDto, RebaseCommitDto, RebaseStep, RebaseVerb } from '@solera/protocol'
 import { useTranslate, type MessageKey, pluralOf } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Button, Menu, MenuItem, cx } from '@solera/ui'
+import { Button, EmptyLine, InlineLoading, Menu, MenuItem, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 import { DragLive, moved, useKeyboardDrag } from './drag'
 import { useRebasePlan } from './queries'
@@ -163,7 +163,7 @@ export function RebaseView({
       <Header
         title={
           plan.data?.onto
-            ? t(pluralOf(commits.length) === 'one' ? 'git.rebase.titleOne' : 'git.rebase.title', {
+            ? t(`git.rebase.title.${pluralOf(commits.length)}`, {
                 count: commits.length,
                 onto: ontoLabel(plan.data.onto),
               })
@@ -175,33 +175,31 @@ export function RebaseView({
             // Éteint tant qu'une ligne est tenue au clavier : `steps` suit l'ordre
             // prévisualisé, et un clic à la souris lancerait un ordre que personne
             // n'a encore posé.
-            <button
+            <Button
               type="button"
+              size="tool"
+              className="shrink-0"
               disabled={frozen || steps.length === 0 || drag.held !== null}
               onClick={() =>
                 plan.data?.onto && run({ kind: 'rebase-start', onto: plan.data.onto.ref, plan: steps })
               }
-              className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-on-accent disabled:opacity-45"
+              icon={<Play size={13} />}
             >
-              <Play size={13} />
               {t('git.rebase.run')}
-            </button>
+            </Button>
           ) : null
         }
       />
 
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
         {plan.isPending ? (
-          <p className="flex items-center gap-1.5 px-1 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('git.graph.loading')}
-          </p>
+          <InlineLoading className="px-1 py-2">{t('git.graph.loading')}</InlineLoading>
         ) : null}
 
         {!plan.isPending && commits.length === 0 ? (
-          <p className="px-1 py-2 text-xs text-ink-faint">
+          <EmptyLine className="px-1 py-2">
             {plan.data?.onto ? t('git.rebase.empty') : t('git.rebase.noOntoHint')}
-          </p>
+          </EmptyLine>
         ) : null}
 
         {commits.map((commit) => {
@@ -335,13 +333,9 @@ function Header({
     <div className="flex shrink-0 items-center gap-2 border-b border-line px-2.5 py-2">
       <p className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{title}</p>
       {action}
-      <button
-        type="button"
-        onClick={onClose}
-        className="shrink-0 rounded-md border border-line px-2 py-1 text-micro font-medium text-ink-soft hover:bg-surface-high"
-      >
+      <Button type="button" variant="secondary" size="row" className="shrink-0" onClick={onClose}>
         {t('git.rebase.close')}
-      </button>
+      </Button>
     </div>
   )
 }

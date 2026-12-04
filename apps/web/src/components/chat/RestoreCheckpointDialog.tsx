@@ -6,7 +6,8 @@ import { restoreCheckpoint } from '../../lib/checkpoints'
 import { conversationPath } from '../../lib/conversation-route'
 import { forkConversation } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
-import { Banner, ConfirmDialog } from '@solera/ui'
+import { Banner, Checkbox, ConfirmDialog } from '@solera/ui'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Confirmation avant de ramener le workspace à l'état d'avant un tour.
@@ -52,17 +53,16 @@ export function RestoreCheckpointDialog({
     try {
       await restoreCheckpoint(conversationId, checkpoint.key)
       // Le disque a changé sous la vue Git et l'onglet Fichiers : tout ce qu'ils lisent se relit.
-      void queryClient.invalidateQueries({
-        predicate: (query) => {
-          const head = query.queryKey[0]
-          return typeof head === 'string' && (head.startsWith('git-') || head === 'tree')
-        },
-      })
+      // Toutes portées confondues : le worktree de la session se lit aussi par son projet.
+      // Les commits lus par leur hash ne changent pas, et la tête des autres fils non plus.
+      for (const queryKey of [...queryKeys.git.allReads, queryKeys.gitHead(conversationId), queryKeys.tree.all]) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
       if (fork) {
         // Coupe avant la capture d'avant, qui précède le message du tour : gardée, elle
         // attendrait dans la branche un message d'ouverture et prendrait le suivant.
         const branch = await forkConversation(conversationId, checkpoint.seq - 1)
-        void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
         onClose()
         navigate(conversationPath(branch), { state: { draft: openerText } })
         return
@@ -89,24 +89,13 @@ export function RestoreCheckpointDialog({
     >
       <p>
         {checkpoint && checkpoint.files.length > 1
-          ? t('checkpoint.restore.confirm.body.many', { count: checkpoint.files.length })
+          ? t('checkpoint.restore.confirm.body.other', { count: checkpoint.files.length })
           : t('checkpoint.restore.confirm.body.one')}
       </p>
       <p>{t('checkpoint.restore.confirm.commits')}</p>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={fork}
-          disabled={busy}
-          onChange={(event) => setFork(event.target.checked)}
-        />
-        <span>
-          <span className="font-medium">{t('checkpoint.restore.fork.label')}</span>
-          <br />
-          <span className="text-ink-faint">{t('checkpoint.restore.fork.hint')}</span>
-        </span>
-      </label>
+      <Checkbox checked={fork} disabled={busy} onCheckedChange={setFork} description={t('checkpoint.restore.fork.hint')} className="text-sm">
+        <span className="font-medium">{t('checkpoint.restore.fork.label')}</span>
+      </Checkbox>
       {error ? <Banner>{error}</Banner> : null}
     </ConfirmDialog>
   )

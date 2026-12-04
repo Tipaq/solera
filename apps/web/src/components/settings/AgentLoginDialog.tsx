@@ -1,8 +1,6 @@
-import * as Dialog from '@radix-ui/react-dialog'
-import { X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { AgentAvailabilityDto, ClaudeLoginStatusDto } from '@solera/protocol'
-import { Banner, Button, IconButton } from '@solera/ui'
+import type { AccountAgentKind, AgentAvailabilityDto, ClaudeLoginStatusDto } from '@solera/protocol'
+import { Banner, Button, Dialog, DialogBody, InlineLoading } from '@solera/ui'
 import {
   useAgentDeviceLogin,
   useCancelAgentLogin,
@@ -34,7 +32,7 @@ export function AgentLoginDialog({
   onDone,
   started: given,
 }: {
-  agent: 'claude' | 'codex' | 'grok'
+  agent: AccountAgentKind
   /** Où vit le CLI, pour la commande de secours. */
   entry?: AgentAvailabilityDto
   open: boolean
@@ -87,52 +85,38 @@ export function AgentLoginDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) close() }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="surface fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col rounded-t-xl border border-line shadow-pop sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:w-[min(560px,calc(100vw-2rem))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl"
-        >
-          <header className="flex items-center justify-between border-b border-line px-5 py-4">
-            <Dialog.Title className="text-lg font-semibold">{t('agentLogin.title', { label })}</Dialog.Title>
-            <IconButton label={t('common.close')} onClick={close}>
-              <X size={16} />
-            </IconButton>
-          </header>
-          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
-            <p className="text-sm text-ink-faint">{t('agentLogin.shared')}</p>
-            {failure ? (
-              <>
-                <Banner>{failure}</Banner>
-                <div>
-                  <Button size="sm" variant="secondary" onClick={() => start.mutate(agent)}>
-                    {t('agentLogin.retry')}
-                  </Button>
-                </div>
-              </>
-            ) : !started ? (
-              <p className="text-sm text-ink-faint">{t('agentLogin.starting')}</p>
-            ) : started.agent === 'claude' ? (
-              <ClaudeLogin key={started.status.loginId} initial={started.status} label={label} onClose={close} onDone={done} />
-            ) : (
-              <DeviceLogin
-                agent={started.agent}
-                initial={started.status}
-                label={label}
-                onClose={close}
-                onDone={done}
-                onRetry={() => start.mutate(agent)}
-              />
-            )}
-            <div className="flex flex-col gap-1.5 border-t border-line pt-4">
-              <p className="text-meta text-ink-faint">{t('settings.agents.auth.terminal')}</p>
-              <CommandLine value={loginCommand(agent, entry)} />
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close() }} title={t('agentLogin.title', { label })} width="form">
+      <DialogBody className="gap-4">
+        <p className="text-sm text-ink-faint">{t('agentLogin.shared')}</p>
+        {failure ? (
+          <>
+            <Banner>{failure}</Banner>
+            <div>
+              <Button size="sm" variant="secondary" onClick={() => start.mutate(agent)}>
+                {t('agentLogin.retry')}
+              </Button>
             </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          </>
+        ) : !started ? (
+          <InlineLoading>{t('agentLogin.starting')}</InlineLoading>
+        ) : started.agent === 'claude' ? (
+          <ClaudeLogin key={started.status.loginId} initial={started.status} label={label} onClose={close} onDone={done} />
+        ) : (
+          <DeviceLogin
+            agent={started.agent}
+            initial={started.status}
+            label={label}
+            onClose={close}
+            onDone={done}
+            onRetry={() => start.mutate(agent)}
+          />
+        )}
+        <div className="flex flex-col gap-1.5 border-t border-line pt-4">
+          <p className="text-meta text-ink-faint">{t('settings.agents.auth.terminal')}</p>
+          <CommandLine value={loginCommand(agent, entry)} />
+        </div>
+      </DialogBody>
+    </Dialog>
   )
 }
 

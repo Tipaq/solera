@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +8,7 @@ import { conversations, openDatabase, projects, runMigrations, users } from '@so
 import { sessionMentionAt, sessionReference, sessionReferenceRanges } from '@solera/protocol'
 import { describeOutgoingMessage } from '../src/agents/outgoing.js'
 import { sessionReferenceContext } from '../src/conversations/references.js'
+import { sessionMcp, sessionScope } from './session-mcp-support.js'
 
 const PROJECT = '11111111-1111-4111-8111-111111111111'
 const OTHER_PROJECT = '22222222-2222-4222-8222-222222222222'
@@ -97,19 +97,8 @@ test('le contexte part au modèle, le journal garde le texte écrit', () => {
 })
 
 test('read_conversation accepte la forme session:<id> et la rappelle en tête du fil', async (t) => {
-  const { dbPath } = await harness(t)
-  const call = (name: string, args: object) => {
-    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: PROJECT, SOLERA_MCP_CONVERSATION: 'moi' },
-      input: [
-        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }),
-        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }),
-      ].join('\n') + '\n',
-      encoding: 'utf8',
-    })
-    const reply = run.stdout.trim().split('\n').map((line) => JSON.parse(line)).find((message) => message.id === 2)
-    return reply.result.content[0].text as string
-  }
-  const thread = call('read_conversation', { id: sessionReference(CITED) })
+  const { db, dbPath } = await harness(t)
+  const session = await sessionMcp(t, db, dbPath, sessionScope({ projectId: PROJECT, conversationId: 'moi' }))
+  const thread = (await session.call('read_conversation', { id: sessionReference(CITED) })).text
   assert.match(thread, new RegExp(`^Refonte de la sidebar \\| session:${CITED} `))
 })

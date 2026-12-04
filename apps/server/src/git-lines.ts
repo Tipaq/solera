@@ -50,7 +50,7 @@ const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
  * plusieurs, c'est que le chemin était ambigu, et on refuse plutôt que d'indexer le
  * mauvais.
  */
-export function parseFilePatch(patch: string): ParsedFile {
+function parseFilePatch(patch: string): ParsedFile {
   const preamble: string[] = []
   const hunks: Hunk[] = []
   let current: Hunk | null = null

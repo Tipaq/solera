@@ -5,7 +5,6 @@ import type { TreeFields, TreeRow, BranchInfo, CodeSession } from '../../web/src
 
 const {
   VERDICT_ORDER,
-  PR_TONE,
   verdictOf,
   sortTrees,
   isCleanable,
@@ -25,7 +24,6 @@ const {
   treeOf,
   shortBranch,
   baseLineOf,
-  formatBytes,
   codeDataOf,
   branchInfosOf,
 } = await import('../../web/src/lib/code-model.js')
@@ -75,7 +73,7 @@ test('verdict : chaque cas, avec sa raison', () => {
     ['illisible', { state: 'unreadable' }, 'missing', { id: 'unreadable' }],
     ['session qui attend', { sessions: [session('awaiting')] }, 'waiting', { id: 'waiting' }],
     ['session en erreur', { sessions: [session('broken')] }, 'waiting', { id: 'waiting' }],
-    ['session qui tourne', { sessions: [session('running')] }, 'active', { id: 'active' }],
+    ['session qui tourne', { sessions: [session('working')] }, 'active', { id: 'active' }],
     ['fusionné avec du non commité', { state: 'dirty', pr: pr('merged'), uncommitted: 2 }, 'merged-dirty', { id: 'mergedDirty', count: 2 }],
     ['fusionné propre', { state: 'merged', unmergedCommits: false }, 'clean', { id: 'clean' }],
     ['PR fusionnée, contenu pas encore', { state: 'unmerged', pr: pr('merged') }, 'clean', { id: 'clean' }],
@@ -98,9 +96,9 @@ test('verdict : le plus urgent l’emporte, dans l’ordre de T-10.1', () => {
   // Un dossier disparu prime sur la session qui y attendait.
   assert.equal(verdictOf(fields({ state: 'missing', sessions: [session('awaiting')] }), NOW).verdict, 'missing')
   // Attendre prime sur tourner.
-  assert.equal(verdictOf(fields({ sessions: [session('running'), session('awaiting')] }), NOW).verdict, 'waiting')
+  assert.equal(verdictOf(fields({ sessions: [session('working'), session('awaiting')] }), NOW).verdict, 'waiting')
   // Une session qui tourne prime sur la fusion.
-  assert.equal(verdictOf(fields({ state: 'merged', sessions: [session('running')] }), NOW).verdict, 'active')
+  assert.equal(verdictOf(fields({ state: 'merged', sessions: [session('working')] }), NOW).verdict, 'active')
   // Fusionné prime sur la PR ouverte et sur l'abandon.
   assert.equal(verdictOf(fields({ state: 'merged', lastUsedAt: NOW - 90 * DAY }), NOW).verdict, 'clean')
   // Une PR ouverte prime sur l'abandon.
@@ -157,18 +155,14 @@ test('genre d’une branche sans arbre, et leur ordre', () => {
   assert.deepEqual(sorted.map((entry) => entry.name), ['p', 'u-new', 'u-old', 'u-unknown', 'r', 'm'])
 })
 
-test('tons des états de PR', () => {
-  assert.deepEqual(PR_TONE, { draft: 'neutral', checks: 'accent', failing: 'critical', ready: 'positive', merged: 'neutral' })
-})
-
 /* ------------------------------------------------------------------ A-4.3, A-4.5, A-4.6 */
 
 test('statut d’une ligne du graphe : le plus urgent l’emporte', () => {
   const cases: [Partial<TreeFields>, string][] = [
     [{ sessions: [session('awaiting'), session('broken')], conflicts: true }, 'broken'],
-    [{ sessions: [session('running'), session('awaiting')], conflicts: true }, 'awaiting'],
-    [{ sessions: [session('running')], conflicts: true }, 'conflict'],
-    [{ sessions: [session('running')], pr: pr('failing') }, 'running'],
+    [{ sessions: [session('working'), session('awaiting')], conflicts: true }, 'awaiting'],
+    [{ sessions: [session('working')], conflicts: true }, 'conflict'],
+    [{ sessions: [session('working')], pr: pr('failing') }, 'running'],
     [{ pr: pr('failing') }, 'ciRed'],
     [{ pr: pr('ready') }, 'ready'],
     [{ pr: pr('merged') }, 'toClean'],
@@ -185,7 +179,7 @@ test('lignes vivantes : fusionnés, vides et introuvables sans session comptés 
     row({ key: 'empty', state: 'empty', lastUsedAt: NOW }),
     row({ key: 'gone', state: 'missing' }),
     row({ key: 'gone-busy', state: 'missing', sessions: [session('awaiting')] }),
-    row({ key: 'merged-busy', state: 'merged', sessions: [session('running')] }),
+    row({ key: 'merged-busy', state: 'merged', sessions: [session('working')] }),
     row({ key: 'merged-dirty', state: 'dirty', pr: pr('merged'), uncommitted: 2 }),
     row({ key: 'wip' }),
   ]
@@ -197,7 +191,7 @@ test('lignes vivantes : fusionnés, vides et introuvables sans session comptés 
 test('lignes : la racine, puis les arbres avec session, puis le plus récent', () => {
   const lines = [
     row({ key: 'old', lastUsedAt: NOW - 5 * DAY }),
-    row({ key: 'busy-old', lastUsedAt: NOW - 9 * DAY, sessions: [session('running')] }),
+    row({ key: 'busy-old', lastUsedAt: NOW - 9 * DAY, sessions: [session('working')] }),
     row({ key: 'new', lastUsedAt: NOW - DAY }),
     row({ key: 'root', root: true, state: 'root', lastUsedAt: null }),
     row({ key: 'never', lastUsedAt: null }),
@@ -209,18 +203,18 @@ test('lignes : la racine, puis les arbres avec session, puis le plus récent', (
 
 test('gestes d’une ligne : la session, le diff, la PR, le rebase, le nettoyage, dans cet ordre', () => {
   const kinds = (over: Partial<TreeFields>) => lineGestures(row(over)).map((gesture) => gesture.kind)
-  assert.deepEqual(kinds({ sessions: [session('running')], pr: pr('checks'), behind: 3 }), ['session', 'diff', 'pr', 'rebase'])
-  assert.deepEqual(kinds({ pr: pr('merged'), sessions: [session('running')] }), ['session', 'diff', 'pr', 'clean'])
+  assert.deepEqual(kinds({ sessions: [session('working')], pr: pr('checks'), behind: 3 }), ['session', 'diff', 'pr', 'rebase'])
+  assert.deepEqual(kinds({ pr: pr('merged'), sessions: [session('working')] }), ['session', 'diff', 'pr', 'clean'])
   assert.deepEqual(kinds({}), ['launch', 'diff', 'clean'])
 })
 
 test('gestes : répondre à la session qui attend, ouvrir sinon, lancer ici sans session', () => {
   const first = (over: Partial<TreeFields>) => lineGestures(row(over))[0]
-  assert.deepEqual(first({ sessions: [session('running'), session('awaiting')] }), { kind: 'session', sessionId: 's-awaiting', reply: true })
+  assert.deepEqual(first({ sessions: [session('working'), session('awaiting')] }), { kind: 'session', sessionId: 's-awaiting', reply: true })
   assert.deepEqual(first({ sessions: [session('broken')] }), { kind: 'session', sessionId: 's-broken', reply: false })
   // Celle qui attend passe avant celle en erreur, quel que soit leur ordre.
   assert.deepEqual(first({ sessions: [session('broken'), session('awaiting')] }), { kind: 'session', sessionId: 's-awaiting', reply: true })
-  assert.deepEqual(first({ sessions: [session('running')] }), { kind: 'session', sessionId: 's-running', reply: false })
+  assert.deepEqual(first({ sessions: [session('working')] }), { kind: 'session', sessionId: 's-working', reply: false })
   // Une session close se rouvre : rien ne tourne, mais l'arbre a son fil.
   assert.deepEqual(first({ anySessionId: 'old' }), { kind: 'session', sessionId: 'old', reply: false })
   assert.deepEqual(first({ id: 'w9' }), { kind: 'launch', treeId: 'w9' })
@@ -254,13 +248,13 @@ test('gestes : rebaser seulement en retard, et sur un arbre que Solera sait atte
   assert.equal(rebase({ behind: 0 }), undefined)
   // Créé au shell, sans session : ni identifiant ni session à qui demander.
   assert.equal(rebase({ behind: 5, id: null }), undefined)
-  assert.deepEqual(rebase({ behind: 5, id: null, sessions: [session('running')] }), { kind: 'rebase', behind: 5 })
+  assert.deepEqual(rebase({ behind: 5, id: null, sessions: [session('working')] }), { kind: 'rebase', behind: 5 })
 })
 
 test('gestes : nettoyer un arbre fusionné ou sans session, connu de Solera', () => {
   const cleans = (over: Partial<TreeFields>) => lineGestures(row(over)).some((gesture) => gesture.kind === 'clean')
   assert.equal(cleans({}), true)
-  assert.equal(cleans({ sessions: [session('running')] }), false)
+  assert.equal(cleans({ sessions: [session('working')] }), false)
   assert.equal(cleans({ sessions: [session('awaiting')], pr: pr('merged') }), true)
   assert.equal(cleans({ id: null }), false)
   // Un arbre créé au shell, sans session : ni diff ni nettoyage, seulement rien.
@@ -272,7 +266,7 @@ test('gestes : nettoyer un arbre fusionné ou sans session, connu de Solera', ()
 test('états filtrables d’un arbre', () => {
   const states = (over: Partial<TreeFields>) => [...statesOfTree(row(over))].sort()
   assert.deepEqual(states({ sessions: [session('awaiting')] }), ['waiting'])
-  assert.deepEqual(states({ sessions: [session('running')], conflicts: true }), ['ciRed', 'working'])
+  assert.deepEqual(states({ sessions: [session('working')], conflicts: true }), ['ciRed', 'working'])
   assert.deepEqual(states({ pr: pr('ready') }), ['prReady', 'review'])
   assert.deepEqual(states({ pr: pr('failing') }), ['ciRed', 'review'])
   assert.deepEqual(states({ lastUsedAt: NOW - 30 * DAY }), ['stale'])
@@ -390,20 +384,6 @@ test('pluriel : la règle de la langue, 0 au singulier en français (#270)', () 
   assert.deepEqual([0, 1, 2, 40].map((count) => pluralIn('en', count)), ['other', 'one', 'other', 'other'])
 })
 
-test('formatBytes en français et en anglais', () => {
-  const MB = 1024 * 1024
-  const nbsp = (text: string) => text.replace(/[  ]/g, ' ')
-  assert.equal(nbsp(formatBytes(512, 'fr')), '1 ko')
-  assert.equal(nbsp(formatBytes(300 * 1024, 'fr')), '300 ko')
-  assert.equal(nbsp(formatBytes(740 * MB, 'fr')), '740 Mo')
-  assert.equal(nbsp(formatBytes(1023.6 * MB, 'fr')), '1 024 Mo')
-  assert.equal(nbsp(formatBytes(1480 * MB, 'fr')), '1,4 Go')
-  assert.equal(nbsp(formatBytes(1024 * MB, 'fr')), '1 Go')
-  assert.equal(nbsp(formatBytes(740 * MB, 'en')), '740 MB')
-  assert.equal(nbsp(formatBytes(1480 * MB, 'en')), '1.4 GB')
-  assert.equal(nbsp(formatBytes(300 * 1024, 'en')), '300 kB')
-})
-
 /* ------------------------------------------------------------------ T-2 */
 
 test('ligne de base : la racine sur la base, ou sortie ailleurs', () => {
@@ -428,7 +408,7 @@ const card = (number: number, over: Partial<CardDto> = {}): CardDto =>
 test('assemblage : la racine sur sa vraie branche, les arbres jugés, les tailles mesurées, rien de simulé', () => {
   const cards = [card(164), card(12, { parent: { id: 'k164', number: 164, title: 'Carte 164', column: 'in_progress' } }), card(30)]
   const sessions: CodeSession[] = [
-    { id: 's-root', title: 'r', agent: 'claude', worktreeId: null, tone: 'running', at: NOW - 1000 },
+    { id: 's-root', title: 'r', agent: 'claude', worktreeId: null, tone: 'working', at: NOW - 1000 },
     { id: 's-old', title: 'o', agent: 'codex', worktreeId: 'w1', tone: null, at: NOW - 5 * DAY },
     { id: 's-new', title: 'n', agent: 'claude', worktreeId: 'w1', tone: 'awaiting', at: NOW - DAY },
   ]

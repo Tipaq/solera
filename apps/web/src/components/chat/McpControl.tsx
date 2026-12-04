@@ -2,9 +2,9 @@ import { SwitchRow, TooltipButton } from '@solera/ui'
 import { PlugZap, Plus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { McpServer, McpServerState, McpServerStatus } from '@solera/protocol'
-import { translate, useTranslate, type MessageKey } from '../../lib/i18n'
+import { pluralOf, translate, useTranslate, type MessageKey } from '../../lib/i18n'
 import { setMcpRegistryOpen } from '../../lib/mcp-registry'
-import { Menu, MenuCheckboxItem, MenuSeparator, cx } from '@solera/ui'
+import { EmptyLine, Menu, MenuCheckboxItem, MenuSeparator, cx } from '@solera/ui'
 
 /**
  * La pastille d'état, et rien d'autre : un mot y suffirait mal, et l'état se lit
@@ -185,7 +185,7 @@ export function McpControl({
       )}
 
       {servers.length === 0 && external.length === 0 ? (
-        <p className="px-2.5 py-2 text-xs text-ink-faint">{t('composer.mcp.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('composer.mcp.empty')}</EmptyLine>
       ) : null}
 
       {servers.map((server) =>
@@ -299,7 +299,7 @@ function ToolCount({ count }: { count: number | undefined }) {
 
   return (
     <span className="shrink-0 text-meta tabular-nums text-ink-faint">
-      {t(count > 1 ? 'composer.mcp.tools.many' : 'composer.mcp.tools.one', { count })}
+      {t(`composer.mcp.tools.${pluralOf(count)}`, { count })}
     </span>
   )
 }
@@ -338,12 +338,12 @@ export function mcpSummaryOf({ inventory, selected, solera, strict }: McpControl
  */
 export function mcpSummary(configured: number, loaded: number): string {
   if (loaded > 0) {
-    return translate(loaded > 1 ? 'composer.mcp.loaded.many' : 'composer.mcp.loaded.one', {
+    return translate(`composer.mcp.loaded.${pluralOf(loaded)}`, {
       count: loaded,
     })
   }
   if (configured === 0) return translate('composer.mcp.none')
-  return translate(configured > 1 ? 'composer.mcp.count.many' : 'composer.mcp.count.one', {
+  return translate(`composer.mcp.count.${pluralOf(configured)}`, {
     count: configured,
   })
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { RunStrip, cx } from '@solera/ui'
-import { formatCost, healthOf, inShort, natureOf, type UnifiedRun } from '../../lib/automations'
+import { formatIn } from '../../lib/format'
+import { formatCost, healthOf, natureOf, type UnifiedRun } from '../../lib/automations'
 import { stripOf } from '../../lib/action-panel'
 import { locale, useTranslate, type MessageKey } from '../../lib/i18n'
 import {
@@ -66,7 +67,7 @@ export function PlannedHealth({
         <Figure label={t('planned.health.rate')} value={summary.rate === null ? '—' : `${Math.round(summary.rate * 100)} %`} />
         <Figure label={t('planned.health.failing')} value={String(summary.failing)} critical={summary.failing > 0} />
         <Figure label={t('planned.health.cost')} value={formatCost(summary.cost, t, lang)} />
-        <Figure label={t('planned.health.next')} value={summary.next === null ? '—' : inShort(summary.next, now, t)} />
+        <Figure label={t('planned.health.next')} value={summary.next === null ? '—' : formatIn(summary.next - now, t)} />
       </dl>
       {sections.map((section) =>
         section.items.length === 0 ? null : (

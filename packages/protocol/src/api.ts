@@ -703,6 +703,23 @@ export interface ConversationPromptDto extends TaskPendingDto {
   conversationId: string
 }
 
+/** `GET /api/projects/:id/prompts`, `GET /api/prompts` et `GET /api/me/prompts`. */
+export interface ConversationPromptListDto {
+  prompts: ConversationPromptDto[]
+}
+
+/** Un fichier proposé après un `@` dans la barre de saisie. */
+export interface FileMatchDto {
+  /** Chemin relatif au répertoire de travail, tel qu'il s'écrit après le `@`. */
+  path: string
+  name: string
+}
+
+/** `GET /api/projects/:id/files`. */
+export interface FileMatchListDto {
+  files: FileMatchDto[]
+}
+
 /**
  * Un travail de fond d'une session, vu depuis la liste d'un projet (#206) : ce que le
  * flux des statuts ne donne que par son nombre, avec ce que le journal en sait de plus.

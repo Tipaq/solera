@@ -28,7 +28,9 @@ import {
   type ForwardedPortDto,
   type ProjectEnvironmentsDto,
   type ProjectPrototypesDto,
+  type FileMatchListDto,
 } from '@solera/protocol'
+import { listsChanged, ServerBus } from '../../events/server-bus.js'
 import type { AttachmentStore } from '../../attachments/store.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
 import type { CloneJobs } from '../../clone-jobs.js'
@@ -58,7 +60,7 @@ import { hasNativeConfinement } from '../../environments/confined/native.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
 import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
-import { listCandidates, prototypesOfDesignSystem, prototypesRoot } from '../../design-system/storybooks.js'
+import { listCandidates, prototypesOfDesignSystem } from '../../design-system/storybooks.js'
 
 export function registerProjectRoutes(
   app: FastifyInstance,
@@ -70,6 +72,8 @@ export function registerProjectRoutes(
   registry?: Pick<AgentRegistry, 'adapter'>,
   /** Celui des sessions ; un neuf suffit aux tests, l'hôte n'ayant pas d'état. */
   environments: Environments = new Environments(ctx.db),
+  /** Celui des sessions, que le hub écoute ; un neuf suffit aux tests. */
+  bus: Pick<ServerBus, 'emit'> = new ServerBus(),
 ): void {
   const loadVisibleProject = async (projectId: string, userId: string) => {
     const row = (
@@ -147,7 +151,7 @@ export function registerProjectRoutes(
     )
   })
 
-  app.post('/api/projects', async (request, reply) => {
+  app.post('/api/projects', { onResponse: listsChanged(bus) }, async (request, reply) => {
     const user = requireUser(request)
     const body = createProjectBodySchema.parse(request.body)
     const row = await createProject(ctx, user.id, body)
@@ -238,7 +242,7 @@ export function registerProjectRoutes(
    * La position vit sur le projet, comme celle des conversations : deux comptes qui
    * voient un même projet partagé partagent aussi son rang.
    */
-  app.post('/api/projects/order', async (request) => {
+  app.post('/api/projects/order', { onResponse: listsChanged(bus) }, async (request) => {
     const user = requireUser(request)
     const body = reorderProjectsBodySchema.parse(request.body)
 
@@ -264,7 +268,7 @@ export function registerProjectRoutes(
     return { ok: true }
   })
 
-  app.patch('/api/projects/:id', async (request) => {
+  app.patch('/api/projects/:id', { onResponse: listsChanged(bus) }, async (request) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const body = updateProjectBodySchema.parse(request.body)
@@ -435,11 +439,10 @@ export function registerProjectRoutes(
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     await loadVisibleProject(id, user.id)
-    if (environments.pods) return environments.pods.forwardedPorts(id)
-    return environments.devcontainers?.forwardedPorts(id) ?? []
+    return environments.containers?.forwardedPorts?.(id) ?? []
   })
 
-  app.delete('/api/projects/:id', async (request, reply) => {
+  app.delete('/api/projects/:id', { onResponse: listsChanged(bus) }, async (request, reply) => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
 
@@ -564,13 +567,13 @@ export function registerProjectRoutes(
     const project = await loadVisibleProject(id, user.id)
     if (!project.designSystemPath) return { directory: null, candidates: [] }
     const directory = join(
-      prototypesOfDesignSystem(prototypesRoot(ctx.config.paths.data), project.designSystemPath),
+      prototypesOfDesignSystem(ctx.config.paths.prototypes, project.designSystemPath),
       project.id,
     )
     return { directory, candidates: await listCandidates(directory) }
   })
 
-  app.get('/api/projects/:id/files', async (request) => {
+  app.get('/api/projects/:id/files', async (request): Promise<FileMatchListDto> => {
     const user = requireUser(request)
     const { id } = request.params as { id: string }
     const { q, worktreeId } = request.query as { q?: string; worktreeId?: string }

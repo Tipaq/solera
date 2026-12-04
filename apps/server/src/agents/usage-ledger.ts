@@ -18,7 +18,7 @@ import type { AgentKind, AgentUsage, UsageLiveWindowDto, UsagePeekDto } from '@s
 
 /** Profondeur de la relecture au démarrage, et âge au-delà duquel un signal sans date
  *  de remise à zéro ne dit plus rien. */
-export const LIVE_HORIZON_MS = 7 * 24 * 3600_000
+const LIVE_HORIZON_MS = 7 * 24 * 3600_000
 
 export interface LiveRateLimit {
   type: string

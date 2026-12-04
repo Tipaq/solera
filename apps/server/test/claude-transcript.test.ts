@@ -15,7 +15,7 @@ import {
   type TranscriptHome,
 } from '../src/agents/claude/transcript.js'
 import { claudeTranscripts } from '../src/agents/claude/transcript-home.js'
-import type { Paths } from '../src/config.js'
+import { dataPaths, type Paths } from '../src/config.js'
 
 test('la relecture ignore le rejeu API sans perdre les messages ni les sous-agents', async () => {
   const data = await mkdtemp(join(tmpdir(), 'solera-transcript-'))
@@ -110,7 +110,7 @@ test('le SDK lit et forke une session de conteneur par le dossier de son transcr
 })
 
 test("une session de dev container non confinée lit le dossier de Claude que Solera lui monte (#154)", () => {
-  const paths = { data: '/data' } as Paths
+  const paths = dataPaths('/data') as Paths
   const conversation = { environmentWhere: 'devcontainer', environmentConfined: false, userId: 'u' } as const
   const home = claudeTranscripts(paths, conversation)
   assert.equal(home.configDir, join('/data', 'container-homes', 'u', 'claude'))

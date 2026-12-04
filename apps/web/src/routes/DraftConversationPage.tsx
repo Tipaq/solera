@@ -31,8 +31,9 @@ import {
   versionMismatch,
 } from '../lib/agents'
 import { useClaudeAccounts } from '../lib/claude-accounts'
-import { useCodexAccounts } from '../lib/codex-accounts'
-import { useGrokAccounts } from '../lib/grok-accounts'
+import { conversationPath } from '../lib/conversation-route'
+import { useDeviceAccounts } from '../lib/device-accounts'
+import { newSessionHref } from '../lib/hrefs'
 import { usageAccountOf } from '../lib/usage'
 import { useUsagePeek } from '../lib/usage-peek'
 import { useClaudeSessions, useImportClaudeSession } from '../lib/claude-sessions'
@@ -43,6 +44,7 @@ import { useProjectEnvironments, useProjects } from '../lib/projects'
 import { locale, useTranslate } from '../lib/i18n'
 import { inheritedConfigFor, useUserSettings } from '../lib/user-settings'
 import { uuidv4 } from '../lib/uuid'
+import { CardLabel } from '../components/cards/CardLabel'
 
 
 /** Jour et heure courts : assez pour situer une session, sans manger la ligne. */
@@ -75,8 +77,8 @@ const NO_INTERRUPT = () => {}
  */
 function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
   const { data: claude } = useClaudeAccounts()
-  const { data: codex } = useCodexAccounts()
-  const { data: grok } = useGrokAccounts()
+  const { data: codex } = useDeviceAccounts('codex')
+  const { data: grok } = useDeviceAccounts('grok')
   // Mémoïsé : les défauts du brouillon en dépendent, et une liste neuve à chaque rendu
   // changerait la configuration du composer.
   return useMemo(() => ({
@@ -278,7 +280,7 @@ export function DraftConversationPage() {
 
   const importAndOpen = async (sessionId: string) => {
     const created = await importSession.mutateAsync(sessionId)
-    navigate(`/p/${projectId}/c/${created.id}`, { replace: true })
+    navigate(conversationPath({ id: created.id, projectId }), { replace: true })
   }
 
   // Le dépôt suit l'état du composer : sans lui (carte en chargement) ou sans CLI,
@@ -308,7 +310,7 @@ export function DraftConversationPage() {
 
     // `replace` : revenir en arrière ne doit pas ramener sur un brouillon qui n'a
     // plus lieu d'être.
-    navigate(projectId ? `/p/${projectId}/c/${created.id}` : `/c/${created.id}`, {
+    navigate(conversationPath({ id: created.id, projectId }), {
       replace: true,
     })
   }, [createAsync, agent, effective, effectiveWorktreeId, card, splitting, splitCard, splitMode, chosenEnvironment, t, navigate, projectId])
@@ -374,10 +376,7 @@ export function DraftConversationPage() {
             <DestinationSelect
               value={projectId ?? null}
               disabled={createConversation.isPending}
-              onChange={(next) => {
-                const search = params.get('agent') ? `?agent=${params.get('agent')}` : ''
-                navigate(next ? `/p/${next}/c/new${search}` : `/c/new${search}`, { replace: true })
-              }}
+              onChange={(next) => navigate(newSessionHref(next, { agent: params.get('agent') }), { replace: true })}
             />
             {projectId && !splitting ? (
               <WorktreeSelect
@@ -452,8 +451,7 @@ export function DraftConversationPage() {
           {splitCard ? (
             <div className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2">
               <span className="shrink-0 text-xs text-ink-faint">{t('split.draft.from')}</span>
-              <span className="text-xs font-medium text-ink-faint">#{splitCard.number}</span>
-              <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{splitCard.title}</span>
+              <CardLabel number={splitCard.number} title={splitCard.title} className="flex-1 text-sm text-ink-soft" />
               <IconButton label={t('split.draft.detach')} onClick={() => setDetached(true)}>
                 <X size={14} />
               </IconButton>
@@ -462,8 +460,7 @@ export function DraftConversationPage() {
 
           {card ? (
             <div className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2">
-              <span className="text-xs font-medium text-ink-faint">#{card.number}</span>
-              <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{card.title}</span>
+              <CardLabel number={card.number} title={card.title} className="flex-1 text-sm text-ink-soft" />
               <IconButton label={t('draft.card.detach')} onClick={() => setDetached(true)}>
                 <X size={14} />
               </IconButton>

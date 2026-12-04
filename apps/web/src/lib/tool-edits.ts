@@ -2,6 +2,7 @@ import { countTextChanges } from '@solera/protocol'
 import type { ToolItem } from './chat-fold'
 import { parseUnifiedDiff } from './diff'
 import { fields, list, text } from './tool-payload'
+import { toolKind } from './tool-kinds'
 
 /**
  * Ce qu'un appel d'édition change, quel que soit le CLI qui l'a fait.
@@ -88,12 +89,13 @@ function nativePatch(patch: string): EditPresentation {
  * la vue brute reste là.
  */
 export function toolEdits(tool: ToolItem): EditPresentation | null {
-  if (tool.name === 'Write') {
+  const kind = toolKind(tool.name)
+  if (kind === 'write') {
     const path = text(tool.input, 'file_path') ?? text(tool.input, 'path')
     const content = fields(tool.input)?.content
     return { paths: path ? [path] : [], counts: typeof content === 'string' ? countTextChanges('', content) : null, scope: 'written' }
   }
-  if (tool.name !== 'Edit' && tool.name !== 'ApplyPatch') return null
+  if (kind !== 'edit' && kind !== 'patch') return null
 
   const changes = changesOf(tool)
   if (changes?.length) {
@@ -107,7 +109,7 @@ export function toolEdits(tool: ToolItem): EditPresentation | null {
   const path = text(input, 'file_path') ?? text(input, 'path')
   const before = input?.old_string
   const after = input?.new_string
-  if (tool.name === 'Edit' && typeof before === 'string' && typeof after === 'string') {
+  if (kind === 'edit' && typeof before === 'string' && typeof after === 'string') {
     return { paths: path ? [path] : [], counts: countTextChanges(before, after), scope: input?.replace_all === true ? 'replacement' : 'fragment' }
   }
 

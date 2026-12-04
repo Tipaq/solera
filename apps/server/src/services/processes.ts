@@ -221,7 +221,7 @@ export async function scanServiceProcesses(origins: ProcessOrigins): Promise<Ser
  * attendent le même. Partagé par registre d'origines, donc par instance : la page
  * Services et les travaux de fond d'un projet lisent le même relevé.
  */
-export class ServiceProcessScanner {
+class ServiceProcessScanner {
   private pending: Promise<ServiceProcess[]> | undefined
   private cached: { processes: ServiceProcess[]; at: number } | undefined
 

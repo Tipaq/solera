@@ -823,7 +823,7 @@ try {
   await panel.getByText(/^\d+ commits · \d+ fils?$/).waitFor()
   await panel.screenshot({ animations: 'disabled', path: join(shots3, 'historique-d-un-fichier.png') })
 
-  await panel.getByRole('button', { name: 'Blâme', exact: true }).click()
+  await panel.getByRole('radio', { name: 'Blâme', exact: true }).click()
   // Le deuxième écart assumé : la colonne de droite dit *quel fil* a écrit la ligne.
   // L'auteur git, lui, est l'utilisateur dans les deux cas et ne renseigne plus rien.
   await panel.getByRole('button', { name: /Radar tile prefetching/ }).first().waitFor()

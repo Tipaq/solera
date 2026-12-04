@@ -12,6 +12,7 @@ import type {
 import { horizonOf } from '../../lib/milestone-model'
 import { fixtureCard, PROJECT_ID } from '../board/card-fixtures'
 import { RefinementPanel } from './RefinementPanel'
+import { queryKeys } from '../../lib/query-keys'
 
 const NOW = Date.now()
 const SESSION = 'split-182'
@@ -58,9 +59,9 @@ function entryOf(refinement: CardRefinementDto | null, withChildren = false) {
 function Seeded({ detail, cards, children }: { detail: CardRefinementDetailDto | null; cards?: CardDto[]; children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
-    if (detail) client.setQueryData(['card-refinement', 'card-182'], detail)
-    if (cards) client.setQueryData(['cards', PROJECT_ID], cards)
-    client.setQueryData(['conversations', 'all'], [{ id: SESSION, projectId: PROJECT_ID, isOwner: true } as unknown as ConversationDto])
+    if (detail) client.setQueryData(queryKeys.cardRefinement('card-182'), detail)
+    if (cards) client.setQueryData(queryKeys.cards.ofProject(PROJECT_ID), cards)
+    client.setQueryData(queryKeys.conversations.everywhere, [{ id: SESSION, projectId: PROJECT_ID, isOwner: true } as unknown as ConversationDto])
     return null
   })
   return <div className="w-[min(46rem,100%)]">{children}</div>

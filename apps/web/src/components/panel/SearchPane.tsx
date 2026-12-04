@@ -1,11 +1,14 @@
-import { ChevronRight, Loader, Replace, Search, X } from 'lucide-react'
+import { ChevronRight, Replace, Search, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ConfirmDialog,
   IconButton,
+  PanelEmpty,
   PanelGroup,
+  PanelLoading,
   PanelNotice,
   PanelToolbar,
+  Spinner,
   TooltipButton,
   cx,
   panelGestureClass,
@@ -19,7 +22,7 @@ import { fileIconUrl } from '../../lib/file-icons'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useDebounced } from '../../lib/search'
 import { useFileSearch } from '../../lib/tree'
-import { iconToolClass, toolbarFieldClass } from '../toolbar/OneLineToolbar'
+import { toolbarFieldClass } from '../toolbar/OneLineToolbar'
 import { FilterMenu, MenuCheck, MenuHeading } from '../toolbar/ToolbarMenus'
 import {
   EMPTY_CRITERIA,
@@ -27,6 +30,7 @@ import {
   useContentSearch,
   type SearchCriteria,
 } from '../../lib/workspace-search'
+import { baseName } from '../../lib/paths'
 
 /**
  * Chercher dans le répertoire de travail, par nom **et** par contenu.
@@ -158,7 +162,7 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
           aria-label={t(replaceOpen ? 'panel.search.replace.hide' : 'panel.search.replace.show')}
           aria-expanded={replaceOpen}
           onClick={() => setReplaceOpen((value) => !value)}
-          className={cx(panelToolClass(replaceOpen), iconToolClass)}
+          className={cx(panelToolClass(replaceOpen), 'justify-center min-w-11 md:min-w-9 pointer-coarse:min-w-11')}
         >
           <Replace size={14} />
         </TooltipButton>
@@ -182,7 +186,7 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
             onClick={() => setConfirming(true)}
             className={cx(panelToolClass(), 'disabled:pointer-events-none disabled:opacity-45')}
           >
-            {replacing ? <Loader size={14} className="animate-spin" /> : null}
+            {replacing ? <Spinner /> : null}
             {t('panel.search.replace.all')}
           </button>
         </div>
@@ -209,14 +213,11 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!ready ? (
-          <p role="status" className="px-3 py-2 text-xs text-ink-faint">{t('panel.search.start')}</p>
+          <div role="status"><PanelEmpty>{t('panel.search.start')}</PanelEmpty></div>
         ) : pending ? (
-          <p role="status" className="flex items-center gap-1.5 px-3 py-2 text-xs text-ink-faint">
-            <Loader size={11} className="animate-spin" />
-            {t('panel.search.loading')}
-          </p>
+          <PanelLoading>{t('panel.search.loading')}</PanelLoading>
         ) : failed ? null : nameEntries.length === 0 && files.length === 0 ? (
-          <p role="status" className="px-3 py-2 text-xs text-ink-faint">{t('panel.search.empty')}</p>
+          <div role="status"><PanelEmpty>{t('panel.search.empty')}</PanelEmpty></div>
         ) : (
           <>
             {/* Trois fragments plutôt qu'une phrase à trous : « 1 résultats dans 1
@@ -224,11 +225,11 @@ export const SearchPane = memo(function SearchPane({ scope, onOpenFile }: {
                 gabarit. La section des noms disparaît du compte quand elle est vide. */}
             <p role="status" className="px-3 pt-1.5 pb-1 text-xs text-ink-faint">
               {[
-                t(pluralOf(matchCount) === 'one' ? 'panel.search.count.one' : 'panel.search.count.many', { count: matchCount }),
-                t(pluralOf(files.length) === 'one' ? 'panel.search.files.one' : 'panel.search.files.many', { count: files.length }),
+                t(`panel.search.count.${pluralOf(matchCount)}`, { count: matchCount }),
+                t(`panel.search.files.${pluralOf(files.length)}`, { count: files.length }),
               ].join(' ')}
               {nameEntries.length > 0
-                ? ` · ${t(pluralOf(nameEntries.length) === 'one' ? 'panel.search.names.one' : 'panel.search.names.many', { count: nameEntries.length })}`
+                ? ` · ${t(`panel.search.names.${pluralOf(nameEntries.length)}`, { count: nameEntries.length })}`
                 : null}
               {content.data?.truncated || names.data?.truncated
                 ? ` · ${t('panel.search.truncated')}`
@@ -341,7 +342,7 @@ function FileMatches({ file, scope, onOpen }: {
 }) {
   const t = useTranslate()
   const [open, setOpen] = useState(true)
-  const name = file.path.split('/').pop() ?? file.path
+  const name = baseName(file.path)
   const parent = file.path.split('/').slice(0, -1).join('/')
 
   return (

@@ -34,6 +34,7 @@ import { NavLink, useMatch, useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { useOpenConversationId } from '../../lib/conversation-route'
 import { currentProjectFocus, setProjectFocus, useProjectFocus } from '../../lib/display-settings'
+import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { NO_PROJECT } from '../../lib/sessions-view'
 import { cutToBudget } from '../../lib/sidebar-budget'
@@ -44,14 +45,15 @@ import { useHasUnread } from '../../lib/reads'
 import { mostUrgent, threadState } from '../../lib/signals'
 import { useUpdateCollapsedProjects, useUserSettings } from '../../lib/user-settings'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
 import { AllSessionsLine } from './AllSessionsLine'
 import { ConversationLine } from './ConversationLine'
 import { useSessionBudget } from './fit-budget'
 import { RenameInput } from './RenameInput'
-import { openRowMenu } from './row-menu'
+import { useRowMenu } from './row-menu'
+import { SessionStateDot } from '../sessions/SessionState'
 import {
   cx,
+  EmptyLine,
   IconButton,
   Menu,
   MenuItem,
@@ -174,7 +176,7 @@ export function PlaceProjects({ projects, conversations, onNavigate, onReorder }
   if (projects.length === 0 && free.length === 0) {
     return (
       <div className="px-2 pb-4">
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.projects.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.projects.empty')}</EmptyLine>
         <NewProjectRow onNavigate={onNavigate} />
       </div>
     )
@@ -257,7 +259,7 @@ function FreeThreadsGroup({ conversations, onNavigate }: {
           <MessagesSquare size={16} className="shrink-0 text-ink-faint" />
           <span className="truncate">{t('destination.none')}</span>
           {!open && hasUnread ? (
-            <span title={t('shell.project.unread')}><StateDot state="unread" labelled={false} /></span>
+            <span title={t('shell.project.unread')}><SessionStateDot state="unread" labelled={false} /></span>
           ) : null}
         </button>
 
@@ -348,6 +350,7 @@ function ProjectGroup({
       .map((entry) => threadState({ status: entry.status, busy: entry.running, unread: entry.unread })),
   )
   const [editing, setEditing] = useState(false)
+  const rowMenu = useRowMenu()
 
   /**
    * Seul l'en-tête sert de poignée : des listeners posés sur l'élément entier
@@ -383,7 +386,7 @@ function ProjectGroup({
         {...attributes}
         {...listeners}
         // Sur l'en-tête seul : les conversations dessous ont le leur.
-        onContextMenu={openRowMenu}
+        onContextMenu={rowMenu.onContextMenu}
         className="group flex h-11 items-center gap-0.5 rounded-md pr-1 text-ink transition-colors hover:bg-surface-high md:h-9 pointer-coarse:h-11 pointer-coarse:pr-0"
       >
         {editing ? (
@@ -437,8 +440,8 @@ function ProjectGroup({
           data-project-state
           className="flex shrink-0 items-center gap-1 pr-1 group-hover:hidden group-focus-within:hidden group-has-[[data-state=open]]:hidden pointer-coarse:hidden"
         >
-          {running ? <StateDot state="working" labelled={false} /> : null}
-          {demanding ? <StateDot state={demanding} labelled={false} /> : null}
+          {running ? <SessionStateDot state="working" labelled={false} /> : null}
+          {demanding ? <SessionStateDot state={demanding} labelled={false} /> : null}
         </span>
 
         {/* Visibles tant que le menu est ouvert : le focus est parti dans le menu, et
@@ -451,7 +454,7 @@ function ProjectGroup({
           </span>
           <Tooltip label={t('shell.project.newConversation', { name: project.name })}>
             <NavLink
-              to={`/p/${project.id}/c/new`}
+              to={newSessionHref(project.id)}
               onClick={onNavigate}
               aria-label={t('shell.project.newConversation', { name: project.name })}
               className="inline-flex size-7 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-surface-high hover:text-ink pointer-coarse:size-11"
@@ -463,8 +466,10 @@ function ProjectGroup({
           {/* Pour tout le monde, à la différence d'avant #51 : sa première entrée fait
               entrer dans le projet, et au doigt c'est le seul chemin. */}
           <Menu
+            open={rowMenu.open}
+            onOpenChange={rowMenu.onOpenChange}
             trigger={
-              <IconButton label={t('shell.project.actions', { name: project.name })} size="sm" data-row-menu>
+              <IconButton label={t('shell.project.actions', { name: project.name })} size="sm">
                 <MoreHorizontal size={14} />
               </IconButton>
             }
@@ -565,7 +570,7 @@ function ProjectSessions({ conversations, projectId, onNavigate }: {
           le filet de couleur dit déjà. Le `+` qui créait une conversation est
           remonté sur la ligne du projet, où le survol l'offre. */}
       {sessions.length === 0 ? (
-        <p className="px-2.5 py-1 text-xs text-ink-faint">{t('shell.conversations.empty')}</p>
+        <EmptyLine className="px-2.5 py-1">{t('shell.conversations.empty')}</EmptyLine>
       ) : (
         <ul data-session-list data-cut={visible.length < sessions.length}>
           {visible.map((conversation) => (
@@ -730,7 +735,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
 
         <Tooltip label={project ? t('shell.project.newConversation', { name }) : t('shell.conversation.new')}>
           <NavLink
-            to={project ? `/p/${project.id}/c/new` : '/c/new'}
+            to={newSessionHref(project?.id)}
             onClick={onNavigate}
             aria-label={project ? t('shell.project.newConversation', { name }) : t('shell.conversation.new')}
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-surface-high hover:text-ink pointer-coarse:size-11"
@@ -742,7 +747,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
         {project?.isOwner ? (
           <Menu
             trigger={
-              <IconButton label={t('shell.project.actions', { name })} size="sm" data-row-menu>
+              <IconButton label={t('shell.project.actions', { name })} size="sm">
                 <MoreHorizontal size={14} />
               </IconButton>
             }
@@ -764,7 +769,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
               <span className="relative">
                 <ChevronsUpDown size={14} />
                 {newElsewhere ? (
-                  <span aria-hidden className="absolute -top-1.5 -right-1.5"><StateDot state="unread" labelled={false} /></span>
+                  <span aria-hidden className="absolute -top-1.5 -right-1.5"><SessionStateDot state="unread" labelled={false} /></span>
                 ) : null}
               </span>
             </button>
@@ -814,7 +819,7 @@ function FocusChoice({ label, icon, current, conversations, onSelect }: {
     <MenuItem icon={icon} onSelect={onSelect}>
       <span className="flex min-w-0 items-center gap-2">
         <span className={cx('min-w-0 flex-1 truncate', current && 'font-semibold')}>{label}</span>
-        {fresh ? <span title={t('shell.project.unread')}><StateDot state="unread" labelled={false} /></span> : null}
+        {fresh ? <span title={t('shell.project.unread')}><SessionStateDot state="unread" labelled={false} /></span> : null}
       </span>
     </MenuItem>
   )

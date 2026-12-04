@@ -12,6 +12,7 @@ import { CLIENT_INFO } from '../agents/codex/client-info.js'
 import type { AgentAuth } from '../agents/auth.js'
 import type { CliLauncher } from '../agents/cli-binary.js'
 import { agentProcessEnv } from '../agents/process-env.js'
+import { errorMessage } from '../text.js'
 import { userCodexHome, type CodexAccountHomes } from './homes.js'
 import type { CodexAccountIdentity, CodexAccountStore } from './store.js'
 
@@ -204,7 +205,7 @@ export class CodexLoginService {
         this.outcomes.set(accountId, { state: 'failed', error })
       }
     } catch (err) {
-      this.outcomes.set(accountId, { state: 'failed', error: err instanceof Error ? err.message : String(err) })
+      this.outcomes.set(accountId, { state: 'failed', error: errorMessage(err) })
     } finally {
       pending.client.close()
     }

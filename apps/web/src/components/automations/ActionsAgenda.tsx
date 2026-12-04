@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, MoreHorizontal, TriangleAlert } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { Button, IconButton, SegmentedControl, TooltipButton, cx } from '@solera/ui'
+import { useMemo, useState } from 'react'
+import { useNow } from '../../lib/now'
+import { Button, EmptyLine, IconButton, SegmentedControl, TooltipButton, cx } from '@solera/ui'
 import {
   FOLD_PX,
   MIN_BLOCK,
@@ -18,17 +19,8 @@ import {
   type Placed,
   type Rows,
 } from '../../lib/agenda-layout'
-import {
-  RUN_VERDICTS,
-  formatDateTime,
-  launcherGroupOf,
-  liveText,
-  natureOf,
-  natureWord,
-  type Automation,
-  type LauncherGroup,
-  type VerdictTone,
-} from '../../lib/automations'
+import { formatDateTime } from '../../lib/format'
+import { RUN_VERDICTS, launcherGroupOf, liveText, natureOf, natureWord, type Automation, type LauncherGroup, type VerdictTone } from '../../lib/automations'
 import { useLocale, useTranslate, type MessageKey, pluralOf } from '../../lib/i18n'
 import { useServerTimeZone } from '../../lib/schedules'
 import { NatureIcon } from './ActionMarks'
@@ -73,7 +65,8 @@ export function ActionsAgenda({
   const locale = useLocale()
   const serverZone = useServerTimeZone()
   const timeZone = zone ?? serverZone
-  const clock = useClock(fixedNow)
+  // L'horloge, relue chaque minute : la ligne « maintenant » avance, les passages à venir passent.
+  const clock = useNow(fixedNow === undefined, 60_000)
   const now = fixedNow ?? clock
 
   const [ownScope, setOwnScope] = useState(defaultScope)
@@ -137,7 +130,7 @@ export function ActionsAgenda({
         <Legend />
       </div>
 
-      {anySchedule ? null : <p className="text-sm text-ink-faint">{t('agenda.empty')}</p>}
+      {anySchedule ? null : <EmptyLine>{t('agenda.empty')}</EmptyLine>}
 
       {/* Au large : la grille, toujours, même vide. */}
       <div className="hidden overflow-hidden rounded-lg border border-line @min-[44rem]/agenda:block">
@@ -255,7 +248,7 @@ export function ActionsAgenda({
               {date(column.start, { weekday: 'long', day: 'numeric', month: 'long' })}
             </h3>
             {column.shots.length === 0 ? (
-              <span className="text-xs text-ink-faint">{t('agenda.nothing')}</span>
+              <EmptyLine>{t('agenda.nothing')}</EmptyLine>
             ) : (
               <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
                 {column.shots.map((shot) => (
@@ -281,17 +274,6 @@ export function ActionsAgenda({
       </div>
     </div>
   )
-}
-
-/** L'horloge, relue chaque minute : la ligne « maintenant » avance, les passages à venir passent. */
-function useClock(fixed: number | undefined): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (fixed !== undefined) return
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
-    return () => window.clearInterval(timer)
-  }, [fixed])
-  return now
 }
 
 const timeOf = (ts: number, locale: string, timeZone: string) =>
@@ -338,7 +320,7 @@ function Block({
   const verdict = shot.status ? RUN_VERDICTS[shot.status] : null
   const title = [
     shot.item.label,
-    formatDateTime(shot.start, locale, timeZone),
+    formatDateTime(shot.start, { lang: locale, timeZone }),
     verdict ? t(verdict.label) : t('agenda.planned'),
     natureWord(nature, t),
     ...(shot.overlaps ? [t('agenda.overlapsTitle')] : []),

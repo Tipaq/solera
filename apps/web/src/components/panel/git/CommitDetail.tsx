@@ -1,11 +1,12 @@
-import { ArrowLeft, Bot, Loader, MessagesSquare, MoreHorizontal, X } from 'lucide-react'
+import { ArrowLeft, Bot, MessagesSquare, MoreHorizontal, X } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { parseUnifiedDiff } from '../../../lib/diff'
 import { relativeDate } from '../../../lib/dates'
-import { pluralOf, locale, useTranslate } from '../../../lib/i18n'
+import { formatTimestamp } from '../../../lib/format'
+import { pluralOf, useTranslate } from '../../../lib/i18n'
 import type { WorkspaceScope } from '../../../lib/workspace-scope'
-import { Banner, IconButton, cx } from '@solera/ui'
-import { FileDiff, SectionTitle } from '../diff-parts'
+import { Banner, IconButton, InlineLoading, cx } from '@solera/ui'
+import { FileDiff, DiffSectionTitle } from '../diff-parts'
 import { Ref } from './GraphRows'
 import { CommitMenu, type MenuContext } from './menus'
 import { useCommitDetail } from './queries'
@@ -81,13 +82,9 @@ export function CommitDetail({
             context={menus}
             row={identity}
             trigger={
-              <button
-                type="button"
-                aria-label={t('git.menu.commit.label', { subject: data.subject })}
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-surface-high hover:text-ink"
-              >
+              <IconButton type="button" size="sm" label={t('git.menu.commit.label', { subject: data.subject })}>
                 <MoreHorizontal size={15} />
-              </button>
+              </IconButton>
             }
           />
         ) : (
@@ -103,7 +100,7 @@ export function CommitDetail({
               {data.agent ? <Bot size={11} /> : null}
               {data.agent ?? data.author}
             </span>
-            <span title={new Date(data.ts).toLocaleString(locale())}>{relativeDate(data.ts)}</span>
+            <span title={formatTimestamp(data.ts)}>{relativeDate(data.ts)}</span>
             <span className="font-mono">{data.shortHash}</span>
             {data.parents.map((parent) => (
               <span key={parent.hash}>
@@ -151,10 +148,7 @@ export function CommitDetail({
       {header}
 
       {isPending ? (
-        <p className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-ink-faint">
-          <Loader size={11} className="animate-spin" />
-          {t('changes.commits.diffLoading')}
-        </p>
+        <InlineLoading className="px-2.5 py-2">{t('changes.commits.diffLoading')}</InlineLoading>
       ) : null}
 
       {error ? (
@@ -170,13 +164,13 @@ export function CommitDetail({
       ) : null}
 
       {data ? (
-        <SectionTitle>
-          {t(pluralOf(data.files.length) === 'one' ? 'git.commit.filesOne' : 'git.commit.files', {
+        <DiffSectionTitle>
+          {t(`git.commit.files.${pluralOf(data.files.length)}`, {
             count: data.files.length,
             added,
             removed,
           })}
-        </SectionTitle>
+        </DiffSectionTitle>
       ) : null}
 
       {/* Sans `onOpenFile` : le fichier du disque n'est plus celui de ce commit, et

@@ -49,14 +49,14 @@ export function PortfolioLayout() {
       icon: <Layers size={15} />,
       count: asking,
       tone: 'caution',
-      countTitle: t(pluralOf(asking) === 'one' ? 'place.count.asking.one' : 'place.count.asking.many', { count: asking }),
+      countTitle: t(`place.count.asking.${pluralOf(asking)}`, { count: asking }),
     },
     {
       to: '/projects/board',
       label: t('project.board.title'),
       icon: <SquareKanban size={15} />,
       count: open,
-      countTitle: t(pluralOf(open) === 'one' ? 'place.count.openCards.one' : 'place.count.openCards.many', { count: open }),
+      countTitle: t(`place.count.openCards.${pluralOf(open)}`, { count: open }),
     },
     { to: '/projects/timeline', label: t('project.view.timeline'), icon: <Flag size={15} /> },
     {

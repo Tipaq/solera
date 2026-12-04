@@ -4,7 +4,7 @@ import type { TaskItem } from '../../lib/chat-fold'
 import { useTranslate } from '../../lib/i18n'
 import { cx } from '@solera/ui'
 import { Markdown } from './Markdown'
-import { formatDuration } from './ToolCall'
+import { formatDuration } from '../../lib/format'
 
 /**
  * Le compte rendu d'un travail qui s'est terminé hors du tour.
@@ -41,7 +41,7 @@ export const TaskResult = memo(function TaskResult({ item }: { item: TaskItem })
 
         {item.durationMs !== null ? (
           <span className="shrink-0 text-meta tabular-nums text-ink-faint">
-            {formatDuration(item.durationMs)}
+            {formatDuration(item.durationMs, 'precise')}
           </span>
         ) : null}
       </button>

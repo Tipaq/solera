@@ -140,14 +140,14 @@ try {
 
   // Le jeton ouvre le vrai serveur MCP, et rien d'autre.
   const headers = { authorization: `Bearer ${token.secret}` }
-  const rpc = (body, session) => context.request.post(`${base}/api/v1/mcp`, { headers: { ...headers, ...(session ? { 'mcp-session-id': session } : {}) }, data: body })
+  // Sans état : aucune session à présenter après `initialize` (ADR 0004).
+  const rpc = (body) => context.request.post(`${base}/api/v1/mcp`, { headers, data: body })
   const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '0' } } })
   assert.equal(init.status(), 200, await init.text())
-  const session = init.headers()['mcp-session-id']
-  assert.ok(session)
-  const projects = await (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_projects', arguments: {} } }, session)).json()
+  assert.equal(init.headers()['mcp-session-id'], undefined)
+  const projects = await (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_projects', arguments: {} } })).json()
   assert.match(projects.result.content[0].text, /projet\(s\)/)
-  const sessions = await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_sessions', arguments: { within_minutes: 10080 } } }, session)).json()
+  const sessions = await (await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_sessions', arguments: { within_minutes: 10080 } } })).json()
   assert.equal(sessions.result.isError, undefined, sessions.result.content[0].text)
   assert.equal((await context.request.get(`${base}/api/v1/projects`, { headers })).status(), 403)
 

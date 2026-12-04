@@ -12,6 +12,8 @@ import {
   type RefinementState,
   type SplitMode,
 } from '@solera/protocol'
+import { conversationPath } from './conversation-route'
+import { newSessionHref } from './hrefs'
 
 /**
  * Le premier message d'une session d'affinage (#184) : il invoque le skill
@@ -70,11 +72,8 @@ export function refineSessionHref(
   mode: SplitMode,
   prompt: string,
 ): string {
-  if (card.refinement) return `/p/${projectId}/c/${card.refinement.conversationId}`
-  const params = new URLSearchParams({ split: card.id })
-  if (mode === 'direct') params.set('mode', mode)
-  params.set('prompt', prompt)
-  return `/p/${projectId}/c/new?${params.toString()}`
+  if (card.refinement) return conversationPath({ id: card.refinement.conversationId, projectId })
+  return newSessionHref(projectId, { split: card.id, mode: mode === 'direct' ? mode : undefined, prompt })
 }
 
 /**
@@ -167,14 +166,14 @@ export function additionPrompt({
 
 /** Sans session d'affinage, l'ajout ouvre un brouillon de découpage du jalon, son message pré-rempli. */
 export function additionHref(projectId: string, cardId: string, prompt: string): string {
-  return `/p/${projectId}/c/new?${new URLSearchParams({ split: cardId, prompt }).toString()}`
+  return newSessionHref(projectId, { split: cardId, prompt })
 }
 
 /**
  * Ce que la session d'affinage propose de faire d'un ajout au jalon (AFF-7) :
  *
- * - `subtasks`, le ranger en sous-tâches de cartes qui existent (`request_card_change` et
- *   `add_subtasks`, #185) ; chacune dit si la carte la porte déjà, puisque le clic la
+ * - `subtasks`, le ranger en sous-tâches de cartes qui existent (`update_cards` et
+ *   `subtasks.add`, #185) ; chacune dit si la carte la porte déjà, puisque le clic la
  *   sautera ;
  * - `cards`, de nouvelles cartes (`propose_cards`) dans un jalon déjà découpé, chacune
  *   avec ce après quoi elle part.

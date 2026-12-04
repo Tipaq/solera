@@ -249,7 +249,7 @@ try {
       await click(pane.getByRole('button', { name: /Explorer le panneau/ }))
       // PAG-6 : « ‹ Agent », type · travaille depuis… · outils · tokens.
       await back(pane).waitFor()
-      await pane.getByText('Explore · travaille depuis 3 min · 2 outils · 18.4 k tokens').waitFor()
+      await pane.getByText('Explore · travaille depuis 3 min · 2 outils · 18,4 k tokens').waitFor()
       const filesBlock = pane.getByRole('region', { name: 'Fichiers modifiés' })
       assert.match(await filesBlock.textContent(), /Fichiers modifiés\s*1\s*AgentsPane\.tsx\s*\+4 −2/)
       await shot(filesBlock, 'sous-agent-fichiers')
@@ -347,7 +347,7 @@ try {
     {
       const { page, pane } = await open({ agents: [], background: [FLOW], editTurns: [], agent: 'codex' })
       await click(pane.getByRole('button', { name: /Revue des PR/ }))
-      assert.match(await pane.locator('dl').textContent(), /Natureworkflow.*À l’instantlit la PR #211.*Outils4.*Tokens12\.0 k/)
+      assert.match(await pane.locator('dl').textContent(), /Natureworkflow.*À l’instantlit la PR #211.*Outils4.*Tokens12\sk/)
       assert.equal(await pane.getByRole('button', { name: 'Arrêter' }).count(), 0, 'pas de geste qui ne ferait rien')
       assert.equal(await pane.getByRole('link', { name: /Ouvrir :/ }).count(), 0)
       await shot(pane, 'travail-sans-arret')

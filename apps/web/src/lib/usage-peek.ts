@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import type { AgentKind, UsagePeekDto, UsageLiveWindowDto } from '@solera/protocol'
+import type { AgentKind, UsagePeekDto, UsagePeekListDto, UsageLiveWindowDto } from '@solera/protocol'
 import { api } from './api'
+import { formatDay, formatTime } from './format'
 import { locale, translate, type MessageKey } from './i18n'
+import { queryKeys } from './query-keys'
 
 /**
  * L'aperçu de consommation qui ne coûte rien : la dernière sonde complète gardée par le
@@ -13,8 +15,8 @@ import { locale, translate, type MessageKey } from './i18n'
  */
 export function useUsagePeek(enabled = true) {
   return useQuery({
-    queryKey: ['usage', 'peek'],
-    queryFn: async () => (await api.get<{ entries: UsagePeekDto[] }>('/api/agents/usage/peek')).entries,
+    queryKey: queryKeys.usage.peek,
+    queryFn: async () => (await api.get<UsagePeekListDto>('/api/agents/usage/peek')).entries,
     staleTime: 30_000,
     enabled,
   })
@@ -109,10 +111,10 @@ function shortAgo(at: number): string {
 export function resetMoment(resetsAt: number): string {
   const at = new Date(resetsAt)
   const now = new Date()
-  const time = at.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+  const time = formatTime(at.getTime())
   if (at.toDateString() === now.toDateString()) return time
   if (resetsAt - now.getTime() < 6 * 86_400_000) {
     return `${at.toLocaleDateString(locale(), { weekday: 'short' })} ${time}`
   }
-  return `${at.toLocaleDateString(locale(), { day: 'numeric', month: 'short' })} ${time}`
+  return `${formatDay(at.getTime())} ${time}`
 }

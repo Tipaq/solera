@@ -2,17 +2,17 @@ import type { CardConversationDto, CardDto, CardNoteDto, ConversationStatus } fr
 import type { StatusOf } from './card-state'
 
 /*
- * La fiche d'une carte **sur place** (#199, spec jalons FCH) : ce que les vues hors du
- * board ouvrent par-dessus elles, sans quitter la page. Ici, ce qui se décide sans React —
- * l'adresse, les sessions qu'elle montre, la case « C'est un jalon ».
+ * La fiche d'une carte (#199, #343) : ce que les pages ouvrent par-dessus elles, sans
+ * quitter la page. Ici, ce qui se décide sans React — l'adresse, les sessions de la
+ * carte, la case « C'est un jalon ».
  */
 
-/** L'état de la fiche est dans l'adresse, comme `?carte=` au board : un lien partagé la rouvre. */
+/** L'état de la fiche est dans l'adresse : un lien partagé la rouvre. */
 export const CARD_SHEET_PARAM = 'fiche'
 
-/** Le numéro de la carte dont la fiche est ouverte, ou `null`. */
-export function sheetNumber(params: URLSearchParams): number | null {
-  const raw = params.get(CARD_SHEET_PARAM)
+/** Le numéro de la carte dont la fiche est ouverte, ou `null`. `param` lit une autre clé : un ancien `?carte=`. */
+export function sheetNumber(params: URLSearchParams, param = CARD_SHEET_PARAM): number | null {
+  const raw = params.get(param)
   if (!raw || !/^\d+$/.test(raw)) return null
   const number = Number(raw)
   return Number.isSafeInteger(number) && number > 0 ? number : null
@@ -52,16 +52,9 @@ export function withPortfolioSheet(params: URLSearchParams, sheet: PortfolioShee
   return next
 }
 
-/** Les sessions que la fiche montre : les archivées n'y sont pas, la plus récente vient d'abord. */
+/** Les sessions de la carte qui comptent : les archivées n'y sont pas, la plus récente vient d'abord. */
 export function sheetSessions(card: Pick<CardDto, 'conversations'>): CardConversationDto[] {
   return card.conversations.filter((entry) => entry.archivedAt === null).sort((a, b) => b.createdAt - a.createdAt)
-}
-
-export type { StatusOf }
-
-/** La session qui attend une réponse, à laquelle la fiche répond sur place. */
-export function waitingSession(sessions: CardConversationDto[], statusOf: StatusOf): CardConversationDto | undefined {
-  return sessions.find((entry) => statusOf(entry) === 'awaiting_input')
 }
 
 /** Ce qui réclame le plus d'abord : t'attend, puis en erreur, puis tourne. */
@@ -102,28 +95,7 @@ export function milestoneFlag(card: Pick<CardDto, 'parent' | 'children' | 'miles
   return { checked: card.milestone, disabled: false, reason: 'free' }
 }
 
-/* Les mêmes expressions que `parseSubtasks` : une ligne que la section Sous-tâches montre
-   est une ligne que la description ne montre plus, ni plus ni moins. */
-const SUBTASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+/
-const CODE_FENCE = /^\s*(?:```|~~~)/
-
-/** La description sans ses cases à cocher, blocs de code gardés tels quels. */
-export function descriptionProse(text: string): string {
-  let inCode = false
-  return text
-    .split('\n')
-    .filter((line) => {
-      if (CODE_FENCE.test(line)) {
-        inCode = !inCode
-        return true
-      }
-      return inCode || !SUBTASK_LINE.test(line)
-    })
-    .join('\n')
-    .trim()
-}
-
-/** Les notes que la fiche montre, les plus récentes d'abord, et combien la carte en a. */
+/** Les notes récentes d'une carte, les plus récentes d'abord, et combien elle en a. */
 export function recentNotes(notes: CardNoteDto[] | undefined, count = 3): { shown: CardNoteDto[]; total: number } {
   const all = notes ?? []
   return { shown: [...all].sort((a, b) => b.createdAt - a.createdAt).slice(0, count), total: all.length }

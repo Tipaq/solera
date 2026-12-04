@@ -1,23 +1,11 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, posix, resolve } from 'node:path'
-import { promisify } from 'node:util'
-import type { FileState, GitHeadDto } from '@solera/protocol'
-import { defaultBase } from './worktrees/assess.js'
+import type { DiffFileDto, FileState, GitHeadDto } from '@solera/protocol'
+import { git, GitError, gitMessage } from './git/exec.js'
+import { defaultBase, listWorktrees } from './worktrees/assess.js'
 
-const run = promisify(execFile)
-
-const GIT_TIMEOUT_MS = 5000
-
-async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
-  const { stdout } = await run('git', args, {
-    cwd,
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 4 * 1024 * 1024,
-    ...(env ? { env: { ...process.env, ...env } } : {}),
-  })
-  return stdout
-}
+export { GitError } from './git/exec.js'
 
 /**
  * Ce qui fait d'un `git diff` un patch unifié lisible par l'interface, quelle que soit la
@@ -202,20 +190,6 @@ export async function listBranches(cwd: string): Promise<string[]> {
   return stdout.split('\n').map((l) => l.trim()).filter(Boolean)
 }
 
-export class GitError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'GitError'
-  }
-}
-
-/** Extrait le message d'erreur de git, bien plus parlant que « exit code 128 ». */
-function gitMessage(err: unknown): string {
-  const stderr = (err as { stderr?: string }).stderr
-  const text = stderr?.trim() || (err instanceof Error ? err.message : String(err))
-  return text.split('\n').slice(0, 3).join(' ').trim()
-}
-
 /**
  * Crée un worktree. `git worktree add` échoue si la branche existe déjà, donc on
  * bascule sur un rattachement plutôt que d'imposer un nom neuf : reprendre une branche
@@ -246,7 +220,7 @@ export async function addWorktree(
         `La branche « ${branch} » est déjà extraite dans un autre worktree ou dans le projet lui-même.`,
       )
     }
-    throw new GitError(message)
+    throw err
   }
   return { reusedBranch }
 }
@@ -275,17 +249,13 @@ export async function lockWorktreeForSolera(adminDir: string): Promise<void> {
  * refuse alors de le retirer.
  */
 export async function removeWorktree(repo: string, path: string, force: boolean): Promise<void> {
+  const ours = (await worktreeLock(repo, path)) === SOLERA_WORKTREE_LOCK
+  if (ours) await git(repo, ['worktree', 'unlock', path])
   try {
-    const ours = (await worktreeLock(repo, path)) === SOLERA_WORKTREE_LOCK
-    if (ours) await git(repo, ['worktree', 'unlock', path])
-    try {
-      await git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), path])
-    } catch (err) {
-      if (ours) await git(repo, ['worktree', 'lock', '--reason', SOLERA_WORKTREE_LOCK, path]).catch(() => undefined)
-      throw err
-    }
+    await git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), path])
   } catch (err) {
-    throw new GitError(gitMessage(err))
+    if (ours) await git(repo, ['worktree', 'lock', '--reason', SOLERA_WORKTREE_LOCK, path]).catch(() => undefined)
+    throw err
   }
 }
 
@@ -294,17 +264,9 @@ export async function removeWorktree(repo: string, path: string, force: boolean)
  * dossier du worktree a disparu. Null s'il n'est pas verrouillé.
  */
 export async function worktreeLock(repo: string, path: string): Promise<string | null> {
-  const raw = await git(repo, ['worktree', 'list', '--porcelain', '-z']).catch(() => '')
   const same = (a: string, b: string) =>
     process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)
-  for (const block of raw.split('\0\0')) {
-    const fields = block.split('\0')
-    const tree = fields.find((field) => field.startsWith('worktree '))?.slice('worktree '.length)
-    if (!tree || !same(tree, path)) continue
-    const locked = fields.find((field) => field === 'locked' || field.startsWith('locked '))
-    return locked === undefined ? null : locked.slice('locked '.length)
-  }
-  return null
+  return (await listWorktrees(repo)).find((entry) => same(entry.path, path))?.locked ?? null
 }
 
 /**
@@ -313,11 +275,7 @@ export async function worktreeLock(repo: string, path: string): Promise<string |
  * porte rien que la base n'ait déjà.
  */
 export async function deleteBranch(repo: string, branch: string): Promise<void> {
-  try {
-    await git(repo, ['branch', '-D', '--', branch])
-  } catch (err) {
-    throw new GitError(gitMessage(err))
-  }
+  await git(repo, ['branch', '-D', '--', branch])
 }
 
 /**
@@ -374,8 +332,8 @@ function cloneFailure(stderr: string): CloneError {
 /**
  * Clone un dépôt distant.
  *
- * Ne passe pas par le helper `git()`, dont le timeout de cinq secondes est dimensionné
- * pour des lectures d'état. La progression est lue sur la sortie d'erreur, où git écrit
+ * Ne passe pas par `git()`, dont le délai est dimensionné pour des lectures d'état.
+ * La progression est lue sur la sortie d'erreur, où git écrit
  * quand `--progress` est demandé, ce qu'il ne fait pas de lui-même hors terminal.
  */
 export async function cloneRepository(
@@ -547,49 +505,24 @@ export async function readFileStates(cwd: string): Promise<Map<string, FileState
   return states
 }
 
-/** Dernier commit, pour situer un diff vide. */
-export interface HeadCommit {
-  hash: string
-  subject: string
-  relativeDate: string
-}
-
-/**
- * Un dépôt sans commit n'a pas de HEAD : c'est un cas normal, pas une erreur.
- * Les champs sont séparés par un octet nul, seul séparateur qu'un sujet de commit ne
- * peut pas contenir.
- */
-export async function readHeadCommit(cwd: string): Promise<HeadCommit | null> {
-  try {
-    const raw = await git(cwd, ['log', '-1', '--format=%h%x00%s%x00%cr'])
-    const [hash, subject, relativeDate] = raw.trim().split('\0')
-    if (!hash) return null
-    return { hash, subject: subject ?? '', relativeDate: relativeDate ?? '' }
-  } catch {
-    return null
-  }
-}
-
-export interface DiffFile {
-  path: string
-  added: number
-  removed: number
-}
-
 export interface WorkingDiff {
-  files: DiffFile[]
+  files: DiffFileDto[]
   /** Diff unifié complet, tronqué au-delà de `MAX_DIFF_BYTES`. */
   patch: string
   truncated: boolean
 }
 
 /** Un diff de plusieurs mégaoctets ne s'affiche pas et ne se transporte pas utilement. */
-const MAX_DIFF_BYTES = 512 * 1024
+export const MAX_DIFF_BYTES = 512 * 1024
 
-/** Découpe la sortie de `--numstat` en fichiers. Un binaire y donne « - » au lieu d'un nombre. */
-function parseNumstat(numstat: string): DiffFile[] {
+/**
+ * Découpe la sortie de `--numstat` en fichiers, ramenés au sous-dossier `prefix` (voir
+ * `fromPrefix`). Un binaire y donne « - » au lieu d'un nombre.
+ */
+export function parseNumstat(numstat: string, prefix = ''): DiffFileDto[] {
   return numstat
-    .split('\n')
+    .split('\0')
+    .flatMap((chunk) => chunk.split('\n'))
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
@@ -597,6 +530,7 @@ function parseNumstat(numstat: string): DiffFile[] {
       return { path: path ?? '', added: Number(added) || 0, removed: Number(removed) || 0 }
     })
     .filter((file) => file.path.length > 0)
+    .map((file) => ({ ...file, path: fromPrefix(prefix, file.path) }))
 }
 
 /** Les fichiers d'un `--numstat` et leur patch, borné à `MAX_DIFF_BYTES`. */
@@ -626,18 +560,14 @@ export async function readRangeDiff(
   const [from, to] = await Promise.all([resolve(base), resolve(head)])
   if (!from || !to) return null
 
-  try {
-    const range = `${from}...${to}`
-    const [numstat, patch, counts] = await Promise.all([
-      git(cwd, ['diff', '--numstat', '--no-relative', range]),
-      git(cwd, ['diff', '--patch', ...PATCH_FLAGS, range]),
-      git(cwd, ['rev-list', '--left-right', '--count', range]),
-    ])
-    const [behind, ahead] = counts.trim().split(/\s+/).map(Number)
-    return { ...workingDiff(numstat, patch), ahead: ahead ?? 0, behind: behind ?? 0 }
-  } catch (err) {
-    throw new GitError(gitMessage(err))
-  }
+  const range = `${from}...${to}`
+  const [numstat, patch, counts] = await Promise.all([
+    git(cwd, ['diff', '--numstat', '--no-relative', range]),
+    git(cwd, ['diff', '--patch', ...PATCH_FLAGS, range]),
+    git(cwd, ['rev-list', '--left-right', '--count', range]),
+  ])
+  const [behind, ahead] = counts.trim().split(/\s+/).map(Number)
+  return { ...workingDiff(numstat, patch), ahead: ahead ?? 0, behind: behind ?? 0 }
 }
 
 /**
@@ -647,14 +577,9 @@ export async function readRangeDiff(
  * que rien du tout, qui est ce que `git show` en dit par défaut.
  */
 export async function readCommitDiff(cwd: string, hash: string): Promise<WorkingDiff> {
-  try {
-    const [numstat, patch] = await Promise.all([
-      git(cwd, ['show', '--format=', '--numstat', '-m', '--first-parent', hash]),
-      git(cwd, ['show', '--format=', '--patch', ...PATCH_FLAGS, '-m', '--first-parent', hash]),
-    ])
-
-    return workingDiff(numstat, patch)
-  } catch (err) {
-    throw new GitError(gitMessage(err))
-  }
+  const [numstat, patch] = await Promise.all([
+    git(cwd, ['show', '--format=', '--numstat', '-m', '--first-parent', hash]),
+    git(cwd, ['show', '--format=', '--patch', ...PATCH_FLAGS, '-m', '--first-parent', hash]),
+  ])
+  return workingDiff(numstat, patch)
 }

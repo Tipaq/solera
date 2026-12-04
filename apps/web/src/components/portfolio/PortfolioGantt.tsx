@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { loadedStatus, type StatusOf } from '../../lib/card-state'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { maturityTooltip } from '../../lib/milestone-model'
 import { milestoneAnchors, type PortfolioMilestone, type PortfolioMilestoneGroup } from '../../lib/portfolio-milestones'
@@ -15,6 +16,7 @@ import { chainOf, scaleOf, type Zoom } from '../gantt/scale'
 import { MILESTONE_BAR_H, MilestoneBar } from '../milestones/MilestoneBar'
 import { MATURITY_DOT } from '../milestones/tones'
 import { ProjectGroupHeader } from '../places/ProjectPip'
+import { CardLabel } from '../cards/CardLabel'
 
 /** La liste collée à gauche (PF-30) ; plus étroite au téléphone, pour laisser l'axe lisible. */
 const LIST_WIDE = 300
@@ -72,7 +74,7 @@ export function PortfolioGantt({
   const [hovered, setHovered] = useState<string | null>(null)
   const chain = useMemo(() => chainOf(entries.map((entry) => entry.card), hovered), [entries, hovered])
   const height = lines.length * ROW_H
-  const href = ({ project, entry }: PortfolioMilestone) => `/p/${project.id}/timeline/${entry.card.number}`
+  const href = ({ project, entry }: PortfolioMilestone) => milestoneHref(project.id, entry.card.number)
 
   return (
     <div ref={scroller} className="overflow-x-auto" onMouseLeave={() => setHovered(null)}>
@@ -97,8 +99,7 @@ export function PortfolioGantt({
                 style={{ height: ROW_H }}
               >
                 <span aria-hidden className={cx('size-2 shrink-0 rounded-full', MATURITY_DOT[line.row.entry.maturity])} />
-                <span className="shrink-0 text-xs text-ink-faint tabular-nums">#{line.row.entry.card.number}</span>
-                <span className="min-w-0 truncate">{line.row.entry.card.title}</span>
+                <CardLabel number={line.row.entry.card.number} title={line.row.entry.card.title} />
               </Link>
             ),
           )}

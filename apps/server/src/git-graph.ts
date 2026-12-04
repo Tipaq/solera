@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type {
   GraphNodeDto,
   GraphNodeKind,
@@ -9,6 +7,8 @@ import type {
   RefSectionDto,
 } from '@solera/protocol'
 import { readGitStatus, type GitStatus } from './git.js'
+import { git } from './git/exec.js'
+import { listWorktrees } from './worktrees/assess.js'
 
 /**
  * Le graphe du dépôt, ses références et ses remises : ce que lit la vue Git du panneau.
@@ -27,24 +27,6 @@ import { readGitStatus, type GitStatus } from './git.js'
  *   n'a pas reçus, donc il ne peut pas refaire ce calcul ; et le refaire à chaque rendu
  *   coûterait plus cher que de le transporter.
  */
-
-const run = promisify(execFile)
-
-/**
- * Plus long que celui de `git.ts` : `git log --all` sur un dépôt de plusieurs milliers
- * de commits avec un filtre de chemin dépasse la seconde, et le filtre de chemin est
- * précisément ce que la destination *Recherche* fait le plus.
- */
-const GIT_TIMEOUT_MS = 15_000
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', args, {
-    cwd,
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
-  })
-  return stdout
-}
 
 /**
  * Séparateurs : octet nul entre les champs, RS entre les enregistrements.
@@ -409,7 +391,7 @@ export interface Stash {
   subject: string
 }
 
-export async function readStashes(cwd: string): Promise<Stash[]> {
+async function readStashes(cwd: string): Promise<Stash[]> {
   try {
     const raw = await git(cwd, ['stash', 'list', `--format=%H${LOG_FIELD}%gd${LOG_FIELD}%gs`])
     return raw
@@ -432,7 +414,7 @@ export async function readStashes(cwd: string): Promise<Stash[]> {
  * n'existent que chez nous et se posent après, sur la fenêtre chargée : git ne sait
  * pas les lire, et les simuler en `--grep` donnerait des faux sur les deux bords.
  */
-export function logArgs(query: GraphQuery, stashes: Stash[]): string[] {
+function logArgs(query: GraphQuery, stashes: Stash[]): string[] {
   const args = [
     'log',
     `--max-count=${query.limit + 1}`,
@@ -465,7 +447,7 @@ export function logArgs(query: GraphQuery, stashes: Stash[]): string[] {
  * exclusion emporte les ancêtres, et le parent du commit d'index est le commit sur
  * lequel la remise a été faite — l'histoire entière disparaissait avec lui.
  */
-export async function stashInternals(cwd: string, stashes: Stash[]): Promise<string[]> {
+async function stashInternals(cwd: string, stashes: Stash[]): Promise<string[]> {
   const internals: string[] = []
   for (const stash of stashes) {
     try {
@@ -487,21 +469,9 @@ export async function stashInternals(cwd: string, stashes: Stash[]): Promise<str
  */
 export async function worktreeBranches(cwd: string): Promise<Map<string, string>> {
   const byBranch = new Map<string, string>()
-  try {
-    const raw = await git(cwd, ['worktree', 'list', '--porcelain'])
-    let path: string | null = null
-    let seen = 0
-    for (const line of raw.split('\n')) {
-      if (line.startsWith('worktree ')) {
-        seen += 1
-        // Le premier bloc est le dépôt principal : on le laisse de côté.
-        path = seen === 1 ? null : line.slice('worktree '.length)
-      } else if (line.startsWith('branch ') && path) {
-        byBranch.set(line.slice('branch refs/heads/'.length), path)
-      }
-    }
-  } catch {
-    // Pas de worktree, ou un git trop vieux : la section reste vide, pas absente.
+  // Pas de worktree, ou un git trop vieux : la section reste vide, pas absente.
+  for (const entry of await listWorktrees(cwd)) {
+    if (!entry.main && entry.branch) byBranch.set(entry.branch, entry.path)
   }
   return byBranch
 }
@@ -849,7 +819,7 @@ export interface BlameRow {
  * régulière sur un fichier de mille lignes est exactement le genre de chose qui marche
  * jusqu'au premier nom d'auteur contenant une parenthèse.
  */
-export function parseBlame(raw: string): BlameRow[] {
+function parseBlame(raw: string): BlameRow[] {
   const rows: BlameRow[] = []
   const authors = new Map<string, { author: string; ts: number }>()
   let hash = ''

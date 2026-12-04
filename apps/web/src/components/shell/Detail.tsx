@@ -9,10 +9,15 @@ interface DetailProps {
   onClose: () => void
   /** Nom accessible du tiroir. */
   label: string
-  title: ReactNode
+  /**
+   * Sans titre, le contenu porte lui-même sa tête — la fiche d'une carte, avec ses
+   * gestes : le tiroir n'en pose pas, et la pile non plus. C'est alors au contenu
+   * d'offrir le retour (`back`) ou la fermeture.
+   */
+  title?: ReactNode
   subtitle?: ReactNode
-  /** Le nom de l'onglet du panneau où l'on revient : « ‹ Actions ». */
-  back: string
+  /** Le nom de l'onglet du panneau où l'on revient : « ‹ Actions ». Requis avec `title`. */
+  back?: string
   width?: DrawerWidth
   children: ReactNode
 }
@@ -35,6 +40,7 @@ export function Detail({ open, onClose, label, title, subtitle, back, width, chi
       </Drawer>
     )
   }
+  if (!title) return open ? <StackedDetail onClose={onClose}>{children}</StackedDetail> : null
   return open ? <StackedDetail onClose={onClose} title={title} subtitle={subtitle} back={back}>{children}</StackedDetail> : null
 }
 
@@ -43,7 +49,7 @@ function StackedDetail({ onClose, title, subtitle, back, children }: Pick<Detail
   useEscapeLayer(true, onClose, frame)
   return (
     <div ref={frame} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <StackHeader back={back} onBack={onClose} title={title} meta={subtitle} />
+      {title && back ? <StackHeader back={back} onBack={onClose} title={title} meta={subtitle} /> : null}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </div>
   )

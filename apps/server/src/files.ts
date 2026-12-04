@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process'
 import { readdir } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
-import { promisify } from 'node:util'
+import { git } from './git/exec.js'
 import { subsequenceGaps } from './subsequence.js'
-
-const exec = promisify(execFile)
+import type { FileMatchDto } from '@solera/protocol'
 
 /**
  * Recherche de fichiers dans le répertoire de travail, pour l'autocomplétion des
@@ -28,11 +26,7 @@ const MAX_SCANNED_ENTRIES = 20_000
  */
 const SKIPPED = new Set(['.git', 'node_modules', 'dist', '.venv'])
 
-export interface FileMatch {
-  /** Chemin relatif au répertoire de travail, tel qu'il s'écrit dans un message. */
-  path: string
-  name: string
-}
+export type FileMatch = FileMatchDto
 
 /**
  * Fichiers suivis par git, dossiers ignorés exclus.
@@ -42,12 +36,12 @@ export interface FileMatch {
  */
 async function gitFiles(cwd: string): Promise<string[] | null> {
   try {
-    const { stdout } = await exec(
-      'git',
+    const stdout = await git(
+      cwd,
       ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
       // Un dossier non ignoré de plusieurs millions de fichiers ferait attendre la
       // saisie indéfiniment : passé ce délai, le parcours borné prend le relais.
-      { cwd, maxBuffer: 32 * 1024 * 1024, timeout: 10_000 },
+      { timeout: 10_000 },
     )
     return stdout.split('\0').filter((entry) => entry.length > 0)
   } catch {

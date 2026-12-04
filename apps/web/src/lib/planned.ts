@@ -2,11 +2,9 @@ import type { ProjectDto } from '@solera/protocol'
 import {
   DUES,
   actionState,
-  ago,
   byNextRun,
   dueOf,
   healthOf,
-  inShort,
   reviewReason,
   scheduleTargetOf,
   verdictRuns,
@@ -17,6 +15,7 @@ import {
   type UnifiedRun,
   type What,
 } from './automations'
+import { formatAge, formatIn } from './format'
 import type { ScheduleTarget } from './schedules'
 import { pluralOf } from './i18n'
 
@@ -206,7 +205,7 @@ function lastWords(item: Automation, now: number, t: Translate): { text: string;
   const last = verdictRuns(item.runs)[0]
   if (!last) return { text: t('planned.tile.never'), failed: false }
   const failed = last.status !== 'succeeded'
-  return { text: t(failed ? 'planned.tile.lastFail' : 'planned.tile.lastOk', { ago: ago(last.startedAt, now, t) }), failed }
+  return { text: t(failed ? 'planned.tile.lastFail' : 'planned.tile.lastOk', { ago: formatAge(last.startedAt, now, t) }), failed }
 }
 
 /** L'état d'une tâche planifiée en une phrase : ce qui vient, puis ce qui s'est passé. */
@@ -218,7 +217,7 @@ export function plannedState(item: PlannedItem, now: number, t: Translate): { to
   if (!item.schedule) return { tone: 'idle', text: t('planned.tile.demand', { last: last.text }) }
   if (!item.schedule.enabled) return { tone: 'idle', text: t('planned.tile.paused', { last: last.text }) }
   const { nextRunAt } = item.schedule
-  const next = nextRunAt === null ? t('planned.tile.noNext') : t('planned.tile.next', { when: inShort(nextRunAt, now, t) })
+  const next = nextRunAt === null ? t('planned.tile.noNext') : t('planned.tile.next', { when: formatIn(nextRunAt - now, t) })
   return { tone: last.failed ? 'fail' : 'idle', text: t('planned.tile.upcoming', { next, last: last.text }) }
 }
 

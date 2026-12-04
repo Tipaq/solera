@@ -1,13 +1,13 @@
-import { GitBranch, Loader } from 'lucide-react'
+import { GitBranch } from 'lucide-react'
 import { useMemo } from 'react'
 import type { CompareDto } from '@solera/protocol'
-import { Banner } from '@solera/ui'
+import { Banner, EmptyLine, InlineLoading } from '@solera/ui'
 import { parseUnifiedDiff } from '../../lib/diff'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCompare } from '../../lib/worktrees'
-import { FileDiff, SectionTitle } from '../panel/diff-parts'
+import { FileDiff, DiffSectionTitle } from '../panel/diff-parts'
 import { Drawer } from '../shell/Drawer'
-import { Drift } from './Drift'
+import { DriftSigns } from './DriftSigns'
 
 /**
  * Le tiroir « Diff avec la base » d'une branche sans arbre (T-13.2, carte #169) : ce
@@ -46,7 +46,7 @@ export function BranchDiffDrawer({
             <span className="truncate">{branch}</span>
           </span>
           {base ? <span>{t('code.compare.against', { base })}</span> : null}
-          {data ? <Drift ahead={data.ahead} behind={data.behind} dirty={0} conflicts={false} /> : null}
+          {data ? <DriftSigns ahead={data.ahead} behind={data.behind} zeros /> : null}
         </>
       }
     >
@@ -75,10 +75,7 @@ function BranchDiffBody({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pb-safe">
       {pending && !error ? (
-        <p className="flex items-center gap-1.5 px-5 py-3 text-xs text-ink-faint">
-          <Loader size={11} className="animate-spin" />
-          {t('code.compare.loading')}
-        </p>
+        <InlineLoading className="px-5 py-3">{t('code.compare.loading')}</InlineLoading>
       ) : null}
 
       {error ? (
@@ -88,13 +85,13 @@ function BranchDiffBody({
       ) : null}
 
       {data && data.files.length === 0 ? (
-        <p className="px-5 py-3 text-sm text-ink-soft">{t('code.compare.empty', { base: base ?? '' })}</p>
+        <EmptyLine className="px-5 py-3">{t('code.compare.empty', { base: base ?? '' })}</EmptyLine>
       ) : null}
 
       {data && data.files.length > 0 ? (
-        <SectionTitle>
+        <DiffSectionTitle>
           {t(`code.compare.files.${pluralOf(data.files.length)}`, { count: data.files.length, added, removed })}
-        </SectionTitle>
+        </DiffSectionTitle>
       ) : null}
 
       {/* Sans `onOpenFile` : le fichier du disque n'est pas celui de la branche. */}

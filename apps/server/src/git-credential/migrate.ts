@@ -59,7 +59,7 @@ type Entry = { kind: 'current' } | { kind: 'legacy'; ownerId: string } | { kind:
  * serveur de test, avec son propre répertoire de données, peut enregistrer le même dépôt
  * que le daemon, et ne doit pas lui détourner son helper.
  */
-function classify(value: string, paths: Pick<Paths, 'data' | 'database'>): Entry {
+function classify(value: string, paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>): Entry {
   if (!value.startsWith('!')) return { kind: 'other' }
   const words = splitQuotedWords(value.slice(1))
   if (!words || words.length < 2) return { kind: 'other' }
@@ -81,7 +81,7 @@ function classify(value: string, paths: Pick<Paths, 'data' | 'database'>): Entry
  * 0fd5b4e : sans elle, le trousseau de macOS répond avant Solera. Deux entrées devenues
  * identiques n'en font plus qu'une.
  */
-export function upgradeHelperList(values: string[], paths: Pick<Paths, 'data' | 'database'>): string[] | null {
+export function upgradeHelperList(values: string[], paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>): string[] | null {
   const entries = values.map((value) => classify(value, paths))
   if (!entries.some((entry) => entry.kind === 'legacy')) return null
 
@@ -113,7 +113,7 @@ export function upgradeHelperList(values: string[], paths: Pick<Paths, 'data' | 
  */
 export async function upgradeCredentialHelpers(
   workspaces: Iterable<string>,
-  paths: Pick<Paths, 'data' | 'database'>,
+  paths: Pick<Paths, 'bin' | 'database' | 'secretKey'>,
 ): Promise<string[]> {
   const upgraded: string[] = []
   for (const cwd of new Set(workspaces)) {

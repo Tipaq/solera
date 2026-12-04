@@ -18,10 +18,10 @@ import {
   resolveInstructionsMode,
   writeInstructions,
 } from '../../instructions/store.js'
+import { requireVisibleProject } from '../../projects/scope.js'
 import type { AppContext } from '../context.js'
-import { forbidden, notFound } from '../errors.js'
+import { forbidden } from '../errors.js'
 import { requireUser } from '../require-user.js'
-import { visibleProject } from '../../projects/scope.js'
 
 /**
  * SOLERA.md, édité depuis l'interface.
@@ -35,12 +35,6 @@ import { visibleProject } from '../../projects/scope.js'
  * ouverte garde la version qu'elle a reçue jusqu'à sa prochaine compaction.
  */
 export function registerInstructionRoutes(app: FastifyInstance, ctx: AppContext): void {
-  const requireProject = (projectId: string, user: UserRow): ProjectRow => {
-    const project = visibleProject(ctx, projectId, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
-    return project
-  }
-
   const assertOwner = (project: ProjectRow, user: UserRow): void => {
     if (project.ownerId !== user.id) {
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
@@ -87,7 +81,7 @@ export function registerInstructionRoutes(app: FastifyInstance, ctx: AppContext)
 
   app.get('/api/projects/:id/instructions', async (request): Promise<ProjectInstructionsDto> => {
     const user = requireUser(request)
-    const project = requireProject((request.params as { id: string }).id, user)
+    const project = requireVisibleProject(ctx.db, (request.params as { id: string }).id, user.id)
     return projectDto(project, user)
   })
 
@@ -99,7 +93,7 @@ export function registerInstructionRoutes(app: FastifyInstance, ctx: AppContext)
    */
   app.patch('/api/projects/:id/instructions', async (request): Promise<ProjectInstructionsDto> => {
     const user = requireUser(request)
-    let project = requireProject((request.params as { id: string }).id, user)
+    let project = requireVisibleProject(ctx.db, (request.params as { id: string }).id, user.id)
     assertOwner(project, user)
     const body = updateProjectInstructionsBodySchema.parse(request.body)
 
@@ -123,7 +117,7 @@ export function registerInstructionRoutes(app: FastifyInstance, ctx: AppContext)
     '/api/projects/:id/instructions/repo-file',
     async (request): Promise<RepoInstructionFileDto> => {
       const user = requireUser(request)
-      const project = requireProject((request.params as { id: string }).id, user)
+      const project = requireVisibleProject(ctx.db, (request.params as { id: string }).id, user.id)
       assertOwner(project, user)
       const body = writeRepoInstructionsBodySchema.parse(request.body)
       await writeFile(join(project.workspacePath, body.path), body.content, 'utf8')

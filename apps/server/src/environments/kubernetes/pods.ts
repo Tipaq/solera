@@ -5,15 +5,16 @@ import { mkdir, readdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import type { ExecutionEnvironment, ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_CONFINED_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
-import { containerHomes, managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
+import { managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
 import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import { ProjectStartups, type ProjectContainers } from '../project-containers.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
 import type { ConfinementScope } from '../confined/plan.js'
 import { ephemeralPlan } from '../devcontainer/ephemeral.js'
@@ -151,8 +152,6 @@ const START_TIMEOUT_MS = 10 * 60 * 1000
  */
 const SERVICES_SETTLE_MS = 3_000
 const SERVICES_TIMEOUT_MS = 2 * 60 * 1000
-/** Ce qu'on garde du journal d'un démarrage. */
-const JOURNAL_LINES = 400
 /** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
 const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPull', 'CreateContainerConfigError', 'CreateContainerError', 'CrashLoopBackOff'])
 
@@ -168,11 +167,8 @@ const PULL_HINT = 'Check that the CI workflow has pushed it, and that its ghcr p
  * Solera démarre le pod à la première session ou au premier terminal qui en a besoin,
  * et ne l'arrête jamais de lui-même. Un serveur redémarré retrouve le sien par son nom.
  */
-export class PodEnvironments {
-  private readonly running = new Map<string, RunningPod>()
-  private readonly starting = new Map<string, Promise<RunningPod>>()
-  private readonly journals = new Map<string, string[]>()
-  private readonly failures = new Map<string, string>()
+export class PodEnvironments implements ProjectContainers {
+  private readonly startups = new ProjectStartups<RunningPod>()
   /** Les homes de CLI que le pod d'un projet monte, par utilisateur. */
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
@@ -186,7 +182,7 @@ export class PodEnvironments {
     private readonly settings: PodSettings,
     private readonly paths: Paths,
   ) {
-    this.agents = new ContainerAgents(join(paths.data, 'container-agents'))
+    this.agents = new ContainerAgents(paths.containerAgents)
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
   }
 
@@ -284,10 +280,19 @@ export class PodEnvironments {
   }
 
   /**
-   * Le pod d'une session ou d'un terminal confiné (#312), à démarrer par son `open` : sur
-   * l'image du dev container du projet, ou celle de Solera pour l'hôte confiné.
+   * Le pod d'une session ou d'un terminal confiné dans le dev container (#312), à
+   * démarrer par son `open` : sur l'image du dev container du projet.
    */
-  ephemeral(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
+  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
+    return this.confinedPod(DEVCONTAINER_CONFINED_ENVIRONMENT, project, scope, agent)
+  }
+
+  /** Le pod d'une session ou d'un terminal confiné sur l'hôte (#312), sur l'image de Solera. */
+  hostConfined(project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
+    return this.confinedPod(HOST_CONFINED_ENVIRONMENT, project, scope, agent)
+  }
+
+  private confinedPod(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
     return new EphemeralPod(this.ephemeralLauncher, {
       environment,
       project,
@@ -317,21 +322,17 @@ export class PodEnvironments {
 
   /** Le fournisseur d'un projet dont le pod a été préparé. */
   provider(projectId: string): PodEnvironment {
-    const pod = this.running.get(projectId)
+    const pod = this.startups.get(projectId)
     if (!pod) throw new Error(`The pod of project ${projectId} has not been started.`)
     return new PodEnvironment(pod, this.api)
   }
 
   status(projectId: string): { starting: boolean; podName: string | null; failure: string | null } {
-    return {
-      starting: this.starting.has(projectId),
-      podName: this.running.get(projectId)?.name ?? null,
-      failure: this.failures.get(projectId) ?? null,
-    }
+    return { ...this.startups.status(projectId), podName: this.startups.get(projectId)?.name ?? null }
   }
 
   startupLog(projectId: string): string[] {
-    return this.journals.get(projectId) ?? []
+    return this.startups.startupLog(projectId)
   }
 
   /** Les pods de cette instance dans le namespace, tels que l'API les décrit. */
@@ -347,7 +348,7 @@ export class PodEnvironments {
    * pod supprimé sous lui.
    */
   async stop(projectId: string): Promise<void> {
-    if (this.starting.has(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
+    if (this.startups.isStarting(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
     this.forget(projectId)
     await this.delete(this.podName(projectId))
   }
@@ -357,14 +358,11 @@ export class PodEnvironments {
    * nouvelle image ou un nouvel utilisateur. Long, suivi dans Services.
    */
   restart(project: Project): Promise<RunningPod> {
-    if (this.starting.has(project.id)) return Promise.reject(new ContainerRefusal('devcontainer_failed', 'This pod is already starting.'))
-    const pending = (async () => {
+    return this.startups.replace(project.id, 'This pod is already starting.', async () => {
       this.forget(project.id)
       await this.delete(this.podName(project.id))
       return this.start(project, () => undefined, undefined)
-    })().finally(() => this.starting.delete(project.id))
-    this.starting.set(project.id, pending)
-    return pending
+    })
   }
 
   /**
@@ -397,19 +395,16 @@ export class PodEnvironments {
    * est recréé. Refusé pendant un démarrage, comme l'arrêt.
    */
   resetServiceData(project: Project): Promise<RunningPod> {
-    if (this.starting.has(project.id)) return Promise.reject(new ContainerRefusal('devcontainer_failed', 'This pod is starting: reset its data once it has started.'))
-    const pending = (async () => {
+    return this.startups.replace(project.id, 'This pod is starting: reset its data once it has started.', async () => {
       this.forget(project.id)
       await this.eraseServiceData(project.id)
       return this.start(project, () => undefined, undefined)
-    })().finally(() => this.starting.delete(project.id))
-    this.starting.set(project.id, pending)
-    return pending
+    })
   }
 
   /** Un projet supprimé : son pod s'arrête, et les données de ses services partent avec lui. */
   async removeProject(projectId: string): Promise<void> {
-    await this.starting.get(projectId)?.catch(() => undefined)
+    await this.startups.settled(projectId)
     this.forget(projectId)
     await this.eraseServiceData(projectId)
   }
@@ -421,8 +416,7 @@ export class PodEnvironments {
 
   forget(projectId: string): void {
     this.previews?.unwatch(projectId)
-    this.running.delete(projectId)
-    this.failures.delete(projectId)
+    this.startups.forget(projectId)
   }
 
   /** La fin de la sortie du conteneur. */
@@ -452,38 +446,22 @@ export class PodEnvironments {
     return { memoryBytes: memory?.workingSet ?? null, memoryLimitBytes: memory?.limit ?? null, tcp }
   }
 
-  private async ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
-    const known = this.running.get(project.id)
-    if (known && podReady(await this.get(known.name))) return known
-    let pending = this.starting.get(project.id)
-    if (!pending) {
-      pending = this.start(project, onLog, userId).finally(() => this.starting.delete(project.id))
-      this.starting.set(project.id, pending)
-    }
-    return pending
+  private ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    return this.startups.ensure(
+      project.id,
+      async (known) => podReady(await this.get(known.name)),
+      () => this.start(project, onLog, userId),
+    )
   }
 
-  private async start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+  private start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
     this.previews?.unwatch(project.id)
-    this.running.delete(project.id)
-    const journal: string[] = []
-    this.journals.set(project.id, journal)
-    const log = (line: string) => {
-      journal.push(line)
-      if (journal.length > JOURNAL_LINES) journal.shift()
-      onLog(line)
-    }
-    try {
-      const pod = await this.startPod(project, log, userId)
-      this.failures.delete(project.id)
-      this.running.set(project.id, pod)
-      return pod
-    } catch (err) {
-      const refusal = err instanceof ContainerRefusal ? err : new ContainerRefusal('devcontainer_failed', kubeMessage(err))
-      this.failures.set(project.id, refusal.message)
-      log(refusal.message)
-      throw refusal
-    }
+    return this.startups.journaled(
+      project.id,
+      onLog,
+      (log) => this.startPod(project, log, userId),
+      (err) => (err instanceof ContainerRefusal ? err : new ContainerRefusal('devcontainer_failed', kubeMessage(err))),
+    )
   }
 
   /** Le `devcontainer.json` du projet, lu, et ce qu'un pod en prend. Lève s'il manque ou ne se lit pas. */
@@ -890,7 +868,7 @@ export class PodEnvironments {
     const writable = [
       join(this.paths.worktrees, project.id),
       join(this.paths.memory, 'projects', project.id),
-      ...homes.map((userId) => join(containerHomes(this.paths), userId)),
+      ...homes.map((userId) => join(this.paths.containerHomes, userId)),
     ]
     const readOnly = [this.paths.attachments, this.paths.skillLibrary]
     for (const dir of [...writable, ...readOnly, this.agents.root]) await mkdir(dir, { recursive: true })
@@ -908,7 +886,7 @@ export class PodEnvironments {
 
   /** Les utilisateurs dont le pod monte le home de CLI : ceux qui en ont un, et celui qui le démarre. */
   private async homesFor(userId: string | undefined): Promise<string[]> {
-    const existing = await readdir(containerHomes(this.paths)).catch(() => [] as string[])
+    const existing = await readdir(this.paths.containerHomes).catch(() => [] as string[])
     return [...new Set([...existing.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)), ...(userId ? [userId] : [])])]
   }
 

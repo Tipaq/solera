@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ContentReplaceDto, ContentSearchDto } from '@solera/protocol'
 import { api } from './api'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
+import { queryKeys } from './query-keys'
 
 /**
  * Critères de la vue *Recherche*, tels qu'ils voyagent jusqu'au serveur.
@@ -48,7 +49,7 @@ function params(criteria: SearchCriteria): string {
 export function useContentSearch(scope: WorkspaceScope, criteria: SearchCriteria) {
   const enabled = criteria.query.length > 0
   return useQuery({
-    queryKey: ['content-search', scope, criteria],
+    queryKey: queryKeys.contentSearch(scope, criteria),
     queryFn: () => api.get<ContentSearchDto>(`${workspaceApiBase(scope)}/search/content?${params(criteria)}`),
     enabled,
     staleTime: 10_000,

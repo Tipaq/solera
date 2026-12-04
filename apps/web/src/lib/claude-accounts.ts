@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ClaudeAccount, ClaudeAccountListDto, ClaudeLoginStatusDto } from '@solera/protocol'
-import { AGENT_AUTH_KEY } from './agents'
 import { api } from './api'
 import { translateError } from './i18n'
+import { queryKeys } from './query-keys'
 
 /**
  * Comptes Claude supplémentaires du compte courant.
@@ -41,7 +41,7 @@ export function useUpdateClaudeAccount() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY })
       // Une consommation lue sous l'ancien jeton ne décrit plus forcément le même compte.
-      void queryClient.invalidateQueries({ queryKey: ['usage'] })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.usage.all })
     },
   })
 }
@@ -92,9 +92,9 @@ export function useClaudeLoginStatus(loginId: string | null) {
       // transmettre : le compte créé doit apparaître dans la liste sans recharger.
       if (status.state === 'done') {
         void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY })
-        void queryClient.invalidateQueries({ queryKey: ['usage'] })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.usage.all })
         // La connexion du CLI lui-même : le serveur l'a déjà relue, la carte doit suivre.
-        if (status.purpose === 'cli') void queryClient.invalidateQueries({ queryKey: AGENT_AUTH_KEY })
+        if (status.purpose === 'cli') void queryClient.invalidateQueries({ queryKey: queryKeys.agents.auth })
       }
       return status
     },
@@ -115,7 +115,7 @@ export function useSubmitClaudeLoginCode(loginId: string | null) {
     onSuccess: (status) => {
       queryClient.setQueryData(loginKey(loginId ?? ''), status)
       if (status.state === 'done') void queryClient.invalidateQueries({ queryKey: ACCOUNTS_KEY })
-      if (status.state === 'done' && status.purpose === 'cli') void queryClient.invalidateQueries({ queryKey: AGENT_AUTH_KEY })
+      if (status.state === 'done' && status.purpose === 'cli') void queryClient.invalidateQueries({ queryKey: queryKeys.agents.auth })
     },
   })
 }

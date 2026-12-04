@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AwaitingRequestDto, DecisionDto, InAppNotification } from '@solera/protocol'
-import { AWAITING_KEY, openDecision } from '../../lib/decisions'
+import { openDecision } from '../../lib/decisions'
 import { dismissToast, pushToast } from '../../lib/toasts'
+import { queryKeys } from '../../lib/query-keys'
 
 /**
  * Les décisions de démonstration du catalogue : une session qui demande, une réponse
@@ -110,15 +111,6 @@ export const AWAITING: AwaitingRequestDto[] = [
   },
 ]
 
-/** De quoi faire déborder la colonne : sept demandes. */
-export const AWAITING_MANY: AwaitingRequestDto[] = [
-  ...AWAITING,
-  ...[1, 2, 3].map((n): AwaitingRequestDto => ({
-    kind: 'decision', id: `extra-${n}`, conversationId: `c-extra-${n}`, projectId: 'p1', conversationTitle: `Tâche de nuit ${n}`,
-    question: `Question ${n} d'une tâche planifiée de nuit`, worktreeBranch: null, expiresAt: now + (n + 2) * HOUR, createdAt: now - n * HOUR,
-  })),
-]
-
 export const DECISION_TOAST: InAppNotification = {
   kind: 'decision',
   decisionId: PENDING.id,
@@ -161,8 +153,8 @@ export function SeededDecisions({ awaiting = AWAITING, open = null, toasts = [],
 }) {
   const client = useQueryClient()
   useState(() => {
-    client.setQueryData(AWAITING_KEY, awaiting)
-    for (const decision of [...DECISIONS, WORKTREE]) client.setQueryData(['decision', decision.id], decision)
+    client.setQueryData(queryKeys.awaiting, awaiting)
+    for (const decision of [...DECISIONS, WORKTREE]) client.setQueryData(queryKeys.decision.one(decision.id), decision)
     for (const id of TOAST_IDS) dismissToast(id)
     for (const toast of toasts) pushToast(toast)
     openDecision(open)

@@ -83,12 +83,13 @@ export class WorktreeCleanup {
 
   constructor(
     private readonly db: Db,
-    dataDirectory: string,
+    /** Le registre des origines de process, `paths.processOrigins`. */
+    originsDirectory: string,
     private readonly status: WorktreeStatusService,
     private readonly terminals: TerminalManager,
     private readonly sessions: CleanupSessions,
   ) {
-    this.origins = processOrigins(dataDirectory)
+    this.origins = processOrigins(originsDirectory)
   }
 
   /**

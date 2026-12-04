@@ -5,9 +5,10 @@ import type { LibrarySkillDto } from '@solera/protocol'
 import { api } from '../../lib/api'
 import { useTranslate } from '../../lib/i18n'
 import { useApplySkillUpdate, useRefreshSkillSource, useSkillSources } from '../../lib/skill-sources'
-import { Badge, Banner, Button } from '@solera/ui'
+import { Badge, Banner, Button, Checkbox } from '@solera/ui'
 import { useSkillPermissions } from './permissions'
 import { UpdateDialog } from './UpdateDialog'
+import { queryKeys } from '../../lib/query-keys'
 
 /** Réunir la recherche, la revue et l'application sans quitter la bibliothèque. */
 export function SkillUpdates({ skills }: { skills: LibrarySkillDto[] }) {
@@ -72,7 +73,7 @@ export function SkillUpdates({ skills }: { skills: LibrarySkillDto[] }) {
         setErrors((previous) => [...previous, `${skill.name} : ${message(error)}`])
       }
     }
-    await queryClient.invalidateQueries({ queryKey: ['skill-library'] })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.skillLibrary })
     setBusy(null)
   }
 
@@ -103,15 +104,13 @@ export function SkillUpdates({ skills }: { skills: LibrarySkillDto[] }) {
       </div>
       <ul className="divide-y divide-line">
         {pending.map((skill) => <li key={skill.id} className="flex items-center gap-3 py-3">
-          <label className="flex min-h-11 w-7 shrink-0 items-center justify-center">
-            <input type="checkbox" aria-label={t('skills.batch.select', { name: skill.name })} checked={eligible(skill) && selected.has(skill.id)}
-              disabled={busy !== null || !eligible(skill)} onChange={() => setSelected((previous) => {
-                const next = new Set(previous)
-                if (next.has(skill.id)) next.delete(skill.id)
-                else next.add(skill.id)
-                return next
-              })} className="size-4 accent-accent" />
-          </label>
+          <Checkbox label={t('skills.batch.select', { name: skill.name })} checked={eligible(skill) && selected.has(skill.id)}
+            disabled={busy !== null || !eligible(skill)} onCheckedChange={() => setSelected((previous) => {
+              const next = new Set(previous)
+              if (next.has(skill.id)) next.delete(skill.id)
+              else next.add(skill.id)
+              return next
+            })} />
           <div className="min-w-0 flex-1">
             <p className="break-words text-sm font-medium">{skill.name}</p>
             <p className="break-words text-xs text-ink-faint">{skill.origin?.sourceName}</p>

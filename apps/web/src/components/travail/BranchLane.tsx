@@ -1,18 +1,20 @@
 import { ArrowUpRight, ChevronRight, Cloud, FileDiff, FolderPlus, GitBranch, GitCommitHorizontal, MessageSquarePlus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Badge, Button, cx } from '@solera/ui'
+import { Button, cx } from '@solera/ui'
+import { newSessionHref } from '../../lib/hrefs'
 import { BranchDiffDrawer } from '../code/BranchDiffDrawer'
 import { CardRef } from '../code/CardRef'
 import { BranchDot } from '../code/VerdictDot'
-import { PR_TONE, type BranchInfo } from '../../lib/code-model'
-import { shortAge } from '../../lib/dates'
+import type { BranchInfo } from '../../lib/code-model'
+import { formatAge } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { useCreateWorktree } from '../../lib/worktrees'
 import type { Gesture } from './GestureMenu'
 import { laneFrame } from './Lane'
 import { useTravailActions } from './TravailActions'
 import { errorText, useTravailNotice } from './TravailNotice'
+import { PrBadge } from '../project/PrBadge'
 
 /** Le dépôt distant d'une branche qui n'existe que là-bas. */
 const REMOTE = 'origin'
@@ -44,7 +46,7 @@ export function useBranchActions(projectId: string, branch: BranchInfo) {
   const open = async (then: 'stay' | 'session') => {
     try {
       const tree = await create.mutateAsync({ name: branch.name, baseRef: branch.remoteOnly ? `${REMOTE}/${branch.name}` : 'HEAD' })
-      if (then === 'session') navigate(`/p/${projectId}/c/new?worktree=${tree.id}`)
+      if (then === 'session') navigate(newSessionHref(projectId, { worktree: tree.id }))
       else say(t('travail.branchLane.opened', { branch: branch.name }))
     } catch (error) {
       say(errorText(error), 'critical')
@@ -98,11 +100,9 @@ export function BranchLane({ projectId, branch, anchorId, highlight = false }: {
                 ↑{branch.ahead} ↓{branch.behind ?? 0}
               </span>
             ) : null}
-            {branch.lastCommitAt !== null ? <span className="tabular-nums">{t('travail.branchLane.lastCommit', { age: shortAge(branch.lastCommitAt) })}</span> : null}
+            {branch.lastCommitAt !== null ? <span className="tabular-nums">{t('travail.branchLane.lastCommit', { age: formatAge(branch.lastCommitAt) })}</span> : null}
             {branch.pr ? (
-              <a href={branch.pr.url} target="_blank" rel="noreferrer" className="inline-flex rounded focus-visible:outline-2 focus-visible:outline-accent">
-                <Badge tone={PR_TONE[branch.pr.state]}>{t('travail.index.pr', { number: branch.pr.number, state: t(`code.pr.${branch.pr.state}`) })}</Badge>
-              </a>
+              <PrBadge pr={branch.pr} linked />
             ) : null}
             {branch.card ? <CardRef projectId={projectId} card={branch.card} /> : null}
           </div>
@@ -117,7 +117,7 @@ export function BranchLane({ projectId, branch, anchorId, highlight = false }: {
                 <GitCommitHorizontal size={13} aria-hidden className="shrink-0 text-ink-faint" />
                 <code className="shrink-0 font-mono text-xs text-ink-faint">{commit.shortHash}</code>
                 <span className="min-w-0 flex-1 truncate">{commit.title}</span>
-                <span className="shrink-0 text-xs tabular-nums text-ink-faint">{shortAge(commit.at)}</span>
+                <span className="shrink-0 text-xs tabular-nums text-ink-faint">{formatAge(commit.at)}</span>
               </li>
             ))}
           </ol>
@@ -175,7 +175,7 @@ export function MergedBranches({ branches, open: forced, anchorId }: { branches:
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-positive" />
               <span className="min-w-0 flex-1 truncate font-mono text-sm">{branchLabel(branch)}</span>
               {branch.pr ? <span className="shrink-0 text-xs text-ink-faint">{t('travail.gesture.pr', { number: branch.pr.number })}</span> : null}
-              <span className="w-16 shrink-0 text-right text-xs tabular-nums text-ink-faint">{branch.lastCommitAt !== null ? shortAge(branch.lastCommitAt) : ''}</span>
+              <span className="w-16 shrink-0 text-right text-xs tabular-nums text-ink-faint">{branch.lastCommitAt !== null ? formatAge(branch.lastCommitAt) : ''}</span>
             </li>
           ))}
         </ul>

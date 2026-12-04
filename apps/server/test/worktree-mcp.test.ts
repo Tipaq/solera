@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm'
 import { conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
 import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import type { Config } from '../src/config.js'
+import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { projectOverview } from '../src/agents/overview.js'
 import type { EnvironmentProvider } from '../src/environments/provider.js'
@@ -19,16 +19,17 @@ import type { SessionManager } from '../src/sessions/session-manager.js'
 import { linkedWorktreePaths } from '../src/worktrees/linked.js'
 import { writeProjectsDir } from '../src/settings/user-settings.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
+import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
 /**
- * Les worktrees créés par un agent : le vrai serveur MCP en sous-processus, le daemon
- * qui balaie ses demandes, un vrai dépôt.
+ * Les worktrees créés par un agent : la route MCP du serveur, le service qui traite ses
+ * demandes, un vrai dépôt.
  */
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
-function harness(t: TestContext, environment?: Pick<EnvironmentProvider, 'pathInside' | 'pathOutside'>) {
+async function harness(t: TestContext, environment?: Pick<EnvironmentProvider, 'pathInside' | 'pathOutside'>) {
   const dir = mkdtempSync(join(tmpdir(), 'solera-worktree-mcp-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -55,43 +56,30 @@ function harness(t: TestContext, environment?: Pick<EnvironmentProvider, 'pathIn
     createdAt: 1, updatedAt: Date.now(),
   }).run()
 
-  const config = { mcp: { projectFiling: true }, paths: { data: join(dir, 'data'), worktrees: join(dir, 'worktrees') } } as unknown as Config
+  const config = { mcp: { projectFiling: true }, paths: { ...dataPaths(join(dir, 'data')), worktrees: join(dir, 'worktrees') } } as unknown as Config
   const status = new WorktreeStatusService(db, new EventLog(db))
   const requests = new AgentRequests(
     { db, config }, { runnerEnvironment: () => environment, statusBus: new EventEmitter() } as unknown as SessionManager, {} as AgentRegistry, new EventLog(db), undefined, status,
   )
 
-  const rpc = async (message: object) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/mcp/solera-mcp.mjs', import.meta.url))], {
-      env: { ...process.env, SOLERA_MCP_DB: dbPath, SOLERA_MCP_PROJECT: 'project', SOLERA_MCP_CONVERSATION: 'agent', SOLERA_MCP_FILING: '1' },
-    })
-    let stdout = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }) + '\n')
-    const deadline = Date.now() + 20000
-    while (!stdout.includes('\n') && Date.now() < deadline) {
-      await requests.sweep()
-      await new Promise((done) => setTimeout(done, 50))
-    }
-    child.kill()
-    return JSON.parse(stdout).result
-  }
-  const call = async (name: string, args: object) =>
-    (await rpc({ method: 'tools/call', params: { name, arguments: args } })) as { content: { text: string }[]; isError?: boolean }
+  const { app, tokens } = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
+  const client = mcpClient(app, tokens.issue('agent', sessionScope({ conversationId: 'agent', projectId: 'project', projectFiling: true })))
+  const rpc = client.rpc
+  const call = client.call
 
   return { db, dir, repo, config, rpc, call }
 }
 
 test('les deux outils sont proposés aux sessions', async (t) => {
-  const { rpc } = harness(t)
-  const { tools } = (await rpc({ method: 'tools/list' })) as { tools: { name: string; inputSchema: { required?: string[] } }[] }
+  const { rpc } = await harness(t)
+  const { tools } = (await rpc('tools/list')) as { tools: { name: string; inputSchema: { required?: string[] } }[] }
   const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]))
   assert.deepEqual(byName.create_worktree?.inputSchema.required, ['branch'])
   assert.ok(byName.list_worktrees)
 })
 
 test('create_worktree : depuis la branche par défaut, rattaché sans toucher au cwd', async (t) => {
-  const { db, repo, config, call } = harness(t)
+  const { db, repo, config, call } = await harness(t)
 
   assert.match((await call('list_worktrees', {})).content[0]!.text, /Aucun worktree/)
 
@@ -135,7 +123,7 @@ test('create_worktree : depuis la branche par défaut, rattaché sans toucher au
 })
 
 test('create_worktree refuse un nom ou une base qui serait lu comme autre chose', async (t) => {
-  const { call } = harness(t)
+  const { call } = await harness(t)
   const missing = await call('create_worktree', {})
   assert.equal(missing.isError, true)
   assert.match(missing.content[0]!.text, /`branch` est requis/)
@@ -150,7 +138,7 @@ test('create_worktree refuse un nom ou une base qui serait lu comme autre chose'
 })
 
 test('le prompt dynamique cite les deux outils quand d’autres sessions travaillent dans le projet', async (t) => {
-  const { db } = harness(t)
+  const { db } = await harness(t)
   db.insert(conversations).values({
     id: 'other', projectId: 'project', userId: 'owner', title: 'Voisine', agent: 'codex', config: '{}', status: 'running',
     createdAt: 1, updatedAt: Date.now(),
@@ -161,7 +149,7 @@ test('le prompt dynamique cite les deux outils quand d’autres sessions travail
 
 test("create_worktree et list_worktrees rendent l'arbre tel que la session le voit (#153)", async (t) => {
   // Le conteneur d'un hôte Windows voit `C:\…` en `/mnt/c/…` : ici, tout l'hôte sous /seen.
-  const { config, call } = harness(t, {
+  const { config, call } = await harness(t, {
     pathInside: (path) => `/seen${path}`,
     pathOutside: (path) => path.replace(/^\/seen/, ''),
   })
@@ -177,7 +165,7 @@ test("create_worktree et list_worktrees rendent l'arbre tel que la session le vo
 })
 
 test("create_project lit le dossier que la session nomme sur l'hôte, et le lui rend tel qu'elle le voit (#153)", async (t) => {
-  const { db, dir, call } = harness(t, {
+  const { db, dir, call } = await harness(t, {
     pathInside: (path) => `/seen${path}`,
     pathOutside: (path) => path.replace(/^\/seen/, ''),
   })

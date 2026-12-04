@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
-import { elapsed, relativeDate } from '../../lib/dates'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import type { ProjectSummary } from '../../lib/portfolio-overview'
 import { ProjectAvatar } from '../ProjectAvatar'
+import { CardLabel } from '../cards/CardLabel'
 
 /**
  * La carte d'un projet à l'Aperçu du portefeuille (PF-10) : son nom, ce qui l'attend,
@@ -37,8 +39,7 @@ export function ProjectSummaryCard({ summary }: { summary: ProjectSummary }) {
       {milestone ? (
         <span className="flex flex-col gap-1.5">
           <span className="flex min-w-0 items-baseline gap-2 text-xs text-ink-faint">
-            <span className="tabular-nums">#{milestone.number}</span>
-            <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">{milestone.title}</span>
+            <CardLabel number={milestone.number} title={milestone.title} className="flex-1 text-sm text-ink-soft" />
           </span>
           <span
             role="progressbar"
@@ -59,14 +60,14 @@ export function ProjectSummaryCard({ summary }: { summary: ProjectSummary }) {
         <span className="text-xs text-ink-faint">{t('portfolio.card.noMilestone')}</span>
       )}
       <span className="mt-auto flex items-center gap-3 text-xs text-ink-faint tabular-nums">
-        <span>{t(pluralOf(open) === 'one' ? 'place.count.openCards.one' : 'place.count.openCards.many', { count: open })}</span>
+        <span>{t(`place.count.openCards.${pluralOf(open)}`, { count: open })}</span>
         {live > 0 ? (
           <span className="inline-flex items-center gap-1">
             <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-accent" />
             {t(`portfolio.card.sessions.${pluralOf(live)}`, { count: live })}
           </span>
         ) : null}
-        {lastAt !== null ? <span className="ml-auto">{elapsed(lastAt)}</span> : null}
+        {lastAt !== null ? <span className="ml-auto">{formatAge(lastAt)}</span> : null}
       </span>
     </Link>
   )

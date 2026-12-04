@@ -5,29 +5,13 @@ import {
   type ChatState,
   type NoticeItem,
 } from '@solera/protocol/chat-state'
-import { locale, translate } from './i18n'
+import { formatTokens } from './format'
+import { translate } from './i18n'
 
 /**
  * Le fold du journal vit dans `@solera/protocol/chat-state`, partagé avec la
  * projection du serveur. Reste ici ce qui se dit dans la langue de l'interface.
  */
-
-/** Tokens en milliers, la maille sous laquelle le chiffre n'apprend plus rien. */
-function thousands(tokens: number): string {
-  return `${Math.round(tokens / 1000)} k`
-}
-
-/**
- * Tokens au token près, groupés selon la langue.
- *
- * Distinct de `thousands` : celui-ci mesure une taille qu'on lit d'un coup d'œil, alors
- * qu'un compteur qui avance est lu deux fois de suite, et c'est l'écart entre les deux
- * lectures qui l'anime. Arrondi au millier, il affiche « 0 k » un long moment puis saute
- * à « 1 k » : le chiffre est juste, mais il ne bouge plus, donc il ne prouve plus rien.
- */
-function exactTokens(tokens: number): string {
-  return tokens.toLocaleString(locale())
-}
 
 /**
  * Ce que la compaction a réellement libéré, dans la limite de ce que le CLI en dit :
@@ -36,11 +20,11 @@ function exactTokens(tokens: number): string {
 function describeCompaction(preTokens: number | null, postTokens: number | null): string {
   if (preTokens === null) return translate('activity.compaction.done')
   if (postTokens === null) {
-    return translate('activity.compaction.doneWithPre', { tokens: thousands(preTokens) })
+    return translate('activity.compaction.doneWithPre', { tokens: formatTokens(preTokens, { style: 'compact' }) })
   }
   return translate('activity.compaction.doneWithBoth', {
-    pre: thousands(preTokens),
-    post: thousands(postTokens),
+    pre: formatTokens(preTokens, { style: 'compact' }),
+    post: formatTokens(postTokens, { style: 'compact' }),
   })
 }
 
@@ -58,7 +42,7 @@ export function describeActivity(state: ChatState): string | null {
   // La taille annoncée est celle d'avant, la seule connue tant qu'elle n'est pas finie.
   if (state.compacting) {
     return state.context
-      ? translate('activity.compacting.tokens', { tokens: thousands(state.context.usedTokens) })
+      ? translate('activity.compacting.tokens', { tokens: formatTokens(state.context.usedTokens, { style: 'compact' }) })
       : translate('activity.compacting')
   }
   if (!state.turnRunning) return null
@@ -67,7 +51,7 @@ export function describeActivity(state: ChatState): string | null {
   // une réflexion en cours, et il en dit plus que le « Réflexion » nu déduit d'un outil
   // déjà rendu. C'est aussi le seul signe de vie quand le modèle cache son texte.
   if (state.thinkingTokens !== null) {
-    return translate('activity.thinking.tokens', { tokens: exactTokens(state.thinkingTokens) })
+    return translate('activity.thinking.tokens', { tokens: formatTokens(state.thinkingTokens, { style: 'exact' }) })
   }
 
   return activityOf(state.items, null)

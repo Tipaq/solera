@@ -1,4 +1,3 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import {
   BookOpen,
   CalendarClock,
@@ -6,7 +5,6 @@ import {
   ExternalLink,
   File,
   FolderOpen,
-  Loader,
   MessageSquare,
   MessagesSquare,
   PanelRight,
@@ -14,7 +12,6 @@ import {
   Plug,
   Plus,
   RotateCw,
-  Search,
   Settings,
   ShieldQuestion,
   Square,
@@ -26,18 +23,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocation, useNavigate } from 'react-router-dom'
 import { SEARCH_MIN_QUERY, type ConversationDto, type FuzzyField, type ProjectActionDto } from '@solera/protocol'
 import { actionView, describeActionState, useActions, useRunAction } from '../lib/actions'
+import { cardHref } from '../lib/card-refs'
 import { useCardSearch } from '../lib/cards'
 import { conversationPath } from '../lib/conversation-route'
 import { useAllConversations } from '../lib/conversations'
-import { useTranslate, type MessageKey } from '../lib/i18n'
+import { newSessionHref } from '../lib/hrefs'
+import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useInstance } from '../lib/instance'
+import { newActionHref, projectActionsHref } from '../lib/portfolio-actions'
 import { useProjects } from '../lib/projects'
 import { describeTransport, useMcpServers } from '../lib/mcp'
 import { fileFields, rankByFields, usePaletteCatalog, usePaletteFiles } from '../lib/palette'
 import { splitExcerpt, useMessageSearch } from '../lib/search'
 import { useSchedules } from '../lib/schedules'
 import { sessionsHref } from '../lib/sessions-view'
-import { NEW_PARAM } from '../lib/place'
 import { useCurrentUser } from '../lib/session'
 import { openSettings } from '../lib/settings-dialog'
 import { openTab } from '../lib/editor-tabs'
@@ -45,7 +44,9 @@ import { openPanelOnArrival, setPanelOpen, setPanelTab, showTerminal, type Panel
 import { projectScope } from '../lib/workspace-scope'
 import { visibleSections } from './settings/sections'
 import { AgentIcon } from './AgentIcon'
-import { IconButton, cx } from '@solera/ui'
+import { cx, EmptyLine, IconButton, Modal, Spinner } from '@solera/ui'
+import { SearchLine } from './SearchLine'
+import { splitPath } from '../lib/paths'
 
 /**
  * La palette : chercher, et lancer ce qui ne tient nulle part ailleurs.
@@ -225,7 +226,7 @@ export function CommandPalette({
         label: t('palette.action.newConversation'),
         // Sans projet sous les yeux, c'est un fil libre : il n'appartient à rien, et
         // c'est le défaut depuis la carte #14. Plus besoin de retomber sur l'accueil.
-        run: () => go(projectId ? `/p/${projectId}/c/new` : '/c/new'),
+        run: () => go(newSessionHref(projectId)),
       },
       {
         key: 'cmd-new-project',
@@ -258,7 +259,7 @@ export function CommandPalette({
         icon: <CalendarPlus size={14} />,
         label: t('palette.action.schedule'),
         // L'onglet Actions s'ouvre sur le choix de ce qu'on planifie.
-        run: () => go(`/p/${projectId}/actions?${NEW_PARAM}=planifier`),
+        run: () => go(newActionHref(projectId, 'schedule')),
       })
       entries.push({
         key: 'cmd-board',
@@ -381,7 +382,7 @@ export function CommandPalette({
               {
                 key: 'c-all-results',
                 icon: <MessagesSquare size={14} />,
-                label: t('palette.sessions.results', { count: group.total }),
+                label: t(`palette.sessions.results.${pluralOf(group.total)}`, { count: group.total }),
                 run: () => go(sessionsHref({ search: term })),
               },
             ],
@@ -411,7 +412,7 @@ export function CommandPalette({
         icon: <SquareKanban size={14} />,
         label: `#${card.number} ${card.title}`,
         meta: projectNames.get(card.projectId),
-        run: () => go(`/p/${card.projectId}/board?carte=${card.number}`),
+        run: () => go(cardHref(card.projectId, card.number)),
       }))
 
     /**
@@ -465,12 +466,12 @@ export function CommandPalette({
         (file) => fileFields(file.path, file.name),
         (file) => (file.projectId === projectId ? 0.5 : 0),
       ).map((file) => {
-        const slash = file.path.lastIndexOf('/')
+        const { dir, name } = splitPath(file.path)
         return {
           key: `f-${file.projectId}-${file.path}`,
           icon: <File size={14} />,
-          label: file.path.slice(slash + 1),
-          meta: slash > 0 ? `${file.name} · ${file.path.slice(0, slash)}` : file.name,
+          label: name,
+          meta: dir ? `${file.name} · ${dir}` : file.name,
           run: () => openFile(file.projectId, file.path),
         }
       })
@@ -584,7 +585,7 @@ export function CommandPalette({
       label: task.name,
       // Une tâche sans projet ne se lit que sur la page Planifiées, qui les porte toutes.
       meta: task.projectId ? projectNames.get(task.projectId) : t('destination.none'),
-      run: () => go(task.projectId ? `/p/${task.projectId}/actions` : '/schedules'),
+      run: () => go(task.projectId ? projectActionsHref(task.projectId) : '/schedules'),
     }))
 
     // Un skill global n'a pas de projet ; celui d'un projet qu'on ne voit plus (archivé
@@ -731,37 +732,35 @@ export function CommandPalette({
   let cursor = -1
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className={cx(
-            'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
-            'inset-0 border-0',
-            'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(38rem,92vw)]',
-            'sm:-translate-x-1/2 sm:rounded-xl sm:border',
-          )}
-          onKeyDown={onKeyDown}
-        >
-          {/* Le titre nomme le dialogue à lui seul : un `aria-label` en plus ne
-              servirait à rien, `aria-labelledby` l'emporte sur lui. */}
-          <Dialog.Title className="sr-only">{t('search.title')}</Dialog.Title>
-
-          <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-safe">
-            <Search size={16} className="shrink-0 text-ink-faint" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setExpanded(null)
-              }}
-              placeholder={t('palette.placeholder')}
-              className="h-12 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
-            />
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      // Le titre nomme le dialogue à lui seul : un `aria-label` en plus ne servirait à
+      // rien, `aria-labelledby` l'emporte sur lui.
+      title={t('search.title')}
+      aria-describedby={undefined}
+      className={cx(
+        'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
+        'inset-0 border-0',
+        'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(38rem,92vw)]',
+        'sm:-translate-x-1/2 sm:rounded-xl sm:border',
+      )}
+      onKeyDown={onKeyDown}
+    >
+      <SearchLine
+        autoFocus
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value)
+          setExpanded(null)
+        }}
+        label={t('search.title')}
+        placeholder={t('palette.placeholder')}
+        className="pt-safe"
+        trailing={
+          <>
             {(searching && isFetching) || (fileTerm && filesFetching) ? (
-              <Loader size={16} className="shrink-0 animate-spin text-ink-faint" />
+              <Spinner size={16} tone="faint" />
             ) : null}
 
             {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
@@ -770,67 +769,67 @@ export function CommandPalette({
             <IconButton label={t('search.close')} className="sm:hidden" onClick={close}>
               <X size={16} />
             </IconButton>
-          </div>
+          </>
+        }
+      />
 
-          <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-safe">
-            {groups.map((group) => (
-              <div key={group.id} className="mb-1">
-                <div className="flex items-baseline gap-2 px-2.5 pt-1.5 pb-1">
-                  <p className="flex-1 text-meta font-semibold tracking-wide text-ink-faint uppercase">
-                    {group.label}
-                  </p>
-                  {group.total > group.items.length ? (
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(group.id)}
-                      className="text-meta text-ink-faint hover:text-ink"
-                    >
-                      {t('palette.more', { count: group.total - group.items.length })}
-                    </button>
-                  ) : null}
-                </div>
-                {group.items.map((item) => {
-                  cursor += 1
-                  const index = cursor
-                  return (
-                    <Row
-                      key={item.key}
-                      item={item}
-                      activeRow={active === index}
-                      onHover={() => setActive(index)}
-                    />
-                  )
-                })}
-              </div>
-            ))}
-
-            {items.length === 0 ? (
-              <p className="px-2.5 py-6 text-center text-sm text-ink-faint">
-                {term.length > 0 && !searching && prefix?.family !== 'files'
-                    ? t('search.empty.moreChars', { count: SEARCH_MIN_QUERY - term.length })
-                    : t('search.empty.none')}
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-safe">
+        {groups.map((group) => (
+          <div key={group.id} className="mb-1">
+            <div className="flex items-baseline gap-2 px-2.5 pt-1.5 pb-1">
+              <p className="flex-1 text-meta font-semibold tracking-wide text-ink-faint uppercase">
+                {group.label}
               </p>
-            ) : null}
+              {group.total > group.items.length ? (
+                <button
+                  type="button"
+                  onClick={() => setExpanded(group.id)}
+                  className="text-meta text-ink-faint hover:text-ink"
+                >
+                  {t('palette.more', { count: group.total - group.items.length })}
+                </button>
+              ) : null}
+            </div>
+            {group.items.map((item) => {
+              cursor += 1
+              const index = cursor
+              return (
+                <Row
+                  key={item.key}
+                  item={item}
+                  activeRow={active === index}
+                  onHover={() => setActive(index)}
+                />
+              )
+            })}
           </div>
+        ))}
 
-          {/* Un raccourci qu'on ne lit nulle part n'existe pas : les quatre préfixes
-              sont rappelés là où l'œil revient après avoir lu les résultats. */}
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 pb-safe">
-            {PREFIXES.map((entry) => (
-              <button
-                key={entry.char}
-                type="button"
-                onClick={() => setQuery(entry.char)}
-                className="flex items-center gap-1.5 text-meta text-ink-faint hover:text-ink"
-              >
-                <kbd className="rounded border border-line px-1 font-mono">{entry.char}</kbd>
-                {t(entry.labelKey)}
-              </button>
-            ))}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        {items.length === 0 ? (
+          <EmptyLine className="justify-center px-2.5 py-6">
+            {term.length > 0 && !searching && prefix?.family !== 'files'
+                ? t(`search.empty.moreChars.${pluralOf(SEARCH_MIN_QUERY - term.length)}`, { count: SEARCH_MIN_QUERY - term.length })
+                : t('search.empty.none')}
+          </EmptyLine>
+        ) : null}
+      </div>
+
+      {/* Un raccourci qu'on ne lit nulle part n'existe pas : les quatre préfixes
+          sont rappelés là où l'œil revient après avoir lu les résultats. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 pb-safe">
+        {PREFIXES.map((entry) => (
+          <button
+            key={entry.char}
+            type="button"
+            onClick={() => setQuery(entry.char)}
+            className="flex items-center gap-1.5 text-meta text-ink-faint hover:text-ink"
+          >
+            <kbd className="rounded border border-line px-1 font-mono">{entry.char}</kbd>
+            {t(entry.labelKey)}
+          </button>
+        ))}
+      </div>
+    </Modal>
   )
 }
 

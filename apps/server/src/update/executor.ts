@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import type { UpdateStatus } from '@solera/protocol'
 import type { FastifyBaseLogger } from 'fastify'
+import { errorMessage } from '../text.js'
 import { detectChannel, installDir } from './channel.js'
 import { CURRENT_VERSION, compareVersions } from './version.js'
 import type { ReleaseChecker } from './release-checker.js'
@@ -75,7 +76,7 @@ export class UpdateExecutor {
       error: null,
     }
     void this.run(target, assetUrl).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = errorMessage(err)
       this.logger.error({ err }, 'mise à jour échouée')
       this.append(`Échec : ${message}`)
       this.status = { ...this.status, phase: 'failed', error: message }

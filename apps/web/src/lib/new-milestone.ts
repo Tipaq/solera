@@ -64,7 +64,7 @@ export function milestoneDescription(text: string, links: readonly string[], hea
  * découpage rattaché à la carte, dont le premier message invoque le skill avec le brief
  * et ce qu'on y a joint — ou sa session d'affinage, si elle en a déjà une.
  */
-export function milestoneHref(
+export function milestoneSessionHref(
   projectId: string,
   card: { id: string; number: number; refinement: Pick<CardRefinementDto, 'conversationId'> | null },
   intent: Exclude<MilestoneIntent, 'note'>,

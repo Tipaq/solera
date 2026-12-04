@@ -4,10 +4,11 @@ import { NavLink } from 'react-router-dom'
 import type { ProjectDto, ScheduledTaskDto } from '@solera/protocol'
 import { useTranslate, type MessageKey, locale } from '../../lib/i18n'
 import { useDisplaySettings } from '../../lib/display-settings'
+import { projectActionsHref } from '../../lib/portfolio-actions'
 import { SCHEDULE_STATE_LABELS, scheduleState } from '../../lib/schedules'
 import { ProjectAvatar } from '../ProjectAvatar'
-import { StateDot } from '../chat/Signals'
-import { cx } from '@solera/ui'
+import { EmptyLine, cx } from '@solera/ui'
+import { SessionStateDot } from '../sessions/SessionState'
 
 const DAY = 86_400_000
 
@@ -77,14 +78,14 @@ export function PlacePlanned({ tasks, projects, onNavigate }: {
       ))}
 
       {tasks.length === 0 ? (
-        <p className="px-2.5 py-2 text-sm text-ink-faint">{t('shell.planned.empty')}</p>
+        <EmptyLine className="px-2.5 py-2">{t('shell.planned.empty')}</EmptyLine>
       ) : null}
 
       {/* Une tâche se planifie dans un projet : la ligne mène à la planification du
           premier d'entre eux plutôt qu'à un formulaire sans répertoire de travail. */}
       {projects[0] ? (
         <NavLink
-          to={`/p/${projects[0].id}/actions`}
+          to={projectActionsHref(projects[0].id)}
           onClick={onNavigate}
           className="flex h-11 items-center gap-2.5 rounded-md px-2.5 text-sm text-ink-faint transition-colors hover:bg-surface-high hover:text-ink md:h-8 pointer-coarse:h-11"
         >
@@ -127,7 +128,7 @@ function TaskLine({ task, project, onNavigate }: {
           composer `/p/null/actions` donnerait une adresse qui se charge et ne trouve
           rien. `scheduled_tasks.project_id` est nullable depuis la migration 0032. */}
       <NavLink
-        to={task.projectId ? `/p/${task.projectId}/actions` : '/schedules'}
+        to={task.projectId ? projectActionsHref(task.projectId) : '/schedules'}
         onClick={onNavigate}
         title={`${task.name} · ${t(SCHEDULE_STATE_LABELS[state])}`}
         className={({ isActive }) => cx(
@@ -138,7 +139,7 @@ function TaskLine({ task, project, onNavigate }: {
         <span className="flex w-4 shrink-0 justify-center text-ink-faint"><CalendarClock size={14} /></span>
         <span className="min-w-0 flex-1 truncate">{task.name}</span>
         {project ? <ProjectAvatar project={project} className="size-3" /> : null}
-        {awaiting ? <StateDot state="awaiting" labelled={false} /> : null}
+        {awaiting ? <SessionStateDot state="awaiting" labelled={false} /> : null}
         <span className={cx('shrink-0 text-meta tabular-nums', awaiting ? 'text-caution' : 'text-ink-faint')}>{due}</span>
       </NavLink>
     </li>

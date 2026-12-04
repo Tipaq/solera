@@ -1,6 +1,7 @@
 import type { FileContentDto } from '@solera/protocol'
 import { api } from './api'
 import { workspaceApiBase, type WorkspaceScope } from './workspace-scope'
+import { baseName } from './paths'
 
 /**
  * Lecture et écriture d'un fichier du workspace.
@@ -38,7 +39,7 @@ export function rawFileUrl(scope: WorkspaceScope, path: string): string {
 export function downloadFile(scope: WorkspaceScope, path: string): void {
   startDownload(
     `${workspaceApiBase(scope)}/file/download?path=${encodeURIComponent(path)}`,
-    path.split('/').pop() ?? path,
+    baseName(path),
   )
 }
 

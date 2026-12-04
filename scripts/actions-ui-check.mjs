@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
+import { writeFakeClaude } from './checks/fake-clis.mjs'
+import { mcp } from './checks/mcp.mjs'
 import { viteDependency } from './checks/vite-deps.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
@@ -68,24 +70,6 @@ async function ready(url, child) {
     await delay(100)
   }
   throw new Error(`Server did not start: ${child.diagnostics}`)
-}
-
-/** Un appel d'outil sur le vrai serveur MCP, comme le ferait un CLI. */
-async function mcp(env, conversationId, projectId, name, args) {
-  const child = spawn(process.execPath, [join(serverDir, 'src/mcp/solera-mcp.mjs')], {
-    env: {
-      ...process.env,
-      SOLERA_MCP_DB: join(env.SOLERA_DATA_DIR, 'solera.db'),
-      SOLERA_MCP_PROJECT: projectId,
-      SOLERA_MCP_CONVERSATION: conversationId,
-    },
-  })
-  let stdout = ''
-  child.stdout.on('data', (chunk) => { stdout += chunk })
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
-  for (let i = 0; i < 300 && !stdout.includes('\n'); i++) await delay(100)
-  child.kill()
-  return JSON.parse(stdout).result
 }
 
 /**
@@ -728,7 +712,7 @@ async function checkServed(base) {
  */
 async function checkProjectTab(base, env, api) {
   const project = (await api('/api/projects')).find((entry) => entry.name === 'Atlas API')
-  const conversation = (await api(`/api/projects/${project.id}/conversations`))[0]
+  const conversation = (await api(`/api/projects/${project.id}/conversations`)).find((entry) => entry.agent === 'claude')
   assert.ok(conversation, 'Atlas API a une conversation de démo')
   const request = await browser.newContext()
   await request.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })
@@ -743,7 +727,7 @@ async function checkProjectTab(base, env, api) {
     schedule: { cadence: { kind: 'cron', expression: '0 3 * * *' }, maxDurationMinutes: 30 },
   })
   const doomed = await create({ label: 'À supprimer', kind: 'task', command: 'true' })
-  const proposed = await mcp(env, conversation.id, project.id, 'register_action', {
+  const proposed = await mcp(env, conversation.id, 'register_action', {
     label: 'Statique', kind: 'service', command: 'python3 -m http.server --bind 127.0.0.1 0', description: 'Proposé par un agent',
   })
   assert.ok(!proposed.isError, proposed.content[0].text)
@@ -1008,7 +992,7 @@ async function checkPortfolioTab(base, env, api) {
   const projects = await api('/api/projects')
   const atlas = projects.find((entry) => entry.name === 'Atlas API')
   const nimbus = projects.find((entry) => entry.name === 'Nimbus')
-  const conversation = (await api(`/api/projects/${nimbus.id}/conversations`))[0]
+  const conversation = (await api(`/api/projects/${nimbus.id}/conversations`)).find((entry) => entry.agent === 'claude')
   const request = await browser.newContext()
   await request.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })
   const create = async (project, data) => {
@@ -1022,7 +1006,7 @@ async function checkPortfolioTab(base, env, api) {
     schedule: { cadence: { kind: 'cron', expression: '0 3 * * *' }, maxDurationMinutes: 30 },
   })
   const waiting = await create(nimbus, { label: 'Pf Attente', kind: 'task', command: 'echo pf-attente; sleep 120' })
-  const proposed = await mcp(env, conversation.id, nimbus.id, 'register_action', { label: 'Pf Proposée', kind: 'task', command: 'echo pf-proposee' })
+  const proposed = await mcp(env, conversation.id, 'register_action', { label: 'Pf Proposée', kind: 'task', command: 'echo pf-proposee' })
   assert.ok(!proposed.isError, proposed.content[0].text)
   // Une commande qui tourne dans un terminal : elle « tourne maintenant ».
   const launched = await request.request.post(`${base}/api/actions/${waiting.id}/run`, { data: {} })
@@ -1204,7 +1188,9 @@ try {
   const webPort = await freePort()
   const httpPort = await freePort()
   const config = join(data, 'config.toml')
-  await writeFile(config, '[agents.codex]\nenabled = false\n[agents.opencode]\nenabled = false\n')
+  // Un faux Claude : les sessions qui appellent le serveur MCP jouent un tour pour en recevoir le jeton.
+  const fakeClaude = await writeFakeClaude(data)
+  await writeFile(config, `[agents.claude]\nbinary = "${fakeClaude}"\n[agents.codex]\nenabled = false\n[agents.opencode]\nenabled = false\n`)
   const env = {
     ...process.env,
     SOLERA_PORT: String(apiPort),
@@ -1212,6 +1198,7 @@ try {
     SOLERA_CONFIG: config,
     SOLERA_DATA_DIR: join(data, 'data'),
     SOLERA_WEB_ROOT: join(data, 'web'),
+    FAKE_CLAUDE_LOG: join(data, 'claude.jsonl'),
   }
   const server = run(['--import', 'tsx', 'src/main.ts'], serverDir, env)
   const vite = run([join(webDir, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], webDir, env)
@@ -1237,7 +1224,7 @@ try {
   assert.ok(login.ok())
   const api = async (path) => (await context.request.get(`${base}${path}`)).json()
   const project = (await api('/api/projects')).find((entry) => entry.name === 'Nimbus')
-  const conversation = (await api(`/api/projects/${project.id}/conversations`))[0]
+  const conversation = (await api(`/api/projects/${project.id}/conversations`)).find((entry) => entry.agent === 'claude')
   assert.ok(conversation, 'Nimbus a une conversation de démo')
 
   console.log('actions-ui-check : onglet Actions du projet')
@@ -1257,7 +1244,7 @@ try {
   assert.equal(task.status, 'approved')
 
   // Un service proposé par un agent, par le vrai serveur MCP.
-  const registered = await mcp(env, conversation.id, project.id, 'register_action', {
+  const registered = await mcp(env, conversation.id, 'register_action', {
     label: 'Serveur statique',
     kind: 'service',
     command: `python3 -m http.server --bind 127.0.0.1 ${httpPort}`,
@@ -1265,7 +1252,7 @@ try {
     url: 'http://127.0.0.1:{port}/',
   })
   assert.ok(!registered.isError, registered.content[0].text)
-  const listed = await mcp(env, conversation.id, project.id, 'list_actions', {})
+  const listed = await mcp(env, conversation.id, 'list_actions', {})
   assert.match(listed.content[0].text, /Serveur statique.*en attente de validation/)
   const service = (await api('/api/actions')).find((action) => action.label === 'Serveur statique')
   serviceUnit = `solera-app-action-${service.id.slice(0, 8)}.service`
@@ -1324,7 +1311,7 @@ try {
   assert.equal((await api('/api/actions')).find((entry) => entry.id === service.id).service?.state ?? 'inactive', 'inactive', 'valider ne lance pas')
 
   // Refuser une action neuve la supprime.
-  const proposedAgain = await mcp(env, conversation.id, project.id, 'register_action', { label: 'Tout effacer', kind: 'task', command: 'rm -rf ./build' })
+  const proposedAgain = await mcp(env, conversation.id, 'register_action', { label: 'Tout effacer', kind: 'task', command: 'rm -rf ./build' })
   assert.ok(!proposedAgain.isError, proposedAgain.content[0].text)
   await line(page, 'Tout effacer').getByRole('button', { name: 'Relire « Tout effacer »', exact: true }).click({ timeout: 15000 })
   await review.getByText('$ rm -rf ./build').waitFor()
@@ -1333,7 +1320,7 @@ try {
   assert.equal((await api('/api/actions')).some((entry) => entry.label === 'Tout effacer'), false)
 
   // Refuser une commande validée qu'un agent a modifiée rétablit ce qui avait été validé.
-  const modified = await mcp(env, conversation.id, project.id, 'register_action', { id: task.id, label: 'Dire bonjour', kind: 'task', command: 'echo autre-chose' })
+  const modified = await mcp(env, conversation.id, 'register_action', { id: task.id, label: 'Dire bonjour', kind: 'task', command: 'echo autre-chose' })
   assert.ok(!modified.isError, modified.content[0].text)
   await line(page, 'Dire bonjour').getByRole('button', { name: 'Relire « Dire bonjour »', exact: true }).click({ timeout: 15000 })
   const changes = review.getByRole('group', { name: 'Ce qui a changé depuis la dernière validation' })

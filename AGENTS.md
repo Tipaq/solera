@@ -341,6 +341,41 @@ Une suite nouvelle se range dans `scripts/ui-suites.mjs`, dans un des lots que l
 lance en parallèle (job `ui-batch`), ou hors CI avec sa raison : sinon la CI échoue.
 Hors CI, une douzaine de suites ont cassé sans que personne ne le voie (#258).
 
+## Vérifier avant de pousser
+
+Les sessions tournent à plusieurs sur la même machine, souvent dans le pod de Solera,
+plafonné à 7 Gio : il a redémarré le 2026-12-03 sous les typechecks et les suites
+d'interface de sept sessions. Le lourd va donc à la CI, qui est gratuite (#387).
+
+**En local, seulement ce que la branche touche :**
+
+```sh
+pnpm check:affected                  # typecheck et tests des paquets touchés, eslint des fichiers touchés
+pnpm check:affected --base origin/x  # si la base devinée n'est pas la bonne
+```
+
+La base devinée est `origin/main` ou la branche de jalon dont la branche s'écarte le
+moins. Le non commité compte. Puis, au plus, **la** suite d'interface de ce qu'on a
+touché (`pnpm test:<nom>-ui`), jamais la batterie : la CI lance toutes les suites
+(`ui-batch`), plus le typecheck, les tests, le lint et le build.
+
+**Turborepo met en cache** typecheck et tests (`turbo.json`), par empreinte des entrées
+de chaque paquet et de ses dépendances du workspace. Le cache est **commun à tous les
+worktrees** : il vit dans le `.turbo/cache` du dépôt principal, sans réglage (Turborepo
+≥ 2.8 détecte les worktrees). Ne pas poser de `cacheDir` dans `turbo.json` : ça
+couperait ce partage. Un paquet déjà vérifié avec les mêmes entrées, ici ou dans un
+autre worktree, sort du cache en une fraction de seconde. Le typecheck est en plus
+incrémental (`--incremental`, `node_modules/.cache/typecheck.tsbuildinfo`). `pnpm build`
+n'y passe pas : il inscrit `git describe` dans le bundle.
+
+**La file d'attente est dans les scripts.** `pnpm typecheck`, `pnpm test`,
+`pnpm check:affected` et toute suite d'interface (par `scripts/checks/cleanup.mjs`)
+attendent leur tour : sous Linux sur `flock /tmp/solera-heavy.lock`, le verrou que les
+sessions prenaient à la main, ailleurs sur un dossier verrou du dossier temporaire
+(`scripts/checks/heavy-lock.mjs`). Une autre commande lourde (`pnpm install`, `pnpm
+build`, Vite) se préfixe toujours à la main : `flock /tmp/solera-heavy.lock pnpm build`.
+`SOLERA_HEAVY_LOCK=off` saute la file ; la CI ne la prend pas.
+
 ## Ce qui reste à faire avant de montrer Solera à quiconque
 
 - **Le site.** Le gros a été repris, mais trois `À CHANGER` restent dans

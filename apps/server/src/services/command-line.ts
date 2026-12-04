@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path'
+import { clip } from '../text.js'
 
 /**
  * La ligne de commande telle que l'utilisateur la reconnaît : ce qu'il a tapé ou ce
@@ -8,7 +9,7 @@ import { basename, dirname } from 'node:path'
  */
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh'])
-export const COMMAND_LIMIT = 160
+const COMMAND_LIMIT = 160
 
 /** `zsh -c …`, `bash -lc …` : le porteur d'une commande, pas la commande. */
 export function isShellCommand(argv: readonly string[]): boolean {
@@ -60,5 +61,5 @@ export function summarizeCommandText(command: string, home = process.env.HOME ??
   let text = command
   if (home) text = text.replaceAll(`${home}/`, '~/').replaceAll(home, '~')
   text = redactSecrets(text.replace(/\s+/g, ' ').trim())
-  return text.length > COMMAND_LIMIT ? `${text.slice(0, COMMAND_LIMIT - 1)}…` : text
+  return clip(text, COMMAND_LIMIT)
 }

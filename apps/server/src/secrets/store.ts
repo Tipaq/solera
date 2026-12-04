@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { secrets, type Db } from '@solera/db'
+import { errorMessage } from '../text.js'
 import { decryptValue, encryptValue } from './cipher.js'
 
 /**
@@ -56,7 +57,7 @@ export class SecretStore {
       return decryptValue(this.key, row)
     } catch (err) {
       throw new Error(
-        `Le secret « ${name} » n'a pas pu être déchiffré : ${err instanceof Error ? err.message : String(err)}. ` +
+        `Le secret « ${name} » n'a pas pu être déchiffré : ${errorMessage(err)}. ` +
           'La clé de chiffrement ne correspond pas à la base, ou la ligne a été modifiée.',
       )
     }

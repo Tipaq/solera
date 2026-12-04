@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom'
 import { Banner, Button, Card, CardBody, CardHeader, EmptyState } from '@solera/ui'
 import { SectionHeader } from '../components/settings/SectionHeader'
 import { useArtifactCleanup, useArtifactUsage } from '../lib/artifact-list'
-import { formatBytes } from '../lib/attachments'
+import { formatBytes } from '../lib/format'
 import { closeSettings } from '../lib/settings-dialog'
-import { useTranslate } from '../lib/i18n'
+import { pluralOf, useTranslate } from '../lib/i18n'
 import { useCurrentUser } from '../lib/session'
 
 /**
@@ -42,20 +42,20 @@ export function ArtifactsSettingsPage() {
           {usage ? (
             <div className="flex flex-col gap-3 text-sm">
               <p className="text-ink">
-                {t('artifactsSettings.usage.total', { size: formatBytes(usage.bytes), count: usage.count })}
+                {t(`artifactsSettings.usage.total.${pluralOf(usage.count)}`, { size: formatBytes(usage.bytes), count: usage.count })}
               </p>
               {saved > 0 ? (
                 <p className="text-ink-faint">{t('artifactsSettings.usage.dedup', { size: formatBytes(saved) })}</p>
               ) : null}
               <p className="text-ink-faint">
                 {usage.orphanFiles > 0
-                  ? t('artifactsSettings.usage.orphans', { count: usage.orphanFiles, size: formatBytes(usage.orphanBytes) })
+                  ? t(`artifactsSettings.usage.orphans.${pluralOf(usage.orphanFiles)}`, { count: usage.orphanFiles, size: formatBytes(usage.orphanBytes) })
                   : t('artifactsSettings.usage.noOrphans')}
               </p>
               {cleanup.isError ? <Banner tone="critical">{t('artifacts.error')}</Banner> : null}
               {cleanup.data ? (
                 <p className="text-ink-faint">
-                  {t('artifactsSettings.cleanup.done', { count: cleanup.data.files, size: formatBytes(cleanup.data.bytes) })}
+                  {t(`artifactsSettings.cleanup.done.${pluralOf(cleanup.data.files)}`, { count: cleanup.data.files, size: formatBytes(cleanup.data.bytes) })}
                 </p>
               ) : null}
               <div className="flex flex-wrap items-center gap-2">

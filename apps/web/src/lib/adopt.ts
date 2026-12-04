@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMoveConversation } from './conversations'
 import { conversationPath } from './conversation-route'
+import { newSessionHref } from './hrefs'
 
 /**
  * *En faire un projet*, côté page de création.
@@ -24,14 +25,14 @@ export function useAdoptAfterCreate(): (projectId: string) => void {
   return useCallback(
     (projectId: string) => {
       if (!adopted) {
-        navigate(`/p/${projectId}/c/new`)
+        navigate(newSessionHref(projectId))
         return
       }
       move.mutate(
         { id: adopted, projectId },
         {
           onSuccess: () => navigate(conversationPath({ id: adopted, projectId })),
-          onError: () => navigate(`/p/${projectId}/c/new`),
+          onError: () => navigate(newSessionHref(projectId)),
         },
       )
     },

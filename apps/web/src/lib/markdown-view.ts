@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react'
 import { languageFromPath } from './highlight'
+import { createStoredStore, oneOf } from './storage'
 
 /**
  * Mode d'affichage des fichiers markdown dans l'éditeur : rendu ou source.
@@ -21,29 +21,12 @@ export function isMarkdownPath(path: string): boolean {
   return MARKDOWN_EXTENSIONS.has(languageFromPath(path))
 }
 
-const KEY = 'solera.markdownView'
-
 // Le rendu par défaut : un markdown ouvert depuis l'explorateur est presque toujours de la
 // documentation, qu'on vient lire.
-let view: MarkdownView = localStorage.getItem(KEY) === 'source' ? 'source' : 'preview'
-const listeners = new Set<() => void>()
+const view = createStoredStore<MarkdownView>({
+  key: 'solera.markdownView',
+  read: oneOf(['preview', 'source'], 'preview'),
+})
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-export function useMarkdownView(): MarkdownView {
-  return useSyncExternalStore(
-    subscribe,
-    () => view,
-    () => 'preview' as const,
-  )
-}
-
-export function setMarkdownView(next: MarkdownView): void {
-  if (next === view) return
-  view = next
-  localStorage.setItem(KEY, next)
-  for (const listener of listeners) listener()
-}
+export const useMarkdownView = view.use
+export const setMarkdownView = (next: MarkdownView): void => view.set(next)

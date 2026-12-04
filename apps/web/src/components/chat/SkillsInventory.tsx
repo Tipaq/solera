@@ -1,4 +1,4 @@
-import { MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub, SwitchRow } from '@solera/ui'
+import { EmptyLine, Field, InlineLoading, MenuCheckboxItem, MenuItem, MenuLabel, MenuSeparator, MenuSub, SwitchRow } from '@solera/ui'
 import { openSettings } from '../../lib/settings-dialog'
 import { BookOpen, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -67,17 +67,14 @@ export function SkillsInventory({ projectId, config, skills, commands, library: 
   return <>
     <SettingsHeading title={t('composer.skills.title')} onBack={onBack} onClose={onClose} />
     <div className="shrink-0 px-4 pt-1 pb-3">
-      <label className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3">
-        <Search size={16} className="shrink-0 text-ink-faint" />
-        <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t('composer.skills.search')}
-          placeholder={t('composer.skills.search')} className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none" />
-      </label>
+      <Field icon={<Search size={16} />} hideLabel label={t('composer.skills.search')} value={search}
+        onChange={(event) => setSearch(event.target.value)} placeholder={t('composer.skills.search')} />
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
       {librarySetting ? <LibrarySwitch group={librarySetting} /> : null}
       <section className={librarySetting ? 'mt-2 border-t border-line pt-2' : undefined}>
         <MenuLabel>{t('composer.skills.configured')}</MenuLabel>
-        {library.isPending ? <p role="status" className="px-2.5 py-3 text-sm text-ink-faint">{t('composer.skills.loading')}</p> : null}
+        {library.isPending ? <InlineLoading className="px-2.5 py-3">{t('composer.skills.loading')}</InlineLoading> : null}
         {library.isError ? <p role="alert" className="px-2.5 py-3 text-sm text-critical">{t('composer.skills.error')}</p> : null}
         {!library.isPending && !library.isError && !libraryEnabled ? <p className="px-2.5 py-3 text-sm text-ink-faint">{t('composer.skills.disabled')}</p> : null}
         {libraryEnabled && visibleLibrary.map((skill) => (
@@ -88,13 +85,13 @@ export function SkillsInventory({ projectId, config, skills, commands, library: 
               {t(skill.scope === 'project' ? 'composer.skills.project' : 'composer.skills.global')} · {skill.description}
             </span>} />
         ))}
-        {libraryEnabled && visibleLibrary.length === 0 ? <p className="px-2.5 py-3 text-sm text-ink-faint">{t('composer.skills.empty')}</p> : null}
+        {libraryEnabled && visibleLibrary.length === 0 ? <EmptyLine className="px-2.5 py-3">{t('composer.skills.empty')}</EmptyLine> : null}
       </section>
       <section className="mt-2 border-t border-line pt-2">
         <MenuLabel>{t('composer.skills.session')}</MenuLabel>
         <p className="px-2.5 pb-2 text-meta text-ink-faint">{t(listsSkillsAsCommands(config.agent) ? 'composer.skills.commandsHint' : 'composer.skills.reportedHint')}</p>
         {visibleReported.map((skill) => <InventoryRow key={skill.name} name={skill.name} description={skill.description} />)}
-        {visibleReported.length === 0 ? <p className="px-2.5 py-3 text-sm text-ink-faint">{t(reported.length === 0 ? 'composer.skills.notReported' : 'composer.skills.empty')}</p> : null}
+        {visibleReported.length === 0 ? <EmptyLine className="px-2.5 py-3">{t(reported.length === 0 ? 'composer.skills.notReported' : 'composer.skills.empty')}</EmptyLine> : null}
       </section>
     </div>
     {/* En pied, comme la maquette : c'est une sortie du composer vers un autre écran,
@@ -159,7 +156,7 @@ export function SkillsMenu({ projectId, config, skills, commands, library: libra
       <MenuSeparator />
     </> : null}
     <MenuLabel>{t('composer.skills.configured')}</MenuLabel>
-    {library.isPending ? <p role="status" className="px-2.5 py-2 text-sm text-ink-faint">{t('composer.skills.loading')}</p> : null}
+    {library.isPending ? <InlineLoading className="px-2.5 py-2">{t('composer.skills.loading')}</InlineLoading> : null}
     {library.isError ? <p role="alert" className="px-2.5 py-2 text-sm text-critical">{t('composer.skills.error')}</p> : null}
     {!library.isPending && !library.isError && !libraryEnabled
       ? <p className="px-2.5 py-2 text-meta text-ink-faint">{t('composer.skills.disabled')}</p>
@@ -174,7 +171,7 @@ export function SkillsMenu({ projectId, config, skills, commands, library: libra
       </MenuCheckboxItem>
     ))}
     {libraryEnabled && configured.length === 0
-      ? <p className="px-2.5 py-2 text-meta text-ink-faint">{t('composer.skills.empty')}</p>
+      ? <EmptyLine className="px-2.5 py-2">{t('composer.skills.empty')}</EmptyLine>
       : null}
     <MenuSeparator />
     {/* Ce que le CLI annonce ne se règle pas : une liste en lecture, dans son propre
@@ -190,7 +187,7 @@ export function SkillsMenu({ projectId, config, skills, commands, library: libra
         </p>
       ))}
       {reported.length === 0
-        ? <p className="px-2.5 py-1.5 text-meta text-ink-faint">{t('composer.skills.notReported')}</p>
+        ? <EmptyLine className="px-2.5 py-1.5">{t('composer.skills.notReported')}</EmptyLine>
         : null}
     </MenuSub>
     <MenuItem icon={<BookOpen size={16} />} onSelect={() => openSettings('skills')}>

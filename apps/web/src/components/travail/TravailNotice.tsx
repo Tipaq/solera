@@ -19,6 +19,14 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * Les retours d'un dialogue de Travail montés hors de Travail, rendus à qui a sa
+ * propre place pour les dire : le graphe de l'Aperçu, sous ses lignes.
+ */
+export function TravailNoticeRelay({ say, children }: { say: Say; children: ReactNode }) {
+  return <NoticeContext.Provider value={say}>{children}</NoticeContext.Provider>
+}
+
 const SHOWN_MS = 5_000
 
 /**

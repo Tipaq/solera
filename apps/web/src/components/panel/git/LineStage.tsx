@@ -3,8 +3,8 @@ import { Check } from 'lucide-react'
 import type { LineSelection } from '@solera/protocol'
 import type { DiffFile } from '../../../lib/diff'
 import { highlight, languageFromPath, useHighlighterReady } from '../../../lib/highlight'
-import { useTranslate } from '../../../lib/i18n'
-import { cx } from '@solera/ui'
+import { pluralOf, useTranslate } from '../../../lib/i18n'
+import { Button, cx } from '@solera/ui'
 import { useGitActions } from './actions'
 
 /**
@@ -160,30 +160,12 @@ export function LineStage({
           n'apprendrait qu'à ne plus le regarder. */}
       {total > 0 ? (
         <div className="flex items-center justify-end gap-2 border-t border-line/60 px-2.5 py-1.5">
-          <button
-            type="button"
-            onClick={() => setPicked({})}
-            className="rounded px-1.5 py-1 text-micro text-ink-faint hover:text-ink"
-          >
+          <Button type="button" variant="ghost" size="row" onClick={() => setPicked({})}>
             {t('git.lines.clear')}
-          </button>
-          <button
-            type="button"
-            disabled={frozen}
-            onClick={apply}
-            className="rounded-md bg-accent px-2 py-1 text-micro font-medium text-on-accent disabled:opacity-45"
-          >
-            {t(
-              staged
-                ? total === 1
-                  ? 'git.lines.unstageOne'
-                  : 'git.lines.unstage'
-                : total === 1
-                  ? 'git.lines.stageOne'
-                  : 'git.lines.stage',
-              { count: total },
-            )}
-          </button>
+          </Button>
+          <Button type="button" size="row" disabled={frozen} onClick={apply}>
+            {t(`git.lines.${staged ? 'unstage' : 'stage'}.${pluralOf(total)}`, { count: total })}
+          </Button>
         </div>
       ) : null}
     </div>

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import {
   agentRequests,
   cardBlocks,
@@ -94,17 +94,18 @@ async function harness(t: TestContext, as: 'owner' | 'other' = 'owner') {
   )
   t.after(() => app.close())
 
-  /** Dépose une demande comme le serveur MCP le fait, et laisse le daemon la traiter. */
+  /**
+   * L'appel de l'outil, traité tout de suite. La demande attend un clic : sa ligne est
+   * écrite, et c'est son id que la route décide. Deux appels peuvent tomber dans la même
+   * milliseconde : on retrouve la ligne née de l'appel plutôt que la plus récente.
+   */
   const propose = async (moves: Record<string, unknown>[]) => {
-    const id = randomUUID()
-    db.insert(agentRequests)
-      .values({
-        id, projectId: 'project', conversationId: 'session', kind: 'request_card_change',
-        payload: JSON.stringify({ changes: moves }), createdAt: Date.now(),
-      })
-      .run()
-    await requests.sweep()
-    return { id, row: db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()! }
+    const ids = () => db.select({ id: agentRequests.id }).from(agentRequests)
+      .where(and(eq(agentRequests.conversationId, 'session'), eq(agentRequests.kind, 'request_card_change'))).all().map((r) => r.id)
+    const before = new Set(ids())
+    const outcome = await requests.perform({ conversationId: 'session', projectId: 'project', userId: null }, 'request_card_change', { changes: moves })
+    const id = ids().find((candidate) => !before.has(candidate))!
+    return { id, ...outcome, row: db.select().from(agentRequests).where(eq(agentRequests.id, id)).get()! }
   }
 
   const decide = (requestId: string, decision: 'accepted' | 'refused') =>
@@ -126,12 +127,12 @@ test('une demande portant plusieurs cartes s’applique en une transaction, une 
   const dropped = card('La grille outil × portée', 'todo')
   const late = card('Restée à faire alors qu’une session y travaille', 'todo')
 
-  const { id, row } = await propose([
+  const { id, isError, text } = await propose([
     { card: done.number, column: 'done', reason: 'Fusionnée dans main et publiée.' },
     { card: dropped.number, column: 'abandoned', reason: 'Le grill a arrêté quatre familles fixes.' },
     { card: late.number, column: 'in_progress', reason: 'Deux sessions y travaillent depuis ce matin.' },
   ])
-  assert.equal(row.isError, false, row.result ?? '')
+  assert.equal(isError, false, text)
   // Déposée, pas appliquée : rien n'a bougé avant le clic, et c'est tout le motif.
   assert.deepEqual(moves(), [])
   assert.equal(columnOf(done.id), 'in_progress')
@@ -167,11 +168,11 @@ test('une seconde demande de la même conversation est refusée tant que la prem
   const second = card('Seconde', 'todo')
 
   const one = await propose([{ card: first.number, column: 'done', reason: 'Finie hier.' }])
-  assert.equal(one.row.isError, false, one.row.result ?? '')
+  assert.equal(one.isError, false, one.text)
 
   const two = await propose([{ card: second.number, column: 'done', reason: 'Finie aussi.' }])
-  assert.equal(two.row.isError, true)
-  assert.match(two.row.result ?? '', /déjà une proposition de changement de carte en attente/)
+  assert.equal(two.isError, true)
+  assert.match(two.text, /déjà une proposition de changement de carte en attente/)
 
   // Et la demande refusée d'entrée ne tient pas la place : `resolved_at` est posé, sinon
   // la conversation ne pourrait plus jamais rien proposer.
@@ -181,7 +182,7 @@ test('une seconde demande de la même conversation est refusée tant que la prem
   assert.equal((await decide(one.id, 'refused')).statusCode, 200)
   assert.deepEqual(moves(), [])
   const three = await propose([{ card: second.number, column: 'done', reason: 'Finie aussi.' }])
-  assert.equal(three.row.isError, false, three.row.result ?? '')
+  assert.equal(three.isError, false, three.text)
 })
 
 test('une raison manquante est refusée, et c’est le seul champ qu’on refuse sans regarder la carte', async (t) => {
@@ -189,8 +190,8 @@ test('une raison manquante est refusée, et c’est le seul champ qu’on refuse
   const one = card('Une carte', 'todo')
 
   const blank = await propose([{ card: one.number, column: 'done', reason: '   ' }])
-  assert.equal(blank.row.isError, true)
-  assert.match(blank.row.result ?? '', /reason` est requis/)
+  assert.equal(blank.isError, true)
+  assert.match(blank.text, /reason` est requis/)
 
   // Et la même carte deux fois : deux mouvements contradictoires dans la transaction,
   // dont l'utilisateur ne saurait pas lequel il accorde.
@@ -198,8 +199,8 @@ test('une raison manquante est refusée, et c’est le seul champ qu’on refuse
     { card: one.number, column: 'done', reason: 'Finie.' },
     { card: one.number, column: 'abandoned', reason: 'Ou pas.' },
   ])
-  assert.equal(twice.row.isError, true)
-  assert.match(twice.row.result ?? '', /apparaît deux fois/)
+  assert.equal(twice.isError, true)
+  assert.match(twice.text, /apparaît deux fois/)
 })
 
 test('seul le propriétaire du projet range le board, pas celui du fil', async (t) => {
@@ -265,23 +266,23 @@ test('toutes les cartes déplacées depuis le dépôt : la demande se résout sa
   // L'écriture est conservée malgré le 400 : la demande ne doit pas continuer d'occuper
   // la place de l'unique demande en attente de la conversation.
   const next = await propose([{ card: one.number, column: 'done', reason: 'Toujours finie.' }])
-  assert.equal(next.row.isError, false, next.row.result ?? '')
+  assert.equal(next.isError, false, next.text)
 })
 
 test('la famille refusée refuse la demande, la base restant l’autorité', async (t) => {
   const { db, card, propose } = await harness(t)
   const one = card('Une carte', 'todo')
 
-  // Le serveur MCP ne liste pas l'outil dans ce cas, mais le daemon revérifie : le
-  // `.mjs` n'est qu'un process lancé par le CLI.
+  // Le catalogue ne liste pas l'outil dans ce cas, mais le traitement de la demande
+  // revérifie la configuration de la conversation : la liste n'est pas une barrière.
   db.update(conversations)
     .set({ config: JSON.stringify({ ...DEFAULT_CLAUDE_CONFIG, cardFiling: false }) })
     .where(eq(conversations.id, 'session'))
     .run()
 
   const refused = await propose([{ card: one.number, column: 'done', reason: 'Finie hier.' }])
-  assert.equal(refused.row.isError, true)
-  assert.match(refused.row.result ?? '', /est interdit à cette conversation/)
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /est interdit à cette conversation/)
 })
 
 /** Le dernier `card_filing.resolved` du fil, tel que l'interface le relira. */
@@ -298,12 +299,12 @@ test('au-delà de la colonne : parente, échéance et blocages se proposent, et 
   const freed = card('Bloquée pour rien', 'todo')
   db.insert(cardBlocks).values({ sourceId: next.id, targetId: freed.id, createdBy: 'owner', createdAt: 1 }).run()
 
-  const { id, row } = await propose([
+  const { id, isError, text } = await propose([
     { card: step.number, parent: milestone.number, due: '2026-11-15', blocks: [next.number], reason: 'Le jalon la liste dans son tableau.' },
     { card: next.number, unblocks: [freed.number], reason: 'La dépendance a été levée par #2.' },
   ])
-  assert.equal(row.isError, false, row.result ?? '')
-  assert.match(row.result ?? '', /sous #1, échéance .*, bloque #3/)
+  assert.equal(isError, false, text)
+  assert.match(text, /sous #1, échéance .*, bloque #3/)
 
   // Rien ne change avant le clic.
   const before = db.select().from(cards).where(eq(cards.id, step.id)).get()!
@@ -352,21 +353,21 @@ test('au dépôt : une ligne sans changement, une boucle de parentes ou un lien 
   db.insert(cardBlocks).values({ sourceId: top.id, targetId: below.id, createdBy: 'owner', createdAt: 1 }).run()
 
   const empty = await propose([{ card: top.number, reason: 'Pour voir.' }])
-  assert.match(empty.row.result ?? '', /Rien à changer pour #1/)
+  assert.match(empty.text, /Rien à changer pour #1/)
 
   const loop = await propose([{ card: top.number, parent: below.number, reason: 'À l’envers.' }])
-  assert.match(loop.row.result ?? '', /ne peut pas devenir la parente/)
+  assert.match(loop.text, /ne peut pas devenir la parente/)
 
   const twice = await propose([{ card: top.number, blocks: [below.number], reason: 'Encore.' }])
-  assert.match(twice.row.result ?? '', /bloque déjà/)
+  assert.match(twice.text, /bloque déjà/)
 
   const reverse = await propose([{ card: below.number, blocks: [top.number], reason: 'Dans l’autre sens.' }])
-  assert.match(reverse.row.result ?? '', /se bloqueraient/)
+  assert.match(reverse.text, /se bloqueraient/)
 
   // 0 détache, et une échéance vide s'enlève : les sentinelles des schémas d'outils.
   const detach = await propose([{ card: below.number, parent: 0, reason: 'Elle vit seule.' }])
-  assert.equal(detach.row.isError, false, detach.row.result ?? '')
-  assert.match(detach.row.result ?? '', /détachée de sa parente/)
+  assert.equal(detach.isError, false, detach.text)
+  assert.match(detach.text, /détachée de sa parente/)
 })
 
 // --- add_subtasks (#185) ----------------------------------------------------------------
@@ -381,11 +382,11 @@ test('add_subtasks : déposées sans rien écrire, ajoutées en fin de liste au 
   const target = card('La page du jalon', 'in_progress')
   db.update(cards).set({ description: 'Le besoin.\n\n- [x] L’en-tête\n- [ ] La bande' }).where(eq(cards.id, target.id)).run()
 
-  const { id, row } = await propose([
+  const { id, isError, text } = await propose([
     { card: target.number, add_subtasks: ['  Le bouton   « Ajouter »  ', 'Le tiroir'], reason: 'L’ajout parle de l’en-tête du jalon.' },
   ])
-  assert.equal(row.isError, false, row.result ?? '')
-  assert.match(row.result ?? '', /ajouter 2 sous-tâches/)
+  assert.equal(isError, false, text)
+  assert.match(text, /ajouter 2 sous-tâches/)
   // Rien n'est écrit avant le clic.
   assert.equal(descriptionOf(db, target.id), 'Le besoin.\n\n- [x] L’en-tête\n- [ ] La bande')
 
@@ -426,29 +427,29 @@ test('add_subtasks : bornes et doublons refusés au dépôt', async (t) => {
   db.update(cards).set({ description: '- [ ] Déjà là' }).where(eq(cards.id, target.id)).run()
 
   const notList = await propose([{ card: target.number, add_subtasks: 'Un pas', reason: 'r' }])
-  assert.match(notList.row.result ?? '', /`add_subtasks` est une liste de libellés/)
+  assert.match(notList.text, /`add_subtasks` est une liste de libellés/)
 
   const many = await propose([{ card: target.number, add_subtasks: Array.from({ length: 31 }, (_, i) => `Pas ${i}`), reason: 'r' }])
-  assert.match(many.row.result ?? '', /30 au plus/)
+  assert.match(many.text, /30 au plus/)
 
   const long = await propose([{ card: target.number, add_subtasks: ['x'.repeat(301)], reason: 'r' }])
-  assert.match(long.row.result ?? '', /300 caractères au plus/)
+  assert.match(long.text, /300 caractères au plus/)
 
   const blank = await propose([{ card: target.number, add_subtasks: ['   '], reason: 'r' }])
-  assert.match(blank.row.result ?? '', /Rien à changer pour #1/)
+  assert.match(blank.text, /Rien à changer pour #1/)
 
   const known = await propose([{ card: target.number, add_subtasks: ['Déjà là'], reason: 'r' }])
-  assert.match(known.row.result ?? '', /« Déjà là » est déjà une sous-tâche de #1/)
+  assert.match(known.text, /« Déjà là » est déjà une sous-tâche de #1/)
 
   const twice = await propose([{ card: target.number, add_subtasks: ['Neuf', 'Neuf'], reason: 'r' }])
-  assert.match(twice.row.result ?? '', /« Neuf » apparaît deux fois/)
+  assert.match(twice.text, /« Neuf » apparaît deux fois/)
 
   const closed = card('Close', 'done')
   const onClosed = await propose([{ card: closed.number, add_subtasks: ['Neuf'], reason: 'r' }])
-  assert.match(onClosed.row.result ?? '', /#2 est en « terminé »/)
+  assert.match(onClosed.text, /#2 est en « terminé »/)
   // Rouverte dans la même demande, elle peut en recevoir.
   const reopened = await propose([{ card: closed.number, column: 'todo', add_subtasks: ['Neuf'], reason: 'r' }])
-  assert.equal(reopened.row.isError, false, reopened.row.result ?? '')
+  assert.equal(reopened.isError, false, reopened.text)
 })
 
 test('add_subtasks : au clic, une sous-tâche ajoutée entre-temps n’est pas doublée ; plus rien à ajouter, la carte sort du lot', async (t) => {

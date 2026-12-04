@@ -1,7 +1,7 @@
 import { Cpu, MemoryStick } from 'lucide-react'
 import type { SystemLoadDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
-import { formatBytes } from '../../lib/attachments'
+import { formatBytes } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 
 /**

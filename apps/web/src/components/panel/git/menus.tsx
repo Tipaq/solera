@@ -27,6 +27,7 @@ import {
   cx,
 } from '@solera/ui'
 import { useGitActions } from './actions'
+import { copyText } from '../../../lib/clipboard'
 
 /**
  * Les deux menus de la règle de rangement : celui d'un commit, celui d'une branche.
@@ -246,7 +247,7 @@ export function CommitMenu({
             <Item icon={<Tag size={13} />} disabled={context.locked} onSelect={() => setAsking('tag')}>
               {t('git.menu.commit.tag')}
             </Item>
-            <Item icon={<Copy size={13} />} onSelect={() => void copy(hash)}>
+            <Item icon={<Copy size={13} />} onSelect={() => void copyText(hash)}>
               {t('git.menu.commit.copySha', { sha: shortHash })}
             </Item>
             {/* La dernière entrée est la nôtre, et c'est elle qui justifie cette vue :
@@ -423,21 +424,6 @@ export function BranchMenu({
       ) : null}
     </>
   )
-}
-
-/**
- * Le sha dans le presse-papier, ou à défaut sélectionnable.
- *
- * `navigator.clipboard` n'existe pas hors contexte sécurisé, ce qui est le cas d'une
- * instance atteinte par son IP sur le réseau local — un repli silencieux vaut mieux
- * qu'une exception qui casse le menu.
- */
-async function copy(value: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(value)
-  } catch {
-    // Rien : l'entrée du menu a fait ce qu'elle pouvait.
-  }
 }
 
 /** Un nom à saisir — une branche, une étiquette, un amont. */

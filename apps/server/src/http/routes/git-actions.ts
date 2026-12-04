@@ -12,12 +12,12 @@ import {
   type StashesDto,
 } from '@solera/protocol'
 import { credentialEnv } from '../../git-credential/helper.js'
-import { GitError } from '../../git.js'
 import { impactOf, perform, readStashDetails, readWriteState, serialized, UndoJournal, type FailedBranch } from '../../git-write.js'
-import { visibleProject } from '../../projects/scope.js'
+import { requireVisibleProject } from '../../projects/scope.js'
+import { errorMessage } from '../../text.js'
 import { triageBranchCleanup } from '../../worktrees/branch-cleanup.js'
 import type { AppContext } from '../context.js'
-import { HttpError, badRequest, conflict, forbidden, notFound } from '../errors.js'
+import { badRequest, conflict, forbidden } from '../errors.js'
 import { requireUser } from '../require-user.js'
 import { workspaceScopes } from './workspace-scopes.js'
 import type { WorktreeStatusService } from '../../worktrees/status-service.js'
@@ -114,9 +114,7 @@ export function registerGitActionRoutes(
       const { id } = request.params as { id: string }
       const cwd = cwdOf(ctx.db, id, user.id)
 
-      const state = await readWriteState(cwd).catch((err: unknown) => {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
-      })
+      const state = await readWriteState(cwd)
       if (!state) {
         return {
           branch: null,
@@ -154,11 +152,7 @@ export function registerGitActionRoutes(
       const user = requireUser(request)
       const { id } = request.params as { id: string }
       const cwd = cwdOf(ctx.db, id, user.id)
-      try {
-        return { stashes: await readStashDetails(cwd) }
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
-      }
+      return { stashes: await readStashDetails(cwd) }
     })
 
     /**
@@ -173,11 +167,7 @@ export function registerGitActionRoutes(
       const { id } = request.params as { id: string }
       const cwd = cwdOf(ctx.db, id, user.id)
       const action = parseAction(request.body)
-      try {
-        return await impactOf(cwd, action)
-      } catch (err) {
-        throw badRequest('git_failed', err instanceof Error ? err.message : String(err))
-      }
+      return await impactOf(cwd, action)
     })
 
     /** Le geste lui-même. */
@@ -192,8 +182,6 @@ export function registerGitActionRoutes(
         const outcome = await serialized(cwd, () => perform(cwd, action, credentialEnv(ctx.config.paths, user.id)))
         journal.record(cwd, outcome.undo)
         return { message: outcome.message }
-      } catch (err) {
-        throw gitFailure(err)
       } finally {
         // Commit, fusion, branche : l'avancement des chantiers a pu changer.
         worktreeStatus.invalidateForCwd(cwd)
@@ -209,8 +197,6 @@ export function registerGitActionRoutes(
       try {
         await serialized(cwd, () => journal.undo(cwd))
         return { message: '' }
-      } catch (err) {
-        throw gitFailure(err)
       } finally {
         worktreeStatus.invalidateForCwd(cwd)
       }
@@ -225,8 +211,6 @@ export function registerGitActionRoutes(
       try {
         await serialized(cwd, () => journal.redo(cwd, credentialEnv(ctx.config.paths, user.id)))
         return { message: '' }
-      } catch (err) {
-        throw gitFailure(err)
       } finally {
         worktreeStatus.invalidateForCwd(cwd)
       }
@@ -247,8 +231,7 @@ export function registerGitActionRoutes(
     const { id } = request.params as { id: string }
     const parsed = branchCleanupBodySchema.safeParse(request.body)
     if (!parsed.success) throw badRequest('bad_branch_cleanup', parsed.error.issues[0]?.message ?? 'Invalid branch list.')
-    const project = visibleProject(ctx, id, user.id)
-    if (!project) throw notFound('project_not_found', 'Project not found.')
+    const project = requireVisibleProject(ctx.db, id, user.id)
     if (project.ownerId !== user.id) throw forbidden('branch_delete_forbidden', 'Only the project owner can delete branches.')
     const repo = project.workspacePath
 
@@ -262,7 +245,7 @@ export function registerGitActionRoutes(
         journal.record(repo, outcome.undo)
         failed = outcome.failed ?? []
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
+        const message = errorMessage(err)
         failed = deletable.map((name) => ({ name, message }))
       }
       const lost = new Set(failed.map((branch) => branch.name))
@@ -307,11 +290,4 @@ export function refuseWhileRunning(ctx: AppContext, cwd: string): void {
   throw conflict('turn_running', 'An agent is working in this directory ({title}).', {
     title: lock.title,
   })
-}
-
-/** L'erreur de git telle quelle : c'est elle qui dit quoi faire, pas une reformulation. */
-function gitFailure(err: unknown): HttpError {
-  if (err instanceof HttpError) return err
-  if (err instanceof GitError) return badRequest('git_failed', err.message)
-  return badRequest('git_failed', err instanceof Error ? err.message : String(err))
 }

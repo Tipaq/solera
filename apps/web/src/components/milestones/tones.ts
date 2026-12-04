@@ -21,7 +21,7 @@ export const MATURITY_DOT: Record<Maturity, string> = {
   delivered: 'bg-positive',
 }
 
-/** Un nœud du graphe des vagues : cadre et fond, à la teinte de l'état. */
+/** Un nœud du graphe des vagues : cadre et fond, au ton de l'état (`CARD_TONE`, `board/columns.ts`). */
 export const STATE_NODE: Record<CardState, string> = {
   todo: 'border-line-strong bg-surface',
   blocked: 'border-caution/60 bg-caution/8',
@@ -31,7 +31,7 @@ export const STATE_NODE: Record<CardState, string> = {
   abandoned: 'border-dashed border-line opacity-50',
 }
 
-/** La jauge d'un jalon dans le Gantt (GNT-8) : son remplissage, par état de ses cartes. */
+/** La jauge d'un jalon dans le Gantt (GNT-8) : son remplissage, par état de ses cartes, au ton de `CARD_TONE`. */
 export const STATE_MIX: Record<CardState, string> = {
   done: 'bg-positive/70',
   review: 'bg-positive/35',

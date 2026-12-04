@@ -2,7 +2,8 @@ import { ArrowRight, Flag, GitBranch } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { MilestoneRunCardDto, MilestoneRunDto } from '@solera/protocol'
 import { Badge, cx } from '@solera/ui'
-import { useTranslate } from '../../lib/i18n'
+import { milestoneHref } from '../../lib/hrefs'
+import { pluralOf, useTranslate } from '../../lib/i18n'
 import { milestoneCounts, milestoneOrder, milestoneToneOf, type MilestoneTone } from '../../lib/milestone-view'
 
 /** La teinte d'un segment : l'exécution de sa carte, du vert fusionné au lavis qui attend. */
@@ -48,7 +49,6 @@ export function MilestoneSegments({ cards, className }: { cards: MilestoneRunCar
 export function MilestoneBanner({ projectId, run }: { projectId: string; run: MilestoneRunDto }) {
   const t = useTranslate()
   const counts = milestoneCounts(run)
-  const plural = (count: number) => (count > 1 ? 'many' : 'one')
 
   return (
     <section
@@ -70,7 +70,7 @@ export function MilestoneBanner({ projectId, run }: { projectId: string; run: Mi
           </span>
         ) : null}
         <Link
-          to={`/p/${projectId}/timeline/${run.cardNumber}`}
+          to={milestoneHref(projectId, run.cardNumber)}
           className="ml-auto flex shrink-0 items-center gap-1 rounded px-1 text-sm text-accent hover:underline"
         >
           {t('milestoneRun.open')}
@@ -85,17 +85,17 @@ export function MilestoneBanner({ projectId, run }: { projectId: string; run: Mi
         <span className="tabular-nums">{t('milestoneRun.busy', { busy: run.busy, concurrency: run.concurrency })}</span>
         {counts.queued > 0 ? (
           <span className="hidden tabular-nums sm:inline">
-            {t(`milestoneRun.queued.${plural(counts.queued)}`, { count: counts.queued })}
+            {t(`milestoneRun.queued.${pluralOf(counts.queued)}`, { count: counts.queued })}
           </span>
         ) : null}
         {counts.waiting > 0 ? (
           <span className="hidden tabular-nums md:inline">
-            {t(`milestoneRun.waiting.${plural(counts.waiting)}`, { count: counts.waiting })}
+            {t(`milestoneRun.waiting.${pluralOf(counts.waiting)}`, { count: counts.waiting })}
           </span>
         ) : null}
         {counts.asking > 0 ? (
           <span className="tabular-nums text-caution sm:ml-auto">
-            {t(`milestoneRun.asking.${plural(counts.asking)}`, { count: counts.asking })}
+            {t(`milestoneRun.asking.${pluralOf(counts.asking)}`, { count: counts.asking })}
           </span>
         ) : null}
       </div>

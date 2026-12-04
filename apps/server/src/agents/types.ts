@@ -206,6 +206,11 @@ export interface AgentRunner {
    * accès, rien ne permet de dire à l'utilisateur sous quel régime son tour se déroule.
    */
   readonly appliedConfig: AgentConfig
+  /**
+   * Le CLI ne prend pas d'image en ligne quand il infléchit un tour : elle part par son
+   * chemin, que le serveur doit alors rendre lisible comme celui d'un fichier joint.
+   */
+  readonly steersImagesByPath?: boolean
   /** Démarre le process et commence à traduire son flux vers le journal. */
   start(): Promise<void>
   /**

@@ -1,7 +1,6 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import { Suspense, lazy } from 'react'
-import { PlugZap, X } from 'lucide-react'
-import { IconButton } from '@solera/ui'
+import { PlugZap } from 'lucide-react'
+import { Dialog, DialogBody } from '@solera/ui'
 import { useTranslate } from '../../lib/i18n'
 import { setMcpRegistryOpen, useMcpRegistryOpen } from '../../lib/mcp-registry'
 
@@ -23,33 +22,25 @@ export function McpRegistryDialog() {
   const open = useMcpRegistryOpen()
 
   return (
-    <Dialog.Root open={open} onOpenChange={setMcpRegistryOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="surface fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[min(52rem,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-line shadow-pop"
-        >
-          <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3">
-            <PlugZap size={16} className="shrink-0 text-ink-faint" />
-            {/* « Gérer les serveurs MCP » et non « Serveurs MCP » : la vue du « + »
-                porte déjà ce nom, et deux surfaces homonymes à l'écran en même temps
-                ne se distinguent ni à l'œil ni à un lecteur d'écran. */}
-            <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {t('mcp.registry.title')}
-            </Dialog.Title>
-            <Dialog.Close asChild>
-              <IconButton label={t('common.close')}><X size={16} /></IconButton>
-            </Dialog.Close>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            <Suspense fallback={null}>
-              <McpRegistry />
-            </Suspense>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <Dialog
+      open={open}
+      onOpenChange={setMcpRegistryOpen}
+      title={
+        <span className="flex items-center gap-2">
+          <PlugZap size={16} className="shrink-0 text-ink-faint" />
+          {/* « Gérer les serveurs MCP » et non « Serveurs MCP » : la vue du « + » porte déjà
+              ce nom, et deux surfaces homonymes à l'écran en même temps ne se distinguent ni à
+              l'œil ni à un lecteur d'écran. */}
+          {t('mcp.registry.title')}
+        </span>
+      }
+      width="content"
+    >
+      <DialogBody>
+        <Suspense fallback={null}>
+          <McpRegistry />
+        </Suspense>
+      </DialogBody>
+    </Dialog>
   )
 }

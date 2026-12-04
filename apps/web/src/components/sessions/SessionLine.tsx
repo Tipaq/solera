@@ -2,33 +2,14 @@ import { Pin } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 import type { ReactNode } from 'react'
-import { relativeDate, shortAge } from '../../lib/dates'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
-import type { SessionRow, SessionState } from '../../lib/sessions-view'
+import { formatAge } from '../../lib/format'
+import { relativeDate } from '../../lib/dates'
+import { useTranslate } from '../../lib/i18n'
+import type { SessionRow } from '../../lib/sessions-view'
+import { SessionStateDot, SessionStateWord, sessionWord } from './SessionState'
 import { AgentIcon } from '../AgentIcon'
 import { ProjectPip } from '../places/ProjectPip'
 import { CheckBox } from '../CheckBox'
-
-export const STATE_WORD: Record<SessionState, MessageKey> = {
-  awaiting: 'sessionsPage.state.awaiting',
-  error: 'sessionsPage.state.error',
-  review: 'sessionsPage.state.review',
-  running: 'sessionsPage.state.running',
-  done: 'sessionsPage.state.done',
-}
-
-const STATE_DOT: Record<SessionState, string> = {
-  awaiting: 'bg-caution',
-  error: 'bg-critical',
-  review: 'bg-accent/60',
-  running: 'bg-accent animate-pulse',
-  done: 'bg-line-strong',
-}
-
-/** Le point d'un état, seul : dans le filtre, à côté de son mot. */
-export function SessionStateDot({ state, className }: { state: SessionState; className?: string }) {
-  return <span aria-hidden className={cx('size-2 shrink-0 rounded-full', STATE_DOT[state], className)} />
-}
 
 /**
  * Une session dans la liste de `/sessions` : l'agent et son point d'état, le titre, le
@@ -78,21 +59,19 @@ export function SessionLine({
 /** Ce que la ligne montre, qu'elle mène au fil ou qu'elle se coche. */
 function LineBody({ row, compact, hideProject }: { row: SessionRow; compact: boolean; hideProject: boolean }): ReactNode {
   const t = useTranslate()
-  const word = t(STATE_WORD[row.state])
-  const calls = row.state === 'awaiting' || row.state === 'error'
+  const word = t(sessionWord(row.state, row.status))
+  const calls = row.state === 'awaiting' || row.state === 'broken'
   return (
     <>
         <span className="relative shrink-0 text-ink-soft" title={word}>
           <AgentIcon agent={row.agent} size={15} />
-          <SessionStateDot state={row.state} className="absolute -right-0.5 -bottom-0.5 ring-2 ring-canvas" />
+          <SessionStateDot state={row.state} labelled={false} size="md" className="absolute -right-0.5 -bottom-0.5 ring-2 ring-canvas" />
         </span>
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <span className={cx('truncate text-ink', calls && 'font-medium')}>{row.title}</span>
           {row.pinned ? <Pin size={12} className="shrink-0 text-ink-faint" aria-label={t('sessionsPage.pinned')} /> : null}
           {!compact && (calls || row.state === 'review') ? (
-            <span className={cx('shrink-0 text-xs', row.state === 'error' ? 'text-critical' : row.state === 'awaiting' ? 'text-caution' : 'text-ink-faint')}>
-              {word}
-            </span>
+            <SessionStateWord state={row.state} status={row.status} className="shrink-0 text-xs" />
           ) : null}
         </span>
         {!compact ? (
@@ -107,10 +86,10 @@ function LineBody({ row, compact, hideProject }: { row: SessionRow; compact: boo
             au titre. */}
         <span className={cx('shrink-0 text-right text-xs whitespace-nowrap tabular-nums text-ink-faint', compact ? 'min-w-10' : 'min-w-10 sm:min-w-20')}>
           {compact ? (
-            shortAge(row.at)
+            formatAge(row.at)
           ) : (
             <>
-              <span className="sm:hidden">{shortAge(row.at)}</span>
+              <span className="sm:hidden">{formatAge(row.at)}</span>
               <span className="hidden sm:inline">{relativeDate(row.at)}</span>
             </>
           )}

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { pluralOf, useTranslate } from '../../../lib/i18n'
 import { decodeScope, type WorkspaceScope } from '../../../lib/workspace-scope'
 import { cx } from '@solera/ui'
+import { toolbarFieldClass } from '../../toolbar/OneLineToolbar'
 import { GraphView } from './GraphView'
 import type { MenuContext } from './menus'
 import type { GraphFilters } from './queries'
@@ -83,19 +84,20 @@ export function SearchView({
       onOpenThread={onOpenThread}
       header={(count) => (
         <div className="px-2.5 pt-1 pb-2">
-          <div className="flex items-center gap-2 rounded-md border border-line bg-surface-high/50 px-2 py-1.5">
-            <Search size={13} className="shrink-0 text-ink-faint" />
+          <label className={toolbarFieldClass()}>
+            <Search size={16} className="shrink-0" />
             <input
               type="search"
               value={filters.q ?? ''}
               onChange={(event) => set({ q: event.target.value })}
+              aria-label={t('git.search.placeholder')}
               placeholder={t('git.search.placeholder')}
-              className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-faint"
+              className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-soft [&::-webkit-search-cancel-button]:hidden"
             />
             <span className="shrink-0 text-micro text-ink-faint tabular-nums">
-              {t(pluralOf(count) === 'one' ? 'git.search.countOne' : 'git.search.count', { count })}
+              {t(`git.search.count.${pluralOf(count)}`, { count })}
             </span>
-          </div>
+          </label>
 
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
             {TYPED.map((field) =>

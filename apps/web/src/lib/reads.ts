@@ -3,6 +3,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { ConversationDto } from '@solera/protocol'
 import { api } from './api'
 import { liveBackground, liveSeq, liveStatus, subscribeStatus } from './conversation-status'
+import { queryKeys } from './query-keys'
 
 /**
  * Il s'est passé quelque chose dans ce fil depuis la dernière visite du compte.
@@ -93,7 +94,7 @@ function applyReadCursor(
   conversationId: string,
   lastReadSeq: number,
 ): void {
-  for (const [queryKey, list] of queryClient.getQueriesData<ConversationDto[]>({ queryKey: ['conversations'] })) {
+  for (const [queryKey, list] of queryClient.getQueriesData<ConversationDto[]>({ queryKey: queryKeys.conversations.all })) {
     if (!Array.isArray(list)) continue
     if (!list.some((entry) => entry.id === conversationId && entry.lastReadSeq !== lastReadSeq)) continue
     queryClient.setQueryData<ConversationDto[]>(

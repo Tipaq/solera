@@ -76,7 +76,7 @@ test('une carte par projet : ce qui attend, les sessions vivantes, les cartes ou
     sessions: [
       { projectId: 'a', tone: 'awaiting' },
       { projectId: 'a', tone: 'broken' },
-      { projectId: 'a', tone: 'running' },
+      { projectId: 'a', tone: 'working' },
       { projectId: 'a', tone: null },
       { projectId: 'b', tone: 'awaiting' },
     ],
@@ -132,8 +132,8 @@ test('l’ordre des cartes : ce qui attend, puis ce qui tourne, puis l’activit
     cards: [],
     runs: [],
     sessions: [
-      { projectId: 'tourne', tone: 'running' },
-      { projectId: 'tourne', tone: 'running' },
+      { projectId: 'tourne', tone: 'working' },
+      { projectId: 'tourne', tone: 'working' },
       { projectId: 'attend', tone: 'awaiting' },
     ],
     events: [event('vieux', NOW - 9 * DAY), event('calme', NOW - DAY)],
@@ -170,7 +170,7 @@ const tree = (over: Partial<TreeFields> = {}): TreeRow => {
 }
 
 test('le code en cours : la racine si elle a du non commité ou une session, et les arbres vivants', () => {
-  const running = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'running' as const }]
+  const running = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'working' as const }]
   const rows = activeTrees([
     {
       project: project('a'),
@@ -194,7 +194,7 @@ test('le code en cours : la racine si elle a du non commité ou une session, et 
 })
 
 test('le code en cours de tous les projets : ce qui tourne d’abord, puis le plus récent', () => {
-  const running = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'running' as const }]
+  const running = [{ id: 's', title: 's', agent: 'claude' as const, tone: 'working' as const }]
   const rows = activeTrees([
     { project: project('a'), trees: [tree({ key: 'vieux', lastUsedAt: NOW - 5 * DAY }), tree({ key: 'frais', lastUsedAt: NOW - DAY })] },
     { project: project('b'), trees: [tree({ key: 'occupé', lastUsedAt: NOW - 9 * DAY, sessions: running })] },

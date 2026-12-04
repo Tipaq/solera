@@ -168,7 +168,7 @@ test('A-3.6 : les sessions vivantes des cartes du jalon, celles qui attendent ma
   const b = card(62, { conversations: [session('s-wait', 'awaiting_input'), session('s-old', 'running', NOW - DAY)] })
   const [entry] = horizonOf({ cards: milestone(60, [a, b]), runs: [], requests: new Map() })
   assert.deepEqual(beaconSessions(entry!), [
-    { id: 's-run', agent: 'claude', tone: 'running', cardNumber: 61, title: 'carte 61' },
+    { id: 's-run', agent: 'claude', tone: 'working', cardNumber: 61, title: 'carte 61' },
     { id: 's-wait', agent: 'claude', tone: 'awaiting', cardNumber: 62, title: 'carte 62' },
   ])
 })
@@ -191,9 +191,9 @@ test('A-3.6 : la session d’affinage et celles de la carte-jalon comptent, une 
   assert.deepEqual(
     sessions.map((item) => [item.id, item.agent, item.tone, item.cardNumber]),
     [
-      ['split-1', 'codex', 'running', 80],
+      ['split-1', 'codex', 'working', 80],
       ['s-own', 'claude', 'awaiting', 80],
-      ['s-kid', 'claude', 'running', 81],
+      ['s-kid', 'claude', 'working', 81],
     ],
   )
   // Sans son CLI connu, la session d'affinage ne se montre pas : il faut une icône.

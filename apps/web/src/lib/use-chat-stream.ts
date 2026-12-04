@@ -8,6 +8,7 @@ import { translate } from './i18n'
 import { ApiRequestError } from './api'
 import { fetchThreadPage, mergeThreadPage } from './thread-pages'
 import { JOURNAL_CACHE_BYTES, JOURNAL_CACHE_IDLE_MS, retainedBytes } from './cache-budget'
+import { queryKeys } from './query-keys'
 
 interface JournalSnapshot {
   state: ChatState
@@ -269,8 +270,8 @@ export function useChatStream(
           if (!live.active || signal.aborted) return
           // Le titre vit dans la ligne de conversation, pas dans le journal : il faut
           // relire, ici la sidebar comme l'en-tête.
-          void queryClient.invalidateQueries({ queryKey: ['conversation', id] })
-          void queryClient.invalidateQueries({ queryKey: ['conversations'] })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.conversation.one(id) })
+          void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
         },
         onCatchupNeeded: () => {
           if (live.active) void loadFromRest()

@@ -15,7 +15,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CARD_CLOSED_COLUMNS, type CardColumn } from '@solera/protocol'
-import { Button, cx } from '@solera/ui'
+import { Button, EmptyLine, cx } from '@solera/ui'
 import {
   LANE_DONE_SHOWN,
   columnSlice,
@@ -26,9 +26,10 @@ import {
   type BoardMilestone,
   type LaneGroup,
 } from '../../lib/board-model'
+import { milestoneHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { BoardTile, HeldTile } from './BoardTile'
-import { COLUMN_DOTS, columnLabel } from './columns'
+import { columnDot, columnLabel } from './columns'
 import { tintDot } from './tints'
 
 export interface KanbanViewProps {
@@ -117,7 +118,7 @@ function useColumnDrop(id: string, column: CardColumn) {
 function ColumnHeader({ column, count }: { column: CardColumn; count: number }) {
   return (
     <div className="flex h-8 items-center gap-2 px-1">
-      <span aria-hidden className={cx('size-2 rounded-full', COLUMN_DOTS[column])} />
+      <span aria-hidden className={cx('size-2 rounded-full', columnDot(column))} />
       <span className="text-sm font-medium text-ink">{columnLabel(column)}</span>
       <span className="text-xs tabular-nums text-ink-faint">{count}</span>
     </div>
@@ -159,7 +160,7 @@ function Column({
           title={t('board.column.unfold', { column: label })}
           className="flex flex-col items-center gap-2 rounded-md px-1 py-1 text-xs text-ink-faint hover:text-ink"
         >
-          <span aria-hidden className={cx('size-2 rounded-full', COLUMN_DOTS[column])} />
+          <span aria-hidden className={cx('size-2 rounded-full', columnDot(column))} />
           <span className="[writing-mode:vertical-rl]">{label} · {total}</span>
         </button>
       </section>
@@ -176,7 +177,7 @@ function Column({
           title={t('board.column.fold')}
           className="flex h-8 items-center gap-2 rounded-md px-1 text-left hover:bg-surface-high"
         >
-          <span aria-hidden className={cx('size-2 rounded-full', COLUMN_DOTS[column])} />
+          <span aria-hidden className={cx('size-2 rounded-full', columnDot(column))} />
           <span className="text-sm font-medium text-ink">{label}</span>
           <span className="text-xs tabular-nums text-ink-faint">· {total}</span>
           <ChevronRight size={14} aria-hidden className="ml-auto text-ink-faint" />
@@ -193,7 +194,7 @@ function Column({
             {t('board.column.seeAll', { count: total })}
           </Button>
         ) : null}
-        {total === 0 ? <p className="px-2 py-1 text-meta text-ink-faint/70">{t('board.column.quietEmpty')}</p> : null}
+        {total === 0 ? <EmptyLine className="px-2 py-1">{t('board.column.quietEmpty')}</EmptyLine> : null}
       </div>
     </section>
   )
@@ -293,7 +294,7 @@ function Lane({
               />
             </span>
             {waiting > 0 ? <span className="shrink-0 text-xs font-medium text-caution">{t('board.lane.waiting', { count: waiting })}</span> : null}
-            <Link to={`/p/${projectId}/timeline/${milestone.card.number}`} className="shrink-0 text-xs text-ink-faint hover:text-ink">
+            <Link to={milestoneHref(projectId, milestone.card.number)} className="shrink-0 text-xs text-ink-faint hover:text-ink">
               {t('board.lane.open')}
             </Link>
           </>
