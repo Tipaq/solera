@@ -49,6 +49,10 @@ jobs:
           push: always
 ```
 
+To also build the image on pull requests, without pushing it, Solera's own
+`.github/workflows/devcontainer.yml` drops the `if:` and uses `push: filter` with
+`refFilterForPush` and `eventFilterForPush`.
+
 Run it once from the **Actions** tab (*Run workflow*) so the image exists before the
 first pod.
 

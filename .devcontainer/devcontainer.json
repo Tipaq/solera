@@ -10,8 +10,8 @@
   },
   "remoteUser": "node",
   "containerEnv": {
-    // Une instance de dev lancée ici ne cherche pas de cluster où créer des pods, et les
-    // tests serveur gardent leur dossier de données (mémoire « Tests serveur »).
+    // Le pod voit KUBERNETES_SERVICE_HOST : sans ceci, une instance de dev lancée ici, et
+    // les tests serveur, se croiraient dans le cluster (`confinesInPods`, kubernetes/spec.ts).
     "SOLERA_ENVS": "off",
     // Vite écoute sur toutes les interfaces : l'aperçu du tailnet (#309) ne publie pas
     // un port lié à la seule boucle locale.
@@ -20,7 +20,9 @@
     // bac à sable de Chromium a besoin.
     "SOLERA_CHROMIUM_SANDBOX": "off"
   },
-  // Vite de scripts/dev.sh, qui relaie l'API vers le serveur de dev.
+  // Vite de scripts/dev.sh, qui relaie l'API vers le serveur de dev. Une seconde instance
+  // (`SOLERA_PORT=7418 scripts/dev.sh`) prend le port libre suivant, que l'aperçu
+  // publie aussi dès qu'il l'entend.
   "forwardPorts": [5417],
   "customizations": {
     // L'image que .github/workflows/devcontainer.yml pousse depuis main : le pod la

@@ -52,6 +52,13 @@ elle passe derrière un contrat commun (`EnvironmentProvider`, par exemple) ou s
 à l'exécution, et le comportement existant reste celui par défaut ailleurs. Un réglage
 qui n'a de sens que sur une cible se cache sur les autres, il ne casse pas.
 
+**Le dev container de Solera** (`.devcontainer/`, #388) porte Node, pnpm, de quoi
+compiler node-pty, un git récent, `gh` et le Chromium des suites. Dans le cluster, une
+session choisie en « Dev container » tourne dans le pod du projet, avec sa propre limite
+de mémoire : un débordement n'y coupe que les sessions de Solera. L'image se reconstruit
+en CI (`.github/workflows/devcontainer.yml`) quand le dev container, le lockfile ou
+`package.json` changent sur main. Le mode hôte reste le défaut.
+
 ## L'interface a une référence, et une seule
 
 **Le design system vit dans son propre dépôt, [`Tipaq/solera-ds`](https://github.com/Tipaq/solera-ds),
@@ -375,14 +382,6 @@ sessions prenaient à la main, ailleurs sur un dossier verrou du dossier tempora
 (`scripts/checks/heavy-lock.mjs`). Une autre commande lourde (`pnpm install`, `pnpm
 build`, Vite) se préfixe toujours à la main : `flock /tmp/solera-heavy.lock pnpm build`.
 `SOLERA_HEAVY_LOCK=off` saute la file ; la CI ne la prend pas.
-
-**Le dev container de Solera** (`.devcontainer/`, #388) porte Node, pnpm, de quoi
-compiler node-pty, un git récent, `gh` et le Chromium des suites. Dans le cluster, une
-session choisie en « Dev container » tourne dans le pod du projet, avec sa propre limite
-de mémoire : un débordement n'y coupe que les sessions de Solera. L'image se reconstruit
-en CI (`.github/workflows/devcontainer.yml`) quand le dev container, le lockfile ou
-`package.json` changent sur main. Le mode hôte reste le défaut. Un worktree installé dans
-le pod a un autre store pnpm que le mode hôte : le réinstaller en changeant de côté.
 
 ## Ce qui reste à faire avant de montrer Solera à quiconque
 

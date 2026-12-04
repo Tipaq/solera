@@ -62,4 +62,9 @@ RUN version="$(sed -n 's/^  playwright@\([0-9][0-9.]*\):$/\1/p' /tmp/solera/pnpm
  && chown -R node:node /ms-playwright \
  && rm -rf /tmp/solera /root/.npm /var/lib/apt/lists/*
 
+# Les volumes du pod se montent sous ~/.local/share/solera, et le runtime créerait
+# leurs parents au nom de root : ~/.local/share resterait fermé à `node` (store pnpm,
+# données de scripts/dev.sh).
+RUN install -d -o node -g node /home/node/.local /home/node/.local/share /home/node/.config /home/node/.cache
+
 USER node
