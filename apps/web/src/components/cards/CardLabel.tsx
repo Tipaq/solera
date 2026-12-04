@@ -9,6 +9,9 @@ import { cx } from '@solera/ui'
  * le libellé couler en ligne, pour un titre qui passe à la ligne ou que le parent coupe
  * (`line-clamp`).
  *
+ * L'espace entre numéro et titre reste dans le texte, même en flex où il ne se voit pas :
+ * le libellé se lit et se copie « #n titre », pas « #ntitre ».
+ *
  * Un libellé seul, sans geste : la référence qui ouvre la fiche, c'est `CardRef`.
  */
 export function CardLabel({
@@ -40,7 +43,7 @@ export function CardLabel({
   }
   return (
     <span className={cx('flex min-w-0 items-baseline gap-1.5', className)}>
-      <span className="shrink-0 tabular-nums text-ink-faint">#{number}</span>
+      <span className="shrink-0 tabular-nums text-ink-faint">#{number}</span>{' '}
       <span data-row-title={rowTitle || undefined} className={cx('min-w-0 truncate', titleClassName)}>
         {title}
       </span>
