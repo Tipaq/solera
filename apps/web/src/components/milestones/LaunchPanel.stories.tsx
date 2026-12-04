@@ -60,6 +60,7 @@ const ENVIRONMENTS: ProjectEnvironmentsDto = {
   ],
   suggested: null,
   autonomousConfined: false,
+  podMemory: null,
 }
 
 function Seeded({ entry, children }: { entry: MilestoneEntry; children: ReactNode }) {

@@ -165,7 +165,7 @@ export const WebPane = memo(function WebPane({ scope, ports: portsFrom = null }:
               })
             : t(forwarded.port.remapped ? 'web.port.remapped' : 'web.port.served', {
                 port: forwarded.port.containerPort,
-                address: `localhost:${forwarded.port.hostPort}`,
+                address: forwarded.port.url ? new URL(forwarded.port.url).host : `localhost:${forwarded.port.hostPort}`,
               })}
         </p>
       ) : null}

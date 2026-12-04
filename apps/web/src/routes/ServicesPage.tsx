@@ -1,9 +1,10 @@
-import { ArrowUpRight, Bot, ChevronDown, CircleHelp, FileText, Hammer, Play, RotateCw, Server, Square, SquareTerminal, Unplug, X } from 'lucide-react'
+import { ArrowUpRight, Bot, ChevronDown, CircleHelp, Eraser, FileText, Hammer, Play, RotateCw, Server, Square, SquareTerminal, Unplug, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   DEVCONTAINER_ENVIRONMENT,
   HOST_CONFINED_ENVIRONMENT,
+  nearMemoryLimit,
   type ServiceAppAction,
   type ServiceAppDto,
   type ServiceDto,
@@ -100,7 +101,7 @@ export function ServicesPage() {
   const act = (environment: ServiceEnvironmentDto, action: ServiceEnvironmentAction) => {
     // Rien à prévenir : personne ne s'en sert, et l'action ne détruit rien.
     const used = environment.sessions.length + environment.terminals.length > 0 || environment.vscodeAttached
-    if (used || action === 'rebuild') setConfirming({ environment, action })
+    if (used || action === 'rebuild' || action === 'reset-data') setConfirming({ environment, action })
     else operate.mutate({ id: environment.id, action })
   }
 
@@ -111,7 +112,8 @@ export function ServicesPage() {
    */
   const consumers: LoadConsumer[] = [
     // Un bac à sable compte déjà dans ses processus, un conteneur non : Docker le tient.
-    ...environments.filter((environment) => environment.kind === 'devcontainer').map((environment) => ({
+    // Un pod de projet (Kubernetes) tourne hors du conteneur de Solera : il n'y pèse pas.
+    ...environments.filter((environment) => environment.kind === 'devcontainer' && environment.engine !== 'kubernetes').map((environment) => ({
       id: environment.id,
       label: environment.name ?? t('services.environment.kind.devcontainer'),
       memoryBytes: environment.memoryBytes ?? 0,
@@ -622,7 +624,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               environment.startedAt !== null && environment.state === 'running'
                 ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,
               cpuText(environment.cpu, cores),
-              environment.memoryBytes !== null ? formatBytes(environment.memoryBytes) : null,
+              environmentMemory(environment, t),
               environment.diskBytes !== null ? t('services.environment.disk', { size: formatBytes(environment.diskBytes) }) : null,
               environment.vscodeAttached ? t('services.environment.vscode') : null,
             ]}
@@ -634,6 +636,9 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
                   </Button>
                 ) : null}
                 {environment.canRebuild ? action('rebuild', <Hammer size={13} />, 'services.environment.rebuild', t('services.environment.rebuildHint')) : null}
+                {environment.canResetData
+                  ? action('reset-data', <Eraser size={13} />, 'services.environment.resetData', t('services.environment.resetDataHint'))
+                  : null}
                 {environment.canRestart
                   ? action('restart', environment.state === 'running' ? <RotateCw size={13} /> : <Play size={13} />, 'services.environment.restart')
                   : null}
@@ -647,6 +652,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               ['services.environment.detail.engine', environment.engine],
               ['services.environment.detail.container', environment.name],
               ['services.environment.detail.companions', environment.companions.join(', ')],
+              ['services.environment.detail.memoryLimit', environment.memoryLimitBytes !== null ? formatBytes(environment.memoryLimitBytes) : null],
               ['services.environment.detail.disk', environment.diskBytes !== null ? formatBytes(environment.diskBytes) : null],
               ['services.environment.detail.image', environment.imageBytes !== null ? formatBytes(environment.imageBytes) : null],
             ]}
@@ -689,6 +695,25 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
 }
 
 /**
+ * Sa mémoire, rapportée à sa limite quand il en a une (le conteneur `dev` d'un pod,
+ * #310) : en couleur d'alerte près de la limite, où une session de plus sera refusée
+ * et où le prochain pic fera tomber ses sessions.
+ */
+function environmentMemory(environment: ServiceEnvironmentDto, t: ReturnType<typeof useTranslate>): ReactNode {
+  const used = environment.memoryBytes
+  const limit = environment.memoryLimitBytes
+  if (used === null) return null
+  if (limit === null) return formatBytes(used)
+  const near = nearMemoryLimit(used, limit)
+  return (
+    <span className={cx('tabular-nums', near && 'font-medium text-critical')} title={near ? t('services.environment.memoryNearHint') : undefined}>
+      {t('services.environment.memoryOfLimit', { used: formatBytes(used), limit: formatBytes(limit) })}
+      {near ? ` · ${t('services.environment.memoryNear')}` : null}
+    </span>
+  )
+}
+
+/**
  * Un port du dev container servi sur l'hôte (#141) : son numéro, et l'adresse de l'hôte
  * quand elle diffère ; en rouge, avec la raison, s'il n'a pas pu l'être.
  */
@@ -699,6 +724,17 @@ function ForwardedPort({ port }: { port: ForwardedPortDto }) {
     return (
       <Badge tone="critical">
         <span title={t(`web.port.error.${port.error.code}`, { port: port.containerPort, detail: port.error.detail })}>{name}</span>
+      </Badge>
+    )
+  }
+  if (port.url) {
+    // Publié sur le tailnet (#309) : le lien s'ouvre tel quel, du PC comme du téléphone.
+    const host = new URL(port.url).hostname
+    return (
+      <Badge tone="accent">
+        <a href={port.url} target="_blank" rel="noreferrer" title={port.label ?? port.url} className="inline-flex items-center gap-0.5 hover:underline">
+          {`${name} → ${host}`}<ArrowUpRight size={11} aria-hidden />
+        </a>
       </Badge>
     )
   }
@@ -754,9 +790,11 @@ function EnvironmentConfirm({ environment, action, onCancel, onConfirm }: {
   const t = useTranslate()
   const title: MessageKey = environment.kind === 'sandbox' ? 'services.environment.confirm.sandbox'
     : action === 'stop' ? 'services.environment.confirm.stop'
-      : action === 'restart' ? 'services.environment.confirm.restart' : 'services.environment.confirm.rebuild'
+      : action === 'restart' ? 'services.environment.confirm.restart'
+        : action === 'reset-data' ? 'services.environment.confirm.resetData' : 'services.environment.confirm.rebuild'
   const label: MessageKey = action === 'stop' ? 'services.environment.stop'
-    : action === 'restart' ? 'services.environment.restart' : 'services.environment.rebuild'
+    : action === 'restart' ? 'services.environment.restart'
+      : action === 'reset-data' ? 'services.environment.resetData' : 'services.environment.rebuild'
   const users = [
     ...environment.sessions.map((session) => t('services.environment.confirm.sessionUser', { title: session.title || t('services.environment.session') })),
     ...environment.terminals.map((terminal) => t('services.environment.confirm.terminalUser', { title: terminal.title })),
@@ -772,6 +810,7 @@ function EnvironmentConfirm({ environment, action, onCancel, onConfirm }: {
       onConfirm={onConfirm}
     >
       {action === 'rebuild' ? <p>{t('services.environment.confirm.rebuildLoss')}</p> : null}
+      {action === 'reset-data' ? <p>{t('services.environment.confirm.resetDataLoss')}</p> : null}
       {users.length ? (
         <>
           <p>{t('services.environment.confirm.users')}</p>

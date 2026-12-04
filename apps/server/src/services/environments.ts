@@ -15,8 +15,9 @@ import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import type { Devcontainers } from '../environments/devcontainer/containers.js'
 import { DevcontainerEnvironment } from '../environments/devcontainer/environment.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { podReady, projectOfPod, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
+import { devStatus, FAILING, isConfinedPod, podReady, projectOfPod, servicesOfPod, servicesTrouble, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { listeningSockets } from './processes.js'
 
@@ -46,6 +47,8 @@ export interface ScannedEnvironment {
   vscodeAttached: boolean
   cpu: number | null
   memoryBytes: number | null
+  /** La limite qui fait tomber l'environnement : celle du conteneur `dev` d'un pod (#310). */
+  memoryLimitBytes: number | null
   diskBytes: number | null
   imageBytes: number | null
   ports: number[]
@@ -191,9 +194,9 @@ export function podState(
 ): { state: ServiceEnvironmentState; error: string | null } {
   if (solera.starting) return { state: 'starting', error: null }
   if (!pod || pod.metadata.deletionTimestamp) return solera.failure ? { state: 'failed', error: solera.failure } : { state: 'stopped', error: null }
-  if (podReady(pod)) return { state: 'running', error: null }
-  const waiting = pod.status?.containerStatuses?.[0]?.state?.waiting
-  if (pod.status?.phase === 'Failed' || (waiting?.reason && /BackOff|Err|Invalid/.test(waiting.reason))) {
+  if (podReady(pod)) return { state: 'running', error: servicesTrouble(pod) }
+  const waiting = devStatus(pod)?.state?.waiting
+  if (pod.status?.phase === 'Failed' || (waiting?.reason && FAILING.test(waiting.reason))) {
     return { state: 'failed', error: solera.failure ?? waiting?.message ?? waiting?.reason ?? pod.status?.phase ?? null }
   }
   return { state: 'starting', error: null }
@@ -314,9 +317,10 @@ export class EnvironmentInventory {
     const listed = await pods.list().catch(() => [] as PodObject[])
     const sessions = this.sources.sessions.liveEnvironments()
     const terminals = this.sources.terminals.live()
+    // Les pods confinés (#312) sont ceux de leur session, listés avec les bacs à sable.
     const byProject = new Map(listed.flatMap((pod) => {
       const projectId = projectOfPod(pod)
-      return projectId ? [[projectId, pod] as const] : []
+      return projectId && !isConfinedPod(pod) ? [[projectId, pod] as const] : []
     }))
     const entries: ScannedEnvironment[] = []
     for (const project of this.sources.projects()) {
@@ -341,12 +345,13 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: null,
         imageBytes: null,
         ports: [],
-        forwardedPorts: [],
+        forwardedPorts: pods.forwardedPorts(project.id),
         startedAt: pod?.status?.startTime ? Date.parse(pod.status.startTime) || null : null,
-        companions: [],
+        companions: pod ? servicesOfPod(pod) : [],
         containerIds: pod ? [name] : [],
         pids: [],
         owner: null,
@@ -354,6 +359,7 @@ export class EnvironmentInventory {
       if (podReady(pod)) {
         const usage = await pods.usage(name).catch(() => null)
         entry.memoryBytes = usage?.memoryBytes ?? null
+        entry.memoryLimitBytes = usage?.memoryLimitBytes ?? null
         entry.ports = usage ? listeningPorts(usage.tcp) : []
       }
       entries.push(entry)
@@ -405,6 +411,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: main ? sum([main, ...companions].map((container) => container.writableBytes)) : null,
         imageBytes: main?.imageBytes ?? null,
         ports: [],
@@ -467,6 +474,7 @@ export class EnvironmentInventory {
         vscodeAttached: false,
         cpu: null,
         memoryBytes: null,
+        memoryLimitBytes: null,
         diskBytes: main ? sum([main, ...companions].map((container) => container.writableBytes)) : null,
         imageBytes: main?.imageBytes ?? null,
         ports: [],
@@ -563,9 +571,42 @@ export class EnvironmentInventory {
         owner: { terminalId: terminal.id },
       })),
     ]
+    const pods = this.sources.pods
+    // Les pods confinés, lus une fois : leur copie des services docker-compose (#380).
+    const listed = pods && owners.some((owner) => owner.environment instanceof EphemeralPod) ? pods.list().catch(() => []) : Promise.resolve([])
     return Promise.all(
       owners.flatMap(({ environment, ...owner }) =>
-        environment instanceof ConfinedEnvironment
+        environment instanceof EphemeralPod
+          ? [
+              (async (): Promise<ScannedEnvironment> => {
+                const name = environment.podName
+                const usage = name && pods ? await pods.usage(name).catch(() => null) : null
+                const pod = name ? ((await listed).find((candidate) => candidate.metadata.name === name) ?? null) : null
+                return {
+                  ...owner,
+                  projectId: environment.projectId ?? owner.projectId,
+                  kind: 'sandbox',
+                  engine: 'kubernetes',
+                  name,
+                  state: name ? 'running' : 'starting',
+                  // Son pod ne redémarre rien : un service sorti l'est pour de bon.
+                  error: pod ? servicesTrouble(pod) : null,
+                  vscodeAttached: false,
+                  cpu: null,
+                  memoryBytes: usage?.memoryBytes ?? null,
+                  memoryLimitBytes: usage?.memoryLimitBytes ?? null,
+                  diskBytes: null,
+                  imageBytes: null,
+                  ports: usage ? listeningPorts(usage.tcp) : [],
+                  forwardedPorts: [],
+                  startedAt: null,
+                  companions: pod ? servicesOfPod(pod) : [],
+                  containerIds: name ? [name] : [],
+                  pids: [],
+                }
+              })(),
+            ]
+          : environment instanceof ConfinedEnvironment
           ? [
               (async (): Promise<ScannedEnvironment> => ({
                 ...owner,
@@ -577,6 +618,7 @@ export class EnvironmentInventory {
                 vscodeAttached: false,
                 cpu: null,
                 memoryBytes: null,
+                memoryLimitBytes: null,
                 diskBytes: environment.privateRoot ? await this.directorySize(environment.privateRoot) : null,
                 imageBytes: null,
                 ports: [],

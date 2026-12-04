@@ -85,6 +85,7 @@ export function SystemLoad({ system, consumers }: { system: SystemLoadDto; consu
         <div className="flex items-baseline gap-2">
           <MemoryStick size={14} className="shrink-0 self-center text-ink-faint" aria-hidden />
           <span className="text-xs font-medium text-ink-soft">{t('services.system.memory')}</span>
+          {system.memoryLimited ? <span className="text-xs text-ink-faint">{t('services.system.memoryLimited')}</span> : null}
           <span className="ml-auto text-xs text-ink-faint tabular-nums">
             <span className={cx('text-lg font-semibold', toneOf(memoryRatio))}>{formatBytes(used)}</span>
             {' '}/ {formatBytes(system.memoryTotal)}

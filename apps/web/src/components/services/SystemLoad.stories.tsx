@@ -11,6 +11,7 @@ const system: SystemLoadDto = {
   load: [3.7, 2.9, 2.1],
   memoryTotal: 16 * GB,
   memoryAvailable: 6.1 * GB,
+  memoryLimited: false,
   swapTotal: 4 * GB,
   swapFree: 3.4 * GB,
 }
@@ -50,4 +51,9 @@ export const Tendue: Story = {
 export const Calme: Story = {
   name: 'Peu de services, première mesure',
   args: { system: { ...system, cpu: null, memoryAvailable: 12.4 * GB }, consumers: consumers.slice(5) },
+}
+
+export const DansUnPod: Story = {
+  name: 'Sous la limite du pod',
+  args: { system: { ...system, memoryTotal: 3 * GB, memoryAvailable: 0.4 * GB, memoryLimited: true } },
 }

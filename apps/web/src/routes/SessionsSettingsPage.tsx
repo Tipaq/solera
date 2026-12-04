@@ -1,88 +1,32 @@
-import { Cpu, ShieldCheck } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
-import { Banner, Button, Card, CardBody, CardHeader, EmptyState, Field } from '@solera/ui'
+import { Cpu } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Card, CardBody, CardHeader } from '@solera/ui'
 import { SectionHeader } from '../components/settings/SectionHeader'
-import { ApiRequestError } from '../lib/api'
-import { useAppSettings, useUpdateAppSettings } from '../lib/app-settings'
 import { useTranslate } from '../lib/i18n'
-import { useCurrentUser } from '../lib/session'
 
 /**
- * Plafond de sessions CLI simultanées.
- *
- * Réglage d'instance : ce qu'il protège est la mémoire de la machine, partagée par
- * tous les comptes. La valeur du `config.toml` ne sert plus que de point de départ,
- * l'écran écrivant en base.
+ * Combien de sessions tournent à la fois : plus un nombre à régler (#310). Le serveur
+ * en admet une de plus tant que la mémoire disponible peut la loger, celle de la
+ * machine ou la limite de son conteneur ; la page le dit, et renvoie à Services, où
+ * cette mémoire se lit.
  */
 export function SessionsSettingsPage() {
   const t = useTranslate()
-  const { data: me } = useCurrentUser()
-  const isAdmin = me?.isAdmin === true
-  const { data: settings } = useAppSettings()
-  const update = useUpdateAppSettings()
-
-  const [limit, setLimit] = useState('')
-  // Le champ suit le serveur tant qu'on n'y a pas touché : sans ça il reste vide au
-  // premier rendu, la requête n'ayant pas encore répondu.
-  useEffect(() => {
-    if (!settings) return
-    setLimit(String(settings.maxConcurrentSessions))
-  }, [settings])
-
-  if (!isAdmin) {
-    return (
-      <EmptyState
-        icon={<ShieldCheck size={22} />}
-        title={t('sessions.adminOnly.title')}
-        description={t('sessions.adminOnly.description')}
-      />
-    )
-  }
-
-  const parsed = Number(limit)
-  const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 100
-  const dirty = settings !== undefined && parsed !== settings.maxConcurrentSessions
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (valid && dirty) update.mutate({ maxConcurrentSessions: parsed })
-  }
-
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        description={t('sessions.section.description')}
-      />
-
+      <SectionHeader description={t('sessions.section.description')} />
       <Card>
-        <CardHeader title={t('sessions.limit.title')} icon={<Cpu size={16} />} />
+        <CardHeader title={t('sessions.admission.title')} icon={<Cpu size={16} />} />
         <CardBody>
-          <form onSubmit={submit} className="flex flex-col gap-4">
-            <Field
-              label={t('sessions.limit.label')}
-              hint={t('sessions.limit.hint')}
-              error={valid ? undefined : t('sessions.limit.invalid')}
-              type="number"
-              min={1}
-              max={100}
-              value={limit}
-              onChange={(event) => setLimit(event.target.value)}
-            />
-
-            {update.error instanceof ApiRequestError ? (
-              <Banner tone="critical">{update.error.message}</Banner>
-            ) : null}
-
-            <div>
-              <Button type="submit" disabled={!valid || !dirty || update.isPending}>
-                {t('sessions.limit.save')}
-              </Button>
-            </div>
-          </form>
+          <div className="flex flex-col gap-2 text-sm text-ink-soft">
+            <p>{t('sessions.admission.rule')}</p>
+            <p>{t('sessions.admission.eviction')}</p>
+            <p>
+              <Link to="/services" className="text-accent hover:underline">{t('sessions.admission.services')}</Link>
+            </p>
+          </div>
         </CardBody>
       </Card>
-
-      <Banner tone="info">{t('sessions.limit.eviction')}</Banner>
     </div>
   )
 }

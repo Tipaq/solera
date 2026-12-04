@@ -75,7 +75,16 @@ export interface ProjectEnvironmentsDto {
    * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas (#146) ?
    */
   autonomousConfined: boolean
+  /**
+   * La mémoire du pod du projet, quand Solera tourne dans Kubernetes (#310) : celle que
+   * le projet a réglée (null : le défaut), le défaut et le plafond, en octets. Null hors
+   * d'un cluster : le réglage n'y a pas d'objet, et se cache.
+   */
+  podMemory: { limit: number | null; default: number; max: number } | null
 }
+
+/** La plus petite mémoire qu'un projet peut donner à son pod : de quoi loger une session. */
+export const POD_MEMORY_MIN = 512 * 1024 ** 2
 
 /**
  * Le `devcontainer.json` d'un projet, tel que ses réglages le montrent (#143) : celui du
@@ -121,8 +130,17 @@ export interface ForwardedPortDto {
    * Pourquoi il n'est pas joignable : pris sur l'hôte alors que `requireLocalPort` le
    * veut à son numéro, aucune écoute possible, ou aucun outil de relais dans le
    * conteneur. `detail` est le message système, ou la liste des outils cherchés.
+   *
+   * Dans un pod (#309) : `loopback_only`, le serveur n'écoute que sur la boucle locale
+   * du pod, que le Service ne joint pas ; `preview_failed`, l'opérateur Tailscale n'a
+   * pas pu publier la machine, `detail` dit pourquoi.
    */
-  error: { code: 'port_taken' | 'listen_failed' | 'no_relay'; detail: string } | null
+  error: { code: 'port_taken' | 'listen_failed' | 'no_relay' | 'loopback_only' | 'preview_failed'; detail: string } | null
+  /**
+   * L'adresse où l'ouvrir quand ce n'est pas `localhost:hostPort` : la machine du
+   * tailnet qui publie les ports d'un pod (#309). Absente ou null ailleurs.
+   */
+  url?: string | null
 }
 
 /**

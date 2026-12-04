@@ -109,6 +109,12 @@ export const projects = sqliteTable(
      */
     autonomousConfined: integer('autonomous_confined', { mode: 'boolean' }).notNull().default(false),
     /**
+     * La mémoire du pod du projet dans Kubernetes (#310), en octets : tous ses conteneurs
+     * ensemble, le dev container et ses services. Null : la limite par défaut du chart.
+     * Sans effet hors d'un cluster, où le dev container tourne sous Docker.
+     */
+    podMemoryLimit: integer('pod_memory_limit'),
+    /**
      * Le cap du projet (#183) : où il va, en une phrase de 280 caractères au plus,
      * affichée en tête de l'onglet Jalons et donnée à la session qui affine un jalon.
      * Null tant que personne n'en a écrit.

@@ -94,6 +94,7 @@ const ENVIRONMENTS: ProjectEnvironmentsDto = {
   ],
   suggested: null,
   autonomousConfined: true,
+  podMemory: null,
 }
 
 function Seeded({ children }: { children: ReactNode }) {

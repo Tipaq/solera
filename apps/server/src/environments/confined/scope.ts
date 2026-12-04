@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { HOST_CONFINED_ENVIRONMENT, type AgentKind } from '@solera/protocol'
-import { transcriptFolderName, transcriptPath } from '../../agents/claude/transcript.js'
+import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../../agents/claude/transcript.js'
 import { gitIdentityEnv } from '../../git/exec.js'
 import { containerPathOf } from '../devcontainer/paths.js'
 import { EnvironmentUnavailableError } from '../provider.js'
@@ -55,6 +55,8 @@ export interface SessionScopeInput {
   memoryDir: string | null
   skillRoots: string[]
   prototypesDir: string | null
+  /** Où vivent les transcripts de Claude : ceux de l'hôte, ou dans le cluster ceux du volume de données (#312). */
+  transcripts?: TranscriptHome
 }
 
 /** Ce que Claude lit de l'utilisateur dans `~/.claude`, sans connexion ni secret. */
@@ -92,7 +94,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     if (!accountEnv.CLAUDE_CODE_OAUTH_TOKEN && !accountEnv.ANTHROPIC_API_KEY) {
       refuse('confinement_account_required', agent, 'A confined session needs one of your Solera accounts, not the CLI login.')
     }
-    const transcripts = dirname(transcriptPath(input.cwd, 'session'))
+    const transcripts = dirname(transcriptPath(input.cwd, 'session', input.transcripts))
     const configDir = dirname(dirname(transcripts))
     mkdirSync(transcripts, { recursive: true })
     writable.push(transcripts)

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import type { AgentKind, ConfinedServices, ForwardedPortDto } from '@solera/protocol'
+import type { AgentKind, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
 import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
@@ -23,7 +23,7 @@ import {
 } from './ephemeral.js'
 import { binaryName, DevcontainerEnvironment, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
 import { ContainerRefusal } from './refusal.js'
-import { ProjectStartups, type ProjectContainers } from '../project-containers.js'
+import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
 import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
 import { containerPathOf } from './paths.js'
@@ -214,12 +214,12 @@ export class Devcontainers implements ProjectContainers {
    * Le conteneur d'une session ou d'un terminal confiné (#145), à démarrer par son
    * `open` : sur l'image du conteneur du projet, que `prepare(…, true)` a démarré.
    */
-  ephemeral(projectId: string, scope: ConfinementScope, services: ConfinedServices): EphemeralContainer {
+  ephemeral(project: ContainerProject, scope: ConfinementScope): EphemeralContainer {
     return new EphemeralContainer(this.ephemeralLauncher, {
-      projectId,
+      projectId: project.id,
       plan: ephemeralPlan(scope),
       cwd: scope.workspaces[0]!,
-      services,
+      services: project.confinedServices ?? 'shared',
     })
   }
 

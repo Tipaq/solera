@@ -39,7 +39,7 @@ import { credentialEnv, credentialHelperCommand } from '../../git-credential/hel
 import { listBranches, readGitStatus } from '../../git.js'
 import { dropConversation } from '../../search/search-index.js'
 import type { AppContext } from '../context.js'
-import { badRequest, forbidden, notFound } from '../errors.js'
+import { badRequest, forbidden, HttpError, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 import { projectCwd } from '../../workspace.js'
 import { readUserSettings, writeProjectsDir } from '../../settings/user-settings.js'
@@ -329,6 +329,16 @@ export function registerProjectRoutes(
       }
       patch.autonomousConfined = body.autonomousConfined
     }
+    if (body.podMemoryLimit !== undefined) {
+      const pods = environments.pods
+      if (!pods) throw new HttpError(409, 'pod_memory_outside_cluster', 'This server does not run in Kubernetes: a project has no pod memory to set.')
+      if (body.podMemoryLimit !== null && body.podMemoryLimit > pods.memory.max) {
+        throw new HttpError(400, 'pod_memory_too_high', 'A project pod can have at most {max} MiB of memory.', { max: Math.floor(pods.memory.max / 1024 ** 2) })
+      }
+      // Le pod qui tourne garde sa limite : la nouvelle vaut au prochain démarrage, que
+      // Services propose (redémarrer le pod).
+      patch.podMemoryLimit = body.podMemoryLimit
+    }
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.update(projects).set(patch).where(eq(projects.id, id))
@@ -350,7 +360,14 @@ export function registerProjectRoutes(
     const current = environmentOf(project)
     const suggested =
       sameEnvironment(current, HOST_ENVIRONMENT) && environments.hasDevcontainer(id) ? DEVCONTAINER_ENVIRONMENT : null
-    return { default: current, choices: environments.choices(id), suggested, autonomousConfined: project.autonomousConfined }
+    const pods = environments.pods
+    return {
+      default: current,
+      choices: environments.choices(id),
+      suggested,
+      autonomousConfined: project.autonomousConfined,
+      podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
+    }
   })
 
   /**
@@ -369,7 +386,7 @@ export function registerProjectRoutes(
     return {
       repository: own ? relative(project.workspacePath, own) : null,
       managed: kept,
-      template: defaultDevcontainerJson(project.name, project.workspacePath),
+      template: defaultDevcontainerJson(project.name, project.workspacePath, environments.pods !== null),
       compose: usesCompose(own ? readFileSync(own, 'utf8') : kept),
       confinedServices: project.confinedServices,
     }
@@ -415,7 +432,8 @@ export function registerProjectRoutes(
 
   /**
    * Les ports du dev container du projet et l'adresse de l'hôte où chacun est servi
-   * (#141) : l'aperçu web traduit le port qu'un agent cite, Services les montre.
+   * (#141) : l'aperçu web traduit le port qu'un agent cite, Services les montre. Dans un
+   * cluster, ceux du pod du projet publiés sur le tailnet (#309).
    */
   app.get('/api/projects/:id/ports', async (request): Promise<ForwardedPortDto[]> => {
     const user = requireUser(request)
@@ -449,6 +467,12 @@ export function registerProjectRoutes(
     // Le workspace sur disque n'est jamais touché : Solera pointe dessus, ne le possède
     // pas. Les shells du projet, en revanche, tournent en son nom : on les ferme.
     terminals.closeForProject(id)
+    // Dans un cluster, son pod s'arrête, et les volumes de ses services (#386) partent
+    // avec lui : ils sont à Solera, pas au dépôt. Un pod qui ne s'arrête pas n'empêche
+    // pas la suppression : il se retrouve dans Services.
+    await environments.pods?.removeProject(id).catch((err: unknown) => {
+      request.log.warn({ err, projectId: id }, 'could not remove the pod of a deleted project')
+    })
     // Les skills du projet, eux, appartiennent à Solera. Avant la cascade, qui efface
     // les lignes dont on a besoin pour retrouver les skills désactivés.
     new SkillLibrary(ctx.db, ctx.config.paths.skillLibrary).removeProject(id)

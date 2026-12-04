@@ -20,6 +20,7 @@ import { SettingsPage, type SettingsCategory } from '../components/settings-page
 import type { SettingItem } from '../components/settings-page/SettingRow'
 import { ProjectSkills } from '../components/skills/ProjectSkills'
 import { ApiRequestError } from '../lib/api'
+import { formatBytes } from '../lib/format'
 import { useConfigLayerDraft } from '../lib/config-layers'
 import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useCapability } from '../lib/instance'
@@ -27,6 +28,7 @@ import {
   changedFields,
   draftOf,
   draftProblem,
+  podMemoryChoices,
   settingsBaseOf,
   settingsPatchOf,
   unsentEdits,
@@ -245,6 +247,27 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
               ]}
             />
           ),
+        } satisfies SettingItem]
+      : []),
+    ...(environments?.podMemory
+      ? [{
+          id: 'podMemory', category: 'general', group: execution, kind: 'row', disabled: !owner,
+          label: t('projectSettings.item.podMemory.label'), help: t('projectSettings.item.podMemory.help'),
+          keywords: keywords('projectSettings.item.podMemory.keywords'), changed: isChanged('podMemoryLimit'),
+          render: () => {
+            const podMemory = environments.podMemory!
+            return (
+              <Select<string>
+                placeholder={t('projectSettings.item.podMemory.label')}
+                value={draft.podMemoryLimit == null ? 'default' : String(draft.podMemoryLimit)}
+                onChange={(value) => set('podMemoryLimit', value === 'default' ? null : Number(value))}
+                options={[
+                  { value: 'default', label: t('projectSettings.podMemory.default', { size: formatBytes(podMemory.default) }) },
+                  ...podMemoryChoices(podMemory).map((bytes) => ({ value: String(bytes), label: formatBytes(bytes) })),
+                ]}
+              />
+            )
+          },
         } satisfies SettingItem]
       : []),
     ...(owner

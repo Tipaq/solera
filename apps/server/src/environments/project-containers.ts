@@ -7,6 +7,10 @@ import type { EnvironmentProvider } from './provider.js'
 export interface ContainerProject {
   id: string
   workspacePath: string
+  /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. Docker l'ignore. */
+  memoryLimit?: number | null
+  /** Les services docker-compose d'une session confinée (ADR 0001, #380) ; absent : partagés, le défaut d'un projet. */
+  confinedServices?: ConfinedServices
 }
 
 /**
@@ -35,10 +39,11 @@ export interface ProjectContainers {
   /** Oublie le conteneur démarré : la prochaine session le redémarrera, ou le retrouvera. */
   forget(projectId: string): void
   /**
-   * Le conteneur à elle d'une session ou d'un terminal confiné (#145), à démarrer par
-   * son `open`. Absent : le moteur n'en a pas encore (les pods, #312).
+   * Le conteneur à elle d'une session ou d'un terminal confiné (#145, #312), à démarrer
+   * par son `open`, sur l'image du conteneur du projet. `agent` : le CLI qu'il apporte à
+   * son ouverture, quand le moteur ne le monte pas ; absent pour un terminal.
    */
-  ephemeral?(projectId: string, scope: ConfinementScope, services: ConfinedServices): EnvironmentProvider
+  ephemeral(project: ContainerProject, scope: ConfinementScope, agent?: ContainerNeed['agent']): EnvironmentProvider
   /** Les ports du conteneur d'un projet et leur adresse sur l'hôte. Absent : aucun. */
   forwardedPorts?(projectId: string): ForwardedPortDto[]
 }
@@ -100,6 +105,11 @@ export class ProjectStartups<T> {
   replace(projectId: string, busy: string, start: () => Promise<T>): Promise<T> {
     if (this.starting.has(projectId)) throw new ContainerRefusal('devcontainer_failed', busy)
     return this.join(projectId, start)
+  }
+
+  /** Attend la fin du démarrage en cours du projet, réussi ou non ; tout de suite sans démarrage. */
+  async settled(projectId: string): Promise<void> {
+    await this.starting.get(projectId)?.catch(() => undefined)
   }
 
   private join(projectId: string, start: () => Promise<T>): Promise<T> {

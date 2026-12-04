@@ -103,6 +103,21 @@ export interface Listening {
  */
 export function parseListening(procNet: string): Listening[] {
   const found = new Map<number, string>()
+  for (const { port, address } of boundSockets(procNet)) {
+    const reachable = address === '0.0.0.0' ? '127.0.0.1' : address === '::' ? '::1' : address
+    // Une écoute sur toutes les adresses vaut mieux qu'une écoute sur une seule.
+    const known = found.get(port)
+    if (!known || address === '0.0.0.0') found.set(port, reachable)
+  }
+  return [...found].map(([port, address]) => ({ port, address })).sort((a, b) => a.port - b.port)
+}
+
+/**
+ * Chaque écoute de `/proc/net/tcp*`, avec l'adresse telle qu'elle est liée (`0.0.0.0`,
+ * `::`, `127.0.0.1`…). Le DNS embarqué de Docker (`127.0.0.11`) n'en est pas.
+ */
+export function boundSockets(procNet: string): Listening[] {
+  const sockets: Listening[] = []
   for (const line of procNet.split('\n')) {
     const fields = line.trim().split(/\s+/)
     if (fields.length < 4 || fields[3] !== '0A') continue
@@ -111,12 +126,9 @@ export function parseListening(procNet: string): Listening[] {
     if (!hex || !validPort(port)) continue
     const address = hex.length === 8 ? ipv4(hex) : hex.length === 32 ? ipv6(hex) : null
     if (!address || address === '127.0.0.11') continue
-    const reachable = address === '0.0.0.0' ? '127.0.0.1' : address === '::' ? '::1' : address
-    // Une écoute sur toutes les adresses vaut mieux qu'une écoute sur une seule.
-    const known = found.get(port)
-    if (!known || address === '0.0.0.0') found.set(port, reachable)
+    sockets.push({ port, address })
   }
-  return [...found].map(([port, address]) => ({ port, address })).sort((a, b) => a.port - b.port)
+  return sockets
 }
 
 function ipv4(hex: string): string {
