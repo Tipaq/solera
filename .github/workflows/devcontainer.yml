@@ -36,6 +36,10 @@ jobs:
           cacheFrom: ${{ env.IMAGE }}
           push: filter
           refFilterForPush: refs/heads/main
-          eventFilterForPush: push,workflow_dispatch
+          # Une ligne par événement : l'action ne découpe pas « push,workflow_dispatch »,
+          # qu'elle prenait pour un seul nom, d'où une image jamais poussée.
+          eventFilterForPush: |
+            push
+            workflow_dispatch
           # Ce que l'image doit contenir : un git récent (#390), gh, pnpm, Chromium.
           runCmd: git --version && gh --version && pnpm --version && ls /ms-playwright
