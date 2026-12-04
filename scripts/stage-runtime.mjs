@@ -64,10 +64,21 @@ function lockedVersion(name) {
   return JSON.parse(readFileSync(manifest, 'utf8')).version
 }
 
+/**
+ * Un alias (`"zod4": "npm:zod@^4.2.0"`) garde sa forme `npm:<paquet>@<version>` : sous son
+ * seul nom, npm chercherait un paquet `zod4` qui n'existe pas, et la v0.28.0 n'a pas pu
+ * se construire pour cette raison.
+ */
+function pinnedSpec(name, spec) {
+  const version = lockedVersion(name)
+  const alias = /^npm:((?:@[^/]+\/)?[^@]+)@/.exec(spec)
+  return alias ? `npm:${alias[1]}@${version}` : version
+}
+
 const dependencies = Object.fromEntries(
   Object.entries(serverPkg.dependencies)
     .filter(([, spec]) => !spec.startsWith('workspace:'))
-    .map(([name]) => [name, lockedVersion(name)]),
+    .map(([name, spec]) => [name, pinnedSpec(name, spec)]),
 )
 
 const version = (process.env.SOLERA_VERSION ?? 'dev').replace(/^v/, '')
