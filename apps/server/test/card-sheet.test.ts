@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CardConversationDto, CardDto, CardLinkDto, CardNoteDto } from '@solera/protocol'
 
-const { descriptionProse, leadSession, milestoneFlag, recentNotes, sheetNumber, sheetSessions, waitingSession, withSheet } =
+const { leadSession, milestoneFlag, recentNotes, sheetNumber, sheetSessions, withSheet } =
   await import('../../web/src/lib/card-sheet.js')
 
 const link = (number: number): CardLinkDto => ({ id: `c-${number}`, number, title: `carte ${number}`, column: 'todo' })
@@ -51,8 +51,6 @@ test('fiche : l’état vivant du socket prime sur celui du chargement', () => {
   const first = session('first', 'idle', 2)
   const second = session('second', 'running', 1)
   const live = (entry: CardConversationDto) => (entry.id === 'first' ? 'awaiting_input' : 'idle')
-  assert.equal(waitingSession([first, second], live)?.id, 'first')
-  assert.equal(waitingSession([first, second], loaded), undefined)
   assert.equal(leadSession([first, second], live)?.id, 'first')
 })
 
@@ -67,26 +65,6 @@ test('case « C’est un jalon » : d’office avec des enfants, impossible sous
   assert.deepEqual(milestoneFlag(card()), { checked: false, disabled: false, reason: 'free' })
   // Un drapeau incohérent venu d'ailleurs ne coche pas la case d'une enfant.
   assert.equal(milestoneFlag(card({ parent: link(1), milestone: true })).checked, false)
-})
-
-test('fiche : la description sans ses cases, que la section Sous-tâches montre déjà', () => {
-  const text = [
-    'Le contexte.',
-    '',
-    '- [ ] une',
-    '* [x] deux',
-    '  1. [X] trois',
-    '- une puce ordinaire',
-    '```md',
-    '- [ ] un exemple, pas une tâche',
-    '```',
-    '',
-  ].join('\n')
-  assert.equal(
-    descriptionProse(text),
-    ['Le contexte.', '', '- une puce ordinaire', '```md', '- [ ] un exemple, pas une tâche', '```'].join('\n'),
-  )
-  assert.equal(descriptionProse('- [ ] seule\n- [x] cases'), '')
 })
 
 test('fiche : les trois notes les plus récentes, et combien il y en a', () => {

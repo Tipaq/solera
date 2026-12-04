@@ -1,15 +1,21 @@
 import { Ban, CalendarDays, Check, ChevronDown, CircleDot, CircleHelp, Copy, ListTree, MessageSquare, MoreHorizontal, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto } from '@solera/protocol'
+import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto, type ProjectDto } from '@solera/protocol'
+import { useLiveConversations } from '../../lib/activity'
+import { sheetSessions } from '../../lib/card-sheet'
 import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useToggleSubtask, useTriageCard, useUpdateCard } from '../../lib/cards'
 import { useCardDraft } from '../../lib/card-drafts'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
+import { useAllConversations } from '../../lib/conversations'
+import { buildInbox } from '../../lib/inbox'
+import { useSessionRequests } from '../../lib/session-requests'
 import { useCurrentUser } from '../../lib/session'
 import { formatDay } from '../../lib/format'
 import { translate, useTranslate } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
+import { AskInbox } from '../inbox/AskInbox'
 import { Badge, Banner, Button, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, cx } from '@solera/ui'
 import { CardAttachments } from './CardAttachments'
 import { CardBlocks } from './CardBlocks'
@@ -17,6 +23,7 @@ import { CardEditor } from './CardEditor'
 import { CardIssueComments, CardIssueLink } from './CardIssue'
 import { CardChooser } from './CardChooser'
 import { CardMilestone } from './CardMilestone'
+import { CardMilestoneFlag } from './CardMilestoneFlag'
 import { CardChildren, CardDue, CardParent } from './CardMeta'
 import { CardProgress } from './CardProgress'
 import { PromoteSubtask } from './PromoteSubtask'
@@ -26,15 +33,19 @@ import { ColumnDot } from './ColumnDot'
 import { columnLabel, columnTone } from './columns'
 
 /**
- * La fiche d'une carte, où qu'on la lise : le tiroir du board, le panneau d'une session.
+ * La fiche d'une carte, où qu'on la lise : le tableau, les autres pages, le panneau
+ * d'une session. `CardSheet` la pose dans le tiroir commun ou en pile ; c'est la seule
+ * fiche (#343, après la fiche de lecture de #199 et l'éditeur du tableau de #180). Le
+ * panneau Projet garde un résumé à plat de la carte de la session (`CurrentCard`), qui
+ * mène ici.
  *
- * Une seule fiche et pas deux, décidé le 2026-10-17 (`docs/audits/2026-10-17-onglet-projet`,
- * maquettes F2 et F3). Elle se lit d'un seul tenant, sans onglets — propriétés, énoncé,
- * puis le fil — parce que les notes et les sessions cachées derrière un onglet étaient
- * précisément ce qu'on venait chercher en ouvrant la carte depuis une session.
+ * Elle se lit d'un seul tenant, sans onglets — propriétés, énoncé, puis le fil — parce
+ * que les notes et les sessions cachées derrière un onglet étaient précisément ce qu'on
+ * venait chercher (`docs/audits/2026-10-17-onglet-projet`, maquettes F2 et F3). Une
+ * session qui attend se répond en tête de l'énoncé, sans quitter la fiche.
  *
  * Sa mise en page suit **sa** largeur et non celle de la fenêtre : le même composant vit
- * dans un tiroir de 44 rem et dans un panneau accolé de 22. Au-delà de 42 rem les
+ * dans un tiroir de 48 rem et dans un panneau accolé de 22. Au-delà de 42 rem les
  * propriétés passent dans une colonne à droite ; en deçà elles se rangent après
  * l'énoncé et avant le fil — à l'étroit, c'est ce qu'il y a à faire qu'on cherche
  * d'abord, et les propriétés le repoussaient sous la ligne de flottaison.
@@ -268,6 +279,7 @@ export function CardDetail({
                 </Property>
               ) : null}
             </dl>
+            <CardMilestoneFlag card={card} projectId={projectId} />
             <CardChildren card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardBlocks card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardRelated card={card} projectId={projectId} onSelectCard={onSelectCard} />
@@ -283,6 +295,7 @@ export function CardDetail({
           </aside>
 
           <div className="flex min-w-0 flex-col gap-5 pb-5 [grid-area:desc]">
+            <CardAwaiting card={card} projectId={projectId} />
             <CardStateBanners card={card} projectId={projectId} accepted={accepted} triage={triage} updateCard={updateCard}
               currentConversationId={currentConversationId} />
             {/* Une parente se lance comme un jalon (#72) : ses enfants partent en sessions. */}
@@ -419,6 +432,34 @@ function CardStateBanners({
       ) : null}
     </>
   )
+}
+
+const NO_PROJECTS: ReadonlyMap<string, Pick<ProjectDto, 'id' | 'name'>> = new Map()
+
+/**
+ * Les sessions de la carte qui attendent une réponse, et leur demande, pour y répondre
+ * sans quitter la fiche (FCH-4) : c'est là qu'un clic sur une carte qui t'attend mène
+ * (`cardDestination`). Rien quand aucune n'attend.
+ */
+function CardAwaiting({ card, projectId }: { card: CardDto; projectId: string }) {
+  const sessions = useMemo(() => sheetSessions(card), [card])
+  /* L'état vivant : celui du socket, pas celui du chargement des cartes. Les sessions de
+     la carte et elles seules : une session archivée qui attend encore ne répond pas ici. */
+  const { data: all } = useAllConversations()
+  const mine = useMemo(
+    () => (all ?? []).filter((entry) => sessions.some((session) => session.id === entry.id)),
+    [all, sessions],
+  )
+  const live = useLiveConversations(mine)
+  const requests = useSessionRequests(projectId, live)
+  const inbox = useMemo(
+    () =>
+      buildInbox({ live, requests, projects: NO_PROJECTS, prefixProject: false }).filter(
+        (item) => item.kind === 'session' && item.tone === 'awaiting',
+      ),
+    [live, requests],
+  )
+  return inbox.length ? <AskInbox items={inbox} bare /> : null
 }
 
 /** Une ligne du tableau des propriétés : le nom à gauche, la valeur réglable à droite. */

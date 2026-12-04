@@ -99,7 +99,7 @@ function buildShots(t) {
     },
     {
       name: 'card',
-      path: `/p/${t.nimbus.id}/board?carte=2`,
+      path: `/p/${t.nimbus.id}/board?fiche=2`,
       waitFor: 'role=button[name="Edit card"]',
       viewport: BOARD_VIEWPORT,
     },
