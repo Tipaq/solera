@@ -1,17 +1,18 @@
-import { ChevronDown, ChevronRight, Play } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, MessageSquare, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
-import { Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
+import { Button, EmptyLine, IconButton, Menu, MenuItem, SegmentedControl, cx } from '@solera/ui'
 import { AgentIcon } from '../../components/AgentIcon'
-import { CardDetail } from '../../components/board/CardDetail'
+import { Markdown } from '../../components/chat/Markdown'
+import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { CardSheetHost } from '../../components/cards/CardSheetHost'
 import { PrBadge } from '../../components/project/PrBadge'
 import { ProjectPip } from '../../components/places/ProjectPip'
-import { leadSession, sheetSessions } from '../../lib/card-sheet'
+import { useParamWriter } from '../../lib/address'
+import { leadSession, sheetSessions, withSheet } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
-import { CardRefContext } from '../../lib/card-refs'
-import { useAllCards, useMoveCard } from '../../lib/cards'
+import { useAllCards, useCardNotes, useDeleteCard, useMoveCard, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
@@ -53,26 +54,6 @@ const span = (ms: number) => {
   return `${Math.round(hours / 24)} j`
 }
 
-/** Jetons et temps d'un sous-arbre : ce qui sert à optimiser. Le temps est l'écart première → dernière activité. */
-function Usage({ node, data, small = false }: { node: TaskNode; data: Data; small?: boolean }) {
-  let tokens = 0
-  let first = Infinity
-  let last = 0
-  for (const session of node.sessions) {
-    const entry = data.usage.get(session.id)
-    if (!entry) continue
-    tokens += entry.tokens
-    first = Math.min(first, entry.createdAt)
-    last = Math.max(last, entry.updatedAt)
-  }
-  if (!tokens) return null
-  return (
-    <span className={cx('whitespace-nowrap tabular-nums text-ink-faint', small ? 'text-[11px]' : 'text-xs')} title="Jetons cumulés de ses sessions · temps entre la première et la dernière activité (approx.)">
-      {compact(tokens)} jetons · {node.sessions.length} session{node.sessions.length > 1 ? 's' : ''} · {span(last - first)}{small ? '' : ' approx.'}
-    </span>
-  )
-}
-
 export function CardsOverviewPage() {
   const { projectId, number } = useParams()
   const { projects } = usePortfolioLive()
@@ -84,7 +65,9 @@ export function CardsOverviewPage() {
     () => Object.fromEntries(Object.entries(prs?.projects ?? {}).map(([id, list]) => [id, list.available ? list.pullRequests : []])),
     [prs],
   )
-  const roots = useMemo(() => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone: false }), [projects, cards, inbox, statusOf, pullRequests])
+  // La vue d'une carte montre aussi ses sous-cartes finies ; la vue globale, non.
+  const showDone = Boolean(number)
+  const roots = useMemo(() => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone }), [projects, cards, inbox, statusOf, pullRequests, showDone])
   const index = useMemo(() => indexTree(roots), [roots])
   const { data: conversations } = useAllConversations()
   const usage = useMemo(
@@ -102,7 +85,7 @@ export function CardsOverviewPage() {
 
   return (
     <div className="h-full overflow-auto">
-      {scope?.card ? <MotherView node={scope} data={data} /> : <GlobalView scope={scope} data={data} />}
+      {scope?.card ? <CardPage node={scope} data={data} /> : <GlobalView scope={scope} data={data} />}
       {projectId ? <CardSheetHost projectId={projectId} /> : null}
     </div>
   )
@@ -165,7 +148,7 @@ function AskLine({ item, data }: { item: InboxItem; data: Data }) {
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1 hover:bg-surface-high/50">
       <span className="min-w-0 flex-1 text-sm text-ink-soft">{text}</span>
-      {actions.map((action) => <Button key={action.label} size="sm" variant={action.primary ? 'primary' : 'ghost'} onClick={action.run}>{action.label}</Button>)}
+      {actions.map((action) => <Button key={action.label} size="sm" variant="ghost" onClick={action.run}>{action.label}</Button>)}
     </li>
   )
 }
@@ -304,7 +287,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
               {ready.slice(0, 6).map((node) => (
                 <li key={node.key} className="flex min-w-0 items-center gap-1.5">
                   <button type="button" onClick={() => navigate(viewOf(node))} className="min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-left text-sm text-ink-soft hover:text-ink">{node.title}</button>
-                  <button type="button" title="Lancer une session sur cette carte" onClick={() => navigate(newSessionHref(node.project.id, { card: String(node.card!.number) }))} className="flex size-6 shrink-0 items-center justify-center rounded text-accent hover:bg-accent-wash"><Play size={13} /></button>
+                  <button type="button" title="Lancer une session sur cette carte" onClick={() => navigate(newSessionHref(node.project.id, { card: node.card!.id }))} className="flex size-6 shrink-0 items-center justify-center rounded text-accent hover:bg-accent-wash"><Play size={13} /></button>
                 </li>
               ))}
               {ready.length > 6 ? <li className="px-1.5 text-xs text-ink-faint">et {ready.length - 6} autres</li> : null}
@@ -447,52 +430,9 @@ function Tiles({ nodes }: { nodes: TaskNode[] }) {
   )
 }
 
-/* ------------------------------------------------------------------ vue d'une carte mère */
+/* ------------------------------------------------------------------ la page d'une carte */
 
-function MotherView({ node, data }: { node: TaskNode; data: Data }) {
-  const trail = ancestorsOf(node.key, data.index.parentOf)
-  const lead = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
-  return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 py-4 pb-24">
-      <header className="flex flex-col gap-2">
-        <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
-          <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
-          {trail.map((entry) => <Link key={entry.key} to={viewOf(entry)} className="hover:text-ink">{entry.title} ›</Link>)}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card!.number}</span></h1>
-          <StateChip state={node.state} />
-          {node.pr ? <PrBadge pr={node.pr} linked /> : null}
-          <DueText node={node} />
-        </div>
-        <div className="flex flex-wrap items-center gap-4 text-sm">
-          <span className="flex w-56 items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
-          <StateCounts node={node} />
-          <Usage node={node} data={data} />
-          <span className="flex-1" />
-          <span className="flex items-center gap-2 rounded-full border border-accent/30 bg-accent-wash/40 px-3 py-1 text-xs">
-            <b className="font-medium">{node.children.length ? 'Pilote' : 'Session'}</b>
-            {lead ? (
-              <Link to={conversationPath({ id: lead.id, projectId: node.project.id })} className="max-w-[16rem] truncate hover:underline">{lead.title}</Link>
-            ) : (
-              <>
-                <span className="text-ink-soft">aucune</span>
-                <button type="button" className="font-medium text-accent hover:underline">Lancer</button>
-                <Factice />
-              </>
-            )}
-          </span>
-        </div>
-      </header>
-
-      <AskList asks={node.asks} data={data} />
-      {node.children.length ? <WaveBoard node={node} data={data} /> : null}
-      {node.children.length === 0 ? <LeafBody node={node} data={data} /> : <InlineSheet node={node} data={data} />}
-    </div>
-  )
-}
-
-/** Jetons cumulés et durée d'un sous-arbre, en une phrase : pour l'infobulle. */
+/** Jetons cumulés et durée d'un sous-arbre, en une phrase. */
 function usageText(node: TaskNode, data: Data): string {
   let tokens = 0
   let first = Infinity
@@ -504,220 +444,266 @@ function usageText(node: TaskNode, data: Data): string {
     first = Math.min(first, entry.createdAt)
     last = Math.max(last, entry.updatedAt)
   }
-  return tokens ? `${compact(tokens)} jetons · ${node.sessions.length} session(s) · ${span(last - first)} (approx.)` : 'aucune session encore'
+  return tokens ? `${compact(tokens)} jetons · ${node.sessions.length} session${node.sessions.length > 1 ? 's' : ''} · ${span(last - first)} approx.` : 'aucune session encore'
 }
 
 const EDGE: Record<TaskState, string> = {
   done: 'border-l-positive', review: 'border-l-accent/60', in_progress: 'border-l-accent', clarify: 'border-l-caution', todo: 'border-l-line-strong',
 }
 
-/**
- * Les sous-cartes en vagues (l'ordre des « bloque »). Une carte dit une seule chose
- * d'abord : son titre. Puis la ligne d'état qui compte — t'attend, travaille, en erreur,
- * bloquée, prête — avec au plus un geste, en bouton seulement quand il te revient.
- * L'avancement est le filet du bas, l'état la couleur du bord ; le reste en infobulle.
- * Le survol éclaire ce qu'elle attend et ce qu'elle débloque.
- */
-function WaveBoard({ node, data }: { node: TaskNode; data: Data }) {
-  const [hover, setHover] = useState<number | null>(null)
-  const waves = new Map<number, TaskNode[]>()
-  for (const child of node.children) waves.set(child.wave, [...(waves.get(child.wave) ?? []), child])
-  const ordered = [...waves.entries()].sort(([a], [b]) => a - b)
-  const hovered = hover !== null ? node.children.find((child) => child.card?.number === hover) : undefined
-  const lit = new Set<number>(hovered ? [...hovered.waitingOn.map((link) => link.number), ...(hovered.card?.blocks ?? []).map((link) => link.number)] : [])
+interface Status { tone: string; text: ReactNode; action: { label: string; run: () => void; title?: string } | null }
 
-  return (
-    <section className="flex flex-col gap-2">
-      <div className="flex items-baseline gap-3">
-        <h2 className="text-sm font-semibold text-ink">Sous-cartes</h2>
-        <span className="text-xs text-ink-faint">de gauche à droite, dans l’ordre où elles peuvent partir · le survol montre les dépendances</span>
-      </div>
-      <div className="flex gap-4 overflow-x-auto pb-2">
-        {ordered.map(([wave, kids], i) => (
-          <div key={wave} className="flex w-64 shrink-0 flex-col gap-2">
-            <div className="flex items-center gap-2 text-meta font-medium tracking-wide text-ink-faint uppercase">
-              {i === 0 ? 'Maintenant' : i === 1 ? 'Ensuite' : `Puis (${i + 1})`}
-              <span className="tabular-nums">{kids.length}</span>
-              <span className="h-px flex-1 bg-line" />
-            </div>
-            {kids.map((child) => (
-              <WaveCard
-                key={child.key}
-                node={child}
-                data={data}
-                dimmed={hover !== null && hover !== child.card?.number && !lit.has(child.card?.number ?? -1)}
-                lit={lit.has(child.card?.number ?? -1)}
-                onHover={setHover}
-              />
-            ))}
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-function WaveCard({ node, data, dimmed, lit, onHover }: { node: TaskNode; data: Data; dimmed: boolean; lit: boolean; onHover: (number: number | null) => void }) {
+/** La ligne d'état d'une carte : une seule, la plus importante, avec au plus un geste. */
+function useStatusOf(data: Data) {
   const navigate = useNavigate()
   const describe = useAskDescribe(data)
-  const number = node.card?.number ?? -1
-  const session = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
-  const status = session ? data.statusOf(session) : null
-  const openSession = () => session && navigate(conversationPath({ id: session.id, projectId: node.project.id }))
-  const launch = () => navigate(newSessionHref(node.project.id, { card: String(number) }))
-
-  // La ligne d'état : une seule, la plus importante.
-  let tone = 'text-ink-faint'
-  let text: ReactNode = null
-  let action: { label: string; run: () => void; primary?: boolean; title?: string } | null = null
-  const ask = node.asks[0]
-  if (ask) {
-    const { text: what, actions } = describe(ask)
-    tone = 'text-caution'
-    text = <>t’attend · {what}</>
-    if (actions[0]) action = { label: actions[0].label, run: actions[0].run, primary: true, title: what }
-  } else if (status === 'error') {
-    tone = 'text-critical'
-    text = 'session en erreur'
-    action = { label: 'Ouvrir', run: openSession, primary: true }
-  } else if (status === 'running' && session) {
-    tone = 'text-accent'
-    text = <span className="flex min-w-0 items-center gap-1"><AgentIcon agent={session.agent} size={11} decorative /><span className="truncate">{fakeActivity(session.id, 0)}</span></span>
-    action = { label: 'Voir', run: openSession }
-  } else if (node.waitingOn.length) {
-    text = `bloquée par ${node.waitingOn.map((link) => `#${link.number}`).join(', ')}`
-  } else if (node.pr?.state === 'ready') {
-    tone = 'text-positive'
-    text = `PR #${node.pr.number} prête`
-    action = { label: 'Fusionner', run: () => window.open(node.pr!.url, '_blank'), primary: true }
-  } else if (node.state === 'review') {
-    tone = 'text-accent'
-    text = 'à vérifier'
-  } else if (node.children.length) {
-    text = `${node.children.length} sous-cartes`
-    action = { label: 'Ouvrir', run: () => navigate(viewOf(node)) }
-  } else if (node.state === 'todo' && !session) {
-    tone = 'text-ink-soft'
-    text = 'prête à partir'
-    action = { label: 'Lancer', run: launch }
-  } else if (session) {
-    text = 'session au repos'
-    action = { label: 'Reprendre', run: openSession }
+  return (node: TaskNode): Status => {
+    const session = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
+    const status = session ? data.statusOf(session) : null
+    const openSession = () => session && navigate(conversationPath({ id: session.id, projectId: node.project.id }))
+    const ask = node.asks[0]
+    if (ask) {
+      const { text, actions } = describe(ask)
+      return { tone: 'text-caution', text: <>t’attend · {text}</>, action: actions[0] ? { label: actions[0].label, run: actions[0].run, title: text } : null }
+    }
+    if (status === 'error') return { tone: 'text-critical', text: 'session en erreur', action: { label: 'Ouvrir', run: openSession } }
+    if (status === 'running' && session) {
+      return { tone: 'text-accent', text: <span className="inline-flex min-w-0 items-center gap-1"><AgentIcon agent={session.agent} size={11} decorative /><span className="truncate">{fakeActivity(session.id, 0)}</span></span>, action: { label: 'Voir', run: openSession } }
+    }
+    if (node.state === 'done') return { tone: 'text-positive', text: node.pr?.state === 'merged' ? `terminée · PR #${node.pr.number} fusionnée` : 'terminée', action: null }
+    if (node.waitingOn.length) return { tone: 'text-ink-faint', text: `attend ${node.waitingOn.map((link) => `#${link.number}`).join(', ')}`, action: null }
+    if (node.pr?.state === 'ready') return { tone: 'text-positive', text: `PR #${node.pr.number} prête`, action: { label: 'Fusionner', run: () => window.open(node.pr!.url, '_blank') } }
+    if (node.state === 'review') return { tone: 'text-accent', text: 'à vérifier', action: null }
+    if (node.children.length) return { tone: 'text-ink-faint', text: `${node.done}/${node.total} sous-cartes finies`, action: null }
+    if (node.state === 'todo' && !session) return { tone: 'text-ink-soft', text: 'prête à partir', action: { label: 'Lancer', run: () => navigate(newSessionHref(node.project.id, { card: node.card!.id })) } }
+    if (session) return { tone: 'text-ink-faint', text: 'session au repos', action: { label: 'Reprendre', run: openSession } }
+    return { tone: 'text-ink-faint', text: '', action: null }
   }
+}
 
-  const progress = node.total ? node.done / node.total : 0
+function ActionLink({ action, tone }: { action: Status['action']; tone?: string }) {
+  if (!action) return null
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      title={`#${number} · ${node.total ? `${node.done}/${node.total} ${node.children.length ? 'sous-cartes' : 'sous-tâches'}` : 'pas de sous-tâche'} · ${usageText(node, data)}${node.pr ? ` · PR #${node.pr.number}` : ''}`}
-      onMouseEnter={() => onHover(number)}
-      onMouseLeave={() => onHover(null)}
-      onClick={() => navigate(viewOf(node))}
-      className={cx(
-        'relative flex cursor-pointer flex-col gap-1.5 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-3 pt-2.5 pb-3 transition',
-        EDGE[node.state],
-        ask && 'bg-caution/5',
-        lit && 'ring-2 ring-accent/60',
-        dimmed && 'opacity-40',
-      )}
+    <button
+      type="button"
+      title={action.title}
+      onClick={(event) => {
+        event.stopPropagation()
+        action.run()
+      }}
+      className={cx('shrink-0 font-medium hover:underline', tone === 'text-caution' ? 'text-caution' : 'text-accent')}
     >
-      <span className="line-clamp-2 text-sm leading-snug font-medium text-ink">{node.title}</span>
-      <span className="flex min-w-0 items-center gap-2 text-xs">
-        <span className={cx('min-w-0 flex-1 truncate', tone)}>{text}</span>
-        {action ? (
-          action.primary ? (
-            <span onClick={(event) => event.stopPropagation()}><Button size="sm" onClick={action.run} title={action.title}>{action.label}</Button></span>
-          ) : (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                action!.run()
-              }}
-              className="shrink-0 font-medium text-accent hover:underline"
-            >
-              {action.label}
-            </button>
-          )
-        ) : null}
-      </span>
-      <span className="absolute inset-x-0 bottom-0 h-1 bg-surface-high">
-        <span className={cx('block h-full', STATE_BAR[node.state === 'todo' ? 'in_progress' : node.state])} style={{ width: `${progress * 100}%` }} />
-      </span>
+      {action.label}
+    </button>
+  )
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="text-meta font-medium tracking-wide text-ink-faint uppercase">{label}</div>
+      <div className="text-sm text-ink-soft">{children}</div>
     </div>
   )
 }
 
-/** Une carte seule : ses sessions, ses sous-tâches et son geste, là où une carte mère a son graphe. */
-function LeafBody({ node, data }: { node: TaskNode; data: Data }) {
+const COLUMN_LABEL: Record<string, string> = { todo: 'À faire', in_progress: 'En cours', review: 'À vérifier', done: 'Terminée', abandoned: 'Abandonnée' }
+
+function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
-  const sessions = node.card ? sheetSessions(node.card) : []
-  const lead = node.card ? leadSession(sessions, data.statusOf) : undefined
-  const status = lead ? data.statusOf(lead) : null
+  const write = useParamWriter()
+  const card = node.card!
+  const update = useUpdateCard(node.project.id)
+  const remove = useDeleteCard(node.project.id)
+  const statusLine = useStatusOf(data)
+  const { data: notes } = useCardNotes(card.id)
+  const [editing, setEditing] = useState(false)
+  const [title, setTitle] = useState(node.title)
+  const trail = ancestorsOf(node.key, data.index.parentOf)
+  const parent = trail[trail.length - 1]
+  const sessions = sheetSessions(card)
+  const lead = leadSession(sessions, data.statusOf)
+  const parentCard = node.children.length > 0
+  const byCardId = new Map(node.children.map((child) => [child.card!.id, child]))
+
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
-      <section className="flex flex-col gap-2 rounded-xl border border-line p-3">
-        <div className="flex items-center gap-2">
-          <h2 className="text-meta font-medium tracking-wide text-ink-faint uppercase">Sessions <span className="tabular-nums">{sessions.length}</span></h2>
-          <span className="flex-1" />
-          <ActionFor node={node} session={lead} status={status} data={data} />
+    <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-4 pb-24">
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
+          <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
+          {trail.map((entry) => <Link key={entry.key} to={viewOf(entry)} className="hover:text-ink">{entry.title} ›</Link>)}
         </div>
-        {sessions.length ? sessions.map((session) => {
-          const state = data.statusOf(session)
-          return (
-            <button key={session.id} type="button" onClick={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))} className="flex min-w-0 flex-col rounded-md px-2 py-1.5 text-left hover:bg-surface-high/60">
-              <span className="flex min-w-0 items-center gap-1.5 text-sm"><AgentIcon agent={session.agent} size={12} decorative /><span className="truncate text-ink">{session.title}</span></span>
-              <span className={cx('text-xs', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                {state === 'awaiting_input' ? 't’attend' : state === 'running' ? fakeActivity(session.id, 0) : state === 'error' ? 'en erreur' : 'au repos'}
-              </span>
-            </button>
-          )
-        }) : <EmptyLine className="px-0">Aucune session : « Lancer » en ouvre une sur cette carte.</EmptyLine>}
-      </section>
-      <InlineSheet node={node} data={data} />
+        <div className="flex flex-wrap items-center gap-2">
+          {editing ? (
+            <input
+              autoFocus
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={() => {
+                setEditing(false)
+                if (title.trim() && title !== node.title) update.mutate({ id: card.id, title: title.trim() })
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                if (event.key === 'Escape') {
+                  setTitle(node.title)
+                  setEditing(false)
+                }
+              }}
+              className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-0.5 text-lg font-semibold text-ink"
+            />
+          ) : (
+            <h1 className="group/title flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">
+              <span className="truncate">{node.title}</span>
+              <span className="font-normal text-ink-faint">#{card.number}</span>
+              <button type="button" title="Renommer" onClick={() => setEditing(true)} className="text-ink-faint opacity-0 group-hover/title:opacity-100 hover:text-ink"><Pencil size={14} /></button>
+            </h1>
+          )}
+          <Menu align="start" trigger={
+            <button type="button" className="flex items-center gap-1 rounded px-1 hover:bg-surface-high"><StateChip state={node.state} /><ChevronDown size={13} className="text-ink-faint" /></button>
+          }>
+            {(['todo', 'in_progress', 'review', 'done', 'abandoned'] as const).map((column) => (
+              <MenuItem key={column} disabled={column === card.column} onSelect={() => update.mutate({ id: card.id, column })}>{COLUMN_LABEL[column]}</MenuItem>
+            ))}
+          </Menu>
+          {node.pr ? <PrBadge pr={node.pr} linked /> : null}
+          <span className="flex-1" />
+          {lead ? (
+            <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: lead.id, projectId: node.project.id }))}>
+              {parentCard ? 'Ouvrir la pilote' : 'Ouvrir la session'}
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
+              {parentCard ? 'Lancer la pilote' : 'Lancer une session'}
+            </Button>
+          )}
+          <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
+            <MenuItem icon={<Pencil size={14} />} onSelect={() => setEditing(true)}>Renommer</MenuItem>
+            <MenuItem icon={<FileText size={14} />} onSelect={() => write((p) => withSheet(p, card.number))}>Modifier la description…</MenuItem>
+            <MenuItem
+              icon={<Trash2 size={14} />}
+              tone="critical"
+              onSelect={() => {
+                if (!window.confirm(`Supprimer #${card.number} « ${node.title} » ?`)) return
+                remove.mutate(card.id, { onSuccess: () => navigate(parent ? viewOf(parent) : '/cartes') })
+              }}
+            >
+              Supprimer
+            </MenuItem>
+          </Menu>
+        </div>
+      </header>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <main className="flex min-w-0 flex-col gap-5">
+          <AskList asks={node.asks} data={data} />
+
+          {parentCard ? (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold text-ink">Sous-cartes <span className="font-normal text-ink-faint">{node.done}/{node.total} finies · le survol montre ce qui bloque quoi</span></h2>
+              <div className="rounded-xl border border-line p-3">
+                <WaveGraph
+                  projectId={node.project.id}
+                  cards={node.children.flatMap((child) => (child.card ? [child.card] : []))}
+                  concurrency={3}
+                  launchedAt={null}
+                  statusOf={data.statusOf}
+                  renderNode={(child, view) => {
+                    const entry = byCardId.get(child.id)
+                    if (!entry) return null
+                    const status = statusLine(entry)
+                    const progress = entry.total ? entry.done / entry.total : 0
+                    return (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        style={view.style}
+                        title={`#${child.number} · ${usageText(entry, data)}`}
+                        onMouseEnter={() => view.onHover(child.id)}
+                        onFocus={() => view.onHover(child.id)}
+                        onClick={() => navigate(viewOf(entry))}
+                        className={cx(
+                          'relative flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-2.5 pt-2 pb-2.5 transition',
+                          EDGE[entry.state],
+                          entry.asks.length > 0 && 'bg-caution/5',
+                          entry.state === 'done' && 'opacity-60',
+                          view.lit && 'ring-2 ring-accent/50',
+                          view.dimmed && 'opacity-30',
+                        )}
+                      >
+                        <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
+                        <span className="flex min-w-0 items-center gap-2 text-xs">
+                          <span className={cx('min-w-0 flex-1 truncate', status.tone)}>{status.text}</span>
+                          <ActionLink action={status.action} tone={status.tone} />
+                        </span>
+                        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-surface-high">
+                          <span className={cx('block h-full', STATE_BAR[entry.state === 'todo' ? 'in_progress' : entry.state])} style={{ width: `${progress * 100}%` }} />
+                        </span>
+                      </div>
+                    )
+                  }}
+                />
+              </div>
+            </section>
+          ) : null}
+
+          <section className="flex flex-col gap-2">
+            <h2 className="text-sm font-semibold text-ink">Description</h2>
+            {card.description.trim() ? (
+              <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div>
+            ) : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="text-sm font-semibold text-ink">Fil <span className="font-normal text-ink-faint">{notes?.length ?? 0}</span></h2>
+            {(notes ?? []).slice(-5).reverse().map((note) => (
+              <article key={note.id} className="rounded-lg border border-line bg-surface/50 px-3 py-2">
+                <div className="mb-1 text-xs text-ink-faint">
+                  {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                </div>
+                <div className="line-clamp-6 text-sm text-ink-soft"><Markdown text={note.body} /></div>
+              </article>
+            ))}
+            {notes && notes.length > 5 ? <button type="button" onClick={() => write((p) => withSheet(p, card.number))} className="self-start text-xs text-accent hover:underline">Tout le fil ({notes.length})</button> : null}
+          </section>
+        </main>
+
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
+          <Field label="Avancement">
+            <span className="flex items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
+            {parentCard ? <span className="mt-1 block"><StateCounts node={node} /></span> : null}
+            <span className="mt-1 block text-xs text-ink-faint">{usageText(node, data)}</span>
+          </Field>
+          <Field label="Parente">{parent?.card ? <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link> : '—'}</Field>
+          <Field label="Échéance">{node.dueAt ? <DueText node={node} /> : '—'}</Field>
+          {node.waitingOn.length || card.blocks.length ? (
+            <Field label="Dépendances">
+              {node.waitingOn.length ? <div>attend {node.waitingOn.map((link) => `#${link.number}`).join(', ')}</div> : null}
+              {card.blocks.length ? <div>débloque {card.blocks.map((link) => `#${link.number}`).join(', ')}</div> : null}
+            </Field>
+          ) : null}
+          <Field label={`Sessions ${sessions.length ? `(${sessions.length})` : ''}`}>
+            {sessions.length ? (
+              <ul className="flex flex-col gap-0.5">
+                {sessions.map((session) => {
+                  const state = data.statusOf(session)
+                  return (
+                    <li key={session.id}>
+                      <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 hover:bg-surface-high/60">
+                        <AgentIcon agent={session.agent} size={11} decorative />
+                        <span className="min-w-0 flex-1 truncate text-ink">{session.title}</span>
+                        <span className={cx('shrink-0 text-[11px]', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
+                          {state === 'awaiting_input' ? 't’attend' : state === 'running' ? 'travaille' : state === 'error' ? 'erreur' : 'repos'}
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : <span className="text-ink-faint">aucune</span>}
+          </Field>
+        </aside>
+      </div>
     </div>
   )
-}
-
-/** La fiche, intégrée à la vue : la vraie, éditable. */
-function InlineSheet({ node, data }: { node: TaskNode; data: Data }) {
-  const navigate = useNavigate()
-  if (!node.card) return null
-  return (
-    <section className="min-w-0 rounded-xl border border-line bg-canvas">
-      <CardRefContext.Provider value={node.project.id}>
-        <CardDetail
-          key={node.card.id}
-          card={node.card}
-          projectId={node.project.id}
-          onSelectCard={(number) => {
-            const found = [...data.index.byKey.values()].find((entry) => entry.project.id === node.project.id && entry.card?.number === number)
-            if (found) navigate(viewOf(found))
-          }}
-        />
-      </CardRefContext.Provider>
-    </section>
-  )
-}
-
-/** Le geste qui fait avancer une sous-carte, un seul : le plus urgent. */
-function ActionFor({ node, session, status, data }: { node: TaskNode; session: CardConversationDto | undefined; status: string | null; data: Data }) {
-  const navigate = useNavigate()
-  const describe = useAskDescribe(data)
-  const ask = node.asks[0]
-  const button = (label: string, onClick: () => void, primary = false, title?: string) => (
-    <Button size="sm" variant={primary ? 'primary' : 'ghost'} onClick={onClick} title={title}>{label}</Button>
-  )
-  if (ask) {
-    const { text, actions } = describe(ask)
-    const first = actions[0]
-    if (first) return button(first.label, first.run, true, text)
-  }
-  if (status === 'error' && session) return button('Relancer', () => navigate(conversationPath({ id: session.id, projectId: node.project.id })), true)
-  if (node.pr?.state === 'ready' && node.pr.url) return button('Fusionner', () => window.open(node.pr!.url, '_blank'), true)
-  if (node.children.length) return button('Ouvrir', () => navigate(viewOf(node)))
-  if (node.state === 'todo' && node.waitingOn.length === 0 && !session) return button('Lancer', () => navigate(newSessionHref(node.project.id, { card: String(node.card!.number) })), true)
-  if (session) return button('Session', () => navigate(conversationPath({ id: session.id, projectId: node.project.id })))
-  return null
 }

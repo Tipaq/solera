@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
@@ -43,12 +43,15 @@ export function WaveGraph({
   concurrency,
   launchedAt,
   statusOf = loadedStatus,
+  renderNode,
 }: {
   projectId: string
   cards: readonly CardDto[]
   concurrency: number
   launchedAt: number | null
   statusOf?: StatusOf
+  /** PROTOTYPE JETABLE (#352) : remplacer le contenu d'un nœud, en gardant la mise en page et les arêtes. */
+  renderNode?: (card: CardDto, view: { dimmed: boolean; lit: boolean; onHover: (id: string | null) => void; style: CSSProperties }) => ReactNode
 }) {
   const t = useTranslate()
   const box = useRef<HTMLDivElement>(null)
@@ -72,7 +75,9 @@ export function WaveGraph({
   const height = HEAD_H + Math.max(0, ...waves.map((wave) => wave.length)) * (NODE_H + NODE_GAP) - NODE_GAP
   const total = count * column + (count - 1) * GAP
 
-  const node = (card: CardDto, style: CSSProperties = { minHeight: NODE_H }) => (
+  const node = (card: CardDto, style: CSSProperties = { minHeight: NODE_H }) => renderNode ? (
+    <Fragment key={card.id}>{renderNode(card, { dimmed: chain !== null && !chain.has(card.id), lit: chain !== null && chain.has(card.id), onHover: setHovered, style })}</Fragment>
+  ) : (
     <WaveNode
       key={card.id}
       projectId={projectId}
