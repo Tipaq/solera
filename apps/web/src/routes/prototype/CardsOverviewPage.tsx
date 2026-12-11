@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, ChevronRight, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
@@ -780,6 +780,11 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const statusLine = useStatusOf(data)
   const { data: notes } = useCardNotes(card.id)
   const [asksOpen, setAsksOpen] = useState(false)
+  const [showInfos, setShowInfos] = useState(() => localStorage.getItem('solera.proto352.infos') !== '0')
+  const toggleInfos = () => {
+    localStorage.setItem('solera.proto352.infos', showInfos ? '0' : '1')
+    setShowInfos(!showInfos)
+  }
   // Édition en place, sans mode : chaque chose s'édite d'un clic et s'enregistre en sortant.
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [bodyDraft, setBodyDraft] = useState<string | null>(null)
@@ -848,6 +853,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           {parentCard ? 'Lancer la pilote' : 'Nouvelle session'}
         </Button>
       )}
+      <Button size="sm" variant="ghost" icon={showInfos ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />} onClick={toggleInfos}>Infos</Button>
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
         <MenuItem
           icon={<Trash2 size={14} />}
@@ -891,7 +897,9 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             style={view.style}
             title={`#${child.number} · ${usageText(entry, data)}`}
             onMouseEnter={() => view.onHover(child.id)}
+            onMouseLeave={() => view.onHover(null)}
             onFocus={() => view.onHover(child.id)}
+            onBlur={() => view.onHover(null)}
             onClick={() => navigate(viewOf(entry))}
             className={cx(
               'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
@@ -914,37 +922,31 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
 
   const sessionsSection = (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-sm font-semibold text-ink">{parentCard ? 'Pilote' : 'Sessions'} <span className="font-normal text-ink-faint">{sessions.length}</span></h2>
+      <h2 className="text-sm font-semibold text-ink">{parentCard ? 'Pilote' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint">{sessions.length}</span> : null}</h2>
       {sessions.length ? (
-        <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(18rem,1fr))]">
+        <ul className="flex flex-col gap-1.5">
           {sessions.map((session) => {
             const state = data.statusOf(session)
             const used = data.usage.get(session.id)
             const label = state === 'awaiting_input' ? 't’attend' : state === 'running' ? 'travaille' : state === 'error' ? 'en erreur' : 'au repos'
             const tone = state === 'awaiting_input' ? 'bg-caution/15 text-caution' : state === 'running' ? 'bg-accent/15 text-accent' : state === 'error' ? 'bg-critical/12 text-critical' : 'bg-surface-high text-ink-faint'
             return (
-              <Link
-                key={session.id}
-                to={conversationPath({ id: session.id, projectId: node.project.id })}
-                title="Ouvrir la conversation"
-                className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2.5 transition hover:border-accent/50 hover:bg-accent-wash/30"
-              >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-high"><AgentIcon agent={session.agent} size={15} decorative /></span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-sm font-medium text-ink">{session.title}</span>
-                  <span className="flex min-w-0 items-center gap-2 text-xs text-ink-faint">
-                    <span className={cx('shrink-0 rounded px-1.5 py-px font-medium', tone)}>{label}</span>
-                    {state === 'running' ? <span className="truncate text-accent">{fakeActivity(session.id, 0)}</span> : null}
-                    {used ? <span className="shrink-0 tabular-nums">{compact(used.tokens)} jetons · {relativeShort(used.updatedAt)}</span> : null}
-                  </span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-ink-faint group-hover/session:text-accent">
-                  Ouvrir <ChevronRight size={14} />
-                </span>
-              </Link>
+              <li key={session.id}>
+                <Link
+                  to={conversationPath({ id: session.id, projectId: node.project.id })}
+                  title="Ouvrir la conversation"
+                  className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:border-accent/50 hover:bg-accent-wash/30"
+                >
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{session.title}</span>
+                  <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', tone)}>{label}</span>
+                  {state === 'running' ? <span className="hidden max-w-[14rem] truncate text-xs text-accent md:inline">{fakeActivity(session.id, 0)}</span> : null}
+                  {used ? <span className="hidden shrink-0 text-xs tabular-nums text-ink-faint sm:inline">{compact(used.tokens)} jetons · {relativeShort(used.updatedAt)}</span> : null}
+                  <ChevronRight size={15} className="shrink-0 text-ink-faint group-hover/session:text-accent" />
+                </Link>
+              </li>
             )
           })}
-        </div>
+        </ul>
       ) : <EmptyLine className="px-0">Aucune : « {parentCard ? 'Lancer la pilote' : 'Nouvelle session'} » en haut à droite.</EmptyLine>}
     </section>
   )
@@ -1080,7 +1082,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const header = variant === '3' ? compactHeader : variant === '4' ? ringHeader : shellHeader
   // Une seule mise en page, carte seule ou carte mère : les sous-cartes prennent la place des sous-tâches.
   const body = (
-    <div className="grid items-start gap-8 px-3 py-4 md:px-5 xl:grid-cols-[minmax(0,1fr)_24rem]">
+    <div className={cx('grid items-start gap-8 px-3 py-4 md:px-5', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
       <div className="flex min-w-0 flex-col gap-6">
         {sessionsSection}
         {parentCard ? (
@@ -1098,7 +1100,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </section>
         {notesBlock}
       </div>
-      <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div>
+      {showInfos ? <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div> : null}
     </div>
   )
 

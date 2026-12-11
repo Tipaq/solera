@@ -320,7 +320,7 @@ function Edges({
             d={d}
             fill="none"
             markerEnd={`url(#${arrow}-${tone})`}
-            strokeWidth={lit ? 2 : 1.25}
+            strokeWidth={1.25}
             strokeDasharray={backwards ? '4 3' : done ? undefined : '5 4'}
             className={cx(
               'transition-opacity duration-150',
