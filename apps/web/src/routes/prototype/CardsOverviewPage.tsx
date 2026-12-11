@@ -17,7 +17,7 @@ import { PrBadge } from '../../components/project/PrBadge'
 import { ProjectPip } from '../../components/places/ProjectPip'
 import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
-import { useAllCards, useCardNotes, useDeleteCard, useMoveCard, useToggleSubtask, useUpdateCard } from '../../lib/cards'
+import { useAllCards, useCardNotes, useCreateCard, useDeleteCard, useMoveCard, useToggleSubtask, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
@@ -264,25 +264,15 @@ function ProjectsHome({ data }: { data: Data }) {
       }),
     [visible, cards, runs, live, journal],
   )
-  const [asksOpen, setAsksOpen] = useState(false)
-  const asks = data.roots.flatMap((node) => node.asks)
+  const navigate = useNavigate()
   const moving = flatten(data.roots).filter((node) => node.card && node.children.length === 0).flatMap((node) => node.live.map((session) => ({ node, session })))
   return (
     <div className="flex flex-col pb-24">
       <HeaderBand gutter="place">
         <h1 className="min-w-0 flex-1 text-sm font-medium">Projets</h1>
+        <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => navigate('/projects/new')}>Nouveau projet</Button>
       </HeaderBand>
       <div className="flex min-w-0 flex-col gap-6 px-3 py-4 md:px-5">
-        {asks.length ? (
-          <div>
-            <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
-              {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <span className="size-1.5 rounded-full bg-caution" />
-              {asks.length} t’attendent, dans tous les projets
-            </button>
-            {asksOpen ? <ul className="mt-1 flex flex-col">{asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
-          </div>
-        ) : null}
         <section className="flex flex-col gap-2">
           <h2 className="text-sm font-semibold text-ink">Projets <span className="font-normal text-ink-faint">{summaries.length}</span></h2>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
@@ -316,14 +306,19 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const statusLine = useStatusOf(data)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterKey>('all')
-  const [asksOpen, setAsksOpen] = useState(false)
+  const [composer, setComposer] = useState<string | null>(null)
+  const create = useCreateCard(scope!.project.id)
+  const later = () => {
+    const text = (composer ?? '').trim()
+    if (!text) return
+    const [first, ...rest] = text.split('\n')
+    create.mutate({ title: first!.slice(0, 140), description: rest.join('\n').trim() || undefined, column: 'todo' }, { onSuccess: () => setComposer(null) })
+  }
+  const launch = () => {
+    const text = (composer ?? '').trim()
+    if (text) navigate(newSessionHref(scope!.project.id, { prompt: text }))
+  }
   const projects = scope ? [scope] : data.roots
-  const all = flatten(projects).filter((node) => node.card)
-  const asks = projects.flatMap((node) => node.asks)
-  const moving = all
-    .filter((node) => node.children.length === 0)
-    .flatMap((node) => node.live.map((session) => ({ node, session })))
-  const ready = all.filter((node) => node.children.length === 0 && node.state === 'todo' && node.waitingOn.length === 0 && node.live.length === 0)
   const total = projects.reduce((sum, node) => sum + node.total, 0)
   const done = projects.reduce((sum, node) => sum + node.done, 0)
 
@@ -339,8 +334,8 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       <span className="flex shrink-0 items-center gap-1">
         {scope ? (
           <>
-            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => navigate(newSessionHref(scope.project.id))}>Nouvelle tâche</Button>
-            <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/p/${scope.project.id}/actions`)}>Actions</Button>
+            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle tâche</Button>
+            <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}>Actions</Button>
             <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/p/${scope.project.id}/settings`)}><Settings size={15} /></IconButton>
           </>
         ) : null}
@@ -348,73 +343,24 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
     </HeaderBand>
   )
 
-  const readySection = ready.length ? (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="text-sm font-semibold text-ink">Prêtes à partir <span className="font-normal text-ink-faint">{ready.length}</span></h2>
-      <ul className="flex flex-col gap-1.5">
-        {ready.slice(0, 6).map((node) => (
-          <li key={node.key}>
-            <Link to={viewOf(node)} className="flex min-w-0 items-center gap-3 rounded-lg border border-line border-l-[3px] border-l-line-strong bg-canvas px-3 py-2 transition hover:border-line-strong">
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
-              <ActionLink action={{ label: 'Lancer', run: () => navigate(newSessionHref(node.project.id, { card: node.card!.id })) }} />
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {ready.length > 6 ? <span className="text-xs text-ink-faint">et {ready.length - 6} autres, dans les chantiers ci-dessous</span> : null}
-    </section>
-  ) : null
 
-  const asksLine = asks.length ? (
-    <div>
-      <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
-        {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <span className="size-1.5 rounded-full bg-caution" />
-        {asks.length} t’attend{asks.length > 1 ? 'ent' : ''}
-      </button>
-      {asksOpen ? <ul className="mt-1 flex flex-col">{asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
-    </div>
-  ) : null
 
-  const movingSection = (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="text-sm font-semibold text-ink">En cours {moving.length ? <span className="font-normal text-ink-faint">{moving.length}</span> : null}</h2>
-      {moving.length ? (
-        <ul className="flex flex-col gap-1.5">
-          {moving.map(({ node, session }) => {
-            const state = session.status
-            const label = state === 'awaiting_input' ? 't’attend' : state === 'running' ? 'travaille' : state === 'error' ? 'en erreur' : 'au repos'
-            const tone = state === 'awaiting_input' ? 'bg-caution/15 text-caution' : state === 'running' ? 'bg-accent/15 text-accent' : state === 'error' ? 'bg-critical/12 text-critical' : 'bg-surface-high text-ink-faint'
-            return (
-              <li key={session.id}>
-                <Link to={conversationPath({ id: session.id, projectId: node.project.id })} title="Ouvrir la conversation" className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:border-accent/50 hover:bg-accent-wash/30">
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-medium text-ink">{session.title}</span>
-                    <span className="truncate text-xs text-ink-faint">#{node.card?.number} {node.title}</span>
-                  </span>
-                  <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', tone)}>{label}</span>
-                  {state === 'running' ? <span className="hidden max-w-[14rem] truncate text-xs text-accent md:inline">{fakeActivity(session.id, 0)}</span> : null}
-                  <ChevronRight size={15} className="shrink-0 text-ink-faint group-hover/session:text-accent" />
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
-      ) : <span className="text-sm text-ink-faint">Aucune session ne travaille en ce moment.</span>}
-    </section>
-  )
 
   const chantiers = (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-2 text-sm font-semibold text-ink">Chantiers</h2>
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Chercher, #numéro…" className="w-48 rounded-md border border-line bg-canvas px-2 py-1 text-sm" />
         <span className="flex flex-wrap gap-1">
-          {FILTERS.map((entry) => (
-            <button key={entry.key} type="button" onClick={() => setFilter(entry.key)} className={cx('rounded-md border px-2 py-0.5 text-xs', filter === entry.key ? 'border-line-strong bg-surface-high font-medium text-ink' : 'border-line text-ink-soft hover:border-line-strong')}>
-              {entry.label}
-            </button>
-          ))}
+          {FILTERS.map((entry) => {
+            const count = projects.flatMap((project) => project.children).filter(entry.test).length
+            return (
+              <button key={entry.key} type="button" onClick={() => setFilter(entry.key)} className={cx('flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs', filter === entry.key ? 'border-line-strong bg-surface-high font-medium text-ink' : 'border-line text-ink-soft hover:border-line-strong')}>
+                {entry.key === 'asks' && count ? <span className="size-1.5 rounded-full bg-caution" /> : null}
+                {entry.key === 'live' && count ? <span className="size-1.5 animate-pulse rounded-full bg-accent" /> : null}
+                {entry.label} <span className="tabular-nums text-ink-faint">{count}</span>
+              </button>
+            )
+          })}
         </span>
       </div>
       {projects.map((project) => {
@@ -443,10 +389,24 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   return (
     <div className="flex flex-col pb-24">
       {header}
-      <div className="flex min-w-0 flex-col gap-6 px-3 py-4 md:px-5">
-        {asksLine}
-        {movingSection}
-        {readySection}
+      <div className="flex min-w-0 flex-col gap-5 px-3 py-4 md:px-5">
+        {composer !== null ? (
+          <section className="flex flex-col gap-2 rounded-xl border border-line bg-canvas p-3">
+            <textarea
+              autoFocus
+              value={composer}
+              onChange={(event) => setComposer(event.target.value)}
+              rows={4}
+              placeholder="Décris la tâche, en vrac : l'agent décidera s'il faut des sous-tâches ou des sous-cartes."
+              className="w-full resize-y rounded-md border border-line bg-surface/40 px-3 py-2 text-sm outline-none focus:border-accent/50"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setComposer(null)}>Annuler</Button>
+              <Button size="sm" variant="ghost" disabled={!composer.trim() || create.isPending} onClick={later}>Plus tard</Button>
+              <Button size="sm" variant="secondary" icon={<Play size={14} />} disabled={!composer.trim()} onClick={launch}>Lancer</Button>
+            </div>
+          </section>
+        ) : null}
         {chantiers}
       </div>
     </div>

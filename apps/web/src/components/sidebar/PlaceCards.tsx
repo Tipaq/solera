@@ -172,7 +172,7 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
       <span className="pr-1 group-hover/project:hidden pointer-coarse:hidden">{dots}</span>
       <span className="hidden shrink-0 items-center group-hover/project:flex pointer-coarse:flex">
         <button type="button" title="Nouvelle tâche" onClick={() => go(newSessionHref(root.project.id))} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Plus size={14} /></button>
-        <button type="button" title="Actions du projet" onClick={() => go(`/p/${root.project.id}/actions`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Zap size={14} /></button>
+        <button type="button" title="Actions du projet" onClick={() => go(`/cartes/${root.project.id}/actions`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Zap size={14} /></button>
         <button type="button" title="Réglages du projet" onClick={() => go(`/p/${root.project.id}/settings`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Settings size={14} /></button>
       </span>
     </div>
