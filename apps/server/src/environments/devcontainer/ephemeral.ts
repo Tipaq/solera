@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
 import { DEVCONTAINER_CONFINED_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
-import { removeEmptyFile } from '../confined/confined.js'
+import { releasePlaceholders } from '../confined/placeholders.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
@@ -142,7 +142,7 @@ export class EphemeralContainer implements EnvironmentProvider {
     this.started = null
     this.inner = null
     if (started) await this.launcher.remove(started)
-    for (const placeholder of this.spec.plan.placeholders) await removeEmptyFile(placeholder)
+    await releasePlaceholders(this.spec.plan.placeholders)
   }
 
   /** Le conteneur, puis ceux de la copie de ses services : Services y somme la consommation. */

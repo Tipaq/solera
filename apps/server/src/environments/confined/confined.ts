@@ -1,6 +1,6 @@
 import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, rm } from 'node:fs/promises'
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, posix } from 'node:path'
 import { spawn as spawnPty, type IPty } from 'node-pty'
@@ -10,6 +10,7 @@ import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAt
 import type { Backend, Launch, PrivateDirs } from './backend.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, isWithin, realPathOf } from './paths.js'
+import { releasePlaceholders } from './placeholders.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
 
@@ -148,14 +149,13 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   }
 
   async close(): Promise<void> {
+    if (this.closed) return
     this.closed = true
     for (const tracked of this.live) tracked.kill()
     this.live.clear()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
-    for (const plan of this.plans.values()) {
-      for (const placeholder of plan.placeholders) await removeEmptyFile(placeholder)
-    }
+    for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
   }
 
   /** Le moteur du bac à sable, pour Services. */
@@ -306,15 +306,5 @@ export function alive(pid: number): boolean {
     return true
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Retire un `.git` posé par le confinement, s'il est resté le fichier vide qu'on a posé. */
-export async function removeEmptyFile(path: string): Promise<void> {
-  try {
-    const stats = await lstat(path)
-    if (stats.isFile() && stats.size === 0) await rm(path)
-  } catch {
-    // Déjà parti.
   }
 }

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { gitMounts } from './git.js'
 import { hostToolchain, isWithin, outermost, realPathOf, type HostToolchain } from './paths.js'
+import { runLaterMounts } from './run-later.js'
 
 /**
  * Ce qu'une session ou un terminal confiné doit voir de l'hôte, au-delà de la chaîne
@@ -32,11 +33,14 @@ export interface ConfinementPlan {
   readable: string[]
   /** Inscriptibles : dossiers de travail, dossiers communs de git, ceux de l'appelant. */
   writable: string[]
-  /** En lecture seule même dans un dossier inscriptible : ce qui redirige git. */
+  /**
+   * En lecture seule même dans un dossier inscriptible : ce qui redirige git, et ce que
+   * l'hôte exécutera plus tard (voir `runLaterMounts`).
+   */
   protected: string[]
   homeLinks: ConfinementScope['homeLinks']
   env: Record<string, string>
-  /** Les `.git` vides posés pour ce confinement, à retirer à sa fermeture. */
+  /** Les emplacements vides tenus par ce confinement, à relâcher à sa fermeture. */
   placeholders: string[]
 }
 
@@ -52,10 +56,11 @@ export function confinementPlan({ scope, path, home, coveredRoots, deniedRoots }
   const real = (paths: string[]) => paths.flatMap((p) => realPathOf(p) ?? [])
   const workspaces = real(scope.workspaces)
   const git = workspaces.map(gitMounts)
+  const runLater = workspaces.map(runLaterMounts)
   const writable = outermost([...workspaces, ...git.flatMap((g) => g.writable), ...real(scope.writable)])
   // Un fichier de contrôle hors de tout dossier inscriptible n'a pas besoin d'être
   // protégé, et le monter rendrait lisible ce qui ne devait pas l'être.
-  const protectedPaths = [...new Set(git.flatMap((g) => g.protected))].filter(
+  const protectedPaths = [...new Set([...git, ...runLater].flatMap((m) => m.protected))].filter(
     (p) => existsSync(p) && writable.some((root) => isWithin(p, root)),
   )
   return {
@@ -67,7 +72,7 @@ export function confinementPlan({ scope, path, home, coveredRoots, deniedRoots }
     protected: protectedPaths,
     homeLinks: scope.homeLinks,
     env: scope.env,
-    placeholders: git.flatMap((g) => (g.placeholder ? [g.placeholder] : [])),
+    placeholders: [...git.flatMap((g) => (g.placeholder ? [g.placeholder] : [])), ...runLater.flatMap((r) => r.placeholders)],
   }
 }
 

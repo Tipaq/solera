@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { realPathOf } from './paths.js'
+import { holdPlaceholder, isEmpty, isHeldPlaceholder } from './placeholders.js'
 
 /** Ce que git demande au confinement pour un dépôt ou un worktree. */
 export interface GitMounts {
@@ -45,6 +46,13 @@ const GITDIR_LINE = /^gitdir: (?<path>.+)$/u
  */
 export function gitMounts(dir: string): GitMounts {
   const dotGit = join(dir, '.git')
+  const placeholderMounts = (): GitMounts => {
+    const placeholder = holdPlaceholder(dotGit, 'file', true)
+    return placeholder ? { ...NONE, protected: [placeholder], placeholder } : NONE
+  }
+  // Celui qu'un autre confinement ouvert a posé : on le tient avec lui. Hors dépôt, un
+  // `.git` vide est celui d'un serveur mort : on le reprend.
+  if (isHeldPlaceholder(dotGit) || (isEmpty(dotGit, 'file') && !enclosingRepo(dir))) return placeholderMounts()
   let isDirectory: boolean
   try {
     isDirectory = lstatSync(dotGit).isDirectory()
@@ -52,13 +60,7 @@ export function gitMounts(dir: string): GitMounts {
     // Dans un dépôt, un `.git` vide ferait aussi refuser ce dossier à git sur l'hôte :
     // la portée refuse ce cas avant (`assertConfinable`).
     if (enclosingRepo(dir)) return NONE
-    try {
-      writeFileSync(dotGit, '', { flag: 'wx' })
-    } catch {
-      return NONE
-    }
-    const placeholder = realPathOf(dotGit)
-    return placeholder ? { ...NONE, protected: [placeholder], placeholder } : NONE
+    return placeholderMounts()
   }
   if (isDirectory) {
     const real = realPathOf(dotGit)
