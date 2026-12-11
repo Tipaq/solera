@@ -405,7 +405,7 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
           {node.costUsd ? <span className="text-xs tabular-nums text-ink-faint">{node.costUsd.toFixed(0)} $</span> : null}
           <span className="flex-1" />
           <span className="flex items-center gap-2 rounded-full border border-accent/30 bg-accent-wash/40 px-3 py-1 text-xs">
-            <b className="font-medium">Pilote</b>
+            <b className="font-medium">{node.children.length ? 'Pilote' : 'Session'}</b>
             {lead ? (
               <Link to={conversationPath({ id: lead.id, projectId: node.project.id })} className="max-w-[16rem] truncate hover:underline">{lead.title}</Link>
             ) : (
@@ -426,46 +426,89 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
         </div>
       ) : null}
 
+      {node.children.length === 0 ? <LeafBody node={node} data={data} /> : null}
+      {node.children.length ? (
       <div className="overflow-x-auto rounded-xl border border-line">
-        <table className="w-full min-w-[48rem] border-collapse text-sm">
-          <thead className="text-left text-meta tracking-wide text-ink-faint uppercase">
-            <tr className="border-b border-line">
-              <th className="px-3 py-2">Sous-carte</th><th className="px-3 py-2">État</th><th className="px-3 py-2">Session</th><th className="px-3 py-2">Avancement</th><th className="px-3 py-2">PR</th><th className="px-3 py-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {node.children.map((child) => {
-              const session = child.card ? leadSession(sheetSessions(child.card), data.statusOf) : undefined
-              const status = session ? data.statusOf(session) : null
-              return (
-                <tr key={child.key} className="border-b border-line/50 last:border-0 hover:bg-surface-high/40">
-                  <td className="px-3 py-2">
-                    <button type="button" onClick={() => navigate(viewOf(child))} className="flex min-w-0 flex-col text-left">
-                      <span className="max-w-[22rem] truncate text-ink hover:underline">{child.title} <span className="text-ink-faint">#{child.card?.number}</span></span>
-                      {child.waitingOn.length ? <span className="text-xs text-ink-faint">attend {child.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
-                      {child.children.length ? <span className="text-xs text-ink-faint">{child.children.length} sous-cartes</span> : null}
-                    </button>
-                  </td>
-                  <td className="px-3 py-2"><StateChip state={child.state} /></td>
-                  <td className="px-3 py-2">
-                    {session ? (
-                      <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 flex-col hover:underline">
-                        <span className="flex items-center gap-1.5"><AgentIcon agent={session.agent} size={11} decorative /><span className="max-w-[14rem] truncate">{session.title}</span></span>
-                        <span className={cx('text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                          {status === 'awaiting_input' ? 't’attend' : status === 'running' ? fakeActivity(session.id, 0) : status === 'error' ? 'en erreur' : 'au repos'}
-                        </span>
-                      </Link>
-                    ) : <span className="text-xs text-ink-faint">—</span>}
-                  </td>
-                  <td className="px-3 py-2"><span className="flex w-28 flex-col gap-0.5"><StackBar node={child} /><CountLabel node={child} /></span></td>
-                  <td className="px-3 py-2">{child.pr ? <PrBadge pr={child.pr} linked /> : null}</td>
-                  <td className="px-3 py-2 text-right"><ActionFor node={child} session={session} status={status} /></td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+          <table className="w-full min-w-[48rem] border-collapse text-sm">
+            <thead className="text-left text-meta tracking-wide text-ink-faint uppercase">
+              <tr className="border-b border-line">
+                <th className="px-3 py-2">Sous-carte</th><th className="px-3 py-2">État</th><th className="px-3 py-2">Session</th><th className="px-3 py-2">Avancement</th><th className="px-3 py-2">PR</th><th className="px-3 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {node.children.map((child) => {
+                const session = child.card ? leadSession(sheetSessions(child.card), data.statusOf) : undefined
+                const status = session ? data.statusOf(session) : null
+                return (
+                  <tr key={child.key} className="border-b border-line/50 last:border-0 hover:bg-surface-high/40">
+                    <td className="px-3 py-2">
+                      <button type="button" onClick={() => navigate(viewOf(child))} className="flex min-w-0 flex-col text-left">
+                        <span className="max-w-[22rem] truncate text-ink hover:underline">{child.title} <span className="text-ink-faint">#{child.card?.number}</span></span>
+                        {child.waitingOn.length ? <span className="text-xs text-ink-faint">attend {child.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
+                        {child.children.length ? <span className="text-xs text-ink-faint">{child.children.length} sous-cartes</span> : null}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2"><StateChip state={child.state} /></td>
+                    <td className="px-3 py-2">
+                      {session ? (
+                        <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 flex-col hover:underline">
+                          <span className="flex items-center gap-1.5"><AgentIcon agent={session.agent} size={11} decorative /><span className="max-w-[14rem] truncate">{session.title}</span></span>
+                          <span className={cx('text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
+                            {status === 'awaiting_input' ? 't’attend' : status === 'running' ? fakeActivity(session.id, 0) : status === 'error' ? 'en erreur' : 'au repos'}
+                          </span>
+                        </Link>
+                      ) : <span className="text-xs text-ink-faint">—</span>}
+                    </td>
+                    <td className="px-3 py-2"><span className="flex w-28 flex-col gap-0.5"><StackBar node={child} /><CountLabel node={child} /></span></td>
+                    <td className="px-3 py-2">{child.pr ? <PrBadge pr={child.pr} linked /> : null}</td>
+                    <td className="px-3 py-2 text-right"><ActionFor node={child} session={session} status={status} /></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Une carte seule : ses sessions, ses sous-tâches et son geste, là où une carte mère a son graphe. */
+function LeafBody({ node, data }: { node: TaskNode; data: Data }) {
+  const navigate = useNavigate()
+  const sessions = node.card ? sheetSessions(node.card) : []
+  const lead = node.card ? leadSession(sessions, data.statusOf) : undefined
+  const status = lead ? data.statusOf(lead) : null
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <section className="flex flex-col gap-2 rounded-xl border border-line p-3">
+        <div className="flex items-center gap-2">
+          <h2 className="text-meta font-medium tracking-wide text-ink-faint uppercase">Sessions <span className="tabular-nums">{sessions.length}</span></h2>
+          <span className="flex-1" />
+          <ActionFor node={node} session={lead} status={status} />
+        </div>
+        {sessions.length ? sessions.map((session) => {
+          const state = data.statusOf(session)
+          return (
+            <button key={session.id} type="button" onClick={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))} className="flex min-w-0 flex-col rounded-md px-2 py-1.5 text-left hover:bg-surface-high/60">
+              <span className="flex min-w-0 items-center gap-1.5 text-sm"><AgentIcon agent={session.agent} size={12} decorative /><span className="truncate text-ink">{session.title}</span></span>
+              <span className={cx('text-xs', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
+                {state === 'awaiting_input' ? 't’attend' : state === 'running' ? fakeActivity(session.id, 0) : state === 'error' ? 'en erreur' : 'au repos'}
+              </span>
+            </button>
+          )
+        }) : <EmptyLine className="px-0">Aucune session : « Lancer » en ouvre une sur cette carte.</EmptyLine>}
+      </section>
+      <section className="flex flex-col gap-1 rounded-xl border border-line p-3">
+        <h2 className="mb-1 text-meta font-medium tracking-wide text-ink-faint uppercase">Sous-tâches <span className="tabular-nums">{node.done}/{node.total}</span></h2>
+        {node.subtasks.length ? node.subtasks.map((task, i) => (
+          <label key={i} className={cx('flex gap-2 text-sm', task.checked && 'text-ink-faint line-through')}>
+            <input type="checkbox" checked={task.checked} readOnly className="mt-1" />
+            <span>{task.text}</span>
+          </label>
+        )) : <EmptyLine className="px-0">Pas de sous-tâche.</EmptyLine>}
+        {node.waitingOn.length ? <div className="mt-2 text-xs text-ink-soft">Attend {node.waitingOn.map((link) => `#${link.number} ${link.title}`).join(', ')}</div> : null}
+      </section>
     </div>
   )
 }
