@@ -3,6 +3,7 @@ import { count, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { users, writeTransaction } from '@solera/db'
 import { loginBodySchema, setupAccountBodySchema, type CurrentUser } from '@solera/protocol'
+import { LoginThrottle } from '../../auth/login-throttle.js'
 import { hashPassword, verifyPassword } from '../../auth/passwords.js'
 import { INSTANCE_PROFILE } from '../../instance/profile.js'
 import { armOnboarding } from '../../settings/user-settings.js'
@@ -14,39 +15,6 @@ import {
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
 import { requireUser } from '../require-user.js'
-
-const LOGIN_WINDOW_MS = 60_000
-const LOGIN_MAX_ATTEMPTS = 5
-
-/** Limitation de débit du login, en mémoire : le daemon est un process unique. */
-class LoginThrottle {
-  private readonly attempts = new Map<string, { count: number; resetAt: number }>()
-
-  check(ip: string): void {
-    const now = Date.now()
-    const entry = this.attempts.get(ip)
-
-    if (!entry || entry.resetAt <= now) {
-      this.attempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS })
-      return
-    }
-
-    entry.count += 1
-    if (entry.count > LOGIN_MAX_ATTEMPTS) {
-      const retryIn = Math.ceil((entry.resetAt - now) / 1000)
-      throw new HttpError(
-        429,
-        'too_many_attempts',
-        'Too many attempts. Try again in {seconds} seconds.',
-        { seconds: retryIn },
-      )
-    }
-  }
-
-  clear(ip: string): void {
-    this.attempts.delete(ip)
-  }
-}
 
 function toCurrentUser(row: {
   id: string
@@ -70,8 +38,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
    *
    * La même instance est jointe à la fois en clair sur le réseau local et en HTTPS
    * derrière l'ingress. Un `Secure` global rendrait la connexion impossible en clair,
-   * et son absence priverait la connexion chiffrée de la protection. `trustProxy` est
-   * actif, donc `request.protocol` reflète `X-Forwarded-Proto`.
+   * et son absence priverait la connexion chiffrée de la protection. Derrière un proxy
+   * de confiance (`server.trusted_proxies`), `request.protocol` reflète
+   * `X-Forwarded-Proto`.
    */
   const isSecure = (request: FastifyRequest): boolean => request.protocol === 'https'
 
