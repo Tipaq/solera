@@ -579,7 +579,6 @@ function edgeOf(entry: TaskNode, data: Data): string {
   return ''
 }
 
-const sessionDot = (state: string | null) => (state === 'awaiting_input' ? 'bg-caution' : state === 'running' ? 'animate-pulse bg-accent' : state === 'error' ? 'bg-critical' : 'bg-line-strong')
 
 /** La description sans ses cases : elles sont montrées en graphe au-dessus. */
 function stripTasks(text: string): string {
@@ -697,10 +696,13 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
 
   /* ---------------- morceaux */
 
-  const breadcrumb = (
-    <Link to={parent ? viewOf(parent) : '/cartes'} className="inline-flex max-w-md items-center gap-1 self-start text-xs text-ink-soft hover:text-ink">
-      <ArrowLeft size={13} className="shrink-0" />
-      <span className="truncate">{parent?.card ? `#${parent.card.number} ${parent.title}` : parent ? parent.project.name : 'Toutes les cartes'}</span>
+  const backArrow = (
+    <Link
+      to={parent ? viewOf(parent) : '/cartes'}
+      title={parent?.card ? `Revenir à #${parent.card.number} ${parent.title}` : 'Revenir aux cartes'}
+      className="flex size-6 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-surface-high hover:text-ink"
+    >
+      <ArrowLeft size={15} />
     </Link>
   )
   const titleView = editing ? (
@@ -785,20 +787,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           ))}
         </Menu>
       ) : null}
-      {sessions.length ? (
-        <Menu align="start" trigger={
-          <button type="button" className={chip}>
-            <span className="flex -space-x-1">{sessions.slice(0, 3).map((session) => <span key={session.id} className={cx('size-1.5 rounded-full ring-1 ring-canvas', sessionDot(data.statusOf(session)))} />)}</span>
-            Sessions {sessions.length}
-          </button>
-        }>
-          {sessions.map((session) => (
-            <MenuItem key={session.id} icon={<AgentIcon agent={session.agent} size={12} decorative />} onSelect={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))}>
-              {session.title}
-            </MenuItem>
-          ))}
-        </Menu>
-      ) : null}
     </div>
   )
   const asks = node.asks.length ? (
@@ -851,6 +839,41 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     />
   )
 
+  const sessionsSection = (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-semibold text-ink">{parentCard ? 'Pilote' : 'Sessions'} <span className="font-normal text-ink-faint">{sessions.length}</span></h2>
+      {sessions.length ? (
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))]">
+          {sessions.map((session) => {
+            const state = data.statusOf(session)
+            return (
+              <Link
+                key={session.id}
+                to={conversationPath({ id: session.id, projectId: node.project.id })}
+                className={cx(
+                  'flex h-[76px] flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
+                  state === 'awaiting_input' && 'border-l-4 border-l-caution',
+                  state === 'running' && 'border-l-4 border-l-accent',
+                  state === 'error' && 'border-l-4 border-l-critical',
+                )}
+              >
+                <span className="flex min-w-0 items-start gap-1.5">
+                  <AgentIcon agent={session.agent} size={12} decorative />
+                  <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{session.title}</span>
+                </span>
+                <span className="flex min-w-0 items-center gap-2 text-xs">
+                  <span className={cx('min-w-0 flex-1 truncate', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
+                    {state === 'awaiting_input' ? 't’attend' : state === 'running' ? fakeActivity(session.id, 0) : state === 'error' ? 'en erreur' : 'au repos'}
+                  </span>
+                  <span className="shrink-0 font-medium text-accent">Ouvrir</span>
+                </span>
+              </Link>
+            )
+          })}
+        </div>
+      ) : <EmptyLine className="px-0">Aucune : « {parentCard ? 'Lancer la pilote' : 'Lancer une session'} » en haut à droite.</EmptyLine>}
+    </section>
+  )
   const descriptionText = (
     stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>
   )
@@ -872,8 +895,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const shellHeader = (
     <div className="flex flex-col">
       <HeaderBand gutter="place">
-        <span className={cx('flex size-5 shrink-0 items-center justify-center')}><span className={cx('size-2.5 rounded-full', STATE_BAR[node.state])} /></span>
-        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{titleView}{stateMenu}</h1>
+        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}{stateMenu}</h1>
         {actions}
       </HeaderBand>
       {variant === '1' && parentCard ? (
@@ -888,7 +910,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </nav>
       ) : null}
       <div className="flex flex-col gap-2 border-b border-line px-3 py-2 md:px-5">
-        {breadcrumb}
         {meta}
         {asks}
       </div>
@@ -897,9 +918,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
 
   const compactHeader = (
     <header className="flex flex-col gap-2 px-6 pt-4">
-      {breadcrumb}
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="flex min-w-0 items-center text-lg font-semibold text-ink">{titleView}</h1>
+        <h1 className="flex min-w-0 items-center gap-1 text-lg font-semibold text-ink">{backArrow}{titleView}</h1>
         {stateMenu}
         <span className="flex-1" />
         {actions}
@@ -920,8 +940,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
 
   const ringHeader = (
     <header className="flex flex-col gap-3 border-b border-line px-6 py-4">
-      {breadcrumb}
       <div className="flex flex-wrap items-center gap-4">
+        {backArrow}
         <ProgressRing value={node.total ? node.done / node.total : 0} size={52} stroke={5} label={`${node.done}/${node.total}`}>
           <span className="text-xs font-semibold tabular-nums">{node.total ? Math.round((node.done / node.total) * 100) : 0}%</span>
         </ProgressRing>
@@ -943,6 +963,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   if (!parentCard) {
     body = (
       <div className="flex flex-col gap-6 px-6 py-4">
+        {sessionsSection}
         <SubtaskFlow node={node} />
         <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <section className="flex min-w-0 flex-col gap-2">
@@ -966,7 +987,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   } else {
     body = (
       <div className="px-6 py-4">
-        {pane === 'graph' ? graph : (
+        {pane === 'graph' ? <div className="flex flex-col gap-5">{sessionsSection}<section className="flex flex-col gap-2"><h2 className="text-sm font-semibold text-ink">Sous-cartes <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>{graph}</section></div> : (
           <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <section className="flex min-w-0 flex-col gap-2">{descriptionText}</section>
             {notesBlock}
