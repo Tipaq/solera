@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, FileText, MessageSquare, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
 import { Button, EmptyLine, IconButton, Menu, MenuItem, SegmentedControl, cx } from '@solera/ui'
@@ -236,6 +236,56 @@ const viewOf = (node: TaskNode) => (node.card ? `/cartes/${node.project.id}/${no
 
 type Layout = 'A' | 'B' | 'C'
 
+const isActive = (node: TaskNode) => node.asks.length > 0 || node.live.length > 0 || node.byState.in_progress > 0 || node.byState.review > 0 || node.state === 'in_progress' || node.state === 'review'
+const isReady = (node: TaskNode) => flatten([node]).some((entry) => entry.card && entry.children.length === 0 && entry.state === 'todo' && entry.waitingOn.length === 0 && entry.live.length === 0)
+
+type FilterKey = 'all' | 'asks' | 'live' | 'ready' | 'blocked'
+const FILTERS: { key: FilterKey; label: string; test: (node: TaskNode) => boolean }[] = [
+  { key: 'all', label: 'Tout', test: () => true },
+  { key: 'asks', label: 'T’attend', test: (node) => node.asks.length > 0 },
+  { key: 'live', label: 'Travaille', test: (node) => node.live.some((session) => session.status === 'running') },
+  { key: 'ready', label: 'Prêtes', test: isReady },
+  { key: 'blocked', label: 'Bloquées', test: (node) => flatten([node]).some((entry) => entry.waitingOn.length > 0) },
+]
+
+/** Une carte, ou l'une de ses sous-cartes, répond-elle à la recherche ? */
+function matches(node: TaskNode, query: string): boolean {
+  const q = query.trim().toLowerCase().replace(/^#/, '')
+  if (!q) return true
+  return flatten([node]).some((entry) => entry.title.toLowerCase().includes(q) || String(entry.card?.number ?? '') === q)
+}
+
+/** Les chantiers par activité : ce qui bouge d'abord, déplié ; le reste replié. */
+function bucket(nodes: TaskNode[]): { key: string; title: string; nodes: TaskNode[]; open: boolean }[] {
+  const mothers = nodes.filter((node) => node.children.length > 0)
+  const singles = nodes.filter((node) => node.children.length === 0)
+  const active = mothers.filter(isActive)
+  const ready = mothers.filter((node) => !isActive(node) && isReady(node))
+  const rest = mothers.filter((node) => !isActive(node) && !isReady(node))
+  return [
+    { key: 'active', title: 'Actifs', nodes: active, open: true },
+    { key: 'ready', title: 'Prêts à partir', nodes: ready, open: false },
+    { key: 'rest', title: 'Bloqués ou en attente', nodes: rest, open: false },
+    { key: 'singles', title: 'Cartes seules', nodes: singles, open: false },
+  ].filter((group) => group.nodes.length > 0)
+}
+
+function Group({ title, count, startOpen, children }: { title: string; count: number; startOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen)
+  // Une recherche ou un filtre déplie tout ; on peut ensuite replier à la main.
+  useEffect(() => setOpen(startOpen), [startOpen])
+  const shown = open
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button type="button" onClick={() => setOpen(!shown)} className="flex items-center gap-1.5 self-start text-xs font-medium text-ink-soft hover:text-ink">
+        {shown ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        {title} <span className="tabular-nums text-ink-faint">{count}</span>
+      </button>
+      {shown ? children : null}
+    </div>
+  )
+}
+
 function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -245,6 +295,8 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
     copy.set('rangement', next)
     setParams(copy, { replace: true })
   }
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<FilterKey>('all')
   const projects = scope ? [scope] : data.roots
   const all = flatten(projects).filter((node) => node.card)
   const asks = projects.flatMap((node) => node.asks)
@@ -296,18 +348,38 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
         </Box>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-sm font-semibold text-ink">Chantiers</h2>
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Chercher une carte, #numéro…"
+          className="w-56 rounded-md border border-line bg-canvas px-2 py-1 text-sm"
+        />
+        <span className="flex flex-wrap gap-1">
+          {FILTERS.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              onClick={() => setFilter(entry.key)}
+              className={cx('rounded-full border px-2 py-0.5 text-xs', filter === entry.key ? 'border-ink bg-ink text-canvas' : 'border-line text-ink-soft hover:border-line-strong')}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </span>
+        <span className="flex-1" />
         <SegmentedControl<Layout>
           label="Rangement"
           value={layout}
           onChange={setLayout}
-          segments={[{ value: 'A', label: 'Projet › chantier' }, { value: 'B', label: 'Par état' }, { value: 'C', label: 'Tuiles' }]}
+          segments={[{ value: 'A', label: 'Lignes' }, { value: 'B', label: 'Par état' }, { value: 'C', label: 'Tuiles' }]}
         />
       </div>
 
       {projects.map((project) => {
-        const chantiers = project.children
+        const chantiers = project.children.filter((node) => matches(node, query) && FILTERS.find((entry) => entry.key === filter)!.test(node))
+        const groups = bucket(chantiers)
         return (
           <section key={project.key} className="flex flex-col gap-2">
             {scope ? null : (
@@ -317,9 +389,14 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
                 <CountLabel node={project} />
               </button>
             )}
-            {layout === 'A' ? <ChantierRows nodes={chantiers} /> : null}
-            {layout === 'B' ? <ByState nodes={chantiers} /> : null}
-            {layout === 'C' ? <Tiles nodes={chantiers} /> : null}
+            {groups.map((group) => (
+              <Group key={group.key} title={group.title} count={group.nodes.length} startOpen={group.open || query.trim() !== '' || filter !== 'all'}>
+                {layout === 'A' ? <ChantierRows nodes={group.nodes} /> : null}
+                {layout === 'B' ? <ByState nodes={group.nodes} /> : null}
+                {layout === 'C' ? <Tiles nodes={group.nodes} /> : null}
+              </Group>
+            ))}
+            {chantiers.length === 0 ? <EmptyLine className="px-0">Aucune carte ne correspond.</EmptyLine> : null}
           </section>
         )
       })}
