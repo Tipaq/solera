@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronRight, FileText, MessageSquare, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, MessageSquare, MoreHorizontal, Network, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
-import { Button, EmptyLine, IconButton, Menu, MenuItem, SegmentedControl, cx } from '@solera/ui'
+import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, SegmentedControl, TabCount, cx, tabItemClass } from '@solera/ui'
+import { HeaderBand } from '../../components/HeaderBand'
 import { AgentIcon } from '../../components/AgentIcon'
 import { Markdown } from '../../components/chat/Markdown'
 import { WaveGraph } from '../../components/milestones/WaveGraph'
@@ -565,6 +566,8 @@ function ActionLink({ action, tone }: { action: Status['action']; tone?: string 
 const COLUMN_LABEL: Record<string, string> = { todo: 'À faire', in_progress: 'En cours', review: 'À vérifier', done: 'Terminée', abandoned: 'Abandonnée' }
 
 type Pane = 'graph' | 'description'
+type CardVariant = '1' | '2' | '3' | '4'
+const CARD_VARIANTS: Record<CardVariant, string> = { '1': 'Coque projet · onglets', '2': 'Coque projet · panneau', '3': 'Compacte · bascule', '4': 'Anneau · panneau' }
 
 /** Le bord d'une carte du graphe ne se colore que pour ce qui compte : t'attend, travaille, en erreur. */
 function edgeOf(entry: TaskNode, data: Data): string {
@@ -576,9 +579,18 @@ function edgeOf(entry: TaskNode, data: Data): string {
   return 'border-l-transparent'
 }
 
+const sessionDot = (state: string | null) => (state === 'awaiting_input' ? 'bg-caution' : state === 'running' ? 'animate-pulse bg-accent' : state === 'error' ? 'bg-critical' : 'bg-line-strong')
+
 function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
   const write = useParamWriter()
+  const [params, setParams] = useSearchParams()
+  const variant: CardVariant = (['1', '2', '3', '4'] as const).find((key) => key === params.get('variante')) ?? '1'
+  const setVariant = (next: CardVariant) => {
+    const copy = new URLSearchParams(params)
+    copy.set('variante', next)
+    setParams(copy, { replace: true })
+  }
   const card = node.card!
   const update = useUpdateCard(node.project.id)
   const remove = useDeleteCard(node.project.id)
@@ -587,190 +599,276 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(node.title)
   const [asksOpen, setAsksOpen] = useState(false)
-  const [allNotes, setAllNotes] = useState(false)
   const parentCard = node.children.length > 0
-  const [pane, setPane] = useState<Pane>(parentCard ? 'graph' : 'description')
+  const [pane, setPane] = useState<Pane>('graph')
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const parent = trail[trail.length - 1]
   const sessions = sheetSessions(card)
   const lead = leadSession(sessions, data.statusOf)
   const byCardId = new Map(node.children.map((child) => [child.card!.id, child]))
-  const dot = (state: string | null) => (state === 'awaiting_input' ? 'bg-caution' : state === 'running' ? 'animate-pulse bg-accent' : state === 'error' ? 'bg-critical' : 'bg-line-strong')
+  const sidePanel = variant === '2' || variant === '4'
 
-  return (
-    <div className="flex flex-col gap-4 px-6 py-4 pb-24">
-      <header className="flex flex-col gap-2">
-        <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
-          <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
-          {trail.map((entry) => <Link key={entry.key} to={viewOf(entry)} className="hover:text-ink">{entry.title} ›</Link>)}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {editing ? (
-            <input
-              autoFocus
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              onBlur={() => {
-                setEditing(false)
-                if (title.trim() && title !== node.title) update.mutate({ id: card.id, title: title.trim() })
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
-                if (event.key === 'Escape') {
-                  setTitle(node.title)
-                  setEditing(false)
-                }
-              }}
-              className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-0.5 text-lg font-semibold text-ink"
-            />
-          ) : (
-            <h1 className="group/title flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">
-              <span className="truncate">{node.title}</span>
-              <span className="font-normal text-ink-faint">#{card.number}</span>
-              <button type="button" title="Renommer" onClick={() => setEditing(true)} className="text-ink-faint opacity-0 group-hover/title:opacity-100 hover:text-ink"><Pencil size={14} /></button>
-            </h1>
-          )}
-          <Menu align="start" trigger={
-            <button type="button" className="flex items-center gap-1 rounded px-1 hover:bg-surface-high"><StateChip state={node.state} /><ChevronDown size={13} className="text-ink-faint" /></button>
-          }>
-            {(['todo', 'in_progress', 'review', 'done', 'abandoned'] as const).map((column) => (
-              <MenuItem key={column} disabled={column === card.column} onSelect={() => update.mutate({ id: card.id, column })}>{COLUMN_LABEL[column]}</MenuItem>
-            ))}
-          </Menu>
-          {node.pr ? <PrBadge pr={node.pr} linked /> : null}
-          <span className="flex-1" />
-          {lead ? (
-            <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: lead.id, projectId: node.project.id }))}>
-              {parentCard ? 'Ouvrir la pilote' : 'Ouvrir la session'}
-            </Button>
-          ) : (
-            <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
-              {parentCard ? 'Lancer la pilote' : 'Lancer une session'}
-            </Button>
-          )}
-          <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
-            <MenuItem icon={<Pencil size={14} />} onSelect={() => setEditing(true)}>Renommer</MenuItem>
-            <MenuItem icon={<FileText size={14} />} onSelect={() => write((p) => withSheet(p, card.number))}>Modifier la description…</MenuItem>
-            <MenuItem
-              icon={<Trash2 size={14} />}
-              tone="critical"
-              onSelect={() => {
-                if (!window.confirm(`Supprimer #${card.number} « ${node.title} » ?`)) return
-                remove.mutate(card.id, { onSuccess: () => navigate(parent ? viewOf(parent) : '/cartes') })
-              }}
-            >
-              Supprimer
-            </MenuItem>
-          </Menu>
-        </div>
+  /* ---------------- morceaux */
 
-        {/* Les métadonnées, sur une ligne : ce que la colonne de droite portait. */}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-soft">
-          <span className="flex items-center gap-2"><StackBar node={node} className="w-32" /><CountLabel node={node} /></span>
-          <span className="text-ink-faint">{usageText(node, data)}</span>
-          {parent?.card ? <span>dans <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link></span> : null}
-          {node.dueAt ? <DueText node={node} /> : null}
-          {node.waitingOn.length ? <span>attend {node.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
-          {card.blocks.length ? <span>débloque {card.blocks.map((link) => `#${link.number}`).join(', ')}</span> : null}
-          {sessions.length ? (
-            <span className="flex items-center gap-1">
-              {sessions.slice(0, 6).map((session) => (
-                <Link key={session.id} to={conversationPath({ id: session.id, projectId: node.project.id })} title={session.title} className="relative flex size-5 items-center justify-center rounded-full bg-surface-high hover:ring-2 hover:ring-accent/40">
-                  <AgentIcon agent={session.agent} size={11} decorative />
-                  <span className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', dot(data.statusOf(session)))} />
-                </Link>
-              ))}
-              <span className="text-ink-faint">{sessions.length} session{sessions.length > 1 ? 's' : ''}</span>
-            </span>
-          ) : null}
-        </div>
-
-        {node.asks.length ? (
-          <div>
-            <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
-              {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <span className="size-1.5 rounded-full bg-caution" />
-              {node.asks.length} t’attend{node.asks.length > 1 ? 'ent' : ''}
-            </button>
-            {asksOpen ? <ul className="mt-1 flex flex-col">{node.asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
-          </div>
-        ) : null}
-      </header>
-
-      <SegmentedControl<Pane>
-        label="Vue"
-        value={pane}
-        onChange={setPane}
-        className="self-start"
-        segments={[
-          ...(parentCard ? [{ value: 'graph' as Pane, label: `Sous-cartes ${node.done}/${node.total}` }] : []),
-          { value: 'description' as Pane, label: 'Description', count: notes?.length || undefined },
-        ]}
-      />
-
-      {pane === 'graph' && parentCard ? (
-        <WaveGraph
-          projectId={node.project.id}
-          cards={node.children.flatMap((child) => (child.card ? [child.card] : []))}
-          concurrency={3}
-          launchedAt={null}
-          statusOf={data.statusOf}
-          renderNode={(child, view) => {
-            const entry = byCardId.get(child.id)
-            if (!entry) return null
-            const status = statusLine(entry)
-            return (
-              <div
-                role="button"
-                tabIndex={0}
-                style={view.style}
-                title={`#${child.number} · ${usageText(entry, data)}`}
-                onMouseEnter={() => view.onHover(child.id)}
-                onFocus={() => view.onHover(child.id)}
-                onClick={() => navigate(viewOf(entry))}
-                className={cx(
-                  'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
-                  edgeOf(entry, data),
-                  entry.state === 'done' && 'bg-surface/50 opacity-60',
-                  view.lit && 'ring-2 ring-accent/40',
-                  view.dimmed && 'opacity-30',
-                )}
-              >
-                <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
-                <span className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className={cx('min-w-0 flex-1 truncate', status.tone)}>{status.text}</span>
-                  <ActionLink action={status.action} tone={status.tone} />
-                </span>
-              </div>
-            )
+  const breadcrumb = (
+    <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
+      <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
+      {trail.map((entry) => <Link key={entry.key} to={viewOf(entry)} className="hover:text-ink">{entry.title} ›</Link>)}
+    </div>
+  )
+  const titleView = editing ? (
+    <input
+      autoFocus
+      value={title}
+      onChange={(event) => setTitle(event.target.value)}
+      onBlur={() => {
+        setEditing(false)
+        if (title.trim() && title !== node.title) update.mutate({ id: card.id, title: title.trim() })
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+        if (event.key === 'Escape') {
+          setTitle(node.title)
+          setEditing(false)
+        }
+      }}
+      className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-0.5 font-semibold text-ink"
+    />
+  ) : (
+    <span className="group/title flex min-w-0 items-center gap-2">
+      <span className="truncate">{node.title}</span>
+      <span className="font-normal text-ink-faint">#{card.number}</span>
+      <button type="button" title="Renommer" onClick={() => setEditing(true)} className="text-ink-faint opacity-0 group-hover/title:opacity-100 hover:text-ink"><Pencil size={13} /></button>
+    </span>
+  )
+  const stateMenu = (
+    <Menu align="start" trigger={
+      <button type="button" className="flex items-center gap-1 rounded px-1 hover:bg-surface-high"><StateChip state={node.state} /><ChevronDown size={13} className="text-ink-faint" /></button>
+    }>
+      {(['todo', 'in_progress', 'review', 'done', 'abandoned'] as const).map((column) => (
+        <MenuItem key={column} disabled={column === card.column} onSelect={() => update.mutate({ id: card.id, column })}>{COLUMN_LABEL[column]}</MenuItem>
+      ))}
+    </Menu>
+  )
+  const actions = (
+    <span className="flex shrink-0 items-center gap-1">
+      {node.pr ? <PrBadge pr={node.pr} linked /> : null}
+      {lead ? (
+        <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: lead.id, projectId: node.project.id }))}>
+          {parentCard ? 'Ouvrir la pilote' : 'Ouvrir la session'}
+        </Button>
+      ) : (
+        <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
+          {parentCard ? 'Lancer la pilote' : 'Lancer une session'}
+        </Button>
+      )}
+      <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
+        <MenuItem icon={<Pencil size={14} />} onSelect={() => setEditing(true)}>Renommer</MenuItem>
+        <MenuItem icon={<FileText size={14} />} onSelect={() => write((p) => withSheet(p, card.number))}>Modifier la description…</MenuItem>
+        <MenuItem
+          icon={<Trash2 size={14} />}
+          tone="critical"
+          onSelect={() => {
+            if (!window.confirm(`Supprimer #${card.number} « ${node.title} » ?`)) return
+            remove.mutate(card.id, { onSuccess: () => navigate(parent ? viewOf(parent) : '/cartes') })
           }}
-        />
-      ) : null}
+        >
+          Supprimer
+        </MenuItem>
+      </Menu>
+    </span>
+  )
+  const sessionAvatars = sessions.length ? (
+    <span className="flex items-center gap-1">
+      {sessions.slice(0, 6).map((session) => (
+        <Link key={session.id} to={conversationPath({ id: session.id, projectId: node.project.id })} title={session.title} className="relative flex size-5 items-center justify-center rounded-full bg-surface-high hover:ring-2 hover:ring-accent/40">
+          <AgentIcon agent={session.agent} size={11} decorative />
+          <span className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', sessionDot(data.statusOf(session)))} />
+        </Link>
+      ))}
+      <span className="text-ink-faint">{sessions.length} session{sessions.length > 1 ? 's' : ''}</span>
+    </span>
+  ) : null
+  const meta = (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-soft">
+      {variant !== '4' ? <span className="flex items-center gap-2"><StackBar node={node} className="w-32" /><CountLabel node={node} /></span> : null}
+      <span className="text-ink-faint">{usageText(node, data)}</span>
+      {parent?.card ? <span>dans <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link></span> : null}
+      {node.dueAt ? <DueText node={node} /> : null}
+      {node.waitingOn.length ? <span>attend {node.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
+      {card.blocks.length ? <span>débloque {card.blocks.map((link) => `#${link.number}`).join(', ')}</span> : null}
+      {sessionAvatars}
+    </div>
+  )
+  const asks = node.asks.length ? (
+    <div>
+      <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
+        {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="size-1.5 rounded-full bg-caution" />
+        {node.asks.length} t’attend{node.asks.length > 1 ? 'ent' : ''}
+      </button>
+      {asksOpen ? <ul className="mt-1 flex flex-col">{node.asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
+    </div>
+  ) : null
 
-      {pane === 'description' ? (
-        <section className="flex max-w-4xl flex-col gap-6">
-          {card.description.trim() ? <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
-          {notes?.length ? (
-            <div className="flex flex-col gap-2 border-t border-line pt-4">
-              <h2 className="text-sm font-semibold text-ink">Historique <span className="font-normal text-ink-faint">— ce que les sessions ont fait, essayé, découvert · {notes.length} notes</span></h2>
-              {(allNotes ? notes.slice().reverse() : notes.slice(-3).reverse()).map((note) => (
-                <article key={note.id} className="flex gap-3 text-sm">
-                  <span className="w-24 shrink-0 pt-0.5 text-xs text-ink-faint">{new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs text-ink-faint">{note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'}</div>
-                    <div className="text-ink-soft"><Markdown text={note.body} /></div>
-                  </div>
-                </article>
-              ))}
-              {notes.length > 3 ? (
-                <button type="button" onClick={() => setAllNotes(!allNotes)} className="self-start text-xs text-accent hover:underline">
-                  {allNotes ? 'Replier' : `Voir les ${notes.length - 3} plus anciennes`}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+  const graph = (
+    <WaveGraph
+      projectId={node.project.id}
+      cards={node.children.flatMap((child) => (child.card ? [child.card] : []))}
+      concurrency={3}
+      launchedAt={null}
+      statusOf={data.statusOf}
+      renderNode={(child, view) => {
+        const entry = byCardId.get(child.id)
+        if (!entry) return null
+        const status = statusLine(entry)
+        return (
+          <div
+            role="button"
+            tabIndex={0}
+            style={view.style}
+            title={`#${child.number} · ${usageText(entry, data)}`}
+            onMouseEnter={() => view.onHover(child.id)}
+            onFocus={() => view.onHover(child.id)}
+            onClick={() => navigate(viewOf(entry))}
+            className={cx(
+              'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
+              edgeOf(entry, data),
+              entry.state === 'done' && 'bg-surface/50 opacity-60',
+              view.lit && 'ring-2 ring-accent/40',
+              view.dimmed && 'opacity-30',
+            )}
+          >
+            <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
+            <span className="flex min-w-0 items-center gap-2 text-xs">
+              <span className={cx('min-w-0 flex-1 truncate', status.tone)}>{status.text}</span>
+              <ActionLink action={status.action} tone={status.tone} />
+            </span>
+          </div>
+        )
+      }}
+    />
+  )
+
+  const description = (
+    <div className="flex flex-col gap-6">
+      {card.description.trim() ? <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
+      {notes?.length ? (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold text-ink">Notes <span className="font-normal text-ink-faint">{notes.length}</span></h2>
+          {notes.slice().reverse().map((note) => (
+            <article key={note.id} className="rounded-lg border border-line bg-surface/50 px-3 py-2">
+              <div className="mb-1 text-xs text-ink-faint">
+                {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+              </div>
+              <div className="text-sm text-ink-soft"><Markdown text={note.body} /></div>
+            </article>
+          ))}
         </section>
       ) : null}
+    </div>
+  )
+
+  /* ---------------- en-têtes */
+
+  const shellHeader = (
+    <div className="flex flex-col">
+      <HeaderBand gutter="place">
+        <span className={cx('flex size-5 shrink-0 items-center justify-center')}><span className={cx('size-2.5 rounded-full', STATE_BAR[node.state])} /></span>
+        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{titleView}{stateMenu}</h1>
+        {actions}
+      </HeaderBand>
+      {variant === '1' && parentCard ? (
+        <nav className="flex shrink-0 items-center gap-5 border-b border-line px-3 md:px-5">
+          {([['graph', `Sous-cartes`, node.total], ['description', 'Description', notes?.length ?? 0]] as const).map(([key, label, count]) => (
+            <button key={key} type="button" onClick={() => setPane(key)} className={cx(tabItemClass(pane === key), 'shrink-0')}>
+              {key === 'graph' ? <Network size={14} className="text-ink-faint" /> : <FileText size={14} className="text-ink-faint" />}
+              {label}
+              {count ? <TabCount count={count} /> : null}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+      <div className="flex flex-col gap-2 border-b border-line px-3 py-2 md:px-5">
+        {breadcrumb}
+        {meta}
+        {asks}
+      </div>
+    </div>
+  )
+
+  const compactHeader = (
+    <header className="flex flex-col gap-2 px-6 pt-4">
+      {breadcrumb}
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="flex min-w-0 items-center text-lg font-semibold text-ink">{titleView}</h1>
+        {stateMenu}
+        <span className="flex-1" />
+        {actions}
+      </div>
+      {meta}
+      {asks}
+      {parentCard ? (
+        <SegmentedControl<Pane>
+          label="Vue"
+          value={pane}
+          onChange={setPane}
+          className="self-start"
+          segments={[{ value: 'graph', label: `Sous-cartes ${node.done}/${node.total}` }, { value: 'description', label: 'Description', count: notes?.length || undefined }]}
+        />
+      ) : null}
+    </header>
+  )
+
+  const ringHeader = (
+    <header className="flex flex-col gap-3 border-b border-line px-6 py-4">
+      {breadcrumb}
+      <div className="flex flex-wrap items-center gap-4">
+        <ProgressRing value={node.total ? node.done / node.total : 0} size={52} stroke={5} label={`${node.done}/${node.total}`}>
+          <span className="text-xs font-semibold tabular-nums">{node.total ? Math.round((node.done / node.total) * 100) : 0}%</span>
+        </ProgressRing>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h1 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">{titleView}{stateMenu}</h1>
+          <StateCounts node={node} />
+        </div>
+        {actions}
+      </div>
+      {meta}
+      {asks}
+    </header>
+  )
+
+  /* ---------------- corps */
+
+  const header = variant === '3' ? compactHeader : variant === '4' ? ringHeader : shellHeader
+  let body: ReactNode
+  if (!parentCard) {
+    body = <div className="max-w-4xl px-6 py-4">{description}</div>
+  } else if (sidePanel) {
+    body = (
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_26rem]">
+        <div className="min-w-0 px-6 py-4">{graph}</div>
+        <aside className="min-h-0 border-line px-5 py-4 lg:border-l">
+          <h2 className="mb-2 text-meta font-medium tracking-wide text-ink-faint uppercase">Description</h2>
+          {description}
+        </aside>
+      </div>
+    )
+  } else {
+    body = <div className="px-6 py-4">{pane === 'graph' ? graph : <div className="max-w-4xl">{description}</div>}</div>
+  }
+
+  return (
+    <div className="flex flex-col pb-24">
+      {header}
+      {body}
+      <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black px-2 py-1.5 text-sm text-white shadow-lg">
+        {(Object.keys(CARD_VARIANTS) as CardVariant[]).map((key) => (
+          <button key={key} type="button" onClick={() => setVariant(key)} className={cx('rounded-full px-2.5 py-1', key === variant ? 'bg-white text-black' : 'bg-white/10')}>
+            {key} · {CARD_VARIANTS[key]}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
