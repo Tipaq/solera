@@ -82,7 +82,7 @@ export function CardsOverviewPage() {
     [prs],
   )
   // La vue d'une carte montre aussi ses sous-cartes finies ; la vue globale, non.
-  const showDone = Boolean(number)
+  const showDone = Boolean(projectId)
   const roots = useMemo(() => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone }), [projects, cards, inbox, statusOf, pullRequests, showDone])
   const index = useMemo(() => indexTree(roots), [roots])
   const { data: conversations } = useAllConversations()
@@ -193,7 +193,6 @@ const viewOf = (node: TaskNode) => (node.card ? `/cartes/${node.project.id}/${no
 /* ------------------------------------------------------------------ vue globale */
 
 
-const isActive = (node: TaskNode) => node.asks.length > 0 || node.live.length > 0 || node.byState.in_progress > 0 || node.byState.review > 0 || node.state === 'in_progress' || node.state === 'review'
 const isReady = (node: TaskNode) => flatten([node]).some((entry) => entry.card && entry.children.length === 0 && entry.state === 'todo' && entry.waitingOn.length === 0 && entry.live.length === 0)
 
 type FilterKey = 'all' | 'asks' | 'live' | 'ready' | 'blocked'
@@ -214,17 +213,17 @@ function matches(node: TaskNode, query: string): boolean {
 
 /** Les chantiers par activité : ce qui bouge d'abord, déplié ; le reste replié. */
 function bucket(nodes: TaskNode[]): { key: string; title: string; nodes: TaskNode[]; open: boolean }[] {
-  const mothers = nodes.filter((node) => node.children.length > 0)
-  const singles = nodes.filter((node) => node.children.length === 0)
-  const active = mothers.filter(isActive)
-  const ready = mothers.filter((node) => !isActive(node) && isReady(node))
-  const rest = mothers.filter((node) => !isActive(node) && !isReady(node))
-  return [
-    { key: 'active', title: 'Actifs', nodes: active, open: true },
-    { key: 'ready', title: 'Prêts à partir', nodes: ready, open: false },
-    { key: 'rest', title: 'Bloqués ou en attente', nodes: rest, open: false },
-    { key: 'singles', title: 'Cartes seules', nodes: singles, open: false },
-  ].filter((group) => group.nodes.length > 0)
+  // Un seul axe : l'état. Cartes mères et cartes seules ensemble.
+  const groups: { state: TaskState; title: string; open: boolean }[] = [
+    { state: 'in_progress', title: 'En cours', open: true },
+    { state: 'review', title: 'À vérifier', open: true },
+    { state: 'clarify', title: 'À préciser', open: true },
+    { state: 'todo', title: 'À faire', open: false },
+    { state: 'done', title: 'Terminées', open: false },
+  ]
+  return groups
+    .map((group) => ({ key: group.state, title: group.title, open: group.open, nodes: nodes.filter((node) => node.state === group.state) }))
+    .filter((group) => group.nodes.length > 0)
 }
 
 function Group({ title, count, startOpen, children }: { title: string; count: number; startOpen: boolean; children: ReactNode }) {
@@ -308,33 +307,23 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const [filter, setFilter] = useState<FilterKey>('all')
   const [composer, setComposer] = useState<string | null>(null)
   const create = useCreateCard(scope!.project.id)
-  const later = () => {
-    const text = (composer ?? '').trim()
-    if (!text) return
-    const [first, ...rest] = text.split('\n')
-    create.mutate({ title: first!.slice(0, 140), description: rest.join('\n').trim() || undefined, column: 'todo' }, { onSuccess: () => setComposer(null) })
-  }
-  const launch = () => {
-    const text = (composer ?? '').trim()
-    if (text) navigate(newSessionHref(scope!.project.id, { prompt: text }))
+  // Créer une carte : un titre, Entrée, et sa page s'ouvre pour la compléter.
+  const quickCreate = () => {
+    const title = (composer ?? '').trim()
+    if (!title) return setComposer(null)
+    create.mutate({ title, column: 'todo' }, { onSuccess: (card) => navigate(`/cartes/${scope!.project.id}/${card.number}`) })
   }
   const projects = scope ? [scope] : data.roots
-  const total = projects.reduce((sum, node) => sum + node.total, 0)
-  const done = projects.reduce((sum, node) => sum + node.done, 0)
 
   const header = (
     <HeaderBand gutter="place">
       <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
         {scope ? <ProjectPip project={scope.project} plain className="font-medium text-ink" /> : <span>Toutes les cartes</span>}
-        <span className="flex items-center gap-2 font-normal">
-          <span className="block h-1.5 w-20 overflow-hidden rounded-full bg-surface-high"><span className="block h-full bg-positive" style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></span>
-          <span className="text-xs tabular-nums text-ink-faint">{done}/{total}</span>
-        </span>
       </h1>
       <span className="flex shrink-0 items-center gap-1">
         {scope ? (
           <>
-            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle tâche</Button>
+            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle carte</Button>
             <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}>Actions</Button>
             <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/p/${scope.project.id}/settings`)}><Settings size={15} /></IconButton>
           </>
@@ -391,21 +380,22 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       {header}
       <div className="flex min-w-0 flex-col gap-5 px-3 py-4 md:px-5">
         {composer !== null ? (
-          <section className="flex flex-col gap-2 rounded-xl border border-line bg-canvas p-3">
-            <textarea
+          <div className="flex items-center gap-2 rounded-lg border border-accent/50 border-l-[3px] border-l-line-strong bg-canvas px-3 py-2">
+            <Plus size={14} className="shrink-0 text-ink-faint" />
+            <input
               autoFocus
               value={composer}
               onChange={(event) => setComposer(event.target.value)}
-              rows={4}
-              placeholder="Décris la tâche, en vrac : l'agent décidera s'il faut des sous-tâches ou des sous-cartes."
-              className="w-full resize-y rounded-md border border-line bg-surface/40 px-3 py-2 text-sm outline-none focus:border-accent/50"
+              onBlur={() => !composer.trim() && setComposer(null)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') quickCreate()
+                if (event.key === 'Escape') setComposer(null)
+              }}
+              placeholder="Titre de la nouvelle carte, puis Entrée"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none"
             />
-            <div className="flex items-center justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setComposer(null)}>Annuler</Button>
-              <Button size="sm" variant="ghost" disabled={!composer.trim() || create.isPending} onClick={later}>Plus tard</Button>
-              <Button size="sm" variant="secondary" icon={<Play size={14} />} disabled={!composer.trim()} onClick={launch}>Lancer</Button>
-            </div>
-          </section>
+            <span className="shrink-0 text-xs text-ink-faint">{create.isPending ? 'Création…' : 'Entrée pour créer · Échap'}</span>
+          </div>
         ) : null}
         {chantiers}
       </div>
