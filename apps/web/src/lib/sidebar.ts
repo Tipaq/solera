@@ -66,7 +66,6 @@ export const PLACES = ['threads', 'projects', 'cards', 'knowledge', 'planned'] a
 
 /** PROTOTYPE JETABLE (#352) : choisir *Cartes* le retient, et la navigation le garde. */
 const CARDS_KEY = 'solera.proto352.cards'
-const prefersCards = () => typeof localStorage !== 'undefined' && localStorage.getItem(CARDS_KEY) === '1'
 export type Place = (typeof PLACES)[number]
 
 /**
@@ -76,10 +75,9 @@ export type Place = (typeof PLACES)[number]
  * lieux, et y aller ne doit pas défaire la colonne qu'on retrouvera en revenant.
  */
 export function placeOfPath(pathname: string): Place | null {
-  if (pathname.startsWith('/cartes')) return 'cards'
+  if (pathname.startsWith('/cartes')) return 'projects'
   if (pathname.startsWith('/vault')) return 'knowledge'
   if (pathname.startsWith('/schedules')) return 'planned'
-  if (prefersCards() && (pathname.startsWith('/p/') || pathname.startsWith('/c/') || pathname.startsWith('/projects'))) return 'cards'
   if (pathname.startsWith('/p/') || pathname.startsWith('/projects')) return 'projects'
   // `/sessions` est la page de *Fils* : toutes les conversations, là où la colonne
   // s'arrête aux plus récentes.

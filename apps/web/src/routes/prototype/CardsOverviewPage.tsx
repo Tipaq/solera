@@ -325,7 +325,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
           <>
             <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle carte</Button>
             <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}>Actions</Button>
-            <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/p/${scope.project.id}/settings`)}><Settings size={15} /></IconButton>
+            <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/cartes/${scope.project.id}/reglages`)}><Settings size={15} /></IconButton>
           </>
         ) : null}
       </span>
@@ -335,23 +335,25 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
 
 
 
+  const toolbar = (
+        <div className="flex h-12 shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 md:px-5">
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Chercher, #numéro…" className="h-8 w-56 shrink-0 rounded-md border border-line bg-canvas px-2.5 text-sm" />
+          <span className="flex flex-wrap gap-1">
+            {FILTERS.map((entry) => {
+              const count = projects.flatMap((project) => project.children).filter(entry.test).length
+              return (
+                <button key={entry.key} type="button" onClick={() => setFilter(entry.key)} className={cx('flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs', filter === entry.key ? 'border-line-strong bg-surface-high font-medium text-ink' : 'border-line text-ink-soft hover:border-line-strong')}>
+                  {entry.key === 'asks' && count ? <span className="size-1.5 rounded-full bg-caution" /> : null}
+                  {entry.key === 'live' && count ? <span className="size-1.5 animate-pulse rounded-full bg-accent" /> : null}
+                  {entry.label} <span className="tabular-nums text-ink-faint">{count}</span>
+                </button>
+              )
+            })}
+          </span>
+        </div>
+  )
   const chantiers = (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Chercher, #numéro…" className="w-48 rounded-md border border-line bg-canvas px-2 py-1 text-sm" />
-        <span className="flex flex-wrap gap-1">
-          {FILTERS.map((entry) => {
-            const count = projects.flatMap((project) => project.children).filter(entry.test).length
-            return (
-              <button key={entry.key} type="button" onClick={() => setFilter(entry.key)} className={cx('flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs', filter === entry.key ? 'border-line-strong bg-surface-high font-medium text-ink' : 'border-line text-ink-soft hover:border-line-strong')}>
-                {entry.key === 'asks' && count ? <span className="size-1.5 rounded-full bg-caution" /> : null}
-                {entry.key === 'live' && count ? <span className="size-1.5 animate-pulse rounded-full bg-accent" /> : null}
-                {entry.label} <span className="tabular-nums text-ink-faint">{count}</span>
-              </button>
-            )
-          })}
-        </span>
-      </div>
       {projects.map((project) => {
         const list = project.children.filter((node) => matches(node, query) && FILTERS.find((entry) => entry.key === filter)!.test(node))
         const groups = bucket(list)
@@ -378,6 +380,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   return (
     <div className="flex flex-col pb-24">
       {header}
+      {toolbar}
       <div className="flex min-w-0 flex-col gap-5 px-3 py-4 md:px-5">
         {composer !== null ? (
           <div className="flex items-center gap-2 rounded-lg border border-accent/50 border-l-[3px] border-l-line-strong bg-canvas px-3 py-2">

@@ -293,6 +293,7 @@ export function App() {
           <Route path="/cartes" element={<Deferred><CardsOverviewPage /></Deferred>} />
           <Route path="/cartes/:projectId" element={<Deferred><CardsOverviewPage /></Deferred>} />
           <Route path="/cartes/:projectId/actions" element={<Deferred><ProjectActionsInCards /></Deferred>} />
+          <Route path="/cartes/:projectId/reglages" element={<Deferred><ProjectActionsInCards view="settings" /></Deferred>} />
           <Route path="/cartes/:projectId/:number" element={<Deferred><CardsOverviewPage /></Deferred>} />
           <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
           <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />

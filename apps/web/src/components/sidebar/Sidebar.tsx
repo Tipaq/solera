@@ -7,7 +7,7 @@ import { useAllConversations } from '../../lib/conversations'
 import { useRefreshLists, useStatusFeed } from '../../lib/conversation-status'
 import { useDisplaySettings, useProjectFocus, useSessionLimit } from '../../lib/display-settings'
 import { useTranslate } from '../../lib/i18n'
-import { useProjects, useReorderProjects } from '../../lib/projects'
+import { useProjects } from '../../lib/projects'
 import { unreadNow } from '../../lib/reads'
 import { useSchedules } from '../../lib/schedules'
 import { useSidebarPlace, type Place } from '../../lib/sidebar'
@@ -21,7 +21,7 @@ import { AccountMenu } from './AccountMenu'
 import { SidebarFitBudget, useFitBudget } from './fit-budget'
 import { PlaceKnowledge } from './PlaceKnowledge'
 import { PlacePlanned } from './PlacePlanned'
-import { PlaceProjects, useFocusFollowsConversation } from './PlaceProjects'
+import { useFocusFollowsConversation } from './PlaceProjects'
 import { PlaceThreads } from './PlaceThreads'
 import { PLACE_ICONS, PLACE_LABELS, SidebarPlaces, type PlaceSpec } from './SidebarPlaces'
 import { cx, IconButton } from '@solera/ui'
@@ -72,7 +72,6 @@ export function Sidebar({
   // L'état du vault ne se demande que si le lieu est affiché : une instance qui ne
   // prend pas de notes n'a pas à interroger un index qu'elle n'a pas.
   const { data: vaultState } = useVaultState(display.knowledge)
-  const reorderProjects = useReorderProjects()
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   // « Ajuster à la hauteur » ne se mesure qu'au large : au téléphone, il vaut 10.
@@ -106,7 +105,7 @@ export function Sidebar({
       id: 'projects',
       label: PLACE_LABELS.projects,
       icon: PLACE_ICONS.projects,
-      page: '/projects',
+      page: '/cartes',
       count: null,
       dot: threads.some((entry) => unreadNow(entry)),
       // Créer un projet demandait de dérouler toute la zone basse jusqu'à sa dernière
@@ -114,8 +113,6 @@ export function Sidebar({
       // sans la remplacer : la ligne du bas reste la voie visible au doigt.
       action: { page: '/projects/new', icon: FolderPlus, label: 'shell.places.newProject' },
     },
-    // PROTOTYPE JETABLE (#352) : l'arbre des cartes, en option.
-    { id: 'cards' as Place, label: PLACE_LABELS.cards, icon: PLACE_ICONS.cards, page: '/cartes', count: null },
     // Le compte d'un lieu dit ce qui **réclame**, et le Savoir n'a rien de tel à dire
     // tant que la boîte des agents n'existe pas : les ébauches et les orphelines sont
     // du rangement, pas une sollicitation. La colonne les compte, le lieu non.
@@ -239,14 +236,8 @@ export function Sidebar({
               focus={place === 'projects' ? focus : undefined}
             />
 
+            {/* PROTOTYPE JETABLE (#352) : Projets prend la nouvelle interface (arbre des cartes ou sessions). */}
             {place === 'projects' ? (
-              <PlaceProjects
-                projects={projects ?? []}
-                conversations={conversations ?? []}
-                onNavigate={stableNavigate}
-                onReorder={(ids) => reorderProjects.mutate(ids)}
-              />
-            ) : place === 'cards' ? (
               <PlaceCards projects={projects ?? []} onNavigate={stableNavigate} />
             ) : place === 'knowledge' ? (
               <PlaceKnowledge state={vaultState} onNavigate={stableNavigate} />
