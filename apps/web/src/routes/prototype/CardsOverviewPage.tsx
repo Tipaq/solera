@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, ChevronRight, FileText, MessageSquare, MoreHorizontal, Network, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, FileText, MoreHorizontal, Network, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
@@ -701,7 +701,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     <Link
       to={parent ? viewOf(parent) : '/cartes'}
       title={parent?.card ? `Revenir à #${parent.card.number} ${parent.title}` : 'Revenir aux cartes'}
-      className="flex size-6 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-surface-high hover:text-ink"
+      className="flex shrink-0 items-center text-ink-faint hover:text-ink"
     >
       <ArrowLeft size={15} />
     </Link>
@@ -728,7 +728,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     <span className="group/title flex min-w-0 items-center gap-2">
       <span className="truncate">{node.title}</span>
       <span className="font-normal text-ink-faint">#{card.number}</span>
-      <button type="button" title="Renommer" onClick={() => setEditing(true)} className="text-ink-faint opacity-0 group-hover/title:opacity-100 hover:text-ink"><Pencil size={13} /></button>
     </span>
   )
   const stateMenu = (
@@ -742,19 +741,13 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
   const actions = (
     <span className="flex shrink-0 items-center gap-1">
-      {node.pr ? <PrBadge pr={node.pr} linked /> : null}
-      {lead ? (
-        <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: lead.id, projectId: node.project.id }))}>
-          {parentCard ? 'Ouvrir la pilote' : 'Ouvrir la session'}
-        </Button>
-      ) : (
+      {parentCard && lead ? null : (
         <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
-          {parentCard ? 'Lancer la pilote' : 'Lancer une session'}
+          {parentCard ? 'Lancer la pilote' : 'Nouvelle session'}
         </Button>
       )}
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
-        <MenuItem icon={<Pencil size={14} />} onSelect={() => setEditing(true)}>Renommer</MenuItem>
-        <MenuItem icon={<FileText size={14} />} onSelect={() => write((p) => withSheet(p, card.number))}>Modifier la description…</MenuItem>
+        <MenuItem icon={<Pencil size={14} />} onSelect={() => write((p) => withSheet(p, card.number))}>Modifier</MenuItem>
         <MenuItem
           icon={<Trash2 size={14} />}
           tone="critical"
