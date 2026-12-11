@@ -158,16 +158,6 @@ function useAskDescribe(data: Data) {
   }
 }
 
-function AskLine({ item, data }: { item: InboxItem; data: Data }) {
-  const describe = useAskDescribe(data)
-  const { text, actions } = describe(item)
-  return (
-    <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent-wash/40">
-      <span className="min-w-0 flex-1 text-sm text-ink-soft">{text}</span>
-      {actions.map((action) => <Button key={action.label} size="sm" variant="ghost" onClick={action.run}>{action.label}</Button>)}
-    </li>
-  )
-}
 
 
 
@@ -616,8 +606,8 @@ function SubtaskFlow({ node }: { node: TaskNode }) {
   }
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-        Sous-tâches {node.total ? <span className="font-normal tabular-nums text-ink-faint">{node.done}/{node.total}</span> : null}
+      <h2 className="flex items-center gap-2 text-meta font-semibold tracking-wide text-ink-faint uppercase">
+        Sous-tâches {node.total ? <span className="tabular-nums">{node.done}/{node.total}</span> : null}
         {node.total ? <StackBar node={node} className="w-24" /> : null}
       </h2>
       <ul className="grid gap-x-6 gap-y-0.5 md:grid-cols-2">
@@ -745,8 +735,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const update = useUpdateCard(node.project.id)
   const remove = useDeleteCard(node.project.id)
   const statusLine = useStatusOf(data)
+  const describeAsk = useAskDescribe(data)
   const { data: notes } = useCardNotes(card.id)
-  const [asksOpen, setAsksOpen] = useState(false)
   const [showInfos, setShowInfos] = useState(() => localStorage.getItem('solera.proto352.infos') !== '0')
   const toggleInfos = () => {
     localStorage.setItem('solera.proto352.infos', showInfos ? '0' : '1')
@@ -835,16 +825,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       </Menu>
     </span>
   )
-  const asks = node.asks.length ? (
-    <div>
-      <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
-        {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <span className="size-1.5 rounded-full bg-caution" />
-        {node.asks.length} t’attend{node.asks.length > 1 ? 'ent' : ''}
-      </button>
-      {asksOpen ? <ul className="mt-1 flex flex-col">{node.asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
-    </div>
-  ) : null
 
   const graph = (
     <WaveGraph
@@ -887,9 +867,16 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     />
   )
 
+  // Les demandes, chacune à sa place : la vérification de la carte en tête, la question d'une session sur sa ligne.
+  const ownAsks = node.asks.filter((item) => (item.kind === 'light' ? item.number === card.number : item.kind === 'session' ? item.cardNumber === card.number : false))
+  const reviewAsk = ownAsks.find((item) => item.kind === 'light' && item.tone === 'review-card')
+  const reviewAction = reviewAsk ? (
+    <ActionLink tone="text-caution" action={{ label: 'Valider', title: 'Passer la carte en terminé', run: () => update.mutate({ id: card.id, column: 'done' }) }} />
+  ) : null
+  const askBySession = new Map(ownAsks.flatMap((item) => (item.kind === 'session' ? [[item.conversationId, item] as const] : [])))
   const sessionsSection = (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-sm font-semibold text-ink">{parentCard ? 'Pilote' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint">{sessions.length}</span> : null}</h2>
+      <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="tabular-nums">{sessions.length}</span> : null}</h2>
       {sessions.length ? (
         <ul className="flex flex-col gap-1.5">
           {sessions.map((session) => {
@@ -904,7 +891,10 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
                   title="Ouvrir la conversation"
                   className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:bg-accent-wash/50"
                 >
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{session.title}</span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-medium text-ink">{session.title}</span>
+                    {askBySession.get(session.id) ? <span className="truncate text-xs text-caution">{describeAsk(askBySession.get(session.id)!).text}</span> : null}
+                  </span>
                   <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', tone)}>{label}</span>
                   {state === 'running' ? <span className="hidden max-w-[14rem] truncate text-xs text-accent md:inline">{fakeActivity(session.id, 0)}</span> : null}
                   {used ? <span className="hidden shrink-0 text-xs tabular-nums text-ink-faint sm:inline">{compact(used.tokens)} jetons · {relativeShort(used.updatedAt)}</span> : null}
@@ -952,7 +942,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     )
   const infos = (
     <section className="flex flex-col gap-4">
-      <h2 className="text-sm font-semibold text-ink">Infos</h2>
+      <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Infos</h2>
       <CardRefContext.Provider value={node.project.id}>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('Avancement', <span className="flex items-center gap-2 pt-1"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
@@ -993,12 +983,12 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   ) : null
   const descriptionText = editor ?? (
     <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-accent-wash/40">
-      {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
+      {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft [&_h1]:mt-4 [&_h1]:text-[15px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-4 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
     </div>
   )
   const notesBlock = (
     <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-semibold text-ink">Notes <span className="font-normal text-ink-faint">{notes?.length ?? 0}</span></h2>
+      <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Notes <span className="tabular-nums">{notes?.length ?? 0}</span></h2>
       <NoteList notes={notes ?? []} />
     </section>
   )
@@ -1008,10 +998,9 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const shellHeader = (
     <div className="flex flex-col">
       <HeaderBand gutter="place">
-        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}<StateChip state={node.state} /></h1>
+        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}<StateChip state={node.state} />{reviewAction}</h1>
         {actions}
       </HeaderBand>
-      {asks ? <div className="px-3 pt-3 md:px-5">{asks}</div> : null}
     </div>
   )
 
@@ -1020,10 +1009,10 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="flex min-w-0 items-center gap-1 text-lg font-semibold text-ink">{backArrow}{titleView}</h1>
         <StateChip state={node.state} />
+        {reviewAction}
         <span className="flex-1" />
         {actions}
       </div>
-      {asks}
     </header>
   )
 
@@ -1035,12 +1024,11 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           <span className="text-xs font-semibold tabular-nums">{node.total ? Math.round((node.done / node.total) * 100) : 0}%</span>
         </ProgressRing>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h1 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">{titleView}<StateChip state={node.state} /></h1>
+          <h1 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">{titleView}<StateChip state={node.state} />{reviewAction}</h1>
           <StateCounts node={node} />
         </div>
         {actions}
       </div>
-      {asks}
     </header>
   )
 
@@ -1049,20 +1037,20 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const header = variant === '3' ? compactHeader : variant === '4' ? ringHeader : shellHeader
   // Une seule mise en page, carte seule ou carte mère : les sous-cartes prennent la place des sous-tâches.
   const body = (
-    <div className={cx('grid items-start gap-8 px-3 py-4 md:px-5', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
-      <div className="flex min-w-0 flex-col gap-6">
+    <div className={cx('grid items-start gap-10 px-4 py-5 md:px-6', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
+      <div className="flex min-w-0 flex-col [&>*+*]:mt-6 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-6">
         {sessionsSection}
         {parentCard ? (
           <section className="flex min-w-0 flex-col gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-              Sous-cartes <span className="font-normal tabular-nums text-ink-faint">{node.done}/{node.total}</span>
+            <h2 className="flex items-center gap-2 text-meta font-semibold tracking-wide text-ink-faint uppercase">
+              Sous-cartes <span className="tabular-nums">{node.done}/{node.total}</span>
               <StackBar node={node} className="w-24" />
             </h2>
             {graph}
           </section>
         ) : <SubtaskFlow node={node} />}
         <section className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-sm font-semibold text-ink">Description</h2>
+          <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Description</h2>
           {descriptionText}
         </section>
         {notesBlock}
