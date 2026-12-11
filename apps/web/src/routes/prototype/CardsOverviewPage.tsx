@@ -29,6 +29,11 @@ import { usePortfolioPullRequests } from '../../lib/pull-requests'
 import { useTranslate } from '../../lib/i18n'
 import { requestSummary } from '../../lib/session-request-summary'
 import { useInbox } from '../../lib/use-inbox'
+import { ProjectSummaryCard } from '../../components/portfolio/ProjectSummaryCard'
+import { codeSessionOf } from '../../lib/code-data'
+import { useJournal } from '../../lib/journal'
+import { usePortfolioActiveMilestones } from '../../lib/milestones'
+import { projectSummaries } from '../../lib/portfolio-overview'
 import { CountLabel, DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
@@ -96,7 +101,7 @@ export function CardsOverviewPage() {
 
   return (
     <div className="h-full overflow-auto">
-      {scope?.card ? <CardPage node={scope} data={data} /> : <GlobalView scope={scope} data={data} />}
+      {scope?.card ? <CardPage node={scope} data={data} /> : scope ? <GlobalView scope={scope} data={data} /> : <ProjectsHome data={data} />}
       {projectId ? <CardSheetHost projectId={projectId} /> : null}
     </div>
   )
@@ -234,6 +239,74 @@ function Group({ title, count, startOpen, children }: { title: string; count: nu
         {title} <span className="tabular-nums text-ink-faint">{count}</span>
       </button>
       {shown ? children : null}
+    </div>
+  )
+}
+
+/**
+ * Au-dessus des projets : ce qui t'attend et ce qui tourne partout, puis une carte par
+ * projet (celles de l'Aperçu du portefeuille) ; un clic entre dans le projet.
+ */
+function ProjectsHome({ data }: { data: Data }) {
+  const { projects: visible, live } = usePortfolioLive()
+  const runsByProject = usePortfolioActiveMilestones()
+  const runs = useMemo(() => [...runsByProject.values()].flat(), [runsByProject])
+  const { cards } = useAllCards(visible)
+  const { data: journal } = useJournal(undefined)
+  const summaries = useMemo(
+    () =>
+      projectSummaries({
+        projects: visible,
+        cards,
+        runs,
+        sessions: live.map(codeSessionOf).flatMap((session) => (session.projectId ? [{ projectId: session.projectId, tone: session.tone }] : [])),
+        events: journal?.entries ?? [],
+      }),
+    [visible, cards, runs, live, journal],
+  )
+  const [asksOpen, setAsksOpen] = useState(false)
+  const asks = data.roots.flatMap((node) => node.asks)
+  const moving = flatten(data.roots).filter((node) => node.card && node.children.length === 0).flatMap((node) => node.live.map((session) => ({ node, session })))
+  return (
+    <div className="flex flex-col pb-24">
+      <HeaderBand gutter="place">
+        <h1 className="min-w-0 flex-1 text-sm font-medium">Projets</h1>
+      </HeaderBand>
+      <div className="flex min-w-0 flex-col gap-6 px-3 py-4 md:px-5">
+        {asks.length ? (
+          <div>
+            <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
+              {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <span className="size-1.5 rounded-full bg-caution" />
+              {asks.length} t’attendent, dans tous les projets
+            </button>
+            {asksOpen ? <ul className="mt-1 flex flex-col">{asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
+          </div>
+        ) : null}
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold text-ink">Projets <span className="font-normal text-ink-faint">{summaries.length}</span></h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {summaries.map((summary) => <ProjectSummaryCard key={summary.project.id} summary={summary} />)}
+          </div>
+        </section>
+        <section className="flex flex-col gap-1.5">
+          <h2 className="text-sm font-semibold text-ink">En cours {moving.length ? <span className="font-normal text-ink-faint">{moving.length}</span> : null}</h2>
+          {moving.length ? (
+            <ul className="flex flex-col gap-1.5">
+              {moving.map(({ node, session }) => (
+                <li key={session.id}>
+                  <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:border-accent/50 hover:bg-accent-wash/30">
+                    <ProjectPip project={node.project} plain className="shrink-0 text-xs text-ink-faint" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{session.title}</span>
+                    <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', session.status === 'awaiting_input' ? 'bg-caution/15 text-caution' : 'bg-accent/15 text-accent')}>{session.status === 'awaiting_input' ? 't’attend' : 'travaille'}</span>
+                    <ChevronRight size={15} className="shrink-0 text-ink-faint group-hover/session:text-accent" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : <span className="text-sm text-ink-faint">Aucune session ne travaille en ce moment.</span>}
+        </section>
+      </div>
     </div>
   )
 }

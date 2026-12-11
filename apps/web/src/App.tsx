@@ -161,6 +161,12 @@ function OnboardingExit() {
  * La modale s'ouvre donc sur la section demandée, et l'adresse rend la main : une
  * modale n'a pas d'URL, c'est ce qui la distingue d'une page.
  */
+/** PROTOTYPE JETABLE (#352) : `/p/:id` mène à la vue Cartes du projet. */
+function ProjectCardsRedirect() {
+  const { projectId } = useParams()
+  return <Navigate to={`/cartes/${projectId}`} replace />
+}
+
 function LegacySettingsRoute() {
   const { section } = useParams()
   const { data: user } = useCurrentUser()
@@ -300,8 +306,10 @@ export function App() {
               la vue, et la rangée d'onglets qui les porte, réglages compris. Les
               conversations restent dehors, leur bande nommant la session plutôt que le
               projet. */}
+          {/* PROTOTYPE JETABLE (#352) : la page d'un projet devient la vue Cartes du projet. */}
+          <Route path="/p/:projectId" element={<ProjectCardsRedirect />} />
           <Route path="/p/:projectId" element={<ProjectLayout />}>
-            <Route index element={<ProjectOverviewPage />} />
+            <Route path="apercu" element={<ProjectOverviewPage />} />
             <Route path="travail" element={<Suspense fallback={null}><ProjectTravailPage /></Suspense>} />
             <Route path="board" element={<Deferred><BoardPage /></Deferred>} />
             <Route path="actions" element={<Deferred><ProjectActionsPage /></Deferred>} />
