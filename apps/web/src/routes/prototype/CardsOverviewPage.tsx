@@ -599,31 +599,114 @@ function stripTasks(text: string): string {
     .join('\n')
 }
 
-/** Les sous-tâches : une liste à cocher, sur deux colonnes quand il y a la place. */
+const TASK_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*)$/
+
+/** Réécrit la n-ième case de la description : la renomme, ou la retire avec `null`. */
+function rewriteTask(description: string, index: number, label: string | null): string {
+  let seen = -1
+  let fence = false
+  const lines = description.split('\n')
+  const out: string[] = []
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) fence = !fence
+    const match = fence ? null : TASK_LINE.exec(line)
+    if (match) seen++
+    if (match && seen === index) {
+      if (label !== null) out.push(`${match[1]}${match[2]}${match[3]}${label}`)
+      continue
+    }
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
+/** Ajoute une case après la dernière, ou une section si la carte n'en a pas. */
+function appendTask(description: string, label: string): string {
+  const lines = description.split('\n')
+  let last = -1
+  lines.forEach((line, i) => { if (TASK_LINE.test(line)) last = i })
+  if (last === -1) return `${description.trimEnd()}\n\n## Sous-tâches\n\n- [ ] ${label}\n`
+  lines.splice(last + 1, 0, `- [ ] ${label}`)
+  return lines.join('\n')
+}
+
+/** Les sous-tâches : on coche, on renomme d'un clic, on retire au survol, on ajoute en bas. */
 function SubtaskFlow({ node }: { node: TaskNode }) {
-  const toggle = useToggleSubtask(node.project.id, node.card!.id)
-  if (!node.subtasks.length) return null
+  const card = node.card!
+  const toggle = useToggleSubtask(node.project.id, card.id)
+  const update = useUpdateCard(node.project.id)
+  const [editing, setEditing] = useState<{ index: number; text: string } | null>(null)
+  const [adding, setAdding] = useState<string | null>(null)
+  const commit = () => {
+    if (!editing) return
+    const text = editing.text.trim()
+    const before = node.subtasks.find((task) => task.index === editing.index)?.text
+    if (text && text !== before) update.mutate({ id: card.id, description: rewriteTask(card.description, editing.index, text) })
+    setEditing(null)
+  }
+  const add = () => {
+    if (adding?.trim()) update.mutate({ id: card.id, description: appendTask(card.description, adding.trim()) })
+    setAdding(null)
+  }
   return (
     <section className="flex flex-col gap-2">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-        Sous-tâches <span className="font-normal tabular-nums text-ink-faint">{node.done}/{node.total}</span>
-        <StackBar node={node} className="w-24" />
+        Sous-tâches {node.total ? <span className="font-normal tabular-nums text-ink-faint">{node.done}/{node.total}</span> : null}
+        {node.total ? <StackBar node={node} className="w-24" /> : null}
       </h2>
       <ul className="grid gap-x-6 gap-y-0.5 md:grid-cols-2">
         {node.subtasks.map((task) => (
-          <li key={task.index}>
-            <label className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 text-sm hover:bg-surface-high/50">
+          <li key={task.index} className="group/task flex items-start gap-2 rounded px-1 py-1 hover:bg-surface-high/50">
+            <input
+              type="checkbox"
+              checked={task.checked}
+              onChange={() => toggle.mutate({ index: task.index, checked: !task.checked, label: task.text })}
+              className="mt-0.5 size-4 shrink-0 cursor-pointer"
+            />
+            {editing?.index === task.index ? (
               <input
-                type="checkbox"
-                checked={task.checked}
-                onChange={() => toggle.mutate({ index: task.index, checked: !task.checked, label: task.text })}
-                className="mt-0.5 size-4 shrink-0 accent-[var(--color-positive)]"
+                autoFocus
+                value={editing.text}
+                onChange={(event) => setEditing({ index: task.index, text: event.target.value })}
+                onBlur={commit}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') commit()
+                  if (event.key === 'Escape') setEditing(null)
+                }}
+                className="min-w-0 flex-1 rounded border border-accent/50 bg-canvas px-1.5 text-sm outline-none"
               />
-              <span className={cx(task.checked ? 'text-ink-faint line-through' : 'text-ink')}>{task.text}</span>
-            </label>
+            ) : (
+              <button type="button" title="Cliquer pour renommer" onClick={() => setEditing({ index: task.index, text: task.text })} className={cx('min-w-0 flex-1 cursor-text text-left text-sm', task.checked ? 'text-ink-faint line-through' : 'text-ink')}>
+                {task.text}
+              </button>
+            )}
+            <button
+              type="button"
+              title="Retirer"
+              onClick={() => update.mutate({ id: card.id, description: rewriteTask(card.description, task.index, null) })}
+              className="shrink-0 pt-0.5 text-ink-faint opacity-0 group-hover/task:opacity-100 hover:text-critical"
+            >
+              <Trash2 size={13} />
+            </button>
           </li>
         ))}
       </ul>
+      {adding !== null ? (
+        <input
+          autoFocus
+          value={adding}
+          placeholder="Nouvelle sous-tâche, Entrée pour ajouter"
+          onChange={(event) => setAdding(event.target.value)}
+          onBlur={add}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') add()
+            if (event.key === 'Escape') setAdding(null)
+          }}
+          className="max-w-md rounded border border-accent/50 bg-canvas px-2 py-1 text-sm outline-none"
+        />
+      ) : (
+        <button type="button" onClick={() => setAdding('')} className="self-start text-xs text-ink-faint hover:text-accent">+ Ajouter une sous-tâche</button>
+      )}
     </section>
   )
 }
@@ -673,6 +756,16 @@ function NoteList({ notes }: { notes: { id: string; body: string; createdAt: num
   )
 }
 
+/** Un champ de liste ouvert pour être modifié, avec son « OK ». */
+function Opened({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-lg border border-accent/40 p-2">
+      {children}
+      <button type="button" onClick={onClose} className="self-end text-xs text-accent hover:underline">OK</button>
+    </div>
+  )
+}
+
 function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -688,15 +781,21 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const statusLine = useStatusOf(data)
   const { data: notes } = useCardNotes(card.id)
   const [asksOpen, setAsksOpen] = useState(false)
-  // Le mode Modifier : tout s'édite à sa place, un seul Enregistrer pour le titre, la
-  // description et les sous-tâches ; les champs de la colonne Infos s'enregistrent seuls.
-  const [edit, setEdit] = useState<{ title: string; body: string; tasks: { text: string; checked: boolean }[] } | null>(null)
-  const startEdit = () => setEdit({ title: card.title, body: stripTasks(card.description).trim(), tasks: node.subtasks.map((task) => ({ text: task.text, checked: task.checked })) })
-  const saveEdit = () => {
-    if (!edit) return
-    const tasks = edit.tasks.filter((task) => task.text.trim())
-    const description = edit.body.trimEnd() + (tasks.length ? `\n\n## Sous-tâches\n\n${tasks.map((task) => `- [${task.checked ? 'x' : ' '}] ${task.text.trim()}`).join('\n')}\n` : '\n')
-    update.mutate({ id: card.id, title: edit.title.trim() || card.title, description }, { onSuccess: () => setEdit(null) })
+  // Édition en place, sans mode : chaque chose s'édite d'un clic et s'enregistre en sortant.
+  const [titleDraft, setTitleDraft] = useState<string | null>(null)
+  const [bodyDraft, setBodyDraft] = useState<string | null>(null)
+  const [openField, setOpenField] = useState<string | null>(null)
+  const saveTitle = () => {
+    if (titleDraft !== null && titleDraft.trim() && titleDraft.trim() !== card.title) update.mutate({ id: card.id, title: titleDraft.trim() })
+    setTitleDraft(null)
+  }
+  const saveBody = () => {
+    if (bodyDraft === null) return
+    // Les cases restent : seul le texte autour change.
+    const taskLines = card.description.split('\n').filter((line) => /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+/.test(line) || /^#{1,6}\s*sous-t[âa]ches\s*$/i.test(line.trim()))
+    const description = bodyDraft.trimEnd() + (taskLines.length ? `\n\n${taskLines.join('\n')}\n` : '\n')
+    if (description !== card.description) update.mutate({ id: card.id, description })
+    setBodyDraft(null)
   }
   const parentCard = node.children.length > 0
   const [pane, setPane] = useState<Pane>('graph')
@@ -718,18 +817,23 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <ArrowLeft size={15} />
     </Link>
   )
-  const titleView = edit ? (
+  const titleView = titleDraft !== null ? (
     <input
       autoFocus
-      value={edit.title}
-      onChange={(event) => setEdit({ ...edit, title: event.target.value })}
+      value={titleDraft}
+      onChange={(event) => setTitleDraft(event.target.value)}
+      onBlur={saveTitle}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') saveTitle()
+        if (event.key === 'Escape') setTitleDraft(null)
+      }}
       className="min-w-0 flex-1 rounded border border-accent/50 bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none"
     />
   ) : (
-    <span className="group/title flex min-w-0 items-center gap-2">
+    <button type="button" title="Cliquer pour renommer" onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-surface-high/60">
       <span className="truncate">{node.title}</span>
       <span className="font-normal text-ink-faint">#{card.number}</span>
-    </span>
+    </button>
   )
   const stateMenu = (
     <Menu align="start" trigger={
@@ -740,13 +844,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       ))}
     </Menu>
   )
-  const actions = edit ? (
-    <span className="flex shrink-0 items-center gap-1">
-      <span className="mr-1 text-xs text-ink-faint">Mode modification</span>
-      <Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Annuler</Button>
-      <Button size="sm" variant="secondary" disabled={update.isPending || !edit.title.trim()} onClick={saveEdit}>{update.isPending ? 'Enregistrement…' : 'Enregistrer'}</Button>
-    </span>
-  ) : (
+  const actions = (
     <span className="flex shrink-0 items-center gap-1">
       {parentCard && lead ? null : (
         <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
@@ -754,7 +852,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </Button>
       )}
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
-        <MenuItem icon={<Pencil size={14} />} onSelect={startEdit}>Modifier</MenuItem>
         <MenuItem
           icon={<Trash2 size={14} />}
           tone="critical"
@@ -822,25 +919,36 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     <section className="flex flex-col gap-1.5">
       <h2 className="text-sm font-semibold text-ink">{parentCard ? 'Pilote' : 'Sessions'} <span className="font-normal text-ink-faint">{sessions.length}</span></h2>
       {sessions.length ? (
-        <ul className="flex flex-col divide-y divide-line/60 rounded-lg border border-line">
+        <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(18rem,1fr))]">
           {sessions.map((session) => {
             const state = data.statusOf(session)
             const used = data.usage.get(session.id)
+            const label = state === 'awaiting_input' ? 't’attend' : state === 'running' ? 'travaille' : state === 'error' ? 'en erreur' : 'au repos'
+            const tone = state === 'awaiting_input' ? 'bg-caution/15 text-caution' : state === 'running' ? 'bg-accent/15 text-accent' : state === 'error' ? 'bg-critical/12 text-critical' : 'bg-surface-high text-ink-faint'
             return (
-              <li key={session.id}>
-                <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 items-center gap-3 px-3 py-2 text-sm hover:bg-surface-high/40">
-                  <AgentIcon agent={session.agent} size={14} decorative />
-                  <span className="min-w-0 flex-1 truncate text-ink">{session.title}</span>
-                  <span className={cx('hidden max-w-[16rem] truncate text-xs md:block', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                    {state === 'awaiting_input' ? 't’attend' : state === 'running' ? fakeActivity(session.id, 0) : state === 'error' ? 'en erreur' : 'au repos'}
+              <Link
+                key={session.id}
+                to={conversationPath({ id: session.id, projectId: node.project.id })}
+                title="Ouvrir la conversation"
+                className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2.5 transition hover:border-accent/50 hover:bg-accent-wash/30"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-high"><AgentIcon agent={session.agent} size={15} decorative /></span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-sm font-medium text-ink">{session.title}</span>
+                  <span className="flex min-w-0 items-center gap-2 text-xs text-ink-faint">
+                    <span className={cx('shrink-0 rounded px-1.5 py-px font-medium', tone)}>{label}</span>
+                    {state === 'running' ? <span className="truncate text-accent">{fakeActivity(session.id, 0)}</span> : null}
+                    {used ? <span className="shrink-0 tabular-nums">{compact(used.tokens)} jetons · {relativeShort(used.updatedAt)}</span> : null}
                   </span>
-                  {used ? <span className="w-28 shrink-0 text-right text-xs tabular-nums text-ink-faint">{compact(used.tokens)} jetons · {relativeShort(used.updatedAt)}</span> : null}
-                </Link>
-              </li>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-ink-faint group-hover/session:text-accent">
+                  Ouvrir <ChevronRight size={14} />
+                </span>
+              </Link>
             )
           })}
-        </ul>
-      ) : <EmptyLine className="px-0">Aucune : « {parentCard ? 'Lancer la pilote' : 'Lancer une session'} » en haut à droite.</EmptyLine>}
+        </div>
+      ) : <EmptyLine className="px-0">Aucune : « {parentCard ? 'Lancer la pilote' : 'Nouvelle session'} » en haut à droite.</EmptyLine>}
     </section>
   )
   const findCardLink = (number: number) => {
@@ -866,7 +974,16 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         })}
       </span>
     ) : <span className="text-ink-faint">—</span>
-  // Hors modification, des valeurs ; en modification, les vrais champs de la fiche.
+  // Une valeur se lit ; au survol, un crayon ouvre le vrai champ de la fiche, pour elle seule.
+  const field = (key: string, read: ReactNode, editor: ReactNode) =>
+    openField === key ? (
+      <span className="flex items-start gap-2">{editor}<button type="button" onClick={() => setOpenField(null)} className="shrink-0 pt-1 text-xs text-accent hover:underline">OK</button></span>
+    ) : (
+      <span className="group/field flex items-start gap-1.5">
+        <span className="min-w-0 flex-1">{read}</span>
+        <button type="button" title="Modifier" onClick={() => setOpenField(key)} className="shrink-0 pt-0.5 text-ink-faint opacity-0 group-hover/field:opacity-100 hover:text-ink"><Pencil size={12} /></button>
+      </span>
+    )
   const infos = (
     <section className="flex flex-col gap-4">
       <h2 className="text-sm font-semibold text-ink">Infos</h2>
@@ -874,63 +991,44 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('Avancement', <span className="flex items-center gap-2 pt-1"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
           {infoRow('État', stateMenu)}
-          {infoRow('Parente', edit ? <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} /> : readLinks(card.parent ? [card.parent] : []))}
-          {infoRow('Échéance', edit ? <CardDue card={card} projectId={node.project.id} /> : node.dueAt ? <DueText node={node} /> : <span className="text-ink-faint">—</span>)}
-          {edit || card.duplicateOf ? infoRow('Doublon de', edit ? <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} /> : readLinks(card.duplicateOf ? [card.duplicateOf] : [])) : null}
+          {infoRow('Parente', field('parent', readLinks(card.parent ? [card.parent] : []), <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} />))}
+          {infoRow('Échéance', field('due', node.dueAt ? <DueText node={node} /> : <span className="text-ink-faint">—</span>, <CardDue card={card} projectId={node.project.id} />))}
+          {infoRow('Doublon de', field('duplicate', readLinks(card.duplicateOf ? [card.duplicateOf] : []), <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} />))}
           {node.pr ? infoRow('PR', <span className="inline-block pt-0.5"><PrBadge pr={node.pr} linked /></span>) : null}
-          {edit ? null : (
-            <>
-              {card.children.length ? infoRow('Enfants', readLinks(card.children)) : null}
-              {card.blockedBy.length ? infoRow('Bloquée par', readLinks(card.blockedBy)) : null}
-              {card.blocks.length ? infoRow('Bloque', readLinks(card.blocks)) : null}
-              {card.related.length ? infoRow('Liée à', readLinks(card.related)) : null}
-              {card.referencedBy.length ? infoRow('Citée par', readLinks(card.referencedBy)) : null}
-            </>
-          )}
+          {openField === 'children' ? null : infoRow('Enfants', field('children', readLinks(card.children), <span />))}
+          {openField === 'blocks' ? null : infoRow('Blocages', field('blocks', <span className="flex flex-col gap-1">{card.blockedBy.length ? <span><span className="text-xs text-ink-faint">attend </span>{readLinks(card.blockedBy)}</span> : null}{card.blocks.length ? <span><span className="text-xs text-ink-faint">débloque </span>{readLinks(card.blocks)}</span> : null}{card.blockedBy.length || card.blocks.length ? null : <span className="text-ink-faint">—</span>}</span>, <span />))}
+          {openField === 'related' ? null : infoRow('Liée à', field('related', readLinks(card.related), <span />))}
+          {card.referencedBy.length ? infoRow('Citée par', readLinks(card.referencedBy)) : null}
           {infoRow('Jetons, temps', <span className="inline-block pt-1 text-xs">{usageText(node, data)}</span>)}
         </dl>
-        {edit ? (
-          <>
-            <CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} />
-            <CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} />
-            <CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} />
-          </>
-        ) : null}
+        {openField === 'children' ? <Opened onClose={() => setOpenField(null)}><CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
+        {openField === 'blocks' ? <Opened onClose={() => setOpenField(null)}><CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
+        {openField === 'related' ? <Opened onClose={() => setOpenField(null)}><CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} />
         <p className="text-meta text-ink-faint">Créée par {card.createdByName} · {formatDay(card.createdAt)}</p>
       </CardRefContext.Provider>
     </section>
   )
-  const editor = edit ? (
-    <textarea
-      value={edit.body}
-      onChange={(event) => setEdit({ ...edit, body: event.target.value })}
-      rows={Math.max(8, edit.body.split('\n').length + 2)}
-      placeholder="Ce qu'il faut faire, en markdown. Cite une carte avec #12."
-      className="w-full resize-y rounded-lg border border-accent/50 bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none"
-    />
-  ) : null
-  const subtaskEditor = edit ? (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-semibold text-ink">Sous-tâches</h2>
-      <ul className="flex flex-col gap-1">
-        {edit.tasks.map((task, i) => (
-          <li key={i} className="flex items-center gap-2">
-            <input type="checkbox" checked={task.checked} onChange={() => setEdit({ ...edit, tasks: edit.tasks.map((entry, j) => (j === i ? { ...entry, checked: !entry.checked } : entry)) })} className="size-4 shrink-0" />
-            <input
-              value={task.text}
-              onChange={(event) => setEdit({ ...edit, tasks: edit.tasks.map((entry, j) => (j === i ? { ...entry, text: event.target.value } : entry)) })}
-              className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-1 text-sm"
-            />
-            <IconButton label="Retirer" size="sm" onClick={() => setEdit({ ...edit, tasks: edit.tasks.filter((_, j) => j !== i) })}><Trash2 size={13} /></IconButton>
-          </li>
-        ))}
-      </ul>
-      <button type="button" onClick={() => setEdit({ ...edit, tasks: [...edit.tasks, { text: '', checked: false }] })} className="self-start text-xs text-accent hover:underline">+ Ajouter une sous-tâche</button>
-    </section>
+  const editor = bodyDraft !== null ? (
+    <div className="flex flex-col gap-1">
+      <textarea
+        autoFocus
+        value={bodyDraft}
+        onChange={(event) => setBodyDraft(event.target.value)}
+        onBlur={saveBody}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setBodyDraft(null)
+        }}
+        rows={Math.max(8, bodyDraft.split('\n').length + 2)}
+        className="w-full resize-y rounded-lg border border-accent/50 bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none"
+      />
+      <span className="text-xs text-ink-faint">Markdown · s’enregistre en cliquant ailleurs · Échap annule</span>
+    </div>
   ) : null
   const descriptionText = editor ?? (
-    stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>
+    <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-surface-high/40">
+      {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
+    </div>
   )
   const notesBlock = (
     <section className="flex flex-col gap-2">
@@ -950,7 +1048,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const shellHeader = (
     <div className="flex flex-col">
       <HeaderBand gutter="place">
-        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}{stateMenu}</h1>
+        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}<StateChip state={node.state} /></h1>
         {actions}
       </HeaderBand>
       {variant === '1' && parentCard ? (
@@ -972,7 +1070,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     <header className="flex flex-col gap-2 px-3 md:px-5 pt-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="flex min-w-0 items-center gap-1 text-lg font-semibold text-ink">{backArrow}{titleView}</h1>
-        {stateMenu}
+        <StateChip state={node.state} />
         <span className="flex-1" />
         {actions}
       </div>
@@ -997,7 +1095,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           <span className="text-xs font-semibold tabular-nums">{node.total ? Math.round((node.done / node.total) * 100) : 0}%</span>
         </ProgressRing>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h1 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">{titleView}{stateMenu}</h1>
+          <h1 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">{titleView}<StateChip state={node.state} /></h1>
           <StateCounts node={node} />
         </div>
         {actions}
@@ -1015,7 +1113,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <div className="grid items-start gap-8 px-3 md:px-5 py-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="flex min-w-0 flex-col gap-6">
           {sessionsSection}
-          {subtaskEditor ?? <SubtaskFlow node={node} />}
+          <SubtaskFlow node={node} />
           <section className="flex min-w-0 flex-col gap-2">
             <h2 className="text-sm font-semibold text-ink">Description</h2>
             {descriptionText}
