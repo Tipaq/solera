@@ -1,4 +1,7 @@
+import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { HOST_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { EnvironmentUnavailableError } from '../provider.js'
 import { realPathOf } from './paths.js'
 import { holdPlaceholder } from './placeholders.js'
 
@@ -8,7 +11,9 @@ import { holdPlaceholder } from './placeholders.js'
  * de Claude, le dev container que Solera ou un éditeur démarrera, les sous-modules que
  * git ira chercher. La liste de srt (sandbox-runtime), plus `.devcontainer.json`.
  */
-const RUN_LATER = ['.vscode', '.idea', '.claude', '.devcontainer', '.devcontainer.json', '.mcp.json', '.gitmodules']
+const RUN_LATER_DIRS = ['.vscode', '.idea', '.claude', '.devcontainer']
+/** Des fichiers : un dossier vide à leur nom ne peut être qu'un emplacement de Solera. */
+const RUN_LATER_FILES = ['.devcontainer.json', '.mcp.json', '.gitmodules']
 
 /** Ce qu'un dossier de travail protège de ce que l'hôte exécutera plus tard. */
 export interface RunLaterMounts {
@@ -19,22 +24,41 @@ export interface RunLaterMounts {
 }
 
 /**
- * Les chemins de `RUN_LATER` à la racine de `dir`, en lecture seule. Un chemin absent
- * reçoit un dossier vide, qu'on peut monter : git ne voit pas un dossier vide, il ne
- * finit donc ni dans `git status` ni dans un commit, et Solera ne prend pas un
- * `.devcontainer.json` vide pour une configuration.
- *
- * Un lien symbolique est protégé par sa cible : celle d'un lien qui ne mène nulle part,
- * ou hors des dossiers inscriptibles, ne l'est pas, et le lien lui-même reste remplaçable.
+ * Les chemins exécutés plus tard à la racine de `dir`, en lecture seule. Un chemin
+ * absent reçoit un dossier vide, qu'on peut monter : git ne voit pas un dossier vide,
+ * il ne finit donc ni dans `git status` ni dans un commit, et Solera ne prend pas un
+ * `.devcontainer.json` vide pour une configuration. Celui d'un fichier, laissé par un
+ * serveur mort, est repris et part avec ce confinement.
  */
 export function runLaterMounts(dir: string): RunLaterMounts {
   const mounts: RunLaterMounts = { protected: [], placeholders: [] }
-  for (const name of RUN_LATER) {
+  for (const name of [...RUN_LATER_DIRS, ...RUN_LATER_FILES]) {
     const path = join(dir, name)
-    const placeholder = holdPlaceholder(path, 'directory')
+    const placeholder = holdPlaceholder(path, 'directory', RUN_LATER_FILES.includes(name))
     if (placeholder) mounts.placeholders.push(placeholder)
     const real = placeholder ?? realPathOf(path)
     if (real) mounts.protected.push(real)
   }
   return mounts
+}
+
+/**
+ * Refuse un dossier de travail dont un chemin exécuté plus tard est un lien symbolique :
+ * monté en lecture seule, c'est sa cible qui le serait, et l'agent remplacerait le lien
+ * lui-même par un dossier à lui.
+ */
+export function assertNoRunLaterLink(dir: string): void {
+  for (const name of [...RUN_LATER_DIRS, ...RUN_LATER_FILES]) {
+    let link: boolean
+    try {
+      link = lstatSync(join(dir, name)).isSymbolicLink()
+    } catch {
+      continue
+    }
+    if (!link) continue
+    throw new EnvironmentUnavailableError(HOST_CONFINED_ENVIRONMENT, `${name} is a symbolic link: a confined session cannot protect it.`, {
+      code: 'confinement_run_later_link',
+      params: { path: name },
+    })
+  }
 }

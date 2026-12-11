@@ -10,7 +10,7 @@ import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAt
 import type { Backend, Launch, PrivateDirs } from './backend.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, isWithin, realPathOf } from './paths.js'
-import { releasePlaceholder } from './placeholders.js'
+import { releasePlaceholders } from './placeholders.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
 
@@ -155,9 +155,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     this.live.clear()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
-    for (const plan of this.plans.values()) {
-      for (const placeholder of plan.placeholders) await releasePlaceholder(placeholder)
-    }
+    for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
   }
 
   /** Le moteur du bac à sable, pour Services. */

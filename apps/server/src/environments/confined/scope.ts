@@ -7,6 +7,7 @@ import { containerPathOf } from '../devcontainer/paths.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
+import { assertNoRunLaterLink } from './run-later.js'
 
 /**
  * Ce que git reçoit dans le bac à sable : l'identité de l'utilisateur, et pas
@@ -42,6 +43,7 @@ function assertConfinable(cwd: string): void {
 /** Un terminal confiné : son dossier, rien d'autre. */
 export function terminalScope(cwd: string): ConfinementScope {
   assertConfinable(cwd)
+  assertNoRunLaterLink(cwd)
   return { workspaces: [cwd], writable: [], readable: [], homeLinks: [], env: gitEnv(cwd) }
 }
 
@@ -83,6 +85,7 @@ function refuse(code: string, agent: AgentKind, message: string): never {
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
   assertConfinable(input.cwd)
+  for (const dir of [input.cwd, ...input.workTrees]) assertNoRunLaterLink(dir)
   const writable = [...(input.memoryDir ? [input.memoryDir] : []), ...(input.prototypesDir ? [input.prototypesDir] : [])]
   // Pas les pièces jointes : leur dossier mêle tous les projets (voir `shareAttachments`).
   const readable = [...input.skillRoots]
