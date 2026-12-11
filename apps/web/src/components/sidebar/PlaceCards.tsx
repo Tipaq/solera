@@ -62,15 +62,16 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
     onNavigate()
     navigate(to)
   }
+  /** Une carte qui a des cartes ouvre sa vue ; une carte seule, sa conversation et sa fiche au panneau. */
   const openCard = (node: TaskNode) => {
     if (!node.card) return
     const lead = leadSession(sheetSessions(node.card), statusOf)
-    if (lead) {
+    if (node.children.length === 0 && lead) {
       setPanelTab('project')
       setPanelOpen(true)
       go(conversationPath({ id: lead.id, projectId: node.project.id }))
     } else {
-      go(`/p/${node.project.id}/board?fiche=${node.card.number}`)
+      go(`/cartes/${node.project.id}/${node.card.number}`)
     }
   }
 
@@ -124,7 +125,10 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
         return (
           <div key={root.key} className="mb-1">
             <div className="group/project flex h-9 items-center gap-1.5 rounded-md pr-1 text-sm font-medium text-ink hover:bg-surface-high pointer-coarse:h-11">
-              <button type="button" onClick={() => toggle(root.key, opened)} className="flex min-w-0 flex-1 items-center gap-2 pl-1 text-left">
+              <button type="button" onClick={() => toggle(root.key, opened)} className="flex size-4 shrink-0 items-center justify-center text-ink-faint" aria-label={opened ? 'Replier' : 'Déplier'}>
+                {opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              </button>
+              <button type="button" onClick={() => go(`/cartes/${root.project.id}`)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                 <ProjectAvatar project={root.project} className="size-4 shrink-0" />
                 <span className="truncate">{root.project.name}</span>
                 {root.asks.length ? <span className="shrink-0 rounded-full bg-caution px-1.5 text-micro font-semibold text-canvas">{root.asks.length}</span> : null}

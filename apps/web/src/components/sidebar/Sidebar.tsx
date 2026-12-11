@@ -115,7 +115,7 @@ export function Sidebar({
       action: { page: '/projects/new', icon: FolderPlus, label: 'shell.places.newProject' },
     },
     // PROTOTYPE JETABLE (#352) : l'arbre des cartes, en option.
-    { id: 'cards' as Place, label: PLACE_LABELS.cards, icon: PLACE_ICONS.cards, page: '/', count: null },
+    { id: 'cards' as Place, label: PLACE_LABELS.cards, icon: PLACE_ICONS.cards, page: '/cartes', count: null },
     // Le compte d'un lieu dit ce qui **réclame**, et le Savoir n'a rien de tel à dire
     // tant que la boîte des agents n'existe pas : les ébauches et les orphelines sont
     // du rangement, pas une sollicitation. La colonne les compte, le lieu non.

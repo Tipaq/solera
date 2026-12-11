@@ -114,6 +114,7 @@ const MilestonesPage = lazy(() =>
 const TravailPrototypePage = lazy(() =>
   import('./routes/prototype/TravailPrototypePage').then((m) => ({ default: m.TravailPrototypePage })),
 )
+const CardsOverviewPage = lazy(() => import('./routes/prototype/CardsOverviewPage').then((m) => ({ default: m.CardsOverviewPage })))
 const AtelierPage = lazy(() => import('./routes/prototype/AtelierPage').then((m) => ({ default: m.AtelierPage })))
 const ProjectSettingsPage = lazy(() => import('./routes/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })))
 
@@ -282,6 +283,9 @@ export function App() {
           </Route>
           {/* PROTOTYPE JETABLE (#352) : l'écran unique, hors de toute coque à onglets. */}
           <Route path="/atelier" element={<Deferred><AtelierPage /></Deferred>} />
+          <Route path="/cartes" element={<Deferred><CardsOverviewPage /></Deferred>} />
+          <Route path="/cartes/:projectId" element={<Deferred><CardsOverviewPage /></Deferred>} />
+          <Route path="/cartes/:projectId/:number" element={<Deferred><CardsOverviewPage /></Deferred>} />
           <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
           <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
           <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />

@@ -76,6 +76,7 @@ export type Place = (typeof PLACES)[number]
  * lieux, et y aller ne doit pas défaire la colonne qu'on retrouvera en revenant.
  */
 export function placeOfPath(pathname: string): Place | null {
+  if (pathname.startsWith('/cartes')) return 'cards'
   if (pathname.startsWith('/vault')) return 'knowledge'
   if (pathname.startsWith('/schedules')) return 'planned'
   if (prefersCards() && (pathname.startsWith('/p/') || pathname.startsWith('/c/') || pathname.startsWith('/projects'))) return 'cards'
