@@ -1,10 +1,10 @@
 import { IconButton } from '@solera/ui'
-import { TaskContextBar } from '../components/prototype/TaskContextBar'
 import {
   ArrowDown,
   FolderTree,
   GaugeCircle,
   GitBranch,
+  ListTree,
   SquareKanban,
   Terminal,
 } from 'lucide-react'
@@ -1027,6 +1027,19 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
             alors que c'est la plus utile de la barre : deux fils voisins d'un même
             projet sont indiscernables sans elle.
           */}
+          {/* PROTOTYPE JETABLE (#352) : la carte du fil, en pastille dans la barre ; un clic y ramène. */}
+          {conversation.card && conversation.projectId ? (
+            <Link
+              to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
+              title={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}
+              className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-surface-high px-1.5 py-0.5 text-micro font-medium text-ink-soft hover:border-accent/50 hover:text-accent"
+            >
+              <ListTree size={10} />
+              <span>#{conversation.card.number}</span>
+              <span className="hidden max-w-40 truncate font-normal @min-[56rem]/thread:inline">{conversation.card.title}</span>
+            </Link>
+          ) : null}
+
           {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
               « dossier du projet » y mentirait. */}
           {conversation.projectId === null ? null : (
@@ -1262,8 +1275,6 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
         {/* Contexte de positionnement de l'indicateur d'attente : posé dans le fil, il
             se placerait par rapport à son contenu et se retrouverait hors de l'écran
             dès que celui-ci dépasse la hauteur affichée. */}
-        {/* PROTOTYPE JETABLE (#352) */}
-        <TaskContextBar conversation={conversation} />
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           {!placed && slowReplay ? (
