@@ -279,7 +279,7 @@ function ProjectsHome({ data }: { data: Data }) {
           </div>
         </section>
         <section className="flex flex-col gap-1.5">
-          <h2 className="text-sm font-semibold text-ink">En cours {moving.length ? <span className="font-normal text-ink-faint">{moving.length}</span> : null}</h2>
+          <h2 className="text-sm font-semibold text-ink">Sessions actives {moving.length ? <span className="font-normal text-ink-faint">{moving.length}</span> : null}</h2>
           {moving.length ? (
             <ul className="flex flex-col gap-1.5">
               {moving.map(({ node, session }) => (
@@ -336,7 +336,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
 
 
   const toolbar = (
-        <div className="flex h-12 shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 md:px-5">
+        <div className="flex h-[49px] shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-4 md:px-6">
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Chercher, #numéro…" className="h-8 w-56 shrink-0 rounded-md border border-line bg-canvas px-2.5 text-sm" />
           <span className="flex flex-wrap gap-1">
             {FILTERS.map((entry) => {
@@ -1006,7 +1006,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
 
   const compactHeader = (
-    <header className="flex flex-col gap-2 px-3 md:px-5 pt-4">
+    <header className="flex flex-col gap-2 px-4 md:px-6 pt-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="flex min-w-0 items-center gap-1 text-lg font-semibold text-ink">{backArrow}{titleView}</h1>
         <StateChip state={node.state} />
@@ -1018,7 +1018,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
 
   const ringHeader = (
-    <header className="flex flex-col gap-3 border-b border-line px-3 md:px-5 py-4">
+    <header className="flex flex-col gap-3 border-b border-line px-4 md:px-6 py-4">
       <div className="flex flex-wrap items-center gap-4">
         {backArrow}
         <ProgressRing value={node.total ? node.done / node.total : 0} size={52} stroke={5} label={`${node.done}/${node.total}`}>
