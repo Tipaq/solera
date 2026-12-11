@@ -564,7 +564,7 @@ function ActionLink({ action, tone }: { action: Status['action']; tone?: string 
 
 const COLUMN_LABEL: Record<string, string> = { todo: 'À faire', in_progress: 'En cours', review: 'À vérifier', done: 'Terminée', abandoned: 'Abandonnée' }
 
-type Pane = 'graph' | 'description' | 'thread'
+type Pane = 'graph' | 'description'
 
 /** Le bord d'une carte du graphe ne se colore que pour ce qui compte : t'attend, travaille, en erreur. */
 function edgeOf(entry: TaskNode, data: Data): string {
@@ -587,6 +587,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(node.title)
   const [asksOpen, setAsksOpen] = useState(false)
+  const [allNotes, setAllNotes] = useState(false)
   const parentCard = node.children.length > 0
   const [pane, setPane] = useState<Pane>(parentCard ? 'graph' : 'description')
   const trail = ancestorsOf(node.key, data.index.parentOf)
@@ -703,8 +704,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         className="self-start"
         segments={[
           ...(parentCard ? [{ value: 'graph' as Pane, label: `Sous-cartes ${node.done}/${node.total}` }] : []),
-          { value: 'description' as Pane, label: 'Description' },
-          { value: 'thread' as Pane, label: 'Notes', count: notes?.length },
+          { value: 'description' as Pane, label: 'Description', count: notes?.length || undefined },
         ]}
       />
 
@@ -748,22 +748,27 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       ) : null}
 
       {pane === 'description' ? (
-        <section className="max-w-4xl">
+        <section className="flex max-w-4xl flex-col gap-6">
           {card.description.trim() ? <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
-        </section>
-      ) : null}
-
-      {pane === 'thread' ? (
-        <section className="flex max-w-4xl flex-col gap-2">
-          {(notes ?? []).slice().reverse().map((note) => (
-            <article key={note.id} className="rounded-lg border border-line bg-surface/50 px-3 py-2">
-              <div className="mb-1 text-xs text-ink-faint">
-                {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-              </div>
-              <div className="text-sm text-ink-soft"><Markdown text={note.body} /></div>
-            </article>
-          ))}
-          {notes?.length ? null : <EmptyLine className="px-0">Pas encore de note.</EmptyLine>}
+          {notes?.length ? (
+            <div className="flex flex-col gap-2 border-t border-line pt-4">
+              <h2 className="text-sm font-semibold text-ink">Historique <span className="font-normal text-ink-faint">— ce que les sessions ont fait, essayé, découvert · {notes.length} notes</span></h2>
+              {(allNotes ? notes.slice().reverse() : notes.slice(-3).reverse()).map((note) => (
+                <article key={note.id} className="flex gap-3 text-sm">
+                  <span className="w-24 shrink-0 pt-0.5 text-xs text-ink-faint">{new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs text-ink-faint">{note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'}</div>
+                    <div className="text-ink-soft"><Markdown text={note.body} /></div>
+                  </div>
+                </article>
+              ))}
+              {notes.length > 3 ? (
+                <button type="button" onClick={() => setAllNotes(!allNotes)} className="self-start text-xs text-accent hover:underline">
+                  {allNotes ? 'Replier' : `Voir les ${notes.length - 3} plus anciennes`}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
     </div>
