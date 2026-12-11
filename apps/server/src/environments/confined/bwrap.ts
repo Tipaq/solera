@@ -46,30 +46,48 @@ function distroIds(): string[] {
 }
 
 /**
+ * Les espaces de noms du bac à sable : tous, sauf le réseau. Celui de l'utilisateur est
+ * exigé, et l'agent ne peut pas en créer d'autre dedans (bubblewrap 0.8) : dans un espace
+ * de noms imbriqué, il serait root et démonterait ce qu'on a monté en lecture seule.
+ */
+const BWRAP_NAMESPACE_ARGS = ['--unshare-all', '--unshare-user', '--disable-userns', '--share-net']
+
+/**
  * Bubblewrap peut-il confiner sur cette machine, et sinon pourquoi et quelle commande
  * lancer. Un essai réel plutôt qu'une lecture de réglages : AppArmor, un noyau sans
- * espaces de noms et un `bwrap` absent se voient tous à l'usage.
+ * espaces de noms, un `bwrap` absent ou trop ancien se voient tous à l'usage.
  */
 export function probeBwrap(): Unavailable | null {
-  const result = spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-pid', '--dev', '/dev', '--proc', '/proc', 'true'], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    encoding: 'utf8',
-    timeout: 30_000,
-  })
+  const result = spawnSync(
+    'bwrap',
+    ['--ro-bind', '/', '/', ...BWRAP_NAMESPACE_ARGS, '--dev', '/dev', '--proc', '/proc', 'true'],
+    { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: 30_000 },
+  )
   if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-    const ids = distroIds()
-    const known = INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))
-    return { code: 'confinement_bwrap_missing', fix: known?.command ?? 'bubblewrap' }
+    return { code: 'confinement_bwrap_missing', fix: installCommand() }
   }
   if (result.status === 0) return null
   const stderr = (result.stderr ?? '').trim()
+  if (!stderr) return { code: 'confinement_failed', detail: result.error?.message || `exit ${String(result.status)}` }
+  return bwrapProbeFailure(stderr, apparmorRestrictsUserns())
+}
+
+function installCommand(): string {
+  const ids = distroIds()
+  return INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))?.command ?? 'bubblewrap'
+}
+
+/** Ce que dit l'échec de l'essai de bwrap, d'après son message. */
+export function bwrapProbeFailure(stderr: string, apparmorRestricted: boolean): Unavailable {
+  // Avant 0.8, bwrap ne connaît pas `--disable-userns` : refusé plutôt que lancé sans.
+  if (/disable-userns/iu.test(stderr)) return { code: 'confinement_bwrap_too_old', fix: installCommand(), detail: stderr }
   // Le profil AppArmor ne sert que si c'est AppArmor qui refuse : un noyau où les
   // espaces de noms sont coupés autrement (`unprivileged_userns_clone`,
   // `max_user_namespaces`) tombe dans le cas général, avec ce que bwrap a dit.
-  if (/namespace|uid map|permission denied/iu.test(stderr) && apparmorRestrictsUserns()) {
+  if (/namespace|uid map|permission denied/iu.test(stderr) && apparmorRestricted) {
     return { code: 'confinement_userns_blocked', fix: APPARMOR_FIX, detail: stderr }
   }
-  return { code: 'confinement_failed', detail: stderr || result.error?.message || `exit ${String(result.status)}` }
+  return { code: 'confinement_failed', detail: stderr }
 }
 
 function apparmorRestrictsUserns(): boolean {
@@ -108,7 +126,7 @@ export function anchorArgs(writable: readonly string[], protectedPaths: readonly
  * propre chemin, puis les fichiers de contrôle de git remontés en lecture seule par-dessus.
  *
  * `--die-with-parent` : tuer le bwrap extérieur, ou le serveur, tue tout l'espace de PID,
- * y compris ce que l'agent a détaché. Le réseau reste partagé. Un pseudo-terminal garde
+ * y compris ce que l'agent a détaché. Le réseau reste partagé (`BWRAP_NAMESPACE_ARGS`). Un pseudo-terminal garde
  * sa session : `--new-session` lui retirerait son terminal de contrôle, et il n'a
  * personne d'autre à qui injecter des frappes.
  */
@@ -143,8 +161,7 @@ function bwrapArgs(plan: ConfinementPlan, dirs: PrivateDirs, launch: Launch, ext
     '/home',
     '--clearenv',
     ...Object.entries(launch.env).flatMap(([key, value]) => ['--setenv', key, value]),
-    '--unshare-all',
-    '--share-net',
+    ...BWRAP_NAMESPACE_ARGS,
     '--die-with-parent',
     ...(launch.pty ? [] : ['--new-session']),
     ...(launch.cwd ? ['--chdir', launch.cwd] : []),

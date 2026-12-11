@@ -5250,6 +5250,7 @@ export const en = {
   'error.environment_unavailable': "This environment ({environment}) cannot be started by this server yet.",
   'error.confinement_platform': "This platform has no native confinement. On Windows, a confined session will run in a container.",
   'error.confinement_bwrap_missing': "Confinement needs Bubblewrap, which is missing on this machine. Install it: {fix}",
+  'error.confinement_bwrap_too_old': "Confinement needs Bubblewrap 0.8 or later, to stop the agent from creating its own namespaces. Upgrade it: {fix}",
   'error.confinement_userns_blocked': "The kernel denies bwrap the namespaces it needs (AppArmor, Ubuntu 24.04 and later). To allow them: {fix}",
   'error.confinement_macos_too_old': "Confinement needs macOS 14 or later.",
   'error.confinement_seatbelt_nested': "Solera already runs inside a macOS sandbox, and macOS refuses to nest them. Restart Solera outside any sandbox.",

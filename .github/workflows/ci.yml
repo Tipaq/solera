@@ -27,6 +27,9 @@ jobs:
       # Idem pour OpenCode : le script lance un `opencode serve` jetable pour lire son OpenAPI.
       - run: npm install --global opencode-ai@1.19.3
       - run: pnpm opencode:types:check
+      # Les essais du confinement avec un vrai bwrap, sautés sans lui : un pod k3s ne
+      # peut pas les lancer. L'AppArmor d'Ubuntu 24.04 lui refuse les espaces de noms.
+      - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Turborepo directement : `pnpm typecheck` se limite à une tâche à la fois pour la
       # mémoire des machines partagées (#387), un runner a la sienne.
       - run: pnpm exec turbo run typecheck test --concurrency=4

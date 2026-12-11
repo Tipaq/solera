@@ -5246,6 +5246,7 @@ export const fr: Catalog = {
   'error.environment_unavailable': "Cet environnement ({environment}) ne peut pas encore être lancé par ce serveur.",
   'error.confinement_platform': "Cette plateforme n'a pas de confinement natif. Sous Windows, une session confinée passera par un conteneur.",
   'error.confinement_bwrap_missing': "Le confinement demande Bubblewrap, absent de cette machine. Installe-le : {fix}",
+  'error.confinement_bwrap_too_old': "Le confinement demande Bubblewrap 0.8 ou plus récent, pour interdire à l'agent de créer ses propres espaces de noms. Mets-le à jour : {fix}",
   'error.confinement_userns_blocked': "Le noyau refuse à bwrap les espaces de noms dont il a besoin (AppArmor, Ubuntu 24.04 et suivantes). Pour les lui rendre : {fix}",
   'error.confinement_macos_too_old': "Le confinement demande macOS 14 ou plus récent.",
   'error.confinement_seatbelt_nested': "Solera tourne déjà dans un bac à sable macOS, et macOS refuse de les imbriquer. Relance Solera hors de tout bac à sable.",

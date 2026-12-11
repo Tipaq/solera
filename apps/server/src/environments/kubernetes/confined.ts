@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
 import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
-import { removeEmptyFile } from '../confined/confined.js'
+import { releasePlaceholder } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
@@ -207,7 +207,7 @@ export class EphemeralPod implements EnvironmentProvider {
     const inner = this.inner
     this.inner = null
     if (inner) await this.launcher.remove(inner.podName)
-    for (const placeholder of this.spec.plan.placeholders) await removeEmptyFile(placeholder)
+    for (const placeholder of this.spec.plan.placeholders) await releasePlaceholder(placeholder)
   }
 
   /** Le nom du pod, une fois démarré : Services y lit sa mémoire. */
