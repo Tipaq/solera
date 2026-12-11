@@ -1,35 +1,52 @@
-import { ChevronDown, ChevronRight, ExternalLink, MessageSquare } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, MessageSquare, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Badge, Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
+import type { JournalEntryDto } from '@solera/protocol'
+import { Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
 import { AgentIcon } from '../../components/AgentIcon'
 import { AskInbox } from '../../components/inbox/AskInbox'
+import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { ProjectPip } from '../../components/places/ProjectPip'
+import { PrBadge } from '../../components/project/PrBadge'
 import { useParamWriter } from '../../lib/address'
 import { withPortfolioSheet } from '../../lib/card-sheet'
 import { useAllCards } from '../../lib/cards'
 import { conversationPath } from '../../lib/conversation-route'
 import { relativeDate } from '../../lib/dates'
+import { useTranslate } from '../../lib/i18n'
+import type { InboxItem } from '../../lib/inbox'
+import { useJournal } from '../../lib/journal'
 import { useLiveCardStatuses } from '../../lib/milestones'
 import { usePortfolioLive } from '../../lib/portfolio'
-import { ancestorsOf, buildTaskTree, indexTree, type TaskNode, type TaskState } from '../../lib/prototype/task-tree'
+import {
+  ancestorsOf,
+  buildTaskTree,
+  eventsOf,
+  fakeActivity,
+  fakePilot,
+  indexTree,
+  type TaskNode,
+  type TaskState,
+} from '../../lib/prototype/task-tree'
+import { usePortfolioPullRequests } from '../../lib/pull-requests'
+import { requestSummary } from '../../lib/session-request-summary'
 import { useInbox } from '../../lib/use-inbox'
 
 /*
- * PROTOTYPE JETABLE (#352) — « Travail » en un seul écran : l'arbre de toutes les
- * tâches, de tous les projets, en direct. Trois variantes sur la même route,
- * `?variant=A|B|C`, avec la barre du bas ou ← →. Données réelles, lecture seule ; la
- * fiche d'une tâche est la vraie (`?fiche=`), la conversation aussi.
+ * PROTOTYPE JETABLE (#352), v2 — « Travail » en un seul écran : la liste à gauche, le
+ * détail toujours ouvert à droite (Q17). Quatre variantes de la liste, `?variant=A..D`,
+ * barre du bas ou ← →. Vraies données, sauf ce que le serveur n'expose pas encore
+ * (l'activité en direct d'un agent, la pilote), marqué « factice ».
  */
 
-const VARIANTS = { A: 'L’arbre', B: 'Le cockpit', C: 'Les colonnes' } as const
+const VARIANTS = { A: 'L’arbre', B: 'Le graphe', C: 'Le tableau', D: 'À toi d’abord' } as const
 type Variant = keyof typeof VARIANTS
 
 const STATE_LABEL: Record<TaskState, string> = {
   todo: 'À faire', clarify: 'À préciser', in_progress: 'En cours', review: 'À vérifier', done: 'Terminé',
 }
 const STATE_BAR: Record<TaskState, string> = {
-  done: 'bg-positive', review: 'bg-accent/60', in_progress: 'bg-accent', clarify: 'bg-caution', todo: 'bg-transparent',
+  done: 'bg-positive', review: 'bg-accent/50', in_progress: 'bg-accent', clarify: 'bg-caution', todo: 'bg-line-strong',
 }
 const STATE_TEXT: Record<TaskState, string> = {
   done: 'text-positive', review: 'text-accent', in_progress: 'text-accent', clarify: 'text-caution', todo: 'text-ink-faint',
@@ -37,9 +54,19 @@ const STATE_TEXT: Record<TaskState, string> = {
 
 type Filter = 'all' | 'mine'
 
+interface Ctx {
+  tick: number
+  askText: (item: InboxItem) => string
+  select: (key: string) => void
+  selected: string | null
+  openSheet: (node: TaskNode) => void
+}
+
 export function TravailPrototypePage() {
+  const t = useTranslate()
   const [params, setParams] = useSearchParams()
-  const variant: Variant = (params.get('variant') as Variant) in VARIANTS ? (params.get('variant') as Variant) : 'A'
+  const raw = params.get('variant')
+  const variant: Variant = raw && raw in VARIANTS ? (raw as Variant) : 'A'
   const setVariant = (next: Variant) => {
     const copy = new URLSearchParams(params)
     copy.set('variant', next)
@@ -50,61 +77,96 @@ export function TravailPrototypePage() {
   const { cards } = useAllCards(projects)
   const statusOf = useLiveCardStatuses(cards)
   const inbox = useInbox({ portfolio: true })
+  const { data: prs } = usePortfolioPullRequests(true)
+  const { data: journal } = useJournal(undefined)
   const [filter, setFilter] = useState<Filter>('all')
   const [showDone, setShowDone] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((value) => value + 1), 20_000)
+    return () => window.clearInterval(id)
+  }, [])
 
-  const roots = useMemo(() => buildTaskTree(projects, cards, inbox, statusOf, { showDone }), [projects, cards, inbox, statusOf, showDone])
+  const pullRequests = useMemo(
+    () => Object.fromEntries(Object.entries(prs?.projects ?? {}).map(([id, list]) => [id, list.available ? list.pullRequests : []])),
+    [prs],
+  )
+  const roots = useMemo(
+    () => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone }),
+    [projects, cards, inbox, statusOf, pullRequests, showDone],
+  )
   const shown = useMemo(() => (filter === 'mine' ? prune(roots) : roots), [roots, filter])
   const index = useMemo(() => indexTree(roots), [roots])
   const running = live.filter((entry) => entry.running).length
 
   const write = useParamWriter()
-  const openSheet = (node: TaskNode) => {
-    if (node.card) write((p) => withPortfolioSheet(p, { projectId: node.project.id, number: node.card!.number }))
+  const ctx: Ctx = {
+    tick,
+    selected,
+    select: setSelected,
+    askText: (item) => {
+      if (item.kind === 'session') return item.request ? requestSummary(item.request, t) : item.tone === 'broken' ? 'la session est en erreur' : 'attend ta réponse'
+      if (item.kind === 'light') return item.tone === 'review-pr' ? `PR #${item.number} à relire` : `#${item.number} à vérifier`
+      return 'jalon à traiter'
+    },
+    openSheet: (node) => {
+      if (node.card) write((p) => withPortfolioSheet(p, { projectId: node.project.id, number: node.card!.number }))
+    },
   }
-
-  const toolbar = (
-    <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
-      <span className="text-sm text-ink-soft">
-        {running} session{running > 1 ? 's' : ''} en cours ·{' '}
-        <span className={cx(inbox.length > 0 && 'font-medium text-caution')}>{inbox.length} t’attendent</span>
-      </span>
-      <span className="flex-1" />
-      <label className="flex items-center gap-1.5 text-sm text-ink-soft">
-        <input type="checkbox" checked={showDone} onChange={(event) => setShowDone(event.target.checked)} /> Terminées
-      </label>
-      <SegmentedControl<Filter>
-        label="Filtre"
-        value={filter}
-        onChange={setFilter}
-        segments={[{ value: 'all', label: 'Tout' }, { value: 'mine', label: 'À moi', count: inbox.length }]}
-      />
-    </div>
-  )
+  const current = (selected && index.byKey.get(selected)) || null
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {toolbar}
-      <div className="min-h-0 flex-1">
-        {variant === 'A' ? <TreeVariant roots={shown} inbox={inbox} onOpen={openSheet} /> : null}
-        {variant === 'B' ? <CockpitVariant roots={shown} index={index} onOpen={openSheet} /> : null}
-        {variant === 'C' ? <ColumnsVariant roots={shown} index={index} onOpen={openSheet} /> : null}
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
+        <span className="text-sm text-ink-soft">
+          {running} session{running > 1 ? 's' : ''} en cours ·{' '}
+          <span className={cx(inbox.length > 0 && 'font-medium text-caution')}>{inbox.length} t’attendent</span>
+        </span>
+        <span className="flex-1" />
+        <label className="flex items-center gap-1.5 text-sm text-ink-soft">
+          <input type="checkbox" checked={showDone} onChange={(event) => setShowDone(event.target.checked)} /> Terminées
+        </label>
+        <SegmentedControl<Filter>
+          label="Filtre"
+          value={filter}
+          onChange={setFilter}
+          segments={[{ value: 'all', label: 'Tout' }, { value: 'mine', label: 'À moi', count: inbox.length }]}
+        />
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_28rem]">
+        <div className={cx('min-h-0', current && 'hidden lg:block')}>
+          {variant === 'A' ? <TreeList roots={shown} ctx={ctx} /> : null}
+          {variant === 'B' ? <GraphList roots={shown} index={index} ctx={ctx} /> : null}
+          {variant === 'C' ? <TableList roots={shown} ctx={ctx} /> : null}
+          {variant === 'D' ? <MineFirst roots={shown} inbox={inbox} ctx={ctx} /> : null}
+        </div>
+        <aside className={cx('min-h-0 overflow-auto border-line bg-surface/40 lg:border-l', !current && 'hidden lg:block')}>
+          {current ? (
+            <Detail node={current} index={index} journal={journal?.entries ?? []} ctx={ctx} onClose={() => setSelected(null)} />
+          ) : (
+            <EmptyLine className="px-4 py-6">Choisis une tâche à gauche : tout son détail s’affiche ici.</EmptyLine>
+          )}
+        </aside>
       </div>
       <PrototypeSwitcher variant={variant} onChange={setVariant} />
     </div>
   )
 }
 
-/** « À moi » : seules les branches qui mènent à quelque chose qui t'attend. */
 function prune(nodes: TaskNode[]): TaskNode[] {
   return nodes.filter((node) => node.asks.length > 0).map((node) => ({ ...node, children: prune(node.children) }))
 }
 
 /* ------------------------------------------------------------------ morceaux communs */
 
+function Factice() {
+  return <span title="Donnée simulée : le serveur ne l’expose pas encore" className="rounded bg-surface-high px-1 text-[10px] tracking-wide text-ink-faint uppercase">factice</span>
+}
+
 function StackBar({ node, className }: { node: TaskNode; className?: string }) {
+  if (node.total === 0) return <span className={cx('block h-1.5 rounded-full bg-surface-high', className)} />
   if (node.children.length === 0 && node.card) {
-    if (node.total === 0) return <span className={cx('block h-1.5 rounded-full bg-surface-high', className)} />
     return (
       <span className={cx('flex h-1.5 overflow-hidden rounded-full bg-surface-high', className)}>
         <span className={STATE_BAR[node.state === 'todo' ? 'in_progress' : node.state]} style={{ width: `${(node.done / node.total) * 100}%` }} />
@@ -123,303 +185,489 @@ function StackBar({ node, className }: { node: TaskNode; className?: string }) {
 
 function CountLabel({ node }: { node: TaskNode }) {
   const leaf = node.children.length === 0 && node.card
-  return (
-    <span className="text-xs tabular-nums text-ink-faint">
-      {node.done}/{node.total} {leaf ? 'sous-tâches' : 'tâches'}
-    </span>
-  )
+  if (node.total === 0) return <span className="text-xs text-ink-faint">{leaf ? 'pas de sous-tâche' : ''}</span>
+  return <span className="text-xs tabular-nums text-ink-faint">{node.done}/{node.total} {leaf ? 'sous-tâches' : 'tâches'}</span>
 }
 
 function StateChip({ state }: { state: TaskState }) {
-  return <span className={cx('rounded bg-surface-high px-1.5 py-px text-meta font-medium', STATE_TEXT[state])}>{STATE_LABEL[state]}</span>
-}
-
-function AsksBadge({ node }: { node: TaskNode }) {
-  if (node.asks.length === 0) return null
-  return <Badge tone="caution">{node.asks.length} t’attend</Badge>
-}
-
-/** Qui travaille, en direct : un avatar par session, l'anneau ambre pour celle qui t'attend. */
-function LiveLine({ node, compact = false }: { node: TaskNode; compact?: boolean }) {
-  const navigate = useNavigate()
-  if (node.live.length === 0) return null
-  const waiting = node.live.filter((session) => session.status === 'awaiting_input').length
-  const working = node.live.length - waiting
-  const leaf = node.children.length === 0
-  return (
-    <span className="flex min-w-0 items-center gap-2 text-xs text-ink-soft">
-      <span className="flex shrink-0 items-center -space-x-1">
-        {node.live.slice(0, 4).map((session) => (
-          <button
-            key={session.id}
-            type="button"
-            title={`${session.title} — ouvrir la conversation`}
-            onClick={(event) => {
-              event.stopPropagation()
-              navigate(conversationPath({ id: session.id, projectId: node.project.id }))
-            }}
-            className={cx(
-              'relative flex size-5 items-center justify-center rounded-full bg-canvas ring-2',
-              session.status === 'awaiting_input' ? 'ring-caution' : 'ring-accent/60',
-            )}
-          >
-            <AgentIcon agent={session.agent} size={11} decorative />
-            {session.status === 'running' ? <span aria-hidden className="absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full bg-accent" /> : null}
-          </button>
-        ))}
-      </span>
-      {compact ? null : (
-        <span className="truncate">
-          {leaf
-            ? node.live.map((session) => `${session.title} · ${session.status === 'awaiting_input' ? 't’attend' : 'travaille'}`).join(' — ')
-            : [working ? `${working} travaille${working > 1 ? 'nt' : ''}` : null, waiting ? `${waiting} t’attend` : null].filter(Boolean).join(' · ')}
-        </span>
-      )}
-    </span>
-  )
+  return <span className={cx('rounded bg-surface-high px-1.5 py-px text-meta font-medium whitespace-nowrap', STATE_TEXT[state])}>{STATE_LABEL[state]}</span>
 }
 
 function DueText({ node }: { node: TaskNode }) {
   if (node.dueAt === null) return null
-  return <span className={cx('text-xs tabular-nums', node.late ? 'font-medium text-critical' : 'text-ink-faint')}>{node.late ? 'en retard · ' : ''}{relativeDate(node.dueAt)}</span>
+  return <span className={cx('text-xs whitespace-nowrap tabular-nums', node.late ? 'font-medium text-critical' : 'text-ink-faint')}>{node.late ? 'en retard · ' : ''}{relativeDate(node.dueAt)}</span>
 }
 
-function NodeTitle({ node }: { node: TaskNode }) {
+function NodeName({ node, strong = false }: { node: TaskNode; strong?: boolean }) {
   if (!node.card) return <ProjectPip project={node.project} plain className="font-semibold text-ink" />
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className="truncate text-ink">{node.title}</span>
+      <span className={cx('truncate text-ink', strong && 'font-medium')}>{node.title}</span>
       <span className="shrink-0 text-xs tabular-nums text-ink-faint">#{node.card.number}</span>
     </span>
   )
 }
 
+function Avatars({ node }: { node: TaskNode }) {
+  const navigate = useNavigate()
+  if (node.live.length === 0) return null
+  return (
+    <span className="flex shrink-0 items-center -space-x-1">
+      {node.live.slice(0, 4).map((session) => (
+        <button
+          key={session.id}
+          type="button"
+          title={`${session.title} — ouvrir la conversation`}
+          onClick={(event) => {
+            event.stopPropagation()
+            navigate(conversationPath({ id: session.id, projectId: node.project.id }))
+          }}
+          className={cx('relative flex size-5 items-center justify-center rounded-full bg-canvas ring-2', session.status === 'awaiting_input' ? 'ring-caution' : 'ring-accent/60')}
+        >
+          <AgentIcon agent={session.agent} size={11} decorative />
+          {session.status === 'running' ? <span aria-hidden className="absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full bg-accent" /> : null}
+        </button>
+      ))}
+    </span>
+  )
+}
+
+/** La ligne vivante (Q18) : la question qui t'attend d'abord, sinon ce que fait l'agent, sinon la pilote. */
+function PulseLine({ node, ctx }: { node: TaskNode; ctx: Ctx }) {
+  const ask = node.asks[0]
+  const running = node.live.find((session) => session.status === 'running')
+  const pilot = fakePilot(node, ctx.tick)
+  let text: ReactNode = null
+  if (ask) {
+    text = (
+      <span className="truncate text-caution">
+        {node.asks.length > 1 ? `${node.asks.length} t’attendent · ` : 't’attend · '}
+        {ctx.askText(ask)}
+      </span>
+    )
+  } else if (running && node.children.length === 0) {
+    text = <span className="flex min-w-0 items-center gap-1"><span className="truncate">{fakeActivity(running.id, ctx.tick)}</span><Factice /></span>
+  } else if (node.children.length > 0 && node.live.length > 0) {
+    text = <span className="truncate">{node.live.filter((s) => s.status === 'running').length} session(s) travaillent</span>
+  } else if (pilot) {
+    text = <span className="flex min-w-0 items-center gap-1"><span className="truncate">pilote : {pilot}</span><Factice /></span>
+  }
+  if (!text && node.live.length === 0) return null
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-xs text-ink-soft">
+      <Avatars node={node} />
+      {text}
+    </span>
+  )
+}
+
+function Chips({ node }: { node: TaskNode }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5">
+      {node.waitingOn.length ? (
+        <span className="rounded bg-surface-high px-1.5 py-px text-meta whitespace-nowrap text-ink-soft" title="Bloquée par">
+          attend {node.waitingOn.map((link) => `#${link.number}`).join(', ')}
+        </span>
+      ) : null}
+      {node.pr ? <PrBadge pr={node.pr} compact /> : null}
+    </span>
+  )
+}
+
+function rowClick(ctx: Ctx, node: TaskNode) {
+  return (event: MouseEvent) => {
+    event.stopPropagation()
+    ctx.select(node.key)
+  }
+}
+
 /* ------------------------------------------------------------------ A : l'arbre */
 
-function TreeVariant({ roots, inbox, onOpen }: { roots: TaskNode[]; inbox: ReturnType<typeof useInbox>; onOpen: (node: TaskNode) => void }) {
-  const [open, setOpen] = useState<Set<string>>(() => new Set(roots.flatMap((root) => [root.key, ...root.children.filter((child) => child.asks.length > 0 || child.live.length > 0).map((child) => child.key)])))
-  const [asksOpen, setAsksOpen] = useState(false)
-  const toggle = (key: string) => setOpen((current) => {
-    const next = new Set(current)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    return next
-  })
+function TreeList({ roots, ctx }: { roots: TaskNode[]; ctx: Ctx }) {
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  const toggle = (key: string) =>
+    setClosed((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
 
-  const row = (node: TaskNode, depth: number): ReactNode => {
+  const row = (node: TaskNode, depth: number, previousWave: number | null): ReactNode => {
     const expandable = node.children.length > 0
-    const isOpen = open.has(node.key)
+    const open = expandable && !closed.has(node.key) && (depth < 2 || node.asks.length > 0 || node.live.length > 0)
     return (
       <div key={node.key}>
+        {previousWave !== null && node.wave !== previousWave ? (
+          <div className="py-0.5 text-[10px] tracking-wide text-ink-faint uppercase" style={{ paddingLeft: `${depth * 18 + 30}px` }}>vague {node.wave + 1}</div>
+        ) : null}
         <div
           role="button"
           tabIndex={0}
-          onClick={() => (node.card ? onOpen(node) : toggle(node.key))}
+          onClick={rowClick(ctx, node)}
           className={cx(
-            'grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md py-1.5 pr-2 hover:bg-surface-high/60 sm:grid-cols-[minmax(0,1fr)_6.5rem_9rem_6rem]',
+            'grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md py-1.5 pr-2 hover:bg-surface-high/60 xl:grid-cols-[minmax(0,1fr)_6rem_8rem]',
+            ctx.selected === node.key && 'bg-accent-wash',
             !node.card && 'mt-3',
           )}
-          style={{ paddingLeft: `${depth * 20 + 4}px` }}
+          style={{ paddingLeft: `${depth * 18 + 4}px` }}
         >
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-1.5">
               <button
                 type="button"
-                aria-label={isOpen ? 'Replier' : 'Déplier'}
+                aria-label={open ? 'Replier' : 'Déplier'}
                 onClick={(event) => {
                   event.stopPropagation()
                   toggle(node.key)
                 }}
                 className={cx('flex size-5 shrink-0 items-center justify-center text-ink-faint', !expandable && 'invisible')}
               >
-                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               </button>
-              <NodeTitle node={node} />
-              <AsksBadge node={node} />
+              <NodeName node={node} />
+              <Chips node={node} />
+              <span className="flex-1" />
+              <DueText node={node} />
             </span>
-            <span className="pl-6"><LiveLine node={node} /></span>
+            <span className="pl-6"><PulseLine node={node} ctx={ctx} /></span>
           </span>
           <span><StateChip state={node.state} /></span>
-          <span className="hidden flex-col gap-1 sm:flex"><StackBar node={node} /><CountLabel node={node} /></span>
-          <span className="hidden text-right sm:block"><DueText node={node} /></span>
+          <span className="hidden flex-col gap-1 xl:flex"><StackBar node={node} /><CountLabel node={node} /></span>
         </div>
-        {expandable && isOpen ? node.children.map((child) => row(child, depth + 1)) : null}
+        {open ? node.children.map((child, i) => row(child, depth + 1, i === 0 ? null : node.children[i - 1]!.wave)) : null}
       </div>
     )
   }
 
-  return (
-    <div className="h-full overflow-auto px-4 pb-24">
-      {inbox.length > 0 ? (
-        <div className="mt-3 rounded-lg border border-caution/40 bg-caution/10 px-3 py-2">
-          <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex w-full items-center gap-2 text-sm font-medium text-ink">
-            {asksOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {inbox.length} choses t’attendent
-            <span className="font-normal text-ink-faint">— répondre ici, ou les retrouver dans l’arbre</span>
-          </button>
-          {asksOpen ? <AskInbox items={inbox} bare className="mt-2" /> : null}
-        </div>
-      ) : null}
-      {roots.length === 0 ? <EmptyLine className="px-1.5 py-4">Rien à montrer.</EmptyLine> : roots.map((root) => row(root, 0))}
-    </div>
-  )
+  return <div className="h-full overflow-auto px-3 pb-24">{roots.length ? roots.map((root) => row(root, 0, null)) : <EmptyLine className="px-1.5 py-4">Rien à montrer.</EmptyLine>}</div>
 }
 
-/* ------------------------------------------------------------------ B : le cockpit */
+/* ------------------------------------------------------------------ B : le graphe */
 
-function CockpitVariant({ roots, index, onOpen }: { roots: TaskNode[]; index: ReturnType<typeof indexTree>; onOpen: (node: TaskNode) => void }) {
+function GraphList({ roots, index, ctx }: { roots: TaskNode[]; index: ReturnType<typeof indexTree>; ctx: Ctx }) {
   const [focusKey, setFocusKey] = useState<string | null>(null)
-  const focus = (focusKey && index.byKey.get(focusKey)) || roots[0]
+  const parents = useMemo(() => {
+    const out: { node: TaskNode; depth: number }[] = []
+    const walk = (nodes: TaskNode[], depth: number) => {
+      for (const node of nodes) {
+        if (node.children.length === 0) continue
+        out.push({ node, depth })
+        walk(node.children, depth + 1)
+      }
+    }
+    walk(roots, 0)
+    return out
+  }, [roots])
+  const focus = (focusKey && index.byKey.get(focusKey)) || parents.find((entry) => entry.node.card)?.node || parents[0]?.node
   if (!focus) return <EmptyLine className="px-4 py-4">Rien à montrer.</EmptyLine>
-  const trail = ancestorsOf(focus.key, index.parentOf)
+  const childCards = focus.children.flatMap((child) => (child.card ? [child.card] : []))
 
-  const nav = (nodes: TaskNode[], depth: number): ReactNode =>
-    nodes.filter((node) => node.children.length > 0).map((node) => (
-      <div key={node.key}>
-        <button
-          type="button"
-          onClick={() => setFocusKey(node.key)}
-          className={cx('flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-1 text-left text-sm hover:bg-surface-high/60', node.key === focus.key && 'bg-accent-wash font-medium')}
-          style={{ paddingLeft: `${depth * 12 + 6}px` }}
-        >
-          <span className={cx('size-2 shrink-0 rounded-full', STATE_BAR[node.state === 'todo' ? 'clarify' : node.state])} />
-          <span className="truncate">{node.card ? node.title : node.project.name}</span>
-          {node.asks.length ? <span className="ml-auto shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
-        </button>
-        {nav(node.children, depth + 1)}
-      </div>
-    ))
-
-  const stat = (value: ReactNode, label: string, tone?: string) => (
-    <div><div className={cx('text-xl font-semibold tabular-nums', tone)}>{value}</div><div className="text-xs text-ink-faint">{label}</div></div>
-  )
+  // Le graphe est celui de la page du jalon : son clic mène ailleurs. Ici, il choisit la carte.
+  const capture = (event: MouseEvent) => {
+    const link = (event.target as HTMLElement).closest('a')
+    if (!link) return
+    event.preventDefault()
+    event.stopPropagation()
+    const match = /#(\d+)/.exec(link.textContent ?? '')
+    const child = match ? focus.children.find((entry) => entry.card?.number === Number(match[1])) : undefined
+    if (child) ctx.select(child.key)
+  }
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[15rem_minmax(0,1fr)_22rem]">
-      <nav className="hidden overflow-auto border-r border-line p-2 lg:block">{nav(roots, 0)}</nav>
-      <main className="min-h-0 overflow-auto p-4 pb-24">
-        <div className="mb-2 flex flex-wrap items-center gap-1 text-xs text-ink-faint">
-          {trail.map((node) => (
-            <button key={node.key} type="button" onClick={() => setFocusKey(node.key)} className="hover:text-ink">{node.card ? node.title : node.project.name} ›</button>
-          ))}
+    <div className="grid h-full min-h-0 grid-cols-[13rem_minmax(0,1fr)]">
+      <nav className="overflow-auto border-r border-line p-2 pb-24">
+        {parents.map(({ node, depth }) => (
+          <button
+            key={node.key}
+            type="button"
+            onClick={() => {
+              setFocusKey(node.key)
+              ctx.select(node.key)
+            }}
+            className={cx('flex w-full min-w-0 items-center gap-1.5 rounded px-1.5 py-1 text-left text-sm hover:bg-surface-high/60', node.key === focus.key && 'bg-accent-wash font-medium')}
+            style={{ paddingLeft: `${depth * 12 + 6}px` }}
+          >
+            <span className={cx('size-2 shrink-0 rounded-full', STATE_BAR[node.state])} />
+            <span className="truncate">{node.card ? node.title : node.project.name}</span>
+            {node.asks.length ? <span className="ml-auto shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
+          </button>
+        ))}
+      </nav>
+      <div className="min-h-0 overflow-auto p-4 pb-24">
+        <div className="mb-1 text-xs text-ink-faint">{ancestorsOf(focus.key, index.parentOf).map((node) => node.title).join(' › ')}</div>
+        <div className="mb-3 flex items-center gap-2">
+          <NodeName node={focus} strong />
+          <StateChip state={focus.state} />
+          <StackBar node={focus} className="w-40" />
+          <CountLabel node={focus} />
         </div>
-        <section className="mb-4 rounded-lg border border-line bg-surface p-4">
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold text-ink">{focus.card ? focus.title : focus.project.name}</h2>
-            {focus.card ? <span className="text-sm text-ink-faint">#{focus.card.number}</span> : null}
-            <StateChip state={focus.state} />
-            <span className="flex-1" />
-            {focus.card ? <Button size="sm" variant="ghost" icon={<ExternalLink size={14} />} onClick={() => onOpen(focus)}>Fiche</Button> : null}
+        <div className="mb-3"><PulseLine node={focus} ctx={ctx} /></div>
+        {focus.card && childCards.length ? (
+          <div onClickCapture={capture}>
+            <WaveGraph projectId={focus.project.id} cards={childCards} concurrency={3} launchedAt={null} />
           </div>
-          <StackBar node={focus} className="mt-3 h-2.5" />
-          <div className="mt-3 flex flex-wrap gap-6">
-            {stat(`${focus.done}/${focus.total}`, 'terminées')}
-            {stat(focus.live.filter((s) => s.status === 'running').length, 'sessions qui travaillent', 'text-accent')}
-            {stat(focus.byState.review, 'à vérifier')}
-            {stat(focus.asks.length, 't’attendent', focus.asks.length ? 'text-caution' : undefined)}
-            {focus.dueAt !== null ? stat(<DueText node={focus} />, 'échéance') : null}
-          </div>
-          {focus.live.length ? <div className="mt-3"><LiveLine node={focus} /></div> : null}
-        </section>
-        <div className="flex flex-col gap-2">
+        ) : (
+          <EmptyLine className="px-1.5 py-2">Un projet n’a pas de graphe : choisis une carte qui a des enfants.</EmptyLine>
+        )}
+        <div className="mt-4 flex flex-col gap-1">
           {focus.children.map((child) => (
-            <button
-              key={child.key}
-              type="button"
-              onClick={() => (child.children.length > 0 ? setFocusKey(child.key) : onOpen(child))}
-              className={cx('grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 rounded-lg border border-line border-l-4 bg-surface px-3 py-2 text-left hover:border-line-strong',
-                child.state === 'done' ? 'border-l-positive' : child.state === 'clarify' ? 'border-l-caution' : child.state === 'todo' ? 'border-l-line-strong' : 'border-l-accent')}
-            >
-              <span className="flex min-w-0 flex-col gap-1">
-                <span className="flex min-w-0 items-center gap-2"><NodeTitle node={child} /><AsksBadge node={child} />{child.children.length ? <span className="text-xs text-ink-faint">› zoomer</span> : null}</span>
-                <LiveLine node={child} />
-              </span>
-              <span className="flex flex-col gap-1"><StateChip state={child.state} /><StackBar node={child} /><CountLabel node={child} /></span>
+            <button key={child.key} type="button" onClick={rowClick(ctx, child)} className={cx('flex min-w-0 flex-col gap-0.5 rounded px-2 py-1 text-left hover:bg-surface-high/60', ctx.selected === child.key && 'bg-accent-wash')}>
+              <span className="flex min-w-0 items-center gap-2"><NodeName node={child} /><Chips node={child} /><span className="flex-1" /><StateChip state={child.state} /></span>
+              <PulseLine node={child} ctx={ctx} />
             </button>
           ))}
-          {focus.children.length === 0 ? <EmptyLine className="px-1.5 py-2">Pas de sous-tâche ouverte.</EmptyLine> : null}
         </div>
-      </main>
-      <aside className="min-h-0 overflow-auto border-t border-line p-3 pb-24 lg:border-t-0 lg:border-l">
-        <h3 className="mb-2 text-sm font-semibold text-ink">À toi d’agir <span className="font-normal text-ink-faint">dans « {focus.card ? focus.title : focus.project.name} »</span></h3>
-        {focus.asks.length ? <AskInbox items={focus.asks} bare /> : <EmptyLine className="px-1.5 py-2">Rien ne t’attend ici.</EmptyLine>}
-      </aside>
+      </div>
     </div>
   )
 }
 
-/* ------------------------------------------------------------------ C : les colonnes */
+/* ------------------------------------------------------------------ C : le tableau */
 
-function ColumnsVariant({ roots, index, onOpen }: { roots: TaskNode[]; index: ReturnType<typeof indexTree>; onOpen: (node: TaskNode) => void }) {
-  const [path, setPath] = useState<string[]>(() => (roots[0] ? [roots[0].key] : []))
-  const columns: { title: string; nodes: TaskNode[]; selected: string | undefined }[] = [{ title: 'Projets', nodes: roots, selected: path[0] }]
-  for (let i = 0; i < path.length; i++) {
-    const node = index.byKey.get(path[i]!)
-    if (!node || node.children.length === 0) break
-    columns.push({ title: node.card ? node.title : node.project.name, nodes: node.children, selected: path[i + 1] })
+function TableList({ roots, ctx }: { roots: TaskNode[]; ctx: Ctx }) {
+  const rows: { node: TaskNode; depth: number }[] = []
+  const walk = (nodes: TaskNode[], depth: number) => {
+    for (const node of nodes) {
+      rows.push({ node, depth })
+      if (depth < 3) walk(node.children, depth + 1)
+    }
   }
-  const last = path.length ? index.byKey.get(path[path.length - 1]!) : undefined
-
+  walk(roots, 0)
+  const cell = 'px-2 py-1.5 align-top'
   return (
-    <div className="flex h-full min-h-0 overflow-x-auto">
-      {columns.map((column, depth) => (
-        <div key={depth} className="w-64 shrink-0 overflow-auto border-r border-line pb-24">
-          <div className="sticky top-0 border-b border-line bg-canvas px-3 py-2 text-meta font-medium tracking-wide text-ink-faint uppercase">{column.title}</div>
-          {column.nodes.map((node) => (
-            <button
+    <div className="h-full overflow-auto pb-24">
+      <table className="w-full min-w-[60rem] border-collapse text-sm">
+        <thead className="sticky top-0 z-10 bg-canvas text-left text-meta tracking-wide text-ink-faint uppercase">
+          <tr className="border-b border-line">
+            <th className={cell}>Tâche</th><th className={cell}>État</th><th className={cell}>Avancement</th><th className={cell}>En direct</th>
+            <th className={cell}>PR</th><th className={cell}>Attend</th><th className={cell}>Échéance</th><th className={cell}>Coût</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ node, depth }) => (
+            <tr
               key={node.key}
-              type="button"
-              onClick={() => setPath([...path.slice(0, depth), node.key])}
-              className={cx('flex w-full flex-col gap-1 border-b border-line/60 px-3 py-2 text-left hover:bg-surface-high/50', column.selected === node.key && 'bg-accent-wash')}
+              onClick={rowClick(ctx, node)}
+              className={cx('cursor-pointer border-b border-line/50 hover:bg-surface-high/50', ctx.selected === node.key && 'bg-accent-wash', !node.card && 'bg-surface/60')}
             >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className={cx('size-2 shrink-0 rounded-full', STATE_BAR[node.state === 'todo' ? 'clarify' : node.state], node.state === 'todo' && 'bg-line-strong')} />
-                <span className="min-w-0 flex-1 truncate text-sm">{node.card ? node.title : node.project.name}</span>
-                {node.asks.length ? <span className="shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
-                {node.children.length ? <ChevronRight size={14} className="shrink-0 text-ink-faint" /> : null}
-              </span>
-              <StackBar node={node} />
-              <LiveLine node={node} compact />
+              <td className={cell} style={{ paddingLeft: `${depth * 16 + 8}px` }}><span className="block max-w-[22rem]"><NodeName node={node} strong={node.children.length > 0} /></span></td>
+              <td className={cell}><StateChip state={node.state} /></td>
+              <td className={cell}><span className="flex w-28 flex-col gap-1"><StackBar node={node} /><CountLabel node={node} /></span></td>
+              <td className={cx(cell, 'max-w-[18rem]')}><PulseLine node={node} ctx={ctx} /></td>
+              <td className={cell}>{node.pr ? <PrBadge pr={node.pr} /> : null}</td>
+              <td className={cell}>{node.waitingOn.length ? <span className="text-xs text-ink-soft">{node.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}</td>
+              <td className={cell}><DueText node={node} /></td>
+              <td className={cx(cell, 'text-xs tabular-nums text-ink-faint')}>{node.costUsd ? `${node.costUsd.toFixed(0)} $` : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ D : à toi d'abord */
+
+function MineFirst({ roots, inbox, ctx }: { roots: TaskNode[]; inbox: InboxItem[]; ctx: Ctx }) {
+  const leaves: TaskNode[] = []
+  const walk = (nodes: TaskNode[]) => nodes.forEach((node) => (node.children.length ? walk(node.children) : node.card && leaves.push(node)))
+  walk(roots)
+  const working = leaves.filter((node) => node.live.some((session) => session.status === 'running'))
+  const parents: TaskNode[] = []
+  const walkParents = (nodes: TaskNode[]) => nodes.forEach((node) => {
+    if (node.card && node.children.length && node.state !== 'done') parents.push(node)
+    walkParents(node.children)
+  })
+  walkParents(roots)
+  const section = (title: string, count: number, body: ReactNode) => (
+    <section className="mb-5">
+      <h3 className="mb-2 text-sm font-semibold text-ink">{title} <span className="font-normal text-ink-faint">{count}</span></h3>
+      {body}
+    </section>
+  )
+  return (
+    <div className="h-full overflow-auto p-4 pb-24">
+      {section('T’attend', inbox.length, inbox.length ? <AskInbox items={inbox} bare /> : <EmptyLine className="px-1.5">Rien ne t’attend.</EmptyLine>)}
+      {section('Travaille en ce moment', working.length, (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {working.map((node) => (
+            <button key={node.key} type="button" onClick={rowClick(ctx, node)} className={cx('flex min-w-0 flex-col gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-left hover:border-line-strong', ctx.selected === node.key && 'border-accent')}>
+              <span className="flex min-w-0 items-center gap-2"><NodeName node={node} /><Chips node={node} /></span>
+              <PulseLine node={node} ctx={ctx} />
+              <span className="flex items-center gap-2"><StackBar node={node} className="flex-1" /><CountLabel node={node} /></span>
             </button>
           ))}
         </div>
       ))}
-      <div className="min-w-[22rem] flex-1 overflow-auto p-4 pb-24">
-        {last ? (
-          <>
-            <div className="text-xs text-ink-faint">{ancestorsOf(last.key, index.parentOf).map((node) => (node.card ? node.title : node.project.name)).join(' › ')}</div>
-            <div className="mt-1 flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-ink">{last.card ? last.title : last.project.name}</h2>
-              <StateChip state={last.state} />
-            </div>
-            <StackBar node={last} className="mt-2 h-2" />
-            <div className="mt-1"><CountLabel node={last} /> <DueText node={last} /></div>
-            {last.live.length ? (
-              <div className="mt-4">
-                <div className="mb-1 text-meta font-medium tracking-wide text-ink-faint uppercase">Qui travaille</div>
-                <LiveLine node={last} />
-              </div>
-            ) : null}
-            <div className="mt-4">
-              <div className="mb-1 text-meta font-medium tracking-wide text-ink-faint uppercase">À toi d’agir</div>
-              {last.asks.length ? <AskInbox items={last.asks} bare /> : <EmptyLine className="px-1.5 py-2">Rien ne t’attend ici.</EmptyLine>}
-            </div>
-            {last.card ? (
-              <div className="mt-4 flex gap-2">
-                <Button size="sm" icon={<ExternalLink size={14} />} onClick={() => onOpen(last)}>Ouvrir la fiche</Button>
-                {last.live[0] ? <ConversationButton node={last} /> : null}
-              </div>
-            ) : null}
-          </>
-        ) : null}
-      </div>
+      {section('Chantiers ouverts', parents.length, (
+        <div className="flex flex-col gap-1.5">
+          {parents.map((node) => (
+            <button key={node.key} type="button" onClick={rowClick(ctx, node)} className={cx('grid grid-cols-[minmax(0,1fr)_12rem] items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-surface-high/60', ctx.selected === node.key && 'bg-accent-wash')}>
+              <span className="flex min-w-0 flex-col gap-0.5"><span className="flex min-w-0 items-center gap-2"><NodeName node={node} strong /><DueText node={node} /></span><PulseLine node={node} ctx={ctx} /></span>
+              <span className="flex flex-col gap-1"><StackBar node={node} /><CountLabel node={node} /></span>
+            </button>
+          ))}
+        </div>
+      ))}
     </div>
   )
 }
 
-function ConversationButton({ node }: { node: TaskNode }) {
+/* ------------------------------------------------------------------ le détail (Q17) */
+
+function Detail({ node, index, journal, ctx, onClose }: { node: TaskNode; index: ReturnType<typeof indexTree>; journal: JournalEntryDto[]; ctx: Ctx; onClose: () => void }) {
   const navigate = useNavigate()
-  const session = node.live[0]!
-  return <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))}>Conversation</Button>
+  const trail = ancestorsOf(node.key, index.parentOf)
+  const events = eventsOf(node, journal)
+  const pilot = fakePilot(node, ctx.tick)
+  const blocks = node.card?.blocks ?? []
+  const waves = new Map<number, TaskNode[]>()
+  for (const child of node.children) waves.set(child.wave, [...(waves.get(child.wave) ?? []), child])
+  const h = 'mb-1.5 text-meta font-medium tracking-wide text-ink-faint uppercase'
+
+  return (
+    <div className="flex flex-col gap-5 p-4 pb-24">
+      <header>
+        <div className="flex items-start gap-2">
+          <button type="button" onClick={onClose} className="mt-0.5 text-ink-faint lg:hidden" aria-label="Retour"><ArrowLeft size={16} /></button>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
+              {trail.map((entry) => (
+                <button key={entry.key} type="button" onClick={() => ctx.select(entry.key)} className="hover:text-ink">{entry.title} ›</button>
+              ))}
+            </div>
+            <h2 className="mt-0.5 text-lg leading-snug font-semibold text-ink">
+              {node.title} {node.card ? <span className="font-normal text-ink-faint">#{node.card.number}</span> : null}
+            </h2>
+          </div>
+          <button type="button" onClick={onClose} className="hidden text-ink-faint hover:text-ink lg:block" aria-label="Fermer"><X size={16} /></button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <StateChip state={node.state} />
+          {node.pr ? <PrBadge pr={node.pr} linked /> : null}
+          <DueText node={node} />
+        </div>
+        <div className="mt-2 flex items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></div>
+        {node.objective ? <p className="mt-3 text-sm text-ink-soft">{node.objective}</p> : null}
+        <div className="mt-3 flex gap-2">
+          {node.card ? <Button size="sm" icon={<ExternalLink size={14} />} onClick={() => ctx.openSheet(node)}>Fiche complète</Button> : null}
+          {node.live[0] ? (
+            <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: node.live[0]!.id, projectId: node.project.id }))}>Conversation</Button>
+          ) : null}
+        </div>
+      </header>
+
+      {node.asks.length ? (
+        <section>
+          <div className={h}>T’attend ({node.asks.length})</div>
+          <AskInbox items={node.asks} bare />
+        </section>
+      ) : null}
+
+      {pilot || node.live.length ? (
+        <section>
+          <div className={h}>Qui travaille</div>
+          <div className="flex flex-col gap-1.5">
+            {pilot ? (
+              <div className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-sm">
+                <div className="flex items-center gap-1.5 font-medium">Pilote <Factice /></div>
+                <div className="text-xs text-ink-soft">{pilot}</div>
+              </div>
+            ) : null}
+            {node.live.map((session) => (
+              <button
+                key={session.id}
+                type="button"
+                onClick={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))}
+                className="flex min-w-0 flex-col rounded-md border border-line bg-canvas px-2.5 py-1.5 text-left text-sm hover:border-line-strong"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <AgentIcon agent={session.agent} size={12} decorative />
+                  <span className="truncate font-medium">{session.title}</span>
+                  <span className={cx('ml-auto shrink-0 text-xs', session.status === 'awaiting_input' ? 'text-caution' : 'text-accent')}>
+                    {session.status === 'awaiting_input' ? 't’attend' : 'travaille'}
+                  </span>
+                </span>
+                {session.status === 'running' ? (
+                  <span className="flex items-center gap-1 text-xs text-ink-soft">{fakeActivity(session.id, ctx.tick)} <Factice /></span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {node.children.length ? (
+        <section>
+          <div className={h}>Tâches, dans l’ordre des vagues</div>
+          {[...waves.entries()].sort(([a], [b]) => a - b).map(([wave, kids]) => (
+            <div key={wave} className="mb-2">
+              <div className="text-[10px] tracking-wide text-ink-faint uppercase">vague {wave + 1}</div>
+              {kids.map((kid) => (
+                <button key={kid.key} type="button" onClick={() => ctx.select(kid.key)} className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left text-sm hover:bg-surface-high/60">
+                  <span className={cx('size-2 shrink-0 rounded-full', STATE_BAR[kid.state])} />
+                  <NodeName node={kid} />
+                  <Chips node={kid} />
+                  <span className="ml-auto"><CountLabel node={kid} /></span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {node.subtasks.length ? (
+        <section>
+          <div className={h}>Sous-tâches ({node.subtasks.filter((task) => task.checked).length}/{node.subtasks.length})</div>
+          <ul className="flex flex-col gap-0.5 text-sm">
+            {node.subtasks.map((task, i) => (
+              <li key={i} className={cx('flex gap-2', task.checked && 'text-ink-faint line-through')}>
+                <input type="checkbox" checked={task.checked} readOnly className="mt-1" />
+                <span>{task.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {node.waitingOn.length || blocks.length ? (
+        <section>
+          <div className={h}>Dépendances</div>
+          {node.waitingOn.length ? <div className="text-sm">Attend {node.waitingOn.map((link) => `#${link.number} ${link.title}`).join(', ')}</div> : null}
+          {blocks.length ? <div className="text-sm text-ink-soft">Débloquera {blocks.map((link) => `#${link.number}`).join(', ')}</div> : null}
+        </section>
+      ) : null}
+
+      <section>
+        <div className={h}>Ce qui vient de se passer</div>
+        {events.length ? (
+          <ul className="flex flex-col gap-1 text-sm">
+            {events.map((entry) => (
+              <li key={entry.id} className="flex gap-2">
+                <span className="w-20 shrink-0 text-xs tabular-nums text-ink-faint">{relativeDate(entry.at)}</span>
+                <span className="min-w-0">
+                  {entry.cardNumber !== null ? <span className="text-ink-faint">#{entry.cardNumber} </span> : null}
+                  {entry.title}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyLine className="px-0">Rien ces derniers jours.</EmptyLine>
+        )}
+      </section>
+
+      <section>
+        <div className={h}>Temps et coût</div>
+        <div className="flex gap-6 text-sm">
+          <div><div className="font-semibold tabular-nums">{node.startedAt ? relativeDate(node.startedAt) : '—'}</div><div className="text-xs text-ink-faint">commencée</div></div>
+          <div><div className="font-semibold tabular-nums">{node.sessions.length}</div><div className="text-xs text-ink-faint">sessions</div></div>
+          <div><div className="font-semibold tabular-nums">{node.costUsd.toFixed(2)} $</div><div className="text-xs text-ink-faint">coût</div></div>
+        </div>
+      </section>
+    </div>
+  )
 }
 
 /* ------------------------------------------------------------------ la barre des variantes */
@@ -440,7 +688,7 @@ function PrototypeSwitcher({ variant, onChange }: { variant: Variant; onChange: 
   return (
     <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black px-2 py-1.5 text-sm text-white shadow-lg">
       <button type="button" onClick={() => step(-1)} className="size-7 rounded-full bg-white/15">←</button>
-      <span className="min-w-48 text-center">PROTOTYPE · {variant} ({VARIANTS[variant]})</span>
+      <span className="min-w-52 text-center">PROTOTYPE v2 · {variant} ({VARIANTS[variant]})</span>
       <button type="button" onClick={() => step(1)} className="size-7 rounded-full bg-white/15">→</button>
     </div>
   )
