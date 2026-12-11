@@ -1,16 +1,18 @@
-import { ChevronDown, ChevronRight, FileText, Play } from 'lucide-react'
+import { ChevronDown, ChevronRight, Play } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
 import { Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
 import { AgentIcon } from '../../components/AgentIcon'
+import { CardDetail } from '../../components/board/CardDetail'
 import { CardSheetHost } from '../../components/cards/CardSheetHost'
 import { PrBadge } from '../../components/project/PrBadge'
 import { ProjectPip } from '../../components/places/ProjectPip'
-import { useParamWriter } from '../../lib/address'
-import { leadSession, sheetSessions, withSheet } from '../../lib/card-sheet'
+import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
-import { useAllCards } from '../../lib/cards'
+import { CardRefContext } from '../../lib/card-refs'
+import { useAllCards, useMoveCard } from '../../lib/cards'
+import { useAllConversations } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
 import type { InboxItem } from '../../lib/inbox'
@@ -18,6 +20,8 @@ import { useLiveCardStatuses } from '../../lib/milestones'
 import { usePortfolioLive } from '../../lib/portfolio'
 import { ancestorsOf, buildTaskTree, fakeActivity, indexTree, type TaskNode, type TaskState } from '../../lib/prototype/task-tree'
 import { usePortfolioPullRequests } from '../../lib/pull-requests'
+import { useTranslate } from '../../lib/i18n'
+import { requestSummary } from '../../lib/session-request-summary'
 import { useInbox } from '../../lib/use-inbox'
 import { CountLabel, DueText, Factice, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
@@ -37,6 +41,36 @@ interface Data {
   roots: TaskNode[]
   index: ReturnType<typeof indexTree>
   statusOf: StatusOf
+  usage: Map<string, { tokens: number; createdAt: number; updatedAt: number }>
+}
+
+const compact = (value: number) =>
+  value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1).replace('.', ',')} M` : value >= 1000 ? `${Math.round(value / 1000)} k` : String(value)
+const span = (ms: number) => {
+  const hours = ms / 3_600_000
+  if (hours < 1) return `${Math.max(1, Math.round(ms / 60_000))} min`
+  if (hours < 48) return `${Math.round(hours)} h`
+  return `${Math.round(hours / 24)} j`
+}
+
+/** Jetons et temps d'un sous-arbre : ce qui sert à optimiser. Le temps est l'écart première → dernière activité. */
+function Usage({ node, data, small = false }: { node: TaskNode; data: Data; small?: boolean }) {
+  let tokens = 0
+  let first = Infinity
+  let last = 0
+  for (const session of node.sessions) {
+    const entry = data.usage.get(session.id)
+    if (!entry) continue
+    tokens += entry.tokens
+    first = Math.min(first, entry.createdAt)
+    last = Math.max(last, entry.updatedAt)
+  }
+  if (!tokens) return null
+  return (
+    <span className={cx('whitespace-nowrap tabular-nums text-ink-faint', small ? 'text-[11px]' : 'text-xs')} title="Jetons cumulés de ses sessions · temps entre la première et la dernière activité (approx.)">
+      {compact(tokens)} jetons · {node.sessions.length} session{node.sessions.length > 1 ? 's' : ''} · {span(last - first)}{small ? '' : ' approx.'}
+    </span>
+  )
 }
 
 export function CardsOverviewPage() {
@@ -52,7 +86,12 @@ export function CardsOverviewPage() {
   )
   const roots = useMemo(() => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone: false }), [projects, cards, inbox, statusOf, pullRequests])
   const index = useMemo(() => indexTree(roots), [roots])
-  const data: Data = { roots, index, statusOf }
+  const { data: conversations } = useAllConversations()
+  const usage = useMemo(
+    () => new Map((conversations ?? []).map((entry) => [entry.id, { tokens: entry.inputTokens + entry.outputTokens, createdAt: entry.createdAt, updatedAt: entry.updatedAt }])),
+    [conversations],
+  )
+  const data: Data = { roots, index, statusOf, usage }
 
   const scope = useMemo(() => {
     if (!projectId) return null
@@ -89,11 +128,60 @@ function askKind(item: InboxItem): string {
   if (item.kind === 'light') return item.tone === 'review-pr' ? 'PR à relire' : 'à vérifier'
   return 'à traiter'
 }
-const askTarget = (item: InboxItem) => (item.kind === 'session' ? item.threadPath : item.kind === 'light' ? item.to : null)
-const askTitle = (item: InboxItem) => (item.kind === 'session' || item.kind === 'light' ? item.title : '')
 
-function AskSummary({ asks }: { asks: InboxItem[] }) {
+interface AskAction { label: string; primary?: boolean; run: () => void }
+
+/** Ce qu'une demande est, en clair, et les gestes qui y répondent là où il faut. */
+function useAskDescribe(data: Data) {
+  const t = useTranslate()
   const navigate = useNavigate()
+  const move = useMoveCard()
+  return (item: InboxItem): { text: string; actions: AskAction[] } => {
+    if (item.kind === 'session') {
+      if (item.tone === 'broken') return { text: `La session « ${item.title} » est en erreur`, actions: [{ label: 'Ouvrir la session', primary: true, run: () => navigate(item.threadPath) }] }
+      const what = item.request ? requestSummary(item.request, t) : 'attend ta réponse'
+      return { text: `« ${item.title} » ${askKind(item)} : ${what}`, actions: [{ label: askKind(item) === 'à autoriser' ? 'Autoriser…' : 'Répondre', primary: true, run: () => navigate(item.threadPath) }] }
+    }
+    if (item.kind === 'light' && item.tone === 'review-pr') {
+      return { text: `PR #${item.number} à relire : ${item.title}`, actions: [{ label: 'Relire la PR', primary: true, run: () => window.open(item.to, '_blank') }] }
+    }
+    if (item.kind === 'light') {
+      const node = [...data.index.byKey.values()].find((entry) => entry.project.id === item.projectId && entry.card?.number === item.number)
+      const pr = node?.pr
+      const prText = pr ? ` — sa PR #${pr.number} est ${pr.state === 'merged' ? 'fusionnée' : pr.state === 'ready' ? 'prête' : pr.state === 'failing' ? 'en échec' : 'ouverte'}` : ''
+      const actions: AskAction[] = []
+      if (node?.card) actions.push({ label: 'Valider (terminée)', primary: true, run: () => move.mutate({ id: node.card!.id, projectId: node.project.id, column: 'done' }) })
+      if (pr && pr.state !== 'merged') actions.push({ label: 'Voir la PR', run: () => window.open(pr.url, '_blank') })
+      if (node) actions.push({ label: 'Voir la carte', run: () => navigate(viewOf(node)) })
+      return { text: `#${item.number} ${item.title} est à vérifier${prText}`, actions }
+    }
+    return { text: 'Demande à traiter', actions: [] }
+  }
+}
+
+function AskLine({ item, data }: { item: InboxItem; data: Data }) {
+  const describe = useAskDescribe(data)
+  const { text, actions } = describe(item)
+  return (
+    <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1 hover:bg-surface-high/50">
+      <span className="min-w-0 flex-1 text-sm text-ink-soft">{text}</span>
+      {actions.map((action) => <Button key={action.label} size="sm" variant={action.primary ? 'primary' : 'ghost'} onClick={action.run}>{action.label}</Button>)}
+    </li>
+  )
+}
+
+/** Sur une carte : chaque demande en clair, avec son geste. */
+function AskList({ asks, data }: { asks: InboxItem[]; data: Data }) {
+  if (!asks.length) return null
+  return (
+    <section className="rounded-xl border border-caution/40 bg-caution/5 p-2">
+      <h2 className="px-1.5 pb-1 text-meta font-medium tracking-wide text-caution uppercase">T’attend <span className="tabular-nums">{asks.length}</span></h2>
+      <ul className="flex flex-col">{asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul>
+    </section>
+  )
+}
+
+function AskSummary({ asks, data }: { asks: InboxItem[]; data: Data }) {
   const [open, setOpen] = useState<string | null>(null)
   const groups = new Map<string, InboxItem[]>()
   for (const item of asks) groups.set(askKind(item), [...(groups.get(askKind(item)) ?? []), item])
@@ -114,13 +202,7 @@ function AskSummary({ asks }: { asks: InboxItem[] }) {
       </div>
       {open ? (
         <ul className="mt-2 flex flex-col">
-          {groups.get(open)!.map((item) => (
-            <li key={item.key}>
-              <button type="button" onClick={() => askTarget(item) && navigate(askTarget(item)!)} className="w-full truncate rounded px-1.5 py-0.5 text-left text-sm text-ink-soft hover:bg-surface-high/60 hover:text-ink">
-                {askTitle(item)}
-              </button>
-            </li>
-          ))}
+          {groups.get(open)!.map((item) => <AskLine key={item.key} item={item} data={data} />)}
         </ul>
       ) : null}
     </div>
@@ -195,7 +277,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       </header>
 
       <div className="grid gap-3 md:grid-cols-3">
-        <Box title="T’attend" count={asks.length}><AskSummary asks={asks} /></Box>
+        <Box title="T’attend" count={asks.length}><AskSummary asks={asks} data={data} /></Box>
         <Box title="Bouge maintenant" count={moving.length}>
           {moving.length ? (
             <ul className="flex flex-col gap-1">
@@ -368,7 +450,6 @@ function Tiles({ nodes }: { nodes: TaskNode[] }) {
 /* ------------------------------------------------------------------ vue d'une carte mère */
 
 function MotherView({ node, data }: { node: TaskNode; data: Data }) {
-  const write = useParamWriter()
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const lead = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
   return (
@@ -383,13 +464,11 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
           <StateChip state={node.state} />
           {node.pr ? <PrBadge pr={node.pr} linked /> : null}
           <DueText node={node} />
-          <span className="flex-1" />
-          <Button size="sm" variant="ghost" icon={<FileText size={14} />} onClick={() => write((p) => withSheet(p, node.card!.number))}>Fiche</Button>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-sm">
           <span className="flex w-56 items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
           <StateCounts node={node} />
-          {node.costUsd ? <span className="text-xs tabular-nums text-ink-faint">{node.costUsd.toFixed(0)} $</span> : null}
+          <Usage node={node} data={data} />
           <span className="flex-1" />
           <span className="flex items-center gap-2 rounded-full border border-accent/30 bg-accent-wash/40 px-3 py-1 text-xs">
             <b className="font-medium">{node.children.length ? 'Pilote' : 'Session'}</b>
@@ -404,11 +483,11 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
             )}
           </span>
         </div>
-        {node.asks.length ? <AskSummary asks={node.asks} /> : null}
       </header>
 
+      <AskList asks={node.asks} data={data} />
       {node.children.length ? <WaveBoard node={node} data={data} /> : null}
-      {node.children.length === 0 ? <LeafBody node={node} data={data} /> : null}
+      {node.children.length === 0 ? <LeafBody node={node} data={data} /> : <InlineSheet node={node} data={data} />}
     </div>
   )
 }
@@ -504,10 +583,11 @@ function WaveBoard({ node, data }: { node: TaskNode; data: Data }) {
                       {child.pr ? <PrBadge pr={child.pr} compact /> : null}
                     </span>
                     <span className="flex items-center gap-2">
+                      <Usage node={child} data={data} small />
                       <span className="min-w-0 flex-1 truncate text-[11px] text-ink-faint">
                         {[child.waitingOn.length ? `attend ${child.waitingOn.map((link) => `#${link.number}`).join(', ')}` : '', child.children.length ? `${child.children.length} sous-cartes` : ''].filter(Boolean).join(' · ')}
                       </span>
-                      <span onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} /></span>
+                      <span onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} data={data} /></span>
                     </span>
                   </div>
                 )
@@ -533,7 +613,7 @@ function WaveBoard({ node, data }: { node: TaskNode; data: Data }) {
                     <span className="flex w-24 shrink-0 items-center gap-1"><StackBar node={child} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{child.done}/{child.total}</span></span>
                     <span className="flex w-48 shrink-0 text-xs">{sessionLine(child, session)}</span>
                     <span className="w-24 shrink-0">{child.pr ? <PrBadge pr={child.pr} compact /> : null}</span>
-                    <span className="w-24 shrink-0 text-right" onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} /></span>
+                    <span className="w-24 shrink-0 text-right" onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} data={data} /></span>
                   </div>
                 )
               })}
@@ -552,12 +632,12 @@ function LeafBody({ node, data }: { node: TaskNode; data: Data }) {
   const lead = node.card ? leadSession(sessions, data.statusOf) : undefined
   const status = lead ? data.statusOf(lead) : null
   return (
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className="grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <section className="flex flex-col gap-2 rounded-xl border border-line p-3">
         <div className="flex items-center gap-2">
           <h2 className="text-meta font-medium tracking-wide text-ink-faint uppercase">Sessions <span className="tabular-nums">{sessions.length}</span></h2>
           <span className="flex-1" />
-          <ActionFor node={node} session={lead} status={status} />
+          <ActionFor node={node} session={lead} status={status} data={data} />
         </div>
         {sessions.length ? sessions.map((session) => {
           const state = data.statusOf(session)
@@ -571,28 +651,45 @@ function LeafBody({ node, data }: { node: TaskNode; data: Data }) {
           )
         }) : <EmptyLine className="px-0">Aucune session : « Lancer » en ouvre une sur cette carte.</EmptyLine>}
       </section>
-      <section className="flex flex-col gap-1 rounded-xl border border-line p-3">
-        <h2 className="mb-1 text-meta font-medium tracking-wide text-ink-faint uppercase">Sous-tâches <span className="tabular-nums">{node.done}/{node.total}</span></h2>
-        {node.subtasks.length ? node.subtasks.map((task, i) => (
-          <label key={i} className={cx('flex gap-2 text-sm', task.checked && 'text-ink-faint line-through')}>
-            <input type="checkbox" checked={task.checked} readOnly className="mt-1" />
-            <span>{task.text}</span>
-          </label>
-        )) : <EmptyLine className="px-0">Pas de sous-tâche.</EmptyLine>}
-        {node.waitingOn.length ? <div className="mt-2 text-xs text-ink-soft">Attend {node.waitingOn.map((link) => `#${link.number} ${link.title}`).join(', ')}</div> : null}
-      </section>
+      <InlineSheet node={node} data={data} />
     </div>
   )
 }
 
-/** Le geste qui fait avancer une sous-carte, un seul : le plus urgent. */
-function ActionFor({ node, session, status }: { node: TaskNode; session: CardConversationDto | undefined; status: string | null }) {
+/** La fiche, intégrée à la vue : la vraie, éditable. */
+function InlineSheet({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
-  const ask = node.asks[0]
-  const button = (label: string, onClick: () => void, primary = false) => (
-    <Button size="sm" variant={primary ? 'primary' : 'ghost'} onClick={onClick}>{label}</Button>
+  if (!node.card) return null
+  return (
+    <section className="min-w-0 rounded-xl border border-line bg-canvas">
+      <CardRefContext.Provider value={node.project.id}>
+        <CardDetail
+          key={node.card.id}
+          card={node.card}
+          projectId={node.project.id}
+          onSelectCard={(number) => {
+            const found = [...data.index.byKey.values()].find((entry) => entry.project.id === node.project.id && entry.card?.number === number)
+            if (found) navigate(viewOf(found))
+          }}
+        />
+      </CardRefContext.Provider>
+    </section>
   )
-  if (ask && askTarget(ask)) return button(askKind(ask) === 'PR à relire' ? 'Relire' : 'Répondre', () => navigate(askTarget(ask)!), true)
+}
+
+/** Le geste qui fait avancer une sous-carte, un seul : le plus urgent. */
+function ActionFor({ node, session, status, data }: { node: TaskNode; session: CardConversationDto | undefined; status: string | null; data: Data }) {
+  const navigate = useNavigate()
+  const describe = useAskDescribe(data)
+  const ask = node.asks[0]
+  const button = (label: string, onClick: () => void, primary = false, title?: string) => (
+    <Button size="sm" variant={primary ? 'primary' : 'ghost'} onClick={onClick} title={title}>{label}</Button>
+  )
+  if (ask) {
+    const { text, actions } = describe(ask)
+    const first = actions[0]
+    if (first) return button(first.label, first.run, true, text)
+  }
   if (status === 'error' && session) return button('Relancer', () => navigate(conversationPath({ id: session.id, projectId: node.project.id })), true)
   if (node.pr?.state === 'ready' && node.pr.url) return button('Fusionner', () => window.open(node.pr!.url, '_blank'), true)
   if (node.children.length) return button('Ouvrir', () => navigate(viewOf(node)))

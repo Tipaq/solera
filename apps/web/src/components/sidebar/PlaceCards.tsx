@@ -1,13 +1,14 @@
 import { ChevronDown, ChevronRight, Plus, Settings, Zap } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { ProjectAvatar } from '../ProjectAvatar'
+import { ConversationLine } from './ConversationLine'
 import { SessionStateDot } from '../sessions/SessionState'
 import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import { useAllCards } from '../../lib/cards'
-import { useConversation } from '../../lib/conversations'
+import { useAllConversations, useConversation } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
 import { useLiveCardStatuses } from '../../lib/milestones'
@@ -42,9 +43,46 @@ function Dots({ node }: { node: TaskNode }) {
   )
 }
 
+type Arrange = 'sessions' | 'cards'
+type Scope = 'one' | 'all'
+const PREF = 'solera.proto352.sidebar'
+function readPref(): { arrange: Arrange; scope: Scope; project: string | null } {
+  try {
+    return { arrange: 'cards', scope: 'all', project: null, ...JSON.parse(localStorage.getItem(PREF) ?? '{}') }
+  } catch {
+    return { arrange: 'cards', scope: 'all', project: null }
+  }
+}
+
+function Toggle<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
+  return (
+    <span className="inline-flex rounded-md border border-line p-0.5">
+      {options.map((option) => (
+        <button key={option.value} type="button" onClick={() => onChange(option.value)} className={cx('rounded px-1.5 py-0.5 text-micro', value === option.value ? 'bg-surface-high font-medium text-ink' : 'text-ink-faint hover:text-ink')}>
+          {option.label}
+        </button>
+      ))}
+    </span>
+  )
+}
+
 export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; onNavigate: () => void }) {
   const navigate = useNavigate()
-  const visible = useMemo(() => projects.filter((project) => !project.archivedAt), [projects])
+  const [pref, setPref] = useState(readPref)
+  useEffect(() => localStorage.setItem(PREF, JSON.stringify(pref)), [pref])
+  const { pathname } = useLocation()
+  const { data: allConversations } = useAllConversations()
+  const routeProject = /^\/(?:p|cartes)\/([^/?#]+)/.exec(pathname)?.[1] ?? null
+  const everyProject = useMemo(() => projects.filter((project) => !project.archivedAt), [projects])
+  // La colonne est hors des routes : l'identifiant se lit dans l'adresse.
+  const conversationId = /\/c\/([^/?#]+)/.exec(pathname)?.[1]
+  const { data: current } = useConversation(conversationId)
+  // Le projet du mode « un projet » : celui qu'on regarde, sinon le dernier choisi.
+  const focused = routeProject ?? current?.projectId ?? pref.project ?? everyProject[0]?.id ?? null
+  const visible = useMemo(
+    () => (pref.scope === 'one' ? everyProject.filter((project) => project.id === focused) : everyProject),
+    [pref.scope, everyProject, focused],
+  )
   const { cards } = useAllCards(visible)
   const statusOf = useLiveCardStatuses(cards)
   const inbox = useInbox({ portfolio: true })
@@ -52,9 +90,6 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
     () => buildTaskTree({ projects: visible, cards, inbox, statusOf, pullRequests: {}, showDone: false }),
     [visible, cards, inbox, statusOf],
   )
-  // La colonne est hors des routes : l'identifiant se lit dans l'adresse.
-  const conversationId = /\/c\/([^/?#]+)/.exec(useLocation().pathname)?.[1]
-  const { data: current } = useConversation(conversationId)
   const currentCard = current?.card?.id ?? null
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [shut, setShut] = useState<Set<string>>(new Set())
@@ -128,27 +163,70 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
     )
   }
 
+  const projectRow = (root: { key: string; project: ProjectDto }, dots: ReactNode, opened: boolean) => (
+    <div className="group/project flex h-9 items-center gap-1.5 rounded-md pr-1 text-sm font-medium text-ink hover:bg-surface-high pointer-coarse:h-11">
+      <button type="button" onClick={() => toggle(root.key, opened)} className="flex size-4 shrink-0 items-center justify-center text-ink-faint" aria-label={opened ? 'Replier' : 'Déplier'}>
+        {opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      </button>
+      <button type="button" onClick={() => go(`/cartes/${root.project.id}`)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <ProjectAvatar project={root.project} className="size-4 shrink-0" />
+        <span className="truncate">{root.project.name}</span>
+      </button>
+      <span className="pr-1 group-hover/project:hidden pointer-coarse:hidden">{dots}</span>
+      <span className="hidden shrink-0 items-center group-hover/project:flex pointer-coarse:flex">
+        <button type="button" title="Nouvelle tâche" onClick={() => go(newSessionHref(root.project.id))} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Plus size={14} /></button>
+        <button type="button" title="Actions du projet" onClick={() => go(`/p/${root.project.id}/actions`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Zap size={14} /></button>
+        <button type="button" title="Réglages du projet" onClick={() => go(`/p/${root.project.id}/settings`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Settings size={14} /></button>
+      </span>
+    </div>
+  )
+
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1.5">
+      <Toggle<Arrange> value={pref.arrange} onChange={(arrange) => setPref({ ...pref, arrange })} options={[{ value: 'sessions', label: 'Sessions' }, { value: 'cards', label: 'Cartes' }]} />
+      <Toggle<Scope> value={pref.scope} onChange={(scope) => setPref({ ...pref, scope, project: focused })} options={[{ value: 'one', label: 'Ce projet' }, { value: 'all', label: 'Tous' }]} />
+      {pref.scope === 'one' ? (
+        <select
+          value={focused ?? ''}
+          onChange={(event) => setPref({ ...pref, project: event.target.value })}
+          className="min-w-0 flex-1 truncate rounded border border-line bg-canvas px-1 py-0.5 text-micro text-ink-soft"
+        >
+          {everyProject.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select>
+      ) : null}
+    </div>
+  )
+
+  if (pref.arrange === 'sessions') {
+    return (
+      <nav aria-label="Sessions" className="px-2 py-1.5">
+        {toolbar}
+        {visible.map((project) => {
+          const key = `s-${project.id}`
+          const opened = !shut.has(key)
+          const list = (allConversations ?? [])
+            .filter((entry) => entry.projectId === project.id && !entry.archivedAt && !entry.scheduleId)
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, 15)
+          return (
+            <div key={project.id} className="mb-1">
+              {projectRow({ key, project }, null, opened)}
+              {opened ? <ul>{list.map((conversation) => <ConversationLine key={conversation.id} conversation={conversation} onNavigate={onNavigate} />)}</ul> : null}
+            </div>
+          )
+        })}
+      </nav>
+    )
+  }
+
   return (
     <nav aria-label="Cartes" className="px-2 py-1.5">
+      {toolbar}
       {roots.map((root) => {
         const opened = !shut.has(root.key)
         return (
           <div key={root.key} className="mb-1">
-            <div className="group/project flex h-9 items-center gap-1.5 rounded-md pr-1 text-sm font-medium text-ink hover:bg-surface-high pointer-coarse:h-11">
-              <button type="button" onClick={() => toggle(root.key, opened)} className="flex size-4 shrink-0 items-center justify-center text-ink-faint" aria-label={opened ? 'Replier' : 'Déplier'}>
-                {opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              </button>
-              <button type="button" onClick={() => go(`/cartes/${root.project.id}`)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                <ProjectAvatar project={root.project} className="size-4 shrink-0" />
-                <span className="truncate">{root.project.name}</span>
-              </button>
-              <span className="pr-1 group-hover/project:hidden pointer-coarse:hidden"><Dots node={root} /></span>
-              <span className="hidden shrink-0 items-center group-hover/project:flex pointer-coarse:flex">
-                <button type="button" title="Nouvelle tâche" onClick={() => go(newSessionHref(root.project.id))} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Plus size={14} /></button>
-                <button type="button" title="Actions du projet" onClick={() => go(`/p/${root.project.id}/actions`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Zap size={14} /></button>
-                <button type="button" title="Réglages du projet" onClick={() => go(`/p/${root.project.id}/settings`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Settings size={14} /></button>
-              </span>
-            </div>
+            {projectRow(root, <Dots node={root} />, opened)}
             {opened ? <ul>{root.children.map((child) => row(child, 1))}</ul> : null}
           </div>
         )

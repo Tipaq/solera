@@ -27,32 +27,27 @@ export function TaskContextBar({ conversation }: { conversation: ConversationDto
 
   // Cette session pilote-t-elle ? Seulement si sa carte a des enfants.
   const pilots = card.children.length > 0
-  const owner = pilots ? card : parent
-  if (!owner) return null
-  const lead = leadSession(sheetSessions(owner), statusOf)
-  const view = `/cartes/${projectId}/${owner.number}`
+  const lead = parent ? leadSession(sheetSessions(parent), statusOf) : undefined
 
   return (
     <div className="flex min-w-0 items-center gap-2 border-b border-line bg-surface/50 px-3 py-1.5 text-xs text-ink-soft">
       <Compass size={13} className="shrink-0 text-ink-faint" />
-      {pilots ? (
-        <span className="truncate">Cette session pilote <b className="font-medium text-ink">#{card.number}</b> · {openChildren(card)} sous-cartes ouvertes</span>
-      ) : (
+      <Link to={`/cartes/${projectId}/${card.number}`} className="inline-flex min-w-0 items-center gap-1 rounded-full border border-line bg-canvas px-2 py-0.5 font-medium text-ink hover:border-line-strong">
+        <span className="truncate">#{card.number} {card.title}</span>
+        <ArrowUpRight size={12} className="shrink-0" />
+      </Link>
+      {pilots ? <span className="shrink-0">cette session pilote ses {openChildren(card)} sous-cartes ouvertes</span> : null}
+      {parent ? (
         <>
-          <span className="shrink-0">Dans</span>
-          <Link to={view} className="truncate font-medium text-ink hover:underline">#{owner.number} {owner.title}</Link>
-          <span className="shrink-0 text-ink-faint">·</span>
+          <span className="shrink-0 text-ink-faint">dans</span>
+          <Link to={`/cartes/${projectId}/${parent.number}`} className="truncate hover:text-ink hover:underline">#{parent.number} {parent.title}</Link>
           {lead ? (
-            <Link to={conversationPath({ id: lead.id, projectId })} className="shrink-0 hover:text-ink">pilote → ouvrir</Link>
+            <Link to={conversationPath({ id: lead.id, projectId })} className="shrink-0 hover:text-ink">· sa pilote →</Link>
           ) : (
-            <span className="shrink-0 text-ink-faint">sans pilote</span>
+            <span className="shrink-0 text-ink-faint">· sans pilote</span>
           )}
         </>
-      )}
-      <span className="flex-1" />
-      <Link to={view} className="inline-flex shrink-0 items-center gap-1 hover:text-ink">
-        Vue de la carte <ArrowUpRight size={12} />
-      </Link>
+      ) : null}
     </div>
   )
 }
