@@ -244,11 +244,6 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterKey>('all')
   const [asksOpen, setAsksOpen] = useState(false)
-  const [showInfos, setShowInfos] = useState(() => localStorage.getItem('solera.proto352.infos') !== '0')
-  const toggleInfos = () => {
-    localStorage.setItem('solera.proto352.infos', showInfos ? '0' : '1')
-    setShowInfos(!showInfos)
-  }
   const projects = scope ? [scope] : data.roots
   const all = flatten(projects).filter((node) => node.card)
   const asks = projects.flatMap((node) => node.asks)
@@ -258,16 +253,15 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const ready = all.filter((node) => node.children.length === 0 && node.state === 'todo' && node.waitingOn.length === 0 && node.live.length === 0)
   const total = projects.reduce((sum, node) => sum + node.total, 0)
   const done = projects.reduce((sum, node) => sum + node.done, 0)
-  const byState = projects.reduce((sum, node) => {
-    for (const key of Object.keys(sum) as TaskState[]) sum[key] += node.byState[key]
-    return sum
-  }, { todo: 0, clarify: 0, in_progress: 0, review: 0, done: 0 } as Record<TaskState, number>)
-  const summary = { ...projects[0]!, byState, total, done, sessions: projects.flatMap((node) => node.sessions) } as TaskNode
 
   const header = (
     <HeaderBand gutter="place">
       <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
         {scope ? <ProjectPip project={scope.project} plain className="font-medium text-ink" /> : <span>Toutes les cartes</span>}
+        <span className="flex items-center gap-2 font-normal">
+          <span className="block h-1.5 w-20 overflow-hidden rounded-full bg-surface-high"><span className="block h-full bg-positive" style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></span>
+          <span className="text-xs tabular-nums text-ink-faint">{done}/{total}</span>
+        </span>
       </h1>
       <span className="flex shrink-0 items-center gap-1">
         {scope ? (
@@ -277,41 +271,26 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
             <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/p/${scope.project.id}/settings`)}><Settings size={15} /></IconButton>
           </>
         ) : null}
-        <Button size="sm" variant="ghost" icon={showInfos ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />} onClick={toggleInfos}>Infos</Button>
       </span>
     </HeaderBand>
   )
 
-  const infoRow = (label: string, value: ReactNode) => (
-    <>
-      <dt className="pt-0.5 text-xs text-ink-faint">{label}</dt>
-      <dd className="min-w-0 text-sm text-ink-soft">{value}</dd>
-    </>
-  )
-  const infos = (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-sm font-semibold text-ink">Infos</h2>
-      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2">
-        {infoRow('Avancement', <span className="flex items-center gap-2"><span className="block h-1.5 w-24 overflow-hidden rounded-full bg-surface-high"><span className="block h-full bg-positive" style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></span><span className="text-xs tabular-nums text-ink-faint">{done}/{total}</span></span>)}
-        {infoRow('Par état', <StateCounts node={summary} />)}
-        {infoRow('Jetons, temps', <span className="text-xs">{usageText(summary, data)}</span>)}
-      </dl>
-      <div className="flex flex-col gap-1.5">
-        <h3 className="text-xs font-medium text-ink-faint">Prêtes à partir <span className="tabular-nums">{ready.length}</span></h3>
-        {ready.length ? (
-          <ul className="flex flex-col gap-1">
-            {ready.slice(0, 8).map((node) => (
-              <li key={node.key} className="flex min-w-0 items-center gap-2">
-                <Link to={viewOf(node)} className="min-w-0 flex-1 truncate text-sm text-ink-soft hover:text-ink">{node.title}</Link>
-                <ActionLink action={{ label: 'Lancer', run: () => navigate(newSessionHref(node.project.id, { card: node.card!.id })) }} />
-              </li>
-            ))}
-            {ready.length > 8 ? <li className="text-xs text-ink-faint">et {ready.length - 8} autres</li> : null}
-          </ul>
-        ) : <span className="text-sm text-ink-faint">Rien de prêt sans blocage.</span>}
-      </div>
+  const readySection = ready.length ? (
+    <section className="flex flex-col gap-1.5">
+      <h2 className="text-sm font-semibold text-ink">Prêtes à partir <span className="font-normal text-ink-faint">{ready.length}</span></h2>
+      <ul className="flex flex-col gap-1.5">
+        {ready.slice(0, 6).map((node) => (
+          <li key={node.key}>
+            <Link to={viewOf(node)} className="flex min-w-0 items-center gap-3 rounded-lg border border-line border-l-[3px] border-l-line-strong bg-canvas px-3 py-2 transition hover:border-line-strong">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
+              <ActionLink action={{ label: 'Lancer', run: () => navigate(newSessionHref(node.project.id, { card: node.card!.id })) }} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {ready.length > 6 ? <span className="text-xs text-ink-faint">et {ready.length - 6} autres, dans les chantiers ci-dessous</span> : null}
     </section>
-  )
+  ) : null
 
   const asksLine = asks.length ? (
     <div>
@@ -391,13 +370,11 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   return (
     <div className="flex flex-col pb-24">
       {header}
-      <div className={cx('grid items-start gap-8 px-3 py-4 md:px-5', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
-        <div className="flex min-w-0 flex-col gap-6">
-          {asksLine}
-          {movingSection}
-          {chantiers}
-        </div>
-        {showInfos ? <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div> : null}
+      <div className="flex min-w-0 flex-col gap-6 px-3 py-4 md:px-5">
+        {asksLine}
+        {movingSection}
+        {readySection}
+        {chantiers}
       </div>
     </div>
   )
