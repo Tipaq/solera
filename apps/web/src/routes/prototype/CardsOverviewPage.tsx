@@ -1,43 +1,46 @@
-import { FileText, ListTree, Network } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Play } from 'lucide-react'
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import type { CardConversationDto } from '@solera/protocol'
 import { Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
+import { AgentIcon } from '../../components/AgentIcon'
 import { CardSheetHost } from '../../components/cards/CardSheetHost'
 import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { PrBadge } from '../../components/project/PrBadge'
+import { ProjectPip } from '../../components/places/ProjectPip'
 import { useParamWriter } from '../../lib/address'
 import { leadSession, sheetSessions, withSheet } from '../../lib/card-sheet'
+import type { StatusOf } from '../../lib/card-state'
 import { useAllCards } from '../../lib/cards'
 import { conversationPath } from '../../lib/conversation-route'
-import { useTranslate } from '../../lib/i18n'
+import { newSessionHref } from '../../lib/hrefs'
 import type { InboxItem } from '../../lib/inbox'
 import { useLiveCardStatuses } from '../../lib/milestones'
 import { usePortfolioLive } from '../../lib/portfolio'
-import { ancestorsOf, buildTaskTree, fakePilot, indexTree, type TaskNode, type TaskState } from '../../lib/prototype/task-tree'
+import { ancestorsOf, buildTaskTree, fakeActivity, indexTree, type TaskNode, type TaskState } from '../../lib/prototype/task-tree'
 import { usePortfolioPullRequests } from '../../lib/pull-requests'
-import { requestSummary } from '../../lib/session-request-summary'
 import { useInbox } from '../../lib/use-inbox'
-import { Avatars, Chips, CountLabel, DueText, Factice, NodeName, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
+import { CountLabel, DueText, Factice, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
- * PROTOTYPE JETABLE (#352), v6 — la vue d'une carte, la même pour le compte (`/cartes`),
- * un projet (`/cartes/:projet`) et une carte (`/cartes/:projet/:numero`) : l'avancement,
- * le graphe de ses sous-cartes, puis tout ce qui est en cours ou à faire dessous, à
- * toutes les profondeurs. La fiche s'ouvre par-dessus, la conversation au centre.
+ * PROTOTYPE JETABLE (#352), v7 — la vue globale (`/cartes`, `/cartes/:projet`) et la
+ * vue d'une carte mère (`/cartes/:projet/:n`).
+ *
+ * Globale : quatre blocs d'abord — ce qui t'attend (compté par type), ce qui bouge, ce
+ * qui est prêt à partir — puis l'avancement par chantier, en trois rangements au choix
+ * (`?rangement=A|B|C`). Carte mère : le graphe tout de suite, puis ses sous-cartes avec
+ * leur session et le geste qui les fait avancer.
  */
 
-const GROUPS: { state: TaskState; title: string }[] = [
-  { state: 'clarify', title: 'À préciser' },
-  { state: 'review', title: 'À vérifier' },
-  { state: 'in_progress', title: 'En cours' },
-  { state: 'todo', title: 'À faire' },
-]
+const STATE_SHORT: Record<TaskState, string> = { clarify: 'à préciser', in_progress: 'en cours', review: 'à vérifier', todo: 'à faire', done: 'finies' }
 
-type View = 'list' | 'graph'
+interface Data {
+  roots: TaskNode[]
+  index: ReturnType<typeof indexTree>
+  statusOf: StatusOf
+}
 
 export function CardsOverviewPage() {
-  const t = useTranslate()
-  const navigate = useNavigate()
   const { projectId, number } = useParams()
   const { projects } = usePortfolioLive()
   const { cards } = useAllCards(projects)
@@ -48,199 +51,329 @@ export function CardsOverviewPage() {
     () => Object.fromEntries(Object.entries(prs?.projects ?? {}).map(([id, list]) => [id, list.available ? list.pullRequests : []])),
     [prs],
   )
-  const roots = useMemo(
-    () => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone: false }),
-    [projects, cards, inbox, statusOf, pullRequests],
-  )
+  const roots = useMemo(() => buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, showDone: false }), [projects, cards, inbox, statusOf, pullRequests])
   const index = useMemo(() => indexTree(roots), [roots])
+  const data: Data = { roots, index, statusOf }
 
-  const scope: TaskNode | null = useMemo(() => {
+  const scope = useMemo(() => {
     if (!projectId) return null
     const all = [...index.byKey.values()]
     if (number) return all.find((node) => node.project.id === projectId && node.card?.number === Number(number)) ?? null
     return all.find((node) => node.key === `p-${projectId}`) ?? null
   }, [index, projectId, number])
 
-  const hasGraph = Boolean(scope?.card && scope.children.length)
-  const [view, setView] = useState<View>('list')
-  const write = useParamWriter()
-
-  const askText = (item: InboxItem) => {
-    if (item.kind === 'session') return item.request ? requestSummary(item.request, t) : item.tone === 'broken' ? 'en erreur' : 'attend ta réponse'
-    if (item.kind === 'light') return item.tone === 'review-pr' ? `PR #${item.number} à relire` : `#${item.number} à vérifier`
-    return 'à traiter'
-  }
-
-  /** Une carte qui a des cartes s'ouvre ici ; une carte seule, dans sa conversation (ou sa vue, sans session). */
-  const open = (node: TaskNode) => {
-    if (!node.card) return navigate(`/cartes/${node.project.id}`)
-    const lead = leadSession(sheetSessions(node.card), statusOf)
-    if (node.children.length === 0 && lead) return navigate(conversationPath({ id: lead.id, projectId: node.project.id }))
-    navigate(`/cartes/${node.project.id}/${node.card.number}`)
-  }
-
-  const nodes = scope ? [scope] : roots
-  const trail = scope ? ancestorsOf(scope.key, index.parentOf) : []
-  const descendants: TaskNode[] = []
-  const walk = (node: TaskNode) => node.children.forEach((child) => {
-    descendants.push(child)
-    walk(child)
-  })
-  nodes.forEach(walk)
-
-  const lead = scope?.card ? leadSession(sheetSessions(scope.card), statusOf) : undefined
-  const pilot = scope ? fakePilot(scope, 0) : null
-  const total = nodes.reduce((sum, node) => sum + node.total, 0)
-  const done = nodes.reduce((sum, node) => sum + node.done, 0)
-  const asks = nodes.flatMap((node) => node.asks)
-  const running = nodes.reduce((sum, node) => sum + node.live.filter((session) => session.status === 'running').length, 0)
-
   return (
     <div className="h-full overflow-auto">
-      <div className="mx-auto flex max-w-5xl flex-col gap-5 px-4 py-5 pb-24">
-        <header>
-          <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
-            <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
-            {trail.map((node) => (
-              <Link key={node.key} to={node.card ? `/cartes/${node.project.id}/${node.card.number}` : `/cartes/${node.project.id}`} className="hover:text-ink">{node.title} ›</Link>
-            ))}
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold text-ink">
-              {scope ? scope.title : 'Toutes les cartes'} {scope?.card ? <span className="font-normal text-ink-faint">#{scope.card.number}</span> : null}
-            </h1>
-            {scope ? <StateChip state={scope.state} /> : null}
-            {scope?.pr ? <PrBadge pr={scope.pr} linked /> : null}
-            {scope ? <DueText node={scope} /> : null}
-            <span className="flex-1" />
-            {scope?.card ? (
-              <Button size="sm" variant="ghost" icon={<FileText size={14} />} onClick={() => write((p) => withSheet(p, scope.card!.number))}>Fiche</Button>
-            ) : null}
-          </div>
-          {scope?.objective ? <p className="mt-1 text-sm text-ink-soft">{scope.objective}</p> : null}
-          <div className="mt-3 flex flex-wrap items-center gap-6">
-            <div className="flex w-72 flex-col gap-1">
-              {scope ? <StackBar node={scope} className="h-2.5" /> : <span className="h-2.5 overflow-hidden rounded-full bg-surface-high"><span className="block h-full bg-positive" style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></span>}
-              <span className="text-xs tabular-nums text-ink-faint">{done}/{total} terminées</span>
-            </div>
-            <Stat value={running} label="sessions qui travaillent" tone="text-accent" />
-            <Stat value={asks.length} label="t’attendent" tone={asks.length ? 'text-caution' : undefined} />
-            {scope?.costUsd ? <Stat value={`${scope.costUsd.toFixed(0)} $`} label="coût" /> : null}
-          </div>
-          {scope?.card && scope.children.length ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-accent/30 bg-accent-wash/40 px-3 py-2 text-sm">
-              <span className="font-medium">Pilote</span>
-              {lead ? (
-                <Link to={conversationPath({ id: lead.id, projectId: scope.project.id })} className="truncate text-ink-soft hover:text-ink">{lead.title} → ouvrir</Link>
-              ) : (
-                <>
-                  <span className="text-ink-soft">{pilot ?? 'aucune session ne pilote cette carte'}</span>
-                  <Factice />
-                  <span className="flex-1" />
-                  <Button size="sm">Lancer la pilote</Button>
-                </>
-              )}
-            </div>
-          ) : null}
-        </header>
-
-        {asks.length ? (
-          <section>
-            <h2 className="mb-1.5 text-sm font-semibold text-ink">T’attend <span className="font-normal text-ink-faint">{asks.length}</span></h2>
-            <div className="flex flex-col gap-1">
-              {asks.map((item) => {
-                const target = item.kind === 'session' ? item.threadPath : item.kind === 'light' ? item.to : null
-                return (
-                  <button key={item.key} type="button" onClick={() => target && navigate(target)} className="flex min-w-0 items-baseline gap-2 rounded px-2 py-1 text-left text-sm hover:bg-surface-high/60">
-                    <span className="shrink-0 font-medium text-ink">{item.kind === 'session' ? item.title : item.kind === 'light' ? item.title : ''}</span>
-                    <span className="truncate text-caution">{askText(item)}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-        ) : null}
-
-        {hasGraph ? (
-          <div className="flex items-center gap-2">
-            <SegmentedControl<View>
-              label="Vue"
-              value={view}
-              onChange={setView}
-              segments={[{ value: 'list', label: 'Par état', icon: <ListTree size={14} /> }, { value: 'graph', label: 'Graphe', icon: <Network size={14} /> }]}
-            />
-          </div>
-        ) : null}
-
-        {hasGraph && view === 'graph' && scope ? (
-          <Graph node={scope} onOpen={open} />
-        ) : (
-          GROUPS.map(({ state, title }) => {
-            const list = descendants.filter((node) => node.card && node.state === state)
-            if (!list.length) return null
-            return (
-              <section key={state}>
-                <h2 className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-ink">
-                  <span className={cx('size-2 rounded-full', STATE_BAR[state])} />
-                  {title} <span className="font-normal text-ink-faint">{list.length}</span>
-                </h2>
-                <div className="flex flex-col">
-                  {list.map((node) => <Row key={node.key} node={node} scope={scope} index={index} onOpen={open} onSheet={() => write((p) => withSheet(p, node.card!.number))} />)}
-                </div>
-              </section>
-            )
-          })
-        )}
-        {descendants.length === 0 ? <EmptyLine className="px-1.5">Rien en cours ni à faire ici.</EmptyLine> : null}
-      </div>
+      {scope?.card ? <MotherView node={scope} data={data} /> : <GlobalView scope={scope} data={data} />}
       {projectId ? <CardSheetHost projectId={projectId} /> : null}
     </div>
   )
 }
 
-function Stat({ value, label, tone }: { value: ReactNode; label: string; tone?: string }) {
-  return <div><div className={cx('text-xl font-semibold tabular-nums', tone)}>{value}</div><div className="text-xs text-ink-faint">{label}</div></div>
+/* ------------------------------------------------------------------ morceaux */
+
+function flatten(nodes: TaskNode[]): TaskNode[] {
+  return nodes.flatMap((node) => [node, ...flatten(node.children)])
 }
 
-function Row({ node, scope, index, onOpen, onSheet }: { node: TaskNode; scope: TaskNode | null; index: ReturnType<typeof indexTree>; onOpen: (node: TaskNode) => void; onSheet: () => void }) {
-  const above = new Set(scope ? [scope, ...ancestorsOf(scope.key, index.parentOf)] : [])
-  const path = ancestorsOf(node.key, index.parentOf).filter((entry) => !above.has(entry))
+/** Les demandes, rangées par ce qu'elles te demandent de faire. */
+function askKind(item: InboxItem): string {
+  if (item.kind === 'session') {
+    if (item.tone === 'broken') return 'en erreur'
+    switch (item.request?.kind) {
+      case 'permission': return 'à autoriser'
+      case 'decision': return 'à décider'
+      case 'plan': return 'plan à valider'
+      default: return 'à répondre'
+    }
+  }
+  if (item.kind === 'light') return item.tone === 'review-pr' ? 'PR à relire' : 'à vérifier'
+  return 'à traiter'
+}
+const askTarget = (item: InboxItem) => (item.kind === 'session' ? item.threadPath : item.kind === 'light' ? item.to : null)
+const askTitle = (item: InboxItem) => (item.kind === 'session' || item.kind === 'light' ? item.title : '')
+
+function AskSummary({ asks }: { asks: InboxItem[] }) {
+  const navigate = useNavigate()
+  const [open, setOpen] = useState<string | null>(null)
+  const groups = new Map<string, InboxItem[]>()
+  for (const item of asks) groups.set(askKind(item), [...(groups.get(askKind(item)) ?? []), item])
+  if (asks.length === 0) return <EmptyLine className="px-0">Rien ne t’attend.</EmptyLine>
   return (
-    <div role="button" tabIndex={0} onClick={() => onOpen(node)} className="group/row grid cursor-pointer grid-cols-[minmax(0,1fr)_9rem] items-center gap-3 rounded-md px-2 py-1.5 hover:bg-surface-high/60">
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-1.5">
-          {path.length ? <span className="shrink-0 truncate text-xs text-ink-faint">{path.map((entry) => (entry.card ? `#${entry.card.number}` : entry.project.name)).join(' › ')} ›</span> : null}
-          <NodeName node={node} strong={node.children.length > 0} />
-          <Chips node={node} />
-          {node.children.length ? <span className="shrink-0 text-xs text-ink-faint">{node.children.length} sous-cartes</span> : null}
-          <span className="flex-1" />
-          <DueText node={node} />
+    <div>
+      <div className="flex flex-wrap gap-1.5">
+        {[...groups.entries()].map(([kind, list]) => (
           <button
+            key={kind}
             type="button"
-            title="Fiche"
-            onClick={(event) => {
-              event.stopPropagation()
-              onSheet()
-            }}
-            className="shrink-0 text-ink-faint opacity-0 group-hover/row:opacity-100 hover:text-ink"
+            onClick={() => setOpen(open === kind ? null : kind)}
+            className={cx('rounded-full border px-2.5 py-0.5 text-xs', open === kind ? 'border-caution bg-caution/15 text-ink' : 'border-caution/40 text-caution hover:bg-caution/10')}
           >
-            <FileText size={14} />
+            <b className="tabular-nums">{list.length}</b> {kind}
           </button>
-        </span>
-        {node.live.length || node.asks.length ? (
-          <span className="flex min-w-0 items-center gap-2 text-xs text-ink-soft">
-            <Avatars node={node} />
-            {node.asks.length ? <span className="text-caution">{node.asks.length} t’attend</span> : null}
-          </span>
-        ) : null}
-      </span>
-      <span className="flex flex-col gap-1"><StackBar node={node} /><CountLabel node={node} /></span>
+        ))}
+      </div>
+      {open ? (
+        <ul className="mt-2 flex flex-col">
+          {groups.get(open)!.map((item) => (
+            <li key={item.key}>
+              <button type="button" onClick={() => askTarget(item) && navigate(askTarget(item)!)} className="w-full truncate rounded px-1.5 py-0.5 text-left text-sm text-ink-soft hover:bg-surface-high/60 hover:text-ink">
+                {askTitle(item)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   )
 }
 
-function Graph({ node, onOpen }: { node: TaskNode; onOpen: (node: TaskNode) => void }) {
-  const cards = node.children.flatMap((child) => (child.card ? [child.card] : []))
+function Box({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface/60 p-3">
+      <h2 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{title}{count !== undefined ? <span className="ml-1 tabular-nums">{count}</span> : null}</h2>
+      {children}
+    </section>
+  )
+}
+
+function StateCounts({ node }: { node: TaskNode }) {
+  const order: TaskState[] = ['in_progress', 'review', 'clarify', 'todo']
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+      {order.map((state) =>
+        node.byState[state] ? (
+          <span key={state} className="flex items-center gap-1 whitespace-nowrap">
+            <span className={cx('size-1.5 rounded-full', STATE_BAR[state])} />
+            <span className="tabular-nums">{node.byState[state]}</span> {STATE_SHORT[state]}
+          </span>
+        ) : null,
+      )}
+    </span>
+  )
+}
+
+function LiveDots({ sessions }: { sessions: CardConversationDto[] }) {
+  if (!sessions.length) return null
+  return (
+    <span className="flex shrink-0 -space-x-1">
+      {sessions.slice(0, 4).map((session) => (
+        <span key={session.id} title={session.title} className={cx('relative flex size-5 items-center justify-center rounded-full bg-canvas ring-2', session.status === 'awaiting_input' ? 'ring-caution' : 'ring-accent/60')}>
+          <AgentIcon agent={session.agent} size={11} decorative />
+        </span>
+      ))}
+    </span>
+  )
+}
+
+const viewOf = (node: TaskNode) => (node.card ? `/cartes/${node.project.id}/${node.card.number}` : `/cartes/${node.project.id}`)
+
+/* ------------------------------------------------------------------ vue globale */
+
+type Layout = 'A' | 'B' | 'C'
+
+function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const layout: Layout = (['A', 'B', 'C'] as const).find((key) => key === params.get('rangement')) ?? 'A'
+  const setLayout = (next: Layout) => {
+    const copy = new URLSearchParams(params)
+    copy.set('rangement', next)
+    setParams(copy, { replace: true })
+  }
+  const projects = scope ? [scope] : data.roots
+  const all = flatten(projects).filter((node) => node.card)
+  const asks = projects.flatMap((node) => node.asks)
+  const moving = all.filter((node) => node.children.length === 0).flatMap((node) => node.live.map((session) => ({ node, session })))
+  const ready = all.filter((node) => node.children.length === 0 && node.state === 'todo' && node.waitingOn.length === 0 && node.live.length === 0)
+  const tick = 0
+
+  return (
+    <div className="mx-auto flex max-w-6xl flex-col gap-5 px-5 py-5 pb-24">
+      <header className="flex flex-wrap items-baseline gap-3">
+        <h1 className="text-xl font-semibold text-ink">{scope ? scope.project.name : 'Tous les projets'}</h1>
+        {scope ? <Link to="/cartes" className="text-xs text-ink-faint hover:text-ink">← tous les projets</Link> : null}
+      </header>
+
+      <div className="grid gap-3 md:grid-cols-3">
+        <Box title="T’attend" count={asks.length}><AskSummary asks={asks} /></Box>
+        <Box title="Bouge maintenant" count={moving.length}>
+          {moving.length ? (
+            <ul className="flex flex-col gap-1">
+              {moving.slice(0, 6).map(({ node, session }) => (
+                <li key={session.id}>
+                  <button type="button" onClick={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))} className="flex w-full min-w-0 flex-col rounded px-1.5 py-1 text-left hover:bg-surface-high/60">
+                    <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                      <AgentIcon agent={session.agent} size={11} decorative />
+                      <span className="truncate text-ink">{node.title}</span>
+                      <span className={cx('ml-auto size-1.5 shrink-0 rounded-full', session.status === 'awaiting_input' ? 'bg-caution' : 'animate-pulse bg-accent')} />
+                    </span>
+                    <span className="flex items-center gap-1 truncate text-xs text-ink-faint">
+                      {session.status === 'awaiting_input' ? 't’attend' : <>{fakeActivity(session.id, tick)} <Factice /></>}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <EmptyLine className="px-0">Aucune session ne travaille.</EmptyLine>}
+        </Box>
+        <Box title="Prêt à partir" count={ready.length}>
+          {ready.length ? (
+            <ul className="flex flex-col gap-0.5">
+              {ready.slice(0, 6).map((node) => (
+                <li key={node.key} className="flex min-w-0 items-center gap-1.5">
+                  <button type="button" onClick={() => navigate(viewOf(node))} className="min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-left text-sm text-ink-soft hover:text-ink">{node.title}</button>
+                  <button type="button" title="Lancer une session sur cette carte" onClick={() => navigate(newSessionHref(node.project.id, { card: String(node.card!.number) }))} className="flex size-6 shrink-0 items-center justify-center rounded text-accent hover:bg-accent-wash"><Play size={13} /></button>
+                </li>
+              ))}
+              {ready.length > 6 ? <li className="px-1.5 text-xs text-ink-faint">et {ready.length - 6} autres</li> : null}
+            </ul>
+          ) : <EmptyLine className="px-0">Rien de prêt sans blocage.</EmptyLine>}
+        </Box>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold text-ink">Chantiers</h2>
+        <SegmentedControl<Layout>
+          label="Rangement"
+          value={layout}
+          onChange={setLayout}
+          segments={[{ value: 'A', label: 'Projet › chantier' }, { value: 'B', label: 'Par état' }, { value: 'C', label: 'Tuiles' }]}
+        />
+      </div>
+
+      {projects.map((project) => {
+        const chantiers = project.children
+        return (
+          <section key={project.key} className="flex flex-col gap-2">
+            {scope ? null : (
+              <button type="button" onClick={() => navigate(viewOf(project))} className="flex items-center gap-2 self-start">
+                <ProjectPip project={project.project} plain className="font-semibold text-ink" />
+                <StackBar node={project} className="w-32" />
+                <CountLabel node={project} />
+              </button>
+            )}
+            {layout === 'A' ? <ChantierRows nodes={chantiers} /> : null}
+            {layout === 'B' ? <ByState nodes={chantiers} /> : null}
+            {layout === 'C' ? <Tiles nodes={chantiers} /> : null}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+/** A : une ligne par chantier, qu'on déplie. */
+function ChantierRows({ nodes }: { nodes: TaskNode[] }) {
+  const navigate = useNavigate()
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const row = (node: TaskNode, depth: number): ReactNode => {
+    const expandable = node.children.length > 0
+    const isOpen = open.has(node.key)
+    return (
+      <div key={node.key}>
+        <div className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-center gap-4 rounded-md py-1.5 pr-2 hover:bg-surface-high/50" style={{ paddingLeft: `${depth * 18 + 4}px` }}>
+          <span className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOpen((current) => {
+                const next = new Set(current)
+                if (next.has(node.key)) next.delete(node.key)
+                else next.add(node.key)
+                return next
+              })}
+              className={cx('flex size-5 shrink-0 items-center justify-center text-ink-faint', !expandable && 'invisible')}
+            >
+              {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            <span className={cx('size-2 shrink-0 rounded-full', STATE_BAR[node.state])} />
+            <button type="button" onClick={() => navigate(viewOf(node))} className={cx('truncate text-left hover:underline', depth === 0 ? 'font-medium text-ink' : 'text-ink-soft')}>{node.title}</button>
+            {node.asks.length ? <span className="shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
+            <LiveDots sessions={node.live} />
+          </span>
+          <span className="flex flex-col gap-0.5"><StackBar node={node} /><CountLabel node={node} /></span>
+          <span className="hidden lg:block">{expandable ? <StateCounts node={node} /> : <StateChip state={node.state} />}</span>
+        </div>
+        {isOpen ? node.children.map((child) => row(child, depth + 1)) : null}
+      </div>
+    )
+  }
+  return <div className="rounded-xl border border-line px-2 py-1">{nodes.map((node) => row(node, 0))}</div>
+}
+
+/** B : trois colonnes d'état ; chaque carte porte l'étiquette de son chantier. */
+function ByState({ nodes }: { nodes: TaskNode[] }) {
+  const navigate = useNavigate()
+  const leaves = nodes.flatMap((chantier) => flatten([chantier]).filter((node) => node.card && node.children.length === 0).map((node) => ({ node, chantier })))
+  const cols: { title: string; states: TaskState[] }[] = [
+    { title: 'En cours', states: ['in_progress', 'clarify'] },
+    { title: 'À vérifier', states: ['review'] },
+    { title: 'À faire', states: ['todo'] },
+  ]
+  return (
+    <div className="grid gap-3 md:grid-cols-3">
+      {cols.map((col) => {
+        const list = leaves.filter(({ node }) => col.states.includes(node.state))
+        return (
+          <div key={col.title} className="flex flex-col gap-1 rounded-xl bg-surface/60 p-2">
+            <div className="px-1 text-meta font-medium tracking-wide text-ink-faint uppercase">{col.title} <span className="tabular-nums">{list.length}</span></div>
+            {list.map(({ node, chantier }) => (
+              <button key={node.key} type="button" onClick={() => navigate(viewOf(node))} className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-line bg-canvas px-2 py-1.5 text-left hover:border-line-strong">
+                <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                  <span className="truncate text-ink">{node.title}</span>
+                  {node.asks.length ? <span className="ml-auto shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-faint">
+                  {chantier !== node ? <span className="truncate">#{chantier.card?.number} {chantier.title}</span> : null}
+                  <span className="flex-1" />
+                  <LiveDots sessions={node.live} />
+                </span>
+              </button>
+            ))}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** C : une tuile par chantier. */
+function Tiles({ nodes }: { nodes: TaskNode[] }) {
+  const navigate = useNavigate()
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {nodes.map((node) => {
+        const ready = flatten([node]).filter((entry) => entry.card && entry.children.length === 0 && entry.state === 'todo' && entry.waitingOn.length === 0 && entry.live.length === 0).length
+        return (
+          <button key={node.key} type="button" onClick={() => navigate(viewOf(node))} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface/60 p-3 text-left hover:border-accent">
+            <span className="flex min-w-0 items-start gap-2">
+              <span className={cx('mt-1.5 size-2 shrink-0 rounded-full', STATE_BAR[node.state])} />
+              <span className="line-clamp-2 font-medium text-ink">{node.title}</span>
+              {node.asks.length ? <span className="ml-auto shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
+            </span>
+            <span className="flex items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
+            {node.children.length ? <StateCounts node={node} /> : <StateChip state={node.state} />}
+            <span className="flex items-center gap-2 text-xs text-ink-faint">
+              <LiveDots sessions={node.live} />
+              {ready ? <span>{ready} prête{ready > 1 ? 's' : ''} à partir</span> : null}
+              <span className="flex-1" />
+              <DueText node={node} />
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ vue d'une carte mère */
+
+function MotherView({ node, data }: { node: TaskNode; data: Data }) {
+  const navigate = useNavigate()
+  const write = useParamWriter()
+  const trail = ancestorsOf(node.key, data.index.parentOf)
+  const lead = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
+  const childCards = node.children.flatMap((child) => (child.card ? [child.card] : []))
   const capture = (event: MouseEvent) => {
     const link = (event.target as HTMLElement).closest('a')
     if (!link) return
@@ -248,11 +381,107 @@ function Graph({ node, onOpen }: { node: TaskNode; onOpen: (node: TaskNode) => v
     event.stopPropagation()
     const match = /#(\d+)/.exec(link.textContent ?? '')
     const child = match ? node.children.find((entry) => entry.card?.number === Number(match[1])) : undefined
-    if (child) onOpen(child)
+    if (child) navigate(viewOf(child))
   }
+
   return (
-    <div onClickCapture={capture} className="rounded-lg border border-line p-3">
-      <WaveGraph projectId={node.project.id} cards={cards} concurrency={3} launchedAt={null} />
+    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 py-4 pb-24">
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
+          <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
+          {trail.map((entry) => <Link key={entry.key} to={viewOf(entry)} className="hover:text-ink">{entry.title} ›</Link>)}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-lg font-semibold text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card!.number}</span></h1>
+          <StateChip state={node.state} />
+          {node.pr ? <PrBadge pr={node.pr} linked /> : null}
+          <DueText node={node} />
+          <span className="flex-1" />
+          <Button size="sm" variant="ghost" icon={<FileText size={14} />} onClick={() => write((p) => withSheet(p, node.card!.number))}>Fiche</Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 text-sm">
+          <span className="flex w-56 items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
+          <StateCounts node={node} />
+          {node.costUsd ? <span className="text-xs tabular-nums text-ink-faint">{node.costUsd.toFixed(0)} $</span> : null}
+          <span className="flex-1" />
+          <span className="flex items-center gap-2 rounded-full border border-accent/30 bg-accent-wash/40 px-3 py-1 text-xs">
+            <b className="font-medium">Pilote</b>
+            {lead ? (
+              <Link to={conversationPath({ id: lead.id, projectId: node.project.id })} className="max-w-[16rem] truncate hover:underline">{lead.title}</Link>
+            ) : (
+              <>
+                <span className="text-ink-soft">aucune</span>
+                <button type="button" className="font-medium text-accent hover:underline">Lancer</button>
+                <Factice />
+              </>
+            )}
+          </span>
+        </div>
+        {node.asks.length ? <AskSummary asks={node.asks} /> : null}
+      </header>
+
+      {childCards.length ? (
+        <div onClickCapture={capture} className="rounded-xl border border-line p-3">
+          <WaveGraph projectId={node.project.id} cards={childCards} concurrency={3} launchedAt={null} statusOf={data.statusOf} />
+        </div>
+      ) : null}
+
+      <div className="overflow-x-auto rounded-xl border border-line">
+        <table className="w-full min-w-[48rem] border-collapse text-sm">
+          <thead className="text-left text-meta tracking-wide text-ink-faint uppercase">
+            <tr className="border-b border-line">
+              <th className="px-3 py-2">Sous-carte</th><th className="px-3 py-2">État</th><th className="px-3 py-2">Session</th><th className="px-3 py-2">Avancement</th><th className="px-3 py-2">PR</th><th className="px-3 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {node.children.map((child) => {
+              const session = child.card ? leadSession(sheetSessions(child.card), data.statusOf) : undefined
+              const status = session ? data.statusOf(session) : null
+              return (
+                <tr key={child.key} className="border-b border-line/50 last:border-0 hover:bg-surface-high/40">
+                  <td className="px-3 py-2">
+                    <button type="button" onClick={() => navigate(viewOf(child))} className="flex min-w-0 flex-col text-left">
+                      <span className="max-w-[22rem] truncate text-ink hover:underline">{child.title} <span className="text-ink-faint">#{child.card?.number}</span></span>
+                      {child.waitingOn.length ? <span className="text-xs text-ink-faint">attend {child.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
+                      {child.children.length ? <span className="text-xs text-ink-faint">{child.children.length} sous-cartes</span> : null}
+                    </button>
+                  </td>
+                  <td className="px-3 py-2"><StateChip state={child.state} /></td>
+                  <td className="px-3 py-2">
+                    {session ? (
+                      <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 flex-col hover:underline">
+                        <span className="flex items-center gap-1.5"><AgentIcon agent={session.agent} size={11} decorative /><span className="max-w-[14rem] truncate">{session.title}</span></span>
+                        <span className={cx('text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
+                          {status === 'awaiting_input' ? 't’attend' : status === 'running' ? fakeActivity(session.id, 0) : status === 'error' ? 'en erreur' : 'au repos'}
+                        </span>
+                      </Link>
+                    ) : <span className="text-xs text-ink-faint">—</span>}
+                  </td>
+                  <td className="px-3 py-2"><span className="flex w-28 flex-col gap-0.5"><StackBar node={child} /><CountLabel node={child} /></span></td>
+                  <td className="px-3 py-2">{child.pr ? <PrBadge pr={child.pr} linked /> : null}</td>
+                  <td className="px-3 py-2 text-right"><ActionFor node={child} session={session} status={status} /></td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
+}
+
+/** Le geste qui fait avancer une sous-carte, un seul : le plus urgent. */
+function ActionFor({ node, session, status }: { node: TaskNode; session: CardConversationDto | undefined; status: string | null }) {
+  const navigate = useNavigate()
+  const ask = node.asks[0]
+  const button = (label: string, onClick: () => void, primary = false) => (
+    <Button size="sm" variant={primary ? 'primary' : 'ghost'} onClick={onClick}>{label}</Button>
+  )
+  if (ask && askTarget(ask)) return button(askKind(ask) === 'PR à relire' ? 'Relire' : 'Répondre', () => navigate(askTarget(ask)!), true)
+  if (status === 'error' && session) return button('Relancer', () => navigate(conversationPath({ id: session.id, projectId: node.project.id })), true)
+  if (node.pr?.state === 'ready' && node.pr.url) return button('Fusionner', () => window.open(node.pr!.url, '_blank'), true)
+  if (node.children.length) return button('Ouvrir', () => navigate(viewOf(node)))
+  if (node.state === 'todo' && node.waitingOn.length === 0 && !session) return button('Lancer', () => navigate(newSessionHref(node.project.id, { card: String(node.card!.number) })), true)
+  if (session) return button('Session', () => navigate(conversationPath({ id: session.id, projectId: node.project.id })))
+  return null
 }
