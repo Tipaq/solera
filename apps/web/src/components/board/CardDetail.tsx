@@ -280,7 +280,8 @@ export function CardDetail({
                 </Property>
               ) : null}
             </dl>
-            <CardMilestoneFlag card={card} projectId={projectId} />
+            {/* PROTOTYPE JETABLE (#352) : plus de jalon à part. */}
+            {false ? <CardMilestoneFlag card={card} projectId={projectId} /> : null}
             <CardChildren card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardBlocks card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardRelated card={card} projectId={projectId} onSelectCard={onSelectCard} />

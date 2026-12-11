@@ -1,4 +1,5 @@
 import { IconButton } from '@solera/ui'
+import { TaskContextBar } from '../components/prototype/TaskContextBar'
 import {
   ArrowDown,
   FolderTree,
@@ -1259,6 +1260,9 @@ export function ConversationPage() {
         {/* Contexte de positionnement de l'indicateur d'attente : posé dans le fil, il
             se placerait par rapport à son contenu et se retrouverait hors de l'écran
             dès que celui-ci dépasse la hauteur affichée. */}
+        {/* PROTOTYPE JETABLE (#352) */}
+        <TaskContextBar conversation={conversation} />
+
         <div className="relative flex min-h-0 flex-1 flex-col">
           {!placed && slowReplay ? (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">

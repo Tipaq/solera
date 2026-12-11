@@ -1,15 +1,18 @@
-import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, MessageSquare, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, MessageSquare, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { JournalEntryDto } from '@solera/protocol'
 import { Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
 import { AgentIcon } from '../../components/AgentIcon'
+import { CardDetail } from '../../components/board/CardDetail'
 import { AskInbox } from '../../components/inbox/AskInbox'
 import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { ProjectPip } from '../../components/places/ProjectPip'
 import { PrBadge } from '../../components/project/PrBadge'
 import { useParamWriter } from '../../lib/address'
-import { withPortfolioSheet } from '../../lib/card-sheet'
+import { leadSession, sheetSessions, withPortfolioSheet } from '../../lib/card-sheet'
+import { CardRefContext } from '../../lib/card-refs'
+import type { StatusOf } from '../../lib/card-state'
 import { useAllCards } from '../../lib/cards'
 import { conversationPath } from '../../lib/conversation-route'
 import { relativeDate } from '../../lib/dates'
@@ -56,6 +59,7 @@ type Filter = 'all' | 'mine'
 
 interface Ctx {
   tick: number
+  statusOf: StatusOf
   askText: (item: InboxItem) => string
   select: (key: string) => void
   selected: string | null
@@ -66,7 +70,7 @@ export function TravailPrototypePage() {
   const t = useTranslate()
   const [params, setParams] = useSearchParams()
   const raw = params.get('variant')
-  const variant: Variant = raw && raw in VARIANTS ? (raw as Variant) : 'A'
+  const variant: Variant = raw && raw in VARIANTS ? (raw as Variant) : 'B'
   const setVariant = (next: Variant) => {
     const copy = new URLSearchParams(params)
     copy.set('variant', next)
@@ -81,7 +85,7 @@ export function TravailPrototypePage() {
   const { data: journal } = useJournal(undefined)
   const [filter, setFilter] = useState<Filter>('all')
   const [showDone, setShowDone] = useState(false)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(() => params.get('sel'))
   const [tick, setTick] = useState(0)
   useEffect(() => {
     const id = window.setInterval(() => setTick((value) => value + 1), 20_000)
@@ -103,12 +107,13 @@ export function TravailPrototypePage() {
   const write = useParamWriter()
   const ctx: Ctx = {
     tick,
+    statusOf,
     selected,
     select: setSelected,
     askText: (item) => {
       if (item.kind === 'session') return item.request ? requestSummary(item.request, t) : item.tone === 'broken' ? 'la session est en erreur' : 'attend ta réponse'
       if (item.kind === 'light') return item.tone === 'review-pr' ? `PR #${item.number} à relire` : `#${item.number} à vérifier`
-      return 'jalon à traiter'
+      return 'à traiter'
     },
     openSheet: (node) => {
       if (node.card) write((p) => withPortfolioSheet(p, { projectId: node.project.id, number: node.card!.number }))
@@ -521,7 +526,8 @@ function Detail({ node, index, journal, ctx, onClose }: { node: TaskNode; index:
   const trail = ancestorsOf(node.key, index.parentOf)
   const events = eventsOf(node, journal)
   const pilot = fakePilot(node, ctx.tick)
-  const blocks = node.card?.blocks ?? []
+  const parentEntry = index.parentOf.get(node.key) ?? null
+  const parentCard = parentEntry?.card ? parentEntry : null
   const waves = new Map<number, TaskNode[]>()
   for (const child of node.children) waves.set(child.wave, [...(waves.get(child.wave) ?? []), child])
   const h = 'mb-1.5 text-meta font-medium tracking-wide text-ink-faint uppercase'
@@ -550,12 +556,11 @@ function Detail({ node, index, journal, ctx, onClose }: { node: TaskNode; index:
         </div>
         <div className="mt-2 flex items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></div>
         {node.objective ? <p className="mt-3 text-sm text-ink-soft">{node.objective}</p> : null}
-        <div className="mt-3 flex gap-2">
-          {node.card ? <Button size="sm" icon={<ExternalLink size={14} />} onClick={() => ctx.openSheet(node)}>Fiche complète</Button> : null}
-          {node.live[0] ? (
+        {node.live[0] ? (
+          <div className="mt-3">
             <Button size="sm" variant="ghost" icon={<MessageSquare size={14} />} onClick={() => navigate(conversationPath({ id: node.live[0]!.id, projectId: node.project.id }))}>Conversation</Button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </header>
 
       {node.asks.length ? (
@@ -565,16 +570,11 @@ function Detail({ node, index, journal, ctx, onClose }: { node: TaskNode; index:
         </section>
       ) : null}
 
-      {pilot || node.live.length ? (
+      {pilot || node.live.length || parentCard ? (
         <section>
           <div className={h}>Qui travaille</div>
           <div className="flex flex-col gap-1.5">
-            {pilot ? (
-              <div className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-sm">
-                <div className="flex items-center gap-1.5 font-medium">Pilote <Factice /></div>
-                <div className="text-xs text-ink-soft">{pilot}</div>
-              </div>
-            ) : null}
+            <PilotBox node={node} parent={parentCard} ctx={ctx} fake={pilot} />
             {node.live.map((session) => (
               <button
                 key={session.id}
@@ -617,25 +617,19 @@ function Detail({ node, index, journal, ctx, onClose }: { node: TaskNode; index:
         </section>
       ) : null}
 
-      {node.subtasks.length ? (
-        <section>
-          <div className={h}>Sous-tâches ({node.subtasks.filter((task) => task.checked).length}/{node.subtasks.length})</div>
-          <ul className="flex flex-col gap-0.5 text-sm">
-            {node.subtasks.map((task, i) => (
-              <li key={i} className={cx('flex gap-2', task.checked && 'text-ink-faint line-through')}>
-                <input type="checkbox" checked={task.checked} readOnly className="mt-1" />
-                <span>{task.text}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {node.waitingOn.length || blocks.length ? (
-        <section>
-          <div className={h}>Dépendances</div>
-          {node.waitingOn.length ? <div className="text-sm">Attend {node.waitingOn.map((link) => `#${link.number} ${link.title}`).join(', ')}</div> : null}
-          {blocks.length ? <div className="text-sm text-ink-soft">Débloquera {blocks.map((link) => `#${link.number}`).join(', ')}</div> : null}
+      {node.card ? (
+        <section className="rounded-lg border border-line bg-canvas">
+          <CardRefContext.Provider value={node.project.id}>
+            <CardDetail
+              key={node.card.id}
+              card={node.card}
+              projectId={node.project.id}
+              onSelectCard={(number) => {
+                const found = [...index.byKey.values()].find((entry) => entry.project.id === node.project.id && entry.card?.number === number)
+                if (found) ctx.select(found.key)
+              }}
+            />
+          </CardRefContext.Provider>
         </section>
       ) : null}
 
@@ -666,6 +660,36 @@ function Detail({ node, index, journal, ctx, onClose }: { node: TaskNode; index:
           <div><div className="font-semibold tabular-nums">{node.costUsd.toFixed(2)} $</div><div className="text-xs text-ink-faint">coût</div></div>
         </div>
       </section>
+    </div>
+  )
+}
+
+/** La pilote : la session la plus active de la carte elle-même (si elle a des enfants) ou de sa parente. */
+function PilotBox({ node, parent, ctx, fake }: { node: TaskNode; parent: TaskNode | null; ctx: Ctx; fake: string | null }) {
+  const navigate = useNavigate()
+  const owner = node.card && node.children.length ? node : parent
+  if (!owner?.card) return null
+  const lead = leadSession(sheetSessions(owner.card), ctx.statusOf)
+  const status = lead ? ctx.statusOf(lead) : null
+  const mine = owner === node
+  return (
+    <div className="rounded-md border border-accent/40 bg-accent-wash/40 px-2.5 py-1.5 text-sm">
+      <div className="flex items-center gap-1.5 font-medium">
+        {mine ? 'Pilote de cette carte' : <>Pilote de <span className="truncate">#{owner.card.number} {owner.title}</span></>}
+        {lead ? null : <Factice />}
+      </div>
+      {lead ? (
+        <button type="button" onClick={() => navigate(conversationPath({ id: lead.id, projectId: owner.project.id }))} className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-ink-soft hover:text-ink">
+          <AgentIcon agent={lead.agent} size={11} decorative />
+          <span className="truncate">{lead.title}</span>
+          <span className={cx('shrink-0', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : 'text-ink-faint')}>
+            {status === 'awaiting_input' ? 't’attend' : status === 'running' ? 'travaille' : 'au repos'}
+          </span>
+          <span className="shrink-0">→ ouvrir</span>
+        </button>
+      ) : (
+        <div className="text-xs text-ink-soft">{fake ?? 'pas encore de session pilote'}</div>
+      )}
     </div>
   )
 }

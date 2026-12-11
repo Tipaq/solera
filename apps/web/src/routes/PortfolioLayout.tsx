@@ -1,16 +1,12 @@
-import { FlaskConical, Flag, FolderKanban, Layers, Plus, SquareKanban, Target, Zap } from 'lucide-react'
-import { useMemo } from 'react'
+import { FlaskConical, FolderKanban, Layers, Plus, Target, Zap } from 'lucide-react'
 import { Outlet, useNavigate } from 'react-router-dom'
 import { Button } from '@solera/ui'
 import { PortfolioCardSheetHost } from '../components/cards/PortfolioCardSheetHost'
 import { PlaceShell, type PlaceTab } from '../components/places/PlaceShell'
 import { actionsTabBadge } from '../lib/actions-tab'
 import { useActionsStatus } from '../lib/automations-query'
-import { useAllCards } from '../lib/cards'
 import { useTranslate, pluralOf } from '../lib/i18n'
-import { openLeafCount } from '../lib/place'
 import { usePortfolioAskingCount } from '../lib/portfolio'
-import { useProjects } from '../lib/projects'
 import { openSettings } from '../lib/settings-dialog'
 
 /**
@@ -34,10 +30,6 @@ export function PortfolioLayout() {
   const navigate = useNavigate()
   const t = useTranslate()
 
-  const { data: projects } = useProjects()
-  const visible = useMemo(() => (projects ?? []).filter((project) => !project.archivedAt), [projects])
-  const { cards } = useAllCards(visible)
-  const open = openLeafCount(cards)
   const asking = usePortfolioAskingCount()
   const actions = actionsTabBadge(useActionsStatus(null))
 
@@ -51,14 +43,7 @@ export function PortfolioLayout() {
       tone: 'caution',
       countTitle: t(`place.count.asking.${pluralOf(asking)}`, { count: asking }),
     },
-    {
-      to: '/projects/board',
-      label: t('project.board.title'),
-      icon: <SquareKanban size={15} />,
-      count: open,
-      countTitle: t(`place.count.openCards.${pluralOf(open)}`, { count: open }),
-    },
-    { to: '/projects/timeline', label: t('project.view.timeline'), icon: <Flag size={15} /> },
+    // PROTOTYPE JETABLE (#352) : Tableau et Jalons sont absorbés par Travail (Q8).
     // PROTOTYPE JETABLE (#352).
     { to: '/projects/prototype', label: 'Prototype', icon: <FlaskConical size={15} /> },
     {
