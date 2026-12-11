@@ -8,10 +8,17 @@ import { AgentIcon } from '../../components/AgentIcon'
 import { Markdown } from '../../components/chat/Markdown'
 import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { CardSheetHost } from '../../components/cards/CardSheetHost'
+import { CardAttachments } from '../../components/board/CardAttachments'
+import { CardBlocks } from '../../components/board/CardBlocks'
+import { CardLinkList } from '../../components/board/CardDetail'
+import { CardEditor } from '../../components/board/CardEditor'
+import { CardChildren, CardDue, CardParent } from '../../components/board/CardMeta'
+import { CardDuplicateOf, CardRelated } from '../../components/board/CardRelations'
+import { CardRefContext } from '../../lib/card-refs'
+import { formatDay } from '../../lib/format'
 import { PrBadge } from '../../components/project/PrBadge'
 import { ProjectPip } from '../../components/places/ProjectPip'
-import { useParamWriter } from '../../lib/address'
-import { leadSession, sheetSessions, withSheet } from '../../lib/card-sheet'
+import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
 import { useAllCards, useCardNotes, useDeleteCard, useMoveCard, useToggleSubtask, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
@@ -670,7 +677,6 @@ function NoteList({ notes }: { notes: { id: string; body: string; createdAt: num
 
 function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
-  const write = useParamWriter()
   const [params, setParams] = useSearchParams()
   const variant: CardVariant = (['1', '2', '3', '4'] as const).find((key) => key === params.get('variante')) ?? '1'
   const setVariant = (next: CardVariant) => {
@@ -686,6 +692,11 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(node.title)
   const [asksOpen, setAsksOpen] = useState(false)
+  const [draft, setDraft] = useState<{ title: string; description: string } | null>(null)
+  const saveDraft = () => {
+    if (!draft) return
+    update.mutate({ id: card.id, title: draft.title.trim() || card.title, description: draft.description }, { onSuccess: () => setDraft(null) })
+  }
   const parentCard = node.children.length > 0
   const [pane, setPane] = useState<Pane>('graph')
   const trail = ancestorsOf(node.key, data.index.parentOf)
@@ -747,7 +758,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </Button>
       )}
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
-        <MenuItem icon={<Pencil size={14} />} onSelect={() => write((p) => withSheet(p, card.number))}>Modifier</MenuItem>
+        <MenuItem icon={<Pencil size={14} />} onSelect={() => setDraft({ title: card.title, description: card.description })}>Modifier</MenuItem>
         <MenuItem
           icon={<Trash2 size={14} />}
           tone="critical"
@@ -840,36 +851,50 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     const found = [...data.index.byKey.values()].find((entry) => entry.project.id === node.project.id && entry.card?.number === number)
     return found ? viewOf(found) : null
   }
-  const linkList = (links: { id: string; number: number; title: string }[]) => (
-    <span className="flex flex-col">
-      {links.map((link) => {
-        const to = findCardLink(link.number)
-        return to ? <Link key={link.id} to={to} className="truncate hover:text-ink hover:underline">#{link.number} {link.title}</Link> : <span key={link.id} className="truncate">#{link.number} {link.title}</span>
-      })}
-    </span>
-  )
+  const selectCard = (number: number) => {
+    const to = findCardLink(number)
+    if (to) navigate(to)
+  }
   const infoRow = (label: string, value: ReactNode) => (
     <>
-      <dt className="pt-0.5 text-xs text-ink-faint">{label}</dt>
+      <dt className="pt-1 text-xs text-ink-faint">{label}</dt>
       <dd className="min-w-0 text-sm text-ink-soft">{value}</dd>
     </>
   )
+  // Les champs de la fiche, les vrais composants : chacun s'édite sur place.
   const infos = (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-4">
       <h2 className="text-sm font-semibold text-ink">Infos</h2>
-      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-2">
-        {infoRow('Avancement', <span className="flex items-center gap-2"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
-        {infoRow('État', stateMenu)}
-        {infoRow('Parente', parent?.card ? <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link> : '—')}
-        {infoRow('Échéance', node.dueAt ? <DueText node={node} /> : '—')}
-        {node.pr ? infoRow('PR', <PrBadge pr={node.pr} linked />) : null}
-        {node.waitingOn.length ? infoRow('Attend', linkList(node.waitingOn)) : null}
-        {card.blocks.length ? infoRow('Débloque', linkList(card.blocks)) : null}
-        {infoRow('Jetons, temps', <span className="text-xs">{usageText(node, data)}</span>)}
-      </dl>
+      <CardRefContext.Provider value={node.project.id}>
+        <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
+          {infoRow('Avancement', <span className="flex items-center gap-2 pt-1"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
+          {infoRow('État', stateMenu)}
+          {infoRow('Parente', <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} />)}
+          {infoRow('Échéance', <CardDue card={card} projectId={node.project.id} />)}
+          {infoRow('Doublon de', <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} />)}
+          {node.pr ? infoRow('PR', <span className="pt-0.5 inline-block"><PrBadge pr={node.pr} linked /></span>) : null}
+          {infoRow('Jetons, temps', <span className="pt-1 inline-block text-xs">{usageText(node, data)}</span>)}
+        </dl>
+        <CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} />
+        <CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} />
+        <CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} />
+        <CardLinkList title="Cite" links={card.references} onSelect={selectCard} />
+        <CardLinkList title="Référencée par" links={card.referencedBy} onSelect={selectCard} />
+        <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} />
+        <p className="text-meta text-ink-faint">Créée par {card.createdByName} · {formatDay(card.createdAt)}</p>
+      </CardRefContext.Provider>
     </section>
   )
-  const descriptionText = (
+  const editor = draft ? (
+    <section className="flex flex-col gap-3 rounded-lg border border-accent/40 p-3">
+      <CardEditor title={draft.title} description={draft.description} onChange={setDraft} />
+      <div className="flex items-center justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>Annuler</Button>
+        <Button size="sm" variant="secondary" disabled={update.isPending || !draft.title.trim()} onClick={saveDraft}>{update.isPending ? 'Enregistrement…' : 'Enregistrer'}</Button>
+      </div>
+    </section>
+  ) : null
+  const descriptionText = editor ?? (
     stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>
   )
   const notesBlock = (

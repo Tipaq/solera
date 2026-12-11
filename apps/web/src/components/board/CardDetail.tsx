@@ -476,7 +476,7 @@ function Property({ icon, label, children }: { icon: ReactNode; label: string; c
   )
 }
 
-function CardLinkList({
+export function CardLinkList({
   title,
   links,
   onSelect,
