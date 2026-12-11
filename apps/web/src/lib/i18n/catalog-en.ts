@@ -5255,6 +5255,7 @@ export const en = {
   'error.confinement_macos_too_old': "Confinement needs macOS 14 or later.",
   'error.confinement_seatbelt_nested': "Solera already runs inside a macOS sandbox, and macOS refuses to nest them. Restart Solera outside any sandbox.",
   'error.confinement_subfolder': "A confined session cannot run in a subfolder of a git repository: open the project at the repository root, or in a worktree.",
+  'error.confinement_run_later_link': "{path} is a symbolic link in this folder: a confined session cannot stop it from being replaced with something the host would run later. Replace the link with the folder or file itself.",
   'error.confinement_failed': "Confinement could not start: {detail}",
   'error.confinement_agent_unsupported': "{agent} cannot run confined yet: it has no account isolated from your home.",
   'error.confinement_account_required': "A confined session needs one of your Solera accounts: the host's CLI login stays hidden from it. Pick an account for this session.",

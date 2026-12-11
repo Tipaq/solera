@@ -80,7 +80,7 @@ function installCommand(): string {
 /** Ce que dit l'échec de l'essai de bwrap, d'après son message. */
 export function bwrapProbeFailure(stderr: string, apparmorRestricted: boolean): Unavailable {
   // Avant 0.8, bwrap ne connaît pas `--disable-userns` : refusé plutôt que lancé sans.
-  if (/disable-userns/iu.test(stderr)) return { code: 'confinement_bwrap_too_old', fix: installCommand(), detail: stderr }
+  if (/unknown option.*--disable-userns/iu.test(stderr)) return { code: 'confinement_bwrap_too_old', fix: installCommand(), detail: stderr }
   // Le profil AppArmor ne sert que si c'est AppArmor qui refuse : un noyau où les
   // espaces de noms sont coupés autrement (`unprivileged_userns_clone`,
   // `max_user_namespaces`) tombe dans le cas général, avec ce que bwrap a dit.
@@ -126,9 +126,9 @@ export function anchorArgs(writable: readonly string[], protectedPaths: readonly
  * propre chemin, puis les fichiers de contrôle de git remontés en lecture seule par-dessus.
  *
  * `--die-with-parent` : tuer le bwrap extérieur, ou le serveur, tue tout l'espace de PID,
- * y compris ce que l'agent a détaché. Le réseau reste partagé (`BWRAP_NAMESPACE_ARGS`). Un pseudo-terminal garde
- * sa session : `--new-session` lui retirerait son terminal de contrôle, et il n'a
- * personne d'autre à qui injecter des frappes.
+ * y compris ce que l'agent a détaché. Le réseau reste partagé (`BWRAP_NAMESPACE_ARGS`).
+ * Un pseudo-terminal garde sa session : `--new-session` lui retirerait son terminal de
+ * contrôle, et il n'a personne d'autre à qui injecter des frappes.
  */
 function bwrapArgs(plan: ConfinementPlan, dirs: PrivateDirs, launch: Launch, extraReadable: readonly string[]): string[] {
   const writable = plan.writable

@@ -115,6 +115,27 @@ test('exécutés plus tard : protégés, posés vides quand ils manquent, retir�
   assert.equal(await readFile(join(worktree, '.vscode', 'tasks.json'), 'utf8'), '{}')
 })
 
+test('exécutés plus tard : un lien symbolique refusé, l’emplacement d’un serveur mort repris', async (t) => {
+  const { worktree } = await repoWithWorktree(t)
+  await symlink(join(worktree, 'ailleurs'), join(worktree, '.claude'))
+  assert.throws(() => terminalScope(worktree), (err: unknown) =>
+    err instanceof EnvironmentUnavailableError && err.code === 'confinement_run_later_link')
+  await rm(join(worktree, '.claude'))
+
+  // Laissés par un serveur mort : un dossier `.mcp.json` ne peut être qu'à nous, un
+  // `.vscode` vide peut être à l'utilisateur.
+  await mkdir(join(worktree, '.mcp.json'))
+  await mkdir(join(worktree, '.vscode'))
+  const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
+  const plan = environment.planFor('/usr/bin')
+  assert.ok(plan.placeholders.includes(join(worktree, '.mcp.json')))
+  assert.ok(!plan.placeholders.includes(join(worktree, '.vscode')))
+  assert.ok(plan.protected.includes(join(worktree, '.vscode')))
+  await environment.close()
+  assert.equal(existsSync(join(worktree, '.mcp.json')), false)
+  assert.equal(existsSync(join(worktree, '.vscode')), true)
+})
+
 test('hors dépôt : le `.git` vide est tenu par chaque confinement ouvert', async (t) => {
   const loose = await realpath(await mkdtemp(join(tmpdir(), 'solera-loose-')))
   t.after(() => rm(loose, { recursive: true, force: true }))
@@ -127,6 +148,13 @@ test('hors dépôt : le `.git` vide est tenu par chaque confinement ouvert', asy
   await first.close()
   assert.ok(existsSync(join(loose, '.git')), 'fermer deux fois ne le relâche pas deux fois')
   await second.close()
+  assert.equal(existsSync(join(loose, '.git')), false)
+
+  // Celui d'un serveur mort est repris, et part avec le confinement suivant.
+  await writeFile(join(loose, '.git'), '')
+  const third = new ConfinedEnvironment(bwrapBackend, terminalScope(loose))
+  assert.ok(third.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
+  await third.close()
   assert.equal(existsSync(join(loose, '.git')), false)
 })
 
