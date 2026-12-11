@@ -34,7 +34,7 @@ import { codeSessionOf } from '../../lib/code-data'
 import { useJournal } from '../../lib/journal'
 import { usePortfolioActiveMilestones } from '../../lib/milestones'
 import { projectSummaries } from '../../lib/portfolio-overview'
-import { CountLabel, DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
+import { DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
  * PROTOTYPE JETABLE (#352), v7 — la vue globale (`/cartes`, `/cartes/:projet`) et la
