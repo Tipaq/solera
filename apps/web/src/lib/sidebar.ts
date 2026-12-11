@@ -61,7 +61,12 @@ export function restoreSidebarWidth(sidebar: HTMLElement): void {
  * Une liste verticale et non une rangée d'onglets — trois tiennent dans 17 rem, pas
  * quatre, et il en viendra d'autres (`Planifiées` n'existait pas au premier tour).
  */
-export const PLACES = ['threads', 'projects', 'knowledge', 'planned'] as const
+// PROTOTYPE JETABLE (#352) : `cards`, l'arbre des cartes, proposé en option.
+export const PLACES = ['threads', 'projects', 'cards', 'knowledge', 'planned'] as const
+
+/** PROTOTYPE JETABLE (#352) : choisir *Cartes* le retient, et la navigation le garde. */
+const CARDS_KEY = 'solera.proto352.cards'
+const prefersCards = () => typeof localStorage !== 'undefined' && localStorage.getItem(CARDS_KEY) === '1'
 export type Place = (typeof PLACES)[number]
 
 /**
@@ -73,6 +78,7 @@ export type Place = (typeof PLACES)[number]
 export function placeOfPath(pathname: string): Place | null {
   if (pathname.startsWith('/vault')) return 'knowledge'
   if (pathname.startsWith('/schedules')) return 'planned'
+  if (prefersCards() && (pathname.startsWith('/p/') || pathname.startsWith('/c/') || pathname.startsWith('/projects'))) return 'cards'
   if (pathname.startsWith('/p/') || pathname.startsWith('/projects')) return 'projects'
   // `/sessions` est la page de *Fils* : toutes les conversations, là où la colonne
   // s'arrête aux plus récentes.
@@ -130,6 +136,8 @@ export function useSidebarPlace(): Place {
  * rien à corriger, et un `override` posé pour rien survivrait à la navigation d'après.
  */
 export function setSidebarPlace(next: Place): void {
+  if (next === 'cards') localStorage.setItem(CARDS_KEY, '1')
+  else if (next === 'projects' || next === 'threads') localStorage.removeItem(CARDS_KEY)
   const value = next === derived ? null : next
   if (value === override) return
   override = value

@@ -5011,6 +5011,7 @@ export const fr: Catalog = {
   'shell.place.threads': 'Fils',
   'shell.place.projects': 'Projets',
   'shell.place.knowledge': 'Savoir',
+  'shell.place.cards': 'Cartes',
   'shell.place.planned': 'Planifiées',
   // Le raccourci de la ligne *Projets*. Il ne redit pas « Nouveau projet… » comme la
   // ligne du bas : deux liens de même nom vers la même page, dans la même colonne, se

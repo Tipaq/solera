@@ -5018,6 +5018,7 @@ export const en = {
   'shell.place.threads': 'Threads',
   'shell.place.projects': 'Projects',
   'shell.place.knowledge': 'Knowledge',
+  'shell.place.cards': 'Cards',
   'shell.place.planned': 'Scheduled',
   'shell.places.newProject': 'Create a project',
   'shell.conversation.new': 'New conversation',

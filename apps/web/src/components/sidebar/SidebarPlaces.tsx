@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, CalendarClock, MessagesSquare, SquareKanban, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BookOpen, CalendarClock, ListTree, MessagesSquare, SquareKanban, type LucideIcon } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { MessageKey } from '../../lib/i18n'
 import { useTranslate } from '../../lib/i18n'
@@ -49,6 +49,7 @@ export interface PlaceSpec {
 export const PLACE_ICONS: Record<Place, LucideIcon> = {
   threads: MessagesSquare,
   projects: SquareKanban,
+  cards: ListTree,
   knowledge: BookOpen,
   planned: CalendarClock,
 }
@@ -56,6 +57,7 @@ export const PLACE_ICONS: Record<Place, LucideIcon> = {
 export const PLACE_LABELS: Record<Place, MessageKey> = {
   threads: 'shell.place.threads',
   projects: 'shell.place.projects',
+  cards: 'shell.place.cards',
   knowledge: 'shell.place.knowledge',
   planned: 'shell.place.planned',
 }
