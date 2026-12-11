@@ -13,7 +13,7 @@ import { ProjectPip } from '../../components/places/ProjectPip'
 import { useParamWriter } from '../../lib/address'
 import { leadSession, sheetSessions, withSheet } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
-import { useAllCards, useCardNotes, useDeleteCard, useMoveCard, useUpdateCard } from '../../lib/cards'
+import { useAllCards, useCardNotes, useDeleteCard, useMoveCard, useToggleSubtask, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
@@ -581,6 +581,86 @@ function edgeOf(entry: TaskNode, data: Data): string {
 
 const sessionDot = (state: string | null) => (state === 'awaiting_input' ? 'bg-caution' : state === 'running' ? 'animate-pulse bg-accent' : state === 'error' ? 'bg-critical' : 'bg-line-strong')
 
+/** La description sans ses cases : elles sont montrées en graphe au-dessus. */
+function stripTasks(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !/^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+/.test(line) && !/^#{1,6}\s*sous-t[âa]ches\s*$/i.test(line.trim()))
+    .join('\n')
+}
+
+/**
+ * Les sous-tâches d'une carte seule, dessinées comme les sous-cartes d'une carte mère :
+ * des nœuds dans l'ordre, reliés par une flèche. On coche d'un clic.
+ */
+function SubtaskFlow({ node }: { node: TaskNode }) {
+  const toggle = useToggleSubtask(node.project.id, node.card!.id)
+  if (!node.subtasks.length) return null
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-semibold text-ink">Sous-tâches <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>
+      <div className="flex flex-wrap items-stretch gap-y-3">
+        {node.subtasks.map((task, i) => (
+          <div key={task.index} className="flex items-center">
+            <button
+              type="button"
+              onClick={() => toggle.mutate({ index: task.index, checked: !task.checked, label: task.text })}
+              className={cx(
+                'flex h-[76px] w-52 flex-col justify-between gap-1 rounded-lg border border-line bg-canvas px-2.5 py-2 text-left transition hover:border-line-strong',
+                task.checked && 'bg-surface/50 opacity-60',
+              )}
+            >
+              <span className="line-clamp-2 text-[13px] leading-snug text-ink">{task.text}</span>
+              <span className={cx('flex items-center gap-1.5 text-xs', task.checked ? 'text-positive' : 'text-ink-faint')}>
+                <span className={cx('flex size-3.5 items-center justify-center rounded border', task.checked ? 'border-positive bg-positive text-canvas' : 'border-line-strong')}>{task.checked ? '✓' : ''}</span>
+                {task.checked ? 'faite' : 'à faire'}
+              </span>
+            </button>
+            {i < node.subtasks.length - 1 ? <span aria-hidden className="px-1.5 text-ink-faint">→</span> : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** Les notes, chacune repliable : l'en-tête et la première ligne, le reste au clic. */
+function NoteList({ notes }: { notes: { id: string; body: string; createdAt: number; author: { kind: string; conversationTitle?: string } }[] }) {
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  if (!notes.length) return <EmptyLine className="px-0">Pas encore de note.</EmptyLine>
+  return (
+    <div className="flex flex-col gap-1.5">
+      {notes.slice().reverse().map((note) => {
+        const isOpen = open.has(note.id)
+        const first = note.body.split('\n').find((line) => line.trim()) ?? ''
+        return (
+          <article key={note.id} className="rounded-lg border border-line bg-surface/50">
+            <button
+              type="button"
+              onClick={() => setOpen((current) => {
+                const next = new Set(current)
+                if (next.has(note.id)) next.delete(note.id)
+                else next.add(note.id)
+                return next
+              })}
+              className="flex w-full min-w-0 items-start gap-2 px-3 py-2 text-left"
+            >
+              {isOpen ? <ChevronDown size={13} className="mt-0.5 shrink-0 text-ink-faint" /> : <ChevronRight size={13} className="mt-0.5 shrink-0 text-ink-faint" />}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-xs text-ink-faint">
+                  {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                </span>
+                {isOpen ? null : <span className="truncate text-sm text-ink-soft">{first.replace(/[*`#>]/g, '')}</span>}
+              </span>
+            </button>
+            {isOpen ? <div className="px-3 pb-2 pl-8 text-sm text-ink-soft"><Markdown text={note.body} /></div> : null}
+          </article>
+        )
+      })}
+    </div>
+  )
+}
+
 function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
   const write = useParamWriter()
@@ -750,22 +830,19 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     />
   )
 
+  const descriptionText = (
+    stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>
+  )
+  const notesBlock = (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-semibold text-ink">Notes <span className="font-normal text-ink-faint">{notes?.length ?? 0}</span></h2>
+      <NoteList notes={notes ?? []} />
+    </section>
+  )
   const description = (
     <div className="flex flex-col gap-6">
-      {card.description.trim() ? <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
-      {notes?.length ? (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-semibold text-ink">Notes <span className="font-normal text-ink-faint">{notes.length}</span></h2>
-          {notes.slice().reverse().map((note) => (
-            <article key={note.id} className="rounded-lg border border-line bg-surface/50 px-3 py-2">
-              <div className="mb-1 text-xs text-ink-faint">
-                {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-              </div>
-              <div className="text-sm text-ink-soft"><Markdown text={note.body} /></div>
-            </article>
-          ))}
-        </section>
-      ) : null}
+      {descriptionText}
+      {notesBlock}
     </div>
   )
 
@@ -843,7 +920,18 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const header = variant === '3' ? compactHeader : variant === '4' ? ringHeader : shellHeader
   let body: ReactNode
   if (!parentCard) {
-    body = <div className="max-w-4xl px-6 py-4">{description}</div>
+    body = (
+      <div className="flex flex-col gap-6 px-6 py-4">
+        <SubtaskFlow node={node} />
+        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <section className="flex min-w-0 flex-col gap-2">
+            <h2 className="text-sm font-semibold text-ink">Description</h2>
+            {descriptionText}
+          </section>
+          {notesBlock}
+        </div>
+      </div>
+    )
   } else if (sidePanel) {
     body = (
       <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_26rem]">
@@ -855,7 +943,16 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       </div>
     )
   } else {
-    body = <div className="px-6 py-4">{pane === 'graph' ? graph : <div className="max-w-4xl">{description}</div>}</div>
+    body = (
+      <div className="px-6 py-4">
+        {pane === 'graph' ? graph : (
+          <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <section className="flex min-w-0 flex-col gap-2">{descriptionText}</section>
+            {notesBlock}
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (

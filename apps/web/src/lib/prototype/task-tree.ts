@@ -44,7 +44,7 @@ export interface TaskNode {
   waitingOn: CardLinkDto[]
   pr: ProjectPullRequestDto | null
   objective: string | null
-  subtasks: { text: string; checked: boolean }[]
+  subtasks: { text: string; checked: boolean; index: number }[]
   costUsd: number
   startedAt: number | null
 }
@@ -127,7 +127,7 @@ export function buildTaskTree({ projects, cards, inbox, statusOf, pullRequests, 
     const ownSessions = card.conversations.filter((entry) => entry.archivedAt === null)
     const ownLive = liveSessions(card, statusOf).map((session) => ({ ...session, status: statusOf(session) }))
     const ownAsks = asksOf(inbox, card.projectId, card.number)
-    const subtasks = parseSubtasks(card.description).map((task) => ({ text: task.label, checked: task.checked }))
+    const subtasks = parseSubtasks(card.description).map((task) => ({ text: task.label, checked: task.checked, index: task.index }))
     const common = {
       key: card.id, project: card.project, card, title: card.title, late: isLate(card, now), dueAt: card.dueAt, wave: 0,
       waitingOn: card.blockedBy.filter(isOpen), pr: prOf(card), objective: objectiveOf(card.description), subtasks,
