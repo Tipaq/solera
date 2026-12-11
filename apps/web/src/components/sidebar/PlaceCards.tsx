@@ -138,7 +138,7 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
         <div
           className={cx(
             'group/card flex h-8 items-center gap-1.5 rounded-md pr-2 text-sm transition-colors pointer-coarse:h-11',
-            here ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-surface-high hover:text-ink',
+            here ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-accent-wash/60 hover:text-ink',
           )}
           style={{ paddingLeft: `${depth * 12 + 4}px` }}
         >
@@ -161,7 +161,7 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
   }
 
   const projectRow = (root: { key: string; project: ProjectDto }, dots: ReactNode, opened: boolean) => (
-    <div className="group/project flex h-9 items-center gap-1.5 rounded-md pr-1 text-sm font-medium text-ink hover:bg-surface-high pointer-coarse:h-11">
+    <div className="group/project flex h-9 items-center gap-1.5 rounded-md pr-1 text-sm font-medium text-ink hover:bg-accent-wash/60 pointer-coarse:h-11">
       <button type="button" onClick={() => toggle(root.key, opened)} className="flex size-4 shrink-0 items-center justify-center text-ink-faint" aria-label={opened ? 'Replier' : 'Déplier'}>
         {opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>

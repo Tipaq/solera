@@ -162,7 +162,7 @@ function AskLine({ item, data }: { item: InboxItem; data: Data }) {
   const describe = useAskDescribe(data)
   const { text, actions } = describe(item)
   return (
-    <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1">
+    <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent-wash/40">
       <span className="min-w-0 flex-1 text-sm text-ink-soft">{text}</span>
       {actions.map((action) => <Button key={action.label} size="sm" variant="ghost" onClick={action.run}>{action.label}</Button>)}
     </li>
@@ -284,7 +284,7 @@ function ProjectsHome({ data }: { data: Data }) {
             <ul className="flex flex-col gap-1.5">
               {moving.map(({ node, session }) => (
                 <li key={session.id}>
-                  <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:border-accent/50 hover:bg-accent-wash/30">
+                  <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:bg-accent-wash/50">
                     <ProjectPip project={node.project} plain className="shrink-0 text-xs text-ink-faint" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{session.title}</span>
                     <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', session.status === 'awaiting_input' ? 'bg-caution/15 text-caution' : 'bg-accent/15 text-accent')}>{session.status === 'awaiting_input' ? 't’attend' : 'travaille'}</span>
@@ -420,7 +420,7 @@ function ChantierRows({ nodes, data, statusLine }: { nodes: TaskNode[]; data: Da
           role="button"
           tabIndex={0}
           onClick={() => navigate(viewOf(node))}
-          className={cx('group/row flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 transition hover:border-line-strong', edgeOf(node, data), node.state === 'done' && 'opacity-60')}
+          className={cx('group/row flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 transition hover:bg-accent-wash/50', edgeOf(node, data), node.state === 'done' && 'opacity-60')}
           style={{ marginLeft: depth * 20, paddingLeft: 12 }}
         >
           <span className="flex min-w-0 flex-1 flex-col">
@@ -617,7 +617,7 @@ function SubtaskFlow({ node }: { node: TaskNode }) {
       </h2>
       <ul className="grid gap-x-6 gap-y-0.5 md:grid-cols-2">
         {node.subtasks.map((task) => (
-          <li key={task.index} className="group/task flex items-start gap-2 rounded px-1 py-1">
+          <li key={task.index} className="group/task flex items-start gap-2 rounded px-1 py-1 hover:bg-accent-wash/40">
             <input
               type="checkbox"
               checked={task.checked}
@@ -794,7 +794,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       className="min-w-0 flex-1 rounded border border-accent/50 bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none"
     />
   ) : (
-    <button type="button" title="Cliquer pour renommer" onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:text-ink-soft">
+    <button type="button" title="Cliquer pour renommer" onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-accent-wash/50">
       <span className="truncate">{node.title}</span>
       <span className="font-normal text-ink-faint">#{card.number}</span>
     </button>
@@ -864,7 +864,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             onBlur={() => view.onHover(null)}
             onClick={() => navigate(viewOf(entry))}
             className={cx(
-              'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
+              'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:bg-accent-wash/50',
               edgeOf(entry, data),
               entry.state === 'done' && 'bg-surface/50 opacity-60',
               view.lit && 'ring-2 ring-accent/40',
@@ -897,7 +897,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
                 <Link
                   to={conversationPath({ id: session.id, projectId: node.project.id })}
                   title="Ouvrir la conversation"
-                  className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:border-accent/50 hover:bg-accent-wash/30"
+                  className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:bg-accent-wash/50"
                 >
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{session.title}</span>
                   <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', tone)}>{label}</span>
@@ -987,7 +987,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     </div>
   ) : null
   const descriptionText = editor ?? (
-    <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:ring-1 hover:ring-line">
+    <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-accent-wash/40">
       {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
     </div>
   )
