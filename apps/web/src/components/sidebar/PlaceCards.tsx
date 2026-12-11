@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Layers, Plus, Settings, Square, Zap } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, Layers, Plus, Settings, Zap } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
@@ -151,7 +151,7 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
             {opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
           <button type="button" onClick={() => openCard(node)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-            <span className="flex size-4 shrink-0 items-center justify-center text-ink-faint">{expandable ? <Layers size={13} /> : <Square size={11} />}</span>
+            <span className="flex size-4 shrink-0 items-center justify-center text-ink-faint">{expandable ? <Layers size={13} /> : <FileText size={12} />}</span>
             <span className="truncate">{node.title}</span>
           </button>
           <Dots node={node} />

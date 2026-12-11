@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, Layers, Square, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, FileText, Layers, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, cx } from '@solera/ui'
@@ -444,7 +444,7 @@ function ChantierRows({ nodes, data, statusLine }: { nodes: TaskNode[]; data: Da
               </button>
             ) : <span className="size-5" />}
             <span title={expandable ? `Carte mère · ${node.children.length} sous-cartes` : 'Carte'} className="flex size-5 items-center justify-center text-ink-faint">
-              {expandable ? <Layers size={15} /> : <Square size={13} />}
+              {expandable ? <Layers size={15} /> : <FileText size={14} />}
             </span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
