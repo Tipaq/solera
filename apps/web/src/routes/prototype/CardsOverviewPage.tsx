@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, FileText, MessageSquare, MoreHorizontal, Network, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import type { CardConversationDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto } from '@solera/protocol'
 import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, SegmentedControl, TabCount, cx, tabItemClass } from '@solera/ui'
 import { HeaderBand } from '../../components/HeaderBand'
 import { AgentIcon } from '../../components/AgentIcon'
@@ -571,12 +571,12 @@ const CARD_VARIANTS: Record<CardVariant, string> = { '1': 'Coque projet · ongle
 
 /** Le bord d'une carte du graphe ne se colore que pour ce qui compte : t'attend, travaille, en erreur. */
 function edgeOf(entry: TaskNode, data: Data): string {
-  if (entry.asks.length) return 'border-l-caution'
+  if (entry.asks.length) return 'border-l-4 border-l-caution'
   const session = entry.card ? leadSession(sheetSessions(entry.card), data.statusOf) : undefined
   const status = session ? data.statusOf(session) : null
-  if (status === 'error') return 'border-l-critical'
-  if (status === 'running') return 'border-l-accent'
-  return 'border-l-transparent'
+  if (status === 'error') return 'border-l-4 border-l-critical'
+  if (status === 'running') return 'border-l-4 border-l-accent'
+  return ''
 }
 
 const sessionDot = (state: string | null) => (state === 'awaiting_input' ? 'bg-caution' : state === 'running' ? 'animate-pulse bg-accent' : state === 'error' ? 'bg-critical' : 'bg-line-strong')
@@ -590,36 +590,61 @@ function stripTasks(text: string): string {
 }
 
 /**
- * Les sous-tâches d'une carte seule, dessinées comme les sous-cartes d'une carte mère :
- * des nœuds dans l'ordre, reliés par une flèche. On coche d'un clic.
+ * Les sous-tâches d'une carte seule, dessinées avec le même graphe que les sous-cartes
+ * d'une carte mère : une étape par vague, reliées dans l'ordre. On coche d'un clic.
+ * (Prototype : chaque sous-tâche devient une pseudo-carte pour le graphe.)
  */
 function SubtaskFlow({ node }: { node: TaskNode }) {
   const toggle = useToggleSubtask(node.project.id, node.card!.id)
   if (!node.subtasks.length) return null
+  const pseudo = node.subtasks.map((task, i) => {
+    const previous = node.subtasks[i - 1]
+    return {
+      id: `st-${task.index}`,
+      number: i + 1,
+      title: task.text,
+      column: task.checked ? 'done' : 'todo',
+      dueAt: null,
+      createdAt: 0,
+      blockedBy: previous ? [{ id: `st-${previous.index}`, number: i, title: previous.text, column: previous.checked ? 'done' : 'todo' }] : [],
+      blocks: [],
+    }
+  }) as unknown as CardDto[]
+  const byId = new Map(node.subtasks.map((task) => [`st-${task.index}`, task]))
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-semibold text-ink">Sous-tâches <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>
-      <div className="flex flex-wrap items-stretch gap-y-3">
-        {node.subtasks.map((task, i) => (
-          <div key={task.index} className="flex items-center">
-            <button
-              type="button"
+      <WaveGraph
+        projectId={node.project.id}
+        cards={pseudo}
+        concurrency={1}
+        launchedAt={null}
+        renderNode={(entry, view) => {
+          const task = byId.get(entry.id)!
+          return (
+            <div
+              role="button"
+              tabIndex={0}
+              style={view.style}
+              onMouseEnter={() => view.onHover(entry.id)}
+              onFocus={() => view.onHover(entry.id)}
               onClick={() => toggle.mutate({ index: task.index, checked: !task.checked, label: task.text })}
               className={cx(
-                'flex h-[76px] w-52 flex-col justify-between gap-1 rounded-lg border border-line bg-canvas px-2.5 py-2 text-left transition hover:border-line-strong',
+                'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
                 task.checked && 'bg-surface/50 opacity-60',
+                view.lit && 'ring-2 ring-accent/40',
+                view.dimmed && 'opacity-30',
               )}
             >
-              <span className="line-clamp-2 text-[13px] leading-snug text-ink">{task.text}</span>
-              <span className={cx('flex items-center gap-1.5 text-xs', task.checked ? 'text-positive' : 'text-ink-faint')}>
-                <span className={cx('flex size-3.5 items-center justify-center rounded border', task.checked ? 'border-positive bg-positive text-canvas' : 'border-line-strong')}>{task.checked ? '✓' : ''}</span>
-                {task.checked ? 'faite' : 'à faire'}
+              <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{task.text}</span>
+              <span className="flex min-w-0 items-center gap-2 text-xs">
+                <span className={cx('min-w-0 flex-1 truncate', task.checked ? 'text-positive' : 'text-ink-soft')}>{task.checked ? 'faite' : 'à faire'}</span>
+                <span className="shrink-0 font-medium text-accent">{task.checked ? 'Décocher' : 'Cocher'}</span>
               </span>
-            </button>
-            {i < node.subtasks.length - 1 ? <span aria-hidden className="px-1.5 text-ink-faint">→</span> : null}
-          </div>
-        ))}
-      </div>
+            </div>
+          )
+        }}
+      />
     </section>
   )
 }
@@ -812,7 +837,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             onFocus={() => view.onHover(child.id)}
             onClick={() => navigate(viewOf(entry))}
             className={cx(
-              'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
+              'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
               edgeOf(entry, data),
               entry.state === 'done' && 'bg-surface/50 opacity-60',
               view.lit && 'ring-2 ring-accent/40',
