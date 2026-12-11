@@ -2183,8 +2183,14 @@ Deux points à retenir :
 - **Le cookie de session est `Secure` par requête**, pas par variable d'environnement :
   la même instance répond en clair sur le réseau local et en HTTPS derrière l'ingress.
   Un `Secure` global casserait l'accès en clair, son absence priverait l'accès chiffré
-  de la protection. `trustProxy` est actif, donc `request.protocol` suit
+  de la protection. Derrière un proxy de confiance, `request.protocol` suit
   `X-Forwarded-Proto`.
+- **Seuls les proxys de confiance sont crus** (`server.trusted_proxies`, ou
+  `SOLERA_TRUSTED_PROXIES`). Par défaut la boucle locale et les réseaux privés
+  (`loopback`, `uniquelocal`), qui couvrent un nginx local et l'ingress d'un cluster.
+  Croire tout `X-Forwarded-For` laissait un client choisir l'adresse que compte la
+  limite de tentatives de connexion, et en changer à chaque essai. Cette table de
+  tentatives est bornée (10 000 adresses, fenêtres échues balayées d'abord).
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
   (`solera_session_<8 hex>`). Un cookie ne distingue pas les ports : deux instances sur
   la même machine — le daemon et un serveur d'essai — se voient sous le même nom d'hôte,

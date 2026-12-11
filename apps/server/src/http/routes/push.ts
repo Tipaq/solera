@@ -15,7 +15,7 @@ import { requireUser } from '../require-user.js'
  * L'adresse par laquelle le navigateur joint l'instance, telle qu'il la voit.
  *
  * L'en-tête `Origin` d'abord, que le navigateur pose lui-même sur un POST ; sinon ce que
- * le proxy transmet (`trustProxy` est actif, `protocol` et `host` en tiennent compte).
+ * un proxy de confiance transmet (`protocol` et `host` en tiennent compte).
  */
 function originOf(request: FastifyRequest): string | undefined {
   const origin = request.headers.origin

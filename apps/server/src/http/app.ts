@@ -154,7 +154,7 @@ export async function buildApp(
           : { target: 'pino-pretty', options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' } },
     },
     bodyLimit: 2 * 1024 * 1024,
-    trustProxy: true,
+    trustProxy: ctx.config.server.trustedProxies,
   })
 
   registerErrorHandler(app)

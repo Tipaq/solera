@@ -1,10 +1,57 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
 import { cronScheduleSchema } from '@solera/protocol'
+
+/** Les plages nommées que comprend `proxy-addr`, sur lequel Fastify s'appuie. */
+const PROXY_PRESETS = new Set(['loopback', 'linklocal', 'uniquelocal'])
+
+/**
+ * Les proxys dont Solera croit les en-têtes `X-Forwarded-*` par défaut : la boucle locale
+ * (un nginx sur la même machine) et les réseaux privés, où vivent l'ingress d'un cluster
+ * (les pods de k3s sont en 10.42.0.0/16) et un proxy du réseau local. Un client joint
+ * depuis Internet ou Tailscale (100.64.0.0/10) n'est pas dedans : son `X-Forwarded-For`
+ * est ignoré, et c'est l'adresse du socket qui compte.
+ */
+const DEFAULT_TRUSTED_PROXIES = ['loopback', 'uniquelocal']
+
+/** Une plage nommée, une adresse, ou une adresse suivie de `/préfixe` ou `/masque`. */
+function isTrustedProxyEntry(entry: string): boolean {
+  if (PROXY_PRESETS.has(entry)) return true
+  const [address = '', range, ...rest] = entry.split('/')
+  const family = isIP(address)
+  if (!family || rest.length > 0) return false
+  if (range === undefined) return true
+  if (/^\d+$/.test(range)) return Number(range) <= (family === 4 ? 32 : 128)
+  return isIP(range) === family
+}
+
+const trustedProxiesSchema = z.union([
+  z.number().int().min(0),
+  z.array(
+    z.string().refine(isTrustedProxyEntry, (entry) => ({
+      message: `adresse de proxy invalide : ${entry}`,
+    })),
+  ),
+])
+
+/**
+ * Lit `SOLERA_TRUSTED_PROXIES` : un nombre de sauts (`1`), ou une liste séparée par des
+ * virgules (`loopback,10.42.0.0/16`). Absente, le défaut.
+ */
+export function parseTrustedProxies(raw: string | undefined): number | string[] {
+  if (raw === undefined) return [...DEFAULT_TRUSTED_PROXIES]
+  const trimmed = raw.trim()
+  if (/^\d+$/.test(trimmed)) return Number(trimmed)
+  const entries = trimmed.split(',').map((entry) => entry.trim()).filter(Boolean)
+  const invalid = entries.filter((entry) => !isTrustedProxyEntry(entry))
+  if (invalid.length > 0) throw new Error(`SOLERA_TRUSTED_PROXIES invalide : ${invalid.join(', ')}`)
+  return entries
+}
 
 const configSchema = z.object({
   server: z
@@ -29,6 +76,16 @@ const configSchema = z.object({
        * déduction se trompe : un proxy devant, un nom à préférer.
        */
       agentUrl: z.string().default(''),
+      /**
+       * Les proxys dont les en-têtes `X-Forwarded-For`, `-Proto` et `-Host` sont crus :
+       * une liste d'adresses, de plages CIDR ou de noms (`loopback`, `linklocal`,
+       * `uniquelocal`), ou un nombre de sauts à croire en partant du socket.
+       *
+       * L'adresse du client en dépend, et avec elle la limite de tentatives de connexion :
+       * croire tout le monde laisserait un client écrire lui-même l'adresse comptée, et
+       * la changer à chaque essai. Une liste vide ne croit personne.
+       */
+      trustedProxies: trustedProxiesSchema.default(DEFAULT_TRUSTED_PROXIES),
     })
     .default({}),
   limits: z
@@ -348,6 +405,9 @@ export function loadConfig(): Config {
     config.server.port = port
   }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
+  if (process.env.SOLERA_TRUSTED_PROXIES !== undefined) {
+    config.server.trustedProxies = parseTrustedProxies(process.env.SOLERA_TRUSTED_PROXIES)
+  }
 
   const paths = resolvePaths()
   return {
