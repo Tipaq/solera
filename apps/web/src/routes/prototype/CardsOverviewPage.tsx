@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, Eye, GitMerge, RotateCcw, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
@@ -556,18 +556,28 @@ function useStatusOf(data: Data) {
   }
 }
 
+const ACTION_ICON: Record<string, ReactNode> = {
+  Lancer: <Play size={11} />, Reprendre: <RotateCcw size={11} />, Voir: <Eye size={11} />, Ouvrir: <ArrowUpRight size={11} />, Fusionner: <GitMerge size={11} />,
+}
+
+/** Le geste d'une carte : une petite pastille discrète, teintée seulement quand il te revient. */
 function ActionLink({ action, tone }: { action: Status['action']; tone?: string }) {
   if (!action) return null
+  const mine = tone === 'text-caution'
   return (
     <button
       type="button"
-      title={action.title}
+      title={action.title ?? action.label}
       onClick={(event) => {
         event.stopPropagation()
         action.run()
       }}
-      className={cx('shrink-0 font-medium hover:underline', tone === 'text-caution' ? 'text-caution' : 'text-accent')}
+      className={cx(
+        'inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[11px] font-medium transition',
+        mine ? 'border-caution/40 bg-caution/10 text-caution hover:bg-caution/20' : 'border-line bg-surface/60 text-ink-soft hover:border-line-strong hover:text-ink',
+      )}
     >
+      {ACTION_ICON[action.label] ?? null}
       {action.label}
     </button>
   )
@@ -581,12 +591,14 @@ const CARD_VARIANTS: Record<CardVariant, string> = { '1': 'En-tête coque projet
 
 /** Le bord d'une carte du graphe ne se colore que pour ce qui compte : t'attend, travaille, en erreur. */
 function edgeOf(entry: TaskNode, data: Data): string {
-  if (entry.asks.length) return 'border-l-4 border-l-caution'
+  if (entry.asks.length) return 'border-l-[3px] border-l-caution'
   const session = entry.card ? leadSession(sheetSessions(entry.card), data.statusOf) : undefined
   const status = session ? data.statusOf(session) : null
-  if (status === 'error') return 'border-l-4 border-l-critical'
-  if (status === 'running') return 'border-l-4 border-l-accent'
-  return ''
+  if (status === 'error') return 'border-l-[3px] border-l-critical'
+  const byState: Record<TaskState, string> = {
+    done: 'border-l-positive', review: 'border-l-accent/60', in_progress: 'border-l-accent', clarify: 'border-l-caution', todo: 'border-l-line-strong',
+  }
+  return `border-l-[3px] ${byState[entry.state]}`
 }
 
 
