@@ -162,7 +162,7 @@ function AskLine({ item, data }: { item: InboxItem; data: Data }) {
   const describe = useAskDescribe(data)
   const { text, actions } = describe(item)
   return (
-    <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1 hover:bg-surface-high/50">
+    <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-md px-1.5 py-1">
       <span className="min-w-0 flex-1 text-sm text-ink-soft">{text}</span>
       {actions.map((action) => <Button key={action.label} size="sm" variant="ghost" onClick={action.run}>{action.label}</Button>)}
     </li>
@@ -336,7 +336,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
 
 
   const toolbar = (
-        <div className="flex h-[49px] shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-4 md:px-6">
+        <div className="flex h-[50px] shrink-0 items-center gap-2 overflow-x-auto px-4 md:px-6">
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Chercher, #numéro…" className="h-8 w-56 shrink-0 rounded-md border border-line bg-canvas px-2.5 text-sm" />
           <span className="flex flex-wrap gap-1">
             {FILTERS.map((entry) => {
@@ -612,7 +612,7 @@ function SubtaskFlow({ node }: { node: TaskNode }) {
       </h2>
       <ul className="grid gap-x-6 gap-y-0.5 md:grid-cols-2">
         {node.subtasks.map((task) => (
-          <li key={task.index} className="group/task flex items-start gap-2 rounded px-1 py-1 hover:bg-surface-high/50">
+          <li key={task.index} className="group/task flex items-start gap-2 rounded px-1 py-1">
             <input
               type="checkbox"
               checked={task.checked}
@@ -789,7 +789,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       className="min-w-0 flex-1 rounded border border-accent/50 bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none"
     />
   ) : (
-    <button type="button" title="Cliquer pour renommer" onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-surface-high/60">
+    <button type="button" title="Cliquer pour renommer" onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:text-ink-soft">
       <span className="truncate">{node.title}</span>
       <span className="font-normal text-ink-faint">#{card.number}</span>
     </button>
@@ -982,7 +982,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     </div>
   ) : null
   const descriptionText = editor ?? (
-    <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-surface-high/40">
+    <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:ring-1 hover:ring-line">
       {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
     </div>
   )
