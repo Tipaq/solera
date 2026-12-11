@@ -1,11 +1,10 @@
 import { ChevronDown, ChevronRight, FileText, Play } from 'lucide-react'
-import { useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
 import { Button, EmptyLine, SegmentedControl, cx } from '@solera/ui'
 import { AgentIcon } from '../../components/AgentIcon'
 import { CardSheetHost } from '../../components/cards/CardSheetHost'
-import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { PrBadge } from '../../components/project/PrBadge'
 import { ProjectPip } from '../../components/places/ProjectPip'
 import { useParamWriter } from '../../lib/address'
@@ -373,17 +372,6 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
   const write = useParamWriter()
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const lead = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
-  const childCards = node.children.flatMap((child) => (child.card ? [child.card] : []))
-  const capture = (event: MouseEvent) => {
-    const link = (event.target as HTMLElement).closest('a')
-    if (!link) return
-    event.preventDefault()
-    event.stopPropagation()
-    const match = /#(\d+)/.exec(link.textContent ?? '')
-    const child = match ? node.children.find((entry) => entry.card?.number === Number(match[1])) : undefined
-    if (child) navigate(viewOf(child))
-  }
-
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 py-4 pb-24">
       <header className="flex flex-col gap-2">
@@ -420,56 +408,141 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
         {node.asks.length ? <AskSummary asks={node.asks} /> : null}
       </header>
 
-      {childCards.length ? (
-        <div onClickCapture={capture} className="rounded-xl border border-line p-3">
-          <WaveGraph projectId={node.project.id} cards={childCards} concurrency={3} launchedAt={null} statusOf={data.statusOf} />
-        </div>
-      ) : null}
-
+      {node.children.length ? <WaveBoard node={node} data={data} /> : null}
       {node.children.length === 0 ? <LeafBody node={node} data={data} /> : null}
-      {node.children.length ? (
-      <div className="overflow-x-auto rounded-xl border border-line">
-          <table className="w-full min-w-[48rem] border-collapse text-sm">
-            <thead className="text-left text-meta tracking-wide text-ink-faint uppercase">
-              <tr className="border-b border-line">
-                <th className="px-3 py-2">Sous-carte</th><th className="px-3 py-2">État</th><th className="px-3 py-2">Session</th><th className="px-3 py-2">Avancement</th><th className="px-3 py-2">PR</th><th className="px-3 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {node.children.map((child) => {
-                const session = child.card ? leadSession(sheetSessions(child.card), data.statusOf) : undefined
+    </div>
+  )
+}
+
+type Board = 'waves' | 'lines'
+
+/**
+ * Le graphe et le tableau en un : une colonne par vague (l'ordre des « bloque »), et sur
+ * chaque sous-carte tout ce qu'il faut — état, avancement, session et ce qu'elle fait,
+ * PR, ce qu'elle attend — avec son geste. Le survol éclaire ce qu'elle attend et ce
+ * qu'elle débloque. « Lignes » donne la même chose, une ligne par sous-carte.
+ */
+function WaveBoard({ node, data }: { node: TaskNode; data: Data }) {
+  const navigate = useNavigate()
+  const [board, setBoard] = useState<Board>('waves')
+  const [hover, setHover] = useState<number | null>(null)
+  const waves = new Map<number, TaskNode[]>()
+  for (const child of node.children) waves.set(child.wave, [...(waves.get(child.wave) ?? []), child])
+  const ordered = [...waves.entries()].sort(([a], [b]) => a - b)
+  const hovered = hover !== null ? node.children.find((child) => child.card?.number === hover) : undefined
+  const lit = new Set<number>(hovered ? [...hovered.waitingOn.map((link) => link.number), ...(hovered.card?.blocks ?? []).map((link) => link.number)] : [])
+
+  const sessionOf = (child: TaskNode) => (child.card ? leadSession(sheetSessions(child.card), data.statusOf) : undefined)
+  const sessionLine = (child: TaskNode, session: CardConversationDto | undefined) => {
+    if (!session) return <span className="text-ink-faint">pas de session</span>
+    const status = data.statusOf(session)
+    return (
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation()
+          navigate(conversationPath({ id: session.id, projectId: child.project.id }))
+        }}
+        className="flex min-w-0 items-center gap-1 hover:underline"
+      >
+        <AgentIcon agent={session.agent} size={11} decorative />
+        <span className={cx('truncate', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
+          {status === 'awaiting_input' ? 't’attend' : status === 'running' ? fakeActivity(session.id, 0) : status === 'error' ? 'en erreur' : 'au repos'}
+        </span>
+      </button>
+    )
+  }
+  const tone = (child: TaskNode) =>
+    child.asks.length ? 'border-caution/60 bg-caution/5' : child.state === 'done' ? 'border-positive/40' : child.state === 'in_progress' ? 'border-accent/50' : 'border-line'
+
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-sm font-semibold text-ink">Sous-cartes</h2>
+        <SegmentedControl<Board> label="Affichage" value={board} onChange={setBoard} segments={[{ value: 'waves', label: 'Vagues' }, { value: 'lines', label: 'Lignes' }]} />
+        {board === 'waves' ? <span className="text-xs text-ink-faint">survole une carte : ce qu’elle attend et ce qu’elle débloque s’éclairent</span> : null}
+      </div>
+      {board === 'waves' ? (
+        <div className="flex gap-3 overflow-x-auto pb-2">
+          {ordered.map(([wave, kids], i) => (
+            <div key={wave} className="flex w-72 shrink-0 flex-col gap-2">
+              <div className="flex items-center gap-2 text-meta font-medium tracking-wide text-ink-faint uppercase">
+                Vague {wave + 1}
+                <span className="h-px flex-1 bg-line" />
+                {i < ordered.length - 1 ? <span aria-hidden>→</span> : null}
+              </div>
+              {kids.map((child) => {
+                const session = sessionOf(child)
                 const status = session ? data.statusOf(session) : null
+                const number = child.card?.number ?? -1
                 return (
-                  <tr key={child.key} className="border-b border-line/50 last:border-0 hover:bg-surface-high/40">
-                    <td className="px-3 py-2">
-                      <button type="button" onClick={() => navigate(viewOf(child))} className="flex min-w-0 flex-col text-left">
-                        <span className="max-w-[22rem] truncate text-ink hover:underline">{child.title} <span className="text-ink-faint">#{child.card?.number}</span></span>
-                        {child.waitingOn.length ? <span className="text-xs text-ink-faint">attend {child.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
-                        {child.children.length ? <span className="text-xs text-ink-faint">{child.children.length} sous-cartes</span> : null}
-                      </button>
-                    </td>
-                    <td className="px-3 py-2"><StateChip state={child.state} /></td>
-                    <td className="px-3 py-2">
-                      {session ? (
-                        <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 flex-col hover:underline">
-                          <span className="flex items-center gap-1.5"><AgentIcon agent={session.agent} size={11} decorative /><span className="max-w-[14rem] truncate">{session.title}</span></span>
-                          <span className={cx('text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                            {status === 'awaiting_input' ? 't’attend' : status === 'running' ? fakeActivity(session.id, 0) : status === 'error' ? 'en erreur' : 'au repos'}
-                          </span>
-                        </Link>
-                      ) : <span className="text-xs text-ink-faint">—</span>}
-                    </td>
-                    <td className="px-3 py-2"><span className="flex w-28 flex-col gap-0.5"><StackBar node={child} /><CountLabel node={child} /></span></td>
-                    <td className="px-3 py-2">{child.pr ? <PrBadge pr={child.pr} linked /> : null}</td>
-                    <td className="px-3 py-2 text-right"><ActionFor node={child} session={session} status={status} /></td>
-                  </tr>
+                  <div
+                    key={child.key}
+                    role="button"
+                    tabIndex={0}
+                    onMouseEnter={() => setHover(number)}
+                    onMouseLeave={() => setHover(null)}
+                    onClick={() => navigate(viewOf(child))}
+                    className={cx(
+                      'flex cursor-pointer flex-col gap-1.5 rounded-xl border bg-canvas p-2.5 transition',
+                      tone(child),
+                      lit.has(number) && 'ring-2 ring-accent/60',
+                      hover !== null && hover !== number && !lit.has(number) && 'opacity-40',
+                    )}
+                  >
+                    <span className="flex min-w-0 items-start gap-1.5">
+                      <span className="line-clamp-2 text-sm text-ink">{child.title}</span>
+                      <span className="ml-auto shrink-0 text-xs text-ink-faint">#{number}</span>
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <StateChip state={child.state} />
+                      <StackBar node={child} className="flex-1" />
+                      <span className="text-[11px] tabular-nums text-ink-faint">{child.done}/{child.total}</span>
+                    </span>
+                    <span className="flex min-w-0 items-center gap-2 text-xs">
+                      {sessionLine(child, session)}
+                      <span className="flex-1" />
+                      {child.pr ? <PrBadge pr={child.pr} compact /> : null}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-ink-faint">
+                        {[child.waitingOn.length ? `attend ${child.waitingOn.map((link) => `#${link.number}`).join(', ')}` : '', child.children.length ? `${child.children.length} sous-cartes` : ''].filter(Boolean).join(' · ')}
+                      </span>
+                      <span onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} /></span>
+                    </span>
+                  </div>
                 )
               })}
-            </tbody>
-          </table>
+            </div>
+          ))}
         </div>
-      ) : null}
-    </div>
+      ) : (
+        <div className="flex flex-col rounded-xl border border-line">
+          {ordered.map(([wave, kids]) => (
+            <div key={wave}>
+              <div className="border-b border-line bg-surface/60 px-3 py-1 text-meta font-medium tracking-wide text-ink-faint uppercase">Vague {wave + 1}</div>
+              {kids.map((child) => {
+                const session = sessionOf(child)
+                const status = session ? data.statusOf(session) : null
+                return (
+                  <div key={child.key} role="button" tabIndex={0} onClick={() => navigate(viewOf(child))} className={cx('flex min-w-0 cursor-pointer items-center gap-3 border-b border-line/50 px-3 py-1.5 text-sm last:border-0 hover:bg-surface-high/40', child.asks.length > 0 && 'bg-caution/5')}>
+                    <span className="w-20 shrink-0"><StateChip state={child.state} /></span>
+                    <span className="min-w-0 flex-1 truncate text-ink">
+                      {child.title} <span className="text-ink-faint">#{child.card?.number}</span>
+                      {child.waitingOn.length ? <span className="text-xs text-ink-faint"> · attend {child.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
+                    </span>
+                    <span className="flex w-24 shrink-0 items-center gap-1"><StackBar node={child} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{child.done}/{child.total}</span></span>
+                    <span className="flex w-48 shrink-0 text-xs">{sessionLine(child, session)}</span>
+                    <span className="w-24 shrink-0">{child.pr ? <PrBadge pr={child.pr} compact /> : null}</span>
+                    <span className="w-24 shrink-0 text-right" onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} /></span>
+                  </div>
+                )
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   )
 }
 

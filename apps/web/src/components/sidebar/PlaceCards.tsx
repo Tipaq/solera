@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import type { ProjectDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { ProjectAvatar } from '../ProjectAvatar'
+import { SessionStateDot } from '../sessions/SessionState'
 import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import { useAllCards } from '../../lib/cards'
 import { useConversation } from '../../lib/conversations'
@@ -11,7 +12,7 @@ import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
 import { useLiveCardStatuses } from '../../lib/milestones'
 import { setPanelOpen, setPanelTab } from '../../lib/panel'
-import { buildTaskTree, type TaskNode, type TaskState } from '../../lib/prototype/task-tree'
+import { buildTaskTree, type TaskNode } from '../../lib/prototype/task-tree'
 import { useInbox } from '../../lib/use-inbox'
 
 /*
@@ -22,8 +23,23 @@ import { useInbox } from '../../lib/use-inbox'
  * aujourd'hui. Un projet porte ses deux autres écrans : Actions et Réglages.
  */
 
-const DOT: Record<TaskState, string> = {
-  done: 'bg-positive', review: 'bg-accent/50', in_progress: 'bg-accent', clarify: 'bg-caution', todo: 'border border-ink-faint/60',
+/** Les pastilles de la colonne, celles des projets : ce qui tourne, et ce qui réclame le plus. */
+function Dots({ node }: { node: TaskNode }) {
+  const running = node.live.some((session) => session.status === 'running')
+  const demanding = node.asks.some((item) => item.kind === 'session' && item.tone === 'broken')
+    ? 'broken'
+    : node.asks.some((item) => item.kind === 'session')
+      ? 'awaiting'
+      : node.asks.length
+        ? 'review'
+        : null
+  if (!running && !demanding) return null
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {running ? <SessionStateDot state="working" labelled={false} /> : null}
+      {demanding ? <SessionStateDot state={demanding} labelled={false} /> : null}
+    </span>
+  )
 }
 
 export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; onNavigate: () => void }) {
@@ -85,7 +101,6 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
     const expandable = node.children.length > 0
     const opened = expandable && isOpen(node, depth)
     const here = node.card !== null && node.card.id === currentCard
-    const running = node.live.some((session) => session.status === 'running')
     return (
       <li key={node.key}>
         <div
@@ -104,14 +119,9 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
             {opened ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
           <button type="button" onClick={() => openCard(node)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-            <span className={cx('size-2 shrink-0 rounded-full', DOT[node.state], running && 'animate-pulse')} />
             <span className="truncate">{node.title}</span>
           </button>
-          {node.asks.length ? (
-            <span className="shrink-0 rounded-full bg-caution px-1.5 text-micro font-semibold text-canvas" title={`${node.asks.length} t’attend`}>{node.asks.length}</span>
-          ) : expandable ? (
-            <span className="shrink-0 text-micro tabular-nums text-ink-faint">{node.done}/{node.total}</span>
-          ) : null}
+          <Dots node={node} />
         </div>
         {opened ? <ul>{node.children.map((child) => row(child, depth + 1))}</ul> : null}
       </li>
@@ -131,9 +141,9 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
               <button type="button" onClick={() => go(`/cartes/${root.project.id}`)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                 <ProjectAvatar project={root.project} className="size-4 shrink-0" />
                 <span className="truncate">{root.project.name}</span>
-                {root.asks.length ? <span className="shrink-0 rounded-full bg-caution px-1.5 text-micro font-semibold text-canvas">{root.asks.length}</span> : null}
               </button>
-              <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/project:opacity-100 pointer-coarse:opacity-100">
+              <span className="pr-1 group-hover/project:hidden pointer-coarse:hidden"><Dots node={root} /></span>
+              <span className="hidden shrink-0 items-center group-hover/project:flex pointer-coarse:flex">
                 <button type="button" title="Nouvelle tâche" onClick={() => go(newSessionHref(root.project.id))} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Plus size={14} /></button>
                 <button type="button" title="Actions du projet" onClick={() => go(`/p/${root.project.id}/actions`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Zap size={14} /></button>
                 <button type="button" title="Réglages du projet" onClick={() => go(`/p/${root.project.id}/settings`)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:bg-surface hover:text-ink"><Settings size={14} /></button>
