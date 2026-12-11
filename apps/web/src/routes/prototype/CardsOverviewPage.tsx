@@ -1,8 +1,8 @@
-import { ArrowLeft, ChevronDown, ChevronRight, FileText, MoreHorizontal, Network, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CardConversationDto } from '@solera/protocol'
-import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, SegmentedControl, TabCount, cx, tabItemClass } from '@solera/ui'
+import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, SegmentedControl, cx } from '@solera/ui'
 import { HeaderBand } from '../../components/HeaderBand'
 import { AgentIcon } from '../../components/AgentIcon'
 import { Markdown } from '../../components/chat/Markdown'
@@ -576,9 +576,8 @@ function ActionLink({ action, tone }: { action: Status['action']; tone?: string 
 
 const COLUMN_LABEL: Record<string, string> = { todo: 'À faire', in_progress: 'En cours', review: 'À vérifier', done: 'Terminée', abandoned: 'Abandonnée' }
 
-type Pane = 'graph' | 'description'
-type CardVariant = '1' | '2' | '3' | '4'
-const CARD_VARIANTS: Record<CardVariant, string> = { '1': 'Coque projet · onglets', '2': 'Coque projet · panneau', '3': 'Compacte · bascule', '4': 'Anneau · panneau' }
+type CardVariant = '1' | '3' | '4'
+const CARD_VARIANTS: Record<CardVariant, string> = { '1': 'En-tête coque projet', '3': 'En-tête compact', '4': 'En-tête anneau' }
 
 /** Le bord d'une carte du graphe ne se colore que pour ce qui compte : t'attend, travaille, en erreur. */
 function edgeOf(entry: TaskNode, data: Data): string {
@@ -769,7 +768,7 @@ function Opened({ onClose, children }: { onClose: () => void; children: ReactNod
 function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const variant: CardVariant = (['1', '2', '3', '4'] as const).find((key) => key === params.get('variante')) ?? '1'
+  const variant: CardVariant = (['1', '3', '4'] as const).find((key) => key === params.get('variante')) ?? '1'
   const setVariant = (next: CardVariant) => {
     const copy = new URLSearchParams(params)
     copy.set('variante', next)
@@ -798,13 +797,11 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     setBodyDraft(null)
   }
   const parentCard = node.children.length > 0
-  const [pane, setPane] = useState<Pane>('graph')
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const parent = trail[trail.length - 1]
   const sessions = sheetSessions(card)
   const lead = leadSession(sessions, data.statusOf)
   const byCardId = new Map(node.children.map((child) => [child.card!.id, child]))
-  const sidePanel = variant === '2' || variant === '4'
 
   /* ---------------- morceaux */
 
@@ -1036,12 +1033,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <NoteList notes={notes ?? []} />
     </section>
   )
-  const description = (
-    <div className="flex flex-col gap-6">
-      {descriptionText}
-      {notesBlock}
-    </div>
-  )
 
   /* ---------------- en-têtes */
 
@@ -1051,17 +1042,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}<StateChip state={node.state} /></h1>
         {actions}
       </HeaderBand>
-      {variant === '1' && parentCard ? (
-        <nav className="flex shrink-0 items-center gap-5 border-b border-line px-3 md:px-5">
-          {([['graph', `Sous-cartes`, node.total], ['description', 'Description', notes?.length ?? 0]] as const).map(([key, label, count]) => (
-            <button key={key} type="button" onClick={() => setPane(key)} className={cx(tabItemClass(pane === key), 'shrink-0')}>
-              {key === 'graph' ? <Network size={14} className="text-ink-faint" /> : <FileText size={14} className="text-ink-faint" />}
-              {label}
-              {count ? <TabCount count={count} /> : null}
-            </button>
-          ))}
-        </nav>
-      ) : null}
       {asks ? <div className="px-3 pt-3 md:px-5">{asks}</div> : null}
     </div>
   )
@@ -1075,15 +1055,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         {actions}
       </div>
       {asks}
-      {parentCard ? (
-        <SegmentedControl<Pane>
-          label="Vue"
-          value={pane}
-          onChange={setPane}
-          className="self-start"
-          segments={[{ value: 'graph', label: `Sous-cartes ${node.done}/${node.total}` }, { value: 'description', label: 'Description', count: notes?.length || undefined }]}
-        />
-      ) : null}
     </header>
   )
 
@@ -1107,44 +1078,29 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   /* ---------------- corps */
 
   const header = variant === '3' ? compactHeader : variant === '4' ? ringHeader : shellHeader
-  let body: ReactNode
-  if (!parentCard) {
-    body = (
-      <div className="grid items-start gap-8 px-3 md:px-5 py-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
-        <div className="flex min-w-0 flex-col gap-6">
-          {sessionsSection}
-          <SubtaskFlow node={node} />
+  // Une seule mise en page, carte seule ou carte mère : les sous-cartes prennent la place des sous-tâches.
+  const body = (
+    <div className="grid items-start gap-8 px-3 py-4 md:px-5 xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="flex min-w-0 flex-col gap-6">
+        {sessionsSection}
+        {parentCard ? (
           <section className="flex min-w-0 flex-col gap-2">
-            <h2 className="text-sm font-semibold text-ink">Description</h2>
-            {descriptionText}
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+              Sous-cartes <span className="font-normal tabular-nums text-ink-faint">{node.done}/{node.total}</span>
+              <StackBar node={node} className="w-24" />
+            </h2>
+            {graph}
           </section>
-          {notesBlock}
-        </div>
-        <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div>
+        ) : <SubtaskFlow node={node} />}
+        <section className="flex min-w-0 flex-col gap-2">
+          <h2 className="text-sm font-semibold text-ink">Description</h2>
+          {descriptionText}
+        </section>
+        {notesBlock}
       </div>
-    )
-  } else if (sidePanel) {
-    body = (
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_26rem]">
-        <div className="min-w-0 px-3 md:px-5 py-4">{graph}</div>
-        <aside className="flex min-h-0 flex-col gap-6 border-line px-5 py-4 lg:border-l">
-          {infos}
-          <section className="flex flex-col gap-2"><h2 className="text-sm font-semibold text-ink">Description</h2>{description}</section>
-        </aside>
-      </div>
-    )
-  } else {
-    body = (
-      <div className="px-3 md:px-5 py-4">
-        {pane === 'graph' ? <div className="flex flex-col gap-5">{sessionsSection}<section className="flex flex-col gap-2"><h2 className="text-sm font-semibold text-ink">Sous-cartes <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>{graph}</section></div> : (
-          <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_24rem]">
-            <div className="flex min-w-0 flex-col gap-6"><section className="flex min-w-0 flex-col gap-2">{descriptionText}</section>{notesBlock}</div>
-            <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div>
-          </div>
-        )}
-      </div>
-    )
-  }
+      <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div>
+    </div>
+  )
 
   return (
     <div className="flex flex-col pb-24">
