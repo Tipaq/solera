@@ -368,7 +368,6 @@ function Tiles({ nodes }: { nodes: TaskNode[] }) {
 /* ------------------------------------------------------------------ vue d'une carte mère */
 
 function MotherView({ node, data }: { node: TaskNode; data: Data }) {
-  const navigate = useNavigate()
   const write = useParamWriter()
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const lead = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
