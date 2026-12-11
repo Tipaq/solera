@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Layers, Square, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, cx } from '@solera/ui'
@@ -421,30 +421,35 @@ function ChantierRows({ nodes, data, statusLine }: { nodes: TaskNode[]; data: Da
           tabIndex={0}
           onClick={() => navigate(viewOf(node))}
           className={cx('group/row flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 transition hover:bg-accent-wash/50', edgeOf(node, data), node.state === 'done' && 'opacity-60')}
-          style={{ marginLeft: depth * 20, paddingLeft: 12 }}
+          style={{ marginLeft: depth * 24, paddingLeft: 6 }}
         >
+          <span className="flex shrink-0 items-center gap-1">
+            {expandable ? (
+              <button
+                type="button"
+                aria-label={isOpen ? 'Replier' : 'Déplier'}
+                aria-expanded={isOpen}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setOpen((current) => {
+                    const next = new Set(current)
+                    if (next.has(node.key)) next.delete(node.key)
+                    else next.add(node.key)
+                    return next
+                  })
+                }}
+                className="flex size-5 items-center justify-center rounded text-ink-faint hover:text-ink"
+              >
+                {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              </button>
+            ) : <span className="size-5" />}
+            <span title={expandable ? `Carte mère · ${node.children.length} sous-cartes` : 'Carte'} className="flex size-5 items-center justify-center text-ink-faint">
+              {expandable ? <Layers size={15} /> : <Square size={13} />}
+            </span>
+          </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
-              {expandable ? (
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setOpen((current) => {
-                      const next = new Set(current)
-                      if (next.has(node.key)) next.delete(node.key)
-                      else next.add(node.key)
-                      return next
-                    })
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-surface/60 px-1.5 py-px text-[11px] text-ink-soft hover:border-line-strong hover:text-ink"
-                >
-                  {node.children.length} sous-cartes
-                  {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                </button>
-              ) : null}
             </span>
             <span className={cx('truncate text-xs', status.tone)}>{status.text}</span>
           </span>
