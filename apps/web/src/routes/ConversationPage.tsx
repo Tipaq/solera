@@ -139,9 +139,11 @@ function scrollToBottom(node: HTMLElement): void {
   })
 }
 
-export function ConversationPage() {
+/** PROTOTYPE JETABLE (#352) : `conversationId` permet de l'intégrer dans l'écran unique. */
+export function ConversationPage({ conversationId: embedded }: { conversationId?: string } = {}) {
   const t = useTranslate()
-  const { conversationId } = useParams()
+  const params = useParams()
+  const conversationId = embedded ?? params.conversationId
   const navigate = useNavigate()
   // Brouillon transmis par un fork : le message coupé revient dans la barre de saisie.
   const draft = (useLocation().state as { draft?: string } | null)?.draft ?? ''

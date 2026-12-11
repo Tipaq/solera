@@ -114,6 +114,7 @@ const MilestonesPage = lazy(() =>
 const TravailPrototypePage = lazy(() =>
   import('./routes/prototype/TravailPrototypePage').then((m) => ({ default: m.TravailPrototypePage })),
 )
+const AtelierPage = lazy(() => import('./routes/prototype/AtelierPage').then((m) => ({ default: m.AtelierPage })))
 const ProjectSettingsPage = lazy(() => import('./routes/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })))
 
 /** Une vue chargée à part, sans voile d'attente : elle arrive quand son code est là. */
@@ -279,6 +280,8 @@ export function App() {
             ))}
             <Route path="journal" element={<Navigate to="/projects/travail?vue=moment" replace />} />
           </Route>
+          {/* PROTOTYPE JETABLE (#352) : l'écran unique, hors de toute coque à onglets. */}
+          <Route path="/atelier" element={<Deferred><AtelierPage /></Deferred>} />
           <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
           <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
           <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />

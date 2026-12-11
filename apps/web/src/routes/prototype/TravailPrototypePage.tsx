@@ -48,7 +48,7 @@ type Variant = keyof typeof VARIANTS
 const STATE_LABEL: Record<TaskState, string> = {
   todo: 'À faire', clarify: 'À préciser', in_progress: 'En cours', review: 'À vérifier', done: 'Terminé',
 }
-const STATE_BAR: Record<TaskState, string> = {
+export const STATE_BAR: Record<TaskState, string> = {
   done: 'bg-positive', review: 'bg-accent/50', in_progress: 'bg-accent', clarify: 'bg-caution', todo: 'bg-line-strong',
 }
 const STATE_TEXT: Record<TaskState, string> = {
@@ -165,11 +165,11 @@ function prune(nodes: TaskNode[]): TaskNode[] {
 
 /* ------------------------------------------------------------------ morceaux communs */
 
-function Factice() {
+export function Factice() {
   return <span title="Donnée simulée : le serveur ne l’expose pas encore" className="rounded bg-surface-high px-1 text-[10px] tracking-wide text-ink-faint uppercase">factice</span>
 }
 
-function StackBar({ node, className }: { node: TaskNode; className?: string }) {
+export function StackBar({ node, className }: { node: TaskNode; className?: string }) {
   if (node.total === 0) return <span className={cx('block h-1.5 rounded-full bg-surface-high', className)} />
   if (node.children.length === 0 && node.card) {
     return (
@@ -188,22 +188,22 @@ function StackBar({ node, className }: { node: TaskNode; className?: string }) {
   )
 }
 
-function CountLabel({ node }: { node: TaskNode }) {
+export function CountLabel({ node }: { node: TaskNode }) {
   const leaf = node.children.length === 0 && node.card
   if (node.total === 0) return <span className="text-xs text-ink-faint">{leaf ? 'pas de sous-tâche' : ''}</span>
   return <span className="text-xs tabular-nums text-ink-faint">{node.done}/{node.total} {leaf ? 'sous-tâches' : 'tâches'}</span>
 }
 
-function StateChip({ state }: { state: TaskState }) {
+export function StateChip({ state }: { state: TaskState }) {
   return <span className={cx('rounded bg-surface-high px-1.5 py-px text-meta font-medium whitespace-nowrap', STATE_TEXT[state])}>{STATE_LABEL[state]}</span>
 }
 
-function DueText({ node }: { node: TaskNode }) {
+export function DueText({ node }: { node: TaskNode }) {
   if (node.dueAt === null) return null
   return <span className={cx('text-xs whitespace-nowrap tabular-nums', node.late ? 'font-medium text-critical' : 'text-ink-faint')}>{node.late ? 'en retard · ' : ''}{relativeDate(node.dueAt)}</span>
 }
 
-function NodeName({ node, strong = false }: { node: TaskNode; strong?: boolean }) {
+export function NodeName({ node, strong = false }: { node: TaskNode; strong?: boolean }) {
   if (!node.card) return <ProjectPip project={node.project} plain className="font-semibold text-ink" />
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
@@ -213,7 +213,7 @@ function NodeName({ node, strong = false }: { node: TaskNode; strong?: boolean }
   )
 }
 
-function Avatars({ node }: { node: TaskNode }) {
+export function Avatars({ node }: { node: TaskNode }) {
   const navigate = useNavigate()
   if (node.live.length === 0) return null
   return (
@@ -266,7 +266,7 @@ function PulseLine({ node, ctx }: { node: TaskNode; ctx: Ctx }) {
   )
 }
 
-function Chips({ node }: { node: TaskNode }) {
+export function Chips({ node }: { node: TaskNode }) {
   return (
     <span className="flex shrink-0 items-center gap-1.5">
       {node.waitingOn.length ? (
