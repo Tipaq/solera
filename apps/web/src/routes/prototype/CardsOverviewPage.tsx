@@ -10,8 +10,6 @@ import { WaveGraph } from '../../components/milestones/WaveGraph'
 import { CardSheetHost } from '../../components/cards/CardSheetHost'
 import { CardAttachments } from '../../components/board/CardAttachments'
 import { CardBlocks } from '../../components/board/CardBlocks'
-import { CardLinkList } from '../../components/board/CardDetail'
-import { CardEditor } from '../../components/board/CardEditor'
 import { CardChildren, CardDue, CardParent } from '../../components/board/CardMeta'
 import { CardDuplicateOf, CardRelated } from '../../components/board/CardRelations'
 import { CardRefContext } from '../../lib/card-refs'
@@ -689,13 +687,16 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const remove = useDeleteCard(node.project.id)
   const statusLine = useStatusOf(data)
   const { data: notes } = useCardNotes(card.id)
-  const [editing, setEditing] = useState(false)
-  const [title, setTitle] = useState(node.title)
   const [asksOpen, setAsksOpen] = useState(false)
-  const [draft, setDraft] = useState<{ title: string; description: string } | null>(null)
-  const saveDraft = () => {
-    if (!draft) return
-    update.mutate({ id: card.id, title: draft.title.trim() || card.title, description: draft.description }, { onSuccess: () => setDraft(null) })
+  // Le mode Modifier : tout s'édite à sa place, un seul Enregistrer pour le titre, la
+  // description et les sous-tâches ; les champs de la colonne Infos s'enregistrent seuls.
+  const [edit, setEdit] = useState<{ title: string; body: string; tasks: { text: string; checked: boolean }[] } | null>(null)
+  const startEdit = () => setEdit({ title: card.title, body: stripTasks(card.description).trim(), tasks: node.subtasks.map((task) => ({ text: task.text, checked: task.checked })) })
+  const saveEdit = () => {
+    if (!edit) return
+    const tasks = edit.tasks.filter((task) => task.text.trim())
+    const description = edit.body.trimEnd() + (tasks.length ? `\n\n## Sous-tâches\n\n${tasks.map((task) => `- [${task.checked ? 'x' : ' '}] ${task.text.trim()}`).join('\n')}\n` : '\n')
+    update.mutate({ id: card.id, title: edit.title.trim() || card.title, description }, { onSuccess: () => setEdit(null) })
   }
   const parentCard = node.children.length > 0
   const [pane, setPane] = useState<Pane>('graph')
@@ -717,23 +718,12 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <ArrowLeft size={15} />
     </Link>
   )
-  const titleView = editing ? (
+  const titleView = edit ? (
     <input
       autoFocus
-      value={title}
-      onChange={(event) => setTitle(event.target.value)}
-      onBlur={() => {
-        setEditing(false)
-        if (title.trim() && title !== node.title) update.mutate({ id: card.id, title: title.trim() })
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
-        if (event.key === 'Escape') {
-          setTitle(node.title)
-          setEditing(false)
-        }
-      }}
-      className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-0.5 font-semibold text-ink"
+      value={edit.title}
+      onChange={(event) => setEdit({ ...edit, title: event.target.value })}
+      className="min-w-0 flex-1 rounded border border-accent/50 bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none"
     />
   ) : (
     <span className="group/title flex min-w-0 items-center gap-2">
@@ -750,7 +740,13 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       ))}
     </Menu>
   )
-  const actions = (
+  const actions = edit ? (
+    <span className="flex shrink-0 items-center gap-1">
+      <span className="mr-1 text-xs text-ink-faint">Mode modification</span>
+      <Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Annuler</Button>
+      <Button size="sm" variant="secondary" disabled={update.isPending || !edit.title.trim()} onClick={saveEdit}>{update.isPending ? 'Enregistrement…' : 'Enregistrer'}</Button>
+    </span>
+  ) : (
     <span className="flex shrink-0 items-center gap-1">
       {parentCard && lead ? null : (
         <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
@@ -758,7 +754,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </Button>
       )}
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
-        <MenuItem icon={<Pencil size={14} />} onSelect={() => setDraft({ title: card.title, description: card.description })}>Modifier</MenuItem>
+        <MenuItem icon={<Pencil size={14} />} onSelect={startEdit}>Modifier</MenuItem>
         <MenuItem
           icon={<Trash2 size={14} />}
           tone="critical"
@@ -861,7 +857,16 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <dd className="min-w-0 text-sm text-ink-soft">{value}</dd>
     </>
   )
-  // Les champs de la fiche, les vrais composants : chacun s'édite sur place.
+  const readLinks = (links: { id: string; number: number; title: string }[]) =>
+    links.length ? (
+      <span className="flex flex-col">
+        {links.map((link) => {
+          const to = findCardLink(link.number)
+          return to ? <Link key={link.id} to={to} className="truncate hover:text-ink hover:underline">#{link.number} {link.title}</Link> : <span key={link.id} className="truncate">#{link.number} {link.title}</span>
+        })}
+      </span>
+    ) : <span className="text-ink-faint">—</span>
+  // Hors modification, des valeurs ; en modification, les vrais champs de la fiche.
   const infos = (
     <section className="flex flex-col gap-4">
       <h2 className="text-sm font-semibold text-ink">Infos</h2>
@@ -869,29 +874,59 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('Avancement', <span className="flex items-center gap-2 pt-1"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
           {infoRow('État', stateMenu)}
-          {infoRow('Parente', <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} />)}
-          {infoRow('Échéance', <CardDue card={card} projectId={node.project.id} />)}
-          {infoRow('Doublon de', <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} />)}
-          {node.pr ? infoRow('PR', <span className="pt-0.5 inline-block"><PrBadge pr={node.pr} linked /></span>) : null}
-          {infoRow('Jetons, temps', <span className="pt-1 inline-block text-xs">{usageText(node, data)}</span>)}
+          {infoRow('Parente', edit ? <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} /> : readLinks(card.parent ? [card.parent] : []))}
+          {infoRow('Échéance', edit ? <CardDue card={card} projectId={node.project.id} /> : node.dueAt ? <DueText node={node} /> : <span className="text-ink-faint">—</span>)}
+          {edit || card.duplicateOf ? infoRow('Doublon de', edit ? <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} /> : readLinks(card.duplicateOf ? [card.duplicateOf] : [])) : null}
+          {node.pr ? infoRow('PR', <span className="inline-block pt-0.5"><PrBadge pr={node.pr} linked /></span>) : null}
+          {edit ? null : (
+            <>
+              {card.children.length ? infoRow('Enfants', readLinks(card.children)) : null}
+              {card.blockedBy.length ? infoRow('Bloquée par', readLinks(card.blockedBy)) : null}
+              {card.blocks.length ? infoRow('Bloque', readLinks(card.blocks)) : null}
+              {card.related.length ? infoRow('Liée à', readLinks(card.related)) : null}
+              {card.referencedBy.length ? infoRow('Citée par', readLinks(card.referencedBy)) : null}
+            </>
+          )}
+          {infoRow('Jetons, temps', <span className="inline-block pt-1 text-xs">{usageText(node, data)}</span>)}
         </dl>
-        <CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} />
-        <CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} />
-        <CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} />
-        <CardLinkList title="Cite" links={card.references} onSelect={selectCard} />
-        <CardLinkList title="Référencée par" links={card.referencedBy} onSelect={selectCard} />
+        {edit ? (
+          <>
+            <CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} />
+            <CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} />
+            <CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} />
+          </>
+        ) : null}
         <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} />
         <p className="text-meta text-ink-faint">Créée par {card.createdByName} · {formatDay(card.createdAt)}</p>
       </CardRefContext.Provider>
     </section>
   )
-  const editor = draft ? (
-    <section className="flex flex-col gap-3 rounded-lg border border-accent/40 p-3">
-      <CardEditor title={draft.title} description={draft.description} onChange={setDraft} />
-      <div className="flex items-center justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>Annuler</Button>
-        <Button size="sm" variant="secondary" disabled={update.isPending || !draft.title.trim()} onClick={saveDraft}>{update.isPending ? 'Enregistrement…' : 'Enregistrer'}</Button>
-      </div>
+  const editor = edit ? (
+    <textarea
+      value={edit.body}
+      onChange={(event) => setEdit({ ...edit, body: event.target.value })}
+      rows={Math.max(8, edit.body.split('\n').length + 2)}
+      placeholder="Ce qu'il faut faire, en markdown. Cite une carte avec #12."
+      className="w-full resize-y rounded-lg border border-accent/50 bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none"
+    />
+  ) : null
+  const subtaskEditor = edit ? (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-semibold text-ink">Sous-tâches</h2>
+      <ul className="flex flex-col gap-1">
+        {edit.tasks.map((task, i) => (
+          <li key={i} className="flex items-center gap-2">
+            <input type="checkbox" checked={task.checked} onChange={() => setEdit({ ...edit, tasks: edit.tasks.map((entry, j) => (j === i ? { ...entry, checked: !entry.checked } : entry)) })} className="size-4 shrink-0" />
+            <input
+              value={task.text}
+              onChange={(event) => setEdit({ ...edit, tasks: edit.tasks.map((entry, j) => (j === i ? { ...entry, text: event.target.value } : entry)) })}
+              className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-1 text-sm"
+            />
+            <IconButton label="Retirer" size="sm" onClick={() => setEdit({ ...edit, tasks: edit.tasks.filter((_, j) => j !== i) })}><Trash2 size={13} /></IconButton>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => setEdit({ ...edit, tasks: [...edit.tasks, { text: '', checked: false }] })} className="self-start text-xs text-accent hover:underline">+ Ajouter une sous-tâche</button>
     </section>
   ) : null
   const descriptionText = editor ?? (
@@ -980,7 +1015,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <div className="grid items-start gap-8 px-3 md:px-5 py-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="flex min-w-0 flex-col gap-6">
           {sessionsSection}
-          <SubtaskFlow node={node} />
+          {subtaskEditor ?? <SubtaskFlow node={node} />}
           <section className="flex min-w-0 flex-col gap-2">
             <h2 className="text-sm font-semibold text-ink">Description</h2>
             {descriptionText}
