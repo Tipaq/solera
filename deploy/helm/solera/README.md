@@ -69,9 +69,23 @@ Set `image.variant=""` for the plain image, which only has Node, npm and git.
 API (update check), the agent APIs and the browsers' Web Push endpoints. A strict
 NetworkPolicy will break CLI installation.
 
-**Solera does not do TLS.** Terminate it at the ingress. The server runs with
-`trustProxy`, so it trusts `X-Forwarded-*` headers: do not expose the Service
-directly.
+**Solera does not do TLS.** Terminate it at the ingress. Solera trusts the
+`X-Forwarded-*` headers only from known proxies, set by `server.trusted_proxies`
+in `config` or the `SOLERA_TRUSTED_PROXIES` variable in `extraEnv`. The default,
+`loopback,uniquelocal`, covers the private ranges where an ingress controller's
+pods live (k3s: `10.42.0.0/16`), so the client's real address reaches the login
+rate limit without any setting. Narrow it to your pod CIDR if untrusted clients
+can reach the Service from a private network:
+
+```yaml
+extraEnv:
+  - name: SOLERA_TRUSTED_PROXIES
+    value: "loopback,10.42.0.0/16"   # or a hop count: "1"
+```
+
+If the ingress controller runs with `hostNetwork` behind an external load
+balancer, check that the balancer's address is trusted too, or the login limit
+counts every client as one.
 
 **Back up `<data>/secret.key` along with the database.** That AES-256-GCM key
 encrypts stored secrets and git credentials; losing it makes them unreadable even

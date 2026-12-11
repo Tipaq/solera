@@ -6,6 +6,10 @@
 [server]
 host = "127.0.0.1"
 port = 7517
+# Proxys dont les en-têtes X-Forwarded-* sont crus : adresses, plages CIDR, noms
+# (loopback, linklocal, uniquelocal) ou un nombre de sauts. Le défaut couvre un proxy
+# local et l'ingress d'un cluster. Variable d'environnement : SOLERA_TRUSTED_PROXIES.
+trusted_proxies = ["loopback", "uniquelocal"]
 
 [limits]
 # Pas de nombre de sessions à régler : Solera en accepte une de plus tant que la
