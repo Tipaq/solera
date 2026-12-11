@@ -1,8 +1,7 @@
-import { ArrowLeft, ArrowUpRight, ChevronDown, Eye, GitMerge, RotateCcw, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import type { CardConversationDto } from '@solera/protocol'
-import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, SegmentedControl, cx } from '@solera/ui'
+import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, cx } from '@solera/ui'
 import { HeaderBand } from '../../components/HeaderBand'
 import { AgentIcon } from '../../components/AgentIcon'
 import { Markdown } from '../../components/chat/Markdown'
@@ -30,7 +29,7 @@ import { usePortfolioPullRequests } from '../../lib/pull-requests'
 import { useTranslate } from '../../lib/i18n'
 import { requestSummary } from '../../lib/session-request-summary'
 import { useInbox } from '../../lib/use-inbox'
-import { CountLabel, DueText, Factice, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
+import { CountLabel, DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
  * PROTOTYPE JETABLE (#352), v7 — la vue globale (`/cartes`, `/cartes/:projet`) et la
@@ -165,42 +164,7 @@ function AskLine({ item, data }: { item: InboxItem; data: Data }) {
   )
 }
 
-function AskSummary({ asks, data }: { asks: InboxItem[]; data: Data }) {
-  const [open, setOpen] = useState<string | null>(null)
-  const groups = new Map<string, InboxItem[]>()
-  for (const item of asks) groups.set(askKind(item), [...(groups.get(askKind(item)) ?? []), item])
-  if (asks.length === 0) return <EmptyLine className="px-0">Rien ne t’attend.</EmptyLine>
-  return (
-    <div>
-      <div className="flex flex-wrap gap-1.5">
-        {[...groups.entries()].map(([kind, list]) => (
-          <button
-            key={kind}
-            type="button"
-            onClick={() => setOpen(open === kind ? null : kind)}
-            className={cx('rounded-full border px-2.5 py-0.5 text-xs', open === kind ? 'border-caution bg-caution/15 text-ink' : 'border-caution/40 text-caution hover:bg-caution/10')}
-          >
-            <b className="tabular-nums">{list.length}</b> {kind}
-          </button>
-        ))}
-      </div>
-      {open ? (
-        <ul className="mt-2 flex flex-col">
-          {groups.get(open)!.map((item) => <AskLine key={item.key} item={item} data={data} />)}
-        </ul>
-      ) : null}
-    </div>
-  )
-}
 
-function Box({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface/60 p-3">
-      <h2 className="text-meta font-medium tracking-wide text-ink-faint uppercase">{title}{count !== undefined ? <span className="ml-1 tabular-nums">{count}</span> : null}</h2>
-      {children}
-    </section>
-  )
-}
 
 function StateCounts({ node }: { node: TaskNode }) {
   const order: TaskState[] = ['in_progress', 'review', 'clarify', 'todo']
@@ -218,24 +182,11 @@ function StateCounts({ node }: { node: TaskNode }) {
   )
 }
 
-function LiveDots({ sessions }: { sessions: CardConversationDto[] }) {
-  if (!sessions.length) return null
-  return (
-    <span className="flex shrink-0 -space-x-1">
-      {sessions.slice(0, 4).map((session) => (
-        <span key={session.id} title={session.title} className={cx('relative flex size-5 items-center justify-center rounded-full bg-canvas ring-2', session.status === 'awaiting_input' ? 'ring-caution' : 'ring-accent/60')}>
-          <AgentIcon agent={session.agent} size={11} decorative />
-        </span>
-      ))}
-    </span>
-  )
-}
 
 const viewOf = (node: TaskNode) => (node.card ? `/cartes/${node.project.id}/${node.card.number}` : `/cartes/${node.project.id}`)
 
 /* ------------------------------------------------------------------ vue globale */
 
-type Layout = 'A' | 'B' | 'C'
 
 const isActive = (node: TaskNode) => node.asks.length > 0 || node.live.length > 0 || node.byState.in_progress > 0 || node.byState.review > 0 || node.state === 'in_progress' || node.state === 'review'
 const isReady = (node: TaskNode) => flatten([node]).some((entry) => entry.card && entry.children.length === 0 && entry.state === 'todo' && entry.waitingOn.length === 0 && entry.live.length === 0)
@@ -289,223 +240,214 @@ function Group({ title, count, startOpen, children }: { title: string; count: nu
 
 function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
-  const layout: Layout = (['A', 'B', 'C'] as const).find((key) => key === params.get('rangement')) ?? 'A'
-  const setLayout = (next: Layout) => {
-    const copy = new URLSearchParams(params)
-    copy.set('rangement', next)
-    setParams(copy, { replace: true })
-  }
+  const statusLine = useStatusOf(data)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterKey>('all')
+  const [asksOpen, setAsksOpen] = useState(false)
+  const [showInfos, setShowInfos] = useState(() => localStorage.getItem('solera.proto352.infos') !== '0')
+  const toggleInfos = () => {
+    localStorage.setItem('solera.proto352.infos', showInfos ? '0' : '1')
+    setShowInfos(!showInfos)
+  }
   const projects = scope ? [scope] : data.roots
   const all = flatten(projects).filter((node) => node.card)
   const asks = projects.flatMap((node) => node.asks)
-  const moving = all.filter((node) => node.children.length === 0).flatMap((node) => node.live.map((session) => ({ node, session })))
+  const moving = all
+    .filter((node) => node.children.length === 0)
+    .flatMap((node) => node.live.map((session) => ({ node, session })))
   const ready = all.filter((node) => node.children.length === 0 && node.state === 'todo' && node.waitingOn.length === 0 && node.live.length === 0)
-  const tick = 0
+  const total = projects.reduce((sum, node) => sum + node.total, 0)
+  const done = projects.reduce((sum, node) => sum + node.done, 0)
+  const byState = projects.reduce((sum, node) => {
+    for (const key of Object.keys(sum) as TaskState[]) sum[key] += node.byState[key]
+    return sum
+  }, { todo: 0, clarify: 0, in_progress: 0, review: 0, done: 0 } as Record<TaskState, number>)
+  const summary = { ...projects[0]!, byState, total, done, sessions: projects.flatMap((node) => node.sessions) } as TaskNode
 
-  return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-5 px-5 py-5 pb-24">
-      <header className="flex flex-wrap items-baseline gap-3">
-        <h1 className="text-xl font-semibold text-ink">{scope ? scope.project.name : 'Tous les projets'}</h1>
-        {scope ? <Link to="/cartes" className="text-xs text-ink-faint hover:text-ink">← tous les projets</Link> : null}
-      </header>
+  const header = (
+    <HeaderBand gutter="place">
+      <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+        {scope ? <ProjectPip project={scope.project} plain className="font-medium text-ink" /> : <span>Toutes les cartes</span>}
+      </h1>
+      <span className="flex shrink-0 items-center gap-1">
+        {scope ? (
+          <>
+            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => navigate(newSessionHref(scope.project.id))}>Nouvelle tâche</Button>
+            <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/p/${scope.project.id}/actions`)}>Actions</Button>
+            <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/p/${scope.project.id}/settings`)}><Settings size={15} /></IconButton>
+          </>
+        ) : null}
+        <Button size="sm" variant="ghost" icon={showInfos ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />} onClick={toggleInfos}>Infos</Button>
+      </span>
+    </HeaderBand>
+  )
 
-      <div className="grid gap-3 md:grid-cols-3">
-        <Box title="T’attend" count={asks.length}><AskSummary asks={asks} data={data} /></Box>
-        <Box title="Bouge maintenant" count={moving.length}>
-          {moving.length ? (
-            <ul className="flex flex-col gap-1">
-              {moving.slice(0, 6).map(({ node, session }) => (
-                <li key={session.id}>
-                  <button type="button" onClick={() => navigate(conversationPath({ id: session.id, projectId: node.project.id }))} className="flex w-full min-w-0 flex-col rounded px-1.5 py-1 text-left hover:bg-surface-high/60">
-                    <span className="flex min-w-0 items-center gap-1.5 text-sm">
-                      <AgentIcon agent={session.agent} size={11} decorative />
-                      <span className="truncate text-ink">{node.title}</span>
-                      <span className={cx('ml-auto size-1.5 shrink-0 rounded-full', session.status === 'awaiting_input' ? 'bg-caution' : 'animate-pulse bg-accent')} />
-                    </span>
-                    <span className="flex items-center gap-1 truncate text-xs text-ink-faint">
-                      {session.status === 'awaiting_input' ? 't’attend' : <>{fakeActivity(session.id, tick)} <Factice /></>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : <EmptyLine className="px-0">Aucune session ne travaille.</EmptyLine>}
-        </Box>
-        <Box title="Prêt à partir" count={ready.length}>
-          {ready.length ? (
-            <ul className="flex flex-col gap-0.5">
-              {ready.slice(0, 6).map((node) => (
-                <li key={node.key} className="flex min-w-0 items-center gap-1.5">
-                  <button type="button" onClick={() => navigate(viewOf(node))} className="min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-left text-sm text-ink-soft hover:text-ink">{node.title}</button>
-                  <button type="button" title="Lancer une session sur cette carte" onClick={() => navigate(newSessionHref(node.project.id, { card: node.card!.id }))} className="flex size-6 shrink-0 items-center justify-center rounded text-accent hover:bg-accent-wash"><Play size={13} /></button>
-                </li>
-              ))}
-              {ready.length > 6 ? <li className="px-1.5 text-xs text-ink-faint">et {ready.length - 6} autres</li> : null}
-            </ul>
-          ) : <EmptyLine className="px-0">Rien de prêt sans blocage.</EmptyLine>}
-        </Box>
+  const infoRow = (label: string, value: ReactNode) => (
+    <>
+      <dt className="pt-0.5 text-xs text-ink-faint">{label}</dt>
+      <dd className="min-w-0 text-sm text-ink-soft">{value}</dd>
+    </>
+  )
+  const infos = (
+    <section className="flex flex-col gap-4">
+      <h2 className="text-sm font-semibold text-ink">Infos</h2>
+      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2">
+        {infoRow('Avancement', <span className="flex items-center gap-2"><span className="block h-1.5 w-24 overflow-hidden rounded-full bg-surface-high"><span className="block h-full bg-positive" style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></span><span className="text-xs tabular-nums text-ink-faint">{done}/{total}</span></span>)}
+        {infoRow('Par état', <StateCounts node={summary} />)}
+        {infoRow('Jetons, temps', <span className="text-xs">{usageText(summary, data)}</span>)}
+      </dl>
+      <div className="flex flex-col gap-1.5">
+        <h3 className="text-xs font-medium text-ink-faint">Prêtes à partir <span className="tabular-nums">{ready.length}</span></h3>
+        {ready.length ? (
+          <ul className="flex flex-col gap-1">
+            {ready.slice(0, 8).map((node) => (
+              <li key={node.key} className="flex min-w-0 items-center gap-2">
+                <Link to={viewOf(node)} className="min-w-0 flex-1 truncate text-sm text-ink-soft hover:text-ink">{node.title}</Link>
+                <ActionLink action={{ label: 'Lancer', run: () => navigate(newSessionHref(node.project.id, { card: node.card!.id })) }} />
+              </li>
+            ))}
+            {ready.length > 8 ? <li className="text-xs text-ink-faint">et {ready.length - 8} autres</li> : null}
+          </ul>
+        ) : <span className="text-sm text-ink-faint">Rien de prêt sans blocage.</span>}
       </div>
+    </section>
+  )
 
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-sm font-semibold text-ink">Chantiers</h2>
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Chercher une carte, #numéro…"
-          className="w-56 rounded-md border border-line bg-canvas px-2 py-1 text-sm"
-        />
+  const asksLine = asks.length ? (
+    <div>
+      <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
+        {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="size-1.5 rounded-full bg-caution" />
+        {asks.length} t’attend{asks.length > 1 ? 'ent' : ''}
+      </button>
+      {asksOpen ? <ul className="mt-1 flex flex-col">{asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
+    </div>
+  ) : null
+
+  const movingSection = (
+    <section className="flex flex-col gap-1.5">
+      <h2 className="text-sm font-semibold text-ink">En cours {moving.length ? <span className="font-normal text-ink-faint">{moving.length}</span> : null}</h2>
+      {moving.length ? (
+        <ul className="flex flex-col gap-1.5">
+          {moving.map(({ node, session }) => {
+            const state = session.status
+            const label = state === 'awaiting_input' ? 't’attend' : state === 'running' ? 'travaille' : state === 'error' ? 'en erreur' : 'au repos'
+            const tone = state === 'awaiting_input' ? 'bg-caution/15 text-caution' : state === 'running' ? 'bg-accent/15 text-accent' : state === 'error' ? 'bg-critical/12 text-critical' : 'bg-surface-high text-ink-faint'
+            return (
+              <li key={session.id}>
+                <Link to={conversationPath({ id: session.id, projectId: node.project.id })} title="Ouvrir la conversation" className="group/session flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:border-accent/50 hover:bg-accent-wash/30">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-medium text-ink">{session.title}</span>
+                    <span className="truncate text-xs text-ink-faint">#{node.card?.number} {node.title}</span>
+                  </span>
+                  <span className={cx('shrink-0 rounded px-1.5 py-px text-xs font-medium', tone)}>{label}</span>
+                  {state === 'running' ? <span className="hidden max-w-[14rem] truncate text-xs text-accent md:inline">{fakeActivity(session.id, 0)}</span> : null}
+                  <ChevronRight size={15} className="shrink-0 text-ink-faint group-hover/session:text-accent" />
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      ) : <span className="text-sm text-ink-faint">Aucune session ne travaille en ce moment.</span>}
+    </section>
+  )
+
+  const chantiers = (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-2 text-sm font-semibold text-ink">Chantiers</h2>
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Chercher, #numéro…" className="w-48 rounded-md border border-line bg-canvas px-2 py-1 text-sm" />
         <span className="flex flex-wrap gap-1">
           {FILTERS.map((entry) => (
-            <button
-              key={entry.key}
-              type="button"
-              onClick={() => setFilter(entry.key)}
-              className={cx('rounded-full border px-2 py-0.5 text-xs', filter === entry.key ? 'border-ink bg-ink text-canvas' : 'border-line text-ink-soft hover:border-line-strong')}
-            >
+            <button key={entry.key} type="button" onClick={() => setFilter(entry.key)} className={cx('rounded-md border px-2 py-0.5 text-xs', filter === entry.key ? 'border-line-strong bg-surface-high font-medium text-ink' : 'border-line text-ink-soft hover:border-line-strong')}>
               {entry.label}
             </button>
           ))}
         </span>
-        <span className="flex-1" />
-        <SegmentedControl<Layout>
-          label="Rangement"
-          value={layout}
-          onChange={setLayout}
-          segments={[{ value: 'A', label: 'Lignes' }, { value: 'B', label: 'Par état' }, { value: 'C', label: 'Tuiles' }]}
-        />
       </div>
-
       {projects.map((project) => {
-        const chantiers = project.children.filter((node) => matches(node, query) && FILTERS.find((entry) => entry.key === filter)!.test(node))
-        const groups = bucket(chantiers)
+        const list = project.children.filter((node) => matches(node, query) && FILTERS.find((entry) => entry.key === filter)!.test(node))
+        const groups = bucket(list)
         return (
-          <section key={project.key} className="flex flex-col gap-2">
+          <div key={project.key} className="flex flex-col gap-2">
             {scope ? null : (
-              <button type="button" onClick={() => navigate(viewOf(project))} className="flex items-center gap-2 self-start">
-                <ProjectPip project={project.project} plain className="font-semibold text-ink" />
-                <StackBar node={project} className="w-32" />
-                <CountLabel node={project} />
-              </button>
+              <Link to={viewOf(project)} className="flex items-center gap-2 self-start pt-2 hover:underline">
+                <ProjectPip project={project.project} plain className="text-sm font-semibold text-ink" />
+                <span className="text-xs tabular-nums text-ink-faint">{project.done}/{project.total}</span>
+              </Link>
             )}
             {groups.map((group) => (
               <Group key={group.key} title={group.title} count={group.nodes.length} startOpen={group.open || query.trim() !== '' || filter !== 'all'}>
-                {layout === 'A' ? <ChantierRows nodes={group.nodes} /> : null}
-                {layout === 'B' ? <ByState nodes={group.nodes} /> : null}
-                {layout === 'C' ? <Tiles nodes={group.nodes} /> : null}
+                <ChantierRows nodes={group.nodes} data={data} statusLine={statusLine} />
               </Group>
             ))}
-            {chantiers.length === 0 ? <EmptyLine className="px-0">Aucune carte ne correspond.</EmptyLine> : null}
-          </section>
+            {list.length === 0 ? <span className="text-sm text-ink-faint">Aucune carte ne correspond.</span> : null}
+          </div>
         )
       })}
+    </section>
+  )
+
+  return (
+    <div className="flex flex-col pb-24">
+      {header}
+      <div className={cx('grid items-start gap-8 px-3 py-4 md:px-5', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
+        <div className="flex min-w-0 flex-col gap-6">
+          {asksLine}
+          {movingSection}
+          {chantiers}
+        </div>
+        {showInfos ? <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div> : null}
+      </div>
     </div>
   )
 }
 
-/** A : une ligne par chantier, qu'on déplie. */
-function ChantierRows({ nodes }: { nodes: TaskNode[] }) {
+/** Une ligne par chantier, au style des cartes : bord d'état, barre, geste ; on la déplie. */
+function ChantierRows({ nodes, data, statusLine }: { nodes: TaskNode[]; data: Data; statusLine: (node: TaskNode) => Status }) {
   const navigate = useNavigate()
   const [open, setOpen] = useState<Set<string>>(new Set())
   const row = (node: TaskNode, depth: number): ReactNode => {
     const expandable = node.children.length > 0
     const isOpen = open.has(node.key)
+    const status = statusLine(node)
     return (
-      <div key={node.key}>
-        <div className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-center gap-4 rounded-md py-1.5 pr-2 hover:bg-surface-high/50" style={{ paddingLeft: `${depth * 18 + 4}px` }}>
-          <span className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setOpen((current) => {
+      <div key={node.key} className="flex flex-col gap-1.5">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => navigate(viewOf(node))}
+          className={cx('group/row flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 transition hover:border-line-strong', edgeOf(node, data), node.state === 'done' && 'opacity-60')}
+          style={{ marginLeft: depth * 20, paddingLeft: 8 }}
+        >
+          <button
+            type="button"
+            aria-label={isOpen ? 'Replier' : 'Déplier'}
+            onClick={(event) => {
+              event.stopPropagation()
+              setOpen((current) => {
                 const next = new Set(current)
                 if (next.has(node.key)) next.delete(node.key)
                 else next.add(node.key)
                 return next
-              })}
-              className={cx('flex size-5 shrink-0 items-center justify-center text-ink-faint', !expandable && 'invisible')}
-            >
-              {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </button>
-            <span className={cx('size-2 shrink-0 rounded-full', STATE_BAR[node.state])} />
-            <button type="button" onClick={() => navigate(viewOf(node))} className={cx('truncate text-left hover:underline', depth === 0 ? 'font-medium text-ink' : 'text-ink-soft')}>{node.title}</button>
-            {node.asks.length ? <span className="shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
-            <LiveDots sessions={node.live} />
+              })
+            }}
+            className={cx('flex size-5 shrink-0 items-center justify-center text-ink-faint', !expandable && 'invisible')}
+          >
+            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          </button>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
+            <span className={cx('truncate text-xs', status.tone)}>{status.text}</span>
           </span>
-          <span className="flex flex-col gap-0.5"><StackBar node={node} /><CountLabel node={node} /></span>
-          <span className="hidden lg:block">{expandable ? <StateCounts node={node} /> : <StateChip state={node.state} />}</span>
+          <span className="hidden w-36 shrink-0 items-center gap-2 md:flex"><StackBar node={node} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{node.done}/{node.total}</span></span>
+          <span className="flex w-24 shrink-0 justify-end"><ActionLink action={status.action} tone={status.tone} /></span>
         </div>
         {isOpen ? node.children.map((child) => row(child, depth + 1)) : null}
       </div>
     )
   }
-  return <div className="rounded-xl border border-line px-2 py-1">{nodes.map((node) => row(node, 0))}</div>
-}
-
-/** B : trois colonnes d'état ; chaque carte porte l'étiquette de son chantier. */
-function ByState({ nodes }: { nodes: TaskNode[] }) {
-  const navigate = useNavigate()
-  const leaves = nodes.flatMap((chantier) => flatten([chantier]).filter((node) => node.card && node.children.length === 0).map((node) => ({ node, chantier })))
-  const cols: { title: string; states: TaskState[] }[] = [
-    { title: 'En cours', states: ['in_progress', 'clarify'] },
-    { title: 'À vérifier', states: ['review'] },
-    { title: 'À faire', states: ['todo'] },
-  ]
-  return (
-    <div className="grid gap-3 md:grid-cols-3">
-      {cols.map((col) => {
-        const list = leaves.filter(({ node }) => col.states.includes(node.state))
-        return (
-          <div key={col.title} className="flex flex-col gap-1 rounded-xl bg-surface/60 p-2">
-            <div className="px-1 text-meta font-medium tracking-wide text-ink-faint uppercase">{col.title} <span className="tabular-nums">{list.length}</span></div>
-            {list.map(({ node, chantier }) => (
-              <button key={node.key} type="button" onClick={() => navigate(viewOf(node))} className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-line bg-canvas px-2 py-1.5 text-left hover:border-line-strong">
-                <span className="flex min-w-0 items-center gap-1.5 text-sm">
-                  <span className="truncate text-ink">{node.title}</span>
-                  {node.asks.length ? <span className="ml-auto shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
-                </span>
-                <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-faint">
-                  {chantier !== node ? <span className="truncate">#{chantier.card?.number} {chantier.title}</span> : null}
-                  <span className="flex-1" />
-                  <LiveDots sessions={node.live} />
-                </span>
-              </button>
-            ))}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-/** C : une tuile par chantier. */
-function Tiles({ nodes }: { nodes: TaskNode[] }) {
-  const navigate = useNavigate()
-  return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {nodes.map((node) => {
-        const ready = flatten([node]).filter((entry) => entry.card && entry.children.length === 0 && entry.state === 'todo' && entry.waitingOn.length === 0 && entry.live.length === 0).length
-        return (
-          <button key={node.key} type="button" onClick={() => navigate(viewOf(node))} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-surface/60 p-3 text-left hover:border-accent">
-            <span className="flex min-w-0 items-start gap-2">
-              <span className={cx('mt-1.5 size-2 shrink-0 rounded-full', STATE_BAR[node.state])} />
-              <span className="line-clamp-2 font-medium text-ink">{node.title}</span>
-              {node.asks.length ? <span className="ml-auto shrink-0 rounded-full bg-caution px-1.5 text-meta font-semibold text-canvas">{node.asks.length}</span> : null}
-            </span>
-            <span className="flex items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
-            {node.children.length ? <StateCounts node={node} /> : <StateChip state={node.state} />}
-            <span className="flex items-center gap-2 text-xs text-ink-faint">
-              <LiveDots sessions={node.live} />
-              {ready ? <span>{ready} prête{ready > 1 ? 's' : ''} à partir</span> : null}
-              <span className="flex-1" />
-              <DueText node={node} />
-            </span>
-          </button>
-        )
-      })}
-    </div>
-  )
+  return <div className="flex flex-col gap-1.5">{nodes.map((node) => row(node, 0))}</div>
 }
 
 /* ------------------------------------------------------------------ la page d'une carte */
