@@ -20,8 +20,11 @@ test('les questions ouvertes se relèvent par index, sans parcourir le journal',
       statements.push(source)
       return prepare(source)
     }) as typeof sqlite.prepare
-    new EventLog(db).openAsyncQuestionConversationIds()
-    sqlite.prepare = prepare
+    try {
+      new EventLog(db).openAsyncQuestionConversationIds()
+    } finally {
+      sqlite.prepare = prepare
+    }
 
     assert.equal(statements.length, 1)
     const plan = prepare(`EXPLAIN QUERY PLAN ${statements[0]}`).all() as { detail: string }[]

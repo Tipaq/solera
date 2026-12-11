@@ -1545,7 +1545,9 @@ export const events = sqliteTable(
       .where(sql`${t.type} = 'tool.started' or ${t.type} = 'tool.completed'`),
     // Lire un type d'événement sans parcourir tout le journal : les questions encore
     // ouvertes, relevées à chaque sondage des demandes en attente (#428). Pas d'index
-    // partiel : SQLite ne l'emploierait pas pour un `type = ?` tiré d'une liste `IN`.
+    // partiel sur les deux types de question : SQLite ne déduit pas
+    // `type IN ('question.requested', 'question.resolved')` de `type = 'question.requested'`,
+    // et le plan retombait sur un SCAN.
     index('idx_events_type').on(t.type, t.conversationId, t.seq),
   ],
 )
