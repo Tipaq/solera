@@ -6,7 +6,7 @@ import { useCardAttachments } from '../../lib/card-attachments'
 import { useTranslate } from '../../lib/i18n'
 import { Button, IconButton, cx } from '@solera/ui'
 
-export function CardAttachments({ cardId, projectId }: { cardId: string; projectId: string }) {
+export function CardAttachments({ cardId, projectId, compact = false }: { cardId: string; projectId: string; /** PROTOTYPE JETABLE (#352) : une ligne, le dépôt seulement au glisser. */ compact?: boolean }) {
   const t = useTranslate()
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
@@ -29,13 +29,13 @@ export function CardAttachments({ cardId, projectId }: { cardId: string; project
         <h3 className="flex-1 text-xs font-medium tracking-wide text-ink-faint uppercase">{t('board.files.title')}</h3>
         <Button size="sm" variant="ghost" icon={<Plus size={14} />} disabled={upload.isPending} onClick={() => input.current?.click()}>{t('board.files.add')}</Button>
       </div>
-      <p className="text-xs leading-relaxed text-ink-faint">{t('board.files.hint', { max: Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024) })}</p>
+      {compact ? null : <p className="text-xs leading-relaxed text-ink-faint">{t('board.files.hint', { max: Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024) })}</p>}
       <input ref={input} type="file" multiple className="hidden" aria-label={t('board.files.add')}
         onChange={(event) => { add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
       <div onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setOver(true) } }}
         onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false) }}
         onDrop={(event) => { event.preventDefault(); setOver(false); add(Array.from(event.dataTransfer.files)) }}
-        className={cx('rounded-xl border border-dashed p-3 transition-colors', over ? 'border-accent bg-accent-wash' : 'border-line')}>
+        className={cx(compact && !over ? '' : 'rounded-xl border border-dashed p-3 transition-colors', over ? 'border-accent bg-accent-wash' : 'border-line')}>
         {files.data?.length ? <ul className="flex flex-col gap-2">
           {files.data.map((file) => <li key={file.id} className="flex items-center gap-3 rounded-lg border border-line bg-sunken p-2">
             <a href={`/api/attachments/${file.id}`} target="_blank" rel="noreferrer" className="flex min-w-0 flex-1 items-center gap-3 text-sm hover:text-accent">
@@ -47,10 +47,10 @@ export function CardAttachments({ cardId, projectId }: { cardId: string; project
               onClick={() => { if (confirm(t('board.files.removeConfirm', { name: file.filename }))) remove.mutate(file.id) }}><Trash2 size={14} /></IconButton>
           </li>)}
         </ul> : null}
-        <button type="button" disabled={upload.isPending} onClick={() => input.current?.click()}
+        {compact && !over ? (files.data?.length ? null : <p className="text-sm text-ink-faint">Aucune · glisse un fichier ici</p>) : <button type="button" disabled={upload.isPending} onClick={() => input.current?.click()}
           className="flex min-h-16 w-full items-center justify-center gap-2 rounded-lg px-3 py-4 text-sm text-ink-faint hover:bg-surface-high hover:text-ink">
           <Upload size={16} />{t(upload.isPending ? 'board.files.uploading' : 'board.files.drop')}
-        </button>
+        </button>}
       </div>
       {files.isError ? <div role="alert" className="text-sm text-critical">{t('board.files.loadError')} <button onClick={() => void files.refetch()} className="underline">{t('agent.install.retry')}</button></div> : null}
       {errors.map((error) => <p key={error} role="alert" className="text-sm text-critical">{error}</p>)}

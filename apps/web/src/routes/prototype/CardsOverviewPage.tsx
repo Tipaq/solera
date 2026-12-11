@@ -679,7 +679,7 @@ function NoteList({ notes }: { notes: { id: string; body: string; createdAt: num
         const isOpen = open.has(note.id)
         const first = note.body.split('\n').find((line) => line.trim()) ?? ''
         return (
-          <article key={note.id} className="rounded-lg border border-line bg-surface/50">
+          <article key={note.id} className="border-l-2 border-line hover:border-accent/50">
             <button
               type="button"
               onClick={() => setOpen((current) => {
@@ -945,22 +945,36 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Infos</h2>
       <CardRefContext.Provider value={node.project.id}>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
-          {infoRow('Avancement', <span className="flex items-center gap-2 pt-1"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
           {infoRow('État', stateMenu)}
-          {infoRow('Parente', field('parent', readLinks(card.parent ? [card.parent] : []), <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} />))}
-          {infoRow('Échéance', field('due', node.dueAt ? <DueText node={node} /> : <span className="text-ink-faint">—</span>, <CardDue card={card} projectId={node.project.id} />))}
-          {infoRow('Doublon de', field('duplicate', readLinks(card.duplicateOf ? [card.duplicateOf] : []), <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} />))}
+          {card.parent || openField === 'parent' ? infoRow('Parente', field('parent', readLinks(card.parent ? [card.parent] : []), <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} />)) : null}
+          {node.dueAt || openField === 'due' ? infoRow('Échéance', field('due', node.dueAt ? <DueText node={node} /> : <span className="text-ink-faint">—</span>, <CardDue card={card} projectId={node.project.id} />)) : null}
+          {card.duplicateOf || openField === 'duplicate' ? infoRow('Doublon de', field('duplicate', readLinks(card.duplicateOf ? [card.duplicateOf] : []), <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} />)) : null}
           {node.pr ? infoRow('PR', <span className="inline-block pt-0.5"><PrBadge pr={node.pr} linked /></span>) : null}
-          {openField === 'children' ? null : infoRow('Enfants', field('children', readLinks(card.children), <span />))}
-          {openField === 'blocks' ? null : infoRow('Blocages', field('blocks', <span className="flex flex-col gap-1">{card.blockedBy.length ? <span><span className="text-xs text-ink-faint">attend </span>{readLinks(card.blockedBy)}</span> : null}{card.blocks.length ? <span><span className="text-xs text-ink-faint">débloque </span>{readLinks(card.blocks)}</span> : null}{card.blockedBy.length || card.blocks.length ? null : <span className="text-ink-faint">—</span>}</span>, <span />))}
-          {openField === 'related' ? null : infoRow('Liée à', field('related', readLinks(card.related), <span />))}
+          {card.children.length && openField !== 'children' ? infoRow('Enfants', field('children', readLinks(card.children), <span />)) : null}
+          {(card.blockedBy.length || card.blocks.length) && openField !== 'blocks' ? infoRow('Blocages', field('blocks', <span className="flex flex-col gap-1">{card.blockedBy.length ? <span><span className="text-xs text-ink-faint">attend </span>{readLinks(card.blockedBy)}</span> : null}{card.blocks.length ? <span><span className="text-xs text-ink-faint">débloque </span>{readLinks(card.blocks)}</span> : null}</span>, <span />)) : null}
+          {card.related.length && openField !== 'related' ? infoRow('Liée à', field('related', readLinks(card.related), <span />)) : null}
           {card.referencedBy.length ? infoRow('Citée par', readLinks(card.referencedBy)) : null}
           {infoRow('Jetons, temps', <span className="inline-block pt-1 text-xs">{usageText(node, data)}</span>)}
         </dl>
         {openField === 'children' ? <Opened onClose={() => setOpenField(null)}><CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'blocks' ? <Opened onClose={() => setOpenField(null)}><CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'related' ? <Opened onClose={() => setOpenField(null)}><CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
-        <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} />
+        {(() => {
+          const missing = [
+            !card.parent && { key: 'parent', label: 'Parente' },
+            !node.dueAt && { key: 'due', label: 'Échéance' },
+            !card.duplicateOf && { key: 'duplicate', label: 'Doublon de' },
+            !card.children.length && { key: 'children', label: 'Enfants' },
+            !(card.blockedBy.length || card.blocks.length) && { key: 'blocks', label: 'Blocages' },
+            !card.related.length && { key: 'related', label: 'Liée à' },
+          ].filter(Boolean) as { key: string; label: string }[]
+          return missing.length && !openField ? (
+            <Menu align="start" trigger={<button type="button" className="self-start text-xs text-ink-faint hover:text-accent">+ Ajouter une propriété</button>}>
+              {missing.map((entry) => <MenuItem key={entry.key} onSelect={() => setOpenField(entry.key)}>{entry.label}</MenuItem>)}
+            </Menu>
+          ) : null
+        })()}
+        <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} compact />
         <p className="text-meta text-ink-faint">Créée par {card.createdByName} · {formatDay(card.createdAt)}</p>
       </CardRefContext.Provider>
     </section>
@@ -983,7 +997,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   ) : null
   const descriptionText = editor ?? (
     <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-accent-wash/40">
-      {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft [&_h1]:mt-4 [&_h1]:text-[15px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-4 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
+      {stripTasks(card.description).trim() ? <div className="max-w-3xl text-sm text-ink-soft [&_h1]:mt-4 [&_h1]:text-[15px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-4 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
     </div>
   )
   const notesBlock = (
