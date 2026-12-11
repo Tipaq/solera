@@ -48,6 +48,12 @@ interface Data {
 
 const compact = (value: number) =>
   value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1).replace('.', ',')} M` : value >= 1000 ? `${Math.round(value / 1000)} k` : String(value)
+const relativeShort = (at: number) => {
+  const minutes = (Date.now() - at) / 60_000
+  if (minutes < 60) return `il y a ${Math.max(1, Math.round(minutes))} min`
+  if (minutes < 60 * 48) return `il y a ${Math.round(minutes / 60)} h`
+  return `il y a ${Math.round(minutes / 1440)} j`
+}
 const span = (ms: number) => {
   const hours = ms / 3_600_000
   if (hours < 1) return `${Math.max(1, Math.round(ms / 60_000))} min`
@@ -588,36 +594,31 @@ function stripTasks(text: string): string {
     .join('\n')
 }
 
-/**
- * Les sous-tâches d'une carte seule, avec les mêmes nœuds que le graphe des sous-cartes,
- * mais sans flèches ni vagues : rien ne dit qu'elles se suivent. On coche d'un clic.
- */
+/** Les sous-tâches : une liste à cocher, sur deux colonnes quand il y a la place. */
 function SubtaskFlow({ node }: { node: TaskNode }) {
   const toggle = useToggleSubtask(node.project.id, node.card!.id)
   if (!node.subtasks.length) return null
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-semibold text-ink">Sous-tâches <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>
-      <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))]">
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+        Sous-tâches <span className="font-normal tabular-nums text-ink-faint">{node.done}/{node.total}</span>
+        <StackBar node={node} className="w-24" />
+      </h2>
+      <ul className="grid gap-x-6 gap-y-0.5 md:grid-cols-2">
         {node.subtasks.map((task) => (
-          <div
-            key={task.index}
-            role="button"
-            tabIndex={0}
-            onClick={() => toggle.mutate({ index: task.index, checked: !task.checked, label: task.text })}
-            className={cx(
-              'flex h-[76px] cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
-              task.checked && 'bg-surface/50 opacity-60',
-            )}
-          >
-            <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{task.text}</span>
-            <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className={cx('min-w-0 flex-1 truncate', task.checked ? 'text-positive' : 'text-ink-soft')}>{task.checked ? 'faite' : 'à faire'}</span>
-              <span className="shrink-0 font-medium text-accent">{task.checked ? 'Décocher' : 'Cocher'}</span>
-            </span>
-          </div>
+          <li key={task.index}>
+            <label className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 text-sm hover:bg-surface-high/50">
+              <input
+                type="checkbox"
+                checked={task.checked}
+                onChange={() => toggle.mutate({ index: task.index, checked: !task.checked, label: task.text })}
+                className="mt-0.5 size-4 shrink-0 accent-[var(--color-positive)]"
+              />
+              <span className={cx(task.checked ? 'text-ink-faint line-through' : 'text-ink')}>{task.text}</span>
+            </label>
+          </li>
         ))}
-      </div>
+      </ul>
     </section>
   )
 }
@@ -767,28 +768,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       </Menu>
     </span>
   )
-  const chip = 'flex items-center gap-1.5 rounded-md border border-line px-2 py-0.5 text-xs text-ink-soft hover:border-line-strong hover:text-ink'
-  const dependencies = [
-    ...node.waitingOn.map((link) => ({ link, kind: 'attend' })),
-    ...card.blocks.map((link) => ({ link, kind: 'débloque' })),
-  ]
-  const findCard = (number: number) => [...data.index.byKey.values()].find((entry) => entry.project.id === node.project.id && entry.card?.number === number)
-  const meta = (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-soft">
-      {variant !== '4' ? <span className="flex items-center gap-2"><StackBar node={node} className="w-32" /><CountLabel node={node} /></span> : null}
-      <span className="text-ink-faint">{usageText(node, data)}</span>
-      {node.dueAt ? <DueText node={node} /> : null}
-      {dependencies.length ? (
-        <Menu align="start" trigger={<button type="button" className={chip}><Network size={12} />Dépendances {dependencies.length}</button>}>
-          {dependencies.map(({ link, kind }) => (
-            <MenuItem key={`${kind}-${link.id}`} onSelect={() => { const found = findCard(link.number); if (found) navigate(viewOf(found)) }}>
-              <span className="text-ink-faint">{kind}</span> #{link.number} {link.title}
-            </MenuItem>
-          ))}
-        </Menu>
-      ) : null}
-    </div>
-  )
   const asks = node.asks.length ? (
     <div>
       <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
@@ -840,38 +819,61 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
 
   const sessionsSection = (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-col gap-1.5">
       <h2 className="text-sm font-semibold text-ink">{parentCard ? 'Pilote' : 'Sessions'} <span className="font-normal text-ink-faint">{sessions.length}</span></h2>
       {sessions.length ? (
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))]">
+        <ul className="flex flex-col divide-y divide-line/60 rounded-lg border border-line">
           {sessions.map((session) => {
             const state = data.statusOf(session)
+            const used = data.usage.get(session.id)
             return (
-              <Link
-                key={session.id}
-                to={conversationPath({ id: session.id, projectId: node.project.id })}
-                className={cx(
-                  'flex h-[76px] flex-col justify-between gap-1 overflow-hidden rounded-lg border border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
-                  state === 'awaiting_input' && 'border-l-4 border-l-caution',
-                  state === 'running' && 'border-l-4 border-l-accent',
-                  state === 'error' && 'border-l-4 border-l-critical',
-                )}
-              >
-                <span className="flex min-w-0 items-start gap-1.5">
-                  <AgentIcon agent={session.agent} size={12} decorative />
-                  <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{session.title}</span>
-                </span>
-                <span className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className={cx('min-w-0 flex-1 truncate', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
+              <li key={session.id}>
+                <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 items-center gap-3 px-3 py-2 text-sm hover:bg-surface-high/40">
+                  <AgentIcon agent={session.agent} size={14} decorative />
+                  <span className="min-w-0 flex-1 truncate text-ink">{session.title}</span>
+                  <span className={cx('hidden max-w-[16rem] truncate text-xs md:block', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
                     {state === 'awaiting_input' ? 't’attend' : state === 'running' ? fakeActivity(session.id, 0) : state === 'error' ? 'en erreur' : 'au repos'}
                   </span>
-                  <span className="shrink-0 font-medium text-accent">Ouvrir</span>
-                </span>
-              </Link>
+                  {used ? <span className="w-28 shrink-0 text-right text-xs tabular-nums text-ink-faint">{compact(used.tokens)} jetons · {relativeShort(used.updatedAt)}</span> : null}
+                </Link>
+              </li>
             )
           })}
-        </div>
+        </ul>
       ) : <EmptyLine className="px-0">Aucune : « {parentCard ? 'Lancer la pilote' : 'Lancer une session'} » en haut à droite.</EmptyLine>}
+    </section>
+  )
+  const findCardLink = (number: number) => {
+    const found = [...data.index.byKey.values()].find((entry) => entry.project.id === node.project.id && entry.card?.number === number)
+    return found ? viewOf(found) : null
+  }
+  const linkList = (links: { id: string; number: number; title: string }[]) => (
+    <span className="flex flex-col">
+      {links.map((link) => {
+        const to = findCardLink(link.number)
+        return to ? <Link key={link.id} to={to} className="truncate hover:text-ink hover:underline">#{link.number} {link.title}</Link> : <span key={link.id} className="truncate">#{link.number} {link.title}</span>
+      })}
+    </span>
+  )
+  const infoRow = (label: string, value: ReactNode) => (
+    <>
+      <dt className="pt-0.5 text-xs text-ink-faint">{label}</dt>
+      <dd className="min-w-0 text-sm text-ink-soft">{value}</dd>
+    </>
+  )
+  const infos = (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-sm font-semibold text-ink">Infos</h2>
+      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-2">
+        {infoRow('Avancement', <span className="flex items-center gap-2"><StackBar node={node} className="w-24" /><CountLabel node={node} /></span>)}
+        {infoRow('État', stateMenu)}
+        {infoRow('Parente', parent?.card ? <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link> : '—')}
+        {infoRow('Échéance', node.dueAt ? <DueText node={node} /> : '—')}
+        {node.pr ? infoRow('PR', <PrBadge pr={node.pr} linked />) : null}
+        {node.waitingOn.length ? infoRow('Attend', linkList(node.waitingOn)) : null}
+        {card.blocks.length ? infoRow('Débloque', linkList(card.blocks)) : null}
+        {infoRow('Jetons, temps', <span className="text-xs">{usageText(node, data)}</span>)}
+      </dl>
     </section>
   )
   const descriptionText = (
@@ -909,22 +911,18 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           ))}
         </nav>
       ) : null}
-      <div className="flex flex-col gap-2 border-b border-line px-3 py-2 md:px-5">
-        {meta}
-        {asks}
-      </div>
+      {asks ? <div className="px-3 pt-3 md:px-5">{asks}</div> : null}
     </div>
   )
 
   const compactHeader = (
-    <header className="flex flex-col gap-2 px-6 pt-4">
+    <header className="flex flex-col gap-2 px-3 md:px-5 pt-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="flex min-w-0 items-center gap-1 text-lg font-semibold text-ink">{backArrow}{titleView}</h1>
         {stateMenu}
         <span className="flex-1" />
         {actions}
       </div>
-      {meta}
       {asks}
       {parentCard ? (
         <SegmentedControl<Pane>
@@ -939,7 +937,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
 
   const ringHeader = (
-    <header className="flex flex-col gap-3 border-b border-line px-6 py-4">
+    <header className="flex flex-col gap-3 border-b border-line px-3 md:px-5 py-4">
       <div className="flex flex-wrap items-center gap-4">
         {backArrow}
         <ProgressRing value={node.total ? node.done / node.total : 0} size={52} stroke={5} label={`${node.done}/${node.total}`}>
@@ -951,7 +949,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </div>
         {actions}
       </div>
-      {meta}
       {asks}
     </header>
   )
@@ -962,14 +959,17 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   let body: ReactNode
   if (!parentCard) {
     body = (
-      <div className="flex flex-col gap-6 px-6 py-4">
-        {sessionsSection}
-        <SubtaskFlow node={node} />
-        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid items-start gap-8 px-3 md:px-5 py-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="flex min-w-0 flex-col gap-6">
+          {sessionsSection}
+          <SubtaskFlow node={node} />
           <section className="flex min-w-0 flex-col gap-2">
             <h2 className="text-sm font-semibold text-ink">Description</h2>
             {descriptionText}
           </section>
+        </div>
+        <div className="flex min-w-0 flex-col gap-6">
+          {infos}
           {notesBlock}
         </div>
       </div>
@@ -977,20 +977,20 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   } else if (sidePanel) {
     body = (
       <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_26rem]">
-        <div className="min-w-0 px-6 py-4">{graph}</div>
-        <aside className="min-h-0 border-line px-5 py-4 lg:border-l">
-          <h2 className="mb-2 text-meta font-medium tracking-wide text-ink-faint uppercase">Description</h2>
-          {description}
+        <div className="min-w-0 px-3 md:px-5 py-4">{graph}</div>
+        <aside className="flex min-h-0 flex-col gap-6 border-line px-5 py-4 lg:border-l">
+          {infos}
+          <section className="flex flex-col gap-2"><h2 className="text-sm font-semibold text-ink">Description</h2>{description}</section>
         </aside>
       </div>
     )
   } else {
     body = (
-      <div className="px-6 py-4">
+      <div className="px-3 md:px-5 py-4">
         {pane === 'graph' ? <div className="flex flex-col gap-5">{sessionsSection}<section className="flex flex-col gap-2"><h2 className="text-sm font-semibold text-ink">Sous-cartes <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>{graph}</section></div> : (
-          <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_24rem]">
             <section className="flex min-w-0 flex-col gap-2">{descriptionText}</section>
-            {notesBlock}
+            <div className="flex min-w-0 flex-col gap-6">{infos}{notesBlock}</div>
           </div>
         )}
       </div>
