@@ -421,26 +421,31 @@ function ChantierRows({ nodes, data, statusLine }: { nodes: TaskNode[]; data: Da
           tabIndex={0}
           onClick={() => navigate(viewOf(node))}
           className={cx('group/row flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 transition hover:border-line-strong', edgeOf(node, data), node.state === 'done' && 'opacity-60')}
-          style={{ marginLeft: depth * 20, paddingLeft: 8 }}
+          style={{ marginLeft: depth * 20, paddingLeft: 12 }}
         >
-          <button
-            type="button"
-            aria-label={isOpen ? 'Replier' : 'Déplier'}
-            onClick={(event) => {
-              event.stopPropagation()
-              setOpen((current) => {
-                const next = new Set(current)
-                if (next.has(node.key)) next.delete(node.key)
-                else next.add(node.key)
-                return next
-              })
-            }}
-            className={cx('flex size-5 shrink-0 items-center justify-center text-ink-faint', !expandable && 'invisible')}
-          >
-            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
+              {expandable ? (
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setOpen((current) => {
+                      const next = new Set(current)
+                      if (next.has(node.key)) next.delete(node.key)
+                      else next.add(node.key)
+                      return next
+                    })
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-surface/60 px-1.5 py-px text-[11px] text-ink-soft hover:border-line-strong hover:text-ink"
+                >
+                  {node.children.length} sous-cartes
+                  {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                </button>
+              ) : null}
+            </span>
             <span className={cx('truncate text-xs', status.tone)}>{status.text}</span>
           </span>
           <span className="hidden w-36 shrink-0 items-center gap-2 md:flex"><StackBar node={node} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{node.done}/{node.total}</span></span>
