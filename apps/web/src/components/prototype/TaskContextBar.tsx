@@ -1,4 +1,4 @@
-import { ArrowUpRight, Compass } from 'lucide-react'
+import { ArrowLeft, Compass } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { CardDto, ConversationDto } from '@solera/protocol'
@@ -32,9 +32,10 @@ export function TaskContextBar({ conversation }: { conversation: ConversationDto
   return (
     <div className="flex min-w-0 items-center gap-2 border-b border-line bg-surface/50 px-3 py-1.5 text-xs text-ink-soft">
       <Compass size={13} className="shrink-0 text-ink-faint" />
-      <Link to={`/cartes/${projectId}/${card.number}`} className="inline-flex min-w-0 items-center gap-1 rounded-full border border-line bg-canvas px-2 py-0.5 font-medium text-ink hover:border-line-strong">
-        <span className="truncate">#{card.number} {card.title}</span>
-        <ArrowUpRight size={12} className="shrink-0" />
+      <Link to={`/cartes/${projectId}/${card.number}`} title="Revenir à la carte" className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 py-1 font-medium text-ink hover:border-accent hover:text-accent">
+        <ArrowLeft size={13} className="shrink-0" />
+        <span className="shrink-0">Carte</span>
+        <span className="truncate font-normal text-ink-soft">#{card.number} {card.title}</span>
       </Link>
       {pilots ? <span className="shrink-0">cette session pilote ses {openChildren(card)} sous-cartes ouvertes</span> : null}
       {parent ? (

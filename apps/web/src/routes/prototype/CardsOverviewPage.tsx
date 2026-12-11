@@ -153,17 +153,6 @@ function AskLine({ item, data }: { item: InboxItem; data: Data }) {
   )
 }
 
-/** Sur une carte : chaque demande en clair, avec son geste. */
-function AskList({ asks, data }: { asks: InboxItem[]; data: Data }) {
-  if (!asks.length) return null
-  return (
-    <section className="rounded-xl border border-caution/40 bg-caution/5 p-2">
-      <h2 className="px-1.5 pb-1 text-meta font-medium tracking-wide text-caution uppercase">T’attend <span className="tabular-nums">{asks.length}</span></h2>
-      <ul className="flex flex-col">{asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul>
-    </section>
-  )
-}
-
 function AskSummary({ asks, data }: { asks: InboxItem[]; data: Data }) {
   const [open, setOpen] = useState<string | null>(null)
   const groups = new Map<string, InboxItem[]>()
@@ -524,9 +513,6 @@ function usageText(node: TaskNode, data: Data): string {
   return tokens ? `${compact(tokens)} jetons · ${node.sessions.length} session${node.sessions.length > 1 ? 's' : ''} · ${span(last - first)} approx.` : 'aucune session encore'
 }
 
-const EDGE: Record<TaskState, string> = {
-  done: 'border-l-positive', review: 'border-l-accent/60', in_progress: 'border-l-accent', clarify: 'border-l-caution', todo: 'border-l-line-strong',
-}
 
 interface Status { tone: string; text: ReactNode; action: { label: string; run: () => void; title?: string } | null }
 
@@ -575,16 +561,20 @@ function ActionLink({ action, tone }: { action: Status['action']; tone?: string 
   )
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="text-meta font-medium tracking-wide text-ink-faint uppercase">{label}</div>
-      <div className="text-sm text-ink-soft">{children}</div>
-    </div>
-  )
-}
 
 const COLUMN_LABEL: Record<string, string> = { todo: 'À faire', in_progress: 'En cours', review: 'À vérifier', done: 'Terminée', abandoned: 'Abandonnée' }
+
+type Pane = 'graph' | 'description' | 'thread'
+
+/** Le bord d'une carte du graphe ne se colore que pour ce qui compte : t'attend, travaille, en erreur. */
+function edgeOf(entry: TaskNode, data: Data): string {
+  if (entry.asks.length) return 'border-l-caution'
+  const session = entry.card ? leadSession(sheetSessions(entry.card), data.statusOf) : undefined
+  const status = session ? data.statusOf(session) : null
+  if (status === 'error') return 'border-l-critical'
+  if (status === 'running') return 'border-l-accent'
+  return 'border-l-transparent'
+}
 
 function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const navigate = useNavigate()
@@ -596,15 +586,18 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const { data: notes } = useCardNotes(card.id)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(node.title)
+  const [asksOpen, setAsksOpen] = useState(false)
+  const parentCard = node.children.length > 0
+  const [pane, setPane] = useState<Pane>(parentCard ? 'graph' : 'description')
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const parent = trail[trail.length - 1]
   const sessions = sheetSessions(card)
   const lead = leadSession(sessions, data.statusOf)
-  const parentCard = node.children.length > 0
   const byCardId = new Map(node.children.map((child) => [child.card!.id, child]))
+  const dot = (state: string | null) => (state === 'awaiting_input' ? 'bg-caution' : state === 'running' ? 'animate-pulse bg-accent' : state === 'error' ? 'bg-critical' : 'bg-line-strong')
 
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-4 pb-24">
+    <div className="flex flex-col gap-4 px-6 py-4 pb-24">
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap gap-1 text-xs text-ink-faint">
           <Link to="/cartes" className="hover:text-ink">Tout ›</Link>
@@ -669,118 +662,110 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             </MenuItem>
           </Menu>
         </div>
+
+        {/* Les métadonnées, sur une ligne : ce que la colonne de droite portait. */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-soft">
+          <span className="flex items-center gap-2"><StackBar node={node} className="w-32" /><CountLabel node={node} /></span>
+          <span className="text-ink-faint">{usageText(node, data)}</span>
+          {parent?.card ? <span>dans <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link></span> : null}
+          {node.dueAt ? <DueText node={node} /> : null}
+          {node.waitingOn.length ? <span>attend {node.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
+          {card.blocks.length ? <span>débloque {card.blocks.map((link) => `#${link.number}`).join(', ')}</span> : null}
+          {sessions.length ? (
+            <span className="flex items-center gap-1">
+              {sessions.slice(0, 6).map((session) => (
+                <Link key={session.id} to={conversationPath({ id: session.id, projectId: node.project.id })} title={session.title} className="relative flex size-5 items-center justify-center rounded-full bg-surface-high hover:ring-2 hover:ring-accent/40">
+                  <AgentIcon agent={session.agent} size={11} decorative />
+                  <span className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', dot(data.statusOf(session)))} />
+                </Link>
+              ))}
+              <span className="text-ink-faint">{sessions.length} session{sessions.length > 1 ? 's' : ''}</span>
+            </span>
+          ) : null}
+        </div>
+
+        {node.asks.length ? (
+          <div>
+            <button type="button" onClick={() => setAsksOpen(!asksOpen)} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
+              {asksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <span className="size-1.5 rounded-full bg-caution" />
+              {node.asks.length} t’attend{node.asks.length > 1 ? 'ent' : ''}
+            </button>
+            {asksOpen ? <ul className="mt-1 flex flex-col">{node.asks.map((item) => <AskLine key={item.key} item={item} data={data} />)}</ul> : null}
+          </div>
+        ) : null}
       </header>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
-        <main className="flex min-w-0 flex-col gap-5">
-          <AskList asks={node.asks} data={data} />
+      <SegmentedControl<Pane>
+        label="Vue"
+        value={pane}
+        onChange={setPane}
+        className="self-start"
+        segments={[
+          ...(parentCard ? [{ value: 'graph' as Pane, label: `Sous-cartes ${node.done}/${node.total}` }] : []),
+          { value: 'description' as Pane, label: 'Description' },
+          { value: 'thread' as Pane, label: 'Notes', count: notes?.length },
+        ]}
+      />
 
-          {parentCard ? (
-            <section className="flex flex-col gap-2">
-              <h2 className="text-sm font-semibold text-ink">Sous-cartes <span className="font-normal text-ink-faint">{node.done}/{node.total} finies · le survol montre ce qui bloque quoi</span></h2>
-              <div className="rounded-xl border border-line p-3">
-                <WaveGraph
-                  projectId={node.project.id}
-                  cards={node.children.flatMap((child) => (child.card ? [child.card] : []))}
-                  concurrency={3}
-                  launchedAt={null}
-                  statusOf={data.statusOf}
-                  renderNode={(child, view) => {
-                    const entry = byCardId.get(child.id)
-                    if (!entry) return null
-                    const status = statusLine(entry)
-                    const progress = entry.total ? entry.done / entry.total : 0
-                    return (
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        style={view.style}
-                        title={`#${child.number} · ${usageText(entry, data)}`}
-                        onMouseEnter={() => view.onHover(child.id)}
-                        onFocus={() => view.onHover(child.id)}
-                        onClick={() => navigate(viewOf(entry))}
-                        className={cx(
-                          'relative flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-2.5 pt-2 pb-2.5 transition',
-                          EDGE[entry.state],
-                          entry.asks.length > 0 && 'bg-caution/5',
-                          entry.state === 'done' && 'opacity-60',
-                          view.lit && 'ring-2 ring-accent/50',
-                          view.dimmed && 'opacity-30',
-                        )}
-                      >
-                        <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
-                        <span className="flex min-w-0 items-center gap-2 text-xs">
-                          <span className={cx('min-w-0 flex-1 truncate', status.tone)}>{status.text}</span>
-                          <ActionLink action={status.action} tone={status.tone} />
-                        </span>
-                        <span className="absolute inset-x-0 bottom-0 h-0.5 bg-surface-high">
-                          <span className={cx('block h-full', STATE_BAR[entry.state === 'todo' ? 'in_progress' : entry.state])} style={{ width: `${progress * 100}%` }} />
-                        </span>
-                      </div>
-                    )
-                  }}
-                />
+      {pane === 'graph' && parentCard ? (
+        <WaveGraph
+          projectId={node.project.id}
+          cards={node.children.flatMap((child) => (child.card ? [child.card] : []))}
+          concurrency={3}
+          launchedAt={null}
+          statusOf={data.statusOf}
+          renderNode={(child, view) => {
+            const entry = byCardId.get(child.id)
+            if (!entry) return null
+            const status = statusLine(entry)
+            return (
+              <div
+                role="button"
+                tabIndex={0}
+                style={view.style}
+                title={`#${child.number} · ${usageText(entry, data)}`}
+                onMouseEnter={() => view.onHover(child.id)}
+                onFocus={() => view.onHover(child.id)}
+                onClick={() => navigate(viewOf(entry))}
+                className={cx(
+                  'flex cursor-pointer flex-col justify-between gap-1 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-2.5 py-2 transition hover:border-line-strong',
+                  edgeOf(entry, data),
+                  entry.state === 'done' && 'bg-surface/50 opacity-60',
+                  view.lit && 'ring-2 ring-accent/40',
+                  view.dimmed && 'opacity-30',
+                )}
+              >
+                <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
+                <span className="flex min-w-0 items-center gap-2 text-xs">
+                  <span className={cx('min-w-0 flex-1 truncate', status.tone)}>{status.text}</span>
+                  <ActionLink action={status.action} tone={status.tone} />
+                </span>
               </div>
-            </section>
-          ) : null}
+            )
+          }}
+        />
+      ) : null}
 
-          <section className="flex flex-col gap-2">
-            <h2 className="text-sm font-semibold text-ink">Description</h2>
-            {card.description.trim() ? (
-              <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div>
-            ) : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
-          </section>
+      {pane === 'description' ? (
+        <section className="max-w-4xl">
+          {card.description.trim() ? <div className="text-sm text-ink-soft"><Markdown text={card.description} /></div> : <EmptyLine className="px-0">Pas de description.</EmptyLine>}
+        </section>
+      ) : null}
 
-          <section className="flex flex-col gap-2">
-            <h2 className="text-sm font-semibold text-ink">Fil <span className="font-normal text-ink-faint">{notes?.length ?? 0}</span></h2>
-            {(notes ?? []).slice(-5).reverse().map((note) => (
-              <article key={note.id} className="rounded-lg border border-line bg-surface/50 px-3 py-2">
-                <div className="mb-1 text-xs text-ink-faint">
-                  {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                </div>
-                <div className="line-clamp-6 text-sm text-ink-soft"><Markdown text={note.body} /></div>
-              </article>
-            ))}
-            {notes && notes.length > 5 ? <button type="button" onClick={() => write((p) => withSheet(p, card.number))} className="self-start text-xs text-accent hover:underline">Tout le fil ({notes.length})</button> : null}
-          </section>
-        </main>
-
-        <aside className="flex flex-col gap-4 lg:sticky lg:top-4">
-          <Field label="Avancement">
-            <span className="flex items-center gap-2"><StackBar node={node} className="h-2 flex-1" /><CountLabel node={node} /></span>
-            {parentCard ? <span className="mt-1 block"><StateCounts node={node} /></span> : null}
-            <span className="mt-1 block text-xs text-ink-faint">{usageText(node, data)}</span>
-          </Field>
-          <Field label="Parente">{parent?.card ? <Link to={viewOf(parent)} className="hover:text-ink hover:underline">#{parent.card.number} {parent.title}</Link> : '—'}</Field>
-          <Field label="Échéance">{node.dueAt ? <DueText node={node} /> : '—'}</Field>
-          {node.waitingOn.length || card.blocks.length ? (
-            <Field label="Dépendances">
-              {node.waitingOn.length ? <div>attend {node.waitingOn.map((link) => `#${link.number}`).join(', ')}</div> : null}
-              {card.blocks.length ? <div>débloque {card.blocks.map((link) => `#${link.number}`).join(', ')}</div> : null}
-            </Field>
-          ) : null}
-          <Field label={`Sessions ${sessions.length ? `(${sessions.length})` : ''}`}>
-            {sessions.length ? (
-              <ul className="flex flex-col gap-0.5">
-                {sessions.map((session) => {
-                  const state = data.statusOf(session)
-                  return (
-                    <li key={session.id}>
-                      <Link to={conversationPath({ id: session.id, projectId: node.project.id })} className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 hover:bg-surface-high/60">
-                        <AgentIcon agent={session.agent} size={11} decorative />
-                        <span className="min-w-0 flex-1 truncate text-ink">{session.title}</span>
-                        <span className={cx('shrink-0 text-[11px]', state === 'awaiting_input' ? 'text-caution' : state === 'running' ? 'text-accent' : state === 'error' ? 'text-critical' : 'text-ink-faint')}>
-                          {state === 'awaiting_input' ? 't’attend' : state === 'running' ? 'travaille' : state === 'error' ? 'erreur' : 'repos'}
-                        </span>
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            ) : <span className="text-ink-faint">aucune</span>}
-          </Field>
-        </aside>
-      </div>
+      {pane === 'thread' ? (
+        <section className="flex max-w-4xl flex-col gap-2">
+          {(notes ?? []).slice().reverse().map((note) => (
+            <article key={note.id} className="rounded-lg border border-line bg-surface/50 px-3 py-2">
+              <div className="mb-1 text-xs text-ink-faint">
+                {note.author.kind === 'agent' ? note.author.conversationTitle : 'Toi'} · {new Date(note.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+              </div>
+              <div className="text-sm text-ink-soft"><Markdown text={note.body} /></div>
+            </article>
+          ))}
+          {notes?.length ? null : <EmptyLine className="px-0">Pas encore de note.</EmptyLine>}
+        </section>
+      ) : null}
     </div>
   )
 }

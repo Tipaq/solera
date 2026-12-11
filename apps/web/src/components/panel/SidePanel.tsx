@@ -606,7 +606,8 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
           {hasWorkspace ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
           <PanelTabButton icon={<Bot size={15} />} label={t('panel.tab.agents')} keepLabel={!band}
             badge={agentBadge} active={tab === 'agents'} onSelect={() => setPanelTab('agents')} />
-          {hasWorkspace ? (
+          {/* PROTOTYPE JETABLE (#352) : plus d'onglet Projet ; la carte se rejoint par le bandeau de la conversation. */}
+          {false && hasWorkspace ? (
             <PanelTabButton icon={<SquareKanban size={15} />} label={t('panel.tab.project')} keepLabel={!band}
               badge={projectBadge} badgeLabel={t('panel.tab.project.badge', { label: t('panel.tab.project'), count: projectBadge })}
               badgeTone="caution" active={tab === 'project'} onSelect={() => setPanelTab('project')} />

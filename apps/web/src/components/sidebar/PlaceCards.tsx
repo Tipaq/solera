@@ -12,7 +12,6 @@ import { useAllConversations, useConversation } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
 import { useLiveCardStatuses } from '../../lib/milestones'
-import { setPanelOpen, setPanelTab } from '../../lib/panel'
 import { buildTaskTree, type TaskNode } from '../../lib/prototype/task-tree'
 import { useInbox } from '../../lib/use-inbox'
 
@@ -118,8 +117,6 @@ export function PlaceCards({ projects, onNavigate }: { projects: ProjectDto[]; o
     if (!node.card) return
     const lead = leadSession(sheetSessions(node.card), statusOf)
     if (node.children.length === 0 && lead) {
-      setPanelTab('project')
-      setPanelOpen(true)
       go(conversationPath({ id: lead.id, projectId: node.project.id }))
     } else {
       go(`/cartes/${node.project.id}/${node.card.number}`)
