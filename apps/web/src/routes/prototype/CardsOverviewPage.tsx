@@ -492,17 +492,33 @@ function MotherView({ node, data }: { node: TaskNode; data: Data }) {
   )
 }
 
-type Board = 'waves' | 'lines'
+/** Jetons cumulés et durée d'un sous-arbre, en une phrase : pour l'infobulle. */
+function usageText(node: TaskNode, data: Data): string {
+  let tokens = 0
+  let first = Infinity
+  let last = 0
+  for (const session of node.sessions) {
+    const entry = data.usage.get(session.id)
+    if (!entry) continue
+    tokens += entry.tokens
+    first = Math.min(first, entry.createdAt)
+    last = Math.max(last, entry.updatedAt)
+  }
+  return tokens ? `${compact(tokens)} jetons · ${node.sessions.length} session(s) · ${span(last - first)} (approx.)` : 'aucune session encore'
+}
+
+const EDGE: Record<TaskState, string> = {
+  done: 'border-l-positive', review: 'border-l-accent/60', in_progress: 'border-l-accent', clarify: 'border-l-caution', todo: 'border-l-line-strong',
+}
 
 /**
- * Le graphe et le tableau en un : une colonne par vague (l'ordre des « bloque »), et sur
- * chaque sous-carte tout ce qu'il faut — état, avancement, session et ce qu'elle fait,
- * PR, ce qu'elle attend — avec son geste. Le survol éclaire ce qu'elle attend et ce
- * qu'elle débloque. « Lignes » donne la même chose, une ligne par sous-carte.
+ * Les sous-cartes en vagues (l'ordre des « bloque »). Une carte dit une seule chose
+ * d'abord : son titre. Puis la ligne d'état qui compte — t'attend, travaille, en erreur,
+ * bloquée, prête — avec au plus un geste, en bouton seulement quand il te revient.
+ * L'avancement est le filet du bas, l'état la couleur du bord ; le reste en infobulle.
+ * Le survol éclaire ce qu'elle attend et ce qu'elle débloque.
  */
 function WaveBoard({ node, data }: { node: TaskNode; data: Data }) {
-  const navigate = useNavigate()
-  const [board, setBoard] = useState<Board>('waves')
   const [hover, setHover] = useState<number | null>(null)
   const waves = new Map<number, TaskNode[]>()
   for (const child of node.children) waves.set(child.wave, [...(waves.get(child.wave) ?? []), child])
@@ -510,118 +526,126 @@ function WaveBoard({ node, data }: { node: TaskNode; data: Data }) {
   const hovered = hover !== null ? node.children.find((child) => child.card?.number === hover) : undefined
   const lit = new Set<number>(hovered ? [...hovered.waitingOn.map((link) => link.number), ...(hovered.card?.blocks ?? []).map((link) => link.number)] : [])
 
-  const sessionOf = (child: TaskNode) => (child.card ? leadSession(sheetSessions(child.card), data.statusOf) : undefined)
-  const sessionLine = (child: TaskNode, session: CardConversationDto | undefined) => {
-    if (!session) return <span className="text-ink-faint">pas de session</span>
-    const status = data.statusOf(session)
-    return (
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation()
-          navigate(conversationPath({ id: session.id, projectId: child.project.id }))
-        }}
-        className="flex min-w-0 items-center gap-1 hover:underline"
-      >
-        <AgentIcon agent={session.agent} size={11} decorative />
-        <span className={cx('truncate', status === 'awaiting_input' ? 'text-caution' : status === 'running' ? 'text-accent' : status === 'error' ? 'text-critical' : 'text-ink-faint')}>
-          {status === 'awaiting_input' ? 't’attend' : status === 'running' ? fakeActivity(session.id, 0) : status === 'error' ? 'en erreur' : 'au repos'}
-        </span>
-      </button>
-    )
-  }
-  const tone = (child: TaskNode) =>
-    child.asks.length ? 'border-caution/60 bg-caution/5' : child.state === 'done' ? 'border-positive/40' : child.state === 'in_progress' ? 'border-accent/50' : 'border-line'
-
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex items-baseline gap-3">
         <h2 className="text-sm font-semibold text-ink">Sous-cartes</h2>
-        <SegmentedControl<Board> label="Affichage" value={board} onChange={setBoard} segments={[{ value: 'waves', label: 'Vagues' }, { value: 'lines', label: 'Lignes' }]} />
-        {board === 'waves' ? <span className="text-xs text-ink-faint">survole une carte : ce qu’elle attend et ce qu’elle débloque s’éclairent</span> : null}
+        <span className="text-xs text-ink-faint">de gauche à droite, dans l’ordre où elles peuvent partir · le survol montre les dépendances</span>
       </div>
-      {board === 'waves' ? (
-        <div className="flex gap-3 overflow-x-auto pb-2">
-          {ordered.map(([wave, kids], i) => (
-            <div key={wave} className="flex w-72 shrink-0 flex-col gap-2">
-              <div className="flex items-center gap-2 text-meta font-medium tracking-wide text-ink-faint uppercase">
-                Vague {wave + 1}
-                <span className="h-px flex-1 bg-line" />
-                {i < ordered.length - 1 ? <span aria-hidden>→</span> : null}
-              </div>
-              {kids.map((child) => {
-                const session = sessionOf(child)
-                const status = session ? data.statusOf(session) : null
-                const number = child.card?.number ?? -1
-                return (
-                  <div
-                    key={child.key}
-                    role="button"
-                    tabIndex={0}
-                    onMouseEnter={() => setHover(number)}
-                    onMouseLeave={() => setHover(null)}
-                    onClick={() => navigate(viewOf(child))}
-                    className={cx(
-                      'flex cursor-pointer flex-col gap-1.5 rounded-xl border bg-canvas p-2.5 transition',
-                      tone(child),
-                      lit.has(number) && 'ring-2 ring-accent/60',
-                      hover !== null && hover !== number && !lit.has(number) && 'opacity-40',
-                    )}
-                  >
-                    <span className="flex min-w-0 items-start gap-1.5">
-                      <span className="line-clamp-2 text-sm text-ink">{child.title}</span>
-                      <span className="ml-auto shrink-0 text-xs text-ink-faint">#{number}</span>
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <StateChip state={child.state} />
-                      <StackBar node={child} className="flex-1" />
-                      <span className="text-[11px] tabular-nums text-ink-faint">{child.done}/{child.total}</span>
-                    </span>
-                    <span className="flex min-w-0 items-center gap-2 text-xs">
-                      {sessionLine(child, session)}
-                      <span className="flex-1" />
-                      {child.pr ? <PrBadge pr={child.pr} compact /> : null}
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <Usage node={child} data={data} small />
-                      <span className="min-w-0 flex-1 truncate text-[11px] text-ink-faint">
-                        {[child.waitingOn.length ? `attend ${child.waitingOn.map((link) => `#${link.number}`).join(', ')}` : '', child.children.length ? `${child.children.length} sous-cartes` : ''].filter(Boolean).join(' · ')}
-                      </span>
-                      <span onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} data={data} /></span>
-                    </span>
-                  </div>
-                )
-              })}
+      <div className="flex gap-4 overflow-x-auto pb-2">
+        {ordered.map(([wave, kids], i) => (
+          <div key={wave} className="flex w-64 shrink-0 flex-col gap-2">
+            <div className="flex items-center gap-2 text-meta font-medium tracking-wide text-ink-faint uppercase">
+              {i === 0 ? 'Maintenant' : i === 1 ? 'Ensuite' : `Puis (${i + 1})`}
+              <span className="tabular-nums">{kids.length}</span>
+              <span className="h-px flex-1 bg-line" />
             </div>
-          ))}
-        </div>
-      ) : (
-        <div className="flex flex-col rounded-xl border border-line">
-          {ordered.map(([wave, kids]) => (
-            <div key={wave}>
-              <div className="border-b border-line bg-surface/60 px-3 py-1 text-meta font-medium tracking-wide text-ink-faint uppercase">Vague {wave + 1}</div>
-              {kids.map((child) => {
-                const session = sessionOf(child)
-                const status = session ? data.statusOf(session) : null
-                return (
-                  <div key={child.key} role="button" tabIndex={0} onClick={() => navigate(viewOf(child))} className={cx('flex min-w-0 cursor-pointer items-center gap-3 border-b border-line/50 px-3 py-1.5 text-sm last:border-0 hover:bg-surface-high/40', child.asks.length > 0 && 'bg-caution/5')}>
-                    <span className="w-20 shrink-0"><StateChip state={child.state} /></span>
-                    <span className="min-w-0 flex-1 truncate text-ink">
-                      {child.title} <span className="text-ink-faint">#{child.card?.number}</span>
-                      {child.waitingOn.length ? <span className="text-xs text-ink-faint"> · attend {child.waitingOn.map((link) => `#${link.number}`).join(', ')}</span> : null}
-                    </span>
-                    <span className="flex w-24 shrink-0 items-center gap-1"><StackBar node={child} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{child.done}/{child.total}</span></span>
-                    <span className="flex w-48 shrink-0 text-xs">{sessionLine(child, session)}</span>
-                    <span className="w-24 shrink-0">{child.pr ? <PrBadge pr={child.pr} compact /> : null}</span>
-                    <span className="w-24 shrink-0 text-right" onClick={(event) => event.stopPropagation()}><ActionFor node={child} session={session} status={status} data={data} /></span>
-                  </div>
-                )
-              })}
-            </div>
-          ))}
-        </div>
-      )}
+            {kids.map((child) => (
+              <WaveCard
+                key={child.key}
+                node={child}
+                data={data}
+                dimmed={hover !== null && hover !== child.card?.number && !lit.has(child.card?.number ?? -1)}
+                lit={lit.has(child.card?.number ?? -1)}
+                onHover={setHover}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
     </section>
+  )
+}
+
+function WaveCard({ node, data, dimmed, lit, onHover }: { node: TaskNode; data: Data; dimmed: boolean; lit: boolean; onHover: (number: number | null) => void }) {
+  const navigate = useNavigate()
+  const describe = useAskDescribe(data)
+  const number = node.card?.number ?? -1
+  const session = node.card ? leadSession(sheetSessions(node.card), data.statusOf) : undefined
+  const status = session ? data.statusOf(session) : null
+  const openSession = () => session && navigate(conversationPath({ id: session.id, projectId: node.project.id }))
+  const launch = () => navigate(newSessionHref(node.project.id, { card: String(number) }))
+
+  // La ligne d'état : une seule, la plus importante.
+  let tone = 'text-ink-faint'
+  let text: ReactNode = null
+  let action: { label: string; run: () => void; primary?: boolean; title?: string } | null = null
+  const ask = node.asks[0]
+  if (ask) {
+    const { text: what, actions } = describe(ask)
+    tone = 'text-caution'
+    text = <>t’attend · {what}</>
+    if (actions[0]) action = { label: actions[0].label, run: actions[0].run, primary: true, title: what }
+  } else if (status === 'error') {
+    tone = 'text-critical'
+    text = 'session en erreur'
+    action = { label: 'Ouvrir', run: openSession, primary: true }
+  } else if (status === 'running' && session) {
+    tone = 'text-accent'
+    text = <span className="flex min-w-0 items-center gap-1"><AgentIcon agent={session.agent} size={11} decorative /><span className="truncate">{fakeActivity(session.id, 0)}</span></span>
+    action = { label: 'Voir', run: openSession }
+  } else if (node.waitingOn.length) {
+    text = `bloquée par ${node.waitingOn.map((link) => `#${link.number}`).join(', ')}`
+  } else if (node.pr?.state === 'ready') {
+    tone = 'text-positive'
+    text = `PR #${node.pr.number} prête`
+    action = { label: 'Fusionner', run: () => window.open(node.pr!.url, '_blank'), primary: true }
+  } else if (node.state === 'review') {
+    tone = 'text-accent'
+    text = 'à vérifier'
+  } else if (node.children.length) {
+    text = `${node.children.length} sous-cartes`
+    action = { label: 'Ouvrir', run: () => navigate(viewOf(node)) }
+  } else if (node.state === 'todo' && !session) {
+    tone = 'text-ink-soft'
+    text = 'prête à partir'
+    action = { label: 'Lancer', run: launch }
+  } else if (session) {
+    text = 'session au repos'
+    action = { label: 'Reprendre', run: openSession }
+  }
+
+  const progress = node.total ? node.done / node.total : 0
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      title={`#${number} · ${node.total ? `${node.done}/${node.total} ${node.children.length ? 'sous-cartes' : 'sous-tâches'}` : 'pas de sous-tâche'} · ${usageText(node, data)}${node.pr ? ` · PR #${node.pr.number}` : ''}`}
+      onMouseEnter={() => onHover(number)}
+      onMouseLeave={() => onHover(null)}
+      onClick={() => navigate(viewOf(node))}
+      className={cx(
+        'relative flex cursor-pointer flex-col gap-1.5 overflow-hidden rounded-lg border border-l-4 border-line bg-canvas px-3 pt-2.5 pb-3 transition',
+        EDGE[node.state],
+        ask && 'bg-caution/5',
+        lit && 'ring-2 ring-accent/60',
+        dimmed && 'opacity-40',
+      )}
+    >
+      <span className="line-clamp-2 text-sm leading-snug font-medium text-ink">{node.title}</span>
+      <span className="flex min-w-0 items-center gap-2 text-xs">
+        <span className={cx('min-w-0 flex-1 truncate', tone)}>{text}</span>
+        {action ? (
+          action.primary ? (
+            <span onClick={(event) => event.stopPropagation()}><Button size="sm" onClick={action.run} title={action.title}>{action.label}</Button></span>
+          ) : (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                action!.run()
+              }}
+              className="shrink-0 font-medium text-accent hover:underline"
+            >
+              {action.label}
+            </button>
+          )
+        ) : null}
+      </span>
+      <span className="absolute inset-x-0 bottom-0 h-1 bg-surface-high">
+        <span className={cx('block h-full', STATE_BAR[node.state === 'todo' ? 'in_progress' : node.state])} style={{ width: `${progress * 100}%` }} />
+      </span>
+    </div>
   )
 }
 
