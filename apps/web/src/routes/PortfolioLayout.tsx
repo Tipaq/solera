@@ -1,4 +1,4 @@
-import { Flag, FolderKanban, Layers, Plus, SquareKanban, Target, Zap } from 'lucide-react'
+import { FlaskConical, Flag, FolderKanban, Layers, Plus, SquareKanban, Target, Zap } from 'lucide-react'
 import { useMemo } from 'react'
 import { Outlet, useNavigate } from 'react-router-dom'
 import { Button } from '@solera/ui'
@@ -59,6 +59,8 @@ export function PortfolioLayout() {
       countTitle: t(`place.count.openCards.${pluralOf(open)}`, { count: open }),
     },
     { to: '/projects/timeline', label: t('project.view.timeline'), icon: <Flag size={15} /> },
+    // PROTOTYPE JETABLE (#352).
+    { to: '/projects/prototype', label: 'Prototype', icon: <FlaskConical size={15} /> },
     {
       to: '/projects/actions',
       label: t('project.view.actions'),

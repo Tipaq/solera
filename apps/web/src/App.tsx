@@ -110,6 +110,10 @@ const ProjectActionsPage = lazy(() => import('./routes/ProjectActionsPage').then
 const MilestonesPage = lazy(() =>
   import('./routes/milestones/MilestonesPage').then((m) => ({ default: m.MilestonesPage })),
 )
+// PROTOTYPE JETABLE (#352).
+const TravailPrototypePage = lazy(() =>
+  import('./routes/prototype/TravailPrototypePage').then((m) => ({ default: m.TravailPrototypePage })),
+)
 const ProjectSettingsPage = lazy(() => import('./routes/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })))
 
 /** Une vue chargée à part, sans voile d'attente : elle arrive quand son code est là. */
@@ -267,6 +271,7 @@ export function App() {
             <Route path="timeline" element={<Deferred><PortfolioMilestonesPage /></Deferred>} />
             <Route path="travail" element={<Deferred><PortfolioTravailPage /></Deferred>} />
             <Route path="actions" element={<Deferred><PortfolioActionsPage /></Deferred>} />
+            <Route path="prototype" element={<Deferred><TravailPrototypePage /></Deferred>} />
             {/* Les anciennes vues mènent à Travail, qui les a reprises : l'Activité et le
                 Travail d'avant #117 à sa vue retenue, le Journal à Par moment. */}
             {['activity', 'work'].map((path) => (

@@ -7,6 +7,9 @@ import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const SERVER_PORT = process.env.SOLERA_PORT ?? '7417'
+// PROTOTYPE JETABLE (#352) : relaie l'API vers un autre serveur (la prod, pour voir le
+// prototype sur les vraies données depuis le pod du projet).
+const API_TARGET = process.env.SOLERA_API_TARGET ?? `http://127.0.0.1:${SERVER_PORT}`
 
 /**
  * Le budget du chunk d'entrée, en octets non compressés.
@@ -211,13 +214,13 @@ export default defineConfig({
     headers: { 'content-security-policy': "frame-ancestors 'none'" },
     proxy: {
       '/api': {
-        target: `http://127.0.0.1:${SERVER_PORT}`,
+        target: API_TARGET,
         changeOrigin: true,
         ws: true,
       },
       // Les Storybook relayés des design systems liés, websockets de HMR comprises.
       '/ds/': {
-        target: `http://127.0.0.1:${SERVER_PORT}`,
+        target: API_TARGET,
         changeOrigin: true,
         ws: true,
       },
