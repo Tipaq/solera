@@ -967,11 +967,9 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             <h2 className="text-sm font-semibold text-ink">Description</h2>
             {descriptionText}
           </section>
-        </div>
-        <div className="flex min-w-0 flex-col gap-6">
-          {infos}
           {notesBlock}
         </div>
+        <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div>
       </div>
     )
   } else if (sidePanel) {
@@ -989,8 +987,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <div className="px-3 md:px-5 py-4">
         {pane === 'graph' ? <div className="flex flex-col gap-5">{sessionsSection}<section className="flex flex-col gap-2"><h2 className="text-sm font-semibold text-ink">Sous-cartes <span className="font-normal text-ink-faint">{node.done}/{node.total}</span></h2>{graph}</section></div> : (
           <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_24rem]">
-            <section className="flex min-w-0 flex-col gap-2">{descriptionText}</section>
-            <div className="flex min-w-0 flex-col gap-6">{infos}{notesBlock}</div>
+            <div className="flex min-w-0 flex-col gap-6"><section className="flex min-w-0 flex-col gap-2">{descriptionText}</section>{notesBlock}</div>
+            <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div>
           </div>
         )}
       </div>
