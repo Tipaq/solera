@@ -23,6 +23,7 @@ export interface Unavailable {
   code:
     | 'confinement_platform'
     | 'confinement_bwrap_missing'
+    | 'confinement_bwrap_too_old'
     | 'confinement_userns_blocked'
     | 'confinement_macos_too_old'
     | 'confinement_seatbelt_nested'
