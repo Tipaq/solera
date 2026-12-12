@@ -1080,6 +1080,8 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
               inline
             />
 
+          {/* PROTOTYPE JETABLE (#352) : un filet sépare ce qui informe (à gauche) des gestes (à droite). */}
+          <span aria-hidden className="mx-1.5 hidden h-4 w-px shrink-0 bg-line @min-[44rem]/thread:block" />
           {/* PROTOTYPE JETABLE (#352) : ouvrir la carte du fil, un geste parmi les gestes, contre le panneau. */}
           {conversation.card && conversation.projectId ? (
             <Link
