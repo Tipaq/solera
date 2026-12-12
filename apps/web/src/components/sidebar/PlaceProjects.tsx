@@ -1,3 +1,4 @@
+import { ArrangeToggle, ProjectCardTree, useSidebarArrange } from './ProjectCardTree'
 import {
   DndContext,
   MouseSensor,
@@ -164,12 +165,15 @@ export function PlaceProjects({ projects, conversations, onNavigate, onReorder }
   const focused = focus === null ? null : projects.find((project) => project.id === focus)
   if (focus !== undefined && focused !== undefined) {
     return (
-      <FocusedProject
-        project={focused}
-        projects={projects}
-        conversations={conversations}
-        onNavigate={onNavigate}
-      />
+      <>
+        <ArrangeToggle />
+        <FocusedProject
+          project={focused}
+          projects={projects}
+          conversations={conversations}
+          onNavigate={onNavigate}
+        />
+      </>
     )
   }
 
@@ -184,6 +188,7 @@ export function PlaceProjects({ projects, conversations, onNavigate, onReorder }
 
   return (
     <div className="px-2 pb-4">
+      <ArrangeToggle />
       {/* *Sans projet* ouvre la liste, avant les projets : c'est une boîte de réception,
           pas un cas particulier qu'on range en bas. Hors du contexte de glissement — on
           ne réordonne que des projets, et ce groupe n'en est pas un. */}
@@ -519,7 +524,7 @@ function ProjectGroup({
           {/* Plus aucun sous-lien de vue, et plus d'en-tête « Sessions » : les onglets
               portent les vues, et sous un projet déplié il n'y a que des sessions, ce que
               le filet de couleur dit déjà. */}
-          <ProjectSessions conversations={conversations} projectId={project.id} onNavigate={onNavigate} />
+          <ProjectBody project={project} conversations={conversations} onNavigate={onNavigate} />
         </div>
       ) : null}
     </li>
@@ -530,6 +535,14 @@ function ProjectGroup({
  * Les sessions d'un projet, ou des fils libres : ce qu'un groupe de l'arbre montre une
  * fois déplié, et ce que montre le mode projet sous sa ligne.
  */
+/** PROTOTYPE JETABLE (#352) : sous un projet, ses sessions ou ses cartes, selon la bascule. */
+function ProjectBody({ project, conversations, onNavigate }: { project: ProjectDto; conversations: ConversationDto[]; onNavigate: () => void }) {
+  const [arrange] = useSidebarArrange()
+  return arrange === 'cards'
+    ? <ProjectCardTree project={project} conversations={conversations} onNavigate={onNavigate} />
+    : <ProjectSessions conversations={conversations} projectId={project.id} onNavigate={onNavigate} />
+}
+
 function ProjectSessions({ conversations, projectId, onNavigate }: {
   conversations: ConversationDto[]
   /** `null` : les fils libres. */
@@ -799,7 +812,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
         </Menu>
       </div>
 
-      <ProjectSessions conversations={mine} projectId={projectId} onNavigate={onNavigate} />
+      {project ? <ProjectBody project={project} conversations={mine} onNavigate={onNavigate} /> : <ProjectSessions conversations={mine} projectId={null} onNavigate={onNavigate} />}
     </div>
   )
 }

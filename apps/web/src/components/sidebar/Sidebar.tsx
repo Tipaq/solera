@@ -1,5 +1,4 @@
 import { FolderPlus, PanelLeftClose, Plus, Search, X } from 'lucide-react'
-import { PlaceCards } from './PlaceCards'
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto } from '@solera/protocol'
@@ -7,7 +6,7 @@ import { useAllConversations } from '../../lib/conversations'
 import { useRefreshLists, useStatusFeed } from '../../lib/conversation-status'
 import { useDisplaySettings, useProjectFocus, useSessionLimit } from '../../lib/display-settings'
 import { useTranslate } from '../../lib/i18n'
-import { useProjects } from '../../lib/projects'
+import { useProjects, useReorderProjects } from '../../lib/projects'
 import { unreadNow } from '../../lib/reads'
 import { useSchedules } from '../../lib/schedules'
 import { useSidebarPlace, type Place } from '../../lib/sidebar'
@@ -21,7 +20,7 @@ import { AccountMenu } from './AccountMenu'
 import { SidebarFitBudget, useFitBudget } from './fit-budget'
 import { PlaceKnowledge } from './PlaceKnowledge'
 import { PlacePlanned } from './PlacePlanned'
-import { useFocusFollowsConversation } from './PlaceProjects'
+import { PlaceProjects, useFocusFollowsConversation } from './PlaceProjects'
 import { PlaceThreads } from './PlaceThreads'
 import { PLACE_ICONS, PLACE_LABELS, SidebarPlaces, type PlaceSpec } from './SidebarPlaces'
 import { cx, IconButton } from '@solera/ui'
@@ -67,6 +66,7 @@ export function Sidebar({
   const requested = useSidebarPlace()
   const focus = useProjectFocus()
   const { data: projects } = useProjects()
+  const reorderProjects = useReorderProjects()
   const { data: conversations } = useAllConversations()
   const { data: schedules } = useSchedules()
   // L'état du vault ne se demande que si le lieu est affiché : une instance qui ne
@@ -238,7 +238,12 @@ export function Sidebar({
 
             {/* PROTOTYPE JETABLE (#352) : Projets prend la nouvelle interface (arbre des cartes ou sessions). */}
             {place === 'projects' ? (
-              <PlaceCards projects={projects ?? []} onNavigate={stableNavigate} />
+              <PlaceProjects
+                projects={projects ?? []}
+                conversations={conversations ?? []}
+                onNavigate={stableNavigate}
+                onReorder={(ids) => reorderProjects.mutate(ids)}
+              />
             ) : place === 'knowledge' ? (
               <PlaceKnowledge state={vaultState} onNavigate={stableNavigate} />
             ) : place === 'planned' ? (

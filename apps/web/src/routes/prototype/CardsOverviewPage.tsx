@@ -997,7 +997,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   ) : null
   const descriptionText = editor ?? (
     <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-accent-wash/40">
-      {stripTasks(card.description).trim() ? <div className="max-w-3xl text-sm text-ink-soft [&_h1]:mt-4 [&_h1]:text-[15px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-4 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
+      {stripTasks(card.description).trim() ? <div className="max-w-3xl text-sm text-ink-soft [&_h1]:mt-5 [&_h1]:text-[13px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-5 [&_h2]:text-[13px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-[13px] [&_h3]:font-semibold [&_h3]:text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
     </div>
   )
   const notesBlock = (
