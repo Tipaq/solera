@@ -37,6 +37,7 @@ import { projectSummaries } from '../../lib/portfolio-overview'
 import { AddButton, PropertyAdder } from './PropertyAdder'
 import { NewCardDialog } from './NewCardDialog'
 import { SessionLauncher } from './SessionLauncher'
+import { NowStrip } from './NowStrip'
 import { DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
@@ -387,6 +388,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       {header}
       {toolbar}
       <div className="flex min-w-0 flex-col gap-5 px-3 py-4 md:px-5">
+        {scope ? <NowStrip project={scope.project} statusOf={data.statusOf} /> : null}
         {chantiers}
       </div>
       {scope ? <NewCardDialog project={scope.project} open={creating} onOpenChange={setCreating} /> : null}
