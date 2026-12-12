@@ -47,12 +47,20 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
     if (tree.state === 'unmerged' && !working) return { text: `${tree.ahead} commit${tree.ahead > 1 ? 's' : ''} sans PR`, tone: 'text-ink-soft' }
     return null
   }
-  const trees = (worktreeList?.worktrees ?? []).flatMap((tree) => {
+  const noted = (worktreeList?.worktrees ?? []).flatMap((tree) => {
     const note = noteOf(tree)
     return note ? [{ tree, note }] : []
   })
+  /*
+    Une bande, pas une liste : une ligne par chose qui compte (PR, conflit), et les arbres
+    simplement laissés en plan réunis en une ligne qu'on déplie. Sans quoi un projet aux
+    cinquante worktrees oubliés remplissait la page.
+  */
+  const quiet = noted.filter(({ note }) => !note.pr && note.tone !== 'text-critical')
+  const trees = noted.filter((entry) => !quiet.includes(entry))
+  const [showQuiet, setShowQuiet] = useState(false)
 
-  if (live.length === 0 && trees.length === 0) return null
+  if (live.length === 0 && noted.length === 0) return null
   const waiting = live.filter((entry) => statusOf(entry) === 'awaiting_input').length
 
   return (
@@ -61,7 +69,7 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         En ce moment
         <span className="font-normal text-ink-faint">
-          {[live.length && `${live.length} session${live.length > 1 ? 's' : ''}${waiting ? `, dont ${waiting} t'attend${waiting > 1 ? 'ent' : ''}` : ''}`, trees.length && `${trees.length} worktree${trees.length > 1 ? 's' : ''} à surveiller`].filter(Boolean).join(' · ')}
+          {[live.length && `${live.length} session${live.length > 1 ? 's' : ''}${waiting ? `, dont ${waiting} t'attend${waiting > 1 ? 'ent' : ''}` : ''}`, noted.length && `${noted.length} worktree${noted.length > 1 ? 's' : ''} à surveiller`].filter(Boolean).join(' · ')}
         </span>
       </button>
       {open ? (
@@ -86,9 +94,9 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
               })}
             </ul>
           ) : null}
-          {trees.length ? (
+          {noted.length ? (
             <ul className="flex min-w-0 flex-col">
-              {trees.map(({ tree, note }) => {
+              {(showQuiet ? [...trees, ...quiet] : trees).map(({ tree, note }) => {
                 const session = tree.conversations[0]
                 const row = (
                   <>
@@ -111,6 +119,14 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
                   </li>
                 )
               })}
+              {quiet.length ? (
+                <li>
+                  <button type="button" onClick={() => setShowQuiet(!showQuiet)} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-xs text-ink-soft hover:bg-accent-wash/60 hover:text-ink">
+                    {showQuiet ? <ChevronDown size={13} className="shrink-0 text-ink-faint" /> : <ChevronRight size={13} className="shrink-0 text-ink-faint" />}
+                    <span className="truncate">{showQuiet ? 'Replier' : `${quiet.length} worktree${quiet.length > 1 ? 's' : ''} laissé${quiet.length > 1 ? 's' : ''} en plan (modifications ou commits, aucune session)`}</span>
+                  </button>
+                </li>
+              ) : null}
             </ul>
           ) : null}
         </div>
