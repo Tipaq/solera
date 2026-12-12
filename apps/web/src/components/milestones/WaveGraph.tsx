@@ -398,10 +398,9 @@ function Edges({
         const faded = chain !== null && !lit
         const backwards = b.x <= a.x
         let d: string
-        const routed = routes?.get(`${from}->${to}`)
-        if (routed) {
-          d = polyline(routed)
-        } else if (backwards) {
+        // Tracés d'ELK : dessinés plus bas, segments fusionnés (voir `MergedRoutes`).
+        if (routes?.has(`${from}->${to}`)) return null
+        if (backwards) {
           const x1 = a.x + column / 2
           const x2 = b.x + column / 2
           const top = Math.min(a.y, b.y) - 8
@@ -438,7 +437,77 @@ function Edges({
           />
         )
       })}
+      {routes ? <MergedRoutes edges={edges} routes={routes} chain={chain} /> : null}
     </svg>
+  )
+}
+
+/**
+ * PROTOTYPE (#352) — les tracés d'ELK, dessinés segment par segment. Des liens fusionnés
+ * (même source ou même cible) se superposent sur leur tronc commun ; dessinés chacun en
+ * pointillé, leurs tirets se décalaient et comblaient les vides : le tronc paraissait plein.
+ * On réunit donc, par teinte, les segments qui se recouvrent en un seul trait, dessiné une
+ * fois ; et une seule pointe par arrivée.
+ */
+function MergedRoutes({ edges, routes, chain }: {
+  edges: { from: string; to: string; done: boolean }[]
+  routes: ReadonlyMap<string, [number, number][]>
+  chain: ReadonlySet<string> | null
+}) {
+  type Tone = 'open' | 'done' | 'lit'
+  const groups: Record<Tone, { v: Map<number, [number, number][]>; h: Map<number, [number, number][]>; tips: Map<string, [number, number]> }> = {
+    done: { v: new Map(), h: new Map(), tips: new Map() },
+    open: { v: new Map(), h: new Map(), tips: new Map() },
+    lit: { v: new Map(), h: new Map(), tips: new Map() },
+  }
+  const round = (value: number) => Math.round(value * 2) / 2
+  for (const edge of edges) {
+    const points = routes.get(`${edge.from}->${edge.to}`)
+    if (!points) continue
+    const tone: Tone = chain !== null && chain.has(edge.from) && chain.has(edge.to) ? 'lit' : edge.done ? 'done' : 'open'
+    const group = groups[tone]
+    for (let index = 1; index < points.length; index++) {
+      const [x1, y1] = points[index - 1]!.map(round) as [number, number]
+      const [x2, y2] = points[index]!.map(round) as [number, number]
+      if (x1 === x2) (group.v.get(x1) ?? group.v.set(x1, []).get(x1)!).push([Math.min(y1, y2), Math.max(y1, y2)])
+      else (group.h.get(y1) ?? group.h.set(y1, []).get(y1)!).push([Math.min(x1, x2), Math.max(x1, x2)])
+    }
+    const end = points[points.length - 1]!
+    group.tips.set(`${end[0]},${end[1]}`, end)
+  }
+  const union = (intervals: [number, number][]) => {
+    const sorted = [...intervals].sort((p, q) => p[0] - q[0])
+    const merged: [number, number][] = []
+    for (const [start, stop] of sorted) {
+      const last = merged[merged.length - 1]
+      if (last && start <= last[1] + 0.5) last[1] = Math.max(last[1], stop)
+      else merged.push([start, stop])
+    }
+    return merged
+  }
+  const faded = chain !== null
+  const style: Record<Tone, { stroke: string; fill: string; dash?: string; dim: boolean }> = {
+    open: { stroke: 'stroke-ink-faint', fill: 'fill-ink-faint', dash: '5 4', dim: faded },
+    done: { stroke: 'stroke-ink-faint', fill: 'fill-ink-faint', dim: faded },
+    lit: { stroke: 'stroke-accent', fill: 'fill-accent', dim: false },
+  }
+  return (
+    <>
+      {(['done', 'open', 'lit'] as const).map((tone) => {
+        const group = groups[tone]
+        let d = ''
+        for (const [x, list] of group.v) for (const [y1, y2] of union(list)) d += `M ${x} ${y1} V ${y2} `
+        for (const [y, list] of group.h) for (const [x1, x2] of union(list)) d += `M ${x1} ${y} H ${x2} `
+        return (
+          <g key={tone} className={cx('transition-opacity duration-150', style[tone].dim ? 'opacity-20' : tone === 'lit' ? '' : 'opacity-70')}>
+            {d ? <path d={d} fill="none" strokeWidth={1.25} strokeDasharray={style[tone].dash} className={style[tone].stroke} /> : null}
+            {[...group.tips.values()].map(([x, y]) => (
+              <path key={`${x},${y}`} d={`M ${x - 6} ${y - 3.5} L ${x} ${y} L ${x - 6} ${y + 3.5} z`} className={style[tone].fill} />
+            ))}
+          </g>
+        )
+      })}
+    </>
   )
 }
 
