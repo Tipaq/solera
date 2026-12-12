@@ -1,19 +1,18 @@
-import { ArrowUp, ChevronDown } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, FolderTree, GitBranch, IdCard, Plus } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { cardBranchName, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type ProjectDto } from '@solera/protocol'
+import { cardBranchName, environmentKey, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type ProjectDto } from '@solera/protocol'
 import { IconButton, Menu, MenuItem, cx } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../../components/AgentIcon'
-import { DraftAccount } from '../../components/chat/DraftAccount'
 import { ModelControl } from '../../components/chat/ModelControl'
 import { useAgentSettings } from '../../components/chat/agent-settings'
-import { EnvironmentSelect } from '../../components/Environment'
-import { WorktreeSelect } from '../../components/WorktreeSelect'
-import { useAgentAuth, useAgentAvailability } from '../../lib/agents'
+import { EnvironmentIcon, labelKey } from '../../components/Environment'
+import { useBranches, useCreateWorktree, useWorktrees } from '../../lib/worktrees'
+import { useTranslate } from '../../lib/i18n'
+import { useAgentAvailability } from '../../lib/agents'
 import { useAllConversations, useCreateConversation } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { useProjectEnvironments } from '../../lib/projects'
-import { useUsagePeek } from '../../lib/usage-peek'
 import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
 import { uuidv4 } from '../../lib/uuid'
 import { lastUsedAccount, useReadyAccounts, withSoleraAccount } from '../DraftConversationPage'
@@ -71,8 +70,6 @@ export function SessionLauncher({
   const { data: userSettings } = useUserSettings()
   const { data: environments } = useProjectEnvironments(project.id)
   const { data: availability } = useAgentAvailability()
-  const { data: auth } = useAgentAuth()
-  const { data: peek } = useUsagePeek()
   const readyAccounts = useReadyAccounts()
   const create = useCreateConversation(project.id)
 
@@ -94,6 +91,12 @@ export function SessionLauncher({
   const { groups } = useAgentSettings({ config: effective, onConfigChange })
 
   const agents = (availability?.agents ?? []).filter((entry) => entry.installed)
+  const accountGroup = agent === 'opencode' ? undefined : groups.find((group) => group.key === 'account')
+  const { data: worktrees } = useWorktrees(project.git !== null ? project.id : undefined)
+  const { data: branches } = useBranches(project.git !== null ? project.id : undefined)
+  const makeWorktree = useCreateWorktree(project.id)
+  const newBranch = knownTarget?.card ? cardBranchName(knownTarget.card.number, knownTarget.card.title) : null
+  const t = useTranslate()
 
   const launch = async () => {
     if ((!text.trim() && !allowEmpty) || create.isPending) return
@@ -130,49 +133,57 @@ export function SessionLauncher({
       />}
       {/* Les réglages de la session, sur les défauts ; chacun se change d'un clic. */}
       <div className={cx('flex flex-wrap items-center gap-1.5 text-xs', hideText ? '' : 'px-2 pt-1 pb-2')}>
-        <Menu
-          align="start"
-          trigger={
-            <button type="button" className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-ink-soft hover:bg-surface-high hover:text-ink">
-              <AgentIcon agent={agent} size={13} decorative />
-              {AGENT_LABELS[agent]}
-              <ChevronDown size={12} className="text-ink-faint" />
-            </button>
-          }
-        >
-          {agents.map((entry) => (
-            <MenuItem key={entry.agent} icon={<AgentIcon agent={entry.agent} size={14} decorative />} onSelect={() => setChosenAgent(entry.agent)}>
-              {AGENT_LABELS[entry.agent]}
-            </MenuItem>
-          ))}
-        </Menu>
+        <Pick
+          icon={<AgentIcon agent={agent} size={13} decorative />}
+          label={AGENT_LABELS[agent]}
+          title="CLI"
+          options={agents.map((entry) => ({ value: entry.agent, label: AGENT_LABELS[entry.agent], icon: <AgentIcon agent={entry.agent} size={14} decorative /> }))}
+          value={agent}
+          onChange={(value) => setChosenAgent(value as AgentKind)}
+        />
         <ModelControl agent={agent} groups={groups} disabled={create.isPending} inputRef={textarea} />
-        <span className="[&_select]:h-7 [&_select]:text-xs">
-          <DraftAccount
-            config={effective}
-            onChange={setConfig}
-            disabled={create.isPending}
-            auth={auth?.entries.find((entry) => entry.agent === agent && entry.account === null)}
-            peek={peek}
-          />
-        </span>
-        {environments ? (
-          <EnvironmentSelect
-            value={environment ?? environments.default}
-            choices={environments.choices}
-            disabled={create.isPending}
-            onChange={setEnvironment}
-            hideLabel
+        {accountGroup ? (
+          <Pick
+            icon={<IdCard size={13} />}
+            label={accountGroup.options.find((option) => option.value === accountGroup.value)?.label ?? 'Compte'}
+            title="Compte"
+            options={accountGroup.options.map((option) => ({ value: option.value, label: option.listed ?? option.label, hint: option.hint }))}
+            value={accountGroup.value}
+            onChange={accountGroup.onChange}
           />
         ) : null}
-        <WorktreeSelect
-          projectId={project.id}
-          value={worktreeId}
-          onChange={setWorktreeId}
-          isRepository={project.git !== null}
-          suggestedName={knownTarget?.card ? cardBranchName(knownTarget.card.number, knownTarget.card.title) : undefined}
-          cardId={knownTarget?.cardId}
-        />
+        {environments ? (
+          <Pick
+            icon={<EnvironmentIcon environment={environment ?? environments.default} size={13} />}
+            label={t(labelKey(environment ?? environments.default))}
+            title="Environnement"
+            options={environments.choices.map((choice) => ({ value: environmentKey(choice), label: t(labelKey(choice)), icon: <EnvironmentIcon environment={choice} size={14} /> }))}
+            value={environmentKey(environment ?? environments.default)}
+            onChange={(value) => setEnvironment(environments.choices.find((choice) => environmentKey(choice) === value) ?? null)}
+          />
+        ) : null}
+        {project.git !== null ? (
+          <Pick
+            icon={worktreeId ? <GitBranch size={13} /> : <FolderTree size={13} />}
+            label={worktreeId ? (worktrees?.find((entry) => entry.id === worktreeId)?.name ?? 'Worktree') : 'Dossier du projet'}
+            title="Dossier"
+            options={[
+              { value: ROOT, label: 'Dossier du projet', icon: <FolderTree size={14} />, hint: branches?.current ?? undefined },
+              ...(worktrees ?? []).map((entry) => ({ value: entry.id, label: entry.name, icon: <GitBranch size={14} />, hint: entry.git?.isDirty ? 'modifié' : undefined })),
+              ...(newBranch ? [{ value: NEW, label: 'Nouveau worktree', icon: <Plus size={14} />, hint: newBranch }] : []),
+            ]}
+            value={worktreeId ?? ROOT}
+            onChange={(value) => {
+              if (value === ROOT) return setWorktreeId(null)
+              if (value !== NEW) return setWorktreeId(value)
+              if (!newBranch) return
+              makeWorktree.mutate(
+                { name: newBranch, baseRef: branches?.current || 'HEAD', ...(knownTarget?.cardId ? { cardId: knownTarget.cardId } : {}) },
+                { onSuccess: (created) => setWorktreeId(created.id) },
+              )
+            }}
+          />
+        ) : null}
         <span className="ml-auto flex items-center gap-1.5">
           {extra}
           {typeof submitLabel === 'string' ? (
@@ -188,5 +199,45 @@ export function SessionLauncher({
       </div>
       {create.isError ? <p role="alert" className="px-3 pb-2 text-xs text-critical">La session n'a pas pu partir : {String(create.error)}</p> : null}
     </div>
+  )
+}
+
+const ROOT = '__root'
+const NEW = '__new'
+
+interface PickOption { value: string; label: string; icon?: ReactNode; hint?: string }
+
+/** Un réglage de la rangée : une pastille discrète (icône, valeur, chevron) et son menu. */
+function Pick({ icon, label, title, options, value, onChange }: {
+  icon: ReactNode
+  label: string
+  title: string
+  options: PickOption[]
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <Menu
+      align="start"
+      trigger={
+        <button type="button" title={title} className="inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md px-1.5 text-xs text-ink-soft transition-colors hover:bg-surface-high hover:text-ink data-[state=open]:bg-surface-high">
+          <span className="flex shrink-0 text-ink-faint">{icon}</span>
+          <span className="truncate">{label}</span>
+          <ChevronDown size={12} className="shrink-0 text-ink-faint" />
+        </button>
+      }
+    >
+      {options.map((option) => (
+        <MenuItem key={option.value} icon={option.icon} onSelect={() => onChange(option.value)}>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{option.label}</span>
+              {option.hint ? <span className="truncate text-xs text-ink-faint">{option.hint}</span> : null}
+            </span>
+            {option.value === value ? <Check size={13} className="ml-auto shrink-0 text-accent" /> : null}
+          </span>
+        </MenuItem>
+      ))}
+    </Menu>
   )
 }

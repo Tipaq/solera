@@ -939,7 +939,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const sessionsSection = (
     <section className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-base font-semibold text-ink">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint tabular-nums">{sessions.length}</span> : null}</h2>
+        <h2 className="flex-1 text-base font-semibold text-ink">Sessions {sessions.length > 1 ? <span className="font-normal text-ink-faint tabular-nums">{sessions.length}</span> : null}</h2>
         {/* Une seule façon de lancer : sur une carte qui a des sous-cartes, la session est
             de fait sa session principale, il n'y a rien à choisir. */}
         {launching ? null : <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setLaunching(true)}>Nouvelle session</Button>}
@@ -948,7 +948,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <SessionLauncher
           project={node.project}
           target={{ cardId: card.id, title: card.title, card: { number: card.number, title: card.title }, worktreeId: card.conversations.findLast((entry) => entry.worktreeId)?.worktreeId ?? null }}
-          placeholder={parentCard ? `Que doit faire la session principale de #${card.number} ?` : `Que doit faire la session sur #${card.number} ?`}
+          placeholder={`Que doit faire la session sur #${card.number} ?`}
           onCancel={() => setLaunching(false)}
         />
       ) : null}
@@ -979,7 +979,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             )
           })}
         </ul>
-      ) : launching ? null : <EmptyLine className="px-0">{parentCard ? 'Aucune session ne pilote encore ces sous-cartes.' : 'Aucune session sur cette carte.'}</EmptyLine>}
+      ) : launching ? null : <EmptyLine className="px-0">Aucune session sur cette carte.</EmptyLine>}
     </section>
   )
   const findCardLink = (number: number) => {

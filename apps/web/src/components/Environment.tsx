@@ -10,7 +10,7 @@ import { useTranslate } from '../lib/i18n'
  */
 
 /** La clé de son libellé ; `.hint` ajouté, celle de sa ligne d'aide. */
-function labelKey(environment: ExecutionEnvironment) {
+export function labelKey(environment: ExecutionEnvironment) {
   return `environment.${environmentKey(environment)}` as const
 }
 
