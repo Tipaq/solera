@@ -3,8 +3,8 @@ import {
   ArrowDown,
   FolderTree,
   GaugeCircle,
-  ChevronRight,
   GitBranch,
+  ListTree,
   SquareKanban,
   Terminal,
 } from 'lucide-react'
@@ -1012,28 +1012,12 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
                 <span className="block truncate text-xs text-ink-faint">{t('destination.none')}</span>
               )
             ) : (
-              // PROTOTYPE JETABLE (#352) : un fil d'Ariane, projet › carte. La carte du fil
-              // n'est ni une pastille ni un bouton parmi les pastilles : c'est où il se range.
-              <span className="flex min-w-0 items-center gap-1 text-xs text-ink-soft">
-                <Link
-                  to={`/p/${conversation.projectId}`}
-                  className="shrink-0 truncate rounded-sm hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  {projects?.find((project) => project.id === conversation.projectId)?.name}
-                </Link>
-                {conversation.card ? (
-                  <>
-                    <ChevronRight size={11} className="shrink-0 text-ink-faint" aria-hidden />
-                    <Link
-                      to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
-                      title={`Ouvrir la carte #${conversation.card.number}`}
-                      className="min-w-0 truncate rounded-sm hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      <span className="text-ink-faint tabular-nums">#{conversation.card.number}</span> {conversation.card.title}
-                    </Link>
-                  </>
-                ) : null}
-              </span>
+              <Link
+                to={`/p/${conversation.projectId}`}
+                className="block w-fit max-w-full truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                {projects?.find((project) => project.id === conversation.projectId)?.name}
+              </Link>
             )}
             <p className="truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
           </div>
@@ -1043,6 +1027,19 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
             alors que c'est la plus utile de la barre : deux fils voisins d'un même
             projet sont indiscernables sans elle.
           */}
+          {/* PROTOTYPE JETABLE (#352) : la carte du fil, en bouton dans la barre ; un clic y ramène. */}
+          {conversation.card && conversation.projectId ? (
+            <Link
+              to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
+              title={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
+            >
+              {/* Un bouton, pas une pastille : le mot « Carte » suffit, le titre est en info-bulle. */}
+              <ListTree size={14} />
+              <span>Carte</span>
+              <span className="text-ink-faint tabular-nums">#{conversation.card.number}</span>
+            </Link>
+          ) : null}
 
           {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
               « dossier du projet » y mentirait. */}
