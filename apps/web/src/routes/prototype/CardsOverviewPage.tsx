@@ -765,7 +765,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const [bodyDraft, setBodyDraft] = useState<string | null>(null)
   const [openField, setOpenField] = useState<string | null>(null)
   const [launching, setLaunching] = useState(false)
-  const [orchestrating, setOrchestrating] = useState(false)
   const saveTitle = () => {
     if (titleDraft !== null && titleDraft.trim() && titleDraft.trim() !== card.title) update.mutate({ id: card.id, title: titleDraft.trim() })
     setTitleDraft(null)
@@ -950,6 +949,11 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           project={node.project}
           target={{ cardId: card.id, title: card.title, card: { number: card.number, title: card.title }, worktreeId: card.conversations.findLast((entry) => entry.worktreeId)?.worktreeId ?? null }}
           placeholder={`Que doit faire la session sur #${card.number} ?`}
+          presets={[
+            ...(parentCard ? [{ label: 'Orchestrer les sous-cartes', text: `Orchestre les sous-cartes de #${card.number} : lance-les vague par vague selon leurs liens « bloque », suis leur avancement, relance ce qui cale, et remonte-moi seulement ce qui demande une décision. Tiens la carte à jour en notes.` }] : []),
+            { label: 'Préparer la carte', text: `Prépare la carte #${card.number} : lis-la avec ses parentes et le code qu'elle touche, puis grille-moi par tours jusqu'à ce qu'elle soit claire. Réécris son titre, sa description et ses sous-tâches ; propose un découpage si elle est trop grosse.` },
+            ...(parentCard ? [] : [{ label: 'Réaliser la carte', text: `Prends en charge la carte #${card.number}.` }]),
+          ]}
           onCancel={() => setLaunching(false)}
         />
       ) : null}
@@ -1143,20 +1147,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
                 Sous-cartes <span className="font-normal text-ink-faint tabular-nums">{node.done}/{node.total}</span>
                 <StackBar node={node} className="w-24" />
               </h2>
-              {/* Lancer la carte avec ses sous-cartes : une session qui orchestre (vagues
-                  selon les « bloque », suivi, questions remontées). Le même lanceur, avec
-                  sa consigne pré-remplie. */}
-              {orchestrating ? null : <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => setOrchestrating(true)}>Orchestrer</Button>}
             </div>
-            {orchestrating ? (
-              <SessionLauncher
-                project={node.project}
-                target={{ cardId: card.id, title: `Orchestrer #${card.number} ${card.title}` }}
-                initialText={`Orchestre les sous-cartes de #${card.number} : lance-les vague par vague selon leurs liens « bloque », suis leur avancement, relance ce qui cale, et remonte-moi seulement ce qui demande une décision. Tiens la carte à jour en notes.`}
-                submitLabel="Lancer l'orchestration"
-                onCancel={() => setOrchestrating(false)}
-              />
-            ) : null}
             {flat ? list : graph}
           </section>
         ) : <SubtaskFlow node={node} />}

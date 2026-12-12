@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown, FolderTree, GitBranch, IdCard, Plus } from 'lucide-react'
+import { ArrowUp, Sparkles, Check, ChevronDown, FolderTree, GitBranch, IdCard, Plus } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { cardBranchName, environmentKey, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type ProjectDto } from '@solera/protocol'
@@ -43,8 +43,14 @@ export function SessionLauncher({
   extra,
   allowEmpty = false,
   hideText = false,
+  presets = [],
   onCancel,
 }: {
+  /**
+   * Des départs tout faits (une skill, en somme) : orchestrer, préparer, réaliser. Un
+   * clic remplit la consigne ; c'est toujours une session ordinaire.
+   */
+  presets?: { label: string; text: string }[]
   /** Sans zone de texte : la fenêtre de création a déjà la sienne. */
   hideText?: boolean
   project: ProjectDto
@@ -143,6 +149,21 @@ export function SessionLauncher({
         rows={3}
         className="w-full resize-none bg-transparent px-3 pt-2.5 text-sm leading-relaxed text-ink outline-none placeholder:text-ink-faint"
       />}
+      {presets.length && !hideText ? (
+        <div className="flex flex-wrap gap-1.5 px-3 pt-1">
+          {presets.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => { setText(preset.text); textarea.current?.focus() }}
+              className={cx('inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs transition-colors', text === preset.text ? 'border-accent/50 bg-accent-wash text-ink' : 'border-line text-ink-soft hover:border-line-strong hover:text-ink')}
+            >
+              <Sparkles size={11} className="text-ink-faint" />
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {/* Les réglages de la session, sur les défauts ; chacun se change d'un clic. */}
       <div className={cx('flex flex-wrap items-center gap-1.5 text-xs', hideText ? '' : 'px-2 pt-1 pb-2')}>
         <Pick
