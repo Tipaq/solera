@@ -531,6 +531,10 @@ function useElkLayout(waves: CardDto[][], column: number, nodeHeight: number, en
         'elk.edgeRouting': 'ORTHOGONAL',
         'elk.layered.mergeEdges': 'true',
         'elk.partitioning.activate': 'true',
+        // Un seul bloc : sans ça, les cartes sans lien partaient en rangée à part, hors des vagues.
+        'elk.separateConnectedComponents': 'false',
+        // Chaque carte au plus tôt, comme ses vagues : une source reste en vague 1.
+        'elk.layered.layering.strategy': 'LONGEST_PATH_SOURCE',
         'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
         'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
         'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
