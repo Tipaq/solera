@@ -1,14 +1,15 @@
-import { ChevronDown, ChevronRight, FileText, Layers } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, MoreHorizontal, Play, Trash2 } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { EmptyLine, cx } from '@solera/ui'
+import { EmptyLine, IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
 import { ConversationLine } from './ConversationLine'
 import { SessionStateDot } from '../sessions/SessionState'
 import { leadSession, sheetSessions } from '../../lib/card-sheet'
-import { useCards } from '../../lib/cards'
+import { useCards, useDeleteCard, useUpdateCard } from '../../lib/cards'
 import { useConversation } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
+import { newSessionHref } from '../../lib/hrefs'
 import { useLiveCardStatuses } from '../../lib/milestones'
 import { buildTaskTree, type TaskNode } from '../../lib/prototype/task-tree'
 import { useInbox } from '../../lib/use-inbox'
@@ -80,6 +81,8 @@ function Dots({ node }: { node: TaskNode }) {
 export function ProjectCardTree({ project, conversations, onNavigate }: { project: ProjectDto; conversations: ConversationDto[]; onNavigate: () => void }) {
   const navigate = useNavigate()
   const { data: raw } = useCards(project.id)
+  const update = useUpdateCard(project.id)
+  const remove = useDeleteCard(project.id)
   const cards = useMemo(() => (raw ?? []).map((card) => ({ ...card, project })), [raw, project])
   const statusOf = useLiveCardStatuses(cards)
   const inbox = useInbox({ projectId: project.id })
@@ -127,21 +130,29 @@ export function ProjectCardTree({ project, conversations, onNavigate }: { projec
       <li key={node.key}>
         <div
           className={cx(
-            'group/card flex h-8 items-center gap-1.5 rounded-md pr-2 text-sm transition-colors pointer-coarse:h-11',
+            'group/card flex h-8 items-center gap-1 rounded-md pr-1 text-sm transition-colors pointer-coarse:h-11',
             here ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-accent-wash/60 hover:text-ink',
           )}
-          style={{ paddingLeft: `${depth * 14 + 4}px` }}
+          style={{ paddingLeft: `${depth * 14 + 2}px` }}
         >
-          <button type="button" onClick={() => openCard(node)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-            <span className="flex size-4 shrink-0 items-center justify-center text-ink-faint">{expandable ? <Layers size={13} /> : <FileText size={12} />}</span>
-            <span className="truncate">{node.title}</span>
-          </button>
-          <Dots node={node} />
           {expandable ? (
             <button type="button" aria-label={opened ? 'Replier' : 'Déplier'} onClick={() => toggle(node.key, opened)} className="flex size-5 shrink-0 items-center justify-center rounded text-ink-faint hover:text-ink">
               {opened ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             </button>
-          ) : null}
+          ) : <span className="size-5 shrink-0" />}
+          <button type="button" onClick={() => openCard(node)} className="flex min-w-0 flex-1 items-center text-left">
+            <span className="truncate">{node.title}</span>
+          </button>
+          <span className="pr-1 group-hover/card:hidden group-has-[[data-state=open]]/card:hidden pointer-coarse:hidden"><Dots node={node} /></span>
+          <span className="hidden shrink-0 group-hover/card:flex group-has-[[data-state=open]]/card:flex pointer-coarse:flex">
+            <Menu trigger={<IconButton label={`Actions sur #${node.card?.number}`} size="sm"><MoreHorizontal size={14} /></IconButton>}>
+              <MenuItem icon={<ArrowUpRight size={14} />} onSelect={() => { onNavigate(); navigate(`/cartes/${project.id}/${node.card!.number}`) }}>Ouvrir la carte</MenuItem>
+              <MenuItem icon={<Play size={14} />} onSelect={() => { onNavigate(); navigate(newSessionHref(project.id, { card: node.card!.id })) }}>Nouvelle session</MenuItem>
+              <MenuItem icon={<Check size={14} />} disabled={node.card?.column === 'done'} onSelect={() => update.mutate({ id: node.card!.id, column: 'done' })}>Marquer terminée</MenuItem>
+              <MenuSeparator />
+              <MenuItem icon={<Trash2 size={14} />} tone="critical" onSelect={() => { if (window.confirm(`Supprimer #${node.card!.number} « ${node.title} » ?`)) remove.mutate(node.card!.id) }}>Supprimer</MenuItem>
+            </Menu>
+          </span>
         </div>
         {opened ? <ul>{node.children.map((child) => row(child, depth + 1))}</ul> : null}
       </li>
