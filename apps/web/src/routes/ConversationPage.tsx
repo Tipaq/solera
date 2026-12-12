@@ -1001,9 +1001,6 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
           </span>
 
           <div className="min-w-0 flex-1">
-            {/* PROTOTYPE JETABLE (#352) : les pastilles (dossier, environnement) sur la ligne
-                du projet, au-dessus du titre : ce sont des attributs du fil, et la droite
-                ne garde que des gestes. */}
             <div className="flex min-w-0 items-center gap-1.5">
               {/* Un fil libre n'a pas de projet à remonter : la ligne dit alors qu'il n'en
                   a pas, plutôt que de rester vide ou de pointer vers `/p/null`. */}
@@ -1023,38 +1020,6 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
                   {projects?.find((project) => project.id === conversation.projectId)?.name}
                 </Link>
               )}
-              {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
-                  « dossier du projet » y mentirait. */}
-              {conversation.projectId === null ? null : (
-                <span
-                  className={cx(
-                    // PROTOTYPE (#352) : du texte, pas une pastille ; un point le sépare du projet.
-                    'hidden shrink-0 items-center gap-1 text-xs text-ink-faint @min-[44rem]/thread:flex',
-                    "before:mr-0.5 before:content-['·']",
-                  )}
-                  title={
-                    worktree
-                      ? t('conversation.meta.worktree', { name: worktree.name })
-                      : placeBranch
-                        ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
-                        : t('conversation.meta.projectFolder')
-                  }
-                >
-                  {worktree ? <GitBranch size={10} /> : <FolderTree size={10} />}
-                  <span className="max-w-40 truncate">
-                    {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
-                  </span>
-                </span>
-              )}
-
-              {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
-                  du dossier : les deux disent où le travail se fait. */}
-              <EnvironmentPill
-                environment={conversation.environment}
-                to={environmentServicesPath(conversation.environment, conversation)}
-                className="hidden @min-[44rem]/thread:flex"
-                inline
-              />
             </div>
             <p className="truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
           </div>
@@ -1082,6 +1047,39 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
               se trouver du côté où celui-ci apparaît. Le panneau appartient à la
               conversation, il lit le répertoire de travail de ce fil, worktree
               compris, pas celui du projet. Son point dit ce que le ⚡ retiré disait. */}
+          {/* PROTOTYPE JETABLE (#352) : où le travail se fait, en texte, juste avant les gestes. */}
+            {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
+                « dossier du projet » y mentirait. */}
+            {conversation.projectId === null ? null : (
+              <span
+                className={cx(
+                  // PROTOTYPE (#352) : du texte, pas une pastille.
+                  'hidden shrink-0 items-center gap-1 text-xs text-ink-faint @min-[44rem]/thread:flex',
+                )}
+                title={
+                  worktree
+                    ? t('conversation.meta.worktree', { name: worktree.name })
+                    : placeBranch
+                      ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
+                      : t('conversation.meta.projectFolder')
+                }
+              >
+                {worktree ? <GitBranch size={12} /> : <FolderTree size={12} />}
+                <span className="max-w-40 truncate">
+                  {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
+                </span>
+              </span>
+            )}
+
+            {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
+                du dossier : les deux disent où le travail se fait. */}
+            <EnvironmentPill
+              environment={conversation.environment}
+              to={environmentServicesPath(conversation.environment, conversation)}
+              className="hidden @min-[44rem]/thread:flex"
+              inline
+            />
+
           {/* PROTOTYPE JETABLE (#352) : ouvrir la carte du fil, un geste parmi les gestes, contre le panneau. */}
           {conversation.card && conversation.projectId ? (
             <Link
