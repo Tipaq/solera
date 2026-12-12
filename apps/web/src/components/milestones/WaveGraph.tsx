@@ -286,24 +286,42 @@ function Edges({
       .filter((link) => position.has(link.id))
       .map((link) => ({ from: link.id, to: card.id, done: link.column === 'done' })),
   ))
-  // Les voies d'un couloir : une par cible. Tout ce qui arrive à une même carte s'y réunit
-  // et n'y entre que par une flèche ; les voies se rangent comme leurs cibles, et restent
-  // à distance de la carte pour que le dernier trait porte sa pointe.
+  /*
+    Les voies d'un couloir. Ce qui arrive à une même carte s'y réunit (une voie par cible,
+    une seule flèche) ; ce qui part d'une même carte vers plusieurs autres part d'un tronc
+    qui se divise (une voie par source). Un lien prend la voie du côté le plus chargé : sa
+    source si elle se divise plus que sa cible ne se réunit. Les voies de source se rangent
+    à gauche, près des sources ; celles de cible à droite, près des cibles, et à distance de
+    la carte pour que le dernier trait porte sa pointe.
+  */
+  const corridorOf = (edge: { to: string }) => position.get(edge.to)!.x
+  const fanOut = new Map<string, number>()
+  const fanIn = new Map<string, number>()
+  for (const edge of edges) {
+    const key = `${edge.from}@${corridorOf(edge)}`
+    fanOut.set(key, (fanOut.get(key) ?? 0) + 1)
+    fanIn.set(edge.to, (fanIn.get(edge.to) ?? 0) + 1)
+  }
+  const keyOf = (edge: { from: string; to: string }) => {
+    const out = fanOut.get(`${edge.from}@${corridorOf(edge)}`) ?? 1
+    return out > (fanIn.get(edge.to) ?? 1) ? `s:${edge.from}@${corridorOf(edge)}` : `t:${edge.to}`
+  }
   const lanes = new Map<string, number>()
   const byCorridor = new Map<number, string[]>()
   for (const edge of edges) {
-    const bx = position.get(edge.to)!.x
-    const list = byCorridor.get(bx) ?? byCorridor.set(bx, []).get(bx)!
-    if (!list.includes(edge.to)) list.push(edge.to)
+    const list = byCorridor.get(corridorOf(edge)) ?? byCorridor.set(corridorOf(edge), []).get(corridorOf(edge))!
+    const key = keyOf(edge)
+    if (!list.includes(key)) list.push(key)
   }
+  const yOfKey = (key: string) => position.get(key.slice(2).split('@')[0]!)!.y
   const first = 10
   const last = 22
-  for (const [bx, targets] of byCorridor) {
-    targets.sort((p, q) => position.get(p)!.y - position.get(q)!.y)
+  for (const [bx, keys] of byCorridor) {
+    keys.sort((p, q) => Number(p.startsWith('t:')) - Number(q.startsWith('t:')) || yOfKey(p) - yOfKey(q))
     const span = GAP - first - last
-    targets.forEach((id, index) => lanes.set(id, targets.length === 1 ? bx - GAP / 2 : bx - GAP + first + (index * span) / (targets.length - 1)))
+    keys.forEach((key, index) => lanes.set(key, keys.length === 1 ? bx - GAP / 2 : bx - GAP + first + (index * span) / (keys.length - 1)))
   }
-  const laneOf = (to: string, bx: number) => lanes.get(to) ?? bx - GAP / 2
+  const laneOf = (from: string, to: string, bx: number) => lanes.get(keyOf({ from, to })) ?? bx - GAP / 2
   return (
     <svg aria-hidden className="pointer-events-none absolute top-0 left-0 overflow-visible" width={width} height={height}>
       {/* Une pointe par teinte : un marqueur ne prend pas la couleur du trait qui le porte. */}
@@ -329,11 +347,11 @@ function Edges({
           const top = Math.min(a.y, b.y) - 8
           d = `M ${x1} ${a.y} V ${top} H ${x2} V ${b.y - 2}`
         } else {
-          // Coudes à angle droit dans le couloir avant la cible ; chaque cible y a sa voie
-          // (PROTOTYPE #352), où se réunissent les liens qui y vont.
+          // Coudes à angle droit dans le couloir avant la cible, sur la voie du lien
+          // (PROTOTYPE #352) : réunie par cible, ou tronc commun d'une source qui se divise.
           const x1 = a.x + column
           const x2 = b.x - 3
-          const mid = laneOf(to, b.x)
+          const mid = laneOf(from, to, b.x)
           if (Math.abs(y2 - y1) < 1) d = `M ${x1} ${y1} H ${x2}`
           else {
             const dir = y2 > y1 ? 1 : -1
