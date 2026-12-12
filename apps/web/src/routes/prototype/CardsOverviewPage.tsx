@@ -17,7 +17,7 @@ import { PrBadge } from '../../components/project/PrBadge'
 import { ProjectPip } from '../../components/places/ProjectPip'
 import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
-import { useAllCards, useCardNotes, useCreateCard, useDeleteCard, useMoveCard, useToggleSubtask, useUpdateCard } from '../../lib/cards'
+import { useAllCards, useCardNotes, useDeleteCard, useMoveCard, useToggleSubtask, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
@@ -35,6 +35,7 @@ import { useJournal } from '../../lib/journal'
 import { usePortfolioActiveMilestones } from '../../lib/milestones'
 import { projectSummaries } from '../../lib/portfolio-overview'
 import { AddButton, PropertyAdder } from './PropertyAdder'
+import { NewCardDialog } from './NewCardDialog'
 import { DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
@@ -311,14 +312,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const statusLine = useStatusOf(data)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<FilterKey>('all')
-  const [composer, setComposer] = useState<string | null>(null)
-  const create = useCreateCard(scope!.project.id)
-  // Créer une carte : un titre, Entrée, et sa page s'ouvre pour la compléter.
-  const quickCreate = () => {
-    const title = (composer ?? '').trim()
-    if (!title) return setComposer(null)
-    create.mutate({ title, column: 'todo' }, { onSuccess: (card) => navigate(`/cartes/${scope!.project.id}/${card.number}`) })
-  }
+  const [creating, setCreating] = useState(false)
   const projects = scope ? [scope] : data.roots
 
   const header = (
@@ -358,7 +352,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
             })}
           </span>
           {scope ? (
-            <Button size="sm" variant="secondary" icon={<Plus size={14} />} className="ml-auto shrink-0" onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle carte</Button>
+            <Button size="sm" variant="secondary" icon={<Plus size={14} />} className="ml-auto shrink-0" onClick={() => setCreating(true)}>Nouvelle carte</Button>
           ) : null}
         </div>
   )
@@ -392,26 +386,9 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       {header}
       {toolbar}
       <div className="flex min-w-0 flex-col gap-5 px-3 py-4 md:px-5">
-        {composer !== null ? (
-          <div className="flex items-center gap-2 rounded-lg border border-accent/50 border-l-[3px] border-l-line-strong bg-canvas px-3 py-2">
-            <Plus size={14} className="shrink-0 text-ink-faint" />
-            <input
-              autoFocus
-              value={composer}
-              onChange={(event) => setComposer(event.target.value)}
-              onBlur={() => !composer.trim() && setComposer(null)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') quickCreate()
-                if (event.key === 'Escape') setComposer(null)
-              }}
-              placeholder="Titre de la nouvelle carte, puis Entrée"
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none"
-            />
-            <span className="shrink-0 text-xs text-ink-faint">{create.isPending ? 'Création…' : 'Entrée pour créer · Échap'}</span>
-          </div>
-        ) : null}
         {chantiers}
       </div>
+      {scope ? <NewCardDialog project={scope.project} open={creating} onOpenChange={setCreating} /> : null}
     </div>
   )
 }
