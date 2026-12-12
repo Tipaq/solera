@@ -115,6 +115,21 @@ function flatten(nodes: TaskNode[]): TaskNode[] {
 }
 
 /** Les demandes, rangées par ce qu'elles te demandent de faire. */
+/** Ce qu'une demande attend de toi, en trois mots, pour une ligne de carte. */
+function shortAsk(item: InboxItem): string {
+  if (item.kind === 'session') {
+    if (item.tone === 'broken') return 'session en erreur'
+    switch (item.request?.kind) {
+      case 'permission': return 'permission à donner'
+      case 'decision': return 'décision à prendre'
+      case 'plan': return 'plan à valider'
+      default: return 'question pour toi'
+    }
+  }
+  if (item.kind === 'light') return item.tone === 'review-pr' ? 'PR à relire' : 'à valider'
+  return 'à traiter'
+}
+
 function askKind(item: InboxItem): string {
   if (item.kind === 'session') {
     if (item.tone === 'broken') return 'en erreur'
@@ -442,7 +457,7 @@ function ChantierRows({ nodes, data, statusLine }: { nodes: TaskNode[]; data: Da
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-sm font-medium text-ink">{node.title} <span className="font-normal text-ink-faint">#{node.card?.number}</span></span>
             </span>
-            <span className={cx('truncate text-xs', status.tone)}>{status.text}</span>
+            <span className={cx('truncate text-xs', status.tone)} title={status.title}>{status.text}</span>
           </span>
           <span className="hidden w-36 shrink-0 items-center gap-2 md:flex"><StackBar node={node} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{node.done}/{node.total}</span></span>
           <span className="flex w-24 shrink-0 justify-end"><ActionLink action={status.action} tone={status.tone} /></span>
@@ -487,7 +502,7 @@ function usageParts(node: TaskNode, data: Data): { tokens: string; time: string 
 }
 
 
-interface Status { tone: string; text: ReactNode; action: { label: string; run: () => void; title?: string } | null }
+interface Status { tone: string; text: ReactNode; /** Le détail, en info-bulle. */ title?: string; action: { label: string; run: () => void; title?: string } | null }
 
 /** La ligne d'état d'une carte : une seule, la plus importante, avec au plus un geste. */
 function useStatusOf(data: Data) {
@@ -500,7 +515,10 @@ function useStatusOf(data: Data) {
     const ask = node.asks[0]
     if (ask) {
       const { text, actions } = describe(ask)
-      return { tone: 'text-caution', text: <>t’attend · {text}</>, action: actions[0] ? { label: actions[0].label, run: actions[0].run, title: text } : null }
+      // Court : ce qu'on attend de toi, en trois mots ; le détail est dans l'info-bulle.
+      const own = ask.kind === 'light' ? ask.number === node.card?.number : ask.kind === 'session' ? ask.cardNumber === node.card?.number : true
+      const ref = own ? '' : ask.kind === 'light' ? `#${ask.number} ` : ask.kind === 'session' && ask.cardNumber ? `#${ask.cardNumber} ` : ''
+      return { tone: 'text-caution', text: `${ref}${shortAsk(ask)}`, title: text, action: actions[0] ? { label: actions[0].label, run: actions[0].run, title: text } : null }
     }
     if (status === 'error') return { tone: 'text-critical', text: 'session en erreur', action: { label: 'Ouvrir', run: openSession } }
     if (status === 'running' && session) {
@@ -860,7 +878,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
               className={cx('flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:bg-accent-wash/50', edgeOf(entry, data), entry.state === 'done' && 'bg-surface/50 opacity-60')}
             >
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{entry.title}</span>
-              <span className={cx('min-w-0 shrink truncate text-xs', status.tone)}>{status.text}</span>
+              <span className={cx('min-w-0 shrink truncate text-xs', status.tone)} title={status.title}>{status.text}</span>
               <ActionLink action={status.action} tone={status.tone} />
             </div>
           </li>
@@ -902,7 +920,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
             {/* L'état sur toute la largeur et sur deux lignes ; le geste en icône à droite. */}
             <span className="flex min-w-0 items-end gap-2 text-xs leading-snug">
-              <span className={cx('line-clamp-2 min-w-0 flex-1', status.tone)}>{status.text}</span>
+              <span className={cx('line-clamp-2 min-w-0 flex-1', status.tone)} title={status.title}>{status.text}</span>
               <ActionLink action={status.action} tone={status.tone} iconOnly />
             </span>
           </div>
@@ -1055,7 +1073,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   ) : null
   const descriptionText = editor ?? (
     <div role="button" tabIndex={0} title="Cliquer pour modifier" onClick={() => setBodyDraft(stripTasks(card.description).trim())} className="-mx-2 cursor-text rounded-lg px-2 py-1 hover:bg-accent-wash/40">
-      {stripTasks(card.description).trim() ? <div className="max-w-3xl text-sm text-ink-soft [&_h1]:mt-5 [&_h1]:text-[13px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-5 [&_h2]:text-[13px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-[13px] [&_h3]:font-semibold [&_h3]:text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
+      {stripTasks(card.description).trim() ? <div className="text-sm text-ink-soft [&_h1]:mt-5 [&_h1]:text-[13px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-5 [&_h2]:text-[13px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-[13px] [&_h3]:font-semibold [&_h3]:text-ink-soft"><Markdown text={stripTasks(card.description)} /></div> : <span className="text-sm text-ink-faint">Ajouter une description…</span>}
     </div>
   )
   const notesBlock = (
