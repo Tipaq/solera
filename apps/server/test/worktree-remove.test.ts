@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { finishInterruptedRemovals, removeWorktree, worktreeAdminDir } from '../src/git.js'
+import { SOLERA_WORKTREE_LOCK, finishInterruptedRemovals, removeWorktree, worktreeAdminDir } from '../src/git.js'
 import { listWorktrees } from '../src/worktrees/assess.js'
 
 /**
@@ -82,4 +82,37 @@ test('un retrait que git refuse ne laisse pas de marqueur', async (t) => {
   await assert.rejects(removeWorktree(repo, tree, true))
   assert.deepEqual(await finishInterruptedRemovals(repo), [], 'le verrou d’une personne garde l’arbre')
   assert.equal(await exists(join(tree, 'apps', 'a.txt')), true)
+})
+
+test('un git coupé ne finit pas le retrait d’un arbre qu’une personne a verrouillé', async (t) => {
+  const { repo, tree } = await repoWithTree(t)
+  git(repo, 'worktree', 'lock', '--reason', 'à moi', tree)
+
+  // Coupé au délai ou refusé par git : dans les deux cas, rien n'est effacé.
+  await assert.rejects(removeWorktree(repo, tree, true, { timeout: 1 }))
+  assert.equal(await exists(join(tree, 'apps', 'a.txt')), true)
+  assert.equal(await exists(join(tree, 'node_modules', 'paquet', 'index.js')), true)
+})
+
+test('un marqueur resté sur un arbre verrouillé par une personne ne le fait pas effacer', async (t) => {
+  const { repo, tree } = await repoWithTree(t)
+  const admin = await worktreeAdminDir(repo, tree)
+  assert.ok(admin)
+  // Le daemon est mort entre le marqueur et git, puis une personne a verrouillé l'arbre.
+  await writeFile(join(admin, 'solera-removing'), '')
+  git(repo, 'worktree', 'lock', '--reason', 'à moi', tree)
+
+  assert.deepEqual(await finishInterruptedRemovals(repo), [])
+  assert.equal(await exists(join(tree, 'apps', 'a.txt')), true)
+})
+
+test('le verrou de Solera ne retient pas un retrait interrompu', async (t) => {
+  const { repo, tree } = await repoWithTree(t)
+  const admin = await worktreeAdminDir(repo, tree)
+  assert.ok(admin)
+  await writeFile(join(admin, 'solera-removing'), '')
+  git(repo, 'worktree', 'lock', '--reason', SOLERA_WORKTREE_LOCK, tree)
+
+  assert.deepEqual(await finishInterruptedRemovals(repo), [tree])
+  assert.equal(await exists(tree), false)
 })

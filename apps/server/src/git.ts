@@ -4,6 +4,7 @@ import { dirname, join, posix, resolve } from 'node:path'
 import type { DiffFileDto, FileState, GitHeadDto } from '@solera/protocol'
 import { git, GitError, gitMessage } from './git/exec.js'
 import { defaultBase, listWorktrees } from './worktrees/assess.js'
+import { serverLog } from './logger.js'
 
 export { GitError } from './git/exec.js'
 
@@ -275,11 +276,17 @@ export async function removeWorktree(
   const ours = (await worktreeLock(repo, path)) === SOLERA_WORKTREE_LOCK
   if (ours) await git(repo, ['worktree', 'unlock', path])
   const admin = force ? await worktreeAdminDir(repo, path) : null
-  if (admin) await writeFile(join(admin, REMOVING_MARKER), '').catch(() => undefined)
+  if (admin) {
+    await writeFile(join(admin, REMOVING_MARKER), '').catch((err: unknown) => {
+      serverLog().warn({ err }, `worktrees : marqueur de retrait non posé pour ${path}, un retrait coupé ne serait pas repris`)
+    })
+  }
   try {
     await git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), path], { timeout })
   } catch (err) {
-    if (admin && err instanceof GitError && err.code === null) {
+    // Sans code de sortie : tué au délai, mais aussi pas lancé du tout. Fini seulement si
+    // aucune personne ne garde l'arbre, que git aurait respectée sans rien effacer.
+    if (admin && err instanceof GitError && err.code === null && !(await heldByPerson(admin))) {
       await finishRemoval(repo, path)
       return
     }
@@ -298,6 +305,11 @@ export async function finishInterruptedRemovals(repo: string): Promise<string[]>
   const finished: string[] = []
   for (const { path, admin } of await worktreeAdminDirs(repo)) {
     if (!(await stat(join(admin, REMOVING_MARKER)).then(() => true, () => false))) continue
+    // Le daemon a pu mourir entre le marqueur et git : un verrou d'une personne garde l'arbre.
+    if (await heldByPerson(admin)) {
+      serverLog().warn(`worktrees : retrait interrompu de ${path} laissé, l'arbre est verrouillé`)
+      continue
+    }
     await finishRemoval(repo, path)
     finished.push(path)
   }
@@ -306,13 +318,20 @@ export async function finishInterruptedRemovals(repo: string): Promise<string[]>
 
 async function finishRemoval(repo: string, path: string): Promise<void> {
   await rm(path, { recursive: true, force: true })
-  // Le dossier parti, git retire l'entrée sans rien avoir à effacer.
-  await git(repo, ['worktree', 'remove', '--force', path])
+  // Le dossier parti, git retire l'entrée sans rien avoir à effacer. Deux `--force` :
+  // le verrou de Solera, reposé par un dev container, ne doit pas la retenir.
+  await git(repo, ['worktree', 'remove', '--force', '--force', path])
+}
+
+/** Vrai si l'arbre porte un verrou que Solera n'a pas posé (`SOLERA_WORKTREE_LOCK`). */
+async function heldByPerson(admin: string): Promise<boolean> {
+  const reason = await readFile(join(admin, 'locked'), 'utf8').catch(() => null)
+  return reason !== null && reason.trim() !== SOLERA_WORKTREE_LOCK
 }
 
 /** Le dossier d'administration d'un arbre, sous `.git/worktrees/` ; null si git ne le connaît pas. */
 export async function worktreeAdminDir(repo: string, path: string): Promise<string | null> {
-  return (await worktreeAdminDirs(repo)).find((entry) => entry.path === resolve(path))?.admin ?? null
+  return (await worktreeAdminDirs(repo)).find((entry) => samePath(entry.path, path))?.admin ?? null
 }
 
 /**
@@ -338,10 +357,11 @@ async function worktreeAdminDirs(repo: string): Promise<{ path: string; admin: s
  * dossier du worktree a disparu. Null s'il n'est pas verrouillé.
  */
 export async function worktreeLock(repo: string, path: string): Promise<string | null> {
-  const same = (a: string, b: string) =>
-    process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)
-  return (await listWorktrees(repo)).find((entry) => same(entry.path, path))?.locked ?? null
+  return (await listWorktrees(repo)).find((entry) => samePath(entry.path, path))?.locked ?? null
 }
+
+const samePath = (a: string, b: string) =>
+  process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)
 
 /**
  * Supprime une branche locale, par `-D` : une branche fusionnée par squash n'est pas un

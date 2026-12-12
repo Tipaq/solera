@@ -110,10 +110,19 @@ export function watchMergedWorktrees(
   // Un retrait coupé dans ce daemon est fini sur place (`removeWorktree`) : seuls ceux
   // d'un daemon arrêté en route restent, à voir une fois par projet au démarrage.
   const checked = new Set<string>()
+  const warned = new Set<string>()
   status.onComputed((project, list) => {
     if (!checked.has(project.id)) {
       checked.add(project.id)
-      enqueue(`finish:${project.id}`, () => finishRemovals(db, status, project))
+      enqueue(`finish:${project.id}`, () =>
+        finishRemovals(db, status, project).catch((err: unknown) => {
+          // Retenté au calcul suivant plutôt que perdu jusqu'au prochain démarrage ; dit une fois.
+          checked.delete(project.id)
+          if (warned.has(project.id)) return
+          warned.add(project.id)
+          serverLog().warn({ err }, `worktrees : retraits interrompus de ${project.name} non finis`)
+        }),
+      )
     }
     const candidates = releaseCandidates(db, list, { root: worktreesRoot, since, now: Date.now() })
     // Un arbre qui n'est plus candidat (modifié depuis, par exemple) n'a plus rien à dire.
