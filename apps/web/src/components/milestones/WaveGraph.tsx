@@ -16,7 +16,9 @@ import { useElementSize } from '../../lib/element-size'
 import { CardLabel } from '../cards/CardLabel'
 
 /** Largeur minimale d'une colonne : en dessous, le titre ne tient plus sur deux lignes. */
-const MIN_COL = 160
+const MIN_COL = 220
+/** PROTOTYPE (#352) : la largeur maximale d'une vague. */
+const MAX_COL = 300
 /** Le couloir entre deux vagues, où passent les arêtes. */
 const GAP = 32
 const NODE_H = 76
@@ -67,7 +69,8 @@ export function WaveGraph({
   const stacked = width > 0 && width < STACK_BELOW
 
   const count = Math.max(1, waves.length)
-  const column = Math.max(MIN_COL, (width - GAP * (count - 1)) / count)
+  // Une colonne garde une largeur bornée : une seule vague ne s'étire plus sur toute la page.
+  const column = Math.min(MAX_COL, Math.max(MIN_COL, (width - GAP * (count - 1)) / count))
   const position = new Map<string, { x: number; y: number }>()
   waves.forEach((wave, index) =>
     wave.forEach((card, row) => position.set(card.id, { x: index * (column + GAP), y: HEAD_H + row * (NODE_H + NODE_GAP) })),
