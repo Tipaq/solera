@@ -1019,7 +1019,41 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
                 {projects?.find((project) => project.id === conversation.projectId)?.name}
               </Link>
             )}
-            <p className="truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
+            {/* PROTOTYPE JETABLE (#352) : les pastilles (dossier, environnement) suivent le
+                titre : ce sont des attributs du fil. La droite ne garde que des gestes. */}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <p className="min-w-0 truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
+              {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
+                  « dossier du projet » y mentirait. */}
+              {conversation.projectId === null ? null : (
+                <span
+                  className={cx(
+                    'hidden shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5',
+                    'text-micro text-ink-soft @min-[44rem]/thread:flex',
+                  )}
+                  title={
+                    worktree
+                      ? t('conversation.meta.worktree', { name: worktree.name })
+                      : placeBranch
+                        ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
+                        : t('conversation.meta.projectFolder')
+                  }
+                >
+                  {worktree ? <GitBranch size={10} /> : <FolderTree size={10} />}
+                  <span className="max-w-40 truncate">
+                    {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
+                  </span>
+                </span>
+              )}
+
+              {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
+                  du dossier : les deux disent où le travail se fait. */}
+              <EnvironmentPill
+                environment={conversation.environment}
+                to={environmentServicesPath(conversation.environment, conversation)}
+                className="hidden @min-[44rem]/thread:flex"
+              />
+            </div>
           </div>
 
           {/*
@@ -1027,50 +1061,7 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
             alors que c'est la plus utile de la barre : deux fils voisins d'un même
             projet sont indiscernables sans elle.
           */}
-          {/* PROTOTYPE JETABLE (#352) : la carte du fil, en bouton dans la barre ; un clic y ramène. */}
-          {conversation.card && conversation.projectId ? (
-            <Link
-              to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
-              title={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
-            >
-              {/* Un bouton, pas une pastille : le mot « Carte » suffit, le titre est en info-bulle. */}
-              <ListTree size={14} />
-              <span>Carte</span>
-              <span className="text-ink-faint tabular-nums">#{conversation.card.number}</span>
-            </Link>
-          ) : null}
 
-          {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
-              « dossier du projet » y mentirait. */}
-          {conversation.projectId === null ? null : (
-            <span
-              className={cx(
-                'hidden shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5',
-                'text-micro text-ink-soft @min-[44rem]/thread:flex',
-              )}
-              title={
-                worktree
-                  ? t('conversation.meta.worktree', { name: worktree.name })
-                  : placeBranch
-                    ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
-                    : t('conversation.meta.projectFolder')
-              }
-            >
-              {worktree ? <GitBranch size={10} /> : <FolderTree size={10} />}
-              <span className="max-w-40 truncate">
-                {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
-              </span>
-            </span>
-          )}
-
-          {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
-              du dossier : les deux disent où le travail se fait. */}
-          <EnvironmentPill
-            environment={conversation.environment}
-            to={environmentServicesPath(conversation.environment, conversation)}
-            className="hidden @min-[44rem]/thread:flex"
-          />
 
           {/*
             L'en-tête ne garde que ce qui invalide la lecture en cours : une erreur, un
@@ -1088,6 +1079,17 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
               se trouver du côté où celui-ci apparaît. Le panneau appartient à la
               conversation, il lit le répertoire de travail de ce fil, worktree
               compris, pas celui du projet. Son point dit ce que le ⚡ retiré disait. */}
+          {/* PROTOTYPE JETABLE (#352) : ouvrir la carte du fil, un geste parmi les gestes, contre le panneau. */}
+          {conversation.card && conversation.projectId ? (
+            <Link
+              to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
+              title={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}
+              aria-label={`Ouvrir la carte #${conversation.card.number}`}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
+            >
+              <ListTree size={16} />
+            </Link>
+          ) : null}
           {conversation.projectId ? (
             <ProjectPanelToggle projectId={conversation.projectId} open={panel.open} />
           ) : (
