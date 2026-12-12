@@ -841,6 +841,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
   const actions = (
     <span className="flex shrink-0 items-center gap-1">
+      {/* Replié, le panneau se rouvre d'ici ; ouvert, il se replie de son propre en-tête. */}
+      {showInfos ? null : <IconButton label="Ouvrir le panneau Infos" size="sm" onClick={toggleInfos}><PanelRightOpen size={15} /></IconButton>}
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
         <MenuItem
           icon={<Trash2 size={14} />}
@@ -1130,7 +1132,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   // Une seule mise en page, carte seule ou carte mère : les sous-cartes prennent la place des sous-tâches.
   const body = (
     // Infos est un panneau latéral : filet à gauche, fond un ton au-dessus, sur toute la hauteur.
-    <div className={cx('grid flex-1 items-stretch', showInfos ? 'xl:grid-cols-[minmax(0,1fr)_24rem]' : 'grid-cols-[minmax(0,1fr)_2.75rem]')}>
+    <div className={cx('grid flex-1 items-stretch', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
       <div className="flex min-w-0 flex-col px-4 pt-5 pb-24 md:px-6 [&>*+*]:mt-10">
         {sessionsSection}
         {parentCard ? (
@@ -1152,12 +1154,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <aside className="min-w-0 border-t border-line bg-surface/50 px-4 pt-5 pb-24 md:px-6 xl:border-t-0 xl:border-l">
           <div className="flex flex-col gap-10 xl:sticky xl:top-5">{infos}{attachments}</div>
         </aside>
-      ) : (
-        // Replié : un rail fin à la place du panneau, qui le rouvre d'un clic.
-        <aside className="flex justify-center border-l border-line bg-surface/50 pt-4">
-          <IconButton label="Ouvrir le panneau Infos" size="sm" onClick={toggleInfos} className="sticky top-4"><PanelRightOpen size={15} /></IconButton>
-        </aside>
-      )}
+      ) : null}
     </div>
   )
 
