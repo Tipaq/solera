@@ -132,7 +132,7 @@ export function ProjectCardTree({ project, conversations, onNavigate }: { projec
             de droite où la pastille et le ⋯ s'échangent au survol. */}
         <div
           className={cx(
-            'group/row flex h-8 items-center rounded-md pr-0.5 transition-colors pointer-coarse:h-11',
+            'group/row flex h-8 items-center rounded-md pr-1 transition-colors pointer-coarse:h-11 pointer-coarse:pr-0',
             here ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-accent-wash/60 hover:text-ink',
           )}
           style={{ paddingLeft: `${10 + depth * 14}px` }}
