@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, FileText, Layers, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, FileText, Layers, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, cx } from '@solera/ui'
@@ -518,11 +518,12 @@ function useStatusOf(data: Data) {
 }
 
 const ACTION_ICON: Record<string, ReactNode> = {
-  Lancer: <Play size={11} />, Reprendre: <RotateCcw size={11} />, Voir: <Eye size={11} />, Ouvrir: <ArrowUpRight size={11} />, Fusionner: <GitMerge size={11} />,
+  Lancer: <Play size={11} />, Reprendre: <RotateCcw size={11} />, Voir: <Eye size={11} />, Ouvrir: <ArrowUpRight size={11} />, Fusionner: <GitMerge size={11} />, Valider: <Check size={11} />, Répondre: <ArrowUpRight size={11} />,
 }
+const iconOf = (label: string) => ACTION_ICON[label] ?? ACTION_ICON[label.split(' ')[0] ?? ''] ?? <ArrowUpRight size={11} />
 
 /** Le geste d'une carte : une petite pastille discrète, teintée seulement quand il te revient. */
-function ActionLink({ action, tone }: { action: Status['action']; tone?: string }) {
+function ActionLink({ action, tone, iconOnly = false }: { action: Status['action']; tone?: string; /** Dans un nœud du graphe : l'icône seule, le libellé en info-bulle. */ iconOnly?: boolean }) {
   if (!action) return null
   const mine = tone === 'text-caution'
   return (
@@ -534,12 +535,13 @@ function ActionLink({ action, tone }: { action: Status['action']; tone?: string 
         action.run()
       }}
       className={cx(
-        'inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[11px] font-medium transition',
+        'inline-flex shrink-0 items-center gap-1 rounded-md border text-[11px] font-medium transition',
+        iconOnly ? 'size-6 justify-center' : 'px-1.5 py-px',
         mine ? 'border-caution/40 bg-caution/10 text-caution hover:bg-caution/20' : 'border-line bg-surface/60 text-ink-soft hover:border-line-strong hover:text-ink',
       )}
     >
-      {ACTION_ICON[action.label] ?? null}
-      {action.label}
+      {iconOnly ? iconOf(action.label) : ACTION_ICON[action.label] ?? null}
+      {iconOnly ? <span className="sr-only">{action.label}</span> : action.label}
     </button>
   )
 }
@@ -821,11 +823,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
   const actions = (
     <span className="flex shrink-0 items-center gap-1">
-      {parentCard && lead ? null : (
-        <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>
-          {parentCard ? 'Lancer la pilote' : 'Nouvelle session'}
-        </Button>
-      )}
       <Button size="sm" variant="ghost" icon={showInfos ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />} onClick={toggleInfos}>Infos</Button>
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
         <MenuItem
@@ -878,6 +875,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       concurrency={3}
       launchedAt={null}
       statusOf={data.statusOf}
+      nodeHeight={100}
       renderNode={(child, view) => {
         const entry = byCardId.get(child.id)
         if (!entry) return null
@@ -902,9 +900,10 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             )}
           >
             <span className="line-clamp-2 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
-            <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className={cx('min-w-0 flex-1 truncate', status.tone)}>{status.text}</span>
-              <ActionLink action={status.action} tone={status.tone} />
+            {/* L'état sur toute la largeur et sur deux lignes ; le geste en icône à droite. */}
+            <span className="flex min-w-0 items-end gap-2 text-xs leading-snug">
+              <span className={cx('line-clamp-2 min-w-0 flex-1', status.tone)}>{status.text}</span>
+              <ActionLink action={status.action} tone={status.tone} iconOnly />
             </span>
           </div>
         )
@@ -921,7 +920,19 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const askBySession = new Map(ownAsks.flatMap((item) => (item.kind === 'session' ? [[item.conversationId, item] as const] : [])))
   const sessionsSection = (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-base font-semibold text-ink">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint tabular-nums">{sessions.length}</span> : null}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="flex-1 text-base font-semibold text-ink">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint tabular-nums">{sessions.length}</span> : null}</h2>
+        {/* Lancer se fait ici, dans la section qu'il remplit : une carte mère sans session
+            principale propose d'en lancer une pour piloter ses sous-cartes. */}
+        {parentCard && !lead ? (
+          <Menu align="end" trigger={<Button size="sm" variant="ghost" icon={<Play size={14} />}>Lancer une session</Button>}>
+            <MenuItem icon={<Layers size={14} />} onSelect={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>Session principale, qui pilote les sous-cartes</MenuItem>
+            <MenuItem icon={<Plus size={14} />} onSelect={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>Session simple sur cette carte</MenuItem>
+          </Menu>
+        ) : (
+          <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>Nouvelle session</Button>
+        )}
+      </div>
       {sessions.length ? (
         <ul className="flex flex-col gap-1.5">
           {sessions.map((session) => {
@@ -949,7 +960,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             )
           })}
         </ul>
-      ) : <EmptyLine className="px-0">Aucune : « {parentCard ? 'Lancer la pilote' : 'Nouvelle session'} » en haut à droite.</EmptyLine>}
+      ) : <EmptyLine className="px-0">{parentCard ? 'Aucune session ne pilote encore ces sous-cartes.' : 'Aucune session sur cette carte.'}</EmptyLine>}
     </section>
   )
   const findCardLink = (number: number) => {
@@ -985,6 +996,15 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <button type="button" title="Modifier" onClick={() => setOpenField(key)} className="shrink-0 pt-0.5 text-ink-faint opacity-0 group-hover/field:opacity-100 hover:text-ink"><Pencil size={12} /></button>
       </span>
     )
+  const attachments = (
+    <CardAttachments
+      key={card.id}
+      cardId={card.id}
+      projectId={node.project.id}
+      compact
+      addButton={(open, pending) => <AddButton disabled={pending} onClick={open}>{pending ? 'Envoi…' : 'Ajouter un fichier'}</AddButton>}
+    />
+  )
   const infos = (
     <section className="flex flex-col gap-4">
       <CardRefContext.Provider value={node.project.id}>
@@ -1013,14 +1033,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         {openField === 'children' ? <Opened onClose={() => setOpenField(null)}><CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'blocks' ? <Opened onClose={() => setOpenField(null)}><CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'related' ? <Opened onClose={() => setOpenField(null)}><CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
-        <CardAttachments
-          key={card.id}
-          cardId={card.id}
-          projectId={node.project.id}
-          compact
-          footer={<PropertyAdder card={card} projectId={node.project.id} trigger={<AddButton>Ajouter une propriété</AddButton>} />}
-          addButton={(open, pending) => <AddButton disabled={pending} onClick={open}>{pending ? 'Envoi…' : 'Ajouter un fichier'}</AddButton>}
-        />
+        <div className="-mt-2 -ml-2"><PropertyAdder card={card} projectId={node.project.id} trigger={<AddButton>Ajouter une propriété</AddButton>} /></div>
       </CardRefContext.Provider>
     </section>
   )
@@ -1114,7 +1127,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </section>
         {notesBlock}
       </div>
-      {showInfos ? <div className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">{infos}</div> : null}
+      {showInfos ? <div className="flex min-w-0 flex-col gap-10 xl:sticky xl:top-4">{infos}{attachments}</div> : null}
     </div>
   )
 

@@ -46,6 +46,7 @@ export function WaveGraph({
   launchedAt,
   statusOf = loadedStatus,
   renderNode,
+  nodeHeight = NODE_H,
 }: {
   projectId: string
   cards: readonly CardDto[]
@@ -53,6 +54,8 @@ export function WaveGraph({
   launchedAt: number | null
   statusOf?: StatusOf
   /** PROTOTYPE JETABLE (#352) : remplacer le contenu d'un nœud, en gardant la mise en page et les arêtes. */
+  /** PROTOTYPE (#352) : la hauteur d'un nœud, quand `renderNode` en montre plus. */
+  nodeHeight?: number
   renderNode?: (card: CardDto, view: { dimmed: boolean; lit: boolean; onHover: (id: string | null) => void; style: CSSProperties }) => ReactNode
 }) {
   const t = useTranslate()
@@ -73,12 +76,12 @@ export function WaveGraph({
   const column = Math.min(MAX_COL, Math.max(MIN_COL, (width - GAP * (count - 1)) / count))
   const position = new Map<string, { x: number; y: number }>()
   waves.forEach((wave, index) =>
-    wave.forEach((card, row) => position.set(card.id, { x: index * (column + GAP), y: HEAD_H + row * (NODE_H + NODE_GAP) })),
+    wave.forEach((card, row) => position.set(card.id, { x: index * (column + GAP), y: HEAD_H + row * (nodeHeight + NODE_GAP) })),
   )
-  const height = HEAD_H + Math.max(0, ...waves.map((wave) => wave.length)) * (NODE_H + NODE_GAP) - NODE_GAP
+  const height = HEAD_H + Math.max(0, ...waves.map((wave) => wave.length)) * (nodeHeight + NODE_GAP) - NODE_GAP
   const total = count * column + (count - 1) * GAP
 
-  const node = (card: CardDto, style: CSSProperties = { minHeight: NODE_H }) => renderNode ? (
+  const node = (card: CardDto, style: CSSProperties = { minHeight: nodeHeight }) => renderNode ? (
     <Fragment key={card.id}>{renderNode(card, { dimmed: chain !== null && !chain.has(card.id), lit: chain !== null && chain.has(card.id), onHover: setHovered, style })}</Fragment>
   ) : (
     <WaveNode
@@ -115,10 +118,10 @@ export function WaveGraph({
                 <WaveHead index={index} wave={wave} concurrency={concurrency} />
               </div>
             ))}
-            <Edges cards={shown} position={position} column={column} chain={chain} width={total} height={height} />
+            <Edges cards={shown} position={position} column={column} chain={chain} width={total} height={height} nodeHeight={nodeHeight} />
             {shown.map((card) => {
               const at = position.get(card.id)!
-              return node(card, { position: 'absolute', left: at.x, top: at.y, width: column, height: NODE_H })
+              return node(card, { position: 'absolute', left: at.x, top: at.y, width: column, height: nodeHeight })
             })}
           </div>
         </div>
@@ -139,12 +142,10 @@ function WaveHead({ index, wave, concurrency }: { index: number; wave: readonly 
       <div className="flex items-baseline gap-2">
         <span className="text-xs font-medium text-ink-soft">{t('milestone.waves.wave', { number: index + 1 })}</span>
         <span className="truncate text-xs text-ink-faint">
+          {/* PROTOTYPE (#352) : le nombre de passes ne disait rien d'utile, seul le reste ouvert compte. */}
           {progress.kind === 'finished'
             ? t('milestone.waves.finished')
-            : t('milestone.waves.progress', {
-                open: t(`milestone.waves.open.${pluralOf(progress.open)}`, { count: progress.open }),
-                rhythm: progress.passes > 1 ? t('milestone.waves.passes', { count: progress.passes }) : t('milestone.waves.parallel'),
-              })}
+            : t(`milestone.waves.open.${pluralOf(progress.open)}`, { count: progress.open })}
         </span>
       </div>
       <span aria-hidden className="flex gap-0.5 opacity-70">
@@ -267,6 +268,7 @@ function Edges({
   chain,
   width,
   height,
+  nodeHeight,
 }: {
   cards: readonly CardDto[]
   position: ReadonlyMap<string, { x: number; y: number }>
@@ -274,6 +276,7 @@ function Edges({
   chain: ReadonlySet<string> | null
   width: number
   height: number
+  nodeHeight: number
 }) {
   const arrow = `wave-arrow-${useId().replace(/:/g, '')}`
   const edges = cards.flatMap((card) =>
@@ -298,8 +301,8 @@ function Edges({
         const lit = chain !== null && chain.has(from) && chain.has(to)
         const faded = chain !== null && !lit
         const backwards = b.x <= a.x
-        const y1 = a.y + NODE_H / 2
-        const y2 = b.y + NODE_H / 2
+        const y1 = a.y + nodeHeight / 2
+        const y2 = b.y + nodeHeight / 2
         let d: string
         if (backwards) {
           const x1 = a.x + column / 2

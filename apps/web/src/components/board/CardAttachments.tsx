@@ -39,13 +39,13 @@ export function CardAttachments({ cardId, projectId, compact = false, footer, ad
   return (
     // Compacte, toute la section reçoit le dépôt : vide, elle n'a plus de zone à elle.
     <section {...(compact ? drop : {})} className="flex flex-col gap-3" aria-label={t('board.files.title')}>
-      {compact && !files.data?.length ? null : <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {compact ? null : <Paperclip size={13} className="text-ink-faint" aria-hidden />}
         <h3 className={compact ? 'flex-1 text-base font-semibold text-ink' : 'flex-1 text-xs font-medium tracking-wide text-ink-faint uppercase'}>{t('board.files.title')}</h3>
         {compact ? null : (
           <Button size="sm" variant="ghost" icon={<Plus size={14} />} disabled={upload.isPending} onClick={() => input.current?.click()}>{t('board.files.add')}</Button>
         )}
-      </div>}
+      </div>
       {compact ? null : <p className="text-xs leading-relaxed text-ink-faint">{t('board.files.hint', { max: Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024) })}</p>}
       <input ref={input} type="file" multiple className="hidden" aria-label={t('board.files.add')}
         onChange={(event) => { add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
@@ -62,7 +62,7 @@ export function CardAttachments({ cardId, projectId, compact = false, footer, ad
               onClick={() => { if (confirm(t('board.files.removeConfirm', { name: file.filename }))) remove.mutate(file.id) }}><Trash2 size={14} /></IconButton>
           </li>)}
         </ul> : null}
-        {compact && !over ? (files.data?.length || !upload.isPending ? null : <p className="text-sm text-ink-faint">{t('board.files.uploading')}</p>) : <button type="button" disabled={upload.isPending} onClick={() => input.current?.click()}
+        {compact && !over ? (files.data?.length ? null : <p className="text-sm text-ink-faint">{upload.isPending ? t('board.files.uploading') : 'Aucune · glisse un fichier ici'}</p>) : <button type="button" disabled={upload.isPending} onClick={() => input.current?.click()}
           className="flex min-h-16 w-full items-center justify-center gap-2 rounded-lg px-3 py-4 text-sm text-ink-faint hover:bg-surface-high hover:text-ink">
           <Upload size={16} />{t(upload.isPending ? 'board.files.uploading' : 'board.files.drop')}
         </button>}
