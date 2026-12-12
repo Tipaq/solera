@@ -1127,8 +1127,9 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const header = variant === '3' ? compactHeader : variant === '4' ? ringHeader : shellHeader
   // Une seule mise en page, carte seule ou carte mère : les sous-cartes prennent la place des sous-tâches.
   const body = (
-    <div className={cx('grid items-start gap-10 px-4 py-5 md:px-6', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
-      <div className="flex min-w-0 flex-col [&>*+*]:mt-10">
+    // Infos est un panneau latéral : filet à gauche, fond un ton au-dessus, sur toute la hauteur.
+    <div className={cx('grid flex-1 items-stretch', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
+      <div className="flex min-w-0 flex-col px-4 pt-5 pb-24 md:px-6 [&>*+*]:mt-10">
         {sessionsSection}
         {parentCard ? (
           <section className="flex min-w-0 flex-col gap-2">
@@ -1145,12 +1146,16 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         </section>
         {notesBlock}
       </div>
-      {showInfos ? <div className="flex min-w-0 flex-col gap-10 xl:sticky xl:top-4">{infos}{attachments}</div> : null}
+      {showInfos ? (
+        <aside className="min-w-0 border-t border-line bg-surface/50 px-4 pt-5 pb-24 md:px-6 xl:border-t-0 xl:border-l">
+          <div className="flex flex-col gap-10 xl:sticky xl:top-5">{infos}{attachments}</div>
+        </aside>
+      ) : null}
     </div>
   )
 
   return (
-    <div className="flex flex-col pb-24">
+    <div className="flex min-h-full flex-col">
       {header}
       {body}
       <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black px-2 py-1.5 text-sm text-white shadow-lg">
