@@ -26,6 +26,8 @@ import { useLiveCardStatuses } from '../../lib/milestones'
 import { usePortfolioLive } from '../../lib/portfolio'
 import { ancestorsOf, buildTaskTree, fakeActivity, indexTree, type TaskNode, type TaskState } from '../../lib/prototype/task-tree'
 import { usePortfolioPullRequests } from '../../lib/pull-requests'
+import { usePortfolioWorktreeStatuses } from '../../lib/worktrees'
+import type { WorktreeStatusDto } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
 import { requestSummary } from '../../lib/session-request-summary'
 import { useInbox } from '../../lib/use-inbox'
@@ -57,6 +59,8 @@ interface Data {
   index: ReturnType<typeof indexTree>
   statusOf: StatusOf
   usage: Map<string, { tokens: number; createdAt: number; updatedAt: number }>
+  /** L'arbre de chaque carte (le plus récent), pour dire son état sur la ligne de la carte. */
+  treeOf: Map<string, WorktreeStatusDto>
 }
 
 const compact = (value: number) =>
@@ -94,7 +98,19 @@ export function CardsOverviewPage() {
     () => new Map((conversations ?? []).map((entry) => [entry.id, { tokens: entry.inputTokens + entry.outputTokens, createdAt: entry.createdAt, updatedAt: entry.updatedAt }])),
     [conversations],
   )
-  const data: Data = { roots, index, statusOf, usage }
+  const { data: treeStatuses } = usePortfolioWorktreeStatuses()
+  const treeOf = useMemo(() => {
+    const map = new Map<string, WorktreeStatusDto>()
+    for (const list of Object.values(treeStatuses?.projects ?? {})) {
+      for (const tree of list.worktrees) {
+        if (!tree.card) continue
+        const known = map.get(tree.card.id)
+        if (!known || (tree.lastEditAt ?? tree.lastCommitAt ?? 0) > (known.lastEditAt ?? known.lastCommitAt ?? 0)) map.set(tree.card.id, tree)
+      }
+    }
+    return map
+  }, [treeStatuses])
+  const data: Data = { roots, index, statusOf, usage, treeOf }
 
   const scope = useMemo(() => {
     if (!projectId) return null
@@ -316,6 +332,8 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
   const [filter, setFilter] = useState<FilterKey>('all')
   const [creating, setCreating] = useState(false)
   const projects = scope ? [scope] : data.roots
+  // Les cartes terminées ou abandonnées : leurs arbres encore actifs sont orphelins de fait.
+  const closedCards = useMemo(() => new Set([...data.index.byKey.values()].flatMap((entry) => (entry.card && (entry.card.column === 'done' || entry.card.column === 'abandoned') ? [entry.card.id] : []))), [data.index])
 
   const header = (
     <HeaderBand gutter="place">
@@ -388,7 +406,7 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       {header}
       {toolbar}
       <div className="flex min-w-0 flex-col gap-5 px-3 py-4 md:px-5">
-        {scope ? <NowStrip project={scope.project} statusOf={data.statusOf} /> : null}
+        {scope ? <NowStrip project={scope.project} statusOf={data.statusOf} closedCards={closedCards} /> : null}
         {chantiers}
       </div>
       {scope ? <NewCardDialog project={scope.project} open={creating} onOpenChange={setCreating} /> : null}
@@ -512,6 +530,15 @@ function useStatusOf(data: Data) {
     if (node.waitingOn.length) return { tone: 'text-ink-faint', text: `attend ${node.waitingOn.map((link) => `#${link.number}`).join(', ')}`, action: null }
     // Ce que disait la bande « En ce moment » pour les arbres d'une carte : sur sa ligne.
     if (node.pr?.state === 'failing') return { tone: 'text-critical', text: `PR #${node.pr.number} en échec`, action: { label: 'Ouvrir', run: () => navigate(viewOf(node)) } }
+    if (node.pr && node.pr.state !== 'ready' && node.pr.state !== 'merged') return { tone: 'text-ink-soft', text: node.pr.state === 'draft' ? `PR #${node.pr.number} brouillon` : `PR #${node.pr.number}, checks en cours`, action: null }
+    // L'état de l'arbre de la carte, quand rien de plus important n'est à dire.
+    const tree = node.card ? data.treeOf.get(node.card.id) : undefined
+    const treeLive = tree?.conversations.some((link) => node.live.some((session) => session.id === link.id)) ?? false
+    if (tree && tree.conflicts) return { tone: 'text-critical', text: `${tree.branch ?? tree.name} : conflit avec la base`, action: null }
+    if (tree && tree.state === 'dirty' && !treeLive) {
+      const files = tree.modified + tree.untracked
+      return { tone: 'text-caution', text: `${files} fichier${files > 1 ? 's' : ''} non commité${files > 1 ? 's' : ''}, aucune session`, action: session ? { label: 'Reprendre', run: openSession } : null }
+    }
     if (node.pr?.state === 'ready') return { tone: 'text-positive', text: `PR #${node.pr.number} prête`, action: { label: 'Voir', run: () => navigate(viewOf(node)) } }
     if (node.state === 'review') return { tone: 'text-accent', text: 'à vérifier', action: null }
     if (node.children.length) return { tone: 'text-ink-faint', text: `${node.done}/${node.total} sous-cartes finies`, action: null }

@@ -24,7 +24,7 @@ const PR_TEXT = { draft: 'PR brouillon', checks: 'PR, checks en cours', failing:
 
 interface Row { key: string; icon: React.ReactNode; title: string; mono?: boolean; status: string; tone: string; edge: string; to?: string; pr?: string }
 
-export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf: StatusOf }) {
+export function NowStrip({ project, statusOf, closedCards }: { project: ProjectDto; statusOf: StatusOf; closedCards: ReadonlySet<string> }) {
   const navigate = useNavigate()
   const { data: conversations } = useAllConversations()
   const { data: worktreeList } = useWorktreeStatuses(project.git !== null ? project.id : undefined)
@@ -52,13 +52,17 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
     })
 
   const treeRow = (tree: WorktreeStatusDto): Row | null => {
-    if (tree.card) return null
+    // Un arbre de carte ouverte se lit sur la ligne de sa carte ; celui d'une carte close vient ici.
+    const closed = tree.card !== null && closedCards.has(tree.card.id)
+    if (tree.card && !closed) return null
     const pr = tree.branch ? pullRequests.find((entry) => entry.branch === tree.branch && entry.state !== 'merged') : undefined
     const working = tree.conversations.some((link) => liveIds.has(link.id))
     const files = tree.modified + tree.untracked
     const status = pr
       ? `${PR_TEXT[pr.state]} #${pr.number}`
-      : tree.state === 'dirty' && !working
+      : closed && tree.conflicts
+        ? 'conflit avec la base'
+        : tree.state === 'dirty' && !working
         ? `${files} fichier${files > 1 ? 's' : ''} non commité${files > 1 ? 's' : ''}, aucune session`
         : tree.state === 'unmerged' && !working
           ? `${tree.ahead} commit${tree.ahead > 1 ? 's' : ''} sans PR`
@@ -68,7 +72,7 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
     return {
       key: tree.path,
       icon: <GitBranch size={14} />,
-      title: tree.branch ?? tree.name,
+      title: `${tree.branch ?? tree.name}${closed ? ` · carte #${tree.card!.number} close` : ''}`,
       mono: true,
       status,
       tone: pr?.state === 'failing' ? 'text-critical' : pr?.state === 'ready' ? 'text-positive' : 'text-ink-soft',
@@ -81,17 +85,29 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
     const row = treeRow(tree)
     return row ? [row] : []
   })
-  const rows = [...sessions, ...trees]
+  // Les branches sans carte en conflit, sans PR ni session : à nettoyer, réunies en une ligne.
+  const stale = (worktreeList?.worktrees ?? []).filter((tree) => !tree.card && tree.conflicts && !trees.some((row) => row.key === tree.path))
+  const [showStale, setShowStale] = useState(false)
+  const rows = [...sessions, ...trees, ...(showStale ? stale.map((tree): Row => ({
+    key: tree.path,
+    icon: <GitBranch size={14} />,
+    title: tree.branch ?? tree.name,
+    mono: true,
+    status: 'conflit avec la base, ni PR ni session',
+    tone: 'text-ink-faint',
+    edge: '',
+    to: tree.conversations[0] ? conversationPath({ id: tree.conversations[0].id, projectId: project.id }) : undefined,
+  })) : [])]
   // Ouvert d'office seulement si une session tourne ou attend : des arbres seuls peuvent attendre.
   const [open, setOpen] = useState<boolean | null>(null)
   const shown = open ?? sessions.length > 0
-  if (rows.length === 0) return null
+  if (rows.length === 0 && stale.length === 0) return null
 
   return (
     <div className="flex flex-col gap-1.5">
       <button type="button" onClick={() => setOpen(!shown)} className="flex items-center gap-1.5 self-start text-xs font-medium text-ink-soft hover:text-ink">
         {shown ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        Hors cartes <span className="tabular-nums text-ink-faint">{rows.length}</span>
+        Hors cartes <span className="tabular-nums text-ink-faint">{sessions.length + trees.length + stale.length}</span>
       </button>
       {shown ? (
         <div className="flex flex-col gap-1.5">
@@ -115,6 +131,12 @@ export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf:
               ) : null}
             </div>
           ))}
+          {stale.length ? (
+            <button type="button" onClick={() => setShowStale(!showStale)} className="flex items-center gap-1.5 self-start pl-[34px] text-xs text-ink-soft hover:text-ink">
+              {showStale ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              {showStale ? 'Replier les branches à nettoyer' : `${stale.length} branche${stale.length > 1 ? 's' : ''} à nettoyer (conflit, ni PR ni session)`}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
