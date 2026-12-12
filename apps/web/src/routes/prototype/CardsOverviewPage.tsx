@@ -329,10 +329,10 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       <span className="flex shrink-0 items-center gap-1">
         {scope ? (
           <>
-            {/* Les deux pages du projet, en icônes : on y va, on n'y crée rien. Créer une
+            {/* Les deux pages du projet, avec leur nom : on y va, on n'y crée rien. Créer une
                 carte agit sur la liste, et vit donc dans la barre de la liste. */}
-            <IconButton label="Actions du projet" size="sm" onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}><Zap size={15} /></IconButton>
-            <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/cartes/${scope.project.id}/reglages`)}><Settings size={15} /></IconButton>
+            <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}>Actions</Button>
+            <Button size="sm" variant="ghost" icon={<Settings size={14} />} onClick={() => navigate(`/cartes/${scope.project.id}/reglages`)}>Réglages</Button>
           </>
         ) : null}
       </span>
