@@ -329,8 +329,9 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
       <span className="flex shrink-0 items-center gap-1">
         {scope ? (
           <>
-            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle carte</Button>
-            <Button size="sm" variant="ghost" icon={<Zap size={14} />} onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}>Actions</Button>
+            {/* Les deux pages du projet, en icônes : on y va, on n'y crée rien. Créer une
+                carte agit sur la liste, et vit donc dans la barre de la liste. */}
+            <IconButton label="Actions du projet" size="sm" onClick={() => navigate(`/cartes/${scope.project.id}/actions`)}><Zap size={15} /></IconButton>
             <IconButton label="Réglages du projet" size="sm" onClick={() => navigate(`/cartes/${scope.project.id}/reglages`)}><Settings size={15} /></IconButton>
           </>
         ) : null}
@@ -356,6 +357,9 @@ function GlobalView({ scope, data }: { scope: TaskNode | null; data: Data }) {
               )
             })}
           </span>
+          {scope ? (
+            <Button size="sm" variant="secondary" icon={<Plus size={14} />} className="ml-auto shrink-0" onClick={() => setComposer(composer === null ? '' : null)}>Nouvelle carte</Button>
+          ) : null}
         </div>
   )
   const chantiers = (
