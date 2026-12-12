@@ -280,48 +280,99 @@ function Edges({
   nodeHeight: number
 }) {
   const arrow = `wave-arrow-${useId().replace(/:/g, '')}`
-  const r = 5
   const edges = reduceEdges(cards.flatMap((card) =>
     card.blockedBy
       .filter((link) => position.has(link.id))
       .map((link) => ({ from: link.id, to: card.id, done: link.column === 'done' })),
   ))
   /*
-    Les voies d'un couloir. Ce qui arrive à une même carte s'y réunit (une voie par cible,
-    une seule flèche) ; ce qui part d'une même carte vers plusieurs autres part d'un tronc
-    qui se divise (une voie par source). Un lien prend la voie du côté le plus chargé : sa
-    source si elle se divise plus que sa cible ne se réunit. Les voies de source se rangent
-    à gauche, près des sources ; celles de cible à droite, près des cibles, et à distance de
-    la carte pour que le dernier trait porte sa pointe.
+    PROTOTYPE (#352) — le tracé des liens, en coudes dans les couloirs entre vagues.
+
+    Deux liens ne se rejoignent que s'ils partent de la même carte ou vont à la même :
+    - une carte sort ses liens un peu au-dessus de son milieu, et les reçoit un peu
+      au-dessous. Une sortie et une entrée d'une même rangée ne se superposent donc jamais ;
+    - dans un couloir, chaque cible a sa voie (ce qui y va s'y réunit, une seule flèche), et
+      une source qui se divise a la sienne (un tronc qui se partage). Un lien prend la voie
+      du côté le plus chargé ;
+    - un lien qui saute des vagues ne file pas à hauteur de rangée, où il croiserait les
+      sorties des cartes qu'il longe : il descend dans l'interstice entre deux rangées le plus
+      proche de sa cible, et y court jusqu'au couloir de celle-ci.
   */
+  const exitY = (p: { y: number }) => p.y + nodeHeight * 0.4
+  const entryY = (p: { y: number }) => p.y + nodeHeight * 0.6
+  const step = column + GAP
+  const isLong = (edge: { from: string; to: string }) => position.get(edge.to)!.x - position.get(edge.from)!.x > step + 1
   const corridorOf = (edge: { to: string }) => position.get(edge.to)!.x
+  const firstCorridor = (edge: { from: string }) => position.get(edge.from)!.x + step
   const fanOut = new Map<string, number>()
   const fanIn = new Map<string, number>()
   for (const edge of edges) {
+    if (isLong(edge)) continue
     const key = `${edge.from}@${corridorOf(edge)}`
     fanOut.set(key, (fanOut.get(key) ?? 0) + 1)
     fanIn.set(edge.to, (fanIn.get(edge.to) ?? 0) + 1)
   }
+  for (const edge of edges) if (isLong(edge)) fanIn.set(edge.to, (fanIn.get(edge.to) ?? 0) + 1)
+  /** La voie d'un lien court, ou de l'arrivée d'un lien long : celle de sa cible ou de sa source. */
   const keyOf = (edge: { from: string; to: string }) => {
+    if (isLong(edge)) return `t:${edge.to}`
     const out = fanOut.get(`${edge.from}@${corridorOf(edge)}`) ?? 1
     return out > (fanIn.get(edge.to) ?? 1) ? `s:${edge.from}@${corridorOf(edge)}` : `t:${edge.to}`
   }
-  const lanes = new Map<string, number>()
+  const departKey = (edge: { from: string }) => `s:${edge.from}@${firstCorridor(edge)}`
   const byCorridor = new Map<number, string[]>()
-  for (const edge of edges) {
-    const list = byCorridor.get(corridorOf(edge)) ?? byCorridor.set(corridorOf(edge), []).get(corridorOf(edge))!
-    const key = keyOf(edge)
+  const claim = (bx: number, key: string) => {
+    const list = byCorridor.get(bx) ?? byCorridor.set(bx, []).get(bx)!
     if (!list.includes(key)) list.push(key)
   }
-  const yOfKey = (key: string) => position.get(key.slice(2).split('@')[0]!)!.y
+  for (const edge of edges) {
+    claim(corridorOf(edge), keyOf(edge))
+    if (isLong(edge)) claim(firstCorridor(edge), departKey(edge))
+  }
+  const yOfKey = (key: string) => {
+    const id = key.slice(2).split('@')[0]!
+    return key.startsWith('s:') ? exitY(position.get(id)!) : entryY(position.get(id)!)
+  }
+  const lanes = new Map<string, number>()
   const first = 10
   const last = 22
   for (const [bx, keys] of byCorridor) {
     keys.sort((p, q) => Number(p.startsWith('t:')) - Number(q.startsWith('t:')) || yOfKey(p) - yOfKey(q))
     const span = GAP - first - last
-    keys.forEach((key, index) => lanes.set(key, keys.length === 1 ? bx - GAP / 2 : bx - GAP + first + (index * span) / (keys.length - 1)))
+    keys.forEach((key, index) => lanes.set(`${key}#${bx}`, keys.length === 1 ? bx - GAP / 2 : bx - GAP + first + (index * span) / (keys.length - 1)))
   }
-  const laneOf = (from: string, to: string, bx: number) => lanes.get(keyOf({ from, to })) ?? bx - GAP / 2
+  const lane = (key: string, bx: number) => lanes.get(`${key}#${bx}`) ?? bx - GAP / 2
+  // Les interstices entre rangées, et qui y court : deux liens longs d'un même interstice
+  // s'y décalent d'un cran pour ne pas se confondre.
+  const gaps = Array.from({ length: Math.ceil((height - HEAD_H) / (nodeHeight + NODE_GAP)) + 1 }, (_, k) => HEAD_H + k * (nodeHeight + NODE_GAP) - NODE_GAP / 2)
+  const gapUse = new Map<number, number>()
+  const channelOf = (target: number) => {
+    const y = gaps.reduce((best, value) => (Math.abs(value - target) < Math.abs(best - target) ? value : best), gaps[0]!)
+    const used = gapUse.get(y) ?? 0
+    gapUse.set(y, used + 1)
+    return y + [0, -3, 3][used % 3]!
+  }
+  /** Une polyligne à angles droits, coins arrondis. */
+  const r = 5
+  const polyline = (points: [number, number][]) => {
+    const clean = points.filter((point, index) => index === 0 || point[0] !== points[index - 1]![0] || point[1] !== points[index - 1]![1])
+    let d = `M ${clean[0]![0]} ${clean[0]![1]}`
+    for (let index = 1; index < clean.length; index++) {
+      const [x, y] = clean[index]!
+      const next = clean[index + 1]
+      if (!next) { d += ` L ${x} ${y}`; break }
+      const [px, py] = clean[index - 1]!
+      const inLen = Math.hypot(x - px, y - py)
+      const outLen = Math.hypot(next[0] - x, next[1] - y)
+      const k = Math.min(r, inLen / 2, outLen / 2)
+      const ax = x - (Math.sign(x - px) * k)
+      const ay = y - (Math.sign(y - py) * k)
+      const bx = x + (Math.sign(next[0] - x) * k)
+      const by = y + (Math.sign(next[1] - y) * k)
+      d += ` L ${ax} ${ay} Q ${x} ${y} ${bx} ${by}`
+    }
+    return d
+  }
   return (
     <svg aria-hidden className="pointer-events-none absolute top-0 left-0 overflow-visible" width={width} height={height}>
       {/* Une pointe par teinte : un marqueur ne prend pas la couleur du trait qui le porte. */}
@@ -338,8 +389,6 @@ function Edges({
         const lit = chain !== null && chain.has(from) && chain.has(to)
         const faded = chain !== null && !lit
         const backwards = b.x <= a.x
-        const y1 = a.y + nodeHeight / 2
-        const y2 = b.y + nodeHeight / 2
         let d: string
         if (backwards) {
           const x1 = a.x + column / 2
@@ -347,15 +396,18 @@ function Edges({
           const top = Math.min(a.y, b.y) - 8
           d = `M ${x1} ${a.y} V ${top} H ${x2} V ${b.y - 2}`
         } else {
-          // Coudes à angle droit dans le couloir avant la cible, sur la voie du lien
-          // (PROTOTYPE #352) : réunie par cible, ou tronc commun d'une source qui se divise.
           const x1 = a.x + column
           const x2 = b.x - 3
-          const mid = laneOf(from, to, b.x)
-          if (Math.abs(y2 - y1) < 1) d = `M ${x1} ${y1} H ${x2}`
-          else {
-            const dir = y2 > y1 ? 1 : -1
-            d = `M ${x1} ${y1} H ${mid - r} Q ${mid} ${y1} ${mid} ${y1 + dir * r} V ${y2 - dir * r} Q ${mid} ${y2} ${mid + r} ${y2} H ${x2}`
+          const ya = exitY(a)
+          const yb = entryY(b)
+          if (!isLong({ from, to })) {
+            const mid = lane(keyOf({ from, to }), b.x)
+            d = polyline([[x1, ya], [mid, ya], [mid, yb], [x2, yb]])
+          } else {
+            const out = lane(departKey({ from }), firstCorridor({ from }))
+            const into = lane(keyOf({ from, to }), b.x)
+            const channel = channelOf(yb)
+            d = polyline([[x1, ya], [out, ya], [out, channel], [into, channel], [into, yb], [x2, yb]])
           }
         }
         const tone = backwards ? 'cycle' : lit ? 'lit' : 'rest'
