@@ -946,6 +946,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <CardRefContext.Provider value={node.project.id}>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('État', stateMenu)}
+          {infoRow('Créée', <span className="inline-block pt-0.5 text-sm">{formatDay(card.createdAt)} <span className="text-ink-faint">par {card.createdByName}</span></span>)}
+          {card.updatedAt > card.createdAt + 60_000 ? infoRow('Mise à jour', <span className="inline-block pt-0.5 text-sm">{formatDay(card.updatedAt)}</span>) : null}
           {card.parent || openField === 'parent' ? infoRow('Parente', field('parent', readLinks(card.parent ? [card.parent] : []), <CardParent card={card} projectId={node.project.id} onSelectCard={selectCard} />)) : null}
           {node.dueAt || openField === 'due' ? infoRow('Échéance', field('due', node.dueAt ? <DueText node={node} /> : <span className="text-ink-faint">—</span>, <CardDue card={card} projectId={node.project.id} />)) : null}
           {card.duplicateOf || openField === 'duplicate' ? infoRow('Doublon de', field('duplicate', readLinks(card.duplicateOf ? [card.duplicateOf] : []), <CardDuplicateOf card={card} projectId={node.project.id} onSelectCard={selectCard} />)) : null}
@@ -975,7 +977,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           ) : null
         })()}
         <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} compact />
-        <p className="text-meta text-ink-faint">Créée par {card.createdByName} · {formatDay(card.createdAt)}</p>
       </CardRefContext.Provider>
     </section>
   )

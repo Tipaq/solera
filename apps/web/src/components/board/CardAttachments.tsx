@@ -1,5 +1,5 @@
 import { Download, FileText, Paperclip, Plus, Trash2, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef, useState, type DragEvent } from 'react'
 import { MAX_ATTACHMENT_BYTES } from '@solera/protocol'
 import { formatBytes } from '../../lib/format'
 import { useCardAttachments } from '../../lib/card-attachments'
@@ -22,19 +22,27 @@ export function CardAttachments({ cardId, projectId, compact = false }: { cardId
           message?.includes(name) ? message : `${name} : ${message ?? t('board.files.error')}`)),
     })
   }
+  const drop = {
+    onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setOver(true) } },
+    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false) },
+    onDrop: (event: DragEvent) => { event.preventDefault(); setOver(false); add(Array.from(event.dataTransfer.files)) },
+  }
   return (
-    <section className="flex flex-col gap-3" aria-label={t('board.files.title')}>
+    // Compacte, toute la section reçoit le dépôt : vide, elle n'a plus de zone à elle.
+    <section {...(compact ? drop : {})} className="flex flex-col gap-3" aria-label={t('board.files.title')}>
       <div className="flex flex-wrap items-center gap-2">
         {compact ? null : <Paperclip size={13} className="text-ink-faint" aria-hidden />}
         <h3 className={compact ? 'flex-1 text-base font-semibold text-ink' : 'flex-1 text-xs font-medium tracking-wide text-ink-faint uppercase'}>{t('board.files.title')}</h3>
-        <Button size="sm" variant="ghost" icon={<Plus size={14} />} disabled={upload.isPending} onClick={() => input.current?.click()}>{t('board.files.add')}</Button>
+        {compact ? (
+          <IconButton label={t('board.files.add')} size="sm" disabled={upload.isPending} onClick={() => input.current?.click()}><Plus size={14} /></IconButton>
+        ) : (
+          <Button size="sm" variant="ghost" icon={<Plus size={14} />} disabled={upload.isPending} onClick={() => input.current?.click()}>{t('board.files.add')}</Button>
+        )}
       </div>
       {compact ? null : <p className="text-xs leading-relaxed text-ink-faint">{t('board.files.hint', { max: Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024) })}</p>}
       <input ref={input} type="file" multiple className="hidden" aria-label={t('board.files.add')}
         onChange={(event) => { add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
-      <div onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setOver(true) } }}
-        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false) }}
-        onDrop={(event) => { event.preventDefault(); setOver(false); add(Array.from(event.dataTransfer.files)) }}
+      <div {...(compact ? {} : drop)}
         className={cx(compact && !over ? '' : 'rounded-xl border border-dashed p-3 transition-colors', over ? 'border-accent bg-accent-wash' : 'border-line')}>
         {files.data?.length ? <ul className="flex flex-col gap-2">
           {files.data.map((file) => <li key={file.id} className="flex items-center gap-3 rounded-lg border border-line bg-sunken p-2">
@@ -47,7 +55,7 @@ export function CardAttachments({ cardId, projectId, compact = false }: { cardId
               onClick={() => { if (confirm(t('board.files.removeConfirm', { name: file.filename }))) remove.mutate(file.id) }}><Trash2 size={14} /></IconButton>
           </li>)}
         </ul> : null}
-        {compact && !over ? (files.data?.length ? null : <p className="text-sm text-ink-faint">Aucune · glisse un fichier ici</p>) : <button type="button" disabled={upload.isPending} onClick={() => input.current?.click()}
+        {compact && !over ? (files.data?.length || !upload.isPending ? null : <p className="text-sm text-ink-faint">{t('board.files.uploading')}</p>) : <button type="button" disabled={upload.isPending} onClick={() => input.current?.click()}
           className="flex min-h-16 w-full items-center justify-center gap-2 rounded-lg px-3 py-4 text-sm text-ink-faint hover:bg-surface-high hover:text-ink">
           <Upload size={16} />{t(upload.isPending ? 'board.files.uploading' : 'board.files.drop')}
         </button>}
