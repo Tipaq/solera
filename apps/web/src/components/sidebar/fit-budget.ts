@@ -10,9 +10,15 @@ export function useSessionBudget(): number {
   const limit = useSessionLimit()
   const measured = useContext(SidebarFitBudget)
   if (limit !== 'fit') return limit
-  // Au téléphone, et avant la première mesure, « Ajuster » vaut 10.
-  return measured ?? DEFAULT_BUDGET
+  // Au téléphone, et avant la première mesure, « Ajuster » vaut 10. Jamais moins de
+  // FIT_FLOOR : avec beaucoup de projets dépliés, leurs seules lignes fixes remplissent
+  // la colonne, et la mesure coupait toutes les sessions — un projet ne montrait plus
+  // que « Toutes les sessions du projet ». Mieux vaut que la colonne défile.
+  return Math.max(FIT_FLOOR, measured ?? DEFAULT_BUDGET)
 }
+
+/** Le minimum de sessions qu'une liste montre en « Ajuster à la hauteur ». */
+const FIT_FLOOR = 5
 
 /**
  * « Ajuster à la hauteur » : le nombre de lignes de session par liste qui tient dans la
