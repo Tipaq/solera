@@ -1027,16 +1027,17 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
             alors que c'est la plus utile de la barre : deux fils voisins d'un même
             projet sont indiscernables sans elle.
           */}
-          {/* PROTOTYPE JETABLE (#352) : la carte du fil, en pastille dans la barre ; un clic y ramène. */}
+          {/* PROTOTYPE JETABLE (#352) : la carte du fil, en bouton dans la barre ; un clic y ramène. */}
           {conversation.card && conversation.projectId ? (
             <Link
               to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
               title={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}
-              className="flex shrink-0 items-center gap-1 rounded-md border border-line bg-surface-high px-1.5 py-0.5 text-micro font-medium text-ink-soft hover:border-accent/50 hover:text-accent"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
             >
-              <ListTree size={10} />
-              <span>#{conversation.card.number}</span>
-              <span className="hidden max-w-40 truncate font-normal @min-[56rem]/thread:inline">{conversation.card.title}</span>
+              {/* Un bouton, pas une pastille : le mot « Carte » suffit, le titre est en info-bulle. */}
+              <ListTree size={14} />
+              <span>Carte</span>
+              <span className="text-ink-faint tabular-nums">#{conversation.card.number}</span>
             </Link>
           ) : null}
 
