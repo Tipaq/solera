@@ -467,7 +467,22 @@ function usageText(node: TaskNode, data: Data): string {
     first = Math.min(first, entry.createdAt)
     last = Math.max(last, entry.updatedAt)
   }
-  return tokens ? `${compact(tokens)} jetons · ${node.sessions.length} session${node.sessions.length > 1 ? 's' : ''} · ${span(last - first)} approx.` : 'aucune session encore'
+  return tokens ? `${compact(tokens)} jetons · ${span(last - first)} approx.` : 'aucune session encore'
+}
+
+/** Jetons et temps d'une carte, séparés pour les Infos ; `null` sans session. */
+function usageParts(node: TaskNode, data: Data): { tokens: string; time: string } | null {
+  let tokens = 0
+  let first = Infinity
+  let last = 0
+  for (const session of node.sessions) {
+    const entry = data.usage.get(session.id)
+    if (!entry) continue
+    tokens += entry.tokens
+    first = Math.min(first, entry.createdAt)
+    last = Math.max(last, entry.updatedAt)
+  }
+  return tokens ? { tokens: compact(tokens), time: span(last - first) } : null
 }
 
 
@@ -826,6 +841,35 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     </span>
   )
 
+  /*
+    Une seule vague (aucune sous-carte n'en attend une autre) : le graphe n'apprend rien,
+    une liste dit la même chose avec moins d'encre. Il revient dès qu'un « bloque » relie
+    deux sous-cartes.
+  */
+  const childIds = new Set(node.children.flatMap((child) => (child.card ? [child.card.id] : [])))
+  const flat = !node.children.some((child) => child.card?.blockedBy.some((link) => childIds.has(link.id)))
+  const list = (
+    <ul className="flex flex-col gap-1.5">
+      {node.children.map((entry) => {
+        const status = statusLine(entry)
+        return (
+          <li key={entry.key}>
+            <div
+              role="button"
+              tabIndex={0}
+              title={usageText(entry, data)}
+              onClick={() => navigate(viewOf(entry))}
+              className={cx('flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas px-3 py-2 transition hover:bg-accent-wash/50', edgeOf(entry, data), entry.state === 'done' && 'bg-surface/50 opacity-60')}
+            >
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{entry.title}</span>
+              <span className={cx('min-w-0 shrink truncate text-xs', status.tone)}>{status.text}</span>
+              <ActionLink action={status.action} tone={status.tone} />
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
   const graph = (
     <WaveGraph
       projectId={node.project.id}
@@ -940,10 +984,26 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <button type="button" title="Modifier" onClick={() => setOpenField(key)} className="shrink-0 pt-0.5 text-ink-faint opacity-0 group-hover/field:opacity-100 hover:text-ink"><Pencil size={12} /></button>
       </span>
     )
+  const missing = [
+    !card.parent && { key: 'parent', label: 'Parente' },
+    !node.dueAt && { key: 'due', label: 'Échéance' },
+    !card.duplicateOf && { key: 'duplicate', label: 'Doublon de' },
+    !card.children.length && { key: 'children', label: 'Enfants' },
+    !(card.blockedBy.length || card.blocks.length) && { key: 'blocks', label: 'Blocages' },
+    !card.related.length && { key: 'related', label: 'Liée à' },
+  ].filter(Boolean) as { key: string; label: string }[]
   const infos = (
     <section className="flex flex-col gap-4">
-      <h2 className="text-base font-semibold text-ink">Infos</h2>
       <CardRefContext.Provider value={node.project.id}>
+        {/* Même en-tête que les pièces jointes : le titre, et un + qui ajoute. */}
+        <div className="flex items-center gap-2">
+          <h2 className="flex-1 text-base font-semibold text-ink">Infos</h2>
+          {missing.length && !openField ? (
+            <Menu align="end" trigger={<IconButton label="Ajouter une propriété" size="sm"><Plus size={14} /></IconButton>}>
+              {missing.map((entry) => <MenuItem key={entry.key} onSelect={() => setOpenField(entry.key)}>{entry.label}</MenuItem>)}
+            </Menu>
+          ) : null}
+        </div>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('État', stateMenu)}
           {infoRow('Créée', <span className="inline-block pt-0.5 text-sm">{formatDay(card.createdAt)} <span className="text-ink-faint">par {card.createdByName}</span></span>)}
@@ -956,26 +1016,19 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
           {(card.blockedBy.length || card.blocks.length) && openField !== 'blocks' ? infoRow('Blocages', field('blocks', <span className="flex flex-col gap-1">{card.blockedBy.length ? <span><span className="text-xs text-ink-faint">attend </span>{readLinks(card.blockedBy)}</span> : null}{card.blocks.length ? <span><span className="text-xs text-ink-faint">débloque </span>{readLinks(card.blocks)}</span> : null}</span>, <span />)) : null}
           {card.related.length && openField !== 'related' ? infoRow('Liée à', field('related', readLinks(card.related), <span />)) : null}
           {card.referencedBy.length ? infoRow('Citée par', readLinks(card.referencedBy)) : null}
-          {infoRow('Jetons, temps', <span className="inline-block pt-1 text-xs">{usageText(node, data)}</span>)}
+          {(() => {
+            const usage = usageParts(node, data)
+            return usage ? (
+              <>
+                {infoRow('Jetons', <span className="inline-block pt-0.5 text-sm tabular-nums">{usage.tokens}</span>)}
+                {infoRow('Temps', <span className="inline-block pt-0.5 text-sm tabular-nums" title="De la première à la dernière activité de ses sessions : une approximation, pas le temps de travail réel">{usage.time} <span className="text-ink-faint">approx.</span></span>)}
+              </>
+            ) : null
+          })()}
         </dl>
         {openField === 'children' ? <Opened onClose={() => setOpenField(null)}><CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'blocks' ? <Opened onClose={() => setOpenField(null)}><CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'related' ? <Opened onClose={() => setOpenField(null)}><CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
-        {(() => {
-          const missing = [
-            !card.parent && { key: 'parent', label: 'Parente' },
-            !node.dueAt && { key: 'due', label: 'Échéance' },
-            !card.duplicateOf && { key: 'duplicate', label: 'Doublon de' },
-            !card.children.length && { key: 'children', label: 'Enfants' },
-            !(card.blockedBy.length || card.blocks.length) && { key: 'blocks', label: 'Blocages' },
-            !card.related.length && { key: 'related', label: 'Liée à' },
-          ].filter(Boolean) as { key: string; label: string }[]
-          return missing.length && !openField ? (
-            <Menu align="start" trigger={<button type="button" className="self-start text-xs text-ink-faint hover:text-accent">+ Ajouter une propriété</button>}>
-              {missing.map((entry) => <MenuItem key={entry.key} onSelect={() => setOpenField(entry.key)}>{entry.label}</MenuItem>)}
-            </Menu>
-          ) : null
-        })()}
         <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} compact />
       </CardRefContext.Provider>
     </section>
@@ -1061,7 +1114,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
               Sous-cartes <span className="font-normal text-ink-faint tabular-nums">{node.done}/{node.total}</span>
               <StackBar node={node} className="w-24" />
             </h2>
-            {graph}
+            {flat ? list : graph}
           </section>
         ) : <SubtaskFlow node={node} />}
         <section className="flex min-w-0 flex-col gap-2">
