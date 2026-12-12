@@ -135,11 +135,12 @@ export function ProjectCardTree({ project, conversations, onNavigate }: { projec
             'group/row flex h-8 items-center rounded-md pr-0.5 transition-colors pointer-coarse:h-11',
             here ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-accent-wash/60 hover:text-ink',
           )}
-          style={{ paddingLeft: `${depth * 14}px` }}
+          style={{ paddingLeft: `${10 + depth * 14}px` }}
         >
-          <span className="flex size-6 shrink-0 items-center justify-center">
+          {/* La colonne du chevron est celle de l'avatar du projet (16 px), le titre celle de son nom. */}
+          <span className="mr-2.5 flex size-4 shrink-0 items-center justify-center">
             {expandable ? (
-              <button type="button" aria-label={opened ? 'Replier' : 'Déplier'} onClick={() => toggle(node.key, opened)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:text-ink">
+              <button type="button" aria-label={opened ? 'Replier' : 'Déplier'} onClick={() => toggle(node.key, opened)} className="flex size-4 items-center justify-center rounded text-ink-faint hover:text-ink">
                 {opened ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </button>
             ) : null}
