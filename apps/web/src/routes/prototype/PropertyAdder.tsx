@@ -1,7 +1,7 @@
 import { ArrowLeft, CalendarDays, Copy, CornerLeftUp, Link2, Lock, LockOpen, Plus } from 'lucide-react'
 import { forwardRef, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { CardDto } from '@solera/protocol'
+import type { CardDto, CardLinkDto } from '@solera/protocol'
 import { EmptyLine, Popover, cx } from '@solera/ui'
 import { SearchLine } from '../../components/SearchLine'
 import { CardLabel } from '../../components/cards/CardLabel'
@@ -30,13 +30,21 @@ const KINDS: { kind: Kind; label: string; icon: ReactNode; hint: string }[] = [
 
 const DAY = 86_400_000
 
-export function PropertyAdder({ card, projectId, trigger }: { card: CardDto; projectId: string; trigger: ReactNode }) {
+/** Une carte pas encore créée : la fenêtre de création garde les valeurs et les reçoit d'ici. */
+export interface DraftProps {
+  parent: CardLinkDto | null
+  dueAt: number | null
+  onParent: (card: CardLinkDto) => void
+  onDue: (dueAt: number) => void
+}
+
+export function PropertyAdder({ card, draft, projectId, trigger, align = 'start' }: { card?: CardDto; draft?: DraftProps; projectId: string; trigger: ReactNode; align?: 'start' | 'end' }) {
   const [open, setOpen] = useState(false)
   const [kind, setKind] = useState<Kind | null>(null)
   const [query, setQuery] = useState('')
   const { data: cards } = useCards(open ? projectId : undefined)
   const update = useUpdateCard(projectId)
-  const relate = useAddCardRelation(projectId, card.id)
+  const relate = useAddCardRelation(projectId, card?.id ?? '')
   const queryClient = useQueryClient()
 
   const close = (next: boolean) => {
@@ -47,14 +55,18 @@ export function PropertyAdder({ card, projectId, trigger }: { card: CardDto; pro
     }
   }
 
-  const offered = KINDS.filter(({ kind: entry }) =>
-    entry === 'parent' ? !card.parent : entry === 'due' ? card.dueAt === null : entry === 'duplicate' ? !card.duplicateOf : true,
-  )
+  const offered = draft
+    ? KINDS.filter(({ kind: entry }) => (entry === 'parent' && !draft.parent) || (entry === 'due' && draft.dueAt === null))
+    : KINDS.filter(({ kind: entry }) =>
+        entry === 'parent' ? !card?.parent : entry === 'due' ? card?.dueAt === null : entry === 'duplicate' ? !card?.duplicateOf : true,
+      )
 
   // Les cartes qu'on ne peut pas choisir : elle-même, ce qui ferait boucle, ce qui est déjà lié.
   const excluded = useMemo(() => {
     const all = cards ?? []
-    const ids = new Set<string>([card.id])
+    const ids = new Set<string>()
+    if (!card) return ids
+    ids.add(card.id)
     if (kind === 'parent') descendantIds(all, card.id).forEach((id) => ids.add(id))
     if (kind === 'blockedBy' || kind === 'blocks') [...card.blocks, ...card.blockedBy].forEach((link) => ids.add(link.id))
     if (kind === 'related') card.related.forEach((link) => ids.add(link.id))
@@ -74,6 +86,11 @@ export function PropertyAdder({ card, projectId, trigger }: { card: CardDto; pro
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
   const pick = (other: CardDto) => {
+    if (draft) {
+      draft.onParent({ id: other.id, number: other.number, title: other.title, column: other.column })
+      return close(false)
+    }
+    if (!card) return
     if (kind === 'parent') update.mutate({ id: card.id, parentId: other.id })
     if (kind === 'duplicate') relate.mutate({ kind: 'duplicate_of', targetId: other.id })
     if (kind === 'related') relate.mutate({ kind: 'related', targetId: other.id })
@@ -83,6 +100,11 @@ export function PropertyAdder({ card, projectId, trigger }: { card: CardDto; pro
   }
   const setDue = (dueAt: number | null) => {
     if (dueAt === null) return
+    if (draft) {
+      draft.onDue(dueAt)
+      return close(false)
+    }
+    if (!card) return
     update.mutate({ id: card.id, dueAt })
     close(false)
   }
@@ -91,7 +113,7 @@ export function PropertyAdder({ card, projectId, trigger }: { card: CardDto; pro
   const step = KINDS.find((entry) => entry.kind === kind)
 
   return (
-    <Popover open={open} onOpenChange={close} side="bottom" align="start" label="Ajouter une propriété" trigger={trigger} className="w-80 max-w-[90vw]">
+    <Popover open={open} onOpenChange={close} side="bottom" align={align} label="Ajouter une propriété" trigger={trigger} className="w-80 max-w-[90vw]">
       {step === undefined ? (
         <ul className="flex flex-col p-1">
           {offered.map((entry) => (
