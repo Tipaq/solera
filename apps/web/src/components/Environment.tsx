@@ -1,7 +1,7 @@
 import { Container, Monitor, ShieldCheck } from 'lucide-react'
 import { environmentKey, environmentServiceId, type ExecutionEnvironment } from '@solera/protocol'
 import { Link } from 'react-router-dom'
-import { Select, cx } from '@solera/ui'
+import { Select, Tooltip, cx } from '@solera/ui'
 import { useTranslate } from '../lib/i18n'
 
 /**
@@ -114,15 +114,18 @@ export function EnvironmentPill({
       <span className="max-w-40 truncate">{label}</span>
     </>
   )
-  return to ? (
-    <Link to={to} className={classes} title={t('environment.pill.services', { environment: label })}>
+  const tip = t(to ? 'environment.pill.services' : 'environment.pill.title', { environment: label })
+  const pill = to ? (
+    <Link to={to} className={classes} title={inline ? undefined : tip}>
       {content}
     </Link>
   ) : (
-    <span className={classes} title={t('environment.pill.title', { environment: label })}>
+    <span className={classes} title={inline ? undefined : tip}>
       {content}
     </span>
   )
+  // PROTOTYPE (#352) : en ligne, l'aide du design system, sur tout le texte comme sur les boutons voisins.
+  return inline ? <Tooltip label={tip}>{pill}</Tooltip> : pill
 }
 
 /** Le confinement d'une session autonome : `free`, `confined`, ou `project` pour null. */

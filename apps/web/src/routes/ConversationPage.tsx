@@ -1,4 +1,4 @@
-import { IconButton } from '@solera/ui'
+import { IconButton, Tooltip } from '@solera/ui'
 import {
   ArrowDown,
   FolderTree,
@@ -1051,24 +1051,23 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
             {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
                 « dossier du projet » y mentirait. */}
             {conversation.projectId === null ? null : (
-              <span
-                className={cx(
-                  // PROTOTYPE (#352) : du texte, pas une pastille.
-                  'hidden shrink-0 items-center gap-1 text-xs text-ink-faint @min-[44rem]/thread:flex',
-                )}
-                title={
-                  worktree
+              <Tooltip label={worktree
                     ? t('conversation.meta.worktree', { name: worktree.name })
                     : placeBranch
                       ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
-                      : t('conversation.meta.projectFolder')
-                }
-              >
-                {worktree ? <GitBranch size={12} /> : <FolderTree size={12} />}
-                <span className="max-w-40 truncate">
-                  {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
+                      : t('conversation.meta.projectFolder')}>
+                <span
+                  className={cx(
+                    // PROTOTYPE (#352) : du texte, pas une pastille.
+                    'hidden shrink-0 items-center gap-1 text-xs text-ink-faint @min-[44rem]/thread:flex',
+                  )}
+                >
+                  {worktree ? <GitBranch size={12} /> : <FolderTree size={12} />}
+                  <span className="max-w-40 truncate">
+                    {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
+                  </span>
                 </span>
-              </span>
+              </Tooltip>
             )}
 
             {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
@@ -1084,14 +1083,15 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
           <span aria-hidden className="mx-1.5 hidden h-4 w-px shrink-0 bg-line @min-[44rem]/thread:block" />
           {/* PROTOTYPE JETABLE (#352) : ouvrir la carte du fil, un geste parmi les gestes, contre le panneau. */}
           {conversation.card && conversation.projectId ? (
-            <Link
-              to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
-              title={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}
-              aria-label={`Ouvrir la carte #${conversation.card.number}`}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
-            >
-              <ListTree size={16} />
-            </Link>
+            <Tooltip label={`Ouvrir la carte #${conversation.card.number} ${conversation.card.title}`}>
+              <Link
+                to={`/cartes/${conversation.projectId}/${conversation.card.number}`}
+                aria-label={`Ouvrir la carte #${conversation.card.number}`}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
+              >
+                <ListTree size={16} />
+              </Link>
+            </Tooltip>
           ) : null}
           {conversation.projectId ? (
             <ProjectPanelToggle projectId={conversation.projectId} open={panel.open} />
