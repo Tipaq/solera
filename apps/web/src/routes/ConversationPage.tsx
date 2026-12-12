@@ -1001,28 +1001,28 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
           </span>
 
           <div className="min-w-0 flex-1">
-            {/* Un fil libre n'a pas de projet à remonter : la ligne dit alors qu'il n'en
-                a pas, plutôt que de rester vide ou de pointer vers `/p/null`. */}
-            {conversation.projectId === null ? (
-              // Le fil libre, et lui seul, se range d'ici : il n'a pas de projet à
-              // nommer en lien, la ligne ouvre donc la modale de rangement (carte #118).
-              conversation.isOwner && conversation.scheduleId === null ? (
-                <ArrangeFreeThreadButton conversation={conversation} />
-              ) : (
-                <span className="block truncate text-xs text-ink-faint">{t('destination.none')}</span>
-              )
-            ) : (
-              <Link
-                to={`/p/${conversation.projectId}`}
-                className="block w-fit max-w-full truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                {projects?.find((project) => project.id === conversation.projectId)?.name}
-              </Link>
-            )}
-            {/* PROTOTYPE JETABLE (#352) : les pastilles (dossier, environnement) suivent le
-                titre : ce sont des attributs du fil. La droite ne garde que des gestes. */}
+            {/* PROTOTYPE JETABLE (#352) : les pastilles (dossier, environnement) sur la ligne
+                du projet, au-dessus du titre : ce sont des attributs du fil, et la droite
+                ne garde que des gestes. */}
             <div className="flex min-w-0 items-center gap-1.5">
-              <p className="min-w-0 truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
+              {/* Un fil libre n'a pas de projet à remonter : la ligne dit alors qu'il n'en
+                  a pas, plutôt que de rester vide ou de pointer vers `/p/null`. */}
+              {conversation.projectId === null ? (
+                // Le fil libre, et lui seul, se range d'ici : il n'a pas de projet à
+                // nommer en lien, la ligne ouvre donc la modale de rangement (carte #118).
+                conversation.isOwner && conversation.scheduleId === null ? (
+                  <ArrangeFreeThreadButton conversation={conversation} />
+                ) : (
+                  <span className="block truncate text-xs text-ink-faint">{t('destination.none')}</span>
+                )
+              ) : (
+                <Link
+                  to={`/p/${conversation.projectId}`}
+                  className="block w-fit min-w-0 max-w-full shrink truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  {projects?.find((project) => project.id === conversation.projectId)?.name}
+                </Link>
+              )}
               {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
                   « dossier du projet » y mentirait. */}
               {conversation.projectId === null ? null : (
@@ -1054,6 +1054,7 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
                 className="hidden @min-[44rem]/thread:flex"
               />
             </div>
+            <p className="truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
           </div>
 
           {/*
