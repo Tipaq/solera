@@ -280,11 +280,27 @@ function Edges({
   nodeHeight: number
 }) {
   const arrow = `wave-arrow-${useId().replace(/:/g, '')}`
+  const r = 5
   const edges = reduceEdges(cards.flatMap((card) =>
     card.blockedBy
       .filter((link) => position.has(link.id))
       .map((link) => ({ from: link.id, to: card.id, done: link.column === 'done' })),
   ))
+  // Les voies d'un couloir : une par source qui y passe, rangées de haut en bas comme leurs
+  // sources, pour que les traits ne se croisent pas dans le couloir.
+  const lanes = new Map<string, number>()
+  const byCorridor = new Map<number, string[]>()
+  for (const edge of edges) {
+    const bx = position.get(edge.to)!.x
+    const list = byCorridor.get(bx) ?? byCorridor.set(bx, []).get(bx)!
+    if (!list.includes(edge.from)) list.push(edge.from)
+  }
+  for (const [bx, sources] of byCorridor) {
+    sources.sort((p, q) => position.get(p)!.y - position.get(q)!.y)
+    const step = (GAP - 16) / Math.max(1, sources.length - 1)
+    sources.forEach((id, index) => lanes.set(`${id}@${bx}`, sources.length === 1 ? bx - GAP / 2 : bx - GAP + 8 + index * step))
+  }
+  const laneOf = (from: string, bx: number) => lanes.get(`${from}@${bx}`) ?? bx - GAP / 2
   return (
     <svg aria-hidden className="pointer-events-none absolute top-0 left-0 overflow-visible" width={width} height={height}>
       {/* Une pointe par teinte : un marqueur ne prend pas la couleur du trait qui le porte. */}
@@ -310,12 +326,17 @@ function Edges({
           const top = Math.min(a.y, b.y) - 8
           d = `M ${x1} ${a.y} V ${top} H ${x2} V ${b.y - 2}`
         } else {
-          // PROTOTYPE (#352) : une courbe propre à chaque lien, du bord droit de la source au
-          // bord gauche de la cible — plus de couloir partagé où les liens se confondent.
+          // Coudes à angle droit dans le couloir avant la cible, comme avant ; mais chaque
+          // source y a sa propre voie (PROTOTYPE #352) : deux sources ne partagent plus le
+          // même trait vertical, et l'on suit chaque lien d'un bout à l'autre.
           const x1 = a.x + column
           const x2 = b.x - 3
-          const dx = Math.max(GAP * 0.6, (x2 - x1) * 0.45)
-          d = Math.abs(y2 - y1) < 1 ? `M ${x1} ${y1} H ${x2}` : `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+          const mid = laneOf(from, b.x)
+          if (Math.abs(y2 - y1) < 1) d = `M ${x1} ${y1} H ${x2}`
+          else {
+            const dir = y2 > y1 ? 1 : -1
+            d = `M ${x1} ${y1} H ${mid - r} Q ${mid} ${y1} ${mid} ${y1 + dir * r} V ${y2 - dir * r} Q ${mid} ${y2} ${mid + r} ${y2} H ${x2}`
+          }
         }
         const tone = backwards ? 'cycle' : lit ? 'lit' : 'rest'
         return (
