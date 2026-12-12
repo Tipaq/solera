@@ -1,4 +1,5 @@
-import { Fragment, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
@@ -75,12 +76,16 @@ export function WaveGraph({
   const count = Math.max(1, waves.length)
   // Une colonne garde une largeur bornée : une seule vague ne s'étire plus sur toute la page.
   const column = Math.min(MAX_COL, Math.max(MIN_COL, (width - GAP * (count - 1)) / count))
-  const position = new Map<string, { x: number; y: number }>()
+  const grid = new Map<string, { x: number; y: number }>()
   waves.forEach((wave, index) =>
-    wave.forEach((card, row) => position.set(card.id, { x: index * (column + GAP), y: HEAD_H + row * (nodeHeight + NODE_GAP) })),
+    wave.forEach((card, row) => grid.set(card.id, { x: index * (column + GAP), y: HEAD_H + row * (nodeHeight + NODE_GAP) })),
   )
-  const height = HEAD_H + Math.max(0, ...waves.map((wave) => wave.length)) * (nodeHeight + NODE_GAP) - NODE_GAP
-  const total = count * column + (count - 1) * GAP
+  // PROTOTYPE (#352) : la mise en page d'ELK quand elle est prête, la grille en attendant.
+  const elk = useElkLayout(waves, column, nodeHeight, !stacked && width > 0)
+  const position = elk?.positions ?? grid
+  const height = elk ? elk.height : HEAD_H + Math.max(0, ...waves.map((wave) => wave.length)) * (nodeHeight + NODE_GAP) - NODE_GAP
+  const total = elk ? elk.width : count * column + (count - 1) * GAP
+  const headX = (index: number) => elk?.layerX[index] ?? index * (column + GAP)
 
   const node = (card: CardDto, style: CSSProperties = { minHeight: nodeHeight }) => renderNode ? (
     <Fragment key={card.id}>{renderNode(card, { dimmed: chain !== null && !chain.has(card.id), lit: chain !== null && chain.has(card.id), onHover: setHovered, style })}</Fragment>
@@ -115,11 +120,11 @@ export function WaveGraph({
         <div className={cx(total > width + 1 && 'overflow-x-auto')} onMouseLeave={() => setHovered(null)}>
           <div className="relative" style={{ width: total, height }}>
             {waves.map((wave, index) => (
-              <div key={index} className="absolute top-0" style={{ left: index * (column + GAP), width: column, height: HEAD_H - 10 }}>
+              <div key={index} className="absolute top-0" style={{ left: headX(index), width: column, height: HEAD_H - 10 }}>
                 <WaveHead index={index} wave={wave} concurrency={concurrency} />
               </div>
             ))}
-            <Edges cards={shown} position={position} column={column} chain={chain} width={total} height={height} nodeHeight={nodeHeight} />
+            <Edges cards={shown} position={position} column={column} chain={chain} width={total} height={height} nodeHeight={nodeHeight} routes={elk?.routes} />
             {shown.map((card) => {
               const at = position.get(card.id)!
               return node(card, { position: 'absolute', left: at.x, top: at.y, width: column, height: nodeHeight })
@@ -270,7 +275,10 @@ function Edges({
   width,
   height,
   nodeHeight,
+  routes,
 }: {
+  /** PROTOTYPE (#352) : les tracés calculés par ELK, par lien `source->cible`. */
+  routes?: ReadonlyMap<string, [number, number][]>
   cards: readonly CardDto[]
   position: ReadonlyMap<string, { x: number; y: number }>
   column: number
@@ -390,7 +398,10 @@ function Edges({
         const faded = chain !== null && !lit
         const backwards = b.x <= a.x
         let d: string
-        if (backwards) {
+        const routed = routes?.get(`${from}->${to}`)
+        if (routed) {
+          d = polyline(routed)
+        } else if (backwards) {
           const x1 = a.x + column / 2
           const x2 = b.x + column / 2
           const top = Math.min(a.y, b.y) - 8
@@ -481,4 +492,83 @@ function reduceEdges<T extends { from: string; to: string }>(edges: T[]): T[] {
     return false
   }
   return edges.filter((edge) => !reaches(edge.from, edge.to, edge))
+}
+
+/*
+ * PROTOTYPE (#352) — la mise en page des vagues par ELK (Eclipse Layout Kernel, algorithme
+ * « layered »), qui applique les conventions du dessin en couches de Sugiyama :
+ * - une couche par vague (partitionnement), les liens toujours de gauche à droite ;
+ * - un lien qui saute des couches y reçoit des nœuds fictifs, rangés avec les vraies cartes
+ *   par la minimisation des croisements : il passe entre les cartes, jamais dessous ;
+ * - les cartes se placent face à leurs voisines (Brandes-Köpf) pour redresser les liens ;
+ * - routage orthogonal : dans chaque couloir, les segments verticaux sont ordonnés pour
+ *   croiser le moins possible, et espacés ; ce qui part d'une même carte ou arrive à une
+ *   même carte est fusionné en un seul trait (mergeEdges), et rien d'autre ne se rejoint.
+ */
+const elk = new ELK()
+
+interface ElkResult {
+  positions: Map<string, { x: number; y: number }>
+  routes: Map<string, [number, number][]>
+  layerX: number[]
+  width: number
+  height: number
+}
+
+function useElkLayout(waves: CardDto[][], column: number, nodeHeight: number, enabled: boolean): ElkResult | null {
+  const [result, setResult] = useState<{ key: string; value: ElkResult } | null>(null)
+  const ids = new Set(waves.flat().map((card) => card.id))
+  const edges = reduceEdges(waves.flat().flatMap((card) => card.blockedBy.filter((link) => ids.has(link.id)).map((link) => ({ from: link.id, to: card.id }))))
+  const key = JSON.stringify([column, nodeHeight, waves.map((wave) => wave.map((card) => card.id)), edges])
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    const graph: ElkNode = {
+      id: 'root',
+      layoutOptions: {
+        'elk.algorithm': 'layered',
+        'elk.direction': 'RIGHT',
+        'elk.edgeRouting': 'ORTHOGONAL',
+        'elk.layered.mergeEdges': 'true',
+        'elk.partitioning.activate': 'true',
+        'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+        'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+        'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
+        'elk.spacing.nodeNode': String(NODE_GAP),
+        'elk.layered.spacing.nodeNodeBetweenLayers': String(GAP),
+        'elk.spacing.edgeNode': '10',
+        'elk.spacing.edgeEdge': '8',
+        'elk.layered.spacing.edgeNodeBetweenLayers': '14',
+        'elk.layered.spacing.edgeEdgeBetweenLayers': '8',
+        'elk.padding': '[top=0,left=0,bottom=0,right=4]',
+      },
+      children: waves.flatMap((wave, index) => wave.map((card) => ({
+        id: card.id,
+        width: column,
+        height: nodeHeight,
+        layoutOptions: { 'elk.partitioning.partition': String(index) },
+      }))),
+      edges: edges.map((edge) => ({ id: `${edge.from}->${edge.to}`, sources: [edge.from], targets: [edge.to] })),
+    }
+    elk.layout(graph).then((laid) => {
+      if (cancelled) return
+      const positions = new Map<string, { x: number; y: number }>()
+      for (const child of laid.children ?? []) positions.set(child.id, { x: child.x ?? 0, y: (child.y ?? 0) + HEAD_H })
+      const routes = new Map<string, [number, number][]>()
+      for (const edge of laid.edges ?? []) {
+        const section = edge.sections?.[0]
+        if (!section) continue
+        const points: [number, number][] = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map((point) => [point.x, point.y + HEAD_H])
+        // La pointe s'arrête juste avant la carte.
+        const end = points[points.length - 1]!
+        points[points.length - 1] = [end[0] - 3, end[1]]
+        routes.set(edge.id, points)
+      }
+      const layerX = waves.map((wave) => Math.min(...wave.map((card) => positions.get(card.id)?.x ?? 0)))
+      setResult({ key, value: { positions, routes, layerX, width: laid.width ?? 0, height: (laid.height ?? 0) + HEAD_H } })
+    }).catch(() => {})
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, enabled])
+  return result && result.key === key ? result.value : null
 }
