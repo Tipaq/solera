@@ -114,7 +114,19 @@ export function SessionLauncher({
   }
 
   return (
-    <div className={cx('flex flex-col', !hideText && 'rounded-lg border border-line bg-canvas focus-within:border-accent/50')}>
+    <div
+      // Quitté sans rien écrire, le lanceur se referme : il ne reste ouvert que s'il porte un brouillon.
+      onBlur={(event) => {
+        const box = event.currentTarget
+        if (!onCancel || box.contains(event.relatedTarget as Node)) return
+        // Un menu de réglage s'ouvre hors de la boîte : on attend qu'il soit là pour juger.
+        window.setTimeout(() => {
+          if (box.contains(document.activeElement) || document.querySelector('[role="menu"]')) return
+          if (!text.trim() || text === initialText) onCancel()
+        }, 150)
+      }}
+      className={cx('flex flex-col', !hideText && 'rounded-lg border border-line bg-canvas focus-within:border-accent/50')}
+    >
       {hideText ? null : <textarea
         ref={textarea}
         autoFocus

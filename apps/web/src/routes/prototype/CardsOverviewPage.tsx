@@ -104,7 +104,7 @@ export function CardsOverviewPage() {
 
   return (
     <div className="h-full overflow-auto">
-      {scope?.card ? <CardPage node={scope} data={data} /> : scope ? <GlobalView scope={scope} data={data} /> : <ProjectsHome data={data} />}
+      {scope?.card ? <CardPage key={scope.key} node={scope} data={data} /> : scope ? <GlobalView scope={scope} data={data} /> : <ProjectsHome data={data} />}
       {projectId ? <CardSheetHost projectId={projectId} /> : null}
     </div>
   )
@@ -765,6 +765,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const [bodyDraft, setBodyDraft] = useState<string | null>(null)
   const [openField, setOpenField] = useState<string | null>(null)
   const [launching, setLaunching] = useState(false)
+  const [orchestrating, setOrchestrating] = useState(false)
   const saveTitle = () => {
     if (titleDraft !== null && titleDraft.trim() && titleDraft.trim() !== card.title) update.mutate({ id: card.id, title: titleDraft.trim() })
     setTitleDraft(null)
@@ -1137,10 +1138,25 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         {sessionsSection}
         {parentCard ? (
           <section className="flex min-w-0 flex-col gap-2">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
-              Sous-cartes <span className="font-normal text-ink-faint tabular-nums">{node.done}/{node.total}</span>
-              <StackBar node={node} className="w-24" />
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="flex flex-1 items-center gap-2 text-base font-semibold text-ink">
+                Sous-cartes <span className="font-normal text-ink-faint tabular-nums">{node.done}/{node.total}</span>
+                <StackBar node={node} className="w-24" />
+              </h2>
+              {/* Lancer la carte avec ses sous-cartes : une session qui orchestre (vagues
+                  selon les « bloque », suivi, questions remontées). Le même lanceur, avec
+                  sa consigne pré-remplie. */}
+              {orchestrating ? null : <Button size="sm" variant="ghost" icon={<Play size={14} />} onClick={() => setOrchestrating(true)}>Orchestrer</Button>}
+            </div>
+            {orchestrating ? (
+              <SessionLauncher
+                project={node.project}
+                target={{ cardId: card.id, title: `Orchestrer #${card.number} ${card.title}` }}
+                initialText={`Orchestre les sous-cartes de #${card.number} : lance-les vague par vague selon leurs liens « bloque », suis leur avancement, relance ce qui cale, et remonte-moi seulement ce qui demande une décision. Tiens la carte à jour en notes.`}
+                submitLabel="Lancer l'orchestration"
+                onCancel={() => setOrchestrating(false)}
+              />
+            ) : null}
             {flat ? list : graph}
           </section>
         ) : <SubtaskFlow node={node} />}
