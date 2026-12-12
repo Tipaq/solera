@@ -128,24 +128,34 @@ export function ProjectCardTree({ project, conversations, onNavigate }: { projec
     const here = node.card !== null && node.card.id === currentCard
     return (
       <li key={node.key}>
+        {/* Même gabarit qu'une ligne de session (`ConversationLine`) : hauteur, texte, case
+            de droite où la pastille et le ⋯ s'échangent au survol. */}
         <div
           className={cx(
-            'group/card flex h-8 items-center gap-1 rounded-md pr-1 text-sm transition-colors pointer-coarse:h-11',
+            'group/row flex h-8 items-center rounded-md pr-0.5 transition-colors pointer-coarse:h-11',
             here ? 'bg-accent-wash text-ink' : 'text-ink-soft hover:bg-accent-wash/60 hover:text-ink',
           )}
-          style={{ paddingLeft: `${depth * 14 + 2}px` }}
+          style={{ paddingLeft: `${depth * 14}px` }}
         >
-          {expandable ? (
-            <button type="button" aria-label={opened ? 'Replier' : 'Déplier'} onClick={() => toggle(node.key, opened)} className="flex size-5 shrink-0 items-center justify-center rounded text-ink-faint hover:text-ink">
-              {opened ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            </button>
-          ) : <span className="size-5 shrink-0" />}
-          <button type="button" onClick={() => openCard(node)} className="flex min-w-0 flex-1 items-center text-left">
+          <span className="flex size-6 shrink-0 items-center justify-center">
+            {expandable ? (
+              <button type="button" aria-label={opened ? 'Replier' : 'Déplier'} onClick={() => toggle(node.key, opened)} className="flex size-6 items-center justify-center rounded text-ink-faint hover:text-ink">
+                {opened ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+            ) : null}
+          </span>
+          <button type="button" onClick={() => openCard(node)} className="flex h-full min-w-0 flex-1 items-center pr-1 text-left text-xs">
             <span className="truncate">{node.title}</span>
           </button>
-          <span className="pr-1 group-hover/card:hidden group-has-[[data-state=open]]/card:hidden pointer-coarse:hidden"><Dots node={node} /></span>
-          <span className="hidden shrink-0 group-hover/card:flex group-has-[[data-state=open]]/card:flex pointer-coarse:flex">
-            <Menu trigger={<IconButton label={`Actions sur #${node.card?.number}`} size="sm"><MoreHorizontal size={14} /></IconButton>}>
+          <span className="relative flex size-7 shrink-0 items-center justify-center pointer-coarse:size-11">
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 transition-opacity group-hover/row:opacity-0 group-focus-within/row:opacity-0">
+              <Dots node={node} />
+            </span>
+            <Menu trigger={
+              <IconButton label={`Actions sur #${node.card?.number}`} size="sm" className="opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100">
+                <MoreHorizontal size={14} />
+              </IconButton>
+            }>
               <MenuItem icon={<ArrowUpRight size={14} />} onSelect={() => { onNavigate(); navigate(`/cartes/${project.id}/${node.card!.number}`) }}>Ouvrir la carte</MenuItem>
               <MenuItem icon={<Play size={14} />} onSelect={() => { onNavigate(); navigate(newSessionHref(project.id, { card: node.card!.id })) }}>Nouvelle session</MenuItem>
               <MenuItem icon={<Check size={14} />} disabled={node.card?.column === 'done'} onSelect={() => update.mutate({ id: node.card!.id, column: 'done' })}>Marquer terminée</MenuItem>
