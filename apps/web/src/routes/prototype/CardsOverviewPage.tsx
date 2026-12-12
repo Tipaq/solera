@@ -841,8 +841,8 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
   const actions = (
     <span className="flex shrink-0 items-center gap-1">
-      {/* Replié, le panneau se rouvre d'ici ; ouvert, il se replie de son propre en-tête. */}
-      {showInfos ? null : <IconButton label="Ouvrir le panneau Infos" size="sm" onClick={toggleInfos}><PanelRightOpen size={15} /></IconButton>}
+      {/* Toujours à la même place, ouvert ou replié : seule l'icône change. */}
+      <IconButton label={showInfos ? 'Replier le panneau Infos' : 'Ouvrir le panneau Infos'} size="sm" onClick={toggleInfos}>{showInfos ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}</IconButton>
       <Menu trigger={<IconButton label="Plus" size="sm"><MoreHorizontal size={15} /></IconButton>}>
         <MenuItem
           icon={<Trash2 size={14} />}
@@ -1027,10 +1027,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const infos = (
     <section className="flex flex-col gap-4">
       <CardRefContext.Provider value={node.project.id}>
-        <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-base font-semibold text-ink">Infos</h2>
-          <IconButton label="Replier le panneau" size="sm" onClick={toggleInfos}><PanelRightClose size={15} /></IconButton>
-        </div>
+        <h2 className="text-base font-semibold text-ink">Infos</h2>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('État', stateMenu)}
           {infoRow('Créée', <span className="inline-block pt-0.5 text-sm">{formatDay(card.createdAt)} <span className="text-ink-faint">par {card.createdByName}</span></span>)}
