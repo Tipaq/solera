@@ -36,6 +36,7 @@ import { usePortfolioActiveMilestones } from '../../lib/milestones'
 import { projectSummaries } from '../../lib/portfolio-overview'
 import { AddButton, PropertyAdder } from './PropertyAdder'
 import { NewCardDialog } from './NewCardDialog'
+import { SessionLauncher } from './SessionLauncher'
 import { DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
@@ -763,6 +764,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [bodyDraft, setBodyDraft] = useState<string | null>(null)
   const [openField, setOpenField] = useState<string | null>(null)
+  const [launching, setLaunching] = useState(false)
   const saveTitle = () => {
     if (titleDraft !== null && titleDraft.trim() && titleDraft.trim() !== card.title) update.mutate({ id: card.id, title: titleDraft.trim() })
     setTitleDraft(null)
@@ -779,7 +781,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const trail = ancestorsOf(node.key, data.index.parentOf)
   const parent = trail[trail.length - 1]
   const sessions = sheetSessions(card)
-  const lead = leadSession(sessions, data.statusOf)
   const byCardId = new Map(node.children.map((child) => [child.card!.id, child]))
 
   /* ---------------- morceaux */
@@ -939,17 +940,18 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     <section className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
         <h2 className="flex-1 text-base font-semibold text-ink">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint tabular-nums">{sessions.length}</span> : null}</h2>
-        {/* Lancer se fait ici, dans la section qu'il remplit : une carte mère sans session
-            principale propose d'en lancer une pour piloter ses sous-cartes. */}
-        {parentCard && !lead ? (
-          <Menu align="end" trigger={<Button size="sm" variant="ghost" icon={<Play size={14} />}>Lancer une session</Button>}>
-            <MenuItem icon={<Layers size={14} />} onSelect={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>Session principale, qui pilote les sous-cartes</MenuItem>
-            <MenuItem icon={<Plus size={14} />} onSelect={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>Session simple sur cette carte</MenuItem>
-          </Menu>
-        ) : (
-          <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => navigate(newSessionHref(node.project.id, { card: card.id }))}>Nouvelle session</Button>
-        )}
+        {/* Une seule façon de lancer : sur une carte qui a des sous-cartes, la session est
+            de fait sa session principale, il n'y a rien à choisir. */}
+        {launching ? null : <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setLaunching(true)}>Nouvelle session</Button>}
       </div>
+      {launching ? (
+        <SessionLauncher
+          project={node.project}
+          target={{ cardId: card.id, title: card.title, card: { number: card.number, title: card.title }, worktreeId: card.conversations.findLast((entry) => entry.worktreeId)?.worktreeId ?? null }}
+          placeholder={parentCard ? `Que doit faire la session principale de #${card.number} ?` : `Que doit faire la session sur #${card.number} ?`}
+          onCancel={() => setLaunching(false)}
+        />
+      ) : null}
       {sessions.length ? (
         <ul className="flex flex-col gap-1.5">
           {sessions.map((session) => {
@@ -977,7 +979,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             )
           })}
         </ul>
-      ) : <EmptyLine className="px-0">{parentCard ? 'Aucune session ne pilote encore ces sous-cartes.' : 'Aucune session sur cette carte.'}</EmptyLine>}
+      ) : launching ? null : <EmptyLine className="px-0">{parentCard ? 'Aucune session ne pilote encore ces sous-cartes.' : 'Aucune session sur cette carte.'}</EmptyLine>}
     </section>
   )
   const findCardLink = (number: number) => {

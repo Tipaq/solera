@@ -1,20 +1,12 @@
 import { Sparkles, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { uuidv4 } from '../../lib/uuid'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { AgentKind, CardLinkDto, ProjectDto } from '@solera/protocol'
-import { Button, Dialog, cx } from '@solera/ui'
-import { AGENT_LABELS, AgentIcon } from '../../components/AgentIcon'
-import { EnvironmentPill } from '../../components/Environment'
-import { useAllConversations, useCreateConversation } from '../../lib/conversations'
-import { conversationPath } from '../../lib/conversation-route'
-import { useProjectEnvironments } from '../../lib/projects'
-import { inheritedConfigFor, useUserSettings } from '../../lib/user-settings'
-import { lastUsedAccount, useReadyAccounts, withSoleraAccount } from '../DraftConversationPage'
+import type { CardLinkDto, ProjectDto } from '@solera/protocol'
+import { Button, Dialog } from '@solera/ui'
 import { ProjectPip } from '../../components/places/ProjectPip'
 import { useCreateCard, useUpdateCard } from '../../lib/cards'
-import { newSessionHref } from '../../lib/hrefs'
 import { AddButton, PropertyAdder } from './PropertyAdder'
+import { SessionLauncher } from './SessionLauncher'
 
 /*
  * PROTOTYPE JETABLE (#352) — créer une carte comme dans Linear : une fenêtre, un titre en
@@ -34,7 +26,6 @@ export function NewCardDialog({ project, open, onOpenChange }: { project: Projec
   const [description, setDescription] = useState('')
   const [parent, setParent] = useState<CardLinkDto | null>(null)
   const [dueAt, setDueAt] = useState<number | null>(null)
-  const [custom, setCustom] = useState(false)
 
   const reset = () => {
     setTitle('')
@@ -60,64 +51,21 @@ export function NewCardDialog({ project, open, onOpenChange }: { project: Projec
     )
   }
 
-  /*
-    Les options de la session de préparation : celles par défaut de la personne, comme un
-    brouillon sans retouche — le CLI de son dernier fil dans ce projet, sa configuration
-    héritée (compte, puis projet), son dernier compte, l'environnement par défaut du
-    projet, à la racine (une préparation lit, elle n'écrit pas de code).
-  */
-  const { data: conversations } = useAllConversations()
-  const { data: userSettings } = useUserSettings()
-  const { data: environments } = useProjectEnvironments(project.id)
-  const readyAccounts = useReadyAccounts()
-  const agent: AgentKind = conversations?.find((entry) => entry.projectId === project.id)?.agent ?? 'claude'
-  const config = useMemo(
-    () => withSoleraAccount(inheritedConfigFor(agent, userSettings, project), readyAccounts[agent], lastUsedAccount(conversations, agent)),
-    [agent, userSettings, project, readyAccounts, conversations],
-  )
-  const launch = useCreateConversation(project.id)
   const prepPrompt = (number: number) =>
     `Prépare la carte #${number} : lis-la avec ses parentes et le code qu'elle touche, puis grille-moi par tours jusqu'à ce qu'elle soit claire. Réécris au fur et à mesure son titre, sa description et ses sous-tâches ; propose un découpage en sous-cartes si elle est trop grosse ; et ramène-la en « à faire » quand elle est prête.`
 
-  /** L'idée floue : la carte part « à préciser », une session la met au clair, lancée d'office. */
-  const prepare = () => {
-    const text = [title.trim(), description.trim()].filter(Boolean).join('\n\n')
-    if (!text || create.isPending) return
-    create.mutate(
-      { title: title.trim() || firstWords(description), description: description.trim() || undefined, column: 'todo', parentId: parent?.id, dueAt },
-      {
-        onSuccess: (card) => {
-          update.mutate({ id: card.id, toClarify: true })
-          if (custom) {
-            // Les options à la main : le brouillon complet, message pré-rempli.
-            close(false)
-            return navigate(newSessionHref(project.id, { card: card.id, prompt: prepPrompt(card.number) }))
-          }
-          launch.mutate(
-            {
-              agent,
-              config,
-              worktreeId: null,
-              cardId: card.id,
-              title: `Préparer #${card.number} ${card.title}`,
-              firstMessage: { clientMessageId: uuidv4(), text: prepPrompt(card.number), attachmentIds: [], mentions: [], skills: [] },
-            },
-            {
-              onSuccess: (created) => {
-                close(false)
-                navigate(conversationPath({ id: created.id, projectId: project.id }))
-              },
-            },
-          )
-        },
-      },
-    )
+  /** L'idée floue : la carte naît « à préciser » au lancement, et la session part dessus. */
+  const prepareTarget = async () => {
+    const card = await create.mutateAsync({ title: title.trim() || firstWords(description), description: description.trim() || undefined, column: 'todo', parentId: parent?.id, dueAt })
+    update.mutate({ id: card.id, toClarify: true })
+    close(false)
+    return { cardId: card.id, title: `Préparer #${card.number} ${card.title}`, card: { number: card.number, title: card.title }, text: prepPrompt(card.number) }
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
-      prepare()
+      document.querySelector<HTMLButtonElement>('[data-new-card] [data-launch]')?.click()
     }
   }
 
@@ -169,23 +117,16 @@ export function NewCardDialog({ project, open, onOpenChange }: { project: Projec
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
-        {/* Avec quoi la préparation part : tes options par défaut, ou les tiennes au brouillon. */}
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 text-xs text-ink-faint">
-          <span>Préparée par</span>
-          <span className="inline-flex items-center gap-1 text-ink-soft"><AgentIcon agent={agent} size={12} decorative />{AGENT_LABELS[agent]}</span>
-          <span>·</span>
-          <span className="text-ink-soft">{'model' in config && config.model ? config.model : 'modèle par défaut'}</span>
-          {environments ? <EnvironmentPill environment={environments.default} inline className="flex" /> : null}
-          <span>· racine</span>
-          <button type="button" onClick={() => setCustom(!custom)} className={cx('ml-1 underline-offset-2 hover:text-ink hover:underline', custom && 'text-accent')}>
-            {custom ? 'choisir au brouillon ✓' : 'choisir les options'}
-          </button>
-        </span>
-        <Button size="sm" variant="ghost" disabled={!title.trim() || create.isPending} onClick={submit}>Créer sans préparer</Button>
-        <Button size="sm" variant="secondary" icon={<Sparkles size={14} />} disabled={(!title.trim() && !description.trim()) || create.isPending || launch.isPending} onClick={prepare}>
-          Créer et préparer <kbd className="ml-1 text-micro text-ink-faint">⌘↵</kbd>
-        </Button>
+      {/* Les réglages de la session de préparation, comme partout où l'on lance. */}
+      <div data-new-card className="border-t border-line px-5 py-3">
+        <SessionLauncher
+          project={project}
+          hideText
+          allowEmpty={Boolean(title.trim() || description.trim())}
+          target={prepareTarget}
+          submitLabel={<><Sparkles size={14} /> Créer et préparer <kbd className="ml-1 text-micro text-ink-faint">⌘↵</kbd></>}
+          extra={<Button size="sm" variant="ghost" disabled={!title.trim() || create.isPending} onClick={submit}>Créer sans préparer</Button>}
+        />
       </div>
     </Dialog>
   )
