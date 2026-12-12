@@ -606,8 +606,8 @@ function SubtaskFlow({ node }: { node: TaskNode }) {
   }
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="flex items-center gap-2 text-meta font-semibold tracking-wide text-ink-faint uppercase">
-        Sous-tâches {node.total ? <span className="tabular-nums">{node.done}/{node.total}</span> : null}
+      <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+        Sous-tâches {node.total ? <span className="font-normal text-ink-faint tabular-nums">{node.done}/{node.total}</span> : null}
         {node.total ? <StackBar node={node} className="w-24" /> : null}
       </h2>
       <ul className="grid gap-x-6 gap-y-0.5 md:grid-cols-2">
@@ -876,7 +876,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const askBySession = new Map(ownAsks.flatMap((item) => (item.kind === 'session' ? [[item.conversationId, item] as const] : [])))
   const sessionsSection = (
     <section className="flex flex-col gap-1.5">
-      <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="tabular-nums">{sessions.length}</span> : null}</h2>
+      <h2 className="text-base font-semibold text-ink">{parentCard ? 'Session principale' : 'Sessions'} {sessions.length > 1 ? <span className="font-normal text-ink-faint tabular-nums">{sessions.length}</span> : null}</h2>
       {sessions.length ? (
         <ul className="flex flex-col gap-1.5">
           {sessions.map((session) => {
@@ -942,7 +942,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
     )
   const infos = (
     <section className="flex flex-col gap-4">
-      <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Infos</h2>
+      <h2 className="text-base font-semibold text-ink">Infos</h2>
       <CardRefContext.Provider value={node.project.id}>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('État', stateMenu)}
@@ -1002,7 +1002,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   )
   const notesBlock = (
     <section className="flex flex-col gap-2">
-      <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Notes <span className="tabular-nums">{notes?.length ?? 0}</span></h2>
+      <h2 className="text-base font-semibold text-ink">Notes <span className="font-normal text-ink-faint tabular-nums">{notes?.length ?? 0}</span></h2>
       <NoteList notes={notes ?? []} />
     </section>
   )
@@ -1056,15 +1056,15 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         {sessionsSection}
         {parentCard ? (
           <section className="flex min-w-0 flex-col gap-2">
-            <h2 className="flex items-center gap-2 text-meta font-semibold tracking-wide text-ink-faint uppercase">
-              Sous-cartes <span className="tabular-nums">{node.done}/{node.total}</span>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+              Sous-cartes <span className="font-normal text-ink-faint tabular-nums">{node.done}/{node.total}</span>
               <StackBar node={node} className="w-24" />
             </h2>
             {graph}
           </section>
         ) : <SubtaskFlow node={node} />}
         <section className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-meta font-semibold tracking-wide text-ink-faint uppercase">Description</h2>
+          <h2 className="text-base font-semibold text-ink">Description</h2>
           {descriptionText}
         </section>
         {notesBlock}
