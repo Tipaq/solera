@@ -20,7 +20,7 @@ const MIN_COL = 220
 /** PROTOTYPE (#352) : la largeur maximale d'une vague. */
 const MAX_COL = 300
 /** Le couloir entre deux vagues, où passent les arêtes. */
-const GAP = 32
+const GAP = 56
 const NODE_H = 76
 const NODE_GAP = 12
 const HEAD_H = 52
@@ -63,7 +63,8 @@ export function WaveGraph({
   const { width } = useElementSize(box)
   const [hovered, setHovered] = useState<string | null>(null)
 
-  const waves = useMemo(() => wavesOf(cards), [cards])
+  // PROTOTYPE (#352) : l'ordre dans chaque vague limite les croisements (Sugiyama, barycentres).
+  const waves = useMemo(() => orderWaves(wavesOf(cards)), [cards])
   const shown = useMemo(() => waves.flat(), [waves])
   const inMilestone = useMemo(() => layersOf(shown), [shown])
   const chain = useMemo(() => chainOf(shown, hovered), [shown, hovered])
@@ -279,12 +280,11 @@ function Edges({
   nodeHeight: number
 }) {
   const arrow = `wave-arrow-${useId().replace(/:/g, '')}`
-  const edges = cards.flatMap((card) =>
+  const edges = reduceEdges(cards.flatMap((card) =>
     card.blockedBy
       .filter((link) => position.has(link.id))
       .map((link) => ({ from: link.id, to: card.id, done: link.column === 'done' })),
-  )
-  const r = 6
+  ))
   return (
     <svg aria-hidden className="pointer-events-none absolute top-0 left-0 overflow-visible" width={width} height={height}>
       {/* Une pointe par teinte : un marqueur ne prend pas la couleur du trait qui le porte. */}
@@ -310,14 +310,12 @@ function Edges({
           const top = Math.min(a.y, b.y) - 8
           d = `M ${x1} ${a.y} V ${top} H ${x2} V ${b.y - 2}`
         } else {
+          // PROTOTYPE (#352) : une courbe propre à chaque lien, du bord droit de la source au
+          // bord gauche de la cible — plus de couloir partagé où les liens se confondent.
           const x1 = a.x + column
           const x2 = b.x - 3
-          const mid = b.x - GAP / 2
-          if (Math.abs(y2 - y1) < 1) d = `M ${x1} ${y1} H ${x2}`
-          else {
-            const dir = y2 > y1 ? 1 : -1
-            d = `M ${x1} ${y1} H ${mid - r} Q ${mid} ${y1} ${mid} ${y1 + dir * r} V ${y2 - dir * r} Q ${mid} ${y2} ${mid + r} ${y2} H ${x2}`
-          }
+          const dx = Math.max(GAP * 0.6, (x2 - x1) * 0.45)
+          d = Math.abs(y2 - y1) < 1 ? `M ${x1} ${y1} H ${x2}` : `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
         }
         const tone = backwards ? 'cycle' : lit ? 'lit' : 'rest'
         return (
@@ -338,4 +336,56 @@ function Edges({
       })}
     </svg>
   )
+}
+
+/**
+ * PROTOTYPE (#352) — l'ordre des cartes dans chaque vague, pour que les liens se croisent le
+ * moins possible : la méthode des barycentres de Sugiyama (celle de dagre ou d'ELK). Chaque
+ * carte se place à la moyenne des rangs de ce qu'elle attend, puis on repasse dans l'autre
+ * sens avec ce qu'elle débloque ; quelques allers-retours suffisent.
+ */
+function orderWaves(waves: CardDto[][]): CardDto[][] {
+  const result = waves.map((wave) => [...wave])
+  const rank = new Map<string, number>()
+  const refresh = () => result.forEach((wave) => wave.forEach((card, index) => rank.set(card.id, index)))
+  const after = new Map<string, string[]>()
+  for (const wave of result) for (const card of wave) for (const link of card.blockedBy) (after.get(link.id) ?? after.set(link.id, []).get(link.id)!).push(card.id)
+  const center = (ids: string[], fallback: number) => {
+    const known = ids.map((id) => rank.get(id)).filter((value): value is number => value !== undefined)
+    return known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : fallback
+  }
+  refresh()
+  for (let pass = 0; pass < 4; pass++) {
+    for (let index = 1; index < result.length; index++) {
+      result[index] = [...result[index]!].sort((a, b) => center(a.blockedBy.map((link) => link.id), rank.get(a.id)!) - center(b.blockedBy.map((link) => link.id), rank.get(b.id)!))
+      refresh()
+    }
+    for (let index = result.length - 2; index >= 0; index--) {
+      result[index] = [...result[index]!].sort((a, b) => center(after.get(a.id) ?? [], rank.get(a.id)!) - center(after.get(b.id) ?? [], rank.get(b.id)!))
+      refresh()
+    }
+  }
+  return result
+}
+
+/**
+ * PROTOTYPE (#352) — la réduction transitive : un lien A → C se tait quand A → B → C le dit
+ * déjà. Le graphe garde le même sens d'ordre avec bien moins de traits.
+ */
+function reduceEdges<T extends { from: string; to: string }>(edges: T[]): T[] {
+  const next = new Map<string, string[]>()
+  for (const edge of edges) (next.get(edge.from) ?? next.set(edge.from, []).get(edge.from)!).push(edge.to)
+  const reaches = (start: string, goal: string, skip: T) => {
+    const seen = new Set<string>()
+    const stack = (next.get(start) ?? []).filter((id) => !(start === skip.from && id === skip.to))
+    while (stack.length) {
+      const id = stack.pop()!
+      if (id === goal) return true
+      if (seen.has(id)) continue
+      seen.add(id)
+      stack.push(...(next.get(id) ?? []))
+    }
+    return false
+  }
+  return edges.filter((edge) => !reaches(edge.from, edge.to, edge))
 }
