@@ -34,6 +34,7 @@ import { codeSessionOf } from '../../lib/code-data'
 import { useJournal } from '../../lib/journal'
 import { usePortfolioActiveMilestones } from '../../lib/milestones'
 import { projectSummaries } from '../../lib/portfolio-overview'
+import { AddButton, PropertyAdder } from './PropertyAdder'
 import { DueText, StackBar, StateChip, STATE_BAR } from './TravailPrototypePage'
 
 /*
@@ -984,26 +985,10 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         <button type="button" title="Modifier" onClick={() => setOpenField(key)} className="shrink-0 pt-0.5 text-ink-faint opacity-0 group-hover/field:opacity-100 hover:text-ink"><Pencil size={12} /></button>
       </span>
     )
-  const missing = [
-    !card.parent && { key: 'parent', label: 'Parente' },
-    !node.dueAt && { key: 'due', label: 'Échéance' },
-    !card.duplicateOf && { key: 'duplicate', label: 'Doublon de' },
-    !card.children.length && { key: 'children', label: 'Enfants' },
-    !(card.blockedBy.length || card.blocks.length) && { key: 'blocks', label: 'Blocages' },
-    !card.related.length && { key: 'related', label: 'Liée à' },
-  ].filter(Boolean) as { key: string; label: string }[]
   const infos = (
     <section className="flex flex-col gap-4">
       <CardRefContext.Provider value={node.project.id}>
-        {/* Même en-tête que les pièces jointes : le titre, et un + qui ajoute. */}
-        <div className="flex items-center gap-2">
-          <h2 className="flex-1 text-base font-semibold text-ink">Infos</h2>
-          {missing.length && !openField ? (
-            <Menu align="end" trigger={<IconButton label="Ajouter une propriété" size="sm"><Plus size={14} /></IconButton>}>
-              {missing.map((entry) => <MenuItem key={entry.key} onSelect={() => setOpenField(entry.key)}>{entry.label}</MenuItem>)}
-            </Menu>
-          ) : null}
-        </div>
+        <h2 className="text-base font-semibold text-ink">Infos</h2>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5">
           {infoRow('État', stateMenu)}
           {infoRow('Créée', <span className="inline-block pt-0.5 text-sm">{formatDay(card.createdAt)} <span className="text-ink-faint">par {card.createdByName}</span></span>)}
@@ -1021,7 +1006,6 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
             return usage ? (
               <>
                 {infoRow('Jetons', <span className="inline-block pt-0.5 text-sm tabular-nums">{usage.tokens}</span>)}
-                {infoRow('Temps', <span className="inline-block pt-0.5 text-sm tabular-nums" title="De la première à la dernière activité de ses sessions : une approximation, pas le temps de travail réel">{usage.time} <span className="text-ink-faint">approx.</span></span>)}
               </>
             ) : null
           })()}
@@ -1029,7 +1013,14 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
         {openField === 'children' ? <Opened onClose={() => setOpenField(null)}><CardChildren card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'blocks' ? <Opened onClose={() => setOpenField(null)}><CardBlocks card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
         {openField === 'related' ? <Opened onClose={() => setOpenField(null)}><CardRelated card={card} projectId={node.project.id} onSelectCard={selectCard} /></Opened> : null}
-        <CardAttachments key={card.id} cardId={card.id} projectId={node.project.id} compact />
+        <CardAttachments
+          key={card.id}
+          cardId={card.id}
+          projectId={node.project.id}
+          compact
+          footer={<PropertyAdder card={card} projectId={node.project.id} trigger={<AddButton>Ajouter une propriété</AddButton>} />}
+          addButton={(open, pending) => <AddButton disabled={pending} onClick={open}>{pending ? 'Envoi…' : 'Ajouter un fichier'}</AddButton>}
+        />
       </CardRefContext.Provider>
     </section>
   )
@@ -1106,7 +1097,7 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   // Une seule mise en page, carte seule ou carte mère : les sous-cartes prennent la place des sous-tâches.
   const body = (
     <div className={cx('grid items-start gap-10 px-4 py-5 md:px-6', showInfos && 'xl:grid-cols-[minmax(0,1fr)_24rem]')}>
-      <div className="flex min-w-0 flex-col [&>*+*]:mt-6 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-6">
+      <div className="flex min-w-0 flex-col [&>*+*]:mt-10">
         {sessionsSection}
         {parentCard ? (
           <section className="flex min-w-0 flex-col gap-2">

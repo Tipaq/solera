@@ -137,7 +137,7 @@ function WaveHead({ index, wave, concurrency }: { index: number; wave: readonly 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-baseline gap-2">
-        <span className="text-xs font-semibold tracking-wide text-ink-soft uppercase">{t('milestone.waves.wave', { number: index + 1 })}</span>
+        <span className="text-xs font-medium text-ink-soft">{t('milestone.waves.wave', { number: index + 1 })}</span>
         <span className="truncate text-xs text-ink-faint">
           {progress.kind === 'finished'
             ? t('milestone.waves.finished')
@@ -147,9 +147,9 @@ function WaveHead({ index, wave, concurrency }: { index: number; wave: readonly 
               })}
         </span>
       </div>
-      <span aria-hidden className="flex gap-0.5">
+      <span aria-hidden className="flex gap-0.5 opacity-70">
         {wave.map((card) => (
-          <span key={card.id} className={cx('h-1 flex-1 rounded-full', CARD_DOT[cardState(card)])} />
+          <span key={card.id} className={cx('h-px flex-1', CARD_DOT[cardState(card)])} />
         ))}
       </span>
     </div>

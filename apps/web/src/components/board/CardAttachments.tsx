@@ -1,12 +1,21 @@
 import { Download, FileText, Paperclip, Plus, Trash2, Upload } from 'lucide-react'
-import { useRef, useState, type DragEvent } from 'react'
+import { useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { MAX_ATTACHMENT_BYTES } from '@solera/protocol'
 import { formatBytes } from '../../lib/format'
 import { useCardAttachments } from '../../lib/card-attachments'
 import { useTranslate } from '../../lib/i18n'
 import { Button, IconButton, cx } from '@solera/ui'
 
-export function CardAttachments({ cardId, projectId, compact = false }: { cardId: string; projectId: string; /** PROTOTYPE JETABLE (#352) : une ligne, le dépôt seulement au glisser. */ compact?: boolean }) {
+export function CardAttachments({ cardId, projectId, compact = false, footer, addButton }: {
+  cardId: string
+  projectId: string
+  /** PROTOTYPE JETABLE (#352) : titre seulement s'il y a des fichiers, le dépôt au glisser, l'ajout en bas. */
+  compact?: boolean
+  /** PROTOTYPE (#352) : ce qui précède le bouton d'ajout dans la rangée du bas. */
+  footer?: ReactNode
+  /** PROTOTYPE (#352) : le bouton d'ajout de la rangée du bas. */
+  addButton?: (open: () => void, pending: boolean) => ReactNode
+}) {
   const t = useTranslate()
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
@@ -30,15 +39,13 @@ export function CardAttachments({ cardId, projectId, compact = false }: { cardId
   return (
     // Compacte, toute la section reçoit le dépôt : vide, elle n'a plus de zone à elle.
     <section {...(compact ? drop : {})} className="flex flex-col gap-3" aria-label={t('board.files.title')}>
-      <div className="flex flex-wrap items-center gap-2">
+      {compact && !files.data?.length ? null : <div className="flex flex-wrap items-center gap-2">
         {compact ? null : <Paperclip size={13} className="text-ink-faint" aria-hidden />}
         <h3 className={compact ? 'flex-1 text-base font-semibold text-ink' : 'flex-1 text-xs font-medium tracking-wide text-ink-faint uppercase'}>{t('board.files.title')}</h3>
-        {compact ? (
-          <IconButton label={t('board.files.add')} size="sm" disabled={upload.isPending} onClick={() => input.current?.click()}><Plus size={14} /></IconButton>
-        ) : (
+        {compact ? null : (
           <Button size="sm" variant="ghost" icon={<Plus size={14} />} disabled={upload.isPending} onClick={() => input.current?.click()}>{t('board.files.add')}</Button>
         )}
-      </div>
+      </div>}
       {compact ? null : <p className="text-xs leading-relaxed text-ink-faint">{t('board.files.hint', { max: Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024) })}</p>}
       <input ref={input} type="file" multiple className="hidden" aria-label={t('board.files.add')}
         onChange={(event) => { add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
@@ -63,6 +70,7 @@ export function CardAttachments({ cardId, projectId, compact = false }: { cardId
       {files.isError ? <div role="alert" className="text-sm text-critical">{t('board.files.loadError')} <button onClick={() => void files.refetch()} className="underline">{t('agent.install.retry')}</button></div> : null}
       {errors.map((error) => <p key={error} role="alert" className="text-sm text-critical">{error}</p>)}
       {remove.isError ? <p role="alert" className="text-sm text-critical">{t('board.files.error')}</p> : null}
+      {compact ? <div className="-ml-2 flex flex-wrap items-center gap-1">{footer}{addButton?.(() => input.current?.click(), upload.isPending)}</div> : null}
     </section>
   )
 }
