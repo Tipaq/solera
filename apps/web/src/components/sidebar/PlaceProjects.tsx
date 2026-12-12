@@ -24,7 +24,6 @@ import {
   ListTree,
   MessagesSquare,
   MoreHorizontal,
-  Pencil,
   Plus,
   Settings,
   SquareTerminal,
@@ -635,33 +634,25 @@ function ProjectSessions({ conversations, projectId, onNavigate, fit = false }: 
  * Les entrées du `⋯` d'un projet que l'on possède, les mêmes dans l'arbre et sur la ligne
  * du mode projet : ses onglets, toutes ses sessions, ses réglages, le renommer.
  */
-function ProjectMenuEntries({ project, onNavigate, onRename }: {
+function ProjectMenuEntries({ project, onNavigate }: {
   project: ProjectDto
   onNavigate: () => void
-  onRename: () => void
+  /** PROTOTYPE (#352) : le renommage a quitté le menu ; gardé pour ne pas toucher aux appelants. */
+  onRename?: () => void
 }) {
   const t = useTranslate()
   const navigate = useNavigate()
   const go = (path: string) => { onNavigate(); navigate(path) }
   return (
     <>
-      {/* Les onglets dans l'ordre de la rangée, et seulement ici : la colonne n'a pas la
-          rangée sous les yeux, donc le menu est le seul chemin direct vers un onglet
-          sans passer par l'Aperçu. Plus de couleur : elle vit dans Réglages › Général. */}
-      {/* PROTOTYPE (#352) : les onglets Aperçu, Travail, Tableau et Jalons n'existent plus ;
-          le projet est sa page de cartes, avec Actions et Réglages. */}
+      {/* PROTOTYPE (#352) : deux entrées. Les onglets disparus ne sont plus là ; « Toutes
+          les sessions » a déjà sa ligne au bout de la liste, et le renommage vit dans
+          les réglages, avec le reste de l'identité du projet. */}
       <MenuItem icon={<Zap size={14} />} onSelect={() => go(`/cartes/${project.id}/actions`)}>
         Actions
       </MenuItem>
-      <MenuItem icon={<MessagesSquare size={14} />} onSelect={() => go(`/sessions?projet=${project.id}`)}>
-        {t('shell.sessions.all.project')}
-      </MenuItem>
-      <MenuSeparator />
       <MenuItem icon={<Settings size={14} />} onSelect={() => go(`/cartes/${project.id}/reglages`)}>
         {t('shell.project.settings')}
-      </MenuItem>
-      <MenuItem icon={<Pencil size={14} />} onSelect={onRename}>
-        {t('shell.rename')}
       </MenuItem>
     </>
   )
