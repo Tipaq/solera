@@ -1028,8 +1028,9 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
               {conversation.projectId === null ? null : (
                 <span
                   className={cx(
-                    'hidden shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5',
-                    'text-micro text-ink-soft @min-[44rem]/thread:flex',
+                    // PROTOTYPE (#352) : du texte, pas une pastille ; un point le sépare du projet.
+                    'hidden shrink-0 items-center gap-1 text-xs text-ink-faint @min-[44rem]/thread:flex',
+                    "before:mr-0.5 before:content-['·']",
                   )}
                   title={
                     worktree
@@ -1052,6 +1053,7 @@ export function ConversationPage({ conversationId: embedded }: { conversationId?
                 environment={conversation.environment}
                 to={environmentServicesPath(conversation.environment, conversation)}
                 className="hidden @min-[44rem]/thread:flex"
+                inline
               />
             </div>
             <p className="truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>

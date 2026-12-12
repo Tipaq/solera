@@ -92,7 +92,10 @@ export function EnvironmentPill({
   environment,
   to,
   className = 'flex',
+  inline = false,
 }: {
+  /** PROTOTYPE (#352) : en texte sur la ligne du projet, sans fond de pastille. */
+  inline?: boolean
   environment: ExecutionEnvironment
   to?: string | null
   /** Porte l'affichage : `flex`, ou masquée sous une largeur. */
@@ -101,7 +104,7 @@ export function EnvironmentPill({
   const t = useTranslate()
   const label = t(labelKey(environment))
   const classes = cx(
-    'shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5 text-micro text-ink-soft',
+    inline ? "shrink-0 items-center gap-1 text-xs text-ink-faint before:mr-0.5 before:content-['·']" : 'shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5 text-micro text-ink-soft',
     to && 'hover:text-accent',
     className,
   )
