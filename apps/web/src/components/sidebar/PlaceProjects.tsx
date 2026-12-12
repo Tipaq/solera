@@ -29,12 +29,13 @@ import {
   Settings,
   SquareTerminal,
   Users,
+  ChevronDown,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useMatch, useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
 import { useOpenConversationId } from '../../lib/conversation-route'
-import { currentProjectFocus, setProjectFocus, useProjectFocus } from '../../lib/display-settings'
+import { currentProjectFocus, setProjectFocus, useProjectFocus, useSessionLimit } from '../../lib/display-settings'
 import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { NO_PROJECT } from '../../lib/sessions-view'
@@ -536,18 +537,24 @@ function ProjectGroup({
  * fois déplié, et ce que montre le mode projet sous sa ligne.
  */
 /** PROTOTYPE JETABLE (#352) : sous un projet, ses sessions ou ses cartes, selon la bascule. */
-function ProjectBody({ project, conversations, onNavigate }: { project: ProjectDto; conversations: ConversationDto[]; onNavigate: () => void }) {
+function ProjectBody({ project, conversations, onNavigate, fit = false }: { project: ProjectDto; conversations: ConversationDto[]; onNavigate: () => void; fit?: boolean }) {
   const [arrange] = useSidebarArrange()
   return arrange === 'cards'
     ? <ProjectCardTree project={project} conversations={conversations} onNavigate={onNavigate} />
-    : <ProjectSessions conversations={conversations} projectId={project.id} onNavigate={onNavigate} />
+    : <ProjectSessions conversations={conversations} projectId={project.id} onNavigate={onNavigate} fit={fit} />
 }
 
-function ProjectSessions({ conversations, projectId, onNavigate }: {
+/** L'aperçu d'un projet dans l'arbre, et ce qu'ajoute « Voir plus ». */
+const PREVIEW = 5
+const MORE = 10
+
+function ProjectSessions({ conversations, projectId, onNavigate, fit = false }: {
   conversations: ConversationDto[]
   /** `null` : les fils libres. */
   projectId: string | null
   onNavigate: () => void
+  /** PROTOTYPE (#352) : seul le mode un projet s'ajuste à la hauteur ; l'arbre montre un aperçu. */
+  fit?: boolean
 }) {
   const t = useTranslate()
   const openConversationId = useOpenConversationId()
@@ -573,7 +580,18 @@ function ProjectSessions({ conversations, projectId, onNavigate }: {
   // Le total que compte la ligne de fin, archivées comprises : c'est ce que montre la page.
   const total = useMemo(() => conversations.filter((entry) => !entry.scheduleId).length, [conversations])
   // Le réglage « Sessions dans la sidebar » : ajusté à la hauteur, ou 10 / 20 / 50.
-  const visible = cutToBudget(sessions, useSessionBudget(), openConversationId)
+  const measured = useSessionBudget()
+  const limit = useSessionLimit()
+  /*
+    PROTOTYPE (#352) — dans l'arbre, « Ajuster à la hauteur » partageait la colonne entre
+    tous les projets dépliés ; à huit, leurs lignes fixes la remplissaient seules et
+    chaque projet tombait à zéro session. L'arbre montre donc un aperçu, comme le font
+    GitHub ou Notion : l'ouverte et celles qui attendent toujours, puis les plus récentes
+    jusqu'à PREVIEW, et « Voir plus » déplie sur place. L'ajustement reste au mode un projet.
+  */
+  const [extra, setExtra] = useState(0)
+  const budget = fit ? measured : (limit === 'fit' ? PREVIEW : limit) + extra
+  const visible = cutToBudget(sessions, budget, openConversationId)
 
   return (
     <>
@@ -585,13 +603,20 @@ function ProjectSessions({ conversations, projectId, onNavigate }: {
       {sessions.length === 0 ? (
         <EmptyLine className="px-2.5 py-1">{t('shell.conversations.empty')}</EmptyLine>
       ) : (
-        <ul data-session-list data-cut={visible.length < sessions.length}>
+        <ul data-session-list={fit ? '' : undefined} data-cut={fit ? visible.length < sessions.length : undefined}>
           {visible.map((conversation) => (
             <ConversationLine key={conversation.id} conversation={conversation} onNavigate={onNavigate} />
           ))}
         </ul>
       )}
 
+      {!fit && visible.length < sessions.length ? (
+        <button type="button" onClick={() => setExtra((value) => value + MORE)} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-xs text-ink-faint transition-colors hover:bg-accent-wash/60 hover:text-ink pointer-coarse:h-11">
+          <span className="flex w-4 shrink-0 justify-center"><ChevronDown size={14} /></span>
+          <span className="min-w-0 flex-1 truncate">Voir plus</span>
+          <span className="shrink-0 tabular-nums">{Math.min(MORE, sessions.length - visible.length)}</span>
+        </button>
+      ) : null}
       {/* Une seule ligne de fin : « N autres sessions… » et la section des archivées
           disaient la même chose que la page des sessions, qui montre aussi les archivées. */}
       {total > visible.length ? (
@@ -812,7 +837,7 @@ function FocusedProject({ project, projects, conversations, onNavigate }: {
         </Menu>
       </div>
 
-      {project ? <ProjectBody project={project} conversations={mine} onNavigate={onNavigate} /> : <ProjectSessions conversations={mine} projectId={null} onNavigate={onNavigate} />}
+      {project ? <ProjectBody project={project} conversations={mine} onNavigate={onNavigate} fit /> : <ProjectSessions conversations={mine} projectId={null} onNavigate={onNavigate} fit />}
     </div>
   )
 }
