@@ -286,21 +286,24 @@ function Edges({
       .filter((link) => position.has(link.id))
       .map((link) => ({ from: link.id, to: card.id, done: link.column === 'done' })),
   ))
-  // Les voies d'un couloir : une par source qui y passe, rangées de haut en bas comme leurs
-  // sources, pour que les traits ne se croisent pas dans le couloir.
+  // Les voies d'un couloir : une par cible. Tout ce qui arrive à une même carte s'y réunit
+  // et n'y entre que par une flèche ; les voies se rangent comme leurs cibles, et restent
+  // à distance de la carte pour que le dernier trait porte sa pointe.
   const lanes = new Map<string, number>()
   const byCorridor = new Map<number, string[]>()
   for (const edge of edges) {
     const bx = position.get(edge.to)!.x
     const list = byCorridor.get(bx) ?? byCorridor.set(bx, []).get(bx)!
-    if (!list.includes(edge.from)) list.push(edge.from)
+    if (!list.includes(edge.to)) list.push(edge.to)
   }
-  for (const [bx, sources] of byCorridor) {
-    sources.sort((p, q) => position.get(p)!.y - position.get(q)!.y)
-    const step = (GAP - 16) / Math.max(1, sources.length - 1)
-    sources.forEach((id, index) => lanes.set(`${id}@${bx}`, sources.length === 1 ? bx - GAP / 2 : bx - GAP + 8 + index * step))
+  const first = 10
+  const last = 22
+  for (const [bx, targets] of byCorridor) {
+    targets.sort((p, q) => position.get(p)!.y - position.get(q)!.y)
+    const span = GAP - first - last
+    targets.forEach((id, index) => lanes.set(id, targets.length === 1 ? bx - GAP / 2 : bx - GAP + first + (index * span) / (targets.length - 1)))
   }
-  const laneOf = (from: string, bx: number) => lanes.get(`${from}@${bx}`) ?? bx - GAP / 2
+  const laneOf = (to: string, bx: number) => lanes.get(to) ?? bx - GAP / 2
   return (
     <svg aria-hidden className="pointer-events-none absolute top-0 left-0 overflow-visible" width={width} height={height}>
       {/* Une pointe par teinte : un marqueur ne prend pas la couleur du trait qui le porte. */}
@@ -326,12 +329,11 @@ function Edges({
           const top = Math.min(a.y, b.y) - 8
           d = `M ${x1} ${a.y} V ${top} H ${x2} V ${b.y - 2}`
         } else {
-          // Coudes à angle droit dans le couloir avant la cible, comme avant ; mais chaque
-          // source y a sa propre voie (PROTOTYPE #352) : deux sources ne partagent plus le
-          // même trait vertical, et l'on suit chaque lien d'un bout à l'autre.
+          // Coudes à angle droit dans le couloir avant la cible ; chaque cible y a sa voie
+          // (PROTOTYPE #352), où se réunissent les liens qui y vont.
           const x1 = a.x + column
           const x2 = b.x - 3
-          const mid = laneOf(from, b.x)
+          const mid = laneOf(to, b.x)
           if (Math.abs(y2 - y1) < 1) d = `M ${x1} ${y1} H ${x2}`
           else {
             const dir = y2 > y1 ? 1 : -1
