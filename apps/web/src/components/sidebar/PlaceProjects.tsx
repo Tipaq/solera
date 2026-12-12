@@ -30,6 +30,7 @@ import {
   SquareTerminal,
   Users,
   ChevronDown,
+  Zap,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useMatch, useNavigate } from 'react-router-dom'
@@ -40,7 +41,6 @@ import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate } from '../../lib/i18n'
 import { NO_PROJECT } from '../../lib/sessions-view'
 import { cutToBudget } from '../../lib/sidebar-budget'
-import { PROJECT_TABS } from '../../lib/project-tabs'
 import { useUpdateProject } from '../../lib/projects'
 import { useLiveConversations } from '../../lib/activity'
 import { useHasUnread } from '../../lib/reads'
@@ -648,16 +648,16 @@ function ProjectMenuEntries({ project, onNavigate, onRename }: {
       {/* Les onglets dans l'ordre de la rangée, et seulement ici : la colonne n'a pas la
           rangée sous les yeux, donc le menu est le seul chemin direct vers un onglet
           sans passer par l'Aperçu. Plus de couleur : elle vit dans Réglages › Général. */}
-      {PROJECT_TABS.map((tab) => (
-        <MenuItem key={tab.key} icon={<tab.icon size={14} />} onSelect={() => go(`/p/${project.id}${tab.path}`)}>
-          {t(tab.label)}
-        </MenuItem>
-      ))}
+      {/* PROTOTYPE (#352) : les onglets Aperçu, Travail, Tableau et Jalons n'existent plus ;
+          le projet est sa page de cartes, avec Actions et Réglages. */}
+      <MenuItem icon={<Zap size={14} />} onSelect={() => go(`/cartes/${project.id}/actions`)}>
+        Actions
+      </MenuItem>
       <MenuItem icon={<MessagesSquare size={14} />} onSelect={() => go(`/sessions?projet=${project.id}`)}>
         {t('shell.sessions.all.project')}
       </MenuItem>
       <MenuSeparator />
-      <MenuItem icon={<Settings size={14} />} onSelect={() => go(`/p/${project.id}/settings`)}>
+      <MenuItem icon={<Settings size={14} />} onSelect={() => go(`/cartes/${project.id}/reglages`)}>
         {t('shell.project.settings')}
       </MenuItem>
       <MenuItem icon={<Pencil size={14} />} onSelect={onRename}>
