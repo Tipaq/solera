@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowUpRight, Check, FileText, Layers, ChevronDown, Eye, GitMerge, Plus, RotateCcw, Settings, Zap, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button, EmptyLine, IconButton, Menu, MenuItem, ProgressRing, cx } from '@solera/ui'
 import { HeaderBand } from '../../components/HeaderBand'
@@ -793,6 +793,23 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
       <ArrowLeft size={15} />
     </Link>
   )
+  /*
+    Pas de flèche retour : on arrive ici presque toujours par la colonne, et « revenir »
+    ne voulait rien dire. Au-dessus du titre, comme dans l'en-tête d'une conversation, le
+    projet puis les cartes parentes : chacun ramène à sa page.
+  */
+  const breadcrumb = (
+    <span className="flex min-w-0 items-center gap-1 text-xs text-ink-soft">
+      {trail.map((step, index) => (
+        <Fragment key={step.key}>
+          {index > 0 ? <ChevronRight size={11} className="shrink-0 text-ink-faint" aria-hidden /> : null}
+          <Link to={viewOf(step)} className={cx('truncate rounded-sm hover:text-ink hover:underline', index === 0 ? 'shrink-0' : 'min-w-0')}>
+            {step.card ? <><span className="text-ink-faint tabular-nums">#{step.card.number}</span> {step.title}</> : step.project.name}
+          </Link>
+        </Fragment>
+      ))}
+    </span>
+  )
   const titleView = titleDraft !== null ? (
     <input
       autoFocus
@@ -1070,7 +1087,10 @@ function CardPage({ node, data }: { node: TaskNode; data: Data }) {
   const shellHeader = (
     <div className="flex flex-col">
       <HeaderBand gutter="place">
-        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">{backArrow}{titleView}<StateChip state={node.state} />{reviewAction}</h1>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {breadcrumb}
+          <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}<StateChip state={node.state} />{reviewAction}</h1>
+        </div>
         {actions}
       </HeaderBand>
     </div>
