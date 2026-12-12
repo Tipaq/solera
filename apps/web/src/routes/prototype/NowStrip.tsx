@@ -1,10 +1,9 @@
-import { ChevronDown, ChevronRight, GitBranch, GitPullRequest } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, GitBranch } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import type { ConversationStatus, ProjectDto, WorktreeStatusDto } from '@solera/protocol'
 import { cx } from '@solera/ui'
 import { AgentIcon } from '../../components/AgentIcon'
-import { SessionStateDot } from '../../components/sessions/SessionState'
 import type { StatusOf } from '../../lib/card-state'
 import { useAllConversations } from '../../lib/conversations'
 import { conversationPath } from '../../lib/conversation-route'
@@ -12,125 +11,112 @@ import { usePortfolioPullRequests } from '../../lib/pull-requests'
 import { useWorktreeStatuses } from '../../lib/worktrees'
 
 /*
- * PROTOTYPE JETABLE (#352) — « En ce moment », en tête de la page projet : ce que la vue
- * par cartes ne montre pas, et seulement ce qui demande un regard. Les sessions qui
- * travaillent, t'attendent ou sont en erreur, avec ou sans carte ; les worktrees à
- * surveiller (du travail non commité sans session vivante, une PR ouverte, des commits
- * sans PR, un conflit). Rien à signaler : la bande disparaît. À l'essai, pour savoir si
- * c'est un besoin.
+ * PROTOTYPE JETABLE (#352) — « Hors cartes » : ce que la liste des cartes ne montre pas.
+ * Une session ou un worktree rattaché à une carte se lit sur la ligne de sa carte ; ici ne
+ * reste que ce qui n'en a pas : les sessions vivantes sans carte, et les worktrees sans
+ * carte qui demandent un regard (une PR, du travail laissé sans session). Un groupe comme
+ * les autres, au gabarit des lignes de carte ; un clic reste dans Solera (la session), la
+ * PR ne s'ouvre que par sa petite flèche.
  */
 
 const LIVE: ConversationStatus[] = ['running', 'awaiting_input', 'error']
 const PR_TEXT = { draft: 'PR brouillon', checks: 'PR, checks en cours', failing: 'PR en échec', ready: 'PR prête', merged: 'PR fusionnée' } as const
 
+interface Row { key: string; icon: React.ReactNode; title: string; mono?: boolean; status: string; tone: string; edge: string; to?: string; pr?: string }
+
 export function NowStrip({ project, statusOf }: { project: ProjectDto; statusOf: StatusOf }) {
-  const [open, setOpen] = useState(true)
+  const navigate = useNavigate()
   const { data: conversations } = useAllConversations()
   const { data: worktreeList } = useWorktreeStatuses(project.git !== null ? project.id : undefined)
   const { data: prs } = usePortfolioPullRequests(true)
   const pullRequests = prs?.projects[project.id]?.available ? prs.projects[project.id]!.pullRequests : []
 
   const mine = (conversations ?? []).filter((entry) => entry.projectId === project.id && !entry.archivedAt && !entry.scheduleId)
+  const liveIds = new Set(mine.filter((entry) => LIVE.includes(statusOf(entry))).map((entry) => entry.id))
   const rank = (status: ConversationStatus) => (status === 'awaiting_input' ? 0 : status === 'error' ? 1 : 2)
-  const live = mine
-    .filter((entry) => LIVE.includes(statusOf(entry)))
+
+  const sessions: Row[] = mine
+    .filter((entry) => entry.card === null && liveIds.has(entry.id))
     .sort((a, b) => rank(statusOf(a)) - rank(statusOf(b)) || b.updatedAt - a.updatedAt)
-  const liveIds = new Set(live.map((entry) => entry.id))
+    .map((entry) => {
+      const status = statusOf(entry)
+      return {
+        key: entry.id,
+        icon: <AgentIcon agent={entry.agent} size={14} decorative />,
+        title: entry.title,
+        status: status === 'awaiting_input' ? 't’attend' : status === 'error' ? 'session en erreur' : 'travaille',
+        tone: status === 'awaiting_input' ? 'text-caution' : status === 'error' ? 'text-critical' : 'text-accent',
+        edge: status === 'awaiting_input' ? 'border-l-[3px] border-l-caution' : status === 'error' ? 'border-l-[3px] border-l-critical' : 'border-l-[3px] border-l-accent',
+        to: conversationPath({ id: entry.id, projectId: project.id }),
+      }
+    })
 
-  /** Ce qu'un worktree a à dire, ou null s'il n'y a rien à surveiller. */
-  const noteOf = (tree: WorktreeStatusDto): { text: string; tone: string; pr?: string } | null => {
+  const treeRow = (tree: WorktreeStatusDto): Row | null => {
+    if (tree.card) return null
     const pr = tree.branch ? pullRequests.find((entry) => entry.branch === tree.branch && entry.state !== 'merged') : undefined
-    if (tree.conflicts) return { text: 'conflit avec la base', tone: 'text-critical' }
-    if (pr) return { text: `${PR_TEXT[pr.state]} #${pr.number}`, tone: pr.state === 'failing' ? 'text-critical' : pr.state === 'ready' ? 'text-positive' : 'text-ink-soft', pr: pr.url }
     const working = tree.conversations.some((link) => liveIds.has(link.id))
-    if (tree.state === 'dirty' && !working) return { text: `${tree.modified + tree.untracked} fichier${tree.modified + tree.untracked > 1 ? 's' : ''} non commité${tree.modified + tree.untracked > 1 ? 's' : ''}, aucune session`, tone: 'text-caution' }
-    if (tree.state === 'unmerged' && !working) return { text: `${tree.ahead} commit${tree.ahead > 1 ? 's' : ''} sans PR`, tone: 'text-ink-soft' }
-    return null
+    const files = tree.modified + tree.untracked
+    const status = pr
+      ? `${PR_TEXT[pr.state]} #${pr.number}`
+      : tree.state === 'dirty' && !working
+        ? `${files} fichier${files > 1 ? 's' : ''} non commité${files > 1 ? 's' : ''}, aucune session`
+        : tree.state === 'unmerged' && !working
+          ? `${tree.ahead} commit${tree.ahead > 1 ? 's' : ''} sans PR`
+          : null
+    if (!status) return null
+    const session = tree.conversations[0]
+    return {
+      key: tree.path,
+      icon: <GitBranch size={14} />,
+      title: tree.branch ?? tree.name,
+      mono: true,
+      status,
+      tone: pr?.state === 'failing' ? 'text-critical' : pr?.state === 'ready' ? 'text-positive' : 'text-ink-soft',
+      edge: pr?.state === 'failing' ? 'border-l-[3px] border-l-critical' : '',
+      to: session ? conversationPath({ id: session.id, projectId: project.id }) : undefined,
+      pr: pr?.url,
+    }
   }
-  const noted = (worktreeList?.worktrees ?? []).flatMap((tree) => {
-    const note = noteOf(tree)
-    return note ? [{ tree, note }] : []
+  const trees = (worktreeList?.worktrees ?? []).flatMap((tree) => {
+    const row = treeRow(tree)
+    return row ? [row] : []
   })
-  /*
-    Une bande, pas une liste : une ligne par chose qui compte (PR, conflit), et les arbres
-    simplement laissés en plan réunis en une ligne qu'on déplie. Sans quoi un projet aux
-    cinquante worktrees oubliés remplissait la page.
-  */
-  const quiet = noted.filter(({ note }) => !note.pr && note.tone !== 'text-critical')
-  const trees = noted.filter((entry) => !quiet.includes(entry))
-  const [showQuiet, setShowQuiet] = useState(false)
-
-  if (live.length === 0 && noted.length === 0) return null
-  const waiting = live.filter((entry) => statusOf(entry) === 'awaiting_input').length
+  const rows = [...sessions, ...trees]
+  // Ouvert d'office seulement si une session tourne ou attend : des arbres seuls peuvent attendre.
+  const [open, setOpen] = useState<boolean | null>(null)
+  const shown = open ?? sessions.length > 0
+  if (rows.length === 0) return null
 
   return (
-    <section className="flex flex-col gap-1.5">
-      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 self-start text-xs font-medium text-ink-soft hover:text-ink">
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        En ce moment
-        <span className="font-normal text-ink-faint">
-          {[live.length && `${live.length} session${live.length > 1 ? 's' : ''}${waiting ? `, dont ${waiting} t'attend${waiting > 1 ? 'ent' : ''}` : ''}`, noted.length && `${noted.length} worktree${noted.length > 1 ? 's' : ''} à surveiller`].filter(Boolean).join(' · ')}
-        </span>
+    <div className="flex flex-col gap-1.5">
+      <button type="button" onClick={() => setOpen(!shown)} className="flex items-center gap-1.5 self-start text-xs font-medium text-ink-soft hover:text-ink">
+        {shown ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        Hors cartes <span className="tabular-nums text-ink-faint">{rows.length}</span>
       </button>
-      {open ? (
-        <div className="grid gap-x-6 gap-y-0.5 rounded-lg border border-line bg-canvas px-2 py-1.5 lg:grid-cols-2">
-          {live.length ? (
-            <ul className="flex min-w-0 flex-col">
-              {live.map((entry) => {
-                const status = statusOf(entry)
-                return (
-                  <li key={entry.id}>
-                    <Link to={conversationPath({ id: entry.id, projectId: project.id })} className="flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm hover:bg-accent-wash/60">
-                      <SessionStateDot state={status === 'awaiting_input' ? 'awaiting' : status === 'error' ? 'broken' : 'working'} labelled={false} />
-                      <AgentIcon agent={entry.agent} size={12} decorative />
-                      <span className="min-w-0 flex-1 truncate text-ink">{entry.title}</span>
-                      {entry.card ? <span className="shrink-0 text-xs text-ink-faint tabular-nums">#{entry.card.number}</span> : <span className="shrink-0 text-xs text-ink-faint">sans carte</span>}
-                      <span className={cx('shrink-0 text-xs', status === 'awaiting_input' ? 'text-caution' : status === 'error' ? 'text-critical' : 'text-accent')}>
-                        {status === 'awaiting_input' ? 't’attend' : status === 'error' ? 'en erreur' : 'travaille'}
-                      </span>
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          ) : null}
-          {noted.length ? (
-            <ul className="flex min-w-0 flex-col">
-              {(showQuiet ? [...trees, ...quiet] : trees).map(({ tree, note }) => {
-                const session = tree.conversations[0]
-                const row = (
-                  <>
-                    {note.pr ? <GitPullRequest size={13} className="shrink-0 text-ink-faint" /> : <GitBranch size={13} className="shrink-0 text-ink-faint" />}
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink">{tree.branch ?? tree.name}</span>
-                    {tree.card ? <span className="shrink-0 text-xs text-ink-faint tabular-nums">#{tree.card.number}</span> : null}
-                    <span className={cx('shrink-0 text-xs', note.tone)}>{note.text}</span>
-                  </>
-                )
-                const className = 'flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 hover:bg-accent-wash/60'
-                return (
-                  <li key={tree.path}>
-                    {note.pr ? (
-                      <a href={note.pr} target="_blank" rel="noreferrer" className={className}>{row}</a>
-                    ) : session ? (
-                      <Link to={conversationPath({ id: session.id, projectId: project.id })} className={className}>{row}</Link>
-                    ) : (
-                      <div className={className}>{row}</div>
-                    )}
-                  </li>
-                )
-              })}
-              {quiet.length ? (
-                <li>
-                  <button type="button" onClick={() => setShowQuiet(!showQuiet)} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-xs text-ink-soft hover:bg-accent-wash/60 hover:text-ink">
-                    {showQuiet ? <ChevronDown size={13} className="shrink-0 text-ink-faint" /> : <ChevronRight size={13} className="shrink-0 text-ink-faint" />}
-                    <span className="truncate">{showQuiet ? 'Replier' : `${quiet.length} worktree${quiet.length > 1 ? 's' : ''} laissé${quiet.length > 1 ? 's' : ''} en plan (modifications ou commits, aucune session)`}</span>
-                  </button>
-                </li>
+      {shown ? (
+        <div className="flex flex-col gap-1.5">
+          {rows.map((row) => (
+            <div
+              key={row.key}
+              role={row.to ? 'button' : undefined}
+              tabIndex={row.to ? 0 : undefined}
+              onClick={() => row.to && navigate(row.to)}
+              className={cx('flex min-w-0 items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 pl-[34px] transition', row.edge, row.to && 'cursor-pointer hover:bg-accent-wash/50')}
+            >
+              <span className="flex size-5 shrink-0 items-center justify-center text-ink-faint">{row.icon}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className={cx('truncate text-sm font-medium text-ink', row.mono && 'font-mono text-[13px] font-normal')}>{row.title}</span>
+                <span className={cx('truncate text-xs', row.tone)}>{row.status}</span>
+              </span>
+              {row.pr ? (
+                <a href={row.pr} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()} title="Ouvrir la PR sur GitHub" className="flex size-6 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-surface-high hover:text-ink">
+                  <ArrowUpRight size={13} />
+                </a>
               ) : null}
-            </ul>
-          ) : null}
+            </div>
+          ))}
         </div>
       ) : null}
-    </section>
+    </div>
   )
 }

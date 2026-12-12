@@ -510,7 +510,9 @@ function useStatusOf(data: Data) {
     }
     if (node.state === 'done') return { tone: 'text-positive', text: node.pr?.state === 'merged' ? `terminée · PR #${node.pr.number} fusionnée` : 'terminée', action: null }
     if (node.waitingOn.length) return { tone: 'text-ink-faint', text: `attend ${node.waitingOn.map((link) => `#${link.number}`).join(', ')}`, action: null }
-    if (node.pr?.state === 'ready') return { tone: 'text-positive', text: `PR #${node.pr.number} prête`, action: { label: 'Fusionner', run: () => window.open(node.pr!.url, '_blank') } }
+    // Ce que disait la bande « En ce moment » pour les arbres d'une carte : sur sa ligne.
+    if (node.pr?.state === 'failing') return { tone: 'text-critical', text: `PR #${node.pr.number} en échec`, action: { label: 'Ouvrir', run: () => navigate(viewOf(node)) } }
+    if (node.pr?.state === 'ready') return { tone: 'text-positive', text: `PR #${node.pr.number} prête`, action: { label: 'Voir', run: () => navigate(viewOf(node)) } }
     if (node.state === 'review') return { tone: 'text-accent', text: 'à vérifier', action: null }
     if (node.children.length) return { tone: 'text-ink-faint', text: `${node.done}/${node.total} sous-cartes finies`, action: null }
     if (node.state === 'todo' && !session) return { tone: 'text-ink-soft', text: 'prête à partir', action: { label: 'Lancer', run: () => navigate(newSessionHref(node.project.id, { card: node.card!.id })) } }
