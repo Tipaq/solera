@@ -3,13 +3,14 @@ import { join, relative, isAbsolute } from 'node:path'
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { appSettings, conversations, permissionRequests, sessionMessages, worktrees, type Db, type ProjectRow } from '@solera/db'
 import type { WorktreeKeepReason, WorktreeState, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
-import { SOLERA_WORKTREE_LOCK, worktreeLock } from '../git.js'
+import { SOLERA_WORKTREE_LOCK, finishInterruptedRemovals, worktreeLock } from '../git.js'
 import { git, gitLine } from '../git/exec.js'
 import { serverLog } from '../logger.js'
 import { pendingRequests } from '../sessions/request-lifecycle.js'
 import { HttpError } from '../http/errors.js'
 import type { WorktreeCleanup } from './cleanup.js'
 import type { WorktreeStatusService } from './status-service.js'
+import { markWorktreeGone } from './gone.js'
 
 /**
  * Un arbre où rien n'a bougé depuis moins que ce délai reste : celui qu'on vient d'ouvrir
@@ -98,7 +99,22 @@ export function watchMergedWorktrees(
 ): void {
   const inFlight = new Set<string>()
   const since = releaseSince(db, Date.now())
+  // Un retrait à la fois, tous projets confondus : lancés ensemble, trente effacements
+  // de `node_modules` se partagent le disque et dépassent chacun leur délai (#434).
+  let queue: Promise<void> = Promise.resolve()
+  const enqueue = (key: string, task: () => Promise<void>): void => {
+    if (inFlight.has(key)) return
+    inFlight.add(key)
+    queue = queue.then(task).catch(() => undefined).finally(() => inFlight.delete(key))
+  }
+  // Un retrait coupé dans ce daemon est fini sur place (`removeWorktree`) : seuls ceux
+  // d'un daemon arrêté en route restent, à voir une fois par projet au démarrage.
+  const checked = new Set<string>()
   status.onComputed((project, list) => {
+    if (!checked.has(project.id)) {
+      checked.add(project.id)
+      enqueue(`finish:${project.id}`, () => finishRemovals(db, status, project))
+    }
     const candidates = releaseCandidates(db, list, { root: worktreesRoot, since, now: Date.now() })
     // Un arbre qui n'est plus candidat (modifié depuis, par exemple) n'a plus rien à dire.
     const considered = new Set(candidates.map((entry) => entry.tree.path))
@@ -108,11 +124,29 @@ export function watchMergedWorktrees(
         hold(holds, tree, reasons)
         continue
       }
-      if (inFlight.has(tree.path)) continue
-      inFlight.add(tree.path)
-      void release(cleanup, project, tree, list.base!, guards, holds).finally(() => inFlight.delete(tree.path))
+      enqueue(tree.path, () => release(cleanup, project, tree, list.base!, guards, holds))
     }
   })
+}
+
+/**
+ * Finit les retraits qu'un daemon arrêté en route a laissés à moitié (#434), et marque
+ * leurs arbres disparus : à moitié effacés, ils paraîtraient modifiés et resteraient.
+ * Leur branche reste, faute de savoir si le retrait devait l'emporter.
+ */
+async function finishRemovals(db: Db, status: WorktreeStatusService, project: ProjectRow): Promise<void> {
+  const finished = await finishInterruptedRemovals(project.workspacePath)
+  if (finished.length === 0) return
+  for (const path of finished) {
+    const rows = db
+      .select({ id: worktrees.id, name: worktrees.name })
+      .from(worktrees)
+      .where(and(eq(worktrees.projectId, project.id), eq(worktrees.path, path), isNull(worktrees.removedAt)))
+      .all()
+    for (const row of rows) markWorktreeGone(db, row.id)
+    serverLog().info(`worktrees : retrait interrompu de ${rows[0]?.name ?? path} fini.`)
+  }
+  status.forget(project.id)
 }
 
 function hold(holds: ReleaseHolds, tree: WorktreeStatusDto, reasons: WorktreeKeepReason[], detail = ''): void {
