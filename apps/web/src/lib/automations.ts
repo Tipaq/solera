@@ -16,27 +16,6 @@ import { formatAge, formatDateTime } from './format'
 import type { MessageKey, Translate } from './i18n'
 import type { ScheduleInput, ScheduleTarget } from './schedules'
 
-/**
- * Une **action** = **Quoi** × **Quand**, un seul objet pour les actions de projet et les
- * tâches planifiées (`actions.md` §1.A).
- *
- * - Quoi : une *commande* (tâche qui se termine, ou service qui tourne, `ProjectActionDto`)
- *   ou un *agent* (un prompt confié à un CLI, `ScheduledTaskDto`).
- * - Quand : *à la demande* (un clic, ou un agent par `run_action`) et/ou *planifiée*.
- *
- * Le serveur les garde dans deux tables : ce module les lit en un seul format, et dit
- * leur état. Pur : le texte passe par le `t` que l'appelant fournit, l'heure par `now`.
- * `lib/automations-query.ts` l'alimente des requêtes ; les tests le lisent seul.
- *
- * Ce que le serveur ne donne pas encore (les passages d'une commande, sa cadence, « à la
- * demande » d'une tâche, une tâche sans cadence) est lu quand il est là, et vaut sinon ce
- * que le serveur fait aujourd'hui : rien n'est simulé.
- */
-
-const MIN = 60_000
-const HOUR = 60 * MIN
-const DAY = 24 * HOUR
-
 export type { Translate } from './i18n'
 
 export type What = 'command' | 'agent'
@@ -290,15 +269,6 @@ export const VERDICT_FILL: Record<VerdictTone, string> = {
   caution: 'bg-caution',
   critical: 'bg-critical',
 }
-
-/** Le coût d'un passage ou d'une période, en dollars ; « — » quand on ne le connaît pas. */
-export function formatCost(usd: number | null, t: Translate, locale: string): string {
-  if (usd === null) return '—'
-  const format = (value: number) =>
-    new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol' }).format(value)
-  return usd > 0 && usd < 0.01 ? t('automation.cost.under', { amount: format(0.01) }) : format(usd)
-}
-
 
 /* ------------------------------------------------------------------ nature, quand */
 
@@ -567,64 +537,6 @@ export const picksTree = (item: Automation): boolean => item.what === 'command'
 /** Les arbres que « Lancer dans » propose après la racine : ceux qui sont sur le disque, six au plus. */
 export function launchTrees(trees: readonly WorktreeDto[] | undefined): WorktreeDto[] {
   return (trees ?? []).filter((tree) => tree.git !== null).slice(0, 6)
-}
-
-/* ------------------------------------------------------------------ échéance et santé */
-
-export type Due = 'today' | 'week' | 'later' | 'idle'
-
-export const DUES: readonly Due[] = ['today', 'week', 'later', 'idle']
-
-/** Quand elle passe : aujourd'hui (jusqu'à minuit, heure locale), sous 7 jours, plus tard. */
-export function dueOf(item: Automation, now: number): Due {
-  const next = item.schedule?.enabled ? item.schedule.nextRunAt : null
-  if (next === null) return 'idle'
-  const endOfToday = new Date(now)
-  endOfToday.setHours(23, 59, 59, 999)
-  if (next <= endOfToday.getTime()) return 'today'
-  return next <= now + 7 * DAY ? 'week' : 'later'
-}
-
-const nextOf = (item: Automation) => (item.schedule?.enabled ? (item.schedule.nextRunAt ?? Infinity) : Infinity)
-
-/** Le prochain passage le plus proche d'abord ; sans échéance, à la fin. */
-export function byNextRun(a: Automation, b: Automation): number {
-  const left = nextOf(a)
-  const right = nextOf(b)
-  return left === right ? 0 : left < right ? -1 : 1
-}
-
-export interface Health {
-  /** Part des réussites parmi les passages jugés des 30 derniers jours ; null sans aucun. */
-  rate: number | null
-  judged: number
-  /**
-   * Coût des passages d'agent des 30 derniers jours (celui de leurs sessions) ; null pour
-   * une commande, dont la session est celle d'où elle est partie, pas la sienne.
-   */
-  cost30: number | null
-  /** L'échec du dernier passage jugé : son erreur, ou la ligne de sa sortie qui la dit. */
-  lastFailure: { error: string | null; code: number | null } | null
-}
-
-const ERROR_LINE = /error|erreur|no such|failed|échec|exit [1-9]/i
-
-export function healthOf(item: Automation, costOf: (run: UnifiedRun) => number | null, now: number): Health {
-  const recent = item.runs.filter((run) => run.startedAt > now - 30 * DAY)
-  const judged = verdictRuns(recent)
-  const last = verdictRuns(item.runs)[0]
-  return {
-    rate: judged.length ? judged.filter((run) => run.status === 'succeeded').length / judged.length : null,
-    judged: judged.length,
-    cost30: item.what === 'agent' ? recent.reduce((sum, run) => sum + (costOf(run) ?? 0), 0) : null,
-    lastFailure:
-      last && isFailure(last)
-        ? {
-            error: last.error ?? last.excerpt?.split('\n').find((line) => ERROR_LINE.test(line)) ?? null,
-            code: last.exitCode ?? null,
-          }
-        : null,
-  }
 }
 
 /* ------------------------------------------------------------------ brouillons */

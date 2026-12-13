@@ -269,13 +269,3 @@ export function threadState(input: {
 }): ThreadState | null {
   return liveState(input) ?? (input.unread ? 'unread' : null)
 }
-
-const STATE_RANK: Record<ThreadState, number> = { broken: 0, awaiting: 1, working: 2, unread: 3 }
-
-/** Le plus urgent de plusieurs états, pour une ligne qui en résume plusieurs. */
-export function mostUrgent(states: (ThreadState | null)[]): ThreadState | null {
-  return states.reduce<ThreadState | null>(
-    (best, state) => (state && (!best || STATE_RANK[state] < STATE_RANK[best]) ? state : best),
-    null,
-  )
-}

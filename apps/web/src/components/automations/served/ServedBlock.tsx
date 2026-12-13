@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button, cx } from '@solera/ui'
 import { pluralOf, useTranslate } from '../../../lib/i18n'
+import { projectPageHref } from '../../../lib/hrefs'
 import type { ServedTree, ServedVersion } from '../../../lib/served'
 import { ServeIcon, ServeMenu } from './ServeMenu'
 import { CardLabel } from '../../cards/CardLabel'
@@ -11,8 +12,6 @@ export interface ServedBlockTree extends ServedTree {
   card: { number: number; title: string; milestone: { number: number } | null } | null
 }
 
-/** L'arbre dans Travail, choisi dans l'index (`?arbre=`). */
-export const travailTreePath = (projectId: string, key: string) => `/p/${projectId}/travail?arbre=${encodeURIComponent(key)}`
 
 /**
  * « Ce qu'il sert » (SRV-3), dans le détail d'un service en marche : l'arbre (lien vers
@@ -50,7 +49,7 @@ export function ServedBlock<T extends ServedBlockTree>({
         <dd className="min-w-0">
           {tree ? (
             <Link
-              to={travailTreePath(projectId, tree.key)}
+              to={projectPageHref(projectId, 'worktrees')}
               title={t('served.block.openTree', { tree: tree.root ? t('served.block.root') : tree.name })}
               className="inline-flex max-w-full items-center gap-1 text-ink hover:underline"
             >

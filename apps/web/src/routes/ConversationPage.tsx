@@ -82,6 +82,7 @@ import { useChatStream } from '../lib/use-chat-stream'
 import { useGitHead, useWorktrees } from '../lib/worktrees'
 import { PanelToggle, ProjectPanelToggle } from '../components/panel/PanelToggle'
 import { queryKeys } from '../lib/query-keys'
+import { projectPageHref } from '../lib/hrefs'
 
 /** Le passage de relais, chargé à son ouverture (#128) : hors du paquet d'entrée. */
 const HandoffDialog = lazy(() =>
@@ -889,20 +890,6 @@ export function ConversationPage() {
     [stream.hasMore, stream.loadingOlder, loadOlder],
   )
   const sessionTitle = conversation?.title ?? ''
-  const sessionCard = conversation?.card ?? null
-  const contextRatio = stream.state.context?.ratio ?? null
-  const session = useMemo(
-    () => ({
-      title: sessionTitle,
-      card: sessionCard,
-      items: stream.state.items,
-      running: stream.state.turnRunning,
-      activity,
-      model: stream.state.model,
-      contextRatio,
-    }),
-    [sessionTitle, sessionCard, stream.state.items, stream.state.turnRunning, activity, stream.state.model, contextRatio],
-  )
 
   // `config` est nul exactement quand la conversation l'est, mais le typage ne le sait
   // pas : il rejoint la garde plutôt que d'être forcé plus bas.
@@ -1012,7 +999,7 @@ export function ConversationPage() {
                 )
               ) : (
                 <Link
-                  to={`/p/${conversation.projectId}`}
+                  to={projectPageHref(conversation.projectId)}
                   className="block w-fit min-w-0 max-w-full shrink truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   {projects?.find((project) => project.id === conversation.projectId)?.name}
@@ -1518,7 +1505,7 @@ export function ConversationPage() {
             open={panel.open}
             docked={panelLayout.docked}
             canDock={panelLayout.canDock}
-            session={session}
+            sessionTitle={sessionTitle}
             environment={conversation.environment}
           />
         </Suspense>

@@ -5,6 +5,7 @@ import { TooltipProvider, UiLabelsProvider } from '@solera/ui'
 import { App } from './App'
 import { DesktopTitleBar } from './components/DesktopTitleBar'
 import { initLocale, translate } from './lib/i18n'
+import { purgeLegacyStorage } from './lib/legacy-storage'
 import { watchThemeColor } from './lib/theme'
 import './styles/index.css'
 
@@ -22,6 +23,7 @@ const queryClient = new QueryClient({
 const desktopChrome = window.soleraDesktop?.window
 if (desktopChrome) document.documentElement.dataset.desktopChrome = desktopChrome.platform
 watchThemeColor()
+purgeLegacyStorage()
 
 const container = document.getElementById('root')
 if (!container) throw new Error('Élément #root absent du document.')

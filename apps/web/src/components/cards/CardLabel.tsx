@@ -12,7 +12,7 @@ import { cx } from '@solera/ui'
  * L'espace entre numéro et titre reste dans le texte, même en flex où il ne se voit pas :
  * le libellé se lit et se copie « #n titre », pas « #ntitre ».
  *
- * Un libellé seul, sans geste : la référence qui ouvre la fiche, c'est `CardRef`.
+ * Un libellé seul, sans geste.
  */
 export function CardLabel({
   number,

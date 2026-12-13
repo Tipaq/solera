@@ -35,7 +35,8 @@ export interface CardNode extends TaskProgress {
 const EMPTY: Record<TaskState, number> = { todo: 0, clarify: 0, in_progress: 0, review: 0, done: 0 }
 
 function leafState(card: CardDto, running: boolean): TaskState {
-  if (card.column === 'done') return 'done'
+  // Une abandonnée n'est dans l'arbre que gardée par `keep` : close, comme une terminée.
+  if (card.column === 'done' || card.column === 'abandoned') return 'done'
   if (card.column === 'review') return 'review'
   if (card.toClarifySince !== null) return 'clarify'
   if (card.column === 'in_progress' || running) return 'in_progress'
@@ -70,6 +71,12 @@ export function objectiveOf(description: string): string | null {
   return null
 }
 
+/** Une carte par son adresse : son projet et son numéro. */
+export interface CardAddress {
+  projectId: string
+  number: number
+}
+
 export interface TreeInput {
   projects: ProjectDto[]
   cards: PortfolioCard[]
@@ -78,9 +85,12 @@ export interface TreeInput {
   pullRequests: Record<string, ProjectPullRequestDto[]>
   /** Garder les cartes terminées parmi les enfants. */
   showDone: boolean
+  /** Une carte à garder même abandonnée : celle dont on ouvre la page. */
+  keep?: CardAddress | null
 }
 
-export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, showDone }: TreeInput): CardNode[] {
+export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, showDone, keep = null }: TreeInput): CardNode[] {
+  const dropped = (card: PortfolioCard) => card.column === 'abandoned' && !(card.projectId === keep?.projectId && card.number === keep.number)
   const byId = new Map(cards.map((card) => [card.id, card]))
   const now = Date.now()
 
@@ -100,7 +110,7 @@ export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, 
   // Une carte déjà sur le chemin : un cycle de parentes ne descend pas sans fin.
   const path = new Set<string>()
   const nodeOf = (card: PortfolioCard): CardNode | null => {
-    if (card.column === 'abandoned' || path.has(card.id)) return null
+    if (dropped(card) || path.has(card.id)) return null
     path.add(card.id)
     try {
       return nodeOfCard(card)
@@ -111,7 +121,7 @@ export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, 
   const nodeOfCard = (card: PortfolioCard): CardNode | null => {
     const kidsCards = card.children
       .map((link) => byId.get(link.id))
-      .filter((child): child is PortfolioCard => child !== undefined && child.column !== 'abandoned')
+      .filter((child): child is PortfolioCard => child !== undefined && !dropped(child))
     const waves = layersOf(kidsCards)
     const kids = kidsCards
       .map(nodeOf)

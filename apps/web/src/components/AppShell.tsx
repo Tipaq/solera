@@ -53,8 +53,7 @@ export function AppShell() {
   // page — sans cette ligne il aurait deux bandes au téléphone.
   const freeConversationRoute = useMatch('/c/:conversationId')
   const servicesRoute = useMatch('/services')
-  // Les vues d'un projet partagent la bande de `ProjectLayout` : un seul `useMatch`
-  // pour toutes, là où chacune se déclarait avant.
+  // Les anciennes vues d'un projet (`/p/:id/…`), redirigées, et ses brouillons de session.
   const projectRoute = useMatch('/p/:projectId/*')
   const projectRootRoute = useMatch('/p/:projectId')
   // Les pages de lieu portent leur propre segment de bande : sans ces lignes elles en

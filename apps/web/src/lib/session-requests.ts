@@ -30,14 +30,6 @@ export function useSessionRequests(
 }
 
 /**
- * Les mêmes, pour tous les projets visibles et non archivés : l'Activité du
- * portefeuille (#117), d'une requête pour tous.
- */
-export function usePortfolioSessionRequests(live: LiveConversation[]): ReadonlyMap<string, SessionRequest> {
-  return useRequests(null, live)
-}
-
-/**
  * Les demandes du CLI ouvertes sous `path` : un projet, tous les projets visibles, ou
  * les fils du compte. Elles se relisent quand un fil change d'état ou qu'un événement
  * notable s'y écrit : une demande ouverte en est un, et sa réponse fait repartir le tour.

@@ -1,9 +1,9 @@
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Pin, Trash2 } from 'lucide-react'
-import { memo, useMemo, useState } from 'react'
+import { Archive, ArchiveRestore, FolderInput, MoreHorizontal, Pencil, Pin, Trash2 } from 'lucide-react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useGuardedArchive } from '../ArchiveRequestsDialog'
 import type { ConversationDto } from '@solera/protocol'
-import { ArrangeConversationMenu, useArrangeConversation } from '../ArrangeConversation'
+import { useArrangeConversation } from '../ArrangeConversation'
 import {
   useArchiveConversation,
   useDeleteConversation,
@@ -12,13 +12,11 @@ import {
 } from '../../lib/conversations'
 import { useLiveBackground, useLiveLoops, useLiveSeq, useLiveStatus } from '../../lib/conversation-status'
 import { conversationPath, useOpenConversationId } from '../../lib/conversation-route'
-import { useDisplaySettings } from '../../lib/display-settings'
 import { useTranslate } from '../../lib/i18n'
 import { useMediaQuery } from '../../lib/viewport'
 import { isUnreadSettled } from '../../lib/reads'
 import { buildSidebarSignals, threadState } from '../../lib/signals'
 import { AGENT_LABELS } from '../AgentIcon'
-import { ProjectAvatar } from '../ProjectAvatar'
 import { rowDotState, SignalDot } from '../chat/Signals'
 import { RenameInput } from './RenameInput'
 import { useRowMenu } from './row-menu'
@@ -41,20 +39,22 @@ import { SessionStateDot } from '../sessions/SessionState'
  *
  * Mémoïsée : la liste est réécrite à chaque curseur de lecture, et seule la ligne dont
  * l'objet a changé doit rendre. Le reste de son état vient de ses propres abonnements
- * (statut vivant, route ouverte, réglages), qui la rendent d'eux-mêmes.
+ * (statut vivant, route ouverte), qui la rendent d'eux-mêmes.
  */
 export const ConversationLine = memo(function ConversationLine({
   conversation,
-  project,
   onNavigate,
+  lead,
+  indent = 0,
 }: {
+  /** Le retrait de la ligne dans un arbre, en pixels. */
+  indent?: number
+  /** Une icône dans la colonne du chevron des cartes, pour s'y aligner. */
+  lead?: ReactNode
   conversation: ConversationDto
-  /** Montré en puce quand la ligne vit hors de son projet — dans le lieu *Fils*. */
-  project?: Parameters<typeof ProjectAvatar>[0]['project']
   onNavigate: () => void
 }) {
   const t = useTranslate()
-  const display = useDisplaySettings()
   const rename = useRenameConversation()
   const remove = useDeleteConversation()
   const setArchived = useArchiveConversation()
@@ -131,12 +131,13 @@ export const ConversationLine = memo(function ConversationLine({
            même taille ne disent pas laquelle porte l'autre. `text-xs` et non les 13 px
            de la maquette — l'échelle de texte est fermée à six pas dans `tokens.ts`, et
            13 px n'en est pas un. */
+        style={indent ? { paddingLeft: 10 + indent } : undefined}
         className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-2.5 text-xs"
       >
+        {lead ? <span className="flex size-4 shrink-0 items-center justify-center text-ink-faint">{lead}</span> : null}
         <span className={cx('min-w-0 flex-1 truncate', unread && 'font-medium')}>{conversation.title}</span>
         {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
         {unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
-        {project && display.projectDot ? <ProjectAvatar project={project} className="size-3" /> : null}
         {/* Au doigt, le ⋯ reste affiché : la pastille ne peut plus partager sa case,
             elle s'y posait dessus. Elle passe au bout du titre. */}
         {coarse ? mark : null}
@@ -193,7 +194,8 @@ export const ConversationLine = memo(function ConversationLine({
               c'est le même registre — ce qu'on fait d'un fil sans y entrer. Un tir de
               tâche planifiée reste où sa tâche l'a mis. */}
           {conversation.isOwner && conversation.scheduleId === null ? (
-            <ArrangeConversationMenu conversation={conversation} arrange={arrange} />
+            // Un seul geste, une seule fenêtre : un projet de la liste, un projet neuf ou une note.
+            <MenuItem icon={<FolderInput size={14} />} onSelect={arrange.openFreeThread}>{t('sidebar.session.move')}</MenuItem>
           ) : null}
           <MenuItem
             icon={isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />}

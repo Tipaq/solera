@@ -63,8 +63,8 @@ export function useAllSessionWorks(projectIds: readonly string[]): Map<string, S
   )
 }
 
-/** « Arrêter » : le processus s'il y en a un, sinon le travail par la route de sa session. */
-export function useStopWork(projectId: string) {
+/** « Arrêter » : le processus s'il y en a un, sinon le travail par la route de sa session. Sans projet, relit ceux de tous. */
+export function useStopWork(projectId?: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (work: SessionWork) => {

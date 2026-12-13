@@ -36,7 +36,6 @@ import { AgentsPane } from './AgentsPane'
 import { FilesPane } from './FilesPane'
 import { GitPane } from './GitPane'
 import { TerminalsPane } from './TerminalsPane'
-import type { ProjectPaneSession } from './ProjectPane'
 import { WebPane } from './WebPane'
 import { ArtifactPane } from './ArtifactPane'
 import { useArtifactPane } from '../../lib/artifact-pane'
@@ -86,7 +85,7 @@ export const SidePanel = memo(function SidePanel({
   canDock = false,
   workspaceName,
   worktree,
-  session,
+  sessionTitle,
   environment,
 }: {
   /** Null sur un fil libre : il n'y a alors pas de répertoire de travail du tout. */
@@ -119,8 +118,8 @@ export const SidePanel = memo(function SidePanel({
    * et Actions, qui s'ouvrent à la racine, n'y sont pas proposés.
    */
   worktree?: PanelWorktree
-  /** Ce que la vue *Projet* lit de la session : sa carte, son fil, son activité. */
-  session?: ProjectPaneSession
+  /** Le titre de la session, en tête de la vue *Agent*. */
+  sessionTitle?: string
   /** Où tourne la session ; en vue projet, l'environnement par défaut du projet. */
   environment?: ExecutionEnvironment
 }) {
@@ -457,7 +456,7 @@ export const SidePanel = memo(function SidePanel({
       {tab === 'agents' && conversationId && agent ? (
         <AgentsPane
           conversationId={conversationId}
-          title={session?.title}
+          title={sessionTitle}
           agent={agent}
           agents={subAgents}
           background={background}

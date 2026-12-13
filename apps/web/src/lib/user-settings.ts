@@ -12,7 +12,6 @@ import type {
 import { api } from './api'
 import { queryKeys } from './query-keys'
 
-
 /** `enabled` à faux tant qu'aucune session n'est ouverte : la route répondrait 401. */
 export function useUserSettings(enabled = true) {
   return useQuery({
@@ -44,39 +43,6 @@ export function useUpdateAgentDefault() {
   return useMutation({
     mutationFn: (agentDefault: AgentConfig) =>
       api.patch<UserSettingsDto>('/api/me/settings', { agentDefault }),
-    onSuccess: (settings) => queryClient.setQueryData(queryKeys.userSettings, settings),
-  })
-}
-
-/**
- * Les projets repliés dans la sidebar.
- *
- * Appliqué localement avant la réponse : un chevron qui attend un aller-retour réseau
- * pour tourner donne une sidebar molle, alors que le repli est un geste qu'on répète.
- * La réponse du serveur fait ensuite foi, comme pour toute mutation.
- */
-export function useUpdateCollapsedProjects() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (collapsedProjects: string[]) =>
-      api.patch<UserSettingsDto>('/api/me/settings', { collapsedProjects }),
-
-    onMutate: async (collapsedProjects) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.userSettings })
-      const previous = queryClient.getQueryData<UserSettingsDto>(queryKeys.userSettings)
-      if (previous) {
-        queryClient.setQueryData(queryKeys.userSettings, { ...previous, collapsedProjects })
-      }
-      return { previous }
-    },
-
-    onError: (_error, _ids, context) => {
-      // Le serveur n'a pas pris le repli : l'affichage doit redevenir ce qu'il connaît,
-      // sinon un projet resterait fermé chez soi et ouvert au rechargement suivant.
-      if (context?.previous) queryClient.setQueryData(queryKeys.userSettings, context.previous)
-    },
-
     onSuccess: (settings) => queryClient.setQueryData(queryKeys.userSettings, settings),
   })
 }

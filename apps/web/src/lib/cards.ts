@@ -1,8 +1,7 @@
-import { useIsMutating, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import {
   type CardColumn,
-  type CardConversationDto,
   type CardDto,
   type CardLinkDto,
   type CardNoteDto,
@@ -13,7 +12,6 @@ import {
 import { api } from './api'
 import { useDebounced } from './search'
 import { queryKeys } from './query-keys'
-
 
 export function useCards(projectId: string | undefined) {
   return useQuery({
@@ -92,8 +90,6 @@ export function useCreateCard(projectId: string) {
       parentId?: string
       /** L'échéance, en minuit local du jour. */
       dueAt?: number | null
-      /** Le drapeau « jalon » ; refusé avec une parente. */
-      milestone?: boolean
     }) =>
       api.post<CardDto>(`/api/projects/${projectId}/cards`, input),
     onSuccess: (card) => {
@@ -124,22 +120,7 @@ export function useUpdateCard(projectId: string) {
       parentId?: string | null
       /** Pose ou lève l'état « à préciser » ; le poser ramène la carte en « à faire ». */
       toClarify?: boolean
-      /** Coche ou décoche « C'est un jalon » ; refusé sur une enfant ou une carte qui a des enfants. */
-      milestone?: boolean
     }) => api.patch<CardDto>(`/api/cards/${id}`, patch),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
-  })
-}
-
-/**
- * Le tri d'une carte venue de l'extérieur : l'accepter, la rattacher à une parente (ce
- * qui l'accepte aussi), ou la refuser.
- */
-export function useTriageCard(projectId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ id, action, parentId }: { id: string; action: 'accept' | 'refuse'; parentId?: string }) =>
-      api.post<CardDto>(`/api/cards/${id}/${action}`, action === 'accept' && parentId ? { parentId } : {}),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
@@ -171,6 +152,30 @@ export function useMoveCard() {
       queryClient.setQueryData<CardDto[]>(key, (cards) =>
         cards?.map((card) => (card.id === id ? { ...card, column, columnSince: Date.now() } : card)),
       )
+      return { before }
+    },
+    onError: (_error, { projectId }, context) => {
+      if (context?.before) queryClient.setQueryData(queryKeys.cards.ofProject(projectId), context.before)
+    },
+    onSettled: (_card, _error, { projectId }) =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
+  })
+}
+
+/**
+ * Épingle une carte, ou la désépingle : elle passe dans les *Épinglées* de la colonne.
+ * Comme `useMoveCard`, la variable porte le projet, et le cache change avant la réponse.
+ */
+export function usePinCard() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, pinned }: { id: string; projectId: string; pinned: boolean }) =>
+      api.patch<CardDto>(`/api/cards/${id}`, { pinned }),
+    onMutate: async ({ id, projectId, pinned }) => {
+      const key = queryKeys.cards.ofProject(projectId)
+      await queryClient.cancelQueries({ queryKey: key })
+      const before = queryClient.getQueryData<CardDto[]>(key)
+      queryClient.setQueryData<CardDto[]>(key, (cards) => cards?.map((card) => (card.id === id ? { ...card, pinned } : card)))
       return { before }
     },
     onError: (_error, { projectId }, context) => {
@@ -217,14 +222,6 @@ export function useRemoveCardRelation(projectId: string, cardId: string) {
       api.delete<CardDto>(`/api/cards/${cardId}/relations/${link.kind}/${link.targetId}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
-}
-
-/** Une carte rouverte attend sa sauvegarde en vol avant d'en lancer une autre. */
-export function useCardSaving(cardId: string) {
-  return useIsMutating({
-    mutationKey: ['update-card'],
-    predicate: (mutation) => (mutation.state.variables as { id?: string } | undefined)?.id === cardId,
-  }) > 0
 }
 
 export function useDeleteCard(projectId: string) {
@@ -281,34 +278,6 @@ export function useCardNotes(cardId: string | undefined) {
   })
 }
 
-export function useAddCardNote(projectId: string, cardId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationKey: ['add-card-note', cardId],
-    mutationFn: (body: string) => api.post<CardNoteDto[]>(`/api/cards/${cardId}/notes`, { body }),
-    onSuccess: (notes) => {
-      queryClient.setQueryData(notesKey(cardId), notes)
-      // Le compte affiché sur la tuile vient du board, qui ne sait rien de cet ajout.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
-    },
-  })
-}
-
-export function useCardNoteSaving(cardId: string) {
-  return useIsMutating({ mutationKey: ['add-card-note', cardId] }) > 0
-}
-
-export function useDeleteCardNote(projectId: string, cardId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (noteId: string) => api.delete<void>(`/api/card-notes/${noteId}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: notesKey(cardId) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
-    },
-  })
-}
-
 /**
  * Les descendantes d'une carte, d'après la liste chargée : ce qu'on ne peut pas lui
  * donner pour parente, et ce que le filtre du board montre quand on la choisit.
@@ -340,21 +309,4 @@ export function ancestorIds(cards: readonly CardDto[], card: CardDto): Set<strin
     cursor = byId.get(cursor)?.parent?.id
   }
   return found
-}
-
-/** La session la plus récente de la carte qui n'est pas archivée, celle qu'on reprend. */
-export function latestSession(card: CardDto): CardConversationDto | undefined {
-  return card.conversations.filter((session) => !session.archivedAt).sort((a, b) => b.createdAt - a.createdAt)[0]
-}
-
-/**
- * Le fil où une carte « à préciser » attend des réponses (#67).
- *
- * La plus récente session vivante : c'est elle qui a posé les questions, ou qui les
- * a reprises. Le DTO ne dit pas laquelle a posé l'état, et la plus récente est celle
- * où répondre sans faire relire une conversation déjà dépassée.
- */
-export function clarifyingThread(card: CardDto): CardConversationDto | undefined {
-  if (card.column !== 'todo' || card.toClarifySince === null) return undefined
-  return latestSession(card)
 }

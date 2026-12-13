@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MAX_DECISION_ANSWER_CHARS, type DecisionDto, type DecisionStatus } from '@solera/protocol'
 import { conversationPath } from '../../lib/conversation-route'
+import { projectPageHref } from '../../lib/hrefs'
 import { decisionDue, openDecision, useAnswerDecision, useDecision, useOpenDecision } from '../../lib/decisions'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { Markdown } from '../chat/Markdown'
@@ -140,7 +141,7 @@ function DecisionBody({ decision }: { decision: DecisionDto }) {
         <Link
           to={
             worktree
-              ? `/p/${decision.projectId}/travail?groupe=worktree`
+              ? projectPageHref(decision.projectId, 'worktrees')
               : conversationPath({ id: decision.conversationId, projectId: decision.projectId || null })
           }
           onClick={() => openDecision(null)}

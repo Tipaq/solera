@@ -65,3 +65,14 @@ test('arbre : un cycle de parentes ne déborde pas la pile', () => {
   const cards = [{ ...a, children: [link(b)] }, { ...b, parent: link(a), children: [link(a)] }]
   assert.doesNotThrow(() => build(cards))
 })
+
+test('arbre : keep garde une abandonnée, à sa place sous sa mère, et close', () => {
+  const dropped = card(2, 'abandoned')
+  const mother = card(1, 'in_progress', { children: [link(dropped)] })
+  const cards = [mother, { ...dropped, parent: link(mother) }]
+  assert.equal(indexTree(build(cards)).byKey.has('c-2'), false)
+  const roots = buildCardTree({ projects: [project], cards, inbox: [], statusOf: loaded, pullRequests: {}, showDone: true, keep: { projectId: 'p1', number: 2 } })
+  const index = indexTree(roots)
+  assert.equal(index.byKey.get('c-2')?.state, 'done')
+  assert.equal(index.parentOf.get('c-2')?.key, 'c-1')
+})

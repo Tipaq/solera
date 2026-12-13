@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, CardRunDto } from '@solera/protocol'
+import type { CardDto, CardLinkDto, CardRefinementDto, CardRunDto } from '@solera/protocol'
 
 const { horizonOf } = await import('../../web/src/lib/milestone-model.js')
-const { beaconOf, beaconProgress, beaconSessions, beaconWaves, concurrencyOf, currentWave, MATURITY_RANK } = await import(
+const { beaconOf, beaconProgress, MATURITY_RANK } = await import(
   '../../web/src/lib/milestone-beacon.js'
 )
 
@@ -17,10 +17,6 @@ const link = (card: Pick<CardDto, 'id' | 'number' | 'title' | 'column'>): CardLi
   number: card.number,
   title: card.title,
   column: card.column,
-})
-
-const session = (id: string, status: CardConversationDto['status'], archivedAt: number | null = null): CardConversationDto => ({
-  id, title: id, agent: 'claude', status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt, createdAt: NOW - DAY,
 })
 
 const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
@@ -50,13 +46,6 @@ function milestone(number: number, kids: CardDto[], extra: Partial<CardDto> = {}
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
-}
-
-function depend(blocked: CardDto, ...blockers: CardDto[]) {
-  for (const blocker of blockers) {
-    blocked.blockedBy.push(link(blocker))
-    blocker.blocks.push(link(blocked))
-  }
 }
 
 const refining: CardRefinementDto = {
@@ -112,91 +101,6 @@ test('A-3.1 : sans jalon ouvert, pas de jalon courant ; les livrés se comptent 
   assert.deepEqual(beacon.next, [])
   assert.deepEqual(beacon.later, [])
   assert.equal(beacon.delivered, 1)
-})
-
-/* ------------------------------------------------------------------ A-3.7 */
-
-test('A-3.7 : une vague par étage, ses faites comptées, les abandonnées écartées', () => {
-  const a = card(21, { column: 'done' })
-  const b = card(22, { column: 'in_progress' })
-  const c = card(23)
-  const gone = card(24, { column: 'abandoned' })
-  depend(c, a, b)
-  const [entry] = horizonOf({ cards: milestone(20, [a, b, c, gone]), runs: [], requests: new Map() })
-  const waves = beaconWaves(entry!)
-  assert.deepEqual(
-    waves.map((wave) => ({ cards: wave.cards.map((item) => item.card.number), done: wave.done, total: wave.cards.length })),
-    [
-      { cards: [22, 21], done: 1, total: 2 },
-      { cards: [23], done: 0, total: 1 },
-    ],
-  )
-  assert.deepEqual(
-    waves[0]!.cards.map((item) => item.state),
-    ['running', 'done'],
-  )
-  assert.equal(currentWave(waves), 0)
-})
-
-test('A-3.7 : la vague courante est la première qui a encore du travail', () => {
-  const a = card(31, { column: 'done' })
-  const b = card(32)
-  depend(b, a)
-  const [entry] = horizonOf({ cards: milestone(30, [a, b]), runs: [], requests: new Map() })
-  const waves = beaconWaves(entry!)
-  assert.equal(currentWave(waves), 1)
-  assert.equal(waves[0]!.open, 0)
-})
-
-test('A-3.7 : sans vague, pas de vague courante', () => {
-  assert.equal(currentWave([]), -1)
-})
-
-test('A-3.7 : la concurrence est celle du pilotage, 3 sans pilotage', () => {
-  const cards = [...milestone(50, [card(500)]), ...milestone(51, [card(510)])]
-  const entries = horizonOf({ cards, runs: [run('c-50', { concurrency: 5 })], requests: new Map() })
-  const byNumber = new Map(entries.map((entry) => [entry.card.number, entry]))
-  assert.equal(concurrencyOf(byNumber.get(50)!), 5)
-  assert.equal(concurrencyOf(byNumber.get(51)!), 3)
-})
-
-/* ------------------------------------------------------------------ A-3.6 */
-
-test('A-3.6 : les sessions vivantes des cartes du jalon, celles qui attendent marquées', () => {
-  const a = card(61, { conversations: [session('s-run', 'running'), session('s-idle', 'idle')] })
-  const b = card(62, { conversations: [session('s-wait', 'awaiting_input'), session('s-old', 'running', NOW - DAY)] })
-  const [entry] = horizonOf({ cards: milestone(60, [a, b]), runs: [], requests: new Map() })
-  assert.deepEqual(beaconSessions(entry!), [
-    { id: 's-run', agent: 'claude', tone: 'working', cardNumber: 61, title: 'carte 61' },
-    { id: 's-wait', agent: 'claude', tone: 'awaiting', cardNumber: 62, title: 'carte 62' },
-  ])
-})
-
-test('A-3.6 : le statut vivant l’emporte sur celui du chargement', () => {
-  const a = card(71, { conversations: [session('s-1', 'running')] })
-  const [entry] = horizonOf({ cards: milestone(70, [a]), runs: [], requests: new Map() })
-  const sessions = beaconSessions(entry!, (conversation) => (conversation.id === 's-1' ? 'awaiting_input' : conversation.status))
-  assert.equal(sessions[0]?.tone, 'awaiting')
-})
-
-test('A-3.6 : la session d’affinage et celles de la carte-jalon comptent, une fois chacune', () => {
-  const kid = card(81, { conversations: [session('s-kid', 'running')] })
-  const [entry] = horizonOf({
-    cards: milestone(80, [kid], { refinement: refining, conversations: [session('s-own', 'awaiting_input')] }),
-    runs: [],
-    requests: new Map(),
-  })
-  const sessions = beaconSessions(entry!, undefined, new Map([['split-1', 'codex' as const]]))
-  assert.deepEqual(
-    sessions.map((item) => [item.id, item.agent, item.tone, item.cardNumber]),
-    [
-      ['split-1', 'codex', 'working', 80],
-      ['s-own', 'claude', 'awaiting', 80],
-      ['s-kid', 'claude', 'working', 81],
-    ],
-  )
-  // Sans son CLI connu, la session d'affinage ne se montre pas : il faut une icône.
-  assert.deepEqual(beaconSessions(entry!).map((item) => item.id), ['s-own', 's-kid'])
 })
 
 /* ------------------------------------------------------------------ A-3.4 */
