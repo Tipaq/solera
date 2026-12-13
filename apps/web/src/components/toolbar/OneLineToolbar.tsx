@@ -12,6 +12,7 @@ import { useTranslate } from '../../lib/i18n'
  * Les puces occupent la place qui reste et défilent de côté quand elles débordent : elles
  * ne passent jamais à la ligne, sans quoi la barre changerait de hauteur à chaque coche
  * et le contenu sauterait dessous. La gouttière est celle de la coque (`px-4 md:px-6`).
+ * 50 px, sans filet dessous : la barre de liste commune des pages (#352), comme `ListBar`.
  * Au téléphone, la recherche vide se replie sur sa loupe et se rouvre au focus : à
  * côté de « Filtrer », de l'affichage et de l'action, il lui restait de quoi montrer
  * deux lettres de son indication (« Se »), qui n'en disaient plus rien.
@@ -35,7 +36,7 @@ export function OneLineToolbar({
   action?: ReactNode
 }) {
   return (
-    <div data-toolbar className="group/toolbar flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 md:px-6">
+    <div data-toolbar className="group/toolbar flex h-[50px] shrink-0 items-center gap-2 px-4 md:px-6">
       {search}
       {filter}
       <div data-toolbar-chips className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">

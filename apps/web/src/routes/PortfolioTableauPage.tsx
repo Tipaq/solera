@@ -9,7 +9,7 @@ import { FilterChip } from '../components/toolbar/OneLineToolbar'
 import { MenuCheck, MenuHeading, MenuSegment, type ViewOption } from '../components/toolbar/ToolbarMenus'
 import { useAllCards } from '../lib/cards'
 import { useTranslate } from '../lib/i18n'
-import { useLiveCardStatuses } from '../lib/milestones'
+import { useLiveCardStatuses } from '../lib/live-card-statuses'
 import { NEW_PARAM } from '../lib/place'
 import {
   NO_PORTFOLIO_FILTERS,
