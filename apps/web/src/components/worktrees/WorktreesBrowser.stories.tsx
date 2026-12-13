@@ -13,7 +13,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "L'onglet Worktrees d'un projet (#352) : chercher une branche ou une carte, filtrer (non commité, hors base, PR ouverte, à nettoyer). Les arbres se rangent par ce qui demande de l'attention : le non commité, les commits hors base, les introuvables, puis les neufs, sans premier commit, et les livrés, repliés. La ligne dit l'état git, la session active, la carte et la PR ; le ⋯ : reprendre, nouvelle session dans l'arbre, ouvrir la carte ou la PR, nettoyer un arbre livré, après une confirmation ; le serveur refuse si l'arbre a bougé depuis.",
+          "L'onglet Worktrees d'un projet (#352) : chercher une branche ou une carte, filtrer (non commité, hors base, PR ouverte, à nettoyer). Les arbres se rangent par ce qui demande de l'attention : le non commité, les commits hors base, les introuvables, puis les livrés, repliés. La ligne dit l'état git, la session active, la carte et la PR ; le ⋯ : reprendre, nouvelle session dans l'arbre, ouvrir la carte ou la PR, nettoyer un arbre fusionné (pas un arbre neuf), après une confirmation ; le serveur refuse si l'arbre a bougé depuis.",
       },
     },
   },
