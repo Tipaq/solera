@@ -4333,6 +4333,7 @@ export const fr: Catalog = {
   "launcher.menu.duplicate": "Dupliquer",
   "launcher.menu.delete": "Supprimer",
   "actionsTab.search": "Chercher une action",
+  "actionsTab.filter.project": "Projet",
   "actionsTab.filter.what": "Quoi",
   "actionsTab.filter.what.command": "Commandes",
   "actionsTab.filter.what.agent": "Agents",

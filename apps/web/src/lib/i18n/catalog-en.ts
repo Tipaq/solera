@@ -4340,6 +4340,7 @@ export const en = {
   'launcher.menu.duplicate': "Duplicate",
   'launcher.menu.delete': "Delete",
   'actionsTab.search': "Search actions",
+  'actionsTab.filter.project': "Project",
   'actionsTab.filter.what': "What",
   'actionsTab.filter.what.command': "Commands",
   'actionsTab.filter.what.agent': "Agents",

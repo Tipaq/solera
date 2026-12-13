@@ -2,6 +2,7 @@ import { Settings } from 'lucide-react'
 import { useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { IconButton } from '@solera/ui'
+import { ActionsView } from '../../components/automations/ActionsView'
 import { HeaderBand } from '../../components/HeaderBand'
 import { HeaderTabs, PageTitle } from '../../components/page/PageHeader'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
@@ -12,7 +13,6 @@ import { projectKey } from '../../lib/card-tree'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import { usePortfolioLive } from '../../lib/portfolio'
 import { useCardTree } from '../../lib/use-card-tree'
-import { ProjectActionsPage } from '../ProjectActionsPage'
 import { CardsTab } from './CardsTab'
 
 export type ProjectTab = 'cards' | 'sessions' | 'worktrees' | 'actions'
@@ -75,7 +75,7 @@ export function ProjectPage() {
         </HeaderBand>
         {/* Une remise à zéro par projet : recherche et filtres ne passent pas d'un projet à l'autre. */}
         {tab === 'actions' ? (
-          <ProjectActionsPage />
+          <ActionsView scope={{ projectId: project.id }} />
         ) : tab === 'sessions' ? (
           <SessionsBrowser key={project.id} project={project} statusOf={tree.statusOf} />
         ) : tab === 'worktrees' ? (

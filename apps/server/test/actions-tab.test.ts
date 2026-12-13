@@ -14,6 +14,8 @@ const {
   sectionsOf,
   toggleFilter,
   worksShown,
+  scopedActions,
+  inScopes,
 } = await import('../../web/src/lib/actions-tab.js')
 const { NO_FILTERS } = await import('../../web/src/lib/automations.js')
 
@@ -155,4 +157,20 @@ test('withAddress : pose ou retire les deux paramètres, garde le reste (?vue=)'
   assert.equal(withAddress(params, { action: 'a-1', nouvelle: null }).toString(), 'vue=liste&action=a-1')
   assert.equal(withAddress(params, { action: null, nouvelle: null }).toString(), 'vue=liste')
   assert.equal(params.toString(), 'vue=liste&nouvelle=1', 'l’adresse donnée ne bouge pas')
+})
+
+test('les Actions de tous les projets : les projets montrés et les tâches hors projet, chacune avec sa portée', () => {
+  const atlas = { id: 'p1', name: 'Atlas', image: null, color: null }
+  const archived = item('archived', { projectId: 'gone' })
+  const loose = item('loose', { projectId: null, what: 'agent', source: { kind: 'task', task: { scope: 'vault' } as never } })
+  const scoped = scopedActions([LINT, archived, loose], [atlas])
+  assert.deepEqual(scoped.map((entry) => entry.id), ['lint', 'loose'])
+  assert.deepEqual(scoped[0]!.scope, { kind: 'project', projectId: 'p1', project: atlas })
+  assert.deepEqual(scoped[1]!.scope, { kind: 'vault' })
+})
+
+test('le filtre Projet : sans case cochée, tout passe', () => {
+  assert.equal(inScopes('p1', []), true)
+  assert.equal(inScopes('p1', ['p1', 'vault']), true)
+  assert.equal(inScopes('none', ['p1']), false)
 })
