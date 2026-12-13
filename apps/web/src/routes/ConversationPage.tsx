@@ -998,7 +998,7 @@ export function ConversationPage() {
                 )
               ) : (
                 <Link
-                  to={`/p/${conversation.projectId}`}
+                  to={`/cartes/${conversation.projectId}`}
                   className="block w-fit min-w-0 max-w-full shrink truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   {projects?.find((project) => project.id === conversation.projectId)?.name}

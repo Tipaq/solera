@@ -30,11 +30,6 @@ export function newSessionHref(projectId: string | null | undefined, params: New
   return query ? `${base}?${query}` : base
 }
 
-/** La page d'un jalon, dans la frise de son projet. */
-export function milestoneHref(projectId: string, number: number): string {
-  return `/p/${projectId}/timeline/${number}`
-}
-
 /** Les onglets de la page d'un projet, en dehors des Cartes qui sont son défaut. */
 export type ProjectPageTab = 'sessions' | 'worktrees' | 'actions'
 

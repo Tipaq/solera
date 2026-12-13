@@ -2,7 +2,6 @@ import type { AgentKind, CardDto, ProjectDto, ProjectPullRequestDto } from '@sol
 import type { LiveConversation } from './activity'
 import { cardHref } from './card-refs'
 import { conversationPath } from './conversation-route'
-import { milestoneHref } from './hrefs'
 import type { SessionRequest } from './session-request-summary'
 import { threadState } from './signals'
 
@@ -164,7 +163,7 @@ export function buildInbox(input: InboxInput): InboxItem[] {
           ? {
               number: conversation.parentCard.number,
               title: conversation.parentCard.title,
-              to: milestoneHref(projectId, conversation.parentCard.number),
+              to: cardHref(projectId, conversation.parentCard.number),
             }
           : null,
       cardNumber: conversation.card?.number ?? null,

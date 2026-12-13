@@ -27,7 +27,7 @@ export function ProjectPip({ project, to, plain = false, className }: { project:
   const shape = cx('inline-flex max-w-48 min-w-0 items-center gap-1.5 text-xs text-ink-soft', className)
   if (plain) return <span className={shape}>{body}</span>
   return (
-    <Link to={to ?? `/p/${project.id}`} className={cx(shape, 'underline-offset-2 hover:text-ink hover:underline')}>
+    <Link to={to ?? `/cartes/${project.id}`} className={cx(shape, 'underline-offset-2 hover:text-ink hover:underline')}>
       {body}
     </Link>
   )
@@ -43,7 +43,7 @@ export function ProjectGroupHeader({ project, count, aside }: { project: PipProj
       <ProjectAvatar project={project} className="size-4 shrink-0" />
       {/* Un lien de texte : sa cible de 44 px au doigt vient d'un calque invisible. */}
       <Link
-        to={`/p/${project.id}`}
+        to={`/cartes/${project.id}`}
         className="relative truncate text-sm font-medium text-ink underline-offset-2 hover:underline pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
       >
         {project.name}

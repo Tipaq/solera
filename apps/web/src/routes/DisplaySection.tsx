@@ -42,11 +42,6 @@ const DETAILS: Toggle[] = [
     labelKey: 'display.detail.sessionAge',
     descriptionKey: 'display.detail.sessionAge.description',
   },
-  {
-    name: 'projectDot',
-    labelKey: 'display.detail.projectDot',
-    descriptionKey: 'display.detail.projectDot.description',
-  },
 ]
 
 export function DisplaySection() {

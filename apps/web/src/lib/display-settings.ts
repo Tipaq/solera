@@ -1,7 +1,7 @@
 import { createStoredRecord, flag } from './storage'
 
 /**
- * Ce que la colonne de gauche montre : deux entrées du menu du compte, et trois détails.
+ * Ce que la colonne de gauche montre : deux entrées du menu du compte, et deux détails.
  *
  * Un magasin local plutôt qu'un réglage de compte, comme l'apparence : c'est une
  * préférence d'écran, et celui qui travaille sur deux postes n'a pas la même place sur
@@ -14,7 +14,6 @@ export type DisplayKey =
   | 'services'
   | 'activity'
   | 'sessionAge'
-  | 'projectDot'
 
 /**
  * Tout est allumé au départ : un réglage d'affichage se découvre en retirant ce qu'on ne
@@ -25,7 +24,6 @@ const KEYS: Record<DisplayKey, string> = {
   services: 'solera.display.services',
   activity: 'solera.display.activity',
   sessionAge: 'solera.display.sessionAge',
-  projectDot: 'solera.display.projectDot',
 }
 
 const display = createStoredRecord<DisplayKey, boolean>({

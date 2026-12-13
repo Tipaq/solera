@@ -20,7 +20,7 @@ export function ProjectSummaryCard({ summary }: { summary: ProjectSummary }) {
   const share = milestone && milestone.total > 0 ? milestone.done / milestone.total : 0
   return (
     <Link
-      to={`/p/${project.id}`}
+      to={`/cartes/${project.id}`}
       className={cx(
         'flex flex-col gap-3 rounded-xl border bg-surface/40 p-4 transition-colors hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent',
         waiting > 0 ? 'border-caution/50' : 'border-line',

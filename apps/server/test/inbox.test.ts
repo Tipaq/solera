@@ -87,7 +87,7 @@ test('boîte : une ligne de session porte sa demande, sa carte, son jalon et son
   assert.equal(item.title, 'Session w')
   assert.equal(item.project, null)
   assert.equal(item.cardNumber, 163)
-  assert.deepEqual(item.milestone, { number: 157, title: 'Socle commun', to: '/p/p1/timeline/157' })
+  assert.deepEqual(item.milestone, { number: 157, title: 'Socle commun', to: '/cartes/p1/157' })
   assert.equal(item.threadPath, '/p/p1/c/w')
   assert.equal(item.request, request)
   assert.equal(item.canDecide, false)

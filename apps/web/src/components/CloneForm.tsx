@@ -87,7 +87,7 @@ export function CloneForm() {
     return (
       <Banner tone="info">
         {t('clone.done', { name })}{' '}
-        <Link to={`/p/${job.projectId}`} className="underline">
+        <Link to={`/cartes/${job.projectId}`} className="underline">
           {t('clone.done.open')}
         </Link>
       </Banner>

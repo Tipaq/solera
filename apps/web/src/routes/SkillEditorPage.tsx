@@ -139,11 +139,11 @@ function SkillEditor({
 
   // La bibliothèque globale n'est plus une page : quitter un skill global rend
   // l'accueil et rouvre les réglages sur sa section. Pour un skill de projet, ce
-  // sont les réglages du projet — `/p/:id` est devenu son tableau de bord.
+  // sont les réglages du projet — `/cartes/:id/reglages`.
   const back = () => {
     // Quitter, c'est quitter la page : ouvrir la modale sans naviguer laissait l'éditeur
     // dessous, et après une suppression, sur `/skills/<id supprimé>`.
-    navigate(skill.scope === 'global' ? '/' : `/p/${skill.projectId}/settings`)
+    navigate(skill.scope === 'global' ? '/' : `/cartes/${skill.projectId}/reglages`)
     if (skill.scope === 'global') openSettings('skills')
   }
   const backLabel =

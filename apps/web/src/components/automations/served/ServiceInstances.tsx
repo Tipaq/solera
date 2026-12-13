@@ -5,7 +5,7 @@ import { useTranslate } from '../../../lib/i18n'
 import type { ServedInstance, TreeRef } from '../../../lib/served'
 import { PortLink } from '../session-works/parts'
 import { ServedLine } from './ServedLine'
-import { travailTreePath } from './ServedBlock'
+import { projectPageHref } from '../../../lib/hrefs'
 
 /** Ce qu'il faut d'un arbre pour le nommer. */
 type NamedTree = TreeRef & { name: string }
@@ -45,7 +45,7 @@ export function ServiceInstances<T extends NamedTree>({
               />
               {tree ? (
                 <Link
-                  to={travailTreePath(projectId, tree.key)}
+                  to={projectPageHref(projectId, 'worktrees')}
                   title={t('served.block.openTree', { tree: tree.root ? t('served.block.root') : tree.name })}
                   className="inline-flex min-w-0 items-center gap-1 text-ink hover:underline"
                 >
