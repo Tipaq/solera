@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
-import { join, posix, resolve } from 'node:path'
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, posix, resolve } from 'node:path'
 import type { DiffFileDto, FileState, GitHeadDto } from '@solera/protocol'
 import { git, GitError, gitMessage } from './git/exec.js'
 import { defaultBase, listWorktrees } from './worktrees/assess.js'
+import { serverLog } from './logger.js'
 
 export { GitError } from './git/exec.js'
 
@@ -244,19 +245,111 @@ export async function lockWorktreeForSolera(adminDir: string): Promise<void> {
 }
 
 /**
+ * Effacer un arbre, c'est effacer ses `node_modules` : des dizaines de milliers de
+ * fichiers, bien plus que les 15 s d'une lecture d'état sur un disque lent ou partagé
+ * (#434). Un git tué en route laisse un arbre à moitié effacé.
+ */
+export const WORKTREE_REMOVE_TIMEOUT_MS = 10 * 60_000
+
+/**
+ * Posé dans le dossier d'administration d'un arbre qu'un retrait forcé efface : il y
+ * survit, alors que l'arbre est déjà entamé, et dit qu'il reste à finir le retrait
+ * (`finishInterruptedRemovals`). Git l'emporte avec ce dossier quand le retrait aboutit.
+ */
+const REMOVING_MARKER = 'solera-removing'
+
+/**
  * Retire un worktree. Le verrou que Solera y a posé (`SOLERA_WORKTREE_LOCK`) est levé
  * d'abord, et reposé si le retrait échoue ; celui qu'une personne a posé reste, et git
  * refuse alors de le retirer.
+ *
+ * Un retrait forcé que git n'a pas mené au bout (tué, délai dépassé) est fini ici :
+ * l'arbre était condamné, et à moitié effacé il paraîtrait modifié et resterait pour
+ * toujours. Si le daemon meurt avant, le marqueur le dit au passage suivant.
  */
-export async function removeWorktree(repo: string, path: string, force: boolean): Promise<void> {
+export async function removeWorktree(
+  repo: string,
+  path: string,
+  force: boolean,
+  { timeout = WORKTREE_REMOVE_TIMEOUT_MS }: { timeout?: number } = {},
+): Promise<void> {
   const ours = (await worktreeLock(repo, path)) === SOLERA_WORKTREE_LOCK
   if (ours) await git(repo, ['worktree', 'unlock', path])
+  const admin = force ? await worktreeAdminDir(repo, path) : null
+  if (admin) {
+    await writeFile(join(admin, REMOVING_MARKER), '').catch((err: unknown) => {
+      serverLog().warn({ err }, `worktrees : marqueur de retrait non posé pour ${path}, un retrait coupé ne serait pas repris`)
+    })
+  }
   try {
-    await git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), path])
+    await git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), path], { timeout })
   } catch (err) {
+    // Sans code de sortie : tué au délai, mais aussi pas lancé du tout. Fini seulement si
+    // aucune personne ne garde l'arbre, que git aurait respectée sans rien effacer.
+    if (admin && err instanceof GitError && err.code === null && !(await heldByPerson(admin))) {
+      await finishRemoval(repo, path)
+      return
+    }
+    if (admin) await rm(join(admin, REMOVING_MARKER), { force: true }).catch(() => undefined)
     if (ours) await git(repo, ['worktree', 'lock', '--reason', SOLERA_WORKTREE_LOCK, path]).catch(() => undefined)
     throw err
   }
+}
+
+/**
+ * Finit les retraits forcés interrompus du dépôt (#434) : efface ce qui reste de l'arbre,
+ * puis son entrée. Rend les chemins des arbres retirés, pour que l'appelant les marque
+ * disparus dans la base.
+ */
+export async function finishInterruptedRemovals(repo: string): Promise<string[]> {
+  const finished: string[] = []
+  for (const { path, admin } of await worktreeAdminDirs(repo)) {
+    if (!(await stat(join(admin, REMOVING_MARKER)).then(() => true, () => false))) continue
+    // Le daemon a pu mourir entre le marqueur et git : un verrou d'une personne garde l'arbre.
+    if (await heldByPerson(admin)) {
+      serverLog().warn(`worktrees : retrait interrompu de ${path} laissé, l'arbre est verrouillé`)
+      continue
+    }
+    await finishRemoval(repo, path)
+    finished.push(path)
+  }
+  return finished
+}
+
+async function finishRemoval(repo: string, path: string): Promise<void> {
+  await rm(path, { recursive: true, force: true })
+  // Le dossier parti, git retire l'entrée sans rien avoir à effacer. Deux `--force` :
+  // le verrou de Solera, reposé par un dev container, ne doit pas la retenir.
+  await git(repo, ['worktree', 'remove', '--force', '--force', path])
+}
+
+/** Vrai si l'arbre porte un verrou que Solera n'a pas posé (`SOLERA_WORKTREE_LOCK`). */
+async function heldByPerson(admin: string): Promise<boolean> {
+  const reason = await readFile(join(admin, 'locked'), 'utf8').catch(() => null)
+  return reason !== null && reason.trim() !== SOLERA_WORKTREE_LOCK
+}
+
+/** Le dossier d'administration d'un arbre, sous `.git/worktrees/` ; null si git ne le connaît pas. */
+export async function worktreeAdminDir(repo: string, path: string): Promise<string | null> {
+  return (await worktreeAdminDirs(repo)).find((entry) => samePath(entry.path, path))?.admin ?? null
+}
+
+/**
+ * Les arbres du dépôt et leur dossier d'administration, lus par le fichier `gitdir` de
+ * chacun : il se lit encore quand l'arbre a perdu son `.git`. Relatif dans un dev
+ * container (#155), d'où le `resolve` depuis le dossier d'administration.
+ */
+async function worktreeAdminDirs(repo: string): Promise<{ path: string; admin: string }[]> {
+  const common = resolve(repo, (await git(repo, ['rev-parse', '--git-common-dir'])).trim())
+  const root = join(common, 'worktrees')
+  const names = await readdir(root).catch(() => [] as string[])
+  const entries: { path: string; admin: string }[] = []
+  for (const name of names) {
+    const admin = join(root, name)
+    const link = (await readFile(join(admin, 'gitdir'), 'utf8').catch(() => '')).trim()
+    if (link) entries.push({ path: dirname(resolve(admin, link)), admin })
+  }
+  return entries
 }
 
 /**
@@ -264,10 +357,11 @@ export async function removeWorktree(repo: string, path: string, force: boolean)
  * dossier du worktree a disparu. Null s'il n'est pas verrouillé.
  */
 export async function worktreeLock(repo: string, path: string): Promise<string | null> {
-  const same = (a: string, b: string) =>
-    process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)
-  return (await listWorktrees(repo)).find((entry) => same(entry.path, path))?.locked ?? null
+  return (await listWorktrees(repo)).find((entry) => samePath(entry.path, path))?.locked ?? null
 }
+
+const samePath = (a: string, b: string) =>
+  process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)
 
 /**
  * Supprime une branche locale, par `-D` : une branche fusionnée par squash n'est pas un

@@ -1,15 +1,17 @@
-import { access, stat } from 'node:fs/promises'
+import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, relative, isAbsolute } from 'node:path'
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { appSettings, conversations, permissionRequests, sessionMessages, worktrees, type Db, type ProjectRow } from '@solera/db'
 import type { WorktreeKeepReason, WorktreeState, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
-import { SOLERA_WORKTREE_LOCK, worktreeLock } from '../git.js'
-import { git, gitLine } from '../git/exec.js'
+import { SOLERA_WORKTREE_LOCK, finishInterruptedRemovals, worktreeLock } from '../git.js'
+import { git, gitLine, gitResult } from '../git/exec.js'
 import { serverLog } from '../logger.js'
 import { pendingRequests } from '../sessions/request-lifecycle.js'
 import { HttpError } from '../http/errors.js'
 import type { WorktreeCleanup } from './cleanup.js'
 import type { WorktreeStatusService } from './status-service.js'
+import { markWorktreeGone } from './gone.js'
 
 /**
  * Un arbre où rien n'a bougé depuis moins que ce délai reste : celui qu'on vient d'ouvrir
@@ -98,7 +100,31 @@ export function watchMergedWorktrees(
 ): void {
   const inFlight = new Set<string>()
   const since = releaseSince(db, Date.now())
+  // Un retrait à la fois, tous projets confondus : lancés ensemble, trente effacements
+  // de `node_modules` se partagent le disque et dépassent chacun leur délai (#434).
+  let queue: Promise<void> = Promise.resolve()
+  const enqueue = (key: string, task: () => Promise<void>): void => {
+    if (inFlight.has(key)) return
+    inFlight.add(key)
+    queue = queue.then(task).catch(() => undefined).finally(() => inFlight.delete(key))
+  }
+  // Un retrait coupé dans ce daemon est fini sur place (`removeWorktree`) : seuls ceux
+  // d'un daemon arrêté en route restent, à voir une fois par projet au démarrage.
+  const checked = new Set<string>()
+  const warned = new Set<string>()
   status.onComputed((project, list) => {
+    if (!checked.has(project.id)) {
+      checked.add(project.id)
+      enqueue(`finish:${project.id}`, () =>
+        finishRemovals(db, status, project).catch((err: unknown) => {
+          // Retenté au calcul suivant plutôt que perdu jusqu'au prochain démarrage ; dit une fois.
+          checked.delete(project.id)
+          if (warned.has(project.id)) return
+          warned.add(project.id)
+          serverLog().warn({ err }, `worktrees : retraits interrompus de ${project.name} non finis`)
+        }),
+      )
+    }
     const candidates = releaseCandidates(db, list, { root: worktreesRoot, since, now: Date.now() })
     // Un arbre qui n'est plus candidat (modifié depuis, par exemple) n'a plus rien à dire.
     const considered = new Set(candidates.map((entry) => entry.tree.path))
@@ -108,11 +134,29 @@ export function watchMergedWorktrees(
         hold(holds, tree, reasons)
         continue
       }
-      if (inFlight.has(tree.path)) continue
-      inFlight.add(tree.path)
-      void release(cleanup, project, tree, list.base!, guards, holds).finally(() => inFlight.delete(tree.path))
+      enqueue(tree.path, () => release(cleanup, project, tree, list.base!, guards, holds))
     }
   })
+}
+
+/**
+ * Finit les retraits qu'un daemon arrêté en route a laissés à moitié (#434), et marque
+ * leurs arbres disparus : à moitié effacés, ils paraîtraient modifiés et resteraient.
+ * Leur branche reste, faute de savoir si le retrait devait l'emporter.
+ */
+async function finishRemovals(db: Db, status: WorktreeStatusService, project: ProjectRow): Promise<void> {
+  const finished = await finishInterruptedRemovals(project.workspacePath)
+  if (finished.length === 0) return
+  for (const path of finished) {
+    const rows = db
+      .select({ id: worktrees.id, name: worktrees.name })
+      .from(worktrees)
+      .where(and(eq(worktrees.projectId, project.id), eq(worktrees.path, path), isNull(worktrees.removedAt)))
+      .all()
+    for (const row of rows) markWorktreeGone(db, row.id)
+    serverLog().info(`worktrees : retrait interrompu de ${rows[0]?.name ?? path} fini.`)
+  }
+  status.forget(project.id)
 }
 
 function hold(holds: ReleaseHolds, tree: WorktreeStatusDto, reasons: WorktreeKeepReason[], detail = ''): void {
@@ -301,7 +345,7 @@ export async function localKeepReasons(
     gitActivity(tree.path),
     gitOperation(tree.path),
     stashesOf(repo, branch),
-    keptIgnoredFiles(tree.path),
+    keptIgnoredFiles(tree.path, base),
     worktreeLock(repo, tree.path).catch(() => '?'),
     guards.occupants(tree.path),
   ])
@@ -503,17 +547,53 @@ function regenerable(entry: string): boolean {
  * --directory` résumait aussi un dossier non suivi qui ne contient que de l'ignoré, un
  * `__pycache__` gardant alors son parent.) Un arbre illisible est gardé lui aussi : dans
  * le doute, on ne retire pas.
+ *
+ * Ce qu'un script du projet produit (des icônes copiées, les captures d'une suite UI),
+ * le projet le déclare dans son `.gitattributes` avec `linguist-generated`, la convention
+ * de GitHub pour les fichiers générés (#434) : la liste ci-dessus vaut pour tous les
+ * projets, pas pour les chemins de l'un d'eux.
  */
-export async function keptIgnoredFiles(path: string): Promise<string[]> {
+export async function keptIgnoredFiles(path: string, base?: string): Promise<string[]> {
   try {
     const stdout = await git(path, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal'])
-    return stdout
+    const kept = stdout
       .split('\0')
       .filter((entry) => entry.startsWith('!! '))
       .map((entry) => entry.slice(3))
       .filter((entry) => !regenerable(entry))
+    return kept.length > 0 ? await withoutGenerated(path, kept, base) : kept
   } catch {
     return ['?']
+  }
+}
+
+/**
+ * Les entrées que le projet ne déclare pas générées (`linguist-generated`). Le
+ * `.gitattributes` de l'arbre compte, et celui de la base aussi : un arbre parti avant
+ * qu'on y déclare un chemin ne l'a pas. Git 2.39, celui du pod, n'a pas `check-attr
+ * --source` : celui de la base passe par `core.attributesFile`, que l'arbre surclasse.
+ */
+async function withoutGenerated(path: string, entries: string[], base: string | undefined): Promise<string[]> {
+  const fromBase = base ? await gitResult(path, ['show', `${base}:.gitattributes`]) : null
+  const dir = fromBase?.code === 0 && fromBase.stdout ? await mkdtemp(join(tmpdir(), 'solera-attributes-')) : null
+  try {
+    const config: string[] = []
+    if (dir) {
+      await writeFile(join(dir, 'gitattributes'), fromBase!.stdout)
+      config.push('-c', `core.attributesFile=${join(dir, 'gitattributes')}`)
+    }
+    const out = await git(path, [...config, 'check-attr', '-z', '--stdin', 'linguist-generated'], {
+      input: entries.join('\0'),
+    })
+    // `-z` : chemin, attribut, valeur, chacun terminé par NUL.
+    const fields = out.split('\0')
+    const generated = new Set<string>()
+    for (let i = 0; i + 2 < fields.length; i += 3) {
+      if (fields[i + 2] === 'set' || fields[i + 2] === 'true') generated.add(fields[i]!)
+    }
+    return entries.filter((entry) => !generated.has(entry))
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
   }
 }
 
