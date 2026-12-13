@@ -1,10 +1,10 @@
 import {
-  MILESTONE_QUOTA_WARNING,
+  CARD_RUN_QUOTA_WARNING,
   sameEnvironment,
   type CardConversationDto,
   type CardDto,
   type ExecutionEnvironment,
-  type MilestoneRunMode,
+  type CardRunMode,
   type ProjectEnvironmentsDto,
 } from '@solera/protocol'
 import { liveSessions, loadedStatus, type StatusOf } from './card-state'
@@ -84,7 +84,7 @@ export function launchCheckText(check: LaunchCheck, t: Translate): string {
 
 /** Au-delà de ce nombre à la fois, le quota fond d'autant plus vite (LCH-9). */
 export function quotaWarning(concurrency: number): boolean {
-  return concurrency > MILESTONE_QUOTA_WARNING
+  return concurrency > CARD_RUN_QUOTA_WARNING
 }
 
 /* ------------------------------------------------------------------ environnement */
@@ -111,7 +111,7 @@ export function initialLaunchEnvironment(environments: ProjectEnvironmentsDto): 
  * pas : c'est un choix qu'on a vu se faire.
  */
 export function environmentForMode(
-  mode: MilestoneRunMode,
+  mode: CardRunMode,
   environment: ExecutionEnvironment,
   choices: readonly ExecutionEnvironment[],
 ): ExecutionEnvironment {

@@ -1,19 +1,19 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import type { CardDto, MilestoneRunCardDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardDto, CardRunCardDto, CardRunDto } from '@solera/protocol'
 import { CardMilestone } from './CardMilestone'
 import { CURRENT, PROJECT_ID, SeededBoard } from './card-fixtures'
 
 const PARENT: CardDto = { ...CURRENT, id: '00000000-0000-4000-8000-000000000075', number: 75, title: 'Orchestrer le travail par cartes' }
 
-const row = (number: number, title: string, layer: number, extra: Partial<MilestoneRunCardDto>): MilestoneRunCardDto => ({
+const row = (number: number, title: string, layer: number, extra: Partial<CardRunCardDto>): CardRunCardDto => ({
   cardId: `card-${number}`, number, title, layer, status: 'queued', blockReason: null, blockedBy: [],
   conversationId: null, conversationTitle: null, conversationStatus: null, worktreeName: null,
   agent: null, model: null, error: null, ...extra,
 })
 
-const RUN: MilestoneRunDto = {
+const RUN: CardRunDto = {
   id: 'run', cardId: PARENT.id, cardNumber: PARENT.number, cardTitle: PARENT.title, state: 'running', mode: 'auto', concurrency: 3, confined: null, agent: 'claude', model: 'claude-opus-5-5',
   branch: 'jalon/75-orchestrer-le-travail-par-cartes', busy: 2, createdAt: Date.now() - 3_600_000, endedAt: null,
   cards: [
@@ -26,7 +26,7 @@ const RUN: MilestoneRunDto = {
   ],
 }
 
-function Seeded({ run, children }: { run: MilestoneRunDto | null; children: ReactNode }) {
+function Seeded({ run, children }: { run: CardRunDto | null; children: ReactNode }) {
   const client = useQueryClient()
   useState(() => {
     client.setQueryData(['milestone-run', PARENT.id], run)

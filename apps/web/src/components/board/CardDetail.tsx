@@ -23,7 +23,6 @@ import { CardEditor } from './CardEditor'
 import { CardIssueComments, CardIssueLink } from './CardIssue'
 import { CardChooser } from './CardChooser'
 import { CardMilestone } from './CardMilestone'
-import { CardMilestoneFlag } from './CardMilestoneFlag'
 import { CardChildren, CardDue, CardParent } from './CardMeta'
 import { CardProgress } from './CardProgress'
 import { PromoteSubtask } from './PromoteSubtask'
@@ -280,7 +279,6 @@ export function CardDetail({
                 </Property>
               ) : null}
             </dl>
-            <CardMilestoneFlag card={card} projectId={projectId} />
             <CardChildren card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardBlocks card={card} projectId={projectId} onSelectCard={onSelectCard} />
             <CardRelated card={card} projectId={projectId} onSelectCard={onSelectCard} />

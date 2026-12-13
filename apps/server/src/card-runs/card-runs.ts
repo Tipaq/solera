@@ -6,33 +6,33 @@ import {
   cardReviews,
   cards,
   conversations,
-  milestoneRunCards,
-  milestoneRuns,
+  cardRunCards,
+  cardRuns,
   projects,
   worktrees,
   writeTransaction,
   type CardRow,
-  type MilestoneRunCardRow,
-  type MilestoneRunRow,
+  type CardRunCardRow,
+  type CardRunRow,
   type ProjectRow,
 } from '@solera/db'
 import {
   cardBranchName,
   parseAgentConfig,
-  DEFAULT_MILESTONE_CONCURRENCY,
-  MILESTONE_BUSY_STATUSES,
+  DEFAULT_CARD_RUN_CONCURRENCY,
+  CARD_RUN_BUSY_STATUSES,
   type AgentConfig,
   type ConversationStatus,
-  type LaunchMilestoneCardBody,
-  type MilestoneBlockReason,
-  type MilestoneBlockerDto,
-  type MilestoneExcludedReason,
-  type MilestonePlanCardDto,
-  type MilestonePlanDto,
-  type MilestoneRunCardDto,
-  type MilestoneRunDto,
-  type StartMilestoneBody,
-  type UpdateMilestoneRunBody,
+  type LaunchCardRunCardBody,
+  type CardRunBlockReason,
+  type CardRunBlockerDto,
+  type CardRunExcludedReason,
+  type CardRunPlanCardDto,
+  type CardRunPlanDto,
+  type CardRunCardDto,
+  type CardRunDto,
+  type StartCardRunBody,
+  type UpdateCardRunBody,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../agents/registry.js'
 import { advanceCardOnLaunch } from '../cards/create.js'
@@ -56,10 +56,10 @@ const POLL_MS = 2_000
 const STALE_LAUNCH_MS = 5 * 60_000
 
 /** Ce que ce module attend de l'aiguillage des notifications. */
-export type MilestoneNotifier = Pick<Notifications, 'dispatch'>
+export type CardRunNotifier = Pick<Notifications, 'dispatch'>
 
 /** Pourquoi une carte attend, en clair, pour la note et la notification. */
-const BLOCK_WORDS: Record<MilestoneBlockReason, string> = {
+const BLOCK_WORDS: Record<CardRunBlockReason, string> = {
   to_clarify: 'elle est « à préciser » : sa session attend tes réponses',
   awaiting_input: 'sa session attend une permission ou une réponse',
   error: 'sa session est en erreur',
@@ -74,15 +74,15 @@ const BLOCK_WORDS: Record<MilestoneBlockReason, string> = {
  * Raisons déjà signalées par ailleurs : une demande de permission notifie d'elle-même,
  * et le plafond de revue dépose une décision.
  */
-const ALREADY_NOTIFIED: ReadonlySet<MilestoneBlockReason> = new Set(['awaiting_input', 'escalated'])
+const ALREADY_NOTIFIED: ReadonlySet<CardRunBlockReason> = new Set(['awaiting_input', 'escalated'])
 
 interface Facts {
-  run: MilestoneRunRow
+  run: CardRunRow
   parent: CardRow
   project: ProjectRow
-  rows: MilestoneRunCardRow[]
+  rows: CardRunCardRow[]
   cards: Map<string, CardRow>
-  blockers: Map<string, MilestoneBlockerDto[]>
+  blockers: Map<string, CardRunBlockerDto[]>
   layers: Map<string, number>
   sessions: Map<string, { id: string; title: string; status: ConversationStatus; worktreeName: string | null }>
   derived: Map<string, DerivedStatus>
@@ -106,9 +106,9 @@ interface Facts {
  *
  * Les limites de `start_session` (lancements par heure, profondeur de chaîne) ne
  * s'appliquent pas : elles gardent d'un agent qui s'emballe, et ici c'est une personne
- * qui a lancé, avec une concurrence bornée par `MAX_MILESTONE_CONCURRENCY`.
+ * qui a lancé, avec une concurrence bornée par `MAX_CARD_RUN_CONCURRENCY`.
  */
-export class MilestoneRuns {
+export class CardRuns {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<void> | null = null
   private logger: FastifyBaseLogger | null = null
@@ -117,7 +117,7 @@ export class MilestoneRuns {
     private readonly ctx: AppContext,
     private readonly sessions: SessionManager,
     private readonly registry: AgentRegistry,
-    private readonly notifications?: MilestoneNotifier,
+    private readonly notifications?: CardRunNotifier,
   ) {}
 
   start(logger: FastifyBaseLogger): void {
@@ -134,16 +134,15 @@ export class MilestoneRuns {
   // --- l'aperçu et le lancement -----------------------------------------------------
 
   /** Ce que ferait le lancement de ce jalon, sans rien lancer. */
-  plan(parent: CardRow): MilestonePlanDto {
+  plan(parent: CardRow): CardRunPlanDto {
     const children = this.children(parent.id)
     const childIds = children.map((child) => child.id)
-    const withChildren = this.withChildren(childIds)
     const running = this.currentSessions(childIds)
     const { layers, cycle } = layerCards(childIds, this.edgesInto(childIds))
     const blockers = this.unfinishedBlockers(childIds)
 
-    const planned: MilestonePlanCardDto[] = children.map((child) => {
-      const excludedReason = exclusionOf(child, withChildren)
+    const planned: CardRunPlanCardDto[] = children.map((child) => {
+      const excludedReason = exclusionOf(child)
       const blockedBy = blockers.get(child.id) ?? []
       return {
         cardId: child.id,
@@ -170,21 +169,21 @@ export class MilestoneRuns {
    * lancer ce qui est prêt. Refusé s'il en tourne déjà un, s'il y a un cycle de
    * blocages, ou s'il n'y a rien à lancer.
    */
-  async launch(parent: CardRow, project: ProjectRow, userId: string, body: StartMilestoneBody): Promise<MilestoneRunDto> {
+  async launch(parent: CardRow, project: ProjectRow, userId: string, body: StartCardRunBody): Promise<CardRunDto> {
     return this.read(await this.open(parent, project, userId, body))
   }
 
-  private async open(parent: CardRow, project: ProjectRow, userId: string, body: StartMilestoneBody): Promise<MilestoneRunRow> {
-    if (this.activeRun(parent.id)) throw conflict('milestone_running', 'This milestone is already running.')
+  private async open(parent: CardRow, project: ProjectRow, userId: string, body: StartCardRunBody): Promise<CardRunRow> {
+    if (this.activeRun(parent.id)) throw conflict('card_run_running', 'This card run is already running.')
     if (!(await readGitStatus(project.workspacePath))) {
       throw badRequest('not_a_repository', 'This project is not a git repository.')
     }
     const plan = this.plan(parent)
     if (plan.cycle.length > 0) {
-      throw conflict('milestone_cycle', 'Cards {cards} block each other.', { cards: plan.cycle.map((n) => `#${n}`).join(', ') })
+      throw conflict('card_run_cycle', 'Cards {cards} block each other.', { cards: plan.cycle.map((n) => `#${n}`).join(', ') })
     }
     const taken = plan.cards.filter((card) => card.status !== 'excluded')
-    if (taken.length === 0) throw badRequest('milestone_empty', 'This milestone has no card left to launch.')
+    if (taken.length === 0) throw badRequest('card_run_empty', 'This card has no child left to launch.')
 
     // Un confinement que ce serveur ne sait pas donner refuse le jalon d'emblée, plutôt
     // que chacune de ses cartes à son tour.
@@ -195,7 +194,7 @@ export class MilestoneRuns {
     const now = Date.now()
     const runId = randomUUID()
     writeTransaction(this.ctx.db, (tx) => {
-      tx.insert(milestoneRuns)
+      tx.insert(cardRuns)
         .values({
           id: runId,
           projectId: project.id,
@@ -215,7 +214,7 @@ export class MilestoneRuns {
         // les places, et sa fin débloque les autres comme n'importe quelle carte.
         const session = running.get(card.cardId)
         const override = body.cards[card.cardId]
-        tx.insert(milestoneRunCards)
+        tx.insert(cardRunCards)
           .values({
             runId,
             cardId: card.cardId,
@@ -249,49 +248,48 @@ export class MilestoneRuns {
    * arrête les lancements du serveur, et ici c'est une personne qui décide. La session
    * est à elle.
    *
-   * Refusé si la carte n'est pas une enfant ouverte, acceptée, sans enfants ni bloqueur
-   * ouvert, ou si une session la porte déjà.
+   * Refusé si la carte n'est pas une enfant ouverte, acceptée, sans bloqueur ouvert, ou si une session la porte déjà.
    */
-  async launchByHand(parent: CardRow, project: ProjectRow, userId: string, cardId: string, body: LaunchMilestoneCardBody): Promise<MilestoneRunDto> {
+  async launchByHand(parent: CardRow, project: ProjectRow, userId: string, cardId: string, body: LaunchCardRunCardBody): Promise<CardRunDto> {
     const card = this.ctx.db.select().from(cards).where(eq(cards.id, cardId)).get()
     const ready =
       card !== undefined &&
       card.parentId === parent.id &&
-      exclusionOf(card, this.withChildren([card.id])) === null &&
+      exclusionOf(card) === null &&
       !this.unfinishedBlockers([card.id]).has(card.id)
-    if (!ready) throw conflict('milestone_card_not_ready', 'This card is not an open, accepted card of the milestone without open blockers.')
-    if (this.currentSessions([card.id]).has(card.id)) throw conflict('milestone_card_running', 'This card already has a session.')
+    if (!ready) throw conflict('card_run_card_not_ready', 'This card is not an open, accepted child of the run without open blockers.')
+    if (this.currentSessions([card.id]).has(card.id)) throw conflict('card_run_card_running', 'This card already has a session.')
 
     const run =
       this.activeRun(parent.id) ??
-      (await this.open(parent, project, userId, { mode: 'manual', concurrency: DEFAULT_MILESTONE_CONCURRENCY, cards: {}, confined: body.confined }))
+      (await this.open(parent, project, userId, { mode: 'manual', concurrency: DEFAULT_CARD_RUN_CONCURRENCY, cards: {}, confined: body.confined }))
     // Une enfant arrivée depuis le lancement n'est peut-être pas encore dans la file.
     this.adoptNewChildren(run, Date.now())
     // Pris comme le tour le prend, pour qu'un tour en cours ne la lance pas une seconde
     // fois ; mais aussi depuis un échec ou une session archivée, que le tour ne relance pas.
     const claimed = this.ctx.db
-      .update(milestoneRunCards)
+      .update(cardRunCards)
       .set({ launch: 'launching', updatedAt: Date.now() })
-      .where(and(eq(milestoneRunCards.runId, run.id), eq(milestoneRunCards.cardId, card.id), ne(milestoneRunCards.launch, 'launching')))
+      .where(and(eq(cardRunCards.runId, run.id), eq(cardRunCards.cardId, card.id), ne(cardRunCards.launch, 'launching')))
       .run()
-    if (claimed.changes === 0) throw conflict('milestone_card_running', 'This card already has a session.')
+    if (claimed.changes === 0) throw conflict('card_run_card_running', 'This card already has a session.')
     const facts = this.gather(run)!
     const row = facts.rows.find((entry) => entry.cardId === card.id)!
     const failure = await this.startCard(run, facts, row, userId)
     if (failure !== null) {
-      throw new HttpError(500, 'milestone_card_launch_failed', 'Card #{number} could not be launched: {error}', { number: card.number, error: failure })
+      throw new HttpError(500, 'card_run_card_launch_failed', 'Card #{number} could not be launched: {error}', { number: card.number, error: failure })
     }
     this.note(parent.id, userId, `Carte #${card.number} lancée à la main.`)
     return this.read(this.runRow(run.id))
   }
 
   /** Pause, reprise, arrêt, concurrence, mode et confinement. */
-  update(run: MilestoneRunRow, userId: string, body: UpdateMilestoneRunBody): MilestoneRunDto {
+  update(run: CardRunRow, userId: string, body: UpdateCardRunBody): CardRunDto {
     if (run.state !== 'running' && run.state !== 'paused') {
-      throw conflict('milestone_ended', 'This milestone run has ended.')
+      throw conflict('card_run_ended', 'This card run has ended.')
     }
     const now = Date.now()
-    const patch: Partial<MilestoneRunRow> = { updatedAt: now }
+    const patch: Partial<CardRunRow> = { updatedAt: now }
     // Revérifié avant toute écriture : un confinement que ce serveur ne sait pas donner
     // ne change rien, pas même le reste de la demande.
     const confinedChanged = body.confined !== undefined && body.confined !== run.confined
@@ -327,34 +325,34 @@ export class MilestoneRuns {
           : `Les prochaines sessions du jalon seront ${how}.`,
       )
     }
-    this.ctx.db.update(milestoneRuns).set(patch).where(eq(milestoneRuns.id, run.id)).run()
+    this.ctx.db.update(cardRuns).set(patch).where(eq(cardRuns.id, run.id)).run()
     if (patch.state === 'running' || patch.mode === 'auto') void this.sweep()
     return this.read(this.runRow(run.id))
   }
 
   /** Le pilotage vivant d'une parente, ou à défaut le dernier ; null si elle n'a jamais été lancée. */
-  latestRun(parentId: string): MilestoneRunRow | null {
+  latestRun(parentId: string): CardRunRow | null {
     return (
       this.activeRun(parentId) ??
-      this.ctx.db.select().from(milestoneRuns).where(eq(milestoneRuns.cardId, parentId)).orderBy(desc(milestoneRuns.createdAt)).limit(1).get() ??
+      this.ctx.db.select().from(cardRuns).where(eq(cardRuns.cardId, parentId)).orderBy(desc(cardRuns.createdAt)).limit(1).get() ??
       null
     )
   }
 
   /** Les pilotages vivants d'un projet, en marche ou en pause, le plus ancien d'abord (#116). */
-  activeRuns(projectId: string): MilestoneRunRow[] {
+  activeRuns(projectId: string): CardRunRow[] {
     return this.ctx.db
       .select()
-      .from(milestoneRuns)
-      .where(and(eq(milestoneRuns.projectId, projectId), inArray(milestoneRuns.state, ['running', 'paused'])))
-      .orderBy(milestoneRuns.createdAt)
+      .from(cardRuns)
+      .where(and(eq(cardRuns.projectId, projectId), inArray(cardRuns.state, ['running', 'paused'])))
+      .orderBy(cardRuns.createdAt)
       .all()
   }
 
-  read(run: MilestoneRunRow): MilestoneRunDto {
+  read(run: CardRunRow): CardRunDto {
     const facts = this.gather(run)
     const config = parseAgentConfig(run.config)
-    const list: MilestoneRunCardDto[] = facts
+    const list: CardRunCardDto[] = facts
       ? facts.rows.map((row) => {
           const card = facts.cards.get(row.cardId)!
           const derived = facts.derived.get(row.cardId)!
@@ -391,7 +389,7 @@ export class MilestoneRuns {
       agent: config.agent,
       model: config.model,
       branch: facts ? parentBranchOf(facts.parent) : '',
-      busy: list.filter((card) => MILESTONE_BUSY_STATUSES.includes(card.status)).length,
+      busy: list.filter((card) => CARD_RUN_BUSY_STATUSES.includes(card.status)).length,
       cards: list,
       createdAt: run.createdAt,
       endedAt: run.endedAt,
@@ -414,12 +412,12 @@ export class MilestoneRuns {
   private async round(now: number): Promise<void> {
     // Un lancement resté en plan par un redémarrage repart en file.
     this.ctx.db
-      .update(milestoneRunCards)
+      .update(cardRunCards)
       .set({ launch: 'queued', updatedAt: now })
-      .where(and(eq(milestoneRunCards.launch, 'launching'), lt(milestoneRunCards.updatedAt, now - STALE_LAUNCH_MS)))
+      .where(and(eq(cardRunCards.launch, 'launching'), lt(cardRunCards.updatedAt, now - STALE_LAUNCH_MS)))
       .run()
 
-    const runs = this.ctx.db.select().from(milestoneRuns).where(inArray(milestoneRuns.state, ['running', 'paused'])).all()
+    const runs = this.ctx.db.select().from(cardRuns).where(inArray(cardRuns.state, ['running', 'paused'])).all()
     for (const run of runs) {
       try {
         await this.tick(run, now)
@@ -429,11 +427,11 @@ export class MilestoneRuns {
     }
   }
 
-  private async tick(run: MilestoneRunRow, now: number): Promise<void> {
+  private async tick(run: CardRunRow, now: number): Promise<void> {
     this.adoptNewChildren(run, now)
     const facts = this.gather(run, now)
     if (!facts) {
-      this.ctx.db.update(milestoneRuns).set({ state: 'stopped', endedAt: now, updatedAt: now }).where(eq(milestoneRuns.id, run.id)).run()
+      this.ctx.db.update(cardRuns).set({ state: 'stopped', endedAt: now, updatedAt: now }).where(eq(cardRuns.id, run.id)).run()
       return
     }
 
@@ -442,9 +440,9 @@ export class MilestoneRuns {
       const session = facts.sessions.get(row.cardId)
       if (row.launch === 'queued' && session) {
         this.ctx.db
-          .update(milestoneRunCards)
+          .update(cardRunCards)
           .set({ launch: 'launched', conversationId: session.id, launchedAt: now, updatedAt: now })
-          .where(and(eq(milestoneRunCards.runId, run.id), eq(milestoneRunCards.cardId, row.cardId)))
+          .where(and(eq(cardRunCards.runId, run.id), eq(cardRunCards.cardId, row.cardId)))
           .run()
         row.launch = 'launched'
         row.launchedAt = now
@@ -456,14 +454,14 @@ export class MilestoneRuns {
 
     const statuses = [...facts.derived.values()].map((entry) => entry.status)
     if (statuses.every((status) => status === 'done' || status === 'abandoned')) {
-      this.ctx.db.update(milestoneRuns).set({ state: 'finished', endedAt: now, updatedAt: now }).where(eq(milestoneRuns.id, run.id)).run()
+      this.ctx.db.update(cardRuns).set({ state: 'finished', endedAt: now, updatedAt: now }).where(eq(cardRuns.id, run.id)).run()
       this.note(run.cardId, null, 'Jalon terminé : toutes ses cartes sont closes. Solera ouvre la PR de sa branche vers la branche par défaut.')
       return
     }
     // À la main, une personne lance : le tour adopte, suit et termine, sans rien lancer.
     if (run.state !== 'running' || run.mode !== 'auto') return
 
-    let free = run.concurrency - statuses.filter((status) => MILESTONE_BUSY_STATUSES.includes(status)).length
+    let free = run.concurrency - statuses.filter((status) => CARD_RUN_BUSY_STATUSES.includes(status)).length
     const ready = facts.rows
       .filter((row) => facts.derived.get(row.cardId)?.status === 'queued')
       .sort((a, b) => {
@@ -474,12 +472,12 @@ export class MilestoneRuns {
     for (const row of ready) {
       if (free <= 0) break
       // Relu juste avant : une pause posée pendant un lancement lent doit l'emporter.
-      const state = this.ctx.db.select({ state: milestoneRuns.state }).from(milestoneRuns).where(eq(milestoneRuns.id, run.id)).get()?.state
+      const state = this.ctx.db.select({ state: cardRuns.state }).from(cardRuns).where(eq(cardRuns.id, run.id)).get()?.state
       if (state !== 'running') break
       const claimed = this.ctx.db
-        .update(milestoneRunCards)
+        .update(cardRunCards)
         .set({ launch: 'launching', updatedAt: Date.now() })
-        .where(and(eq(milestoneRunCards.runId, run.id), eq(milestoneRunCards.cardId, row.cardId), eq(milestoneRunCards.launch, 'queued')))
+        .where(and(eq(cardRunCards.runId, run.id), eq(cardRunCards.cardId, row.cardId), eq(cardRunCards.launch, 'queued')))
         .run()
       if (claimed.changes === 0) continue
       free -= 1
@@ -492,9 +490,9 @@ export class MilestoneRuns {
    * `userId` (celui qui a lancé le jalon, ou qui lance la carte à la main). Rend la raison
    * si elle n'a pas pu partir : la carte est en échec, notée, et le propriétaire prévenu.
    */
-  private async startCard(run: MilestoneRunRow, facts: Facts, row: MilestoneRunCardRow, userId = run.startedBy): Promise<string | null> {
+  private async startCard(run: CardRunRow, facts: Facts, row: CardRunCardRow, userId = run.startedBy): Promise<string | null> {
     const card = facts.cards.get(row.cardId)!
-    const where = and(eq(milestoneRunCards.runId, run.id), eq(milestoneRunCards.cardId, row.cardId))
+    const where = and(eq(cardRunCards.runId, run.id), eq(cardRunCards.cardId, row.cardId))
     try {
       const base = await ensureParentBranch(this.ctx.db, facts.project, facts.parent)
       const worktreeId = await this.cardWorktree(facts.project, userId, card, base)
@@ -521,7 +519,7 @@ export class MilestoneRuns {
       advanceCardOnLaunch(this.ctx, card.id, userId)
       const now = Date.now()
       this.ctx.db
-        .update(milestoneRunCards)
+        .update(cardRunCards)
         .set({ launch: 'launched', conversationId: conversation.id, launchedAt: now, error: null, updatedAt: now })
         .where(where)
         .run()
@@ -529,7 +527,7 @@ export class MilestoneRuns {
       return null
     } catch (err) {
       const reason = errorMessage(err)
-      this.ctx.db.update(milestoneRunCards).set({ launch: 'failed', error: reason, updatedAt: Date.now() }).where(where).run()
+      this.ctx.db.update(cardRunCards).set({ launch: 'failed', error: reason, updatedAt: Date.now() }).where(where).run()
       this.note(run.cardId, null, `La carte #${card.number} n'a pas pu être lancée : ${reason}`)
       this.note(card.id, null, `Session non lancée par le jalon : ${reason}`)
       await this.notify(facts, card, `n'a pas pu être lancée : ${reason}`)
@@ -560,9 +558,9 @@ export class MilestoneRuns {
       const reason = derived.status === 'blocked' ? derived.blockReason : null
       if (reason === row.notifiedBlock) continue
       this.ctx.db
-        .update(milestoneRunCards)
+        .update(cardRunCards)
         .set({ notifiedBlock: reason })
-        .where(and(eq(milestoneRunCards.runId, facts.run.id), eq(milestoneRunCards.cardId, row.cardId)))
+        .where(and(eq(cardRunCards.runId, facts.run.id), eq(cardRunCards.cardId, row.cardId)))
         .run()
       if (!reason) continue
       const card = facts.cards.get(row.cardId)!
@@ -599,26 +597,24 @@ export class MilestoneRuns {
           title: `Jalon #${facts.parent.number} : carte #${card.number} bloquée`,
           body: `${card.title} : ${what}`,
           url: conversationId ? `/p/${facts.project.id}/c/${conversationId}` : `/p/${facts.project.id}/board`,
-          tag: `milestone-${facts.run.id}-${card.id}`,
+          tag: `card-run-${facts.run.id}-${card.id}`,
         },
       })
       .catch((err: unknown) => this.logger?.warn({ err }, 'notification de jalon en echec'))
   }
 
   /** Les enfants acceptées et ouvertes ajoutées après le lancement entrent dans la file. */
-  private adoptNewChildren(run: MilestoneRunRow, now: number): void {
+  private adoptNewChildren(run: CardRunRow, now: number): void {
     const known = new Set(
-      this.ctx.db.select({ cardId: milestoneRunCards.cardId }).from(milestoneRunCards).where(eq(milestoneRunCards.runId, run.id)).all().map((row) => row.cardId),
+      this.ctx.db.select({ cardId: cardRunCards.cardId }).from(cardRunCards).where(eq(cardRunCards.runId, run.id)).all().map((row) => row.cardId),
     )
     const fresh = this.children(run.cardId).filter(
       (child) => !known.has(child.id) && child.acceptedAt !== null && child.column !== 'done' && child.column !== 'abandoned',
     )
     if (fresh.length === 0) return
-    const withChildren = this.withChildren(fresh.map((child) => child.id))
     for (const child of fresh) {
-      if (withChildren.has(child.id)) continue
       this.ctx.db
-        .insert(milestoneRunCards)
+        .insert(cardRunCards)
         .values({ runId: run.id, cardId: child.id, config: null, launch: 'queued', updatedAt: now })
         .onConflictDoNothing()
         .run()
@@ -628,16 +624,16 @@ export class MilestoneRuns {
   // --- lectures ---------------------------------------------------------------------
 
   /** Tout ce que le tour et la vue lisent d'un jalon ; null si la parente ou le projet ont disparu. */
-  private gather(run: MilestoneRunRow, now = Date.now()): Facts | null {
+  private gather(run: CardRunRow, now = Date.now()): Facts | null {
     const parent = this.ctx.db.select().from(cards).where(eq(cards.id, run.cardId)).get()
     const project = this.ctx.db.select().from(projects).where(eq(projects.id, run.projectId)).get()
     if (!parent || !project) return null
     // Une carte sortie du jalon (rattachée ailleurs) n'en fait plus partie.
     const rows = this.ctx.db
-      .select({ row: milestoneRunCards })
-      .from(milestoneRunCards)
-      .innerJoin(cards, eq(cards.id, milestoneRunCards.cardId))
-      .where(and(eq(milestoneRunCards.runId, run.id), eq(cards.parentId, parent.id)))
+      .select({ row: cardRunCards })
+      .from(cardRunCards)
+      .innerJoin(cards, eq(cards.id, cardRunCards.cardId))
+      .where(and(eq(cardRunCards.runId, run.id), eq(cards.parentId, parent.id)))
       .all()
       .map(({ row }) => row)
     const ids = rows.map((row) => row.cardId)
@@ -658,7 +654,7 @@ export class MilestoneRuns {
     return facts
   }
 
-  private derive(facts: Facts, row: MilestoneRunCardRow, now: number, review?: string): DerivedStatus {
+  private derive(facts: Facts, row: CardRunCardRow, now: number, review?: string): DerivedStatus {
     const card = facts.cards.get(row.cardId)!
     const session = facts.sessions.get(row.cardId)
     return deriveStatus(
@@ -679,18 +675,6 @@ export class MilestoneRuns {
     return this.ctx.db.select().from(cards).where(eq(cards.parentId, parentId)).all()
   }
 
-  private withChildren(ids: string[]): Set<string> {
-    if (ids.length === 0) return new Set()
-    return new Set(
-      this.ctx.db
-        .select({ parentId: cards.parentId })
-        .from(cards)
-        .where(inArray(cards.parentId, ids))
-        .all()
-        .map((row) => row.parentId!),
-    )
-  }
-
   private edgesInto(ids: string[]): Array<{ sourceId: string; targetId: string }> {
     if (ids.length === 0) return []
     return this.ctx.db
@@ -705,8 +689,8 @@ export class MilestoneRuns {
    * bloqueur abandonné bloque toujours : son travail n'est pas dans la branche, et c'est
    * à une personne de retirer le lien si la carte peut s'en passer.
    */
-  private unfinishedBlockers(ids: string[]): Map<string, MilestoneBlockerDto[]> {
-    const result = new Map<string, MilestoneBlockerDto[]>()
+  private unfinishedBlockers(ids: string[]): Map<string, CardRunBlockerDto[]> {
+    const result = new Map<string, CardRunBlockerDto[]>()
     if (ids.length === 0) return result
     const inside = new Set(ids)
     const rows = this.ctx.db
@@ -769,16 +753,16 @@ export class MilestoneRuns {
     return result
   }
 
-  private runRow(id: string): MilestoneRunRow {
-    return this.ctx.db.select().from(milestoneRuns).where(eq(milestoneRuns.id, id)).get()!
+  private runRow(id: string): CardRunRow {
+    return this.ctx.db.select().from(cardRuns).where(eq(cardRuns.id, id)).get()!
   }
 
-  private activeRun(parentId: string): MilestoneRunRow | null {
+  private activeRun(parentId: string): CardRunRow | null {
     return (
       this.ctx.db
         .select()
-        .from(milestoneRuns)
-        .where(and(eq(milestoneRuns.cardId, parentId), inArray(milestoneRuns.state, ['running', 'paused'])))
+        .from(cardRuns)
+        .where(and(eq(cardRuns.cardId, parentId), inArray(cardRuns.state, ['running', 'paused'])))
         .get() ?? null
     )
   }
@@ -793,11 +777,15 @@ export class MilestoneRuns {
   }
 }
 
-/** Pourquoi une enfant ne part pas avec son jalon, ni à la main ; null si rien ne l'écarte. */
-function exclusionOf(child: CardRow, withChildren: ReadonlySet<string>): MilestoneExcludedReason | null {
+/**
+ * Pourquoi une enfant ne part pas avec sa parente, ni à la main ; null si rien ne l'écarte.
+ * Une enfant qui a ses propres sous-cartes part comme les autres : sa session traite ses
+ * étapes, et donne aux plus grosses leur propre session.
+ */
+function exclusionOf(child: CardRow): CardRunExcludedReason | null {
   if (child.acceptedAt === null) return 'not_accepted'
   if (child.column === 'done' || child.column === 'abandoned') return 'closed'
-  return withChildren.has(child.id) ? 'has_children' : null
+  return null
 }
 
 /**

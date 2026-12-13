@@ -1,4 +1,4 @@
-import { DEFAULT_MILESTONE_CONCURRENCY, type AgentKind, type CardDto } from '@solera/protocol'
+import { DEFAULT_CARD_RUN_CONCURRENCY, type AgentKind, type CardDto } from '@solera/protocol'
 import { cardState, isOpen, liveSessions, loadedStatus, type CardState, type StatusOf } from './card-state'
 import { wavesOf, type Maturity, type MilestoneEntry } from './milestone-model'
 import type { LiveState } from './session-state'
@@ -43,7 +43,7 @@ export function beaconOf(entries: readonly MilestoneEntry[]): Beacon {
 
 /** Combien de cartes le pilotage fait tourner à la fois ; sans pilotage, le défaut du lancement. */
 export function concurrencyOf(entry: MilestoneEntry): number {
-  return entry.run?.concurrency ?? DEFAULT_MILESTONE_CONCURRENCY
+  return entry.run?.concurrency ?? DEFAULT_CARD_RUN_CONCURRENCY
 }
 
 /**

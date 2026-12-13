@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { CardConversationDto, CardDto, CardLinkDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto, CardLinkDto, CardRunDto } from '@solera/protocol'
 import { horizonOf } from '../../lib/milestone-model'
 import { fixtureCard } from '../board/card-fixtures'
 import { MilestoneBeaconView } from './MilestoneBeacon'
@@ -10,7 +10,7 @@ const now = Date.now()
 const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, number, title, column })
 
 function milestone(number: number, title: string, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = fixtureCard(number, title, 'todo', { milestone: true, ...extra })
+  const parent = fixtureCard(number, title, 'todo', { ...extra })
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -39,15 +39,14 @@ function cards(): CardDto[] {
     ...milestone(920, 'Accès distant fiable', [fixtureCard(921, 'Adresse de secours', 'todo'), fixtureCard(922, 'Doc mobile', 'todo')]),
     ...milestone(930, 'Activité et Journal fusionnés', [fixtureCard(931, 'Fil unique', 'todo', { toClarifySince: now - DAY })]),
     fixtureCard(940, 'Projets partagés en équipe', 'todo', {
-      milestone: true,
       refinement: { conversationId: 'split-940', title: 'Affinage', status: 'running', mode: 'questions', createdAt: now, draft: null, change: null },
     }),
-    fixtureCard(950, 'Mode hors ligne complet', 'todo', { milestone: true }),
+    fixtureCard(950, 'Mode hors ligne complet', 'todo', {}),
     ...milestone(960, 'Comptes Claude nommés', [fixtureCard(961, 'Alias facultatif', 'done')]),
   ]
 }
 
-const run = { cardId: 'card-910', state: 'running', concurrency: 2, createdAt: now - 3 * DAY } as MilestoneRunDto
+const run = { cardId: 'card-910', state: 'running', concurrency: 2, createdAt: now - 3 * DAY } as CardRunDto
 
 const entries = horizonOf({ cards: cards(), runs: [run], requests: new Map() })
 
@@ -92,7 +91,7 @@ export const Pret: Story = {
 /** Une idée seule : pas de vague, le geste « Affiner ». */
 export const Idee: Story = {
   name: 'Une idée seule',
-  args: { entries: horizonOf({ cards: [fixtureCard(950, 'Mode hors ligne complet', 'todo', { milestone: true })], runs: [], requests: new Map() }) },
+  args: { entries: horizonOf({ cards: [fixtureCard(950, 'Mode hors ligne complet', 'todo', {})], runs: [], requests: new Map() }) },
 }
 
 /** Aucun jalon ouvert. */

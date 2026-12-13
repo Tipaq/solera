@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { DEFAULT_MILESTONE_CONCURRENCY, type CardConversationDto, type CardDto, type CardLinkDto, type ProjectEnvironmentsDto } from '@solera/protocol'
+import { DEFAULT_CARD_RUN_CONCURRENCY, type CardConversationDto, type CardDto, type CardLinkDto, type ProjectEnvironmentsDto } from '@solera/protocol'
 import { horizonOf, type MilestoneEntry } from '../../lib/milestone-model'
 import { PROJECT_ID, SeededBoard, fixtureCard } from '../board/card-fixtures'
 import { LaunchPanel } from './LaunchPanel'
@@ -10,7 +10,7 @@ import { queryKeys } from '../../lib/query-keys'
 const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, number, title, column })
 
 function milestone(number: number, title: string, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = fixtureCard(number, title, 'todo', { milestone: true, ...extra })
+  const parent = fixtureCard(number, title, 'todo', { ...extra })
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -75,7 +75,7 @@ function Seeded({ entry, children }: { entry: MilestoneEntry; children: ReactNod
 
 /** La page tient la concurrence (les vagues la montrent) ; la story la tient à sa place. */
 function Panel({ entry }: { entry: MilestoneEntry }) {
-  const [concurrency, setConcurrency] = useState(DEFAULT_MILESTONE_CONCURRENCY)
+  const [concurrency, setConcurrency] = useState(DEFAULT_CARD_RUN_CONCURRENCY)
   return (
     <Seeded entry={entry}>
       <div className="w-[340px]">
@@ -96,7 +96,7 @@ const meta = {
       },
     },
   },
-  args: { projectId: PROJECT_ID, entry: ready(), concurrency: DEFAULT_MILESTONE_CONCURRENCY, onConcurrency: () => undefined },
+  args: { projectId: PROJECT_ID, entry: ready(), concurrency: DEFAULT_CARD_RUN_CONCURRENCY, onConcurrency: () => undefined },
 } satisfies Meta<typeof LaunchPanel>
 
 export default meta
@@ -117,7 +117,7 @@ export const ARegler: Story = {
 /** Une idée, ou un jalon pas encore découpé. */
 export const RienALancer: Story = {
   name: 'Rien à lancer',
-  render: () => <Panel entry={entryOf([fixtureCard(901, 'Mode hors ligne complet', 'todo', { milestone: true })])} />,
+  render: () => <Panel entry={entryOf([fixtureCard(901, 'Mode hors ligne complet', 'todo', {})])} />,
 }
 
 /** Toutes ses cartes sont closes : le cadre vert. */

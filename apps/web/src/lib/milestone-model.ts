@@ -1,4 +1,4 @@
-import type { CardBranchPrDto, CardDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardBranchPrDto, CardDto, CardRunDto } from '@solera/protocol'
 import { isOpen, loadedStatus, type StatusOf } from './card-state'
 import type { MessageKey, MessageParams } from './i18n'
 import { requestSummary, type SessionRequest } from './session-request-summary'
@@ -17,18 +17,14 @@ import { pluralOf } from './i18n'
 export const MATURITIES = ['idea', 'refine', 'split', 'ready', 'launched', 'delivered'] as const
 export type Maturity = (typeof MATURITIES)[number]
 
-/**
- * Un jalon : une carte de premier niveau qui porte le drapeau, ou qui a des enfants. Le
- * serveur pose le drapeau au premier enfant (#183) ; les enfants comptent quand même,
- * pour une carte lue avant que le drapeau existe.
- */
-export function isMilestone(card: Pick<CardDto, 'parent' | 'milestone' | 'children'>): boolean {
-  return card.parent === null && (card.milestone || card.children.length > 0)
+/** Une carte mère de premier niveau : sans parente, avec des enfants. Le drapeau « jalon » est retiré (#449). */
+export function isMilestone(card: Pick<CardDto, 'parent' | 'children'>): boolean {
+  return card.parent === null && card.children.length > 0
 }
 
-/** Une idée de jalon (MAT-3) : drapeautée, sans parente ni enfant. Le Tableau ne la montre pas. */
-export function isIdea(card: Pick<CardDto, 'parent' | 'milestone' | 'children'>): boolean {
-  return card.parent === null && card.milestone && card.children.length === 0
+/** L'idée de jalon (MAT-3) n'existe plus sans le drapeau : gardée le temps que ses écrans partent. */
+export function isIdea(_card: Pick<CardDto, 'parent' | 'children'>): boolean {
+  return false
 }
 
 /**
@@ -73,7 +69,7 @@ export interface MilestoneEntry {
   done: number
   maturity: Maturity
   /** Le pilotage en marche ou en pause, `null` sinon. */
-  run: MilestoneRunDto | null
+  run: CardRunDto | null
   launchedAt: number | null
   paused: boolean
   /**
@@ -105,7 +101,7 @@ export interface MilestoneEntry {
 export interface MilestonesInput {
   cards: readonly CardDto[]
   /** Les pilotages actifs du projet (`useActiveMilestones`). */
-  runs: readonly MilestoneRunDto[]
+  runs: readonly CardRunDto[]
   /** Les demandes ouvertes, par conversation (`useSessionRequests`). */
   requests: ReadonlyMap<string, SessionRequest>
   statusOf?: StatusOf
@@ -142,7 +138,7 @@ export function horizonOf({ cards, runs, requests, statusOf = loadedStatus }: Mi
 export function analyseMilestone(
   card: CardDto,
   children: CardDto[],
-  run: MilestoneRunDto | null,
+  run: CardRunDto | null,
   requests: ReadonlyMap<string, SessionRequest>,
   statusOf: StatusOf = loadedStatus,
 ): MilestoneEntry {

@@ -311,7 +311,7 @@ async function horizonStep(width) {
       return route.fulfill({ json: created })
     }
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [RUN] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [RUN] })
     if (path === `/api/projects/${PROJECT}/prompts`) return route.fulfill({ json: { prompts: [] } })
     if (path === '/api/conversations') return route.fulfill({ json: [] })
     if (path === '/api/awaiting') return route.fulfill({ json: { requests: [] } })
@@ -528,7 +528,7 @@ async function composerStep(width) {
       return route.fulfill({ json: created })
     }
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [RUN] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [RUN] })
     if (path === `/api/projects/${PROJECT}/prompts`) return route.fulfill({ json: { prompts: [] } })
     if (path === '/api/conversations') return route.fulfill({ json: [] })
     if (path === '/api/awaiting') return route.fulfill({ json: { requests: [] } })
@@ -806,8 +806,8 @@ async function pageStep(width) {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [RUN_360] })
-    if (path === '/api/cards/card-360/milestone') return route.fulfill({ json: RUN_360 })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [RUN_360] })
+    if (path === '/api/cards/card-360/run') return route.fulfill({ json: RUN_360 })
     if (/^\/api\/cards\/[^/]+\/milestone$/.test(path)) return route.fulfill({ json: null })
     if (path === '/api/conversations') return route.fulfill({ json: [] })
     if (path === `/api/projects/${PROJECT}/prompts`) return route.fulfill({ json: { prompts: [] } })
@@ -1036,7 +1036,7 @@ async function refineStep(width) {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [] })
     const detail = /^\/api\/cards\/card-(\d+)\/refinement$/.exec(path)
     if (detail) return route.fulfill({ json: detailOf(Number(detail[1])) })
     if (/^\/api\/cards\/[^/]+\/milestone$/.test(path)) return route.fulfill({ json: null })
@@ -1207,14 +1207,14 @@ async function launchStep(width) {
     const request = route.request()
     const path = new URL(request.url()).pathname
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [] })
     if (path === `/api/projects/${PROJECT}/environments`) return route.fulfill({ json: ENVIRONMENTS })
     const plan = /^\/api\/cards\/card-(\d+)\/milestone\/plan$/.exec(path)
     if (plan) return route.fulfill({ json: { cardId: `card-${plan[1]}`, cards: [], cycle: [], branch: `jalon/${plan[1]}-essai` } })
     if (request.method() === 'POST' && /\/milestone(\/cards\/[^/]+\/launch)?$/.test(path)) {
       launches.push({ path, body: request.postDataJSON() })
       // Le serveur refuse : la carte n'est pas prête. Rien ne s'ouvre, l'erreur se lit.
-      return route.fulfill({ status: 409, json: { error: { code: 'milestone_card_not_ready', message: 'pas prête' } } })
+      return route.fulfill({ status: 409, json: { error: { code: 'card_run_card_not_ready', message: 'pas prête' } } })
     }
     if (/^\/api\/cards\/[^/]+\/milestone$/.test(path)) return route.fulfill({ json: null })
     if (path === '/api/conversations') return route.fulfill({ json: [] })
@@ -1264,7 +1264,7 @@ async function launchStep(width) {
   await row(331).getByRole('button', { name: 'Lancer #331' }).click()
   await panel.getByRole('alert').waitFor()
   assert.match(await panel.getByRole('alert').innerText(), /^Le lancement a échoué/)
-  assert.deepEqual(launches.at(-1), { path: '/api/cards/card-330/milestone/cards/card-331/launch', body: { confined: false } })
+  assert.deepEqual(launches.at(-1), { path: '/api/cards/card-330/run/cards/card-331/launch', body: { confined: false } })
 
   console.log(width, 'autonome : confiné d’office, rien à avertir')
   await mode.getByRole('radio', { name: /^Autonome/ }).click()
@@ -1308,7 +1308,7 @@ async function launchStep(width) {
   await shot('autonome')
   await panel.getByRole('button', { name: 'Lancer en autonome' }).click()
   for (let i = 0; i < 50 && launches.length < 2; i++) await delay(100)
-  assert.deepEqual(launches.at(-1), { path: '/api/cards/card-330/milestone', body: { mode: 'auto', concurrency: 5, confined: true } })
+  assert.deepEqual(launches.at(-1), { path: '/api/cards/card-330/run', body: { mode: 'auto', concurrency: 5, confined: true } })
 
   console.log(width, 'à régler : les échecs d’abord, le bouton désactivé')
   await mount(page, `/p/${PROJECT}/timeline/300`, 'page')
@@ -1401,7 +1401,7 @@ async function settleStep(width) {
     const method = request.method()
     const path = new URL(request.url()).pathname
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [] })
     if (/^\/api\/cards\/[^/]+\/milestone$/.test(path)) return route.fulfill({ json: null })
     if (path === '/api/conversations') {
       return route.fulfill({ json: ['split-410', 'split-420'].map((id) => conversation({ id, title: id, status: 'idle', archivedAt: null, createdAt: now - DAY }, { card: null })) })
@@ -1607,9 +1607,9 @@ async function runStep(width) {
       return route.fulfill({ json: added })
     }
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: run.state === 'stopped' ? [] : [run] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: run.state === 'stopped' ? [] : [run] })
     if (path === `/api/projects/${PROJECT}/environments`) return route.fulfill({ json: ENVIRONMENTS })
-    if (path === '/api/cards/card-400/milestone' && method === 'PATCH') {
+    if (path === '/api/cards/card-400/run' && method === 'PATCH') {
       const body = request.postDataJSON()
       writes.push({ kind: 'run', ...body })
       if (body.confined === true && phone) {
@@ -1619,7 +1619,7 @@ async function runStep(width) {
       Object.assign(run, body)
       return route.fulfill({ json: run })
     }
-    if (path === '/api/cards/card-400/milestone/cards/card-405/launch') {
+    if (path === '/api/cards/card-400/run/cards/card-405/launch') {
       writes.push({ kind: 'launch', body: request.postDataJSON() })
       return route.fulfill({ json: run })
     }
@@ -1816,7 +1816,7 @@ async function ganttStep(width) {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/projects') return route.fulfill({ json: [projectOf(null)] })
     if (path === `/api/projects/${PROJECT}/cards`) return route.fulfill({ json: cards })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [RUN] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [RUN] })
     if (path === `/api/projects/${PROJECT}/prompts`) return route.fulfill({ json: { prompts: [] } })
     if (path === '/api/conversations') return route.fulfill({ json: [] })
     if (path === '/api/awaiting') return route.fulfill({ json: { requests: [] } })

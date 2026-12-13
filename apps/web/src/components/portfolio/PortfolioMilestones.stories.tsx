@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { CardDto, CardLinkDto, MilestoneRunDto, ProjectDto } from '@solera/protocol'
+import type { CardDto, CardLinkDto, CardRunDto, ProjectDto } from '@solera/protocol'
 import { milestoneGroups, portfolioMilestones } from '../../lib/portfolio-milestones'
 import { fixtureCard } from '../board/card-fixtures'
 import { DAY } from '../gantt/scale'
@@ -20,7 +20,7 @@ function family(projectId: string, parent: CardDto, kids: CardDto[]): CardDto[] 
   return [parent, ...kids].map((card) => ({ ...card, projectId }))
 }
 
-const sync = fixtureCard(110, 'Synchronisation hors ligne', 'in_progress', { milestone: true, createdAt: now - 14 * DAY, dueAt: now + 4 * DAY })
+const sync = fixtureCard(110, 'Synchronisation hors ligne', 'in_progress', { createdAt: now - 14 * DAY, dueAt: now + 4 * DAY })
 
 /**
  * Deux projets : chez Nimbus un jalon lancé, un en retard, un prêt et une idée ; chez
@@ -32,24 +32,24 @@ const CARDS = [
     fixtureCard(112, 'Résolution des conflits', 'in_progress'),
     fixtureCard(113, 'Indicateur de connexion', 'todo'),
   ]),
-  ...family('p-nimbus', fixtureCard(120, 'Notifications push', 'todo', { milestone: true, createdAt: now - 20 * DAY, dueAt: now - 2 * DAY }), [
+  ...family('p-nimbus', fixtureCard(120, 'Notifications push', 'todo', { createdAt: now - 20 * DAY, dueAt: now - 2 * DAY }), [
     fixtureCard(121, 'Abonnement du navigateur', 'done', { createdAt: now - 18 * DAY }),
     fixtureCard(122, 'Préférences par projet', 'todo'),
   ]),
-  ...family('p-nimbus', fixtureCard(130, 'Tableau de bord des coûts', 'todo', { milestone: true, createdAt: now - 6 * DAY, dueAt: now + 24 * DAY }), [
+  ...family('p-nimbus', fixtureCard(130, 'Tableau de bord des coûts', 'todo', { createdAt: now - 6 * DAY, dueAt: now + 24 * DAY }), [
     fixtureCard(131, 'Agrégat par jour', 'todo'),
   ]),
-  { ...fixtureCard(140, 'Mode lecture seule', 'todo', { milestone: true }), projectId: 'p-nimbus' },
+  { ...fixtureCard(140, 'Mode lecture seule', 'todo', {}), projectId: 'p-nimbus' },
   ...family(
     'p-atelier',
-    fixtureCard(210, 'Export en PDF', 'todo', { milestone: true, createdAt: now - 4 * DAY, dueAt: now + 14 * DAY, blockedBy: [link(sync)] }),
+    fixtureCard(210, 'Export en PDF', 'todo', { createdAt: now - 4 * DAY, dueAt: now + 14 * DAY, blockedBy: [link(sync)] }),
     [fixtureCard(211, 'Mise en page', 'todo', { toClarifySince: now - DAY })],
   ),
-  ...family('p-atelier', fixtureCard(220, 'Thème sombre', 'done', { milestone: true, createdAt: now - 30 * DAY, dueAt: now - 10 * DAY }), [
+  ...family('p-atelier', fixtureCard(220, 'Thème sombre', 'done', { createdAt: now - 30 * DAY, dueAt: now - 10 * DAY }), [
     fixtureCard(221, 'Jetons de couleur', 'done', { createdAt: now - 28 * DAY }),
   ]),
 ]
-const RUNS = new Map([['p-nimbus', [{ id: 'run-110', cardId: 'card-110', state: 'running', createdAt: now - 7 * DAY, cards: [] } as unknown as MilestoneRunDto]]])
+const RUNS = new Map([['p-nimbus', [{ id: 'run-110', cardId: 'card-110', state: 'running', createdAt: now - 7 * DAY, cards: [] } as unknown as CardRunDto]]])
 const PROJECTS = [NIMBUS, ATELIER]
 const GROUPS = milestoneGroups(portfolioMilestones({ projects: PROJECTS, cards: CARDS, runs: RUNS }), PROJECTS)
 

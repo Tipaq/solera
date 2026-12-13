@@ -58,11 +58,11 @@ async function harness(t: TestContext, as: 'owner' | 'stranger' = 'owner') {
     .values({ id: 'project', name: 'Test', workspacePath: dir, ownerId: 'owner', visibility: 'private', createdAt: 1 })
     .run()
 
-  const card = (id: string, number: number, options: { parentId?: string; milestone?: boolean } = {}) =>
+  const card = (id: string, number: number, options: { parentId?: string } = {}) =>
     db.insert(cards)
       .values({
         id, projectId: 'project', number, title: `Carte ${number}`, column: 'todo', parentId: options.parentId ?? null,
-        milestone: options.milestone ?? false, acceptedAt: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1,
+        acceptedAt: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1,
       })
       .run()
   const session = (
@@ -147,7 +147,7 @@ const DRAFT: CardDraft = {
 test('« Découper directement » ouvre une session split rattachée au jalon, mode stocké et premier message envoyé', async (t) => {
   const h = await harness(t)
   const milestone = randomUUID()
-  h.card(milestone, 7, { milestone: true })
+  h.card(milestone, 7)
 
   const text = refinePrompt({ number: 7, mode: 'direct', brief: 'Le brief du jalon.' })
   const response = await h.createSession({
@@ -161,13 +161,13 @@ test('« Découper directement » ouvre une session split rattachée au jalon, m
   assert.deepEqual([row.purpose, row.splitCardId, row.cardId, row.splitMode], ['split', milestone, null, 'direct'])
   assert.deepEqual(h.sent, [{ conversationId: dto.id, text }])
   // La session appartient à son jalon : l'étiquette « Jalon #7 » se pose dès la création.
-  assert.deepEqual(dto.milestone, { id: milestone, number: 7, title: 'Carte 7' })
+  assert.deepEqual(dto.parentCard, { id: milestone, number: 7, title: 'Carte 7' })
 })
 
 test('une session split sans mode part « questions d’abord » ; une autre n’a pas de mode, et n’en accepte pas', async (t) => {
   const h = await harness(t)
   const milestone = randomUUID()
-  h.card(milestone, 7, { milestone: true })
+  h.card(milestone, 7)
 
   const split = await h.createSession({ purpose: 'split', splitCardId: milestone })
   assert.equal(split.statusCode, 201, split.body)
@@ -199,7 +199,7 @@ test('le premier message invoque le skill avec le numéro, le drapeau de découp
 test('la consigne d’une session d’affinage de jalon cite le skill, le cap, le mode et l’outil de question', async (t) => {
   const h = await harness(t)
   h.db.update(projects).set({ cap: 'Livrer la page projet v2 avant décembre.' }).run()
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('asks', 'milestone', { splitMode: 'questions' })
   h.session('splits', 'milestone', { splitMode: 'direct' })
 
@@ -223,7 +223,7 @@ test('la consigne d’une session d’affinage de jalon cite le skill, le cap, l
 
 test('un ajout au jalon se range en sous-tâches d’une carte existante, ou en nouvelles cartes (#185)', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('refine', 'milestone')
 
   const granted = h.briefing('refine')
@@ -237,10 +237,10 @@ test('un ajout au jalon se range en sous-tâches d’une carte existante, ou en 
   assert.doesNotMatch(denied, /subtasks\.add|update_cards/)
 })
 
-test('sans cap, la consigne d’affinage ne parle pas de cap ; un découpage hors jalon garde la consigne ordinaire', async (t) => {
+test('sans cap, la consigne d’affinage ne parle pas de cap ; le découpage d’une enfant garde la consigne ordinaire', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
-  h.card('plain', 8)
+  h.card('milestone', 7)
+  h.card('plain', 8, { parentId: 'milestone' })
   h.session('refine', 'milestone')
   h.session('split', 'plain')
 
@@ -254,7 +254,7 @@ test('sans cap, la consigne d’affinage ne parle pas de cap ; un découpage hor
 
 test('sans session d’affinage, la carte n’a pas d’affinage, et une session de travail n’en est pas une', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('worker', null, { purpose: null, splitMode: null })
   h.db.update(conversations).set({ cardId: 'milestone' }).where(eq(conversations.id, 'worker')).run()
 
@@ -265,8 +265,8 @@ test('sans session d’affinage, la carte n’a pas d’affinage, et une session
 
 test('l’affinage est la session split non archivée la plus récente de la carte', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
-  h.card('other', 8, { milestone: true })
+  h.card('milestone', 7)
+  h.card('other', 8)
   h.session('old', 'milestone', { createdAt: 10 })
   h.session('recent', 'milestone', { createdAt: 20, status: 'running', splitMode: 'direct' })
   h.session('archived', 'milestone', { createdAt: 30, archivedAt: 31 })
@@ -282,7 +282,7 @@ test('l’affinage est la session split non archivée la plus récente de la car
 
 test('le brouillon et le changement en attente de la session sont comptés ; tranchés ou en échec, ils sortent', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.card('sibling', 9)
   h.session('refine', 'milestone')
   h.session('stranger-split', 'sibling')
@@ -306,7 +306,7 @@ test('le brouillon et le changement en attente de la session sont comptés ; tra
 
 test('une session d’affinage d’avant le mode se lit « questions d’abord »', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('legacy', 'milestone', { splitMode: null })
   assert.equal((await h.cardOf('milestone')).refinement?.mode, 'questions')
 })
@@ -336,7 +336,7 @@ test('l’état de l’affinage : pas lancée, t’attend, travaille, terminée'
 
 test('le brouillon en attente se lit hors du fil, tel que le bloc le montre', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('refine', 'milestone')
   const requestId = h.request('refine', 'propose_cards', { cards: [{ title: 'Le serveur' }, { title: 'Le web' }] })
   h.log.append('refine', { type: 'card_draft.proposed', requestId, draft: DRAFT })
@@ -349,7 +349,7 @@ test('le brouillon en attente se lit hors du fil, tel que le bloc le montre', as
 
 test('le changement de cartes en attente se lit hors du fil, avec ses lignes', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.card('child', 8, { parentId: 'milestone' })
   h.session('refine', 'milestone')
   const requestId = h.request('refine', 'request_card_change', { changes: [{ card: 8, reason: 'Ranger', add_subtasks: ['Le tiroir'] }] })
@@ -367,7 +367,7 @@ test('le changement de cartes en attente se lit hors du fil, avec ses lignes', a
 
 test('la question ouverte de la session d’affinage est sa demande du CLI ; répondue, elle disparaît', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('refine', 'milestone', { status: 'awaiting_input' })
   const questions = [{ id: 'cible', header: 'Cible', question: 'À quoi verra-t-on que c’est fini ?', multiSelect: false, allowOther: true, secret: false, options: [] }]
   h.log.append('refine', { type: 'question.requested', requestId: 'q1', questions, blocking: true })
@@ -385,7 +385,7 @@ test('la question ouverte de la session d’affinage est sa demande du CLI ; ré
 
 test('la dernière activité d’une session qui travaille est son outil en cours', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('refine', 'milestone', { status: 'running' })
   h.log.append('refine', { type: 'tool.started', toolCallId: 't1', name: 'Read', input: { file_path: 'AGENTS.md' }, parentToolCallId: null })
 
@@ -402,37 +402,39 @@ test('la dernière activité d’une session qui travaille est son outil en cour
 
 test('la route refuse une carte d’un projet qu’on ne voit pas, et une carte qui n’existe pas', async (t) => {
   const stranger = await harness(t, 'stranger')
-  stranger.card('milestone', 7, { milestone: true })
+  stranger.card('milestone', 7)
   assert.equal((await stranger.app.inject('/api/cards/milestone/refinement')).statusCode, 404)
   const owner = await harness(t)
   assert.equal((await owner.app.inject(`/api/cards/${randomUUID()}/refinement`)).statusCode, 404)
 })
 
-// --- ConversationDto.milestone --------------------------------------------------------
+// --- ConversationDto.parentCard -------------------------------------------------------
 
-test('le jalon d’une session d’affinage est la carte qu’elle affine, dans les listes et la route d’un fil', async (t) => {
+test('la carte mère d’une session d’affinage est la carte qu’elle affine, dans les listes et la route d’un fil', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 7, { milestone: true })
+  h.card('milestone', 7)
   h.session('refine', 'milestone')
 
   const expected = { id: 'milestone', number: 7, title: 'Carte 7' }
   for (const url of ['/api/conversations', '/api/projects/project/conversations']) {
     const listed = (await h.app.inject(url)).json() as ConversationDto[]
-    assert.deepEqual(listed.find((dto) => dto.id === 'refine')?.milestone, expected, url)
+    assert.deepEqual(listed.find((dto) => dto.id === 'refine')?.parentCard, expected, url)
   }
   const one = (await h.app.inject('/api/conversations/refine')).json() as ConversationDto
-  assert.deepEqual(one.milestone, expected)
+  assert.deepEqual(one.parentCard, expected)
   assert.equal(one.card, null)
 })
 
-test('un découpage parti d’une carte qui n’est pas un jalon n’a pas de jalon', async (t) => {
+test('sans drapeau (#449), un découpage parti de n’importe quelle carte l’a pour carte mère', async (t) => {
   const h = await harness(t)
-  h.card('plain', 8)
+  h.card('top', 7)
+  h.card('plain', 8, { parentId: 'top' })
   h.session('split', 'plain')
 
+  const expected = { id: 'plain', number: 8, title: 'Carte 8' }
   for (const url of ['/api/conversations', '/api/projects/project/conversations']) {
     const listed = (await h.app.inject(url)).json() as ConversationDto[]
-    assert.equal(listed.find((dto) => dto.id === 'split')?.milestone, null, url)
+    assert.deepEqual(listed.find((dto) => dto.id === 'split')?.parentCard, expected, url)
   }
-  assert.equal(((await h.app.inject('/api/conversations/split')).json() as ConversationDto).milestone, null)
+  assert.deepEqual(((await h.app.inject('/api/conversations/split')).json() as ConversationDto).parentCard, expected)
 })

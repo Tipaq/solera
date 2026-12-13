@@ -1,8 +1,8 @@
 import type {
   CardColumn,
   ConversationStatus,
-  MilestoneBlockReason,
-  MilestoneCardStatus,
+  CardRunBlockReason,
+  CardRunCardStatus,
 } from '@solera/protocol'
 
 /**
@@ -70,8 +70,8 @@ export interface CardFacts {
 }
 
 export interface DerivedStatus {
-  status: MilestoneCardStatus
-  blockReason: MilestoneBlockReason | null
+  status: CardRunCardStatus
+  blockReason: CardRunBlockReason | null
 }
 
 /**
@@ -81,8 +81,8 @@ export interface DerivedStatus {
  * revue relancée ou une carte terminée ailleurs s'y lisent d'elles-mêmes.
  */
 export function deriveStatus(facts: CardFacts, now: number): DerivedStatus {
-  const ok = (status: MilestoneCardStatus): DerivedStatus => ({ status, blockReason: null })
-  const blocked = (blockReason: MilestoneBlockReason): DerivedStatus => ({ status: 'blocked', blockReason })
+  const ok = (status: CardRunCardStatus): DerivedStatus => ({ status, blockReason: null })
+  const blocked = (blockReason: CardRunBlockReason): DerivedStatus => ({ status: 'blocked', blockReason })
 
   if (facts.column === 'done') return ok('done')
   if (facts.column === 'abandoned') return ok('abandoned')

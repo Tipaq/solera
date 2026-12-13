@@ -1,4 +1,4 @@
-import type { CardDto, JournalEntryDto, MilestoneRunDto, ProjectDto } from '@solera/protocol'
+import type { CardDto, JournalEntryDto, CardRunDto, ProjectDto } from '@solera/protocol'
 import type { TreeRow } from './code-model'
 import type { LiveState } from './session-state'
 import { beaconOf, beaconProgress } from './milestone-beacon'
@@ -42,7 +42,7 @@ export interface SummarySources {
   projects: readonly ProjectDto[]
   cards: readonly CardDto[]
   /** Les jalons lancés des projets : un jalon lancé passe devant un jalon prêt, comme au phare. */
-  runs: readonly MilestoneRunDto[]
+  runs: readonly CardRunDto[]
   /** Les sessions des projets, avec leur ton ; null : au repos. */
   sessions: readonly { projectId: string; tone: LiveState | null }[]
   /** Les entrées du journal, tous projets, la plus récente d'abord ou non. */
@@ -53,7 +53,7 @@ export interface SummarySources {
  * Le jalon en cours : celui que le phare de l'Aperçu du projet met en grand (#174). Les
  * demandes ouvertes n'y changent rien : elles ne jouent pas sur la maturité.
  */
-function currentMilestone(cards: readonly CardDto[], runs: readonly MilestoneRunDto[]): SummaryMilestone | null {
+function currentMilestone(cards: readonly CardDto[], runs: readonly CardRunDto[]): SummaryMilestone | null {
   const { current } = beaconOf(horizonOf({ cards, runs, requests: new Map() }))
   if (!current) return null
   const { done, total } = beaconProgress(current)

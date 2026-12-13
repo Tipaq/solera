@@ -70,8 +70,8 @@ import {
   assertCardAccepted,
   assertCardInProject,
   CONVERSATION_LINKS,
-  milestoneCards,
-  MILESTONE_OF_CONVERSATION,
+  parentCards,
+  PARENT_CARD_OF_CONVERSATION,
   NO_LINKS,
   readConversationLinks,
   type ConversationLinks,
@@ -127,7 +127,7 @@ export function conversationToDto(
     worktreeId: row.worktreeId,
     worktreeGone,
     card: links.card,
-    milestone: links.milestone,
+    parentCard: links.parentCard,
     userId: row.userId,
     title: row.title,
     titleSetByUser: row.titleSetByUser,
@@ -259,7 +259,7 @@ export function registerConversationRoutes(
       })
       .from(conversations)
       .leftJoin(cards, eq(cards.id, conversations.cardId))
-      .leftJoin(milestoneCards, MILESTONE_OF_CONVERSATION)
+      .leftJoin(parentCards, PARENT_CARD_OF_CONVERSATION)
       .leftJoin(worktrees, eq(worktrees.id, conversations.worktreeId))
       .leftJoin(projects, eq(projects.id, conversations.projectId))
       .leftJoin(
@@ -281,7 +281,7 @@ export function registerConversationRoutes(
         row.conversation,
         user.id,
         row.lastReadSeq ?? 0,
-        { card: row.card, milestone: row.milestone },
+        { card: row.card, parentCard: row.parentCard },
         // Sans constat sur le disque : la liste ne fait pas un `stat` par fil. L'ouverture
         // du fil, l'envoi et la réconciliation des worktrees posent `removedAt`.
         row.worktreeRemovedAt !== null,
@@ -305,7 +305,7 @@ export function registerConversationRoutes(
       })
       .from(conversations)
       .leftJoin(cards, eq(cards.id, conversations.cardId))
-      .leftJoin(milestoneCards, MILESTONE_OF_CONVERSATION)
+      .leftJoin(parentCards, PARENT_CARD_OF_CONVERSATION)
       .leftJoin(worktrees, eq(worktrees.id, conversations.worktreeId))
       .leftJoin(
         conversationReads,
@@ -327,7 +327,7 @@ export function registerConversationRoutes(
         row.conversation,
         user.id,
         row.lastReadSeq ?? 0,
-        { card: row.card, milestone: row.milestone },
+        { card: row.card, parentCard: row.parentCard },
         // Sans constat sur le disque : la liste ne fait pas un `stat` par fil. L'ouverture
         // du fil, l'envoi et la réconciliation des worktrees posent `removedAt`.
         row.worktreeRemovedAt !== null,

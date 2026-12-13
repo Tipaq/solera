@@ -1,7 +1,7 @@
 import { ChevronDown, Diamond } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { JOURNAL_FAMILY_OF, type AgentKind, type JournalEntryDto, type JournalFamily, type MilestoneRunDto } from '@solera/protocol'
+import { JOURNAL_FAMILY_OF, type AgentKind, type JournalEntryDto, type JournalFamily, type CardRunDto } from '@solera/protocol'
 import { Button, EmptyLine, InlineLoading, cx } from '@solera/ui'
 import { milestoneHref } from '../../lib/hrefs'
 import { AgentIcon } from '../AgentIcon'
@@ -24,7 +24,7 @@ export interface RailModel {
   live: ActivityRow[]
   inbox: InboxItem[]
   /** Les jalons lancés : leur bandeau ouvre « Maintenant ». */
-  runs: MilestoneRunDto[]
+  runs: CardRunDto[]
   /** L'historique, par jour, du plus récent au plus ancien. */
   days: JournalDay[]
   /** La fenêtre du journal, en jours. */

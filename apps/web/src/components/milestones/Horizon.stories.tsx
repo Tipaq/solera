@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { CardConversationDto, CardDto, CardLinkDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto, CardLinkDto, CardRunDto } from '@solera/protocol'
 import { horizonOf } from '../../lib/milestone-model'
 import { fixtureCard } from '../board/card-fixtures'
 import { DAY } from '../gantt/scale'
@@ -27,28 +27,27 @@ function family(parent: CardDto, kids: CardDto[]): CardDto[] {
  * « Ensuite », une idée et un affinage pour « Plus tard ».
  */
 const CARDS = [
-  ...family(fixtureCard(910, 'Page projet v2', 'in_progress', { milestone: true, createdAt: now - 6 * DAY, dueAt: now + 5 * DAY }), [
+  ...family(fixtureCard(910, 'Page projet v2', 'in_progress', { createdAt: now - 6 * DAY, dueAt: now + 5 * DAY }), [
     fixtureCard(911, 'Échelle et axe', 'done', { createdAt: now - 12 * DAY }),
     fixtureCard(912, 'Barres de cartes', 'in_progress', { conversations: [session('s-912', 'awaiting_input')] }),
     fixtureCard(913, 'Ajoutée en route', 'todo', { createdAt: now - DAY }),
   ]),
-  ...family(fixtureCard(920, 'Accès distant fiable', 'todo', { milestone: true, createdAt: now - 8 * DAY, dueAt: now - 3 * DAY }), [
+  ...family(fixtureCard(920, 'Accès distant fiable', 'todo', { createdAt: now - 8 * DAY, dueAt: now - 3 * DAY }), [
     fixtureCard(921, 'Adresse de secours', 'in_progress', { conversations: [session('s-921', 'running')] }),
   ]),
-  ...family(fixtureCard(940, 'Comptes Claude nommés', 'done', { milestone: true, createdAt: now - 20 * DAY, dueAt: now - 10 * DAY }), [
+  ...family(fixtureCard(940, 'Comptes Claude nommés', 'done', { createdAt: now - 20 * DAY, dueAt: now - 10 * DAY }), [
     fixtureCard(941, 'Alias facultatif', 'done'),
     fixtureCard(942, 'Migration', 'done'),
   ]),
-  ...family(fixtureCard(930, 'Partage en équipe', 'todo', { milestone: true, position: 30, dueAt: now + 28 * DAY }), [fixtureCard(931, 'Invitations', 'todo')]),
-  ...family(fixtureCard(950, 'Fil unique', 'todo', { milestone: true, position: 20 }), [fixtureCard(951, 'Filtres par nature', 'todo', { toClarifySince: now - DAY })]),
-  fixtureCard(901, 'Mode hors ligne complet', 'todo', { milestone: true, position: 50 }),
+  ...family(fixtureCard(930, 'Partage en équipe', 'todo', { position: 30, dueAt: now + 28 * DAY }), [fixtureCard(931, 'Invitations', 'todo')]),
+  ...family(fixtureCard(950, 'Fil unique', 'todo', { position: 20 }), [fixtureCard(951, 'Filtres par nature', 'todo', { toClarifySince: now - DAY })]),
+  fixtureCard(901, 'Mode hors ligne complet', 'todo', { position: 50 }),
   fixtureCard(902, 'Projets partagés', 'todo', {
-    milestone: true,
     position: 40,
     refinement: { conversationId: 'split-902', title: 'Affinage', status: 'running', mode: 'questions', createdAt: now - DAY, draft: null, change: null },
   }),
 ]
-const RUNS = [{ id: 'run-910', cardId: 'card-910', state: 'running', createdAt: now - 3 * DAY, cards: [] } as unknown as MilestoneRunDto]
+const RUNS = [{ id: 'run-910', cardId: 'card-910', state: 'running', createdAt: now - 3 * DAY, cards: [] } as unknown as CardRunDto]
 const ENTRIES = horizonOf({ cards: CARDS, runs: RUNS, requests: new Map() })
 
 const meta = {

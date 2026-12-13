@@ -614,8 +614,8 @@ export interface ConversationMetrics {
   model: string | null
 }
 
-/** Le jalon d'une conversation, de quoi rendre l'étiquette « Jalon #N » et son lien. */
-export type MilestoneLinkDto = Pick<CardLinkDto, 'id' | 'number' | 'title'>
+/** La carte mère d'une conversation, de quoi rendre son étiquette et son lien. */
+export type ParentCardLinkDto = Pick<CardLinkDto, 'id' | 'number' | 'title'>
 
 export interface ConversationDto {
   id: string
@@ -637,11 +637,11 @@ export interface ConversationDto {
    */
   card: CardLinkDto | null
   /**
-   * Le jalon de la conversation : la parente de sa carte, null sans carte ou sans
-   * parente (#163). Résolu à la lecture comme la carte, pour que « Ce qui t'attend »
+   * La carte mère de la conversation : la parente de sa carte, ou la carte que découpe
+   * une session d'affinage ; null sans carte ou sans parente (#163). Résolu à la lecture comme la carte, pour que « Ce qui t'attend »
    * étiquette une demande sans charger les cartes de tous les projets.
    */
-  milestone: MilestoneLinkDto | null
+  parentCard: ParentCardLinkDto | null
   userId: string
   title: string
   /** Vrai si l'utilisateur a renommé : le CLI ne proposera plus de titre. */

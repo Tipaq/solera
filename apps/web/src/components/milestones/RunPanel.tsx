@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, GitMerge, GitPullRequest, GitPullRequestClosed, Pause, Play, Plus, Square } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { MAX_MILESTONE_CONCURRENCY, type MilestoneRunDto, type MilestoneRunMode } from '@solera/protocol'
+import { MAX_CARD_RUN_CONCURRENCY, type CardRunDto, type CardRunMode } from '@solera/protocol'
 import { Button, Checkbox, ConfirmDialog, Field, Menu, MenuRadioGroup, MenuRadioItem, SegmentedControl, Tooltip, cx } from '@solera/ui'
 import { CardInfoButton } from '../cards/CardInfoButton'
 import { MilestoneCardLink } from './MilestoneCardLink'
@@ -133,7 +133,7 @@ function Run({
 }: {
   projectId: string
   entry: MilestoneEntry
-  run: MilestoneRunDto
+  run: CardRunDto
   statusOf: StatusOf
 }) {
   const t = useTranslate()
@@ -169,7 +169,7 @@ function Run({
         <span className="ml-auto text-xs text-ink-faint">{t('milestone.run.since', { duration: formatAge(run.createdAt) })}</span>
       </div>
 
-      <SegmentedControl<MilestoneRunMode>
+      <SegmentedControl<CardRunMode>
         label={t('milestone.run.modeAria')}
         value={run.mode}
         // Pas de disabled sur le segment du DS : un second clic pendant l'envoi est ignoré.
@@ -295,7 +295,7 @@ function Run({
 }
 
 /** « 2/3 places occupées », qui ouvre le choix des places (spec §2.9 : la concurrence en cours). */
-function Places({ run, disabled, onChange }: { run: MilestoneRunDto; disabled: boolean; onChange: (value: number) => void }) {
+function Places({ run, disabled, onChange }: { run: CardRunDto; disabled: boolean; onChange: (value: number) => void }) {
   const t = useTranslate()
   return (
     <Menu
@@ -316,7 +316,7 @@ function Places({ run, disabled, onChange }: { run: MilestoneRunDto; disabled: b
       }
     >
       <MenuRadioGroup value={String(run.concurrency)} onValueChange={(value) => onChange(Number(value))}>
-        {Array.from({ length: MAX_MILESTONE_CONCURRENCY }, (_, index) => String(index + 1)).map((value) => (
+        {Array.from({ length: MAX_CARD_RUN_CONCURRENCY }, (_, index) => String(index + 1)).map((value) => (
           <MenuRadioItem key={value} value={value}>
             {value}
           </MenuRadioItem>

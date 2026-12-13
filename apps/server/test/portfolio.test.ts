@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CardDto, CardLinkDto, JournalEntryDto, MilestoneRunDto, ProjectDto } from '@solera/protocol'
+import type { CardDto, CardLinkDto, JournalEntryDto, CardRunDto, ProjectDto } from '@solera/protocol'
 import type { TreeFields, TreeRow } from '../../web/src/lib/code-model.js'
 
 const { verdictOf } = await import('../../web/src/lib/code-model.js')
@@ -35,7 +35,6 @@ const card = (projectId: string, number: number, extra: Partial<CardDto> = {}): 
     column: 'todo',
     dueAt: null,
     parent: null,
-    milestone: false,
     children: [],
     branch: null,
     branchPr: null,
@@ -51,7 +50,7 @@ const card = (projectId: string, number: number, extra: Partial<CardDto> = {}): 
 
 /** Un jalon et ses enfants, rattachés dans les deux sens. */
 function milestone(projectId: string, number: number, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = card(projectId, number, { milestone: true, ...extra })
+  const parent = card(projectId, number, extra)
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -113,7 +112,7 @@ test('le jalon en cours : le premier non livré du phare, avec son avancement et
 
 test('un jalon lancé passe devant un jalon prêt, comme au phare du projet', () => {
   const cards = [...milestone('a', 5, [card('a', 6)]), ...milestone('a', 8, [card('a', 9)])]
-  const run = { cardId: 'a-8', state: 'running', concurrency: 2, createdAt: NOW - DAY } as MilestoneRunDto
+  const run = { cardId: 'a-8', state: 'running', concurrency: 2, createdAt: NOW - DAY } as CardRunDto
   const [ready] = projectSummaries({ projects: [project('a')], cards, runs: [], sessions: [], events: [] })
   const [launched] = projectSummaries({ projects: [project('a')], cards, runs: [run], sessions: [], events: [] })
   assert.equal(ready?.milestone?.number, 5)
@@ -222,19 +221,18 @@ test('les jalons du portefeuille : ceux de chaque projet, sur le modèle de matu
   const cards = [
     ...milestone('a', 1, [card('a', 2)]),
     ...milestone('b', 1, [card('b', 2)]),
-    // Une idée : drapeautée, sans enfant.
-    card('b', 5, { milestone: true }),
+    // Une carte seule n'est pas un jalon : le drapeau est retiré (#449).
+    card('b', 5),
     // Le jalon d'un projet que le portefeuille ne montre pas.
     ...milestone('c', 1, [card('c', 2)]),
   ]
-  const runs = new Map([['b', [{ cardId: 'b-1', state: 'running', concurrency: 1, createdAt: NOW - DAY } as MilestoneRunDto]]])
+  const runs = new Map([['b', [{ cardId: 'b-1', state: 'running', concurrency: 1, createdAt: NOW - DAY } as CardRunDto]]])
   const rows = portfolioMilestones({ projects, cards, runs })
   assert.deepEqual(
     rows.map((row) => [row.project.id, row.entry.card.number, row.entry.maturity]),
     [
       ['a', 1, 'ready'],
       ['b', 1, 'launched'],
-      ['b', 5, 'idea'],
     ],
   )
 })
@@ -263,21 +261,20 @@ test('le compte des jalons ouverts, par projet : sans les livrés', () => {
   const cards = [
     ...milestone('a', 1, [card('a', 2, { column: 'done' })]),
     ...milestone('a', 3, [card('a', 4)]),
-    card('b', 5, { milestone: true }),
+    ...milestone('b', 5, [card('b', 6)]),
   ]
   const counts = openMilestoneCounts(portfolioMilestones({ projects, cards, runs: new Map() }))
   assert.deepEqual([...counts], [['a', 1], ['b', 1]])
 })
 
 test('l’horizon : une bande par projet qui a des jalons, dans l’ordre des projets, triée par maturité puis échéance', () => {
-  const run = { cardId: 'b-20', state: 'running', concurrency: 1, createdAt: NOW - DAY } as MilestoneRunDto
+  const run = { cardId: 'b-20', state: 'running', concurrency: 1, createdAt: NOW - DAY } as CardRunDto
   const cards = [
     // Prêts, l'un daté plus tôt.
     ...milestone('b', 10, [card('b', 11)], { dueAt: NOW + 9 * DAY }),
     ...milestone('b', 12, [card('b', 13)], { dueAt: NOW + 2 * DAY }),
     // À régler : une enfant à préciser.
     ...milestone('b', 14, [card('b', 15, { toClarifySince: NOW })]),
-    card('b', 16, { milestone: true }),
     ...milestone('b', 17, [card('b', 18, { column: 'done' })]),
     ...milestone('b', 20, [card('b', 21)]),
   ]
@@ -286,8 +283,8 @@ test('l’horizon : une bande par projet qui a des jalons, dans l’ordre des pr
   assert.deepEqual(groups.map((group) => group.project.id), ['b'], 'un projet sans jalon montré n’a pas de bande')
   assert.deepEqual(
     groups[0]?.rows.map((row) => row.entry.card.number),
-    [20, 12, 10, 14, 16, 17],
-    'lancé, prêt (par échéance), à régler, idée, livré',
+    [20, 12, 10, 14, 17],
+    'lancé, prêt (par échéance), à régler, livré',
   )
 })
 

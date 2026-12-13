@@ -240,17 +240,17 @@ test('recherche dans l’historique : tous les mots, #n, la source', () => {
 
 const cardDto = (over: Partial<CardDto>): CardDto => ({
   id: `k${over.number}`, projectId: 'p', number: 1, title: 't', description: '', column: 'todo', position: 0, dueAt: null,
-  parent: null, milestone: false, children: [], branch: null, branchPr: null, acceptedAt: 1, toClarifySince: null,
+  parent: null, children: [], branch: null, branchPr: null, acceptedAt: 1, toClarifySince: null,
   createdBy: 'u', createdByName: 'u', createdAt: 0, updatedAt: 0, ...over,
 } as CardDto)
 
 test('jalons du menu : ceux des arbres et des branches, puis les cartes ouvertes qui ont des enfants', () => {
   const cards = [
-    cardDto({ number: 3, title: 'Trois', milestone: true, children: [{ id: 'k4', number: 4, title: 'q' }, { id: 'k5', number: 5, title: 'c' }] }),
+    cardDto({ number: 3, title: 'Trois', children: [{ id: 'k4', number: 4, title: 'q' }, { id: 'k5', number: 5, title: 'c' }] }),
     cardDto({ number: 4, column: 'done', parent: { id: 'k3', number: 3, title: 'Trois' } }),
     cardDto({ number: 5, parent: { id: 'k3', number: 3, title: 'Trois' } }),
     cardDto({ number: 8, title: 'Huit fermé', column: 'done', children: [{ id: 'k9', number: 9, title: 'n' }] }),
-    cardDto({ number: 10, title: 'Idée', milestone: true }),
+    cardDto({ number: 10, title: 'Idée' }),
   ]
   const options = milestoneOptions([tree({ card: card(5, { milestone: 3 }) })], [branch({ card: card(7, { milestone: 6 }) })], cards)
   assert.deepEqual(options, [
@@ -267,7 +267,7 @@ test('agents du menu : ceux des arbres et des sessions vivantes, une fois chacun
 
 test('jalon d’une carte : sa parente ; une carte-jalon se reconnaît', () => {
   const cards = [
-    cardDto({ number: 3, title: 'Trois', milestone: true, children: [{ id: 'k5', number: 5, title: 'c' }] }),
+    cardDto({ number: 3, title: 'Trois', children: [{ id: 'k5', number: 5, title: 'c' }] }),
     cardDto({ number: 5, parent: { id: 'k3', number: 3, title: 'Trois' } }),
   ]
   const index = cardMilestones(cards)

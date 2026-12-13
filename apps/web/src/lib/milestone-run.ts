@@ -1,9 +1,9 @@
 import type {
   CardBranchPrDto,
   CardDto,
-  MilestoneBlockReason,
-  MilestoneCardStatus,
-  MilestoneRunDto,
+  CardRunBlockReason,
+  CardRunCardStatus,
+  CardRunDto,
   ProjectEnvironmentsDto,
 } from '@solera/protocol'
 import { awaitsMe, isOpen, liveSessions, loadedStatus, type StatusOf } from './card-state'
@@ -18,7 +18,7 @@ import type { MilestoneEntry } from './milestone-model'
  */
 
 /** Le titre du suivi (RUN-1) : la pause l'emporte sur le mode. */
-export function runTitle(run: Pick<MilestoneRunDto, 'state' | 'mode'>): 'paused' | 'auto' | 'manual' {
+export function runTitle(run: Pick<CardRunDto, 'state' | 'mode'>): 'paused' | 'auto' | 'manual' {
   return run.state === 'paused' ? 'paused' : run.mode
 }
 
@@ -28,7 +28,7 @@ export function runTitle(run: Pick<MilestoneRunDto, 'state' | 'mode'>): 'paused'
  */
 export type RunCardStatus = 'waiting' | 'queued' | 'working' | 'review' | 'merged' | 'blocked' | 'abandoned' | 'failed'
 
-const RUN_STATUS: Record<MilestoneCardStatus, RunCardStatus> = {
+const RUN_STATUS: Record<CardRunCardStatus, RunCardStatus> = {
   waiting: 'waiting',
   queued: 'queued',
   launching: 'working',
@@ -45,7 +45,7 @@ export interface RunRow {
   card: CardDto
   status: RunCardStatus
   /** Pourquoi elle t'attend : l'infobulle de « t'attend ». */
-  blockReason: MilestoneBlockReason | null
+  blockReason: CardRunBlockReason | null
   /** Pourquoi son lancement a échoué. */
   error: string | null
   /** À la main, « ▶ Lancer » : en file, acceptée, sans session vivante. */
@@ -58,7 +58,7 @@ export interface RunRow {
  * déduit de la carte. Une session qui attend passe « t'attend » dès que le socket le dit,
  * sans attendre que le pilotage la relise : c'est le repère ambre de la page.
  */
-export function runRowsOf(entry: MilestoneEntry, run: MilestoneRunDto, statusOf: StatusOf = loadedStatus): RunRow[] {
+export function runRowsOf(entry: MilestoneEntry, run: CardRunDto, statusOf: StatusOf = loadedStatus): RunRow[] {
   const piloted = new Map(run.cards.map((card) => [card.cardId, card]))
   return entry.children.map((card) => {
     const pilot = piloted.get(card.id)
@@ -90,7 +90,7 @@ function fallbackStatus(card: CardDto, statusOf: StatusOf): RunCardStatus {
  * Le confinement des prochaines sessions (RUN-4) : celui du pilotage, sinon celui des
  * sessions autonomes du projet, comme le serveur le résout. `null` avant de les avoir lus.
  */
-export function runConfined(run: Pick<MilestoneRunDto, 'confined'>, environments: ProjectEnvironmentsDto | undefined): boolean | null {
+export function runConfined(run: Pick<CardRunDto, 'confined'>, environments: ProjectEnvironmentsDto | undefined): boolean | null {
   if (run.confined !== null) return run.confined
   return environments ? environments.autonomousConfined : null
 }

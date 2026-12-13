@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { MilestoneRunCardDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardRunCardDto, CardRunDto } from '@solera/protocol'
 import { MilestoneBanner } from './MilestoneBanner'
 
-const row = (number: number, title: string, layer: number, extra: Partial<MilestoneRunCardDto>): MilestoneRunCardDto => ({
+const row = (number: number, title: string, layer: number, extra: Partial<CardRunCardDto>): CardRunCardDto => ({
   cardId: `card-${number}`, number, title, layer, status: 'queued', blockReason: null, blockedBy: [],
   conversationId: null, conversationTitle: null, conversationStatus: null, worktreeName: null,
   agent: null, model: null, error: null, ...extra,
@@ -11,7 +11,7 @@ const row = (number: number, title: string, layer: number, extra: Partial<Milest
 const after = (...numbers: number[]) => numbers.map((number) => ({ number, title: `Carte ${number}`, outside: false, abandoned: false }))
 
 /** Le jalon #75 de la planche C1 : dix cartes, deux sessions au travail sur trois. */
-const RUN: MilestoneRunDto = {
+const RUN: CardRunDto = {
   id: 'run', cardId: 'card-75', cardNumber: 75, cardTitle: 'Orchestrer le travail par cartes',
   state: 'running', mode: 'auto', concurrency: 3, confined: null, agent: 'claude', model: 'claude-opus-5-5', branch: 'jalon/orchestrer', busy: 2,
   createdAt: Date.now() - 50 * 60_000, endedAt: null,

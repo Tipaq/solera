@@ -1,6 +1,6 @@
 import { ArrowRight, Flag, GitBranch } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import type { MilestoneRunCardDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardRunCardDto, CardRunDto } from '@solera/protocol'
 import { Badge, cx } from '@solera/ui'
 import { milestoneHref } from '../../lib/hrefs'
 import { pluralOf, useTranslate } from '../../lib/i18n'
@@ -23,7 +23,7 @@ export const MILESTONE_SEGMENT_TONES: Record<MilestoneTone, string> = {
  * ce qui est fusionné, ce qui tourne et ce qui attend. Le titre de chaque segment nomme
  * sa carte et son état, au survol.
  */
-export function MilestoneSegments({ cards, className }: { cards: MilestoneRunCardDto[]; className?: string }) {
+export function MilestoneSegments({ cards, className }: { cards: CardRunCardDto[]; className?: string }) {
   const t = useTranslate()
   return (
     <span role="img" aria-label={t('milestoneRun.segments')} className={cx('flex min-w-0 gap-1', className)}>
@@ -46,7 +46,7 @@ export function MilestoneSegments({ cards, className }: { cards: MilestoneRunCar
  * fusionnées, places occupées, prêtes en file, en attente de leurs dépendances — et, à
  * droite et en ambre, ce qui te demande quelque chose. Un compte à zéro n'est pas écrit.
  */
-export function MilestoneBanner({ projectId, run }: { projectId: string; run: MilestoneRunDto }) {
+export function MilestoneBanner({ projectId, run }: { projectId: string; run: CardRunDto }) {
   const t = useTranslate()
   const counts = milestoneCounts(run)
 
