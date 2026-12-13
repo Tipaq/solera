@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { ConversationDto, ConversationMetrics, ConversationStatus } from '@solera/protocol'
+import type { ConversationDto, ConversationMetrics, ConversationStatus, SessionActivity } from '@solera/protocol'
 import { wsClient } from './ws-client'
 import { queryKeys } from './query-keys'
 
@@ -40,6 +40,11 @@ const seqs = new Map<string, number>()
  * tel quel, et n'est remplacé que lorsqu'un de ses champs a bougé.
  */
 const metrics = new Map<string, ConversationMetrics>()
+/**
+ * Ce que chaque session fait en ce moment (#452). L'objet reçu est rangé tel quel, comme
+ * les relevés : le serveur ne pousse qu'un changement, au plus une fois par seconde.
+ */
+const activities = new Map<string, SessionActivity>()
 const listeners = new Set<() => void>()
 
 /**
@@ -128,6 +133,22 @@ export function useLiveSeq(conversationId: string): number {
     () => seqs.get(conversationId) ?? 0,
     () => 0,
   )
+}
+
+/**
+ * Ce que la session fait en ce moment, `null` hors d'un tour ou tant que rien n'a été
+ * poussé. Se lit en une ligne par `activityLine` (`session-activity.ts`).
+ */
+export function useLiveActivity(conversationId: string): SessionActivity | null {
+  return useSyncExternalStore(
+    subscribeStatus,
+    () => activities.get(conversationId) ?? null,
+    () => null,
+  )
+}
+
+export function liveActivity(conversationId: string): SessionActivity | null {
+  return activities.get(conversationId) ?? null
 }
 
 /** Lecture directe, pour les instantanés composés par les abonnés de `subscribeStatus`. */
@@ -224,6 +245,11 @@ export function useStatusFeed(): void {
         if (metricsChanged) metrics.set(conversationId, pushed)
         emit()
       },
+      onActivity: (conversationId, activity) => {
+        if (activity) activities.set(conversationId, activity)
+        else if (!activities.delete(conversationId)) return
+        emit()
+      },
       onResync: () => {
         // Ce qui a été poussé avant la coupure ne fait plus autorité : la liste relue
         // reprend la main, et les prochaines poussées repartent d'elle.
@@ -233,6 +259,7 @@ export function useStatusFeed(): void {
         loops.clear()
         seqs.clear()
         metrics.clear()
+        activities.clear()
         emit()
         void queryClient.invalidateQueries({ queryKey: queryKeys.conversations.all })
         void queryClient.invalidateQueries({ queryKey: queryKeys.projectBackground() })

@@ -62,6 +62,27 @@ export const clientMessageSchema = z.discriminatedUnion('t', [
 ])
 export type ClientMessage = z.infer<typeof clientMessageSchema>
 
+/**
+ * Ce qu'une session fait en ce moment, en une ligne : l'outil qu'elle vient d'appeler, ce
+ * sur quoi il porte, et les sous-agents qu'elle attend (#452). Le dernier appel reste
+ * affiché tant que l'agent réfléchit sans rien appeler : c'est ce qu'on peut dire de plus
+ * juste sur ce qu'il fait.
+ */
+export interface SessionActivity {
+  /** Nom de l'outil, tel que l'adaptateur l'a ramené au vocabulaire commun (« Edit », « Bash »). */
+  tool: string
+  /** Ce sur quoi il porte : un fichier (son seul nom), une commande, un motif ; nul si rien ne le dit. */
+  target: string | null
+  /** Pour un sous-agent, sa sorte (« Explore ») ; nul pour tout autre outil. */
+  agentType: string | null
+  /** Dernier fichier modifié pendant ce tour, tel que l'agent l'a nommé. */
+  file: string | null
+  /** Sous-agents lancés pendant ce tour et pas encore revenus. */
+  subagents: number
+  /** Heure de l'appel, en millisecondes. */
+  at: number
+}
+
 export type ServerMessage =
   | {
       t: 'event'
@@ -140,6 +161,12 @@ export type ServerMessage =
    * déclenchée sur ce même signal courrait après lui.
    */
   | { t: 'title'; conversationId: string; title: string }
+  /**
+   * Ce qu'une session fait en ce moment, `null` hors d'un tour. Poussé pour toute
+   * conversation lisible, comme le statut, et au plus une fois par seconde et par
+   * session : les lignes qui l'affichent n'ont que faire de chaque appel.
+   */
+  | { t: 'activity'; conversationId: string; activity: SessionActivity | null }
   /**
    * Un toast pour cet onglet visible : un CLI qui attend dans une autre conversation.
    * Seuls les onglets visibles le reçoivent ; les autres appareils ont la notification

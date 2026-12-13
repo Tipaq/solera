@@ -7,6 +7,7 @@ import {
   type ConversationStatus,
   type InAppNotification,
   type ServerMessage,
+  type SessionActivity,
   type SoleraEvent,
 } from '@solera/protocol'
 import { decodeScope, encodeScope, type WorkspaceScope } from './workspace-scope'
@@ -47,6 +48,8 @@ export interface StatusUpdate {
 
 export interface StatusWatcher {
   onStatus(update: StatusUpdate): void
+  /** Ce qu'une session fait en ce moment, `null` hors d'un tour (#452). */
+  onActivity(conversationId: string, activity: SessionActivity | null): void
   /**
    * Socket rétabli après une coupure. Les transitions survenues pendant celle-ci n'ont
    * été poussées à personne : ce qui est affiché doit être relu à la source.
@@ -405,6 +408,11 @@ class WsClient {
 
     if (message.t === 'lists-changed') {
       for (const watcher of this.statusWatchers) watcher.onListsChanged()
+      return
+    }
+
+    if (message.t === 'activity') {
+      for (const watcher of this.statusWatchers) watcher.onActivity(message.conversationId, message.activity)
       return
     }
 
