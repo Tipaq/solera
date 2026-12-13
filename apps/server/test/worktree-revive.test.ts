@@ -285,6 +285,27 @@ test('les fichiers ignorés gardent l\'arbre, sauf dans les dossiers qu\'un buil
   assert.deepEqual(await keptIgnoredFiles(join(h.dir, 'absent')), ['?'])
 })
 
+test('les fichiers ignorés que le projet déclare générés ne gardent pas l\'arbre (#434)', async (t) => {
+  const h = await harness(t)
+  await writeFile(join(h.worktreePath, '.gitignore'), 'icones/\ncaptures/*.png\n')
+  await mkdir(join(h.worktreePath, 'icones'))
+  await writeFile(join(h.worktreePath, 'icones', 'ts.svg'), '<svg/>\n')
+  await mkdir(join(h.worktreePath, 'captures'))
+  await writeFile(join(h.worktreePath, 'captures', 'check-liste.png'), '\n')
+  assert.deepEqual((await keptIgnoredFiles(h.worktreePath, 'main')).sort(), ['captures/check-liste.png', 'icones/'])
+
+  // Déclaré sur la base après le départ de l'arbre : il vaut quand même.
+  await writeFile(join(h.workspace, '.gitattributes'), 'icones linguist-generated\n')
+  git(h.workspace, 'add', '.gitattributes')
+  git(h.workspace, 'commit', '-q', '-m', 'générés')
+  assert.deepEqual(await keptIgnoredFiles(h.worktreePath, 'main'), ['captures/check-liste.png'])
+  assert.deepEqual((await keptIgnoredFiles(h.worktreePath)).sort(), ['captures/check-liste.png', 'icones/'], 'sans base, seul l\'arbre compte')
+
+  // Déclaré dans l'arbre.
+  await writeFile(join(h.worktreePath, '.gitattributes'), 'captures/*.png linguist-generated=true\n')
+  assert.deepEqual(await keptIgnoredFiles(h.worktreePath, 'main'), [])
+})
+
 test('un arbre recréé et resté vide est retiré ; un arbre vide créé normalement ne l\'est pas', async (t) => {
   const h = await harness(t)
   const root = join(h.dir, 'worktrees')

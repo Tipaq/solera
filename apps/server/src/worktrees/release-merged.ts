@@ -1,10 +1,11 @@
-import { access, stat } from 'node:fs/promises'
+import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, relative, isAbsolute } from 'node:path'
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { appSettings, conversations, permissionRequests, sessionMessages, worktrees, type Db, type ProjectRow } from '@solera/db'
 import type { WorktreeKeepReason, WorktreeState, WorktreeStatusDto, WorktreeStatusListDto } from '@solera/protocol'
 import { SOLERA_WORKTREE_LOCK, finishInterruptedRemovals, worktreeLock } from '../git.js'
-import { git, gitLine } from '../git/exec.js'
+import { git, gitLine, gitResult } from '../git/exec.js'
 import { serverLog } from '../logger.js'
 import { pendingRequests } from '../sessions/request-lifecycle.js'
 import { HttpError } from '../http/errors.js'
@@ -344,7 +345,7 @@ export async function localKeepReasons(
     gitActivity(tree.path),
     gitOperation(tree.path),
     stashesOf(repo, branch),
-    keptIgnoredFiles(tree.path),
+    keptIgnoredFiles(tree.path, base),
     worktreeLock(repo, tree.path).catch(() => '?'),
     guards.occupants(tree.path),
   ])
@@ -546,17 +547,53 @@ function regenerable(entry: string): boolean {
  * --directory` résumait aussi un dossier non suivi qui ne contient que de l'ignoré, un
  * `__pycache__` gardant alors son parent.) Un arbre illisible est gardé lui aussi : dans
  * le doute, on ne retire pas.
+ *
+ * Ce qu'un script du projet produit (des icônes copiées, les captures d'une suite UI),
+ * le projet le déclare dans son `.gitattributes` avec `linguist-generated`, la convention
+ * de GitHub pour les fichiers générés (#434) : la liste ci-dessus vaut pour tous les
+ * projets, pas pour les chemins de l'un d'eux.
  */
-export async function keptIgnoredFiles(path: string): Promise<string[]> {
+export async function keptIgnoredFiles(path: string, base?: string): Promise<string[]> {
   try {
     const stdout = await git(path, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal'])
-    return stdout
+    const kept = stdout
       .split('\0')
       .filter((entry) => entry.startsWith('!! '))
       .map((entry) => entry.slice(3))
       .filter((entry) => !regenerable(entry))
+    return kept.length > 0 ? await withoutGenerated(path, kept, base) : kept
   } catch {
     return ['?']
+  }
+}
+
+/**
+ * Les entrées que le projet ne déclare pas générées (`linguist-generated`). Le
+ * `.gitattributes` de l'arbre compte, et celui de la base aussi : un arbre parti avant
+ * qu'on y déclare un chemin ne l'a pas. Git 2.39, celui du pod, n'a pas `check-attr
+ * --source` : celui de la base passe par `core.attributesFile`, que l'arbre surclasse.
+ */
+async function withoutGenerated(path: string, entries: string[], base: string | undefined): Promise<string[]> {
+  const fromBase = base ? await gitResult(path, ['show', `${base}:.gitattributes`]) : null
+  const dir = fromBase?.code === 0 && fromBase.stdout ? await mkdtemp(join(tmpdir(), 'solera-attributes-')) : null
+  try {
+    const config: string[] = []
+    if (dir) {
+      await writeFile(join(dir, 'gitattributes'), fromBase!.stdout)
+      config.push('-c', `core.attributesFile=${join(dir, 'gitattributes')}`)
+    }
+    const out = await git(path, [...config, 'check-attr', '-z', '--stdin', 'linguist-generated'], {
+      input: entries.join('\0'),
+    })
+    // `-z` : chemin, attribut, valeur, chacun terminé par NUL.
+    const fields = out.split('\0')
+    const generated = new Set<string>()
+    for (let i = 0; i + 2 < fields.length; i += 3) {
+      if (fields[i + 2] === 'set' || fields[i + 2] === 'true') generated.add(fields[i]!)
+    }
+    return entries.filter((entry) => !generated.has(entry))
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
   }
 }
 
