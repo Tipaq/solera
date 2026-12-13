@@ -13,7 +13,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "L'onglet Worktrees d'un projet (#352) : chercher une branche ou une carte, filtrer (non commité, hors base, PR ouverte, à nettoyer). Les arbres se rangent par ce qui demande de l'attention : le non commité, les commits hors base, les introuvables, puis les livrés, repliés. La ligne dit l'état git, la session active, la carte et la PR ; le ⋯ : reprendre, nouvelle session dans l'arbre, ouvrir la carte ou la PR, nettoyer un arbre livré.",
+          "L'onglet Worktrees d'un projet (#352) : chercher une branche ou une carte, filtrer (non commité, hors base, PR ouverte, à nettoyer). Les arbres se rangent par ce qui demande de l'attention : le non commité, les commits hors base, les introuvables, puis les neufs, sans premier commit, et les livrés, repliés. La ligne dit l'état git, la session active, la carte et la PR ; le ⋯ : reprendre, nouvelle session dans l'arbre, ouvrir la carte ou la PR, nettoyer un arbre livré, après une confirmation ; le serveur refuse si l'arbre a bougé depuis.",
       },
     },
   },
@@ -39,6 +39,7 @@ const TREES: WorktreeStatusDto[] = [
   tree('feat/14-sous-cartes', { ahead: 4, behind: 2, unmergedCommits: true, card: { id: 'card-14', number: 14 } }),
   tree('feat/15-conflit', { ahead: 1, unmergedCommits: true, conflicts: true }),
   tree('feat/9-accueil', { state: 'merged', card: { id: 'card-9', number: 9 }, lastCommitAt: now - 48 * HOUR }),
+  tree('feat/16-neuf', { state: 'empty', card: { id: 'card-16', number: 16 } }),
   tree('essai', { state: 'missing', id: null }),
 ]
 

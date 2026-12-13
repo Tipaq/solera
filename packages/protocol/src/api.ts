@@ -1004,6 +1004,12 @@ export const worktreeCleanupBodySchema = z.object({
   path: z.string().min(1),
   deleteBranch: z.boolean().default(true),
   stopServices: z.boolean().default(true),
+  /**
+   * Les états où l'on a vu l'arbre en proposant de le nettoyer : le serveur refuse
+   * (`worktree_not_merged`) s'il n'y est plus au moment d'agir, une modification faite
+   * depuis dans un terminal ou un éditeur partirait sinon avec le dossier et sa branche.
+   */
+  requireStates: z.array(z.enum(['missing', 'unreadable', 'dirty', 'unmerged', 'empty', 'merged'])).min(1).optional(),
 })
 
 export interface WorktreeCleanupResultDto {

@@ -2,7 +2,7 @@ import { ArrowUpRight, GitBranch, MoreHorizontal, Play, RotateCcw, SquareKanban,
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { ConversationStatus, ProjectDto, ProjectPullRequestDto, PullRequestBadgeState, WorktreeStatusDto } from '@solera/protocol'
-import { IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
+import { ConfirmDialog, IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
 import type { StatusOf } from '../../lib/card-state'
 import { cardPageHref } from '../../lib/card-tree'
 import { conversationPath } from '../../lib/conversation-route'
@@ -23,8 +23,10 @@ const PR_STATE: Record<PullRequestBadgeState, MessageKey> = {
   ready: 'worktreesBrowser.pr.ready',
   merged: 'worktreesBrowser.pr.merged',
 }
-/** Livré : fusionné ou vide, sans commit que la base n'a pas. Supprimer sa branche ne perd rien. */
-const isCleanable = (tree: WorktreeStatusDto) => (tree.state === 'merged' || tree.state === 'empty') && !tree.unmergedCommits
+/** Livré : fusionné, sans commit que la base n'a pas. Supprimer sa branche ne perd rien. */
+const isCleanable = (tree: WorktreeStatusDto) => tree.state === 'merged' && !tree.unmergedCommits
+/** Neuf : pas encore de premier commit. Rien ne se perdrait, mais il n'est pas offert au nettoyage (`WorktreeState`). */
+const isFresh = (tree: WorktreeStatusDto) => tree.state === 'empty' && !tree.unmergedCommits
 
 interface Filter {
   key: string
@@ -70,6 +72,7 @@ export function WorktreesBrowser({ project, statusOf, closedCards }: { project: 
     { key: 'dirty', title: 'worktreesBrowser.group.dirty', open: true, test: (tree) => tree.state === 'dirty' },
     { key: 'unmerged', title: 'worktreesBrowser.group.unmerged', open: true, test: (tree) => tree.state !== 'dirty' && tree.unmergedCommits },
     { key: 'lost', title: 'worktreesBrowser.group.lost', open: true, test: (tree) => tree.state === 'missing' || tree.state === 'unreadable' },
+    { key: 'fresh', title: 'worktreesBrowser.group.fresh', open: false, test: isFresh },
     { key: 'clean', title: 'worktreesBrowser.group.clean', open: false, test: isCleanable },
   ]
   return (
@@ -195,6 +198,7 @@ function WorktreeRowMenu({ tree, project, prUrl }: { tree: WorktreeStatusDto; pr
   const t = useTranslate()
   const navigate = useNavigate()
   const clean = useCleanWorktree(project.id)
+  const [confirming, setConfirming] = useState(false)
   const session = tree.conversations[0]
   const name = tree.branch ?? tree.name
   const card = tree.card
@@ -230,11 +234,8 @@ function WorktreeRowMenu({ tree, project, prUrl }: { tree: WorktreeStatusDto; pr
               tone="critical"
               disabled={clean.isPending}
               onSelect={() => {
-                if (!window.confirm(t('worktreesBrowser.cleanConfirm', { name }))) return
-                clean.mutate(
-                  { path: tree.path, deleteBranch: true, stopServices: false },
-                  { onError: (reason) => window.alert(t('worktreesBrowser.cleanFailed', { error: reason.message })) },
-                )
+                clean.reset()
+                setConfirming(true)
               }}
             >
               {t('worktreesBrowser.clean')}
@@ -242,6 +243,24 @@ function WorktreeRowMenu({ tree, project, prUrl }: { tree: WorktreeStatusDto; pr
           </>
         ) : null}
       </Menu>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t('worktreesBrowser.cleanConfirm.title', { name })}
+        confirmLabel={t('worktreesBrowser.cleanConfirm.action')}
+        tone="critical"
+        busy={clean.isPending}
+        onConfirm={() =>
+          // L'état vu ici a pu vieillir : le serveur relit l'arbre et refuse s'il a bougé depuis.
+          clean.mutate(
+            { path: tree.path, deleteBranch: true, stopServices: false, requireStates: [tree.state] },
+            { onSuccess: () => setConfirming(false) },
+          )
+        }
+      >
+        <p>{t('worktreesBrowser.cleanConfirm.body')}</p>
+        {clean.error ? <p className="text-critical">{t('worktreesBrowser.cleanFailed', { error: clean.error.message })}</p> : null}
+      </ConfirmDialog>
     </span>
   )
 }

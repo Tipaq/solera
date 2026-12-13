@@ -7,6 +7,7 @@ import { after, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { eq as sqlEq, sql } from 'drizzle-orm'
 import { cards, conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
+import { worktreeCleanupBodySchema } from '@solera/protocol'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { EventLog } from '../src/events/event-log.js'
 import { touchedPaths } from '../src/events/touched-paths.js'
@@ -498,6 +499,12 @@ test('nettoyer : plan puis exécution, arbre connu et arbre externe, branche et 
   // Un arbre externe, non commité : le plan le dit, et il se nettoie en gardant la branche.
   const external2 = (await cleanup.plan(projectRow, external))!
   assert.deepEqual([external2.state, external2.untracked, external2.conversations, external2.restarted], ['dirty', 1, [], []])
+  // Proposé au nettoyage comme fusionné, il a bougé depuis : la route refuse, rien ne part.
+  await assert.rejects(
+    cleanup.run(projectRow, worktreeCleanupBodySchema.parse({ path: external, requireStates: ['merged'] })),
+    /changed since it was judged releasable/,
+  )
+  assert.ok(existsSync(external))
   const kept = (await cleanup.run(projectRow, { path: external, deleteBranch: false, stopServices: false }))!
   assert.deepEqual([kept.removed, kept.branchDeleted], [true, false])
   assert.equal(git(repo, 'branch', '--list', 'feat/external').trim(), 'feat/external')
