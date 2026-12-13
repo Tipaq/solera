@@ -226,5 +226,7 @@ export function flattenTree(nodes: CardNode[]): CardNode[] {
   return nodes.flatMap((node) => [node, ...flattenTree(node.children)])
 }
 
+/** La page d'une carte, dans la page de son projet. */
+export const cardPageHref = (projectId: string, number: number) => `/cartes/${projectId}/${number}`
 /** L'adresse d'un nœud : la page de sa carte, ou celle de son projet. */
-export const cardNodeHref = (node: CardNode) => (node.card ? `/cartes/${node.project.id}/${node.card.number}` : `/cartes/${node.project.id}`)
+export const cardNodeHref = (node: CardNode) => (node.card ? cardPageHref(node.project.id, node.card.number) : `/cartes/${node.project.id}`)
