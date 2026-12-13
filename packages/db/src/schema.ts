@@ -266,10 +266,9 @@ export const cards = sqliteTable(
     dueAt: timestamp('due_at'),
     /**
      * La carte parente : les cartes forment un arbre, et c'est la seule hiérarchie du
-     * board. Un jalon reste une carte, de premier niveau, que distingue son drapeau
-     * (`milestone`) ; découper une carte, c'est lui ajouter des enfants. Une table
-     * `milestones` aurait dupliqué ce qu'une carte porte déjà : un nom, une date, un fil
-     * de notes, un état.
+     * board. Une carte est récursive : découper une carte, c'est lui ajouter des enfants.
+     * Le drapeau « jalon » d'avant (#183) est retiré par la migration 0091 : une carte qui
+     * a des enfants se lance comme les autres, sans statut à part.
      *
      * Profondeur libre dans le modèle (l'interface en rend bien trois niveaux), sans
      * cycle : la route qui rattache refuse une descendante (`cards/tree.ts`).
@@ -283,17 +282,6 @@ export const cards = sqliteTable(
     parentId: text('parent_id').references((): AnySQLiteColumn => cards.id, {
       onDelete: 'set null',
     }),
-    /**
-     * Le drapeau « jalon » (#183) : la carte est un jalon, ou l'idée d'un jalon qu'on
-     * affinera. Coché à la main sur une carte sans parente, et posé d'office quand une
-     * carte de premier niveau reçoit son premier enfant : il reste quand on les détache,
-     * pour qu'un jalon vidé redevienne une idée et non une carte ordinaire.
-     *
-     * Jamais vrai sur une carte qui a une parente : une carte rangée dans un jalon n'en
-     * est pas un. La poser sous une parente lève le drapeau (`cards/tree.ts`), et le
-     * cocher sur une enfant est refusé.
-     */
-    milestone: integer('milestone', { mode: 'boolean' }).notNull().default(false),
     /**
      * Date d'acceptation ; `null` pour une carte venue de l'extérieur (une issue
      * absorbée) que personne n'a encore acceptée. Elle attend en tête de « à faire »
@@ -642,15 +630,17 @@ export const cardReviews = sqliteTable(
 )
 
 /**
- * Le pilotage d'un jalon lancé (#72) : les enfants d'une carte parente partent en
+ * Un run de cartes (#72) : les enfants d'une carte parente partent en
  * sessions parallèles, dans l'ordre de leurs liens « bloque », sous la conduite du
- * serveur (`apps/server/src/milestones/`).
+ * serveur (`apps/server/src/card-runs/`). Les tables gardent leur nom SQL
+ * d'avant (`milestone_runs`, `milestone_run_cards`) : les renommer ne servirait qu'à
+ * risquer les bases existantes.
  *
  * Tout l'état qui doit survivre à un redémarrage est ici ; le reste (qui travaille, qui
  * attend une personne) se déduit à chaque tour des cartes, des conversations et des
  * revues, pour ne jamais diverger de ce qu'elles disent.
  */
-export const milestoneRuns = sqliteTable(
+export const cardRuns = sqliteTable(
   'milestone_runs',
   {
     id: text('id').primaryKey(),
@@ -690,12 +680,12 @@ export const milestoneRuns = sqliteTable(
  * lancement, la session qui la porte, et la dernière raison de blocage signalée, pour
  * ne prévenir qu'une fois.
  */
-export const milestoneRunCards = sqliteTable(
+export const cardRunCards = sqliteTable(
   'milestone_run_cards',
   {
     runId: text('run_id')
       .notNull()
-      .references(() => milestoneRuns.id, { onDelete: 'cascade' }),
+      .references(() => cardRuns.id, { onDelete: 'cascade' }),
     cardId: text('card_id')
       .notNull()
       .references(() => cards.id, { onDelete: 'cascade' }),
@@ -2175,8 +2165,8 @@ export type VaultLinkRow = typeof vaultLinks.$inferSelect
 export type VaultIndexStateRow = typeof vaultIndexState.$inferSelect
 export type IssueSourceRow = typeof issueSources.$inferSelect
 export type CardIssueRow = typeof cardIssues.$inferSelect
-export type MilestoneRunRow = typeof milestoneRuns.$inferSelect
-export type MilestoneRunCardRow = typeof milestoneRunCards.$inferSelect
+export type CardRunRow = typeof cardRuns.$inferSelect
+export type CardRunCardRow = typeof cardRunCards.$inferSelect
 
 /**
  * Le fil replié d'une conversation, jetable : le journal reste la seule source. Ici

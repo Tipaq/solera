@@ -141,7 +141,8 @@ try {
 
   // ─── PTER-2 : aucun terminal, un état centré qui dit où il s'ouvrira ─────────
   await openTerminals(inWorktree)
-  await line().getByText('Terminaux', { exact: true }).waitFor()
+  // Ni titre ni compte sur la ligne (#352) : les pastilles les montrent.
+  assert.equal(await line().getByText('Terminaux', { exact: true }).count(), 0, 'pas de titre « Terminaux »')
   const empty = panel.locator('[data-terminals-empty]')
   await empty.getByText('Aucun terminal ouvert', { exact: true }).waitFor()
   await empty.getByText('Il s’ouvre dans le worktree de cette conversation.', { exact: true }).waitFor()
@@ -163,18 +164,18 @@ try {
   await create.click()
   await line().locator('[data-terminal-pill]').first().waitFor()
   assert.equal(await empty.count(), 0, 'l’état vide s’en va')
-  await line().getByText('1', { exact: true }).waitFor()
-  await line().getByRole('button', { name: 'Nouveau terminal', exact: true }).click()
-  await line().getByText('2', { exact: true }).waitFor()
   const pills = line().locator('[data-terminal-pill]')
+  await line().getByRole('button', { name: 'Nouveau terminal', exact: true }).click()
+  await pills.nth(1).waitFor()
   assert.equal(await pills.count(), 2)
   // Le nouveau devient l'actif : cliquer sur « + » sans rien voir changer ferait croire
   // que rien ne s'est passé.
   const second = pills.nth(1).locator('button[aria-pressed]')
   assert.equal(await second.getAttribute('aria-pressed'), 'true', 'le nouveau shell est l’actif')
   assert.equal(await pills.nth(0).locator('button[aria-pressed]').getAttribute('aria-pressed'), 'false')
-  // Le dossier du shell, sous son nom : celui du worktree.
-  await pills.nth(0).getByText('feat-offline-cache', { exact: true }).waitFor()
+  // Le dossier du shell passe en infobulle, celui du worktree, plus sous son nom.
+  assert.equal(await pills.nth(0).getByText('feat-offline-cache', { exact: true }).count(), 0, 'pas de dossier sur la pastille')
+  assert.match(await pills.nth(0).locator('button[aria-pressed]').getAttribute('title'), / · feat-offline-cache$/)
   // Vivant : le point vert, et le nom accessible le dit.
   await pills.nth(0).getByText('Shell actif', { exact: true }).waitFor({ state: 'attached' })
   const pillBox = await pills.nth(0).boundingBox()
@@ -189,9 +190,9 @@ try {
   await pills.nth(0).locator('button[aria-pressed]').click()
   assert.equal(await pills.nth(0).locator('button[aria-pressed]').getAttribute('aria-pressed'), 'true', 'une pastille choisit son shell')
   await close.click()
-  await line().getByText('1', { exact: true }).waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('[data-terminals-line] [data-terminal-pill]').length === 1)
   assert.equal(await pills.count(), 1)
-  console.log('OK : pastilles, compte, actif, ✕ au survol, fermeture.')
+  console.log('OK : pastilles, dossier en infobulle, actif, ✕ au survol, fermeture.')
 
   // Au plafond, « + » se grise et dit pourquoi ; six shells tiennent sur une ligne.
   for (let i = 0; i < 5; i++) {
@@ -199,7 +200,7 @@ try {
     assert.equal(response.status(), 201)
   }
   await openTerminals(inWorktree)
-  await line().getByText('6', { exact: true }).waitFor()
+  await line().locator('[data-terminal-pill]').nth(5).waitFor()
   const plus = line().getByRole('button', { name: 'Nouveau terminal', exact: true })
   assert.equal(await plus.getAttribute('aria-disabled'), 'true', 'au plafond, « + » est désarmé')
   // Et il dit pourquoi : désarmé, pas `disabled`, sinon l'infobulle ne paraîtrait jamais.
@@ -246,7 +247,7 @@ try {
   await notice.waitFor()
   await shot('1280-interrompu.png', notice)
   await notice.getByRole('button', { name: 'Relancer ici', exact: true }).click()
-  await line().getByText('2', { exact: true }).waitFor()
+  await line().locator('[data-terminal-pill]').nth(1).waitFor()
   assert.equal(await notice.count(), 0, 'le shell relancé est vivant : la bande s’en va')
   console.log('OK : un shell interrompu se signale en bande ambre et se relance.')
 
@@ -262,7 +263,7 @@ try {
   await empty.getByRole('button', { name: 'Nouveau terminal', exact: true }).click()
   await line().locator('[data-terminal-pill]').first().waitFor()
   await line().getByRole('button', { name: 'Nouveau terminal', exact: true }).click()
-  await line().getByText('2', { exact: true }).waitFor()
+  await line().locator('[data-terminal-pill]').nth(1).waitFor()
   await oneLine('téléphone, deux shells')
   await shot('390-pastilles.png', line())
   console.log('OK : au téléphone, la ligne tient sur 48 px.')

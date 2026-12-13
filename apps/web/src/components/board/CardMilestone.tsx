@@ -2,18 +2,18 @@ import { ArrowUpRight, GitBranch, Pause, Play, Rocket, Square } from 'lucide-rea
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  DEFAULT_MILESTONE_CONCURRENCY,
-  MAX_MILESTONE_CONCURRENCY,
-  MILESTONE_QUOTA_WARNING,
+  DEFAULT_CARD_RUN_CONCURRENCY,
+  MAX_CARD_RUN_CONCURRENCY,
+  CARD_RUN_QUOTA_WARNING,
   agentKindSchema,
   type AgentConfig,
   type AgentKind,
   type CardDto,
-  type MilestoneBlockerDto,
-  type MilestoneCardStatus,
-  type MilestonePlanCardDto,
-  type MilestoneRunCardDto,
-  type MilestoneRunDto,
+  type CardRunBlockerDto,
+  type CardRunCardStatus,
+  type CardRunPlanCardDto,
+  type CardRunCardDto,
+  type CardRunDto,
 } from '@solera/protocol'
 import { Badge, Banner, Button, Dialog, DialogBody, DialogFooter, IconButton, Menu, MenuRadioGroup, MenuRadioItem, Select } from '@solera/ui'
 import { conversationPath } from '../../lib/conversation-route'
@@ -29,7 +29,7 @@ import { CardLabel } from '../cards/CardLabel'
 
 type Tone = 'neutral' | 'accent' | 'positive' | 'caution' | 'critical'
 
-const STATUS_TONES: Record<MilestoneCardStatus, Tone> = {
+const STATUS_TONES: Record<CardRunCardStatus, Tone> = {
   waiting: 'neutral',
   queued: 'neutral',
   launching: 'accent',
@@ -42,7 +42,7 @@ const STATUS_TONES: Record<MilestoneCardStatus, Tone> = {
   failed: 'critical',
 }
 
-const CONCURRENCY_OPTIONS = Array.from({ length: MAX_MILESTONE_CONCURRENCY }, (_, index) => String(index + 1))
+const CONCURRENCY_OPTIONS = Array.from({ length: MAX_CARD_RUN_CONCURRENCY }, (_, index) => String(index + 1))
 
 /**
  * Le jalon d'une carte parente (#72) : le lancer, puis voir qui travaille où.
@@ -85,7 +85,7 @@ export function CardMilestone({
   )
 }
 
-function MilestoneRun({ run, cardId, projectId, onSelectCard }: { run: MilestoneRunDto; cardId: string; projectId: string; onSelectCard: (number: number) => void }) {
+function MilestoneRun({ run, cardId, projectId, onSelectCard }: { run: CardRunDto; cardId: string; projectId: string; onSelectCard: (number: number) => void }) {
   const t = useTranslate()
   const update = useUpdateMilestone(cardId)
   const live = run.state === 'running' || run.state === 'paused'
@@ -135,7 +135,7 @@ function MilestoneRun({ run, cardId, projectId, onSelectCard }: { run: Milestone
   )
 }
 
-function RunRow({ entry, projectId, onSelectCard }: { entry: MilestoneRunCardDto; projectId: string; onSelectCard: (number: number) => void }) {
+function RunRow({ entry, projectId, onSelectCard }: { entry: CardRunCardDto; projectId: string; onSelectCard: (number: number) => void }) {
   const t = useTranslate()
   const navigate = useNavigate()
   const detail =
@@ -166,7 +166,7 @@ function RunRow({ entry, projectId, onSelectCard }: { entry: MilestoneRunCardDto
   )
 }
 
-function waitingOn(t: ReturnType<typeof useTranslate>, blockers: MilestoneBlockerDto[]): string {
+function waitingOn(t: ReturnType<typeof useTranslate>, blockers: CardRunBlockerDto[]): string {
   return t('milestone.waitingOn', {
     cards: blockers
       .map((blocker) => `#${blocker.number}${blocker.abandoned ? ` (${t('milestone.blocker.abandoned')})` : blocker.outside ? ` (${t('milestone.blocker.outside')})` : ''}`)
@@ -188,7 +188,7 @@ function LaunchDialog({ card, projectId, onClose }: { card: CardDto; projectId: 
   const project = projects?.find((entry) => entry.id === projectId)
   const defaultsFor = (agent: AgentKind): AgentConfig => inheritedConfigFor(agent, userSettings, project)
 
-  const [concurrency, setConcurrency] = useState(String(DEFAULT_MILESTONE_CONCURRENCY))
+  const [concurrency, setConcurrency] = useState(String(DEFAULT_CARD_RUN_CONCURRENCY))
   const [agent, setAgent] = useState<AgentKind>('claude')
   const [edited, setEdited] = useState<AgentConfig | null>(null)
   const config = edited?.agent === agent ? edited : defaultsFor(agent)
@@ -197,7 +197,7 @@ function LaunchDialog({ card, projectId, onClose }: { card: CardDto; projectId: 
   const [confined, setConfined] = useState<boolean | null>(null)
   const { data: environments } = useProjectEnvironments(projectId)
 
-  const sections: { key: MessageKey; cards: MilestonePlanCardDto[] }[] = plan
+  const sections: { key: MessageKey; cards: CardRunPlanCardDto[] }[] = plan
     ? [
         { key: 'milestone.plan.ready', cards: plan.cards.filter((entry) => entry.status === 'ready') },
         { key: 'milestone.plan.waiting', cards: plan.cards.filter((entry) => entry.status === 'waiting') },
@@ -273,7 +273,7 @@ function LaunchDialog({ card, projectId, onClose }: { card: CardDto; projectId: 
           onChange={setConcurrency}
           options={CONCURRENCY_OPTIONS.map((value) => ({ value, label: value }))}
         />
-        {Number(concurrency) > MILESTONE_QUOTA_WARNING ? <Banner tone="caution">{t('milestone.quotaWarning', { count: Number(concurrency) })}</Banner> : null}
+        {Number(concurrency) > CARD_RUN_QUOTA_WARNING ? <Banner tone="caution">{t('milestone.quotaWarning', { count: Number(concurrency) })}</Banner> : null}
 
         <AgentPick as="select" label={t('draft.cli.legend')} agent={agent} onChange={setAgent} />
         {catalogError ? <Banner tone="caution">{t('composer.catalog.unavailable')}</Banner> : null}

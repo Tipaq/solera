@@ -26,6 +26,9 @@ export interface SwitchRequest {
   to: SwitchTo
 }
 
+/** Une demande ouverte depuis l'erreur d'un lancement : sa cible est « ici », relue au rendu. */
+type PendingSwitch = Omit<SwitchRequest, 'to'> & { to: SwitchTo | 'here' }
+
 /**
  * Où un lancement d'ici partirait : le worktree de la conversation, sinon la racine,
  * nommé comme « Basculer sur » le nomme.
@@ -56,25 +59,31 @@ export function switchToTree(tree: ServedTree, name: string): SwitchTo {
  *
  * Le dialogue est rendu par l'hôte (`dialog`) et non par le geste : un menu ou un
  * popover qui se ferme l'emporterait avec lui.
+ *
+ * `here` est là où un lancement d'ici partirait (`useLaunchHere`), passé à chaque rendu :
+ * le refus d'un lancement le relit au moment d'afficher le dialogue, pas au clic. Juste
+ * après un chargement, la conversation et ses arbres n'étaient pas encore là, et le
+ * dialogue proposait de basculer sur « cet arbre » au lieu de nommer le worktree.
  */
-export function useServiceSwitch() {
-  const [request, setRequest] = useState<SwitchRequest | null>(null)
+export function useServiceSwitch(here: SwitchTo) {
+  const [pending, setPending] = useState<PendingSwitch | null>(null)
+  const request: SwitchRequest | null = pending && { ...pending, to: pending.to === 'here' ? here : pending.to }
   const run = useRunAction()
   const close = () => {
-    setRequest(null)
+    setPending(null)
     run.reset()
   }
   return {
     ask: (next: SwitchRequest) => {
       run.reset()
-      setRequest(next)
+      setPending(next)
     },
     /** Vrai quand l'erreur était un service en marche ailleurs : le dialogue s'ouvre. */
-    askIfElsewhere: (action: ProjectActionDto, error: unknown, to: SwitchTo): boolean => {
+    askIfElsewhere: (action: ProjectActionDto, error: unknown): boolean => {
       const from = runningElsewhereOf(error)
       if (!from) return false
       run.reset()
-      setRequest({ action, from, to })
+      setPending({ action, from, to: 'here' })
       return true
     },
     dialog: (
@@ -88,7 +97,7 @@ export function useServiceSwitch() {
           const { action, to } = request
           run.mutate(
             { action, switch: true, ...(to.conversationId ? { conversationId: to.conversationId } : to.worktreeId ? { worktreeId: to.worktreeId } : {}) },
-            { onSuccess: () => setRequest(null) },
+            { onSuccess: () => setPending(null) },
           )
         }}
       />

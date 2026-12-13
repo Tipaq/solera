@@ -1,4 +1,4 @@
-import { History, SquareKanban, X } from 'lucide-react'
+import { History, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -18,7 +18,7 @@ import { Composer } from '../components/chat/Composer'
 import { HeaderBand } from '../components/HeaderBand'
 import { DraftAccount } from '../components/chat/DraftAccount'
 import { DraftAgentPicker } from '../components/chat/DraftAgentPicker'
-import { Banner, Button, IconButton, cx } from '@solera/ui'
+import { Banner, IconButton, cx } from '@solera/ui'
 import { DestinationSelect } from '../components/DestinationSelect'
 import { WorktreeSelect } from '../components/WorktreeSelect'
 import { EnvironmentSelect } from '../components/Environment'
@@ -338,19 +338,6 @@ export function DraftConversationPage() {
           </div>
           <p className="truncate text-sm font-medium">{t(splitting ? 'split.draft.title' : 'draft.title')}</p>
         </div>
-        {/* Le board depuis le brouillon : c'est ici qu'on se demande sur quoi partir,
-            et la liste des cartes est la réponse. Le lien manque à cet endroit précis
-            quand on ouvre une conversation avant d'avoir choisi son chantier. */}
-        {projectId ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<SquareKanban size={14} />}
-            onClick={() => navigate(`/p/${projectId}/board`)}
-          >
-            {t('draft.board')}
-          </Button>
-        ) : null}
         {/* Pas de panneau tant que rien n'a été envoyé. Il ouvrait le workspace du
             projet avant même qu'une session existe — mais cette page ne pose qu'une
             question, « sur quoi part-on ? », et un explorateur de fichiers n'y répond

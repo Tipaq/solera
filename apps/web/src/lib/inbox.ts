@@ -160,11 +160,11 @@ export function buildInbox(input: InboxInput): InboxItem[] {
       // L'âge de la demande, comme dans l'Activité ; à défaut, la dernière écriture du fil.
       since: request?.requestedAt ?? entry.since,
       milestone:
-        conversation.milestone && projectId
+        conversation.parentCard && projectId
           ? {
-              number: conversation.milestone.number,
-              title: conversation.milestone.title,
-              to: milestoneHref(projectId, conversation.milestone.number),
+              number: conversation.parentCard.number,
+              title: conversation.parentCard.title,
+              to: milestoneHref(projectId, conversation.parentCard.number),
             }
           : null,
       cardNumber: conversation.card?.number ?? null,

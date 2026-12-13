@@ -55,11 +55,11 @@ export function useActionGestures(projectId: string, onPanel: (panel: ActionPane
   const mutations = useAutomationMutations(projectId)
   const run = useRunAction()
   const runTask = useRunSchedule()
-  const switching = useServiceSwitch()
   const served = useServedIndex(projectId)
   const nameOf = useTargetName()
   // Là où « Basculer » redémarrerait le service : l'arbre de la conversation, sinon la racine.
   const here = useLaunchHere(served.trees, conversationId)
+  const switching = useServiceSwitch(here)
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Automation | null>(null)
   const [busy, setBusy] = useState(false)
@@ -82,7 +82,7 @@ export function useActionGestures(projectId: string, onPanel: (panel: ActionPane
           if (result.terminal && action.kind === 'task') onPanel({ mode: 'run', terminalId: result.terminal.id, back: item.id })
         },
         onError: (reason) => {
-          if (!switching.askIfElsewhere(action, reason, here)) fail(reason)
+          if (!switching.askIfElsewhere(action, reason)) fail(reason)
         },
       },
     )

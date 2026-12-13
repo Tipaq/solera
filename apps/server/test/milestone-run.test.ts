@@ -4,8 +4,8 @@ import type {
   CardConversationDto,
   CardDto,
   CardLinkDto,
-  MilestoneRunCardDto,
-  MilestoneRunDto,
+  CardRunCardDto,
+  CardRunDto,
   ProjectEnvironmentsDto,
 } from '@solera/protocol'
 
@@ -42,7 +42,6 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
     column: 'todo',
     dueAt: null,
     parent: null,
-    milestone: false,
     children: [],
     branch: null,
     branchPr: null,
@@ -57,7 +56,7 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
   }) as CardDto
 
 function milestone(number: number, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = card(number, { milestone: true, ...extra })
+  const parent = card(number, extra)
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -70,7 +69,7 @@ function depend(blocked: CardDto, ...blockers: CardDto[]) {
   }
 }
 
-const runCard = (card: CardDto, extra: Partial<MilestoneRunCardDto> = {}): MilestoneRunCardDto => ({
+const runCard = (card: CardDto, extra: Partial<CardRunCardDto> = {}): CardRunCardDto => ({
   cardId: card.id,
   number: card.number,
   title: card.title,
@@ -88,7 +87,7 @@ const runCard = (card: CardDto, extra: Partial<MilestoneRunCardDto> = {}): Miles
   ...extra,
 })
 
-const run = (cardId: string, extra: Partial<MilestoneRunDto> = {}): MilestoneRunDto => ({
+const run = (cardId: string, extra: Partial<CardRunDto> = {}): CardRunDto => ({
   id: `run-${cardId}`,
   cardId,
   cardNumber: 1,
@@ -107,7 +106,7 @@ const run = (cardId: string, extra: Partial<MilestoneRunDto> = {}): MilestoneRun
   ...extra,
 })
 
-function only(cards: CardDto[], runs: MilestoneRunDto[] = []) {
+function only(cards: CardDto[], runs: CardRunDto[] = []) {
   const entries = horizonOf({ cards, runs, requests: new Map() })
   assert.equal(entries.length, 1)
   return entries[0]!

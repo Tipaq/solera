@@ -47,10 +47,8 @@ export const createCardBodySchema = z.object({
   column: cardColumnSchema.default('todo'),
   /** La parente, pour découper une carte : lui ajouter un enfant. */
   parentId: z.string().uuid().optional(),
-  /** L'échéance, en minuit local du jour : un jalon se crée daté d'un seul appel. */
+  /** L'échéance, en minuit local du jour : une carte se crée datée d'un seul appel. */
   dueAt: z.number().int().nullable().optional(),
-  /** Le drapeau « jalon ». Refusé avec une parente : une enfant n'en est pas un. */
-  milestone: z.boolean().optional(),
 })
 
 export const updateCardBodySchema = z
@@ -70,12 +68,6 @@ export const updateCardBodySchema = z
      * c'est un état de cette colonne, pas une colonne de plus.
      */
     toClarify: z.boolean(),
-    /**
-     * Coche ou décoche le drapeau « jalon ». Le cocher sur une carte qui garde une
-     * parente est refusé (409 `card_milestone_child`), le décocher sur une carte de
-     * premier niveau qui a des enfants aussi (409 `card_milestone_has_children`).
-     */
-    milestone: z.boolean(),
   })
   .partial()
 
@@ -252,15 +244,8 @@ export interface CardDto {
   position: number
   /** Échéance choisie, `null` tant que personne n'en a posé — et c'est la norme. */
   dueAt: number | null
-  /** La carte parente : une carte qui en a une n'est jamais un jalon. */
+  /** La carte parente. */
   parent: CardLinkDto | null
-  /**
-   * Le drapeau « jalon » : coché à la main, ou posé d'office quand une carte de premier
-   * niveau reçoit son premier enfant, et gardé ensuite. Il suffit à dire si une carte est
-   * un jalon : jamais vrai sur une carte qui a une parente, toujours vrai sur une carte de
-   * premier niveau qui a des enfants. Sans enfant, il fait une idée de jalon.
-   */
-  milestone: boolean
   /**
    * Les enfants directs, par numéro. Une carte qui en a sert de regroupement : le
    * kanban ne la montre pas, et sa colonne se déduit d'eux (`deriveParentColumn`).
@@ -645,7 +630,7 @@ export function cardBranchName(number: number, title: string): string {
  * part, pour qu'elle ne se confonde pas dans `git branch` avec la branche d'une session.
  */
 export function parentBranchName(number: number, title: string): string {
-  return branchName('jalon', number, title)
+  return branchName('parent', number, title)
 }
 
 /**

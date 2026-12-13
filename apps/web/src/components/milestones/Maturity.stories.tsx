@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { CardDto, CardLinkDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardDto, CardLinkDto, CardRunDto } from '@solera/protocol'
 import { useTranslate } from '../../lib/i18n'
 import { horizonOf, MATURITIES, nextAction, nextActionText, type MilestoneEntry } from '../../lib/milestone-model'
 import { fixtureCard } from '../board/card-fixtures'
@@ -11,7 +11,7 @@ const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, num
 
 /** Un jalon et ses enfants, liés dans les deux sens comme le serveur les rend. */
 function milestone(number: number, title: string, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = fixtureCard(number, title, 'todo', { milestone: true, ...extra })
+  const parent = fixtureCard(number, title, 'todo', { ...extra })
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -29,9 +29,8 @@ function entries(): MilestoneEntry[] {
   const second = blocked(fixtureCard(912, 'Barres de cartes', 'in_progress'), first)
   const clarify = fixtureCard(921, 'Fil unique', 'todo', { toClarifySince: Date.now() })
   const cards = [
-    fixtureCard(901, 'Mode hors ligne complet', 'todo', { milestone: true }),
+    fixtureCard(901, 'Mode hors ligne complet', 'todo', {}),
     fixtureCard(902, 'Projets partagés en équipe', 'todo', {
-      milestone: true,
       refinement: {
         conversationId: 'split-902', title: 'Affinage', status: 'awaiting_input', mode: 'questions', createdAt: Date.now(),
         draft: { requestId: 'd-902', count: 4 }, change: null,
@@ -42,7 +41,7 @@ function entries(): MilestoneEntry[] {
     ...milestone(910, 'Page projet v2', [first, second]),
     ...milestone(940, 'Comptes Claude nommés', [fixtureCard(941, 'Alias facultatif', 'done'), fixtureCard(942, 'Migration', 'done')]),
   ]
-  const runs = [{ cardId: 'card-910', state: 'running', createdAt: Date.now() } as MilestoneRunDto]
+  const runs = [{ cardId: 'card-910', state: 'running', createdAt: Date.now() } as CardRunDto]
   return horizonOf({ cards, runs, requests: new Map() })
 }
 

@@ -48,7 +48,7 @@ const LOOSE = 'loose'
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim()
 
-async function harness(t: TestContext, { parent = false }: { parent?: boolean } = {}) {
+async function harness(t: TestContext, { parent = false, nested = false }: { parent?: boolean; nested?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-reviews-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
@@ -78,18 +78,27 @@ async function harness(t: TestContext, { parent = false }: { parent?: boolean } 
   db.insert(projects)
     .values({ id: 'project', name: 'Nimbus', workspacePath: repo, ownerId: 'owner', visibility: 'private', createdAt: 1 })
     .run()
-  if (parent) {
+  if (nested) {
+    // Une carte mère de premier niveau, dont la parente de la carte est elle-même l'enfant.
+    db.insert(cards)
+      .values({
+        id: 'top', projectId: 'project', number: 5, title: 'Carte mère', description: '', column: 'in_progress',
+        position: 0, createdBy: 'owner', createdAt: 1, updatedAt: 1,
+      })
+      .run()
+  }
+  if (parent || nested) {
     db.insert(cards)
       .values({
         id: 'parent', projectId: 'project', number: 6, title: 'Jalon vite', description: '', column: 'in_progress',
-        position: 0, createdBy: 'owner', createdAt: 1, updatedAt: 1,
+        position: 0, createdBy: 'owner', createdAt: 1, updatedAt: 1, parentId: nested ? 'top' : null,
       })
       .run()
   }
   db.insert(cards)
     .values({
       id: 'card', projectId: 'project', number: 7, title: 'Monter vite', description: '', column: 'in_progress',
-      position: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1, parentId: parent ? 'parent' : null,
+      position: 1, createdBy: 'owner', createdAt: 1, updatedAt: 1, parentId: parent || nested ? 'parent' : null,
     })
     .run()
   const now = Date.now()
@@ -113,7 +122,7 @@ async function harness(t: TestContext, { parent = false }: { parent?: boolean } 
   // La lecture d'une PR par sa branche (celle d'une parente) ne trouve rien : ouverte par Solera.
   const forge: Forge = {
     readPullRequest: async (_cwd, ref) => {
-      if (ref.startsWith('jalon/')) throw new ForgeError('no pull requests found')
+      if (ref.startsWith('parent/')) throw new ForgeError('no pull requests found')
       return { ...pr }
     },
     mergePullRequest: async (_cwd, number, sha) => {
@@ -332,14 +341,14 @@ test('revue : au plafond, une décision part, et « un tour de plus » relève l
   assert.equal(review().maxRounds, 4)
 })
 
-const PARENT_BRANCH = 'jalon/6-jalon-vite'
+const PARENT_BRANCH = 'parent/6-jalon-vite'
 
 test('revue : une carte enfant vise la branche de sa parente, que Solera crée et pousse', async (t) => {
   const { db, repo, origin, pr, call, review } = await harness(t, { parent: true })
 
   const wrong = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(wrong.isError, true)
-  assert.match(wrong.text, /gh pr edit 42 --base jalon\/6-jalon-vite/)
+  assert.match(wrong.text, /gh pr edit 42 --base parent\/6-jalon-vite/)
   assert.equal(db.select().from(cards).where(eq(cards.id, 'parent')).get()!.branch, PARENT_BRANCH)
   assert.equal(git(origin, 'rev-parse', PARENT_BRANCH), git(repo, 'rev-parse', 'main'), 'Poussée depuis la branche par défaut')
 
@@ -349,7 +358,7 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
   assert.equal(review().base, PARENT_BRANCH)
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief, /gh pr create --base jalon\/6-jalon-vite/)
+  assert.match(brief, /gh pr create --base parent\/6-jalon-vite/)
 })
 
 test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tait, et la carte se termine', async (t) => {
@@ -372,7 +381,7 @@ test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tai
   assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'done')
   const move = db.select().from(cardMoves).where(eq(cardMoves.toColumn, 'done')).get()!
   assert.equal(move.userId, null)
-  assert.match(inbox(AUTHOR).at(-1)!.body, /fusionnée dans `jalon\/6-jalon-vite`/)
+  assert.match(inbox(AUTHOR).at(-1)!.body, /fusionnée dans `parent\/6-jalon-vite`/)
 
   await requests.sweep()
   assert.equal(merged.length, 1, 'Une seule fusion')
@@ -426,6 +435,33 @@ test('jalon : les enfants closes, Solera ouvre la PR de la parente vers la branc
   failOpen(null)
   await requests.sweep()
   assert.equal(opened.length, 0, 'Un échec attend avant de retenter')
+})
+
+test('carte mère imbriquée : sa branche part de celle de sa mère, et sa PR la vise', async (t) => {
+  const { db, repo, origin, pr, call, review, requests, merged, opened } = await harness(t, { nested: true })
+  // La branche de la mère de premier niveau a déjà reçu du travail : la branche imbriquée doit en partir.
+  const TOP_BRANCH = 'parent/5-carte-mere'
+  git(repo, 'checkout', '-qb', TOP_BRANCH, 'main')
+  await writeFile(join(repo, 'b.txt'), 'mère\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'travail de la mère')
+  git(repo, 'push', '-q', 'origin', TOP_BRANCH)
+  git(repo, 'checkout', '-q', 'feat/7-monter-vite')
+  db.update(cards).set({ branch: TOP_BRANCH }).where(eq(cards.id, 'top')).run()
+
+  const wrong = await call(AUTHOR, 'request_review', { pr: '42' })
+  assert.equal(wrong.isError, true)
+  assert.match(wrong.text, /gh pr edit 42 --base parent\/6-jalon-vite/)
+  assert.equal(git(origin, 'rev-parse', PARENT_BRANCH), git(origin, 'rev-parse', TOP_BRANCH), 'partie de la branche de sa mère, pas de main')
+
+  pr.base = PARENT_BRANCH
+  await call(AUTHOR, 'request_review', { pr: '42' })
+  await call(review().reviewerConversationId!, 'submit_review', { verdict: 'approve', summary: 'ok' })
+  await requests.sweep()
+  assert.equal(merged.length, 1)
+  assert.equal(opened.length, 1)
+  assert.equal(opened[0]!.head, PARENT_BRANCH)
+  assert.equal(opened[0]!.base, TOP_BRANCH, 'la PR de la carte imbriquée vise sa mère, pas main')
 })
 
 test('jalon : la PR de la parente part une fois, et liste les PR de ses enfants', async (t) => {

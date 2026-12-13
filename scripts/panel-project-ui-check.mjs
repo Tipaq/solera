@@ -200,7 +200,7 @@ async function routeApi(page, state) {
     if (/^\/api\/cards\/[^/]+\/(notes|attachments)$/.test(path)) return route.fulfill({ json: [] })
     if (path === `/api/projects/${PROJECT}/worktrees/status`) return route.fulfill({ json: TREES })
     if (path === `/api/projects/${PROJECT}/pull-requests`) return route.fulfill({ json: PULL_REQUESTS })
-    if (path === `/api/projects/${PROJECT}/milestones/active`) return route.fulfill({ json: [] })
+    if (path === `/api/projects/${PROJECT}/card-runs/active`) return route.fulfill({ json: [] })
     if (path.endsWith('/prompts')) return route.fulfill({ json: { prompts: [] } })
     if (path === '/api/awaiting') return route.fulfill({ json: { requests: [] } })
     return route.fulfill({ json: {} })

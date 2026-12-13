@@ -1,7 +1,7 @@
 import { Container, Monitor, ShieldCheck } from 'lucide-react'
 import { environmentKey, environmentServiceId, type ExecutionEnvironment } from '@solera/protocol'
 import { Link } from 'react-router-dom'
-import { Select, cx } from '@solera/ui'
+import { Select, Tooltip, cx } from '@solera/ui'
 import { useTranslate } from '../lib/i18n'
 
 /**
@@ -92,7 +92,10 @@ export function EnvironmentPill({
   environment,
   to,
   className = 'flex',
+  inline = false,
 }: {
+  /** En texte, précédé d'un point, sans fond de pastille : l'en-tête d'une session. */
+  inline?: boolean
   environment: ExecutionEnvironment
   to?: string | null
   /** Porte l'affichage : `flex`, ou masquée sous une largeur. */
@@ -101,7 +104,9 @@ export function EnvironmentPill({
   const t = useTranslate()
   const label = t(labelKey(environment))
   const classes = cx(
-    'shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5 text-micro text-ink-soft',
+    inline
+      ? "shrink-0 items-center gap-1 text-xs text-ink-faint before:mr-0.5 before:content-['·']"
+      : 'shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5 text-micro text-ink-soft',
     to && 'hover:text-accent',
     className,
   )
@@ -111,15 +116,18 @@ export function EnvironmentPill({
       <span className="max-w-40 truncate">{label}</span>
     </>
   )
-  return to ? (
-    <Link to={to} className={classes} title={t('environment.pill.services', { environment: label })}>
+  const tip = t(to ? 'environment.pill.services' : 'environment.pill.title', { environment: label })
+  const pill = to ? (
+    <Link to={to} className={classes} title={inline ? undefined : tip}>
       {content}
     </Link>
   ) : (
-    <span className={classes} title={t('environment.pill.title', { environment: label })}>
+    <span className={classes} title={inline ? undefined : tip}>
       {content}
     </span>
   )
+  // En ligne, l'aide du design system, comme sur les gestes voisins de l'en-tête.
+  return inline ? <Tooltip label={tip}>{pill}</Tooltip> : pill
 }
 
 /** Le confinement d'une session autonome : `free`, `confined`, ou `project` pour null. */

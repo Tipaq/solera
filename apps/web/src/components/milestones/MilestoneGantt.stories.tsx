@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { CardConversationDto, CardDto, CardLinkDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto, CardLinkDto, CardRunDto } from '@solera/protocol'
 import { horizonOf, type MilestoneEntry } from '../../lib/milestone-model'
 import { fixtureCard } from '../board/card-fixtures'
 import { DAY } from '../gantt/scale'
@@ -47,22 +47,22 @@ depend(probe, address)
  * datées hors jalon.
  */
 const CARDS = [
-  ...family(fixtureCard(910, 'Page projet v2 · Jalons', 'in_progress', { milestone: true, createdAt: now - 14 * DAY, dueAt: now + 9 * DAY }), [
+  ...family(fixtureCard(910, 'Page projet v2 · Jalons', 'in_progress', { createdAt: now - 14 * DAY, dueAt: now + 9 * DAY }), [
     scale, bars, arrows, tip, stories,
   ]),
-  ...family(fixtureCard(920, 'Accès distant fiable', 'todo', { milestone: true, createdAt: now - 10 * DAY, dueAt: now - 3 * DAY }), [address, probe]),
-  ...family(fixtureCard(940, 'Comptes Claude nommés', 'done', { milestone: true, createdAt: now - 24 * DAY, dueAt: now - 12 * DAY }), [
+  ...family(fixtureCard(920, 'Accès distant fiable', 'todo', { createdAt: now - 10 * DAY, dueAt: now - 3 * DAY }), [address, probe]),
+  ...family(fixtureCard(940, 'Comptes Claude nommés', 'done', { createdAt: now - 24 * DAY, dueAt: now - 12 * DAY }), [
     fixtureCard(941, 'Alias facultatif', 'done', { createdAt: now - 22 * DAY, dueAt: now - 15 * DAY }),
     fixtureCard(942, 'Migration', 'done', { createdAt: now - 20 * DAY, dueAt: now - 13 * DAY }),
   ]),
-  ...family(fixtureCard(950, 'Fil unique', 'todo', { milestone: true, createdAt: now - 6 * DAY }), [
+  ...family(fixtureCard(950, 'Fil unique', 'todo', { createdAt: now - 6 * DAY }), [
     fixtureCard(951, 'Filtres par nature', 'todo', { createdAt: now - 6 * DAY, dueAt: now + 12 * DAY }),
   ]),
   fixtureCard(960, 'Renouveler le certificat', 'todo', { createdAt: now - 3 * DAY, dueAt: now + 3 * DAY }),
   fixtureCard(961, 'Sauvegarde de la base', 'done', { createdAt: now - 11 * DAY, dueAt: now - 5 * DAY }),
-  fixtureCard(901, 'Mode hors ligne', 'todo', { milestone: true }),
+  fixtureCard(901, 'Mode hors ligne', 'todo', {}),
 ]
-const RUNS = [{ id: 'run-910', cardId: 'card-910', state: 'running', createdAt: now - 4 * DAY, cards: [] } as unknown as MilestoneRunDto]
+const RUNS = [{ id: 'run-910', cardId: 'card-910', state: 'running', createdAt: now - 4 * DAY, cards: [] } as unknown as CardRunDto]
 const ENTRIES = horizonOf({ cards: CARDS, runs: RUNS, requests: new Map() })
 const keepAll = (_entry: MilestoneEntry): boolean => true
 const keepNone = (_entry: MilestoneEntry): boolean => false
@@ -103,5 +103,5 @@ export const Vide: Story = { args: { entries: [], cards: [] } }
 
 /** Des jalons, que la barre cache tous, et aucune carte libre datée : ce n'est pas un projet vide. */
 export const RienNeCorrespond: Story = {
-  args: { keep: keepNone, cards: CARDS.filter((card) => card.parent !== null || card.milestone) },
+  args: { keep: keepNone, cards: CARDS.filter((card) => card.parent !== null || card.children.length > 0) },
 }

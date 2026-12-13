@@ -77,24 +77,6 @@ export function leadSession(sessions: CardConversationDto[], statusOf: StatusOf)
   return lead ?? sessions[0]
 }
 
-/**
- * La case « C'est un jalon » (FLG-1). Le serveur tient la règle — un jalon n'a jamais de
- * parente, et une carte qui a des enfants en est un d'office — et refuse en 409 ce qui
- * la contredit ; la case ne fait que ne pas le proposer.
- */
-export interface MilestoneFlagState {
-  checked: boolean
-  disabled: boolean
-  /** Pourquoi la case est ce qu'elle est : l'infobulle le dit. */
-  reason: 'children' | 'parent' | 'free'
-}
-
-export function milestoneFlag(card: Pick<CardDto, 'parent' | 'children' | 'milestone'>): MilestoneFlagState {
-  if (card.children.length > 0) return { checked: true, disabled: true, reason: 'children' }
-  if (card.parent !== null) return { checked: false, disabled: true, reason: 'parent' }
-  return { checked: card.milestone, disabled: false, reason: 'free' }
-}
-
 /** Les notes récentes d'une carte, les plus récentes d'abord, et combien elle en a. */
 export function recentNotes(notes: CardNoteDto[] | undefined, count = 3): { shown: CardNoteDto[]; total: number } {
   const all = notes ?? []

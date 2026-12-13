@@ -5,7 +5,7 @@ import { CARDS, fixtureCard, PROJECT_ID } from '../board/card-fixtures'
 import { DrawerLayer } from '../shell/Drawer'
 import { AddToMilestoneDrawer } from './AddToMilestoneDrawer'
 
-const MILESTONE = fixtureCard(182, 'Page projet v2 · Jalons', 'todo', { milestone: true })
+const MILESTONE = fixtureCard(182, 'Page projet v2 · Jalons', 'todo', {})
 
 function Place() {
   const [open, setOpen] = useState(true)

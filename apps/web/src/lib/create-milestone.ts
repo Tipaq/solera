@@ -38,7 +38,6 @@ export function useCreateMilestone(projectId: string) {
         title: input.title,
         description: input.description,
         dueAt: input.dueAt,
-        milestone: true,
       })
       const failed = [
         ...(await inTurn(input.references, (targetId) => api.post(`/api/cards/${card.id}/relations`, { kind: 'related', targetId }))),

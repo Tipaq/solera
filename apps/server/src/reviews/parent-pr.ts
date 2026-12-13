@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify'
 import { cardReviews, cards, projects, type CardRow, type ProjectRow } from '@solera/db'
 import type { CardBranchPrDto } from '@solera/protocol'
 import { addCardNote } from '../cards/notes.js'
+import { ensureParentBranch, motherOf, parentBranchOf } from '../cards/parent-branch.js'
 import type { AppContext } from '../http/context.js'
 import type { Notifications } from '../notifications/dispatcher.js'
 import { errorMessage } from '../text.js'
@@ -155,9 +156,12 @@ export class ParentPullRequests {
     const branch = parent.branch!
     const repo = project.workspacePath
     const token = this.token?.(project.ownerId)
-    const base = ((await defaultBase(repo)) ?? 'main').replace(/^origin\//, '')
+    // Une carte mère imbriquée livre dans la branche de sa propre mère, pas sur main.
+    const mother = motherOf(this.ctx.db, project, parent)
+    let base = mother ? parentBranchOf(mother) : ((await defaultBase(repo)) ?? 'main').replace(/^origin\//, '')
     let pr: { number: number; url: string }
     try {
+      if (mother) base = await ensureParentBranch(this.ctx.db, project, mother)
       // Une PR déjà ouverte à la main pour cette branche est reprise plutôt que doublée.
       const existing = await this.forge.readPullRequest(repo, branch, token).catch(() => null)
       if (existing && existing.head === branch && existing.state !== 'CLOSED') {
@@ -174,7 +178,7 @@ export class ParentPullRequests {
               '',
               ...merged.map((child) => `- #${child.number} ${child.title} (PR #${child.pr})`),
               '',
-              'Ouverte par Solera quand toutes les cartes enfants ont été closes. La fusion vers la branche par défaut reste à faire à la main.',
+              `Ouverte par Solera quand toutes les cartes enfants ont été closes. La fusion vers \`${base}\` reste à faire à la main.`,
             ].join('\n'),
           },
           token,

@@ -19,7 +19,7 @@ function live(
 ): LiveConversation {
   const { since = 100, ...fields } = extra
   const conversation = {
-    id, projectId: 'p1', title: `Session ${id}`, agent: 'claude', card: null, milestone: null,
+    id, projectId: 'p1', title: `Session ${id}`, agent: 'claude', card: null, parentCard: null,
     isOwner: true, archivedAt: null, updatedAt: since, ...fields,
   } as ConversationDto
   return {
@@ -74,7 +74,7 @@ test('boîte : une ligne de session porte sa demande, sa carte, son jalon et son
   const [item] = buildInbox({
     live: [live('w', 'awaiting_input', {
       card: { id: 'c', number: 163, title: 'AskInbox', column: 'in_progress' },
-      milestone: { id: 'm', number: 157, title: 'Socle commun' },
+      parentCard: { id: 'm', number: 157, title: 'Socle commun' },
       isOwner: false,
       since: 42,
     })],
@@ -170,8 +170,8 @@ test('boîte : le jalon d’une demande, et ce qui attend dans chaque jalon', ()
   const milestone = { id: 'm', number: 157, title: 'Socle' }
   const items = buildInbox({
     live: [
-      live('a', 'awaiting_input', { milestone, since: 1 }),
-      live('b', 'error', { milestone, since: 2 }),
+      live('a', 'awaiting_input', { parentCard: milestone, since: 1 }),
+      live('b', 'error', { parentCard: milestone, since: 2 }),
       live('c', 'awaiting_input'),
     ],
     requests: new Map(),

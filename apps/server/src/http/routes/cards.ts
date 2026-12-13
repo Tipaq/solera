@@ -36,7 +36,7 @@ import {
   type CardConversationDto,
   type CardDto,
   type CardLinkDto,
-  type MilestoneLinkDto,
+  type ParentCardLinkDto,
   type CardNoteDto,
   type CardSearchDto,
 } from '@solera/protocol'
@@ -49,7 +49,6 @@ import { recordCardMove } from '../../cards/moves.js'
 import { readRefinements } from '../../cards/refinement.js'
 import { queueIssueRefusal, toCardIssueDto } from '../../issues/links.js'
 import {
-  assertMilestoneChoice,
   hasChildren,
   resolveParent,
   setCardParent,
@@ -332,7 +331,6 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       position: row.position,
       dueAt: row.dueAt,
       parent: row.parentId ? (parents.get(row.parentId) ?? null) : null,
-      milestone: row.milestone,
       children: offspring.get(row.id) ?? [],
       branch: row.branch,
       branchPr:
@@ -476,8 +474,8 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     const body = createCardBodySchema.parse(request.body)
     requireVisibleProject(ctx.db, id, user.id)
 
-    const { parentId, dueAt, milestone, ...fields } = body
-    const row = createCard(ctx.db, id, user.id, fields, { parentId, dueAt, milestone })
+    const { parentId, dueAt, ...fields } = body
+    const row = createCard(ctx.db, id, user.id, fields, { parentId, dueAt })
     return reply.status(201).send(readCard(row.id, id))
   })
 
@@ -490,9 +488,6 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     // Le rattachement se vérifie avant toute écriture : un cycle refusé ne doit pas
     // laisser derrière lui un titre à moitié enregistré.
     if (body.parentId) resolveParent(ctx.db, card, body.parentId)
-    if (body.milestone !== undefined) {
-      assertMilestoneChoice(ctx.db, id, body.milestone, body.parentId !== undefined ? body.parentId : card.parentId)
-    }
 
     const patch: Partial<typeof cards.$inferInsert> = {}
     if (body.title !== undefined) patch.title = body.title
@@ -518,10 +513,6 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       recordCardMove(ctx.db, { cardId: id, from: card.column, to: patch.column, userId: user.id })
     }
     if (body.parentId !== undefined) setCardParent(ctx.db, card, body.parentId, { userId: user.id })
-    // Après la parente, qui pose ou lève le drapeau d'office : le choix dit ici l'emporte.
-    if (body.milestone !== undefined) {
-      ctx.db.update(cards).set({ milestone: body.milestone, updatedAt: Date.now() }).where(eq(cards.id, id)).run()
-    }
     // Une parente ouverte ne garde pas une colonne choisie à la main : la rouvrir, ou la
     // poser ailleurs qu'en fermé, revient à la colonne que ses enfants disent. La fermer
     // reste un geste, celui que `parentCloseProposed` propose.
@@ -862,8 +853,8 @@ export function assertCardAccepted(ctx: AppContext, cardId: string): void {
 }
 
 /**
- * La carte d'une conversation, pour la puce qui ramène au board depuis le fil, et son
- * jalon : la parente de cette carte (#163), ou pour une session d'affinage la carte
+ * La carte d'une conversation, pour la puce qui ramène au board depuis le fil, et sa
+ * carte mère : la parente de cette carte (#163), ou pour une session d'affinage la carte
  * qu'elle découpe (#184), qui n'est pas sa carte.
  */
 export function readConversationLinks(
@@ -875,48 +866,48 @@ export function readConversationLinks(
     const row = ctx.db
       .select(CONVERSATION_LINKS)
       .from(cards)
-      .leftJoin(milestoneCards, eq(milestoneCards.id, cards.parentId))
+      .leftJoin(parentCards, eq(parentCards.id, cards.parentId))
       .where(eq(cards.id, cardId))
       .get()
-    return row ? { card: row.card, milestone: row.milestone } : NO_LINKS
+    return row ? { card: row.card, parentCard: row.parentCard } : NO_LINKS
   }
   if (!splitCardId) return NO_LINKS
-  const milestone = ctx.db
+  const parentCard = ctx.db
     .select({ id: cards.id, number: cards.number, title: cards.title })
     .from(cards)
-    .where(and(eq(cards.id, splitCardId), eq(cards.milestone, true)))
+    .where(eq(cards.id, splitCardId))
     .get()
-  return { card: null, milestone: milestone ?? null }
+  return { card: null, parentCard: parentCard ?? null }
 }
 
 /**
- * La parente d'une carte, jointe une seconde fois : le jalon d'une conversation. Les
- * routes de liste la joignent après la carte par `MILESTONE_OF_CONVERSATION`,
+ * La parente d'une carte, jointe une seconde fois : la carte mère d'une conversation.
+ * Les routes de liste la joignent après la carte par `PARENT_CARD_OF_CONVERSATION`,
  * `readConversationLinks` pour un fil.
  */
-export const milestoneCards = alias(cards, 'milestone')
+export const parentCards = alias(cards, 'parent_card')
 
 /**
- * La condition de jointure du jalon d'une conversation, après `cards` sur sa carte : la
- * parente de sa carte, ou pour une session sans carte le jalon que sa session
- * d'affinage découpe. Un découpage parti d'une carte qui n'est pas un jalon n'en a pas.
+ * La condition de jointure de la carte mère d'une conversation, après `cards` sur sa
+ * carte : la parente de sa carte, ou pour une session sans carte la carte que sa session
+ * d'affinage découpe.
  */
-export const MILESTONE_OF_CONVERSATION = or(
-  eq(milestoneCards.id, cards.parentId),
-  and(isNull(conversations.cardId), eq(milestoneCards.id, conversations.splitCardId), eq(milestoneCards.milestone, true)),
+export const PARENT_CARD_OF_CONVERSATION = or(
+  eq(parentCards.id, cards.parentId),
+  and(isNull(conversations.cardId), eq(parentCards.id, conversations.splitCardId)),
 )!
 
-/** Les colonnes de `ConversationLinks`, pour une requête qui joint `cards` puis `milestoneCards`. */
+/** Les colonnes de `ConversationLinks`, pour une requête qui joint `cards` puis `parentCards`. */
 export const CONVERSATION_LINKS = {
   card: { id: cards.id, number: cards.number, title: cards.title, column: cards.column },
-  milestone: { id: milestoneCards.id, number: milestoneCards.number, title: milestoneCards.title },
+  parentCard: { id: parentCards.id, number: parentCards.number, title: parentCards.title },
 }
 
 /** Ce qu'une conversation montre de son rattachement au board. */
 export interface ConversationLinks {
   card: CardLinkDto | null
-  milestone: MilestoneLinkDto | null
+  parentCard: ParentCardLinkDto | null
 }
 
-export const NO_LINKS: ConversationLinks = { card: null, milestone: null }
+export const NO_LINKS: ConversationLinks = { card: null, parentCard: null }
 

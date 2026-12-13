@@ -2,10 +2,10 @@ import { Check, CircleAlert, GitMerge, Hand, Laptop, Play } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  MAX_MILESTONE_CONCURRENCY,
+  MAX_CARD_RUN_CONCURRENCY,
   environmentKey,
   type ExecutionEnvironment,
-  type MilestoneRunMode,
+  type CardRunMode,
 } from '@solera/protocol'
 import { Banner, Button, ChoiceCards, EmptyLine, Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
@@ -102,7 +102,7 @@ function Launcher({
   const { data: plan } = useMilestonePlan(entry.card.id, true)
   const launch = useLaunchMilestone(projectId, entry.card.id)
   const launchCard = useLaunchMilestoneCard(projectId, entry.card.id)
-  const [mode, setMode] = useState<MilestoneRunMode>('manual')
+  const [mode, setMode] = useState<CardRunMode>('manual')
   // Choisi à la main ; tant que rien ne l'est, le réglage du projet, confiné d'office en
   // autonome. Déduit plutôt que posé au clic : les environnements peuvent arriver après.
   const [picked, setPicked] = useState<ExecutionEnvironment | null>(null)
@@ -111,7 +111,7 @@ function Launcher({
   // `null` tant que les environnements ne sont pas lus : rien ne part avant.
   const confined = environment?.confined ?? null
 
-  const pickMode = (next: MilestoneRunMode) => {
+  const pickMode = (next: CardRunMode) => {
     setMode(next)
     // Le refus d'un geste de l'autre mode ne concerne plus celui-ci.
     launch.reset()
@@ -136,7 +136,7 @@ function Launcher({
         <span className="text-xs text-ink-faint">{t('milestone.launch.subtitle')}</span>
       </div>
 
-      <ChoiceCards<MilestoneRunMode>
+      <ChoiceCards<CardRunMode>
         label={t('milestone.launch.modeAria')}
         value={mode}
         onChange={pickMode}
@@ -324,7 +324,7 @@ function SettingsLink({ projectId }: { projectId: string }) {
 function ConcurrencyPicker({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex gap-1">
-      {Array.from({ length: MAX_MILESTONE_CONCURRENCY }, (_, index) => index + 1).map((option) => (
+      {Array.from({ length: MAX_CARD_RUN_CONCURRENCY }, (_, index) => index + 1).map((option) => (
         <button
           key={option}
           type="button"

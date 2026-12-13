@@ -1,4 +1,4 @@
-import type { CardDto, MilestoneRunDto, ProjectDto } from '@solera/protocol'
+import type { CardDto, CardRunDto, ProjectDto } from '@solera/protocol'
 import type { Anchor, Scale } from '../components/gantt/scale'
 import { loadedStatus, type StatusOf } from './card-state'
 import { isMilestoneLate, milestoneBar, milestoneMatches } from './milestone-horizon'
@@ -31,7 +31,7 @@ export function portfolioMilestones({
   projects: readonly ProjectDto[]
   cards: readonly CardDto[]
   /** Les pilotages actifs, par projet (`usePortfolioActiveMilestones`). */
-  runs: ReadonlyMap<string, readonly MilestoneRunDto[]>
+  runs: ReadonlyMap<string, readonly CardRunDto[]>
   requests?: ReadonlyMap<string, SessionRequest>
   statusOf?: StatusOf
 }): PortfolioMilestone[] {

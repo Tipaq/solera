@@ -23,7 +23,7 @@ import type { WebhookService } from '../src/webhooks/service.js'
  * son jalon sans charger les cartes de tous les projets.
  */
 async function harness(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'solera-conversations-milestone-'))
+  const dir = await mkdtemp(join(tmpdir(), 'solera-conversations-parent-card-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
@@ -66,44 +66,44 @@ async function harness(t: TestContext) {
     return response.json() as T
   }
   const listed = async (url: string) =>
-    new Map((await get<ConversationDto[]>(url)).map((dto) => [dto.id, dto.milestone]))
+    new Map((await get<ConversationDto[]>(url)).map((dto) => [dto.id, dto.parentCard]))
   return { db, card, conversation, get, listed }
 }
 
-test('le jalon d’une session est la parente de sa carte, dans les deux listes et la route d’un fil', async (t) => {
+test('la carte mère d’une session est la parente de sa carte, dans les deux listes et la route d’un fil', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 157)
-  h.card('leaf', 163, 'milestone')
+  h.card('mother', 157)
+  h.card('leaf', 163, 'mother')
   h.conversation('worker', 'leaf')
 
-  const expected = { id: 'milestone', number: 157, title: 'Carte 157' }
+  const expected = { id: 'mother', number: 157, title: 'Carte 157' }
   assert.deepEqual((await h.listed('/api/conversations')).get('worker'), expected)
   assert.deepEqual((await h.listed('/api/projects/project/conversations')).get('worker'), expected)
-  assert.deepEqual((await h.get<ConversationDto>('/api/conversations/worker')).milestone, expected)
+  assert.deepEqual((await h.get<ConversationDto>('/api/conversations/worker')).parentCard, expected)
 })
 
-test('sans carte, ou avec une carte sans parente, pas de jalon', async (t) => {
+test('sans carte, ou avec une carte sans parente, pas de carte mère', async (t) => {
   const h = await harness(t)
   h.card('alone', 12)
   h.conversation('loose', null)
   h.conversation('orphan', 'alone')
 
   for (const url of ['/api/conversations', '/api/projects/project/conversations']) {
-    const milestones = await h.listed(url)
-    assert.equal(milestones.get('loose'), null)
-    assert.equal(milestones.get('orphan'), null)
+    const parents = await h.listed(url)
+    assert.equal(parents.get('loose'), null)
+    assert.equal(parents.get('orphan'), null)
   }
-  assert.equal((await h.get<ConversationDto>('/api/conversations/loose')).milestone, null)
-  assert.equal((await h.get<ConversationDto>('/api/conversations/orphan')).milestone, null)
+  assert.equal((await h.get<ConversationDto>('/api/conversations/loose')).parentCard, null)
+  assert.equal((await h.get<ConversationDto>('/api/conversations/orphan')).parentCard, null)
 })
 
-test('le titre du jalon est lu à jour, pas figé', async (t) => {
+test('le titre de la carte mère est lu à jour, pas figé', async (t) => {
   const h = await harness(t)
-  h.card('milestone', 157)
-  h.card('leaf', 163, 'milestone')
+  h.card('mother', 157)
+  h.card('leaf', 163, 'mother')
   h.conversation('worker', 'leaf')
-  h.db.update(cards).set({ title: 'Socle commun' }).where(eq(cards.id, 'milestone')).run()
+  h.db.update(cards).set({ title: 'Socle commun' }).where(eq(cards.id, 'mother')).run()
 
   assert.equal((await h.listed('/api/conversations')).get('worker')?.title, 'Socle commun')
-  assert.equal((await h.get<ConversationDto>('/api/conversations/worker')).milestone?.title, 'Socle commun')
+  assert.equal((await h.get<ConversationDto>('/api/conversations/worker')).parentCard?.title, 'Socle commun')
 })

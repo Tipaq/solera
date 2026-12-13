@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, CardRunDto } from '@solera/protocol'
 import type { SessionRequest } from '../../web/src/lib/session-request-summary.js'
 
 const {
@@ -54,7 +54,6 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
     column: 'todo',
     dueAt: null,
     parent: null,
-    milestone: false,
     children: [],
     branch: null,
     branchPr: null,
@@ -70,7 +69,7 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
 
 /** Un jalon et ses enfants, liés dans les deux sens comme le serveur les rend. */
 function milestone(number: number, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = card(number, { milestone: true, ...extra })
+  const parent = card(number, extra)
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -95,8 +94,8 @@ const refinement = (extra: Partial<CardRefinementDto> = {}): CardRefinementDto =
   ...extra,
 })
 
-const run = (cardId: string, extra: Partial<MilestoneRunDto> = {}) =>
-  ({ id: `run-${cardId}`, cardId, state: 'running', mode: 'auto', concurrency: 2, createdAt: NOW - 3 * DAY, cards: [], ...extra }) as MilestoneRunDto
+const run = (cardId: string, extra: Partial<CardRunDto> = {}) =>
+  ({ id: `run-${cardId}`, cardId, state: 'running', mode: 'auto', concurrency: 2, createdAt: NOW - 3 * DAY, cards: [], ...extra }) as CardRunDto
 
 const questionRequest = (...texts: string[]): SessionRequest =>
   ({
@@ -134,65 +133,36 @@ test('MAT-1 : six étapes, dans l’ordre du parcours', () => {
   assert.deepEqual(MATURITIES, ['idea', 'refine', 'split', 'ready', 'launched', 'delivered'])
 })
 
-test('MAT-3 : un jalon est une carte de premier niveau drapeautée ou qui a des enfants ; une idée n’a pas d’enfant', () => {
+test('MAT-3 : un jalon est une carte de premier niveau qui a des enfants ; sans drapeau (#449), plus d’idée', () => {
   const [parent, kid] = milestone(1, [card(2)])
   assert.equal(isMilestone(parent!), true)
   assert.equal(isMilestone(kid!), false, 'une enfant n’est jamais un jalon')
   assert.equal(isMilestone(card(3)), false)
-  assert.equal(isMilestone(card(4, { milestone: true })), true)
-  assert.equal(isIdea(card(4, { milestone: true })), true)
-  assert.equal(isIdea(parent!), false, 'un jalon qui a des cartes n’est plus une idée')
-  assert.equal(isIdea(card(3)), false, 'sans drapeau, une carte seule n’est pas une idée')
+  assert.equal(isIdea(parent!), false)
+  assert.equal(isIdea(card(3)), false)
 })
 
-test('horizon : les jalons et les idées du projet, sans les cartes ordinaires ni les jalons abandonnés', () => {
+test('horizon : les jalons du projet, sans les cartes ordinaires ni les jalons abandonnés', () => {
   const entries = analyse([
     ...milestone(1, [card(2)]),
-    card(3, { milestone: true }),
+    card(3),
     card(4),
-    card(5, { milestone: true, column: 'abandoned' }),
-    card(8, { milestone: true, column: 'done' }),
     ...milestone(6, [card(7, { column: 'abandoned' })], { column: 'abandoned' }),
   ])
-  assert.deepEqual(entries.map((entry) => entry.card.number), [1, 3])
+  assert.deepEqual(entries.map((entry) => entry.card.number), [1])
   assert.deepEqual(entries[0]!.children.map((entry) => entry.number), [2])
 })
 
 test('horizon : les jalons datés d’abord, du plus proche au plus lointain, puis par numéro', () => {
   const entries = analyse([
-    card(1, { milestone: true }),
-    card(2, { milestone: true, dueAt: NOW + 10 * DAY }),
-    card(3, { milestone: true, dueAt: NOW + 2 * DAY }),
+    ...milestone(1, [card(11)]),
+    ...milestone(2, [card(12)], { dueAt: NOW + 10 * DAY }),
+    ...milestone(3, [card(13)], { dueAt: NOW + 2 * DAY }),
   ])
   assert.deepEqual(entries.map((entry) => entry.card.number), [3, 2, 1])
 })
 
 /* ------------------------------------------------------------------ MAT-2 */
-
-test('MAT-2 : une idée sans affinage est une Idée', () => {
-  assert.equal(only([card(1, { milestone: true })]).maturity, 'idea')
-})
-
-test('MAT-2 : sans cartes, une session d’affinage vivante, des questions ou un brouillon font À affiner', () => {
-  for (const status of ['running', 'awaiting_input'] as const) {
-    assert.equal(only([card(1, { milestone: true, refinement: refinement({ status }) })]).maturity, 'refine', status)
-  }
-  assert.equal(
-    only([card(1, { milestone: true, refinement: refinement({ status: 'idle' }) })]).maturity,
-    'idea',
-    'une session d’affinage au repos sans rien en attente laisse l’idée',
-  )
-  const draft = card(1, { milestone: true, refinement: refinement({ draft: { requestId: 'd-1', count: 4 } }) })
-  assert.equal(only([draft]).maturity, 'refine')
-  const asked = card(1, { milestone: true, refinement: refinement() })
-  assert.equal(only([asked], { requests: new Map([['split-1', questionRequest('Pour qui ?')]]) }).maturity, 'refine')
-})
-
-test('MAT-2 : le statut vivant du socket l’emporte sur celui du chargement', () => {
-  const idea = card(1, { milestone: true, refinement: refinement({ status: 'idle' }) })
-  const live = (entry: { id: string; status: CardConversationDto['status'] }) => (entry.id === 'split-1' ? 'running' : entry.status)
-  assert.equal(only([idea], { statusOf: live }).maturity, 'refine')
-})
 
 test('MAT-2 : avec des cartes, des questions ou un brouillon en attente font encore À affiner', () => {
   const draft = milestone(1, [card(2)], { refinement: refinement({ draft: { requestId: 'd-1', count: 2 } }) })
@@ -337,24 +307,13 @@ test('MAT-11 : les enfants qu’une session attend, au statut vivant', () => {
 /* ------------------------------------------------------------------ MAT-6 */
 
 test('MAT-6 : la prochaine action de chaque étape', () => {
-  assert.deepEqual(nextAction(only([card(1, { milestone: true })])), { kind: 'refine' })
-
-  const draft = only([card(1, { milestone: true, refinement: refinement({ draft: { requestId: 'd', count: 4 } }) })])
+  const draft = only(milestone(1, [card(9)], { refinement: refinement({ draft: { requestId: 'd', count: 4 } }) }))
   assert.deepEqual(nextAction(draft), { kind: 'validateDraft', count: 4 })
 
-  const asked = only([card(1, { milestone: true, refinement: refinement() })], {
+  const asked = only(milestone(1, [card(9)], { refinement: refinement() }), {
     requests: new Map([['split-1', questionRequest('Pour qui ?', 'Quand ?')]]),
   })
   assert.deepEqual(nextAction(asked), { kind: 'answer', count: 2 })
-
-  const working = only([card(1, { milestone: true, refinement: refinement({ status: 'running' }) })])
-  assert.deepEqual(nextAction(working), { kind: 'refining' })
-
-  // Elle attend, mais pas une question lisible ici (une permission) : on va lui répondre dans son fil.
-  const waiting = only([card(1, { milestone: true, refinement: refinement({ status: 'awaiting_input' }) })])
-  assert.equal(waiting.refining, 'waiting')
-  assert.deepEqual(nextAction(waiting), { kind: 'openRefine' })
-  assert.deepEqual(maturityReasons(waiting), [{ kind: 'refineWaiting' }])
 
   const ready = card(2)
   assert.deepEqual(nextAction(only(milestone(1, [ready, card(3)]))), { kind: 'launch', count: 2 })
@@ -424,13 +383,10 @@ test('MAT-6 : la prochaine action dite en clés, pluriels et listes de numéros'
 /* ------------------------------------------------------------------ MAT-7 */
 
 test('MAT-7 : les raisons concrètes de chaque étape', () => {
-  assert.deepEqual(maturityReasons(only([card(1, { milestone: true })])), [{ kind: 'noCards' }])
-
-  const both = only([card(1, { milestone: true, refinement: refinement({ draft: { requestId: 'd', count: 3 } }) })], {
+  const both = only(milestone(1, [card(9)], { refinement: refinement({ draft: { requestId: 'd', count: 3 } }) }), {
     requests: new Map([['split-1', questionRequest('Pour qui ?')]]),
   })
   assert.deepEqual(maturityReasons(both), [{ kind: 'questions', count: 1 }, { kind: 'draft', count: 3 }])
-  assert.deepEqual(maturityReasons(only([card(1, { milestone: true, refinement: refinement({ status: 'running' }) })])), [{ kind: 'refining' }])
 
   const a = card(2, { toClarifySince: NOW })
   const b = card(3, { acceptedAt: null })
@@ -480,7 +436,7 @@ test('MAT-8 : l’infobulle d’une pastille, l’étape et sa première raison'
 /* ------------------------------------------------------------------ MAT-12 */
 
 test('MAT-12 : ce qui t’attend dans un jalon — questions d’affinage, brouillon, PR à fusionner', () => {
-  const asked = card(1, { milestone: true, refinement: refinement({ draft: { requestId: 'd-1', count: 3 } }) })
+  const asked = milestone(1, [card(9)], { refinement: refinement({ draft: { requestId: 'd-1', count: 3 } }) })[0]!
   const asks = milestoneAsks(only([asked], { requests: new Map([['split-1', questionRequest('Pour qui ?')]]) }))
   assert.deepEqual(asks, [
     { kind: 'refine', key: 'refine-c-1', milestone: asked, conversationId: 'split-1', requestId: 'q-1', questions: [{ id: 'q0', text: 'Pour qui ?' }] },
@@ -505,9 +461,6 @@ test('composer : l’étape où entre un jalon selon le geste', () => {
 /* ------------------------------------------------------------------ JAL-6, JAL-8 */
 
 test('JAL-6 : le geste de chaque prochaine action', () => {
-  const idea = only([card(1, { milestone: true })])
-  assert.deepEqual(gestureOf(idea), { kind: 'refine' }, 'une idée ouvre sa session d’affinage')
-
   const draft = only(milestone(1, [card(2)], { refinement: refinement({ draft: { requestId: 'd-1', count: 2 } }) }))
   assert.deepEqual(gestureOf(draft), { kind: 'scroll', target: 'affinage' })
   const settle = only(milestone(1, [card(2, { toClarifySince: NOW })]))
@@ -528,7 +481,6 @@ test('JAL-6 : le geste de chaque prochaine action', () => {
 })
 
 test('JAL-8 : l’affinage passe en tête quand il attend quelque chose', () => {
-  assert.equal(refinePending(only([card(1, { milestone: true })])), true, 'une idée sans cartes')
   assert.equal(refinePending(only(milestone(1, [card(2)]))), false, 'un jalon prêt n’attend rien')
   assert.equal(refinePending(only(milestone(1, [card(2, { toClarifySince: NOW })]))), true, 'une carte à préciser')
   assert.equal(refinePending(only(milestone(1, [card(2, { acceptedAt: null })]))), true, 'une carte à accepter')
@@ -627,9 +579,9 @@ test('FCH-10 : sinon sa session — en erreur, puis qui tourne, sinon la plus r�
 test('FCH-10 : sans session, un brouillon rattaché à la carte ; un jalon sans session de travail ouvre son affinage', () => {
   assert.deepEqual(cardDestination(card(4)), { kind: 'draft', cardId: 'c-4' })
   assert.deepEqual(cardDestination(card(4, { conversations: [session('gone', 'idle', NOW, NOW)] })), { kind: 'draft', cardId: 'c-4' })
-  assert.deepEqual(cardDestination(card(1, { milestone: true, refinement: refinement() })), { kind: 'session', conversationId: 'split-1' })
+  assert.deepEqual(cardDestination(milestone(1, [card(9)], { refinement: refinement() })[0]!), { kind: 'session', conversationId: 'split-1' })
   assert.deepEqual(
-    cardDestination(card(1, { milestone: true, refinement: refinement(), conversations: [session('work', 'idle')] })),
+    cardDestination(milestone(1, [card(9)], { refinement: refinement(), conversations: [session('work', 'idle')] })[0]!),
     { kind: 'session', conversationId: 'work' },
     'une session de travail passe devant l’affinage',
   )

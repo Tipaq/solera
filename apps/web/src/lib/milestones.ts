@@ -6,12 +6,12 @@ import {
   type CardDraft,
   type CardDto,
   type CardRefinementDetailDto,
-  type LaunchMilestoneCardBody,
-  type MilestonePlanDto,
-  type MilestoneRunDto,
-  type MilestoneRunMode,
-  type PortfolioMilestoneRunsDto,
-  type UpdateMilestoneRunBody,
+  type LaunchCardRunCardBody,
+  type CardRunPlanDto,
+  type CardRunDto,
+  type CardRunMode,
+  type PortfolioCardRunsDto,
+  type UpdateCardRunBody,
 } from '@solera/protocol'
 import { useLiveConversations } from './activity'
 import { api } from './api'
@@ -44,7 +44,7 @@ const LIVE_REFETCH_MS = 3_000
 export function useMilestoneRun(cardId: string, enabled: boolean) {
   return useQuery({
     queryKey: runKey(cardId),
-    queryFn: () => api.get<MilestoneRunDto | null>(`/api/cards/${cardId}/milestone`),
+    queryFn: () => api.get<CardRunDto | null>(`/api/cards/${cardId}/run`),
     enabled,
     refetchInterval: (query) => {
       const state = query.state.data?.state
@@ -63,7 +63,7 @@ const IDLE_REFETCH_MS = 15_000
 export function useActiveMilestones(projectId: string | undefined) {
   return useQuery({
     queryKey: activeKey(projectId ?? ''),
-    queryFn: () => api.get<MilestoneRunDto[]>(`/api/projects/${projectId}/milestones/active`),
+    queryFn: () => api.get<CardRunDto[]>(`/api/projects/${projectId}/card-runs/active`),
     enabled: Boolean(projectId),
     refetchInterval: (query) => ((query.state.data?.length ?? 0) > 0 ? LIVE_REFETCH_MS : IDLE_REFETCH_MS),
   })
@@ -73,10 +73,10 @@ export function useActiveMilestones(projectId: string | undefined) {
  * Les jalons lancés de tous les projets (le portefeuille, #240), d'une requête, par
  * projet. Sous le préfixe des listes de projet : une pause ou un arrêt les relit aussi.
  */
-export function usePortfolioActiveMilestones(): ReadonlyMap<string, MilestoneRunDto[]> {
+export function usePortfolioActiveMilestones(): ReadonlyMap<string, CardRunDto[]> {
   const { data } = useQuery({
     queryKey: [ACTIVE_PREFIX, PORTFOLIO],
-    queryFn: () => api.get<PortfolioMilestoneRunsDto>('/api/milestones/active'),
+    queryFn: () => api.get<PortfolioCardRunsDto>('/api/card-runs/active'),
     refetchInterval: (query) => (Object.keys(query.state.data?.projects ?? {}).length > 0 ? LIVE_REFETCH_MS : IDLE_REFETCH_MS),
   })
   return useMemo(() => new Map(Object.entries(data?.projects ?? {})), [data])
@@ -243,7 +243,7 @@ export function useSettleMilestone(projectId: string) {
 export function useMilestonePlan(cardId: string, enabled: boolean) {
   return useQuery({
     queryKey: planKey(cardId),
-    queryFn: () => api.get<MilestonePlanDto>(`/api/cards/${cardId}/milestone/plan`),
+    queryFn: () => api.get<CardRunPlanDto>(`/api/cards/${cardId}/run/plan`),
     enabled,
     staleTime: 0,
     gcTime: 0,
@@ -255,13 +255,13 @@ export function useLaunchMilestone(projectId: string, cardId: string) {
   return useMutation({
     // Sans `config`, le CLI d'une session neuve du projet (#197, « comme une session neuve »).
     mutationFn: (body: {
-      mode?: MilestoneRunMode
+      mode?: CardRunMode
       concurrency: number
       config?: AgentConfig
       cards?: Record<string, AgentConfig>
       confined: boolean | null
     }) =>
-      api.post<MilestoneRunDto>(`/api/cards/${cardId}/milestone`, body),
+      api.post<CardRunDto>(`/api/cards/${cardId}/run`, body),
     onSuccess: (run) => {
       queryClient.setQueryData(runKey(cardId), run)
       void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
@@ -274,7 +274,7 @@ export function useLaunchMilestone(projectId: string, cardId: string) {
 export function useUpdateMilestone(cardId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: UpdateMilestoneRunBody) => api.patch<MilestoneRunDto>(`/api/cards/${cardId}/milestone`, body),
+    mutationFn: (body: UpdateCardRunBody) => api.patch<CardRunDto>(`/api/cards/${cardId}/run`, body),
     onSuccess: (run) => {
       queryClient.setQueryData(runKey(cardId), run)
       // Le bandeau et la frise suivent : une pause s'y lit, un arrêt les retire.
@@ -290,8 +290,8 @@ export function useUpdateMilestone(cardId: string) {
 export function useLaunchMilestoneCard(projectId: string, cardId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ childId, ...body }: LaunchMilestoneCardBody & { childId: string }) =>
-      api.post<MilestoneRunDto>(`/api/cards/${cardId}/milestone/cards/${childId}/launch`, body),
+    mutationFn: ({ childId, ...body }: LaunchCardRunCardBody & { childId: string }) =>
+      api.post<CardRunDto>(`/api/cards/${cardId}/run/cards/${childId}/launch`, body),
     onSuccess: (run) => {
       queryClient.setQueryData(runKey(cardId), run)
       // La carte passe « en cours » et sa session apparaît.

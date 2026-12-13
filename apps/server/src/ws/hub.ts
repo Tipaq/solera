@@ -5,6 +5,7 @@ import {
   HEARTBEAT_INTERVAL_MS,
   clientMessageSchema,
   type ServerMessage,
+  type SessionActivity,
   type WorkspaceScopeKind,
 } from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
@@ -126,7 +127,10 @@ class Connection {
    */
   sendLiveStatuses(): void {
     for (const conversationId of this.sessions.warmConversationIds()) {
-      if (canReadConversation(this.ctx, conversationId, this.userId)) this.sendStatus(conversationId)
+      if (!canReadConversation(this.ctx, conversationId, this.userId)) continue
+      this.sendStatus(conversationId)
+      const activity = this.sessions.liveActivity.current(conversationId)
+      if (activity) this.send({ t: 'activity', conversationId, activity })
     }
   }
 
@@ -232,6 +236,17 @@ class Connection {
       return
     }
     this.send({ t: 'status', ...update })
+  }
+
+  /**
+   * Même portée et même contrôle que le statut : les lignes de carte suivent des fils non
+   * ouverts. Plus fréquent que lui (une poussée par seconde au plus par session qui
+   * travaille, pour chaque onglet), le contrôle reste une lecture SQLite locale par
+   * poussée ; à mettre en cache s'il venait à peser.
+   */
+  notifyActivity(conversationId: string, activity: SessionActivity | null): void {
+    if (!this.subscriptions.has(conversationId) && !canReadConversation(this.ctx, conversationId, this.userId)) return
+    this.send({ t: 'activity', conversationId, activity })
   }
 
   notifyTitle(conversationId: string, title: string): void {
@@ -341,6 +356,10 @@ export async function registerWebSocketHub(
   // Une demande qui attend une personne a été déposée ou close : décision, rangement.
   sessions.statusBus.on('awaiting', ({ userIds }) => {
     for (const connection of connections) connection.notifyAwaiting(userIds)
+  })
+
+  sessions.statusBus.on('activity', ({ conversationId, activity }) => {
+    for (const connection of connections) connection.notifyActivity(conversationId, activity)
   })
 
   sessions.statusBus.on('title', ({ conversationId, title }) => {

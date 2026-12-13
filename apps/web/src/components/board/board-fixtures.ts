@@ -20,7 +20,6 @@ const session = (id: string, agent: CardConversationDto['agent'], status: CardCo
 function adopt(parent: CardDto, kids: CardDto[]): CardDto[] {
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
-  parent.milestone = true
   return [parent, ...kids]
 }
 
@@ -52,7 +51,7 @@ export const BOARD_CARDS: CardDto[] = [
   card(202, 'Le test des téléchargements est instable', 'review'),
   card(203, 'Renommer « Board » en « Tableau » dans l’aide', 'done'),
   card(204, 'Idée : un tableau par personne', 'abandoned'),
-  card(205, 'Idée de jalon : mode hors ligne', 'todo', { milestone: true }),
+  card(205, 'Idée de jalon : mode hors ligne', 'todo', {}),
   card(206, 'Montrer les vues du Tableau dans l’aide', 'todo', {
     blockedBy: [{ id: 'card-180', number: 180, title: 'Tableau : barre une ligne, Kanban réel, couloirs par jalon', column: 'in_progress' }],
   }),
