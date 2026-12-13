@@ -68,6 +68,8 @@ export const updateCardBodySchema = z
      * c'est un état de cette colonne, pas une colonne de plus.
      */
     toClarify: z.boolean(),
+    /** Épingle la carte en tête des listes, ou la désépingle. */
+    pinned: z.boolean(),
   })
   .partial()
 
@@ -89,7 +91,9 @@ export const acceptCardBodySchema = z.object({
  * ses enfants qui ont des PR.
  *
  * Ne s'applique qu'à une parente encore ouverte ; une fois fermée, elle ne se rouvre
- * pas seule parce qu'un enfant a bougé.
+ * pas seule parce qu'un enfant a bougé. Le serveur ne l'impose pas non plus à une mère
+ * « à vérifier », ni ne fait retomber en « à faire » une mère qui a sa propre session
+ * (`syncParentColumn`, `apps/server/src/cards/tree.ts`).
  */
 export function deriveParentColumn(children: readonly CardColumn[]): CardColumn {
   return children.some((column) => column !== 'todo' && column !== 'abandoned') ? 'in_progress' : 'todo'
@@ -239,6 +243,8 @@ export interface CardDto {
   acceptedAt: number | null
   /** « À préciser » depuis cette date, ou `null`. Ne se pose qu'en « à faire ». */
   toClarifySince: number | null
+  /** Épinglée : en tête des listes, avant le rang dans la colonne. */
+  pinned: boolean
   createdBy: string
   createdByName: string
   createdAt: number

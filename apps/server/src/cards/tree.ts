@@ -1,5 +1,5 @@
-import { and, eq } from 'drizzle-orm'
-import { cards, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
+import { and, eq, isNull } from 'drizzle-orm'
+import { cards, conversations, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
 import { CARD_CLOSED_COLUMNS, deriveParentColumn } from '@solera/protocol'
 import { badRequest, conflict, notFound } from '../http/errors.js'
 import { recordCardMove } from './moves.js'
@@ -26,6 +26,14 @@ const MAX_DEPTH = 64
  *
  * Une parente fermée n'est plus touchée : c'est une personne qui l'a fermée, et un
  * enfant rouvert ne défait pas ce verdict.
+ *
+ * Depuis le tout-cartes (#448), une mère a souvent sa propre session, qui traite elle-même
+ * les petites étapes et range sa carte comme une autre. Les enfants ne la contredisent
+ * donc qu'en avançant :
+ * - « à vérifier » n'est pas touchée : c'est la session de la mère, ou une personne, qui
+ *   l'y a posée (sa PR est ouverte), et une étape terminée ne la fait pas reculer ;
+ * - « en cours » ne retombe en « à faire » que si la mère n'a pas de session à elle :
+ *   la sienne travaille, même quand aucune étape n'a encore bougé.
  */
 export function syncParentColumn(
   db: Db | Tx,
@@ -35,12 +43,13 @@ export function syncParentColumn(
 ): void {
   if (!parentId || depth > MAX_DEPTH) return
   const parent = db.select({ id: cards.id, column: cards.column }).from(cards).where(eq(cards.id, parentId)).get()
-  if (!parent || CARD_CLOSED_COLUMNS.includes(parent.column)) return
+  if (!parent || CARD_CLOSED_COLUMNS.includes(parent.column) || parent.column === 'review') return
   const children = db.select({ column: cards.column }).from(cards).where(eq(cards.parentId, parentId)).all()
   // Une carte qui n'a plus d'enfant redevient une feuille : sa colonne lui appartient.
   if (children.length === 0) return
   const derived = deriveParentColumn(children.map((child) => child.column))
   if (derived === parent.column) return
+  if (derived === 'todo' && hasOwnSession(db, parent.id)) return
   const at = by.at ?? Date.now()
   const moved = db
     .update(cards)
@@ -103,6 +112,17 @@ export function writeCardParent(
   tx.update(cards).set({ parentId: next, updatedAt: at }).where(eq(cards.id, card.id)).run()
   syncParentColumn(tx, card.parentId, { ...by, at })
   syncParentColumn(tx, next, { ...by, at })
+}
+
+/** Une session non archivée rattachée à la carte elle-même, pas à l'une de ses enfants. */
+export function hasOwnSession(db: Db | Tx, cardId: string): boolean {
+  return (
+    db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.cardId, cardId), isNull(conversations.archivedAt)))
+      .get() !== undefined
+  )
 }
 
 export function hasChildren(db: Db | Tx, cardId: string): boolean {

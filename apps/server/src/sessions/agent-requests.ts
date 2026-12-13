@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve, sep } from 'node:path'
 import { Cron } from 'croner'
-import { and, asc, count, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, max, ne, or, sql } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
   agentRequests,
@@ -73,6 +73,7 @@ import { advanceCardOnLaunch } from '../cards/create.js'
 import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { recordCardMove } from '../cards/moves.js'
+import { STEP_TO_COLUMNS, stepRefusal } from '../cards/steps.js'
 import { resolveParent, setToClarify } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
@@ -240,6 +241,7 @@ const CHANGES_LISTS = new Set<AgentRequestRow['kind']>([
   'move_conversation',
   'request_card_change',
   'move_card',
+  'move_step_card',
   'append_card_description',
   'link_card',
   'relate_cards',
@@ -549,6 +551,9 @@ export class AgentRequests {
     }
     if (request.kind === 'move_card') {
       return { text: this.moveOwnCard(requester, project, payload) }
+    }
+    if (request.kind === 'move_step_card') {
+      return { text: this.moveStepCard(requester, project, payload) }
     }
     if (request.kind === 'append_card_description') {
       return { text: appendOwnDescription(this.ctx.db, requester, project.id, payload) }
@@ -2279,6 +2284,60 @@ export class AgentRequests {
     })
 
     return `Carte #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ». Une note sur la carte le dit.`
+  }
+
+  // --- move_step_card ------------------------------------------------------------
+
+  /**
+   * Range une étape de sa carte, jusqu'à « terminé », sans clic (#451).
+   *
+   * Une étape est une sous-carte, et une carte n'implique pas une session : la session de
+   * la mère traite elle-même les petites étapes, puis les passe « terminées ». Le geste
+   * reste dans le socle, comme `move_card` : il ne défait le choix de personne, puisque
+   * personne d'autre ne traite l'étape. `cards/steps.ts` dit lesquelles ; `update_cards`
+   * propose les autres par un clic, et ce refus ne couvre qu'une course.
+   *
+   * Le mouvement passe par `recordCardMove`, qui recalcule la colonne de la mère, et le
+   * pilotage ne relance pas une étape terminée : elle est close pour lui.
+   */
+  private moveStepCard(requester: ConversationRow, project: ProjectRow, payload: Record<string, unknown>): string {
+    const column = STEP_TO_COLUMNS.find((value) => value === payload.column)
+    if (!column) throw new Refusal(`Le paramètre \`column\` vaut ${STEP_TO_COLUMNS.join(', ')}.`)
+    if (!Number.isInteger(payload.card)) throw new Refusal('Le paramètre `card` est le numéro de l’étape, sans le `#`.')
+    if (!requester.cardId) {
+      throw new Refusal("Cette conversation n'est rattachée à aucune carte : elle n'a pas d'étape à ranger.")
+    }
+    const card = cardByNumber(this.ctx.db, project.id, payload.card as number)
+    const refusal = stepRefusal(this.ctx.db, requester.cardId, card)
+    if (refusal) throw new Refusal(`Refusé : ${refusal} Propose le changement avec update_cards et une raison.`)
+    if (card.column === column) return `L'étape #${card.number} « ${card.title} » est déjà en « ${COLUMN_WORDS[column]} ».`
+
+    const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
+    const now = Date.now()
+    const moved = writeTransaction(this.ctx.db, (tx) => {
+      // Relue dans la transaction : une session a pu s'y rattacher entre-temps.
+      const fresh = tx.select().from(cards).where(eq(cards.id, card.id)).get()
+      if (!fresh || fresh.column !== card.column || stepRefusal(tx, requester.cardId!, fresh)) return false
+      const [last] = tx
+        .select({ position: max(cards.position) })
+        .from(cards)
+        .where(and(eq(cards.projectId, project.id), eq(cards.column, column)))
+        .all()
+      tx.update(cards)
+        .set({ column, position: (last?.position ?? 0) + 1, updatedAt: now })
+        .where(and(eq(cards.id, card.id), eq(cards.column, card.column)))
+        .run()
+      recordCardMove(tx, { cardId: card.id, from: card.column, to: column, userId: requester.userId, conversationId: requester.id, at: now })
+      addCardNote(tx, {
+        cardId: card.id,
+        conversationId: requester.id,
+        body: `${column === 'done' ? 'Terminée par la session de sa carte mère' : `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} » par la session de sa carte mère`}.${reason ? ` ${reason}` : ''}`,
+        at: now,
+      })
+      return true
+    })
+    if (!moved) throw new Refusal(`L'étape #${card.number} vient de changer. Relis-la avec read_card, puis recommence.`)
+    return `Étape #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ». Une note sur l'étape le dit.`
   }
 
   // --- request_decision ----------------------------------------------------------

@@ -296,6 +296,11 @@ export const cards = sqliteTable(
      */
     toClarifySince: timestamp('to_clarify_since'),
     /**
+     * Épinglée : remontée en tête des listes, sur le modèle de `conversations.pinned`.
+     * Un repère de la personne, sans effet sur la colonne ni sur le pilotage.
+     */
+    pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+    /**
      * La branche d'une carte parente, où ses enfants se fusionnent (#68) : créée et
      * poussée au premier besoin, puis gardée pour qu'un titre renommé ne la déplace pas.
      * Null pour une carte sans enfant, ou dont aucune enfant n'a encore eu d'arbre.
@@ -843,6 +848,9 @@ export const agentRequests = sqliteTable(
         // se reprennent, et ne défont le choix de personne.
         'append_card_description',
         'link_card',
+        // Ranger, jusqu'à « terminé », une étape de sa carte que personne d'autre ne traite :
+        // une sous-carte sans session à elle, que la session mère a faite elle-même (#451).
+        'move_step_card',
         // Cocher les cases de sa carte, et promouvoir l'une d'elles en carte sœur (#71) :
         // retirés avec les cases (#450), gardés pour relire l'historique.
         'edit_subtasks',

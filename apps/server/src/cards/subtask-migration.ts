@@ -223,6 +223,7 @@ function migrateCard(db: Db, cardId: string): { created: number; attached: numbe
         parentId: card.id,
         acceptedAt: now,
         toClarifySince: null,
+        pinned: false,
         branch: null,
         branchPrNumber: null,
         branchPrUrl: null,

@@ -145,9 +145,16 @@ test('colonne déduite : en cours dès qu\'un enfant démarre, jamais terminée 
   await patch(b.id, { column: 'done' })
   assert.equal(await column(middle.id), 'in_progress', 'tous les enfants livrés : la clôture est proposée, pas faite')
 
-  // Une parente ouverte ne garde pas une colonne choisie à la main.
-  await patch(middle.id, { column: 'review' })
+  // Une parente ouverte ne garde pas une colonne choisie à la main…
+  await patch(middle.id, { column: 'todo' })
   assert.equal(await column(middle.id), 'in_progress')
+  // … sauf « à vérifier » (#451) : sa PR est ouverte, et un enfant qui bouge ne la fait
+  // pas reculer.
+  await patch(middle.id, { column: 'review' })
+  assert.equal(await column(middle.id), 'review')
+  await patch(a.id, { column: 'in_progress' })
+  assert.equal(await column(middle.id), 'review')
+  await patch(a.id, { column: 'done' })
 
   // Fermée par une personne, elle ne se rouvre pas seule quand un enfant bouge.
   await patch(middle.id, { column: 'done' })
@@ -156,7 +163,56 @@ test('colonne déduite : en cours dès qu\'un enfant démarre, jamais terminée 
   // Rouverte, elle reprend ce que ses enfants disent.
   await patch(middle.id, { column: 'todo' })
   assert.equal(await column(middle.id), 'in_progress')
+})
 
+test('colonne de la mère : avec sa propre session, elle ne retombe pas en « à faire » (#451)', async (t) => {
+  const { app, db, create } = await harness(t)
+  const mother = await create('Mère')
+  const step = await create('Étape')
+  const patch = (id: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/cards/${id}`, payload })
+  const column = (id: string) => db.select({ column: cards.column }).from(cards).where(eq(cards.id, id)).get()?.column
+
+  await patch(step.id, { parentId: mother.id })
+  await patch(step.id, { column: 'in_progress' })
+  assert.equal(column(mother.id), 'in_progress')
+  // Sans session à elle, la mère suit ses enfants dans les deux sens.
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'todo')
+
+  // Sa session la met en cours : une étape neuve, toute « à faire », ne la fait pas reculer.
+  db.insert(conversations).values({
+    id: 'lead', projectId: 'project', userId: 'owner', title: 'Mère', agent: 'claude', config: '{}', status: 'running',
+    cardId: mother.id, createdAt: 1, updatedAt: 1,
+  }).run()
+  await patch(mother.id, { column: 'in_progress' })
+  assert.equal(column(mother.id), 'in_progress')
+  createCard(db, 'project', 'owner', { title: 'Étape 2', description: '', column: 'todo' }, { parentId: mother.id })
+  await patch(step.id, { column: 'in_progress' })
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'in_progress')
+
+  // Archivée, la session ne la retient plus.
+  db.update(conversations).set({ archivedAt: 2 }).where(eq(conversations.id, 'lead')).run()
+  await patch(step.id, { column: 'in_progress' })
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'todo')
+})
+
+test('épingle : posée et levée par la fiche, en tête de la liste', async (t) => {
+  const { app, create } = await harness(t)
+  const first = await create('Première')
+  const second = await create('Seconde')
+  assert.equal(second.pinned, false)
+  const list = async () => ((await app.inject('/api/projects/project/cards')).json() as CardDto[]).map((card) => card.id)
+  assert.deepEqual(await list(), [first.id, second.id])
+
+  const pinned = await app.inject({ method: 'PATCH', url: `/api/cards/${second.id}`, payload: { pinned: true } })
+  assert.equal(pinned.statusCode, 200, pinned.body)
+  assert.equal(pinned.json().pinned, true)
+  assert.deepEqual(await list(), [second.id, first.id])
+
+  await app.inject({ method: 'PATCH', url: `/api/cards/${second.id}`, payload: { pinned: false } })
+  assert.deepEqual(await list(), [first.id, second.id])
 })
 
 test('à préciser : ramène en « à faire », et s\'efface dès que la carte en sort', async (t) => {
