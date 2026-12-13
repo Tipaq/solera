@@ -1051,6 +1051,14 @@ async function checkLibraryActions(base, env, api) {
     await shot('launcher')
     await launcher(atlas).screenshot({ path: join(shots, `library-actions-launcher-group-${width}.png`) })
 
+    // `?nouvelle=` à froid : l'éditeur attend les projets, et propose le premier.
+    await page.goto(`${tab}?nouvelle=commande`)
+    const cold = page.getByRole('dialog', { name: 'Nouvelle action' })
+    await cold.locator('[data-scope-field]').getByText('Atlas API').waitFor()
+    await page.keyboard.press('Escape')
+    await cold.waitFor({ state: 'hidden' })
+    await tile('Pf Lint').waitFor()
+
     // Le libellé d'une tuile ouvre son détail sur place.
     await tile('Pf Lint').getByRole('button', { name: /^Pf Lint/ }).click()
     await page.waitForURL((next) => next.searchParams.get('action') === idOf(lint))
@@ -1108,6 +1116,9 @@ async function checkLibraryActions(base, env, api) {
     await search.fill('pf-attente')
     await launcher(atlas).waitFor({ state: 'detached' })
     await tile('Pf Attente').waitFor()
+    // Rien ne correspond : le Lanceur le dit, comme la Liste.
+    await search.fill('rien-de-tel')
+    await page.getByText('Aucune action ne correspond à ces filtres.', { exact: true }).waitFor()
     await search.fill('')
 
     // La Liste : le projet sur chaque ligne, la tâche hors projet comprise ; un clic, son détail.

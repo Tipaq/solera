@@ -23,8 +23,8 @@ import type { SessionWork } from './session-works'
 
 /**
  * L'onglet Actions d'un projet (`actions.md` §1.B) : ce que sa barre compte et filtre, et
- * comment ses vues rangent les actions. Pur : `ProjectActionsPage` le rend, les tests le
- * lisent seul. Ce que dit une action (son état, sa section, son groupe) vient de
+ * comment ses vues rangent les actions, pour un projet ou pour tous. Pur : `ActionsView` le
+ * rend, les tests le lisent seul. Ce que dit une action (son état, sa section, son groupe) vient de
  * `lib/automations.ts`.
  */
 

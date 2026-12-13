@@ -106,8 +106,8 @@ const isScoped = (item: Automation): item is PlannedItem => 'scope' in item
  *
  * Pour tous les projets (l'onglet Actions de la Bibliothèque) : les actions des projets
  * ouverts et les tâches hors projet, qui n'apparaissent qu'ici. Chaque ligne nomme son
- * projet, « Filtrer ▾ » ajoute le projet, le Lanceur range ses tuiles par projet, et une
- * création propose le projet filtré, sinon le premier.
+ * projet, « Filtrer ▾ » ajoute le projet, le Lanceur range ses tuiles par projet (vide, il
+ * le dit comme la Liste), et une création propose le projet filtré, sinon le premier.
  */
 export function ActionsView({ scope }: { scope: AutomationScope }) {
   const projectId = 'all' in scope ? null : scope.projectId
@@ -143,8 +143,11 @@ function Actions({ projectId }: { projectId: string | null }) {
 
   const projectOf = (id: string) => projects.find((project) => project.id === id) ?? null
   const scopeOf = (item: Automation) => (isScoped(item) ? item.scope : scopeOfTarget(scheduleTargetOf(item), projectOf))
-  const options = useMemo(() => (all ? scopeOptions(items as PlannedItem[], t) : []), [all, items, t])
-  // Une création d'ici : dans le projet filtré quand il n'y en a qu'un, sinon le premier.
+  const options = useMemo(() => (all ? scopeOptions(items.filter(isScoped), t) : []), [all, items, t])
+  /*
+    Une création d'ici : dans le projet filtré quand il n'y en a qu'un, sinon le premier.
+    L'éditeur fige sa portée au montage : le tiroir attend les projets (`?nouvelle=` à froid).
+  */
   const picked = scopes.length === 1 ? options.find((option) => option.key === scopes[0]) : undefined
   const creation: ScheduleTarget = picked ? targetOf(picked.scope) : defaultTarget(projects, { vault: vault?.configured === true })
   const create = (next: ActionPanel, target: ScheduleTarget = creation) => setPanel(all ? withTarget(next, target) : next)
@@ -259,14 +262,14 @@ function Actions({ projectId }: { projectId: string | null }) {
 
   const makeAction = (seed: EditorSeed, work: SessionWork) =>
     create({ mode: 'edit', seed, back: null }, { scope: 'project', projectId: projectOfWork(work) })
-  const nothing = !data.isPending && items.length === 0 && works.length === 0
+  const nothing = !data.isPending && (!all || allProjects !== undefined) && items.length === 0 && works.length === 0
   const noMatch = !nothing && shown.length === 0 && worksHere.length === 0 && (active > 0 || query.trim() !== '')
 
   const launcher = all ? (
     <AllLaunchers
       projects={projects}
       options={options}
-      items={shown as PlannedItem[]}
+      items={shown.filter(isScoped)}
       worksOf={(id) => (inScopes(id, scopes) ? worksHere.filter((work) => projectOfWork(work) === id) : NO_WORKS)}
       handlers={handlers}
       onPanel={create}
@@ -304,7 +307,7 @@ function Actions({ projectId }: { projectId: string | null }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-7 px-4 pt-4 pb-28 md:px-6 md:pt-6">
           {gestures.error ? <Banner>{gestures.error}</Banner> : null}
-          {view === 'lanceur' ? (
+          {view === 'lanceur' && !(all && (nothing || noMatch)) ? (
             launcher
           ) : view === 'agenda' ? (
             <ActionsAgenda items={shown} scope={agendaScope} onScope={setAgendaScope} onOpen={(item) => handlers.onOpen(item)} />
@@ -335,7 +338,7 @@ function Actions({ projectId }: { projectId: string | null }) {
       <ActionDrawer
         projectId={projectId}
         items={items}
-        panel={all ? withTarget(panel, creation) : panel}
+        panel={all ? (allProjects ? withTarget(panel, creation) : null) : panel}
         onPanel={setPanel}
         onClose={() => setPanel(null)}
         launchWhere={all ? (item) => launchWhere(scopeOf(item), t) : undefined}
