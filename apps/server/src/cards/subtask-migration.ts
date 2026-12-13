@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, max } from 'drizzle-orm'
 import { appSettings, cards, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
 import { CARD_CLOSED_COLUMNS, type CardColumn } from '@solera/protocol'
-import { syncCardReferences } from './create.js'
+import { writeCardReferences } from './create.js'
 import { addCardNote } from './notes.js'
 
 const MARKER = 'subtasks_to_cards'
@@ -111,6 +111,17 @@ export interface SubtaskMigrationReport {
   created: number
   /** Cartes promues rattachées à leur carte d'origine. */
   attached: number
+  /** Cases promues laissées en puce : la carte a disparu, ou vit déjà ailleurs. */
+  kept: number
+}
+
+/**
+ * Les cartes dont les cases migrent. Toutes pour l'instant ; c'est ici qu'un filtre se
+ * poserait (les seules cartes ouvertes, par exemple, les cases des fermées restant en
+ * liste simple).
+ */
+function migrates(card: Pick<CardRow, 'column' | 'description'>): boolean {
+  return caseLines(card.description.split('\n')).length > 0
 }
 
 /**
@@ -121,31 +132,35 @@ export interface SubtaskMigrationReport {
  * déjà fermée, pour ne pas ramener sur le board un reste que personne n'a fait), et la
  * case déjà promue (`- [ ] #N`) rattache #N à la carte d'où elle venait. Les lignes
  * quittent la description, et la section `## Sous-tâches` avec elles si elle est vide.
- * Une case promue vers une carte qu'on ne peut pas rattacher (disparue, ou ancêtre de la
- * carte) reste en simple puce, pour ne rien perdre.
+ *
+ * Une carte promue naissait sœur de son origine (#71) : on ne la rattache que si elle
+ * est encore sans parente ou sous celle de son origine. Rangée ailleurs depuis, elle y
+ * reste, comme celle qui a disparu ou qui est une ancêtre de l'origine : la ligne reste
+ * alors en simple puce, pour ne rien perdre, et la note de la mère le dit.
  *
  * La colonne de la carte mère ne bouge pas : la migration n'est le geste de personne, et
  * une carte en relecture ne doit pas revenir « à faire » parce que ses étapes ont changé
  * de forme. Une note sur la carte mère dit ce qui s'est passé.
  *
  * Une fois, marquée dans `app_settings` : une case écrite à la main après la migration
- * reste du markdown. Une carte par transaction ; un arrêt au milieu reprend au démarrage
- * suivant sans doublon, puisqu'une carte migrée n'a plus de cases.
+ * reste du markdown. Une carte par transaction, références `#12` comprises ; un arrêt au
+ * milieu reprend au démarrage suivant sans doublon, puisqu'une carte migrée n'a plus de
+ * cases.
  */
 export function migrateSubtasksToCards(db: Db): SubtaskMigrationReport | null {
   const done = db.select().from(appSettings).where(eq(appSettings.key, MARKER)).get()
   if (done) return null
 
-  const report: SubtaskMigrationReport = { cards: 0, created: 0, attached: 0 }
-  const candidates = db.select({ id: cards.id, description: cards.description }).from(cards).all()
+  const report: SubtaskMigrationReport = { cards: 0, created: 0, attached: 0, kept: 0 }
+  const candidates = db.select({ id: cards.id, column: cards.column, description: cards.description }).from(cards).all()
   for (const candidate of candidates) {
-    if (caseLines(candidate.description.split('\n')).length === 0) continue
+    if (!migrates(candidate)) continue
     const touched = migrateCard(db, candidate.id)
     if (!touched) continue
     report.cards += 1
-    report.created += touched.created.length
+    report.created += touched.created
     report.attached += touched.attached
-    for (const row of touched.rows) syncCardReferences(db, row, row.description)
+    report.kept += touched.kept
   }
 
   db.insert(appSettings)
@@ -155,10 +170,10 @@ export function migrateSubtasksToCards(db: Db): SubtaskMigrationReport | null {
   return report
 }
 
-function migrateCard(db: Db, cardId: string): { created: CardRow[]; attached: number; rows: CardRow[] } | null {
+function migrateCard(db: Db, cardId: string): { created: number; attached: number; kept: number } | null {
   return writeTransaction(db, (tx) => {
     const card = tx.select().from(cards).where(eq(cards.id, cardId)).get()
-    if (!card) return null
+    if (!card || !migrates(card)) return null
     const cases = caseLines(card.description.split('\n'))
     if (cases.length === 0) return null
 
@@ -166,6 +181,7 @@ function migrateCard(db: Db, cardId: string): { created: CardRow[]; attached: nu
     const closed = CARD_CLOSED_COLUMNS.includes(card.column)
     const created: CardRow[] = []
     const attached: number[] = []
+    const elsewhere: number[] = []
     const kept = new Map<number, string>()
 
     for (const entry of cases) {
@@ -177,11 +193,13 @@ function migrateCard(db: Db, cardId: string): { created: CardRow[]; attached: nu
           .from(cards)
           .where(and(eq(cards.projectId, card.projectId), eq(cards.number, number)))
           .get()
-        if (target && !isSelfOrAncestor(tx, card, target.id)) {
+        const free = target && (target.parentId === null || target.parentId === card.id || target.parentId === card.parentId)
+        if (target && free && !isSelfOrAncestor(tx, card, target.id)) {
           if (target.parentId !== card.id) tx.update(cards).set({ parentId: card.id, updatedAt: now }).where(eq(cards.id, target.id)).run()
           attached.push(number)
         } else {
           kept.set(entry.line, `- ${entry.label}`)
+          elsewhere.push(number)
         }
         continue
       }
@@ -221,15 +239,20 @@ function migrateCard(db: Db, cardId: string): { created: CardRow[]; attached: nu
 
     const description = withoutCases(card.description, cases, kept)
     tx.update(cards).set({ description, updatedAt: now }).where(eq(cards.id, card.id)).run()
+    writeCardReferences(tx, card, description)
+    for (const row of created) if (row.description) writeCardReferences(tx, row, row.description)
 
     const parts = [
       created.length > 0 ? `${created.length} case(s) devenue(s) sous-carte(s) : ${created.map((row) => `#${row.number}`).join(', ')}` : null,
       attached.length > 0 ? `carte(s) promue(s) rattachée(s) ici : ${attached.map((number) => `#${number}`).join(', ')}` : null,
+      elsewhere.length > 0
+        ? `laissée(s) en puce, carte disparue ou rangée ailleurs : ${elsewhere.map((number) => `#${number}`).join(', ')}`
+        : null,
     ].filter((part): part is string => part !== null)
     if (parts.length > 0) {
       addCardNote(tx, { cardId: card.id, body: `Les sous-tâches en cases deviennent des sous-cartes (#450) : ${parts.join(' ; ')}.`, at: now })
     }
 
-    return { created, attached: attached.length, rows: [{ ...card, description }, ...created.filter((row) => row.description !== '')] }
+    return { created: created.length, attached: attached.length, kept: elsewhere.length }
   })
 }

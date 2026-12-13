@@ -69,7 +69,7 @@ async function main(): Promise<void> {
   // L'héritage vivant (#120) : les copies complètes deviennent des écarts, sans perte.
   backfillConfigLayers(db)
   // Tout-cartes (#450) : les cases `- [ ]` des descriptions deviennent des sous-cartes.
-  migrateSubtasksToCards(db)
+  const subtaskMigration = migrateSubtasksToCards(db)
   await purgeExpiredSessions(db)
   purgeIdempotencyKeys(db)
 
@@ -224,6 +224,7 @@ async function main(): Promise<void> {
   bindServerLog(app.log)
   push.setLogger(app.log)
   if (orphans > 0) app.log.info({ orphans }, 'pieces jointes orphelines supprimees')
+  if (subtaskMigration) app.log.info(subtaskMigration, 'sous-taches en cases devenues des sous-cartes')
   // Les comptes Claude d'avant les adresses retrouvent la leur sans retarder le démarrage,
   // puis les jauges qui mènent à une autre adresse sont retirées, à refaire.
   void backfillClaudeEmails(claudeAccounts, claudeIdentify)

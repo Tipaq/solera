@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNull, max } from 'drizzle-orm'
-import { cardRefs, cards, writeTransaction, type CardRow, type Db } from '@solera/db'
+import { cardRefs, cards, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
 import { parseCardReferences, type CardColumn } from '@solera/protocol'
 import type { AppContext } from '../http/context.js'
 import { recordCardMove } from './moves.js'
@@ -134,6 +134,11 @@ function insertCard(
  * est de la prose avant d'être une structure.
  */
 export function syncCardReferences(db: Db, card: CardRow, description: string): void {
+  writeTransaction(db, (tx) => writeCardReferences(tx, card, description))
+}
+
+/** `syncCardReferences` dans une transaction déjà ouverte, pour qui écrit la carte avec. */
+export function writeCardReferences(db: Db | Tx, card: Pick<CardRow, 'id' | 'projectId'>, description: string): void {
   const numbers = parseCardReferences(description)
   const targets =
     numbers.length === 0
@@ -147,12 +152,10 @@ export function syncCardReferences(db: Db, card: CardRow, description: string): 
           // Une carte qui se cite elle-même n'apprend rien à personne.
           .filter((id) => id !== card.id)
 
-  writeTransaction(db, (tx) => {
-    tx.delete(cardRefs).where(eq(cardRefs.sourceId, card.id)).run()
-    if (targets.length > 0) {
-      tx.insert(cardRefs)
-        .values(targets.map((targetId) => ({ sourceId: card.id, targetId })))
-        .run()
-    }
-  })
+  db.delete(cardRefs).where(eq(cardRefs.sourceId, card.id)).run()
+  if (targets.length > 0) {
+    db.insert(cardRefs)
+      .values(targets.map((targetId) => ({ sourceId: card.id, targetId })))
+      .run()
+  }
 }

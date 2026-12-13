@@ -59,7 +59,6 @@ export function CardDetail({
   lead,
   close,
   currentConversationId,
-  afterSubtasks,
 }: {
   card: CardDto
   projectId: string
@@ -78,8 +77,6 @@ export function CardDetail({
    * on y est déjà, et le fil la désigne au lieu d'en faire un lien.
    */
   currentConversationId?: string
-  /** Ce qui se lit juste après l'énoncé : le plan de l'agent, côté session. */
-  afterSubtasks?: ReactNode
 }) {
   const t = useTranslate()
   const navigate = useNavigate()
@@ -283,7 +280,6 @@ export function CardDetail({
                 )}
               </div>
             )}
-            {afterSubtasks}
           </div>
 
           <div className="flex min-w-0 flex-col gap-5 [grid-area:thread]">
