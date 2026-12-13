@@ -1,8 +1,8 @@
-import { FilePlus2, FileText, FolderPlus, Search, SquareLibrary } from 'lucide-react'
+import { FileText, FolderPlus } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { Button, Dialog, DialogBody, DialogClose, DialogFooter, MenuItem, MenuSeparator, MenuSub, useUiLabels } from '@solera/ui'
+import { Button, Dialog, DialogBody, DialogClose, DialogFooter, useUiLabels } from '@solera/ui'
 import { PickerDialog, PickerRow } from './PickerDialog'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
@@ -12,9 +12,6 @@ import { interruptConversation, useMoveConversation } from '../lib/conversations
 import { useTranslate } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
 import { notePath, useKeepConversationAsNote, useVaultState } from '../lib/vault'
-
-/** Au-delà, la liste cesse d'être « les récents » et redevient une liste de projets. */
-const RECENT_LIMIT = 5
 
 /** Le temps laissé à un tour interrompu pour se terminer avant de renoncer. */
 const STOP_TIMEOUT_MS = 15_000
@@ -174,75 +171,6 @@ function useCandidates(conversation: ConversationDto): ProjectDto[] {
         (project) => project.archivedAt === null && project.id !== conversation.projectId,
       ),
     [projects, conversation.projectId],
-  )
-}
-
-/**
- * *Ranger…* — où va cette conversation, décidé après coup.
- *
- * Le rangement est un geste **séparé et tardif**, et c'est tout le propos : on ouvre un
- * fil parce qu'on a une question, savoir de quel projet elle relève vient ensuite,
- * parfois jamais. **Ne rien faire reste une réponse valable** — il n'y a donc ici ni
- * rappel, ni badge, ni projet proposé d'office.
- *
- * Quatre destinations. *En faire un projet* demande un répertoire de travail, ce qui est
- * exactement ce qui manquait au fil, et passe donc par la page de création. *Garder en
- * note* copie le fil en ébauche du Savoir et l'y ouvre ; l'entrée reste visible et
- * désactivée quand aucun vault n'est réglé, pour dire que le geste existe.
- *
- * Rendu comme un sous-menu à insérer dans le `⋯` d'un fil, et non comme un menu à lui :
- * c'est la ligne de la conversation qui porte ses actions, ici comme ailleurs. Le geste
- * et ses dialogues viennent de `useArrangeConversation`, tenu par la ligne.
- */
-export function ArrangeConversationMenu({
-  conversation,
-  arrange,
-}: {
-  conversation: ConversationDto
-  arrange: ArrangeConversation
-}) {
-  const t = useTranslate()
-  const navigate = useNavigate()
-  const candidates = useCandidates(conversation)
-
-  return (
-    <MenuSub icon={<SquareLibrary size={14} />} label={t('arrange.label')}>
-      {candidates.slice(0, RECENT_LIMIT).map((project) => (
-        <MenuItem
-          key={project.id}
-          icon={<ProjectAvatar project={project} className="size-3.5" />}
-          onSelect={() => arrange.toProject(project.id)}
-        >
-          {t('arrange.into', { name: project.name })}
-        </MenuItem>
-      ))}
-
-      {candidates.length > RECENT_LIMIT ? (
-        <MenuItem icon={<Search size={14} />} onSelect={arrange.openSearch}>
-          {t('arrange.search')}
-        </MenuItem>
-      ) : null}
-
-      {/* Rendre un fil à la boîte de réception : le pendant exact du rangement, et la
-          seule façon de revenir sur un geste qui emporte worktree et carte. */}
-      {conversation.projectId !== null ? (
-        <MenuItem icon={<FilePlus2 size={14} />} onSelect={() => arrange.toProject(null)}>
-          {t('arrange.none')}
-        </MenuItem>
-      ) : null}
-
-      <MenuSeparator />
-
-      <MenuItem
-        icon={<FolderPlus size={14} />}
-        onSelect={() => navigate(`/projects/new?adopt=${conversation.id}`)}
-      >
-        {t('arrange.newProject')}
-      </MenuItem>
-      <MenuItem icon={<FileText size={14} />} disabled={!arrange.canKeepAsNote} onSelect={arrange.keepAsNote}>
-        {t('arrange.vault')}
-      </MenuItem>
-    </MenuSub>
   )
 }
 
