@@ -1,4 +1,4 @@
-import { parseSubtasks, type CardConversationDto, type CardDto, type CardLinkDto, type ProjectDto, type ProjectPullRequestDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto, CardLinkDto, ProjectDto, ProjectPullRequestDto } from '@solera/protocol'
 import type { PortfolioCard } from './portfolio'
 import { isLate, isOpen, liveSessions, type StatusOf } from './card-state'
 import type { InboxItem } from './inbox'
@@ -30,8 +30,6 @@ export interface CardNode extends TaskProgress {
   waitingOn: CardLinkDto[]
   pr: ProjectPullRequestDto | null
   objective: string | null
-  /** Les cases de la description, le temps que #450 les migre en sous-cartes. */
-  subtasks: { text: string; checked: boolean; index: number }[]
 }
 
 const EMPTY: Record<TaskState, number> = { todo: 0, clarify: 0, in_progress: 0, review: 0, done: 0 }
@@ -123,16 +121,15 @@ export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, 
     const ownSessions = card.conversations.filter((entry) => entry.archivedAt === null)
     const ownLive = liveSessions(card, statusOf).map((session) => ({ ...session, status: statusOf(session) }))
     const ownAsks = asksOf(inbox, card.projectId, card.number)
-    const subtasks = parseSubtasks(card.description).map((task) => ({ text: task.label, checked: task.checked, index: task.index }))
     const common = {
       key: card.id, project: card.project, card, title: card.title, late: isLate(card, now), dueAt: card.dueAt, wave: 0,
-      waitingOn: card.blockedBy.filter(isOpen), pr: prOf(card), objective: objectiveOf(card.description), subtasks,
+      waitingOn: card.blockedBy.filter(isOpen), pr: prOf(card), objective: objectiveOf(card.description),
     }
     if (kids.length === 0) {
       const state = leafState(card, ownLive.some((session) => session.status === 'running'))
       return {
-        ...common, children: [], state, leaf: true,
-        done: subtasks.filter((task) => task.checked).length, total: subtasks.length,
+        // Une étape est une sous-carte (#450) : une feuille n'a rien à compter.
+        ...common, children: [], state, leaf: true, done: 0, total: 0,
         byState: { ...EMPTY, [state]: 1 }, live: ownLive, sessions: ownSessions, asks: ownAsks,
       }
     }
@@ -165,7 +162,7 @@ export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, 
           ...roots.flatMap((root) => root.asks),
           ...inbox.filter((item) => item.kind === 'session' && item.projectId === project.id && item.cardNumber === null),
         ],
-        late: false, dueAt: null, wave: 0, waitingOn: [], pr: null, objective: null, subtasks: [],
+        late: false, dueAt: null, wave: 0, waitingOn: [], pr: null, objective: null,
       }
     })
     .filter((node) => node.children.length > 0 || node.asks.length > 0)
