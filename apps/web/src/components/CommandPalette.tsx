@@ -28,6 +28,7 @@ import {
   type ConversationDto,
   type FuzzyField,
   type PaletteContentGroupDto,
+  type PaletteContentScope,
   type ProjectActionDto,
 } from '@solera/protocol'
 import { newActionParam } from '../lib/action-panel'
@@ -153,8 +154,12 @@ export function CommandPalette({
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [expanded, setExpanded] = useState<FamilyId | null>(null)
-  /** Le cran de la pastille du contenu : 0 pour le périmètre que donne la page. */
-  const [widened, setWidened] = useState(0)
+  /**
+   * Le périmètre choisi à la pastille, `null` pour celui que donne la page. Gardé par
+   * sa valeur et non par son rang : la liste des périmètres change quand la session
+   * finit de charger, et la pastille ne doit pas changer de libellé sans clic.
+   */
+  const [chosenScope, setChosenScope] = useState<PaletteContentScope | null>(null)
   const list = useRef<HTMLDivElement>(null)
 
   const prefix = PREFIXES.find((entry) => query.startsWith(entry.char)) ?? null
@@ -183,11 +188,16 @@ export function CommandPalette({
   const panelHere = conversationId !== null || onPanelView
 
   const contentContext = useMemo(
-    () => ({ conversationId, projectId, inWorktree: Boolean(conversation?.worktreeId) }),
-    [conversation?.worktreeId, conversationId, projectId],
+    () => ({
+      conversationId,
+      projectId,
+      inWorktree: Boolean(conversation?.worktreeId),
+      worktreeGone: conversation?.worktreeGone ?? false,
+    }),
+    [conversation?.worktreeGone, conversation?.worktreeId, conversationId, projectId],
   )
   const scopes = contentScopes(contentContext)
-  const scope = scopes[widened % scopes.length] ?? 'all'
+  const scope = chosenScope && scopes.includes(chosenScope) ? chosenScope : (scopes[0] ?? 'all')
 
   // Un fichier se cherche dès la première lettre derrière `/` : le préfixe dit déjà ce
   // qu'on veut, et un nom de fichier se tape court.
@@ -200,7 +210,7 @@ export function CommandPalette({
   )
   // Le contenu se cherche derrière `?`, ou avec le reste dès que la saisie suffit.
   const contentTerm = prefix?.family === 'content' || (!prefix && searching) ? term : ''
-  const { data: content, isFetching: contentFetching } = usePaletteContent(open ? contentTerm : '', scope, contentContext)
+  const { data: content, error: contentError, isFetching: contentFetching } = usePaletteContent(open ? contentTerm : '', scope, contentContext)
   const { data: catalog } = usePaletteCatalog(open)
   const { data: mcp } = useMcpServers()
   const { data: projectActions } = useActions()
@@ -215,7 +225,7 @@ export function CommandPalette({
       setQuery('')
       setActive(0)
       setExpanded(null)
-      setWidened(0)
+      setChosenScope(null)
     }
   }, [open])
 
@@ -305,9 +315,9 @@ export function CommandPalette({
     }
     if (projectId && !onProjectPage) {
       entries.push({
-        key: 'cmd-board',
+        key: 'cmd-project-page',
         icon: <SquareKanban size={14} />,
-        label: t('palette.action.board'),
+        label: t('palette.action.projectPage'),
         run: () => go(projectPageHref(projectId)),
       })
     }
@@ -574,9 +584,14 @@ export function CommandPalette({
           }))
         })
       })
+    // Une erreur du serveur se dit comme telle : « aucun résultat » mentirait.
     const contentGroup = (items: Item[]): Group => ({
       ...limit('content', items),
-      note: content?.truncated ? t('palette.content.truncated') : undefined,
+      note: contentError
+        ? t('palette.content.error', { message: contentError.message })
+        : content?.truncated
+          ? t('palette.content.truncated')
+          : undefined,
     })
 
     // Un préfixe ne veut qu'une famille, et toute la famille : le repli à trois lignes
@@ -783,13 +798,14 @@ export function CommandPalette({
       limit('schedules', scheduleItems),
       limit('settings', settingsItems),
       limit('commands', byScore(commands, (item) => item.label)),
-    ].filter((group) => group.items.length > 0)
+    ].filter((group) => group.items.length > 0 || group.note !== undefined)
   }, [
     cards,
     catalog,
     close,
     commands,
     content,
+    contentError,
     conversations,
     expanded,
     files,
@@ -881,7 +897,7 @@ export function CommandPalette({
                 aria-label={t('palette.scope.label', { scope: scopeLabel })}
                 title={t('palette.scope.label', { scope: scopeLabel })}
                 disabled={scopes.length < 2}
-                onClick={() => setWidened((step) => (step + 1) % scopes.length)}
+                onClick={() => setChosenScope(scopes[(scopes.indexOf(scope) + 1) % scopes.length] ?? null)}
                 className="max-w-40 shrink-0 truncate rounded-full border border-line px-2 py-0.5 text-meta text-ink-soft enabled:hover:border-line-strong enabled:hover:text-ink"
               >
                 {scopeLabel}
@@ -931,7 +947,7 @@ export function CommandPalette({
           </div>
         ))}
 
-        {items.length === 0 ? (
+        {items.length === 0 && !groups.some((group) => group.note) ? (
           <EmptyLine className="justify-center px-2.5 py-6">
             {term.length > 0 && !searching && prefix?.family === 'content'
               ? t(`palette.content.moreChars.${pluralOf(SEARCH_MIN_QUERY - term.length)}`, { count: SEARCH_MIN_QUERY - term.length })

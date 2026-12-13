@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { conversations, projects } from '@solera/db'
 import {
   paletteContentQuerySchema,
@@ -15,7 +15,7 @@ import type { SkillLibrary } from '../../skill-library/store.js'
 import { conversationWorkspace } from '../../workspace.js'
 import { isWorkingDirectoryMissing } from '../../worktrees/gone.js'
 import type { AppContext } from '../context.js'
-import { badRequest, HttpError, notFound } from '../errors.js'
+import { badRequest, conflict, HttpError, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
 /**
@@ -102,7 +102,19 @@ export function registerPaletteRoutes(app: FastifyInstance, ctx: AppContext, lib
       targets = [sessionTarget(conversationId)]
     } else if (scope === 'project') {
       const project = visible.find((entry) => entry.id === projectId)
-      if (!project) throw notFound('project_not_found', 'Project not found.')
+      if (!project) {
+        // Un projet archivé reste lisible par son adresse : on dit pourquoi il ne rend
+        // rien plutôt que de le faire passer pour inconnu.
+        const archived = projectId
+          ? ctx.db
+              .select({ id: projects.id })
+              .from(projects)
+              .where(and(eq(projects.id, projectId), visibilityFilter(user.id), isNotNull(projects.archivedAt)))
+              .get()
+          : undefined
+        if (archived) throw conflict('project_archived', 'This project is archived: its files are not searched.')
+        throw notFound('project_not_found', 'Project not found.')
+      }
       targets = [rootOf(project)]
     } else {
       // La session ouverte remplace la racine de son projet, comme pour la famille

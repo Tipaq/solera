@@ -63,6 +63,8 @@ export interface ContentContext {
   projectId: string | null
   /** La session travaille dans un worktree : la racine du projet est un autre dossier. */
   inWorktree: boolean
+  /** Son worktree a disparu : il n'y a plus de dossier de session où chercher. */
+  worktreeGone: boolean
 }
 
 /**
@@ -71,12 +73,14 @@ export interface ContentContext {
  * Une session cherche d'abord dans son dossier ; la racine de son projet ne s'ajoute que
  * si elle en diffère, c'est-à-dire si la session est en worktree. Une page de projet
  * cherche dans ce projet. Tous les projets ferment toujours la liste. Un fil libre n'a
- * pas de dossier : il ne lui reste que tous les projets.
+ * pas de dossier : il ne lui reste que tous les projets. Une session dont le worktree a
+ * disparu non plus : elle commence à la racine de son projet.
  */
 export function contentScopes(context: ContentContext): PaletteContentScope[] {
   const scopes: PaletteContentScope[] = []
-  if (context.conversationId && context.projectId) scopes.push('session')
-  if (context.projectId && (!context.conversationId || context.inWorktree)) scopes.push('project')
+  const session = Boolean(context.conversationId && context.projectId && !context.worktreeGone)
+  if (session) scopes.push('session')
+  if (context.projectId && (!session || context.inWorktree)) scopes.push('project')
   scopes.push('all')
   return scopes
 }

@@ -208,4 +208,10 @@ test('contenu : périmètre session, projet ou tous, le plus proche d’abord', 
   // Un projet qu'on ne voit pas n'est pas un périmètre.
   const hidden = await app.inject({ url: '/api/palette/content?q=rainfall&scope=project&projectId=secret' })
   assert.equal(hidden.statusCode, 404)
+  // Un projet archivé dit pourquoi il ne rend rien.
+  const archived = await app.inject({ url: '/api/palette/content?q=rainfall&scope=project&projectId=archived' })
+  assert.equal(archived.statusCode, 409)
+  assert.equal(archived.json<{ error: { code: string } }>().error.code, 'project_archived')
+  // En « tous », une session sans dossier (fil libre, inconnue) n'empêche pas les autres.
+  assert.deepEqual((await search({ q: 'rainfall', scope: 'all', conversationId: 'missing' })).map((group) => group.where), ['nimbus', 'atlas'])
 })
