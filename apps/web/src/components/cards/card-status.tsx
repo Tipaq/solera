@@ -8,10 +8,12 @@ import { leadSession, sheetSessions } from '../../lib/card-sheet'
 import type { StatusOf } from '../../lib/card-state'
 import { cardNodeHref, type CardNode, type TreeIndex } from '../../lib/card-tree'
 import { useMoveCard } from '../../lib/cards'
+import { useLiveActivity } from '../../lib/conversation-status'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
 import type { InboxItem } from '../../lib/inbox'
+import { activityLine } from '../../lib/session-activity'
 import { requestSummary } from '../../lib/session-request-summary'
 import type { TaskState } from '../../lib/task-state'
 
@@ -106,21 +108,23 @@ function useAskDescribe(index: TreeIndex) {
     if (item.kind === 'light') {
       const node = [...index.byKey.values()].find((entry) => entry.project.id === item.projectId && entry.card?.number === item.number)
       const pr = node?.pr
-      const prText = pr ? t('cardStatus.ask.prState', { number: pr.number, state: t(PR_STATE[pr.state] ?? 'cardStatus.pr.open') }) : ''
       const actions: CardAction[] = []
       if (node?.card) actions.push({ label: t('cardStatus.action.validate'), glyph: ICON.validate, run: () => move.mutate({ id: node.card!.id, projectId: node.project.id, column: 'done' }) })
       if (pr && pr.state !== 'merged') actions.push({ label: t('cardStatus.action.seePr'), glyph: ICON.see, run: () => window.open(pr.url, '_blank') })
       if (node) actions.push({ label: t('cardStatus.action.seeCard'), glyph: ICON.see, run: () => navigate(cardNodeHref(node)) })
-      return { text: t('cardStatus.ask.review', { number: item.number, title: item.title, pr: prText }), actions }
+      const text = pr
+        ? t('cardStatus.ask.reviewWithPr', { number: item.number, title: item.title, pr: pr.number, state: t(PR_STATE[pr.state] ?? 'cardStatus.pr.open') })
+        : t('cardStatus.ask.review', { number: item.number, title: item.title })
+      return { text, actions }
     }
     return { text: t('cardStatus.ask.other'), actions: [] }
   }
 }
 
 /** Ce que fait une session en ce moment, d'après le serveur ; rien tant qu'il ne l'a pas dit. */
-function LiveActivity({ agent }: { sessionId: string; agent: AgentKind }) {
-  // TODO(#452) : activityLine(useLiveActivity(sessionId)), rien sur `null`, à la fusion de la PR #328.
-  const line: string | null = null
+function LiveActivity({ sessionId, agent }: { sessionId: string; agent: AgentKind }) {
+  const activity = useLiveActivity(sessionId)
+  const line = activity ? activityLine(activity) : null
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
       <AgentIcon agent={agent} size={11} decorative />
@@ -144,8 +148,9 @@ export function useCardStatus(index: TreeIndex, statusOf: StatusOf) {
       const { text, actions } = describe(ask)
       // Court : ce qu'on attend de toi, en trois mots ; le détail est dans l'info-bulle.
       const own = ask.kind === 'light' ? ask.number === node.card?.number : ask.kind === 'session' ? ask.cardNumber === node.card?.number : true
-      const ref = own ? '' : ask.kind === 'light' ? `#${ask.number} ` : ask.kind === 'session' && ask.cardNumber ? `#${ask.cardNumber} ` : ''
-      return { tone: 'text-caution', text: `${ref}${t(shortAsk(ask))}`, title: text, action: actions[0] ? { ...actions[0], title: text } : null }
+      const other = own ? null : ask.kind === 'light' ? ask.number : ask.kind === 'session' ? ask.cardNumber : null
+      const short = t(shortAsk(ask))
+      return { tone: 'text-caution', text: other ? t('cardStatus.shortOf', { number: other, what: short }) : short, title: text, action: actions[0] ? { ...actions[0], title: text } : null }
     }
     if (status === 'error') return { tone: 'text-critical', text: t('cardStatus.sessionError'), action: { label: t('cardStatus.action.open'), icon: ICON.open, glyph: ICON.open, run: openSession } }
     if (status === 'running' && session) {

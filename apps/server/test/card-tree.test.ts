@@ -53,3 +53,15 @@ test('arbre : l’index retrouve les ancêtres d’une sous-carte', () => {
   assert.deepEqual(ancestorsOf('c-2', index.parentOf).map((node) => node.key), [projectKey('p1'), 'c-1'])
   assert.equal(flattenTree(roots).length, 3)
 })
+
+test('arbre : une carte dont la parente n’est pas chargée reste visible, à la racine', () => {
+  const orphan = card(5, 'todo', { parent: { id: 'ailleurs', number: 99, title: 'ailleurs', column: 'todo' } })
+  assert.deepEqual(build([orphan])[0]!.children.map((node) => node.card?.number), [5])
+})
+
+test('arbre : un cycle de parentes ne déborde pas la pile', () => {
+  const a = card(1, 'todo')
+  const b = card(2, 'todo')
+  const cards = [{ ...a, children: [link(b)] }, { ...b, parent: link(a), children: [link(a)] }]
+  assert.doesNotThrow(() => build(cards))
+})

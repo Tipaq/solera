@@ -99,8 +99,18 @@ export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, 
     return list.find((pr) => branches.has(pr.branch)) ?? null
   }
 
+  // Une carte déjà sur le chemin : un cycle de parentes ne descend pas sans fin.
+  const path = new Set<string>()
   const nodeOf = (card: PortfolioCard): CardNode | null => {
-    if (card.column === 'abandoned') return null
+    if (card.column === 'abandoned' || path.has(card.id)) return null
+    path.add(card.id)
+    try {
+      return nodeOfCard(card)
+    } finally {
+      path.delete(card.id)
+    }
+  }
+  const nodeOfCard = (card: PortfolioCard): CardNode | null => {
     const kidsCards = card.children
       .map((link) => byId.get(link.id))
       .filter((child): child is PortfolioCard => child !== undefined && child.column !== 'abandoned')
@@ -140,7 +150,8 @@ export function buildCardTree({ projects, cards, inbox, statusOf, pullRequests, 
   return projects
     .map((project): CardNode => {
       const roots = cards
-        .filter((card) => card.projectId === project.id && card.parent === null)
+        // Une carte dont la parente n'est pas chargée reste visible, à la racine.
+        .filter((card) => card.projectId === project.id && (card.parent === null || !byId.has(card.parent.id)))
         .map(nodeOf)
         .filter((node): node is CardNode => node !== null)
         .sort(order)

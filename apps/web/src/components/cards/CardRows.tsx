@@ -93,6 +93,9 @@ export function CardRows({ nodes, statusOf, statusLine }: { nodes: CardNode[]; s
           role="button"
           tabIndex={0}
           onClick={() => navigate(cardNodeHref(node))}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && event.target === event.currentTarget) navigate(cardNodeHref(node))
+          }}
           className={cx('group/row flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-line bg-canvas py-2 pr-3 transition hover:bg-accent-wash/50', edgeOf(node, statusOf), node.state === 'done' && 'opacity-60')}
           style={{ marginLeft: depth * 24, paddingLeft: 6 }}
         >
