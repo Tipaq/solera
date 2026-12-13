@@ -107,11 +107,11 @@ try {
   }
 
   // Le raccourci n'est écouté qu'une fois l'application montée.
-  const open = async (path) => {
+  const open = async (path, landmark = hero.title) => {
     if (path) {
       await page.goto(`${base}${path}`)
       // Le fil affiché dit que l'application est montée, au large comme au doigt.
-      await page.getByText(hero.title).first().waitFor()
+      await page.getByText(landmark).first().waitFor()
     }
     await page.keyboard.press('Control+k')
     await input.waitFor()
@@ -158,12 +158,55 @@ try {
   await page.locator('[data-panel="workspace"] [data-editor-file="src/lib/forecast-cache.ts"]').waitFor()
   assert.equal(new URL(page.url()).pathname, `/p/${nimbus.id}/c/${hero.id}`)
 
-  // Un fichier d'un autre projet : sa page Travail, panneau ouvert sur le fichier.
+  // Un fichier d'un autre projet : la page du projet, panneau ouvert sur le fichier.
   await open()
   await search('/atlas readme')
   await page.keyboard.press('Enter')
   await page.locator('[data-panel="workspace"] [data-editor-file="README.md"]').waitFor()
-  assert.equal(new URL(page.url()).pathname, `/p/${atlas.id}/travail`)
+  assert.equal(new URL(page.url()).pathname, `/cartes/${atlas.id}`)
+
+  // `?` : le contenu des fichiers, d'abord dans le dossier de la session (son worktree).
+  const scopePill = palette.getByRole('button', { name: /^Contenu cherché dans/ })
+  await open(`/p/${nimbus.id}/c/${hero.id}`)
+  await search('?rememberForecast')
+  await family('Contenu des fichiers').waitFor()
+  assert.equal(await scopePill.innerText(), 'Cette session')
+  assert.equal(await selected(), 'forecast-cache.ts:5')
+  if (shots) await page.screenshot({ path: join(shots, 'palette-content-session.png') })
+  // La pastille élargit : la racine de Nimbus n'a pas ce fichier, tous les projets si.
+  await scopePill.click()
+  assert.equal(await scopePill.innerText(), 'Nimbus')
+  await search('?rememberForecast')
+  assert.equal(await row(/forecast-cache\.ts:5/).count(), 0)
+  await scopePill.click()
+  assert.equal(await scopePill.innerText(), 'Tous les projets')
+  await search('?rememberForecast')
+  await row(/forecast-cache\.ts:5/).waitFor()
+  await scopePill.click()
+  assert.equal(await scopePill.innerText(), 'Cette session')
+  // Le passage s'ouvre à sa ligne, dans le panneau de la session.
+  await search('?lastKnownForecast(city')
+  await page.keyboard.press('Enter')
+  await palette.waitFor({ state: 'detached' })
+  await page.locator('[data-panel="workspace"] [data-editor-file="src/lib/forecast-cache.ts"] .cm-activeLine', { hasText: 'lastKnownForecast' }).waitFor()
+  assert.equal(new URL(page.url()).pathname, `/p/${nimbus.id}/c/${hero.id}`)
+
+  // Ailleurs, tous les projets ; un passage d'un projet s'ouvre sur sa page, à la ligne.
+  await open('/bibliotheque/artefacts', 'Bibliothèque')
+  await search('?Geocoding and place')
+  assert.equal(await scopePill.innerText(), 'Tous les projets')
+  assert.equal(await selected(), 'README.md:3')
+  await page.keyboard.press('Enter')
+  await page.locator('[data-panel="workspace"] [data-editor-file="README.md"] .cm-activeLine', { hasText: 'Geocoding' }).waitFor()
+  assert.equal(new URL(page.url()).pathname, `/cartes/${atlas.id}`)
+  // Sur la page d'un projet, ce projet d'abord.
+  await page.keyboard.press('Control+k')
+  await input.waitFor()
+  await search('?Geocoding and place')
+  assert.equal(await scopePill.innerText(), 'Atlas API')
+  if (shots) await page.screenshot({ path: join(shots, 'palette-content-project.png') })
+  await page.keyboard.press('Escape')
+  await palette.waitFor({ state: 'detached' })
 
   // Un skill ouvre sa page.
   await open()
@@ -171,18 +214,18 @@ try {
   await row(/forecast-debugging/).click()
   await page.waitForURL(/\/skills\//)
 
-  // Les sessions : toutes, et celles du projet sous les yeux, sur la page Sessions.
+  // Les sessions : toutes dans la Bibliothèque, celles du projet sous les yeux dans son onglet.
   await open(`/p/${nimbus.id}/c/${hero.id}`)
   await search('>sessions')
   await row('Toutes les sessions').waitFor()
   await row('Sessions de Nimbus').click()
-  await page.waitForURL((url) => url.pathname === '/sessions' && url.searchParams.get('projet') === nimbus.id)
+  await page.waitForURL((url) => url.pathname === `/cartes/${nimbus.id}` && url.searchParams.get('onglet') === 'sessions')
   // Hors d'un projet, il n'y a que toutes.
-  await open()
+  await open('/bibliotheque/artefacts', 'Bibliothèque')
   await search('>sessions')
   assert.equal(await row(/^Sessions de/).count(), 0)
   await row('Toutes les sessions').click()
-  await page.waitForURL((url) => url.pathname === '/sessions' && url.search === '')
+  await page.waitForURL((url) => url.pathname === '/bibliotheque/sessions' && url.search === '')
 
   // Peu de sessions trouvées : la palette les montre toutes, sans renvoi. Plus qu'elle n'en
   // montre : une dernière ligne mène à la page Sessions, la recherche posée.
@@ -197,17 +240,27 @@ try {
   assert.ok(total > 3, `« ${SESSIONS_TERM} » ne trouve que ${total} sessions dans la démo`)
   assert.equal(shown, `${total - 3} de plus`)
   await allResults.click()
-  await page.waitForURL((url) => url.pathname === '/sessions' && url.searchParams.get('q') === SESSIONS_TERM)
+  await page.waitForURL((url) => url.pathname === '/bibliotheque/sessions' && url.searchParams.get('q') === SESSIONS_TERM)
 
   // Les gestes d'un projet mènent aux vues de la rangée : planifier ouvre le choix dans Actions.
   await open(`/p/${nimbus.id}/c/${hero.id}`)
   await search('>planifier')
   await row(/Planifier une tâche/).click()
-  await page.waitForURL((url) => url.pathname === `/p/${nimbus.id}/actions` && url.searchParams.get('nouvelle') === 'planifier')
+  await page.waitForURL((url) =>
+    url.pathname === `/cartes/${nimbus.id}` && url.searchParams.get('onglet') === 'actions' && url.searchParams.get('nouvelle') === 'planifier')
+  await open(`/p/${nimbus.id}/c/${hero.id}`)
+  await search('>page du projet')
+  await row('Ouvrir la page du projet').click()
+  await page.waitForURL((url) => url.pathname === `/cartes/${nimbus.id}` && url.search === '')
+
+  // Une carte ouvre sa page.
   await open()
-  await search('>tableau')
-  await row('Ouvrir le tableau').click()
-  await page.waitForURL((url) => url.pathname === `/p/${nimbus.id}/board`)
+  await search('#')
+  await palette.locator('[data-active="true"]').waitFor()
+  const card = (await palette.locator('[data-active="true"]').innerText()).match(/^#(\d+)/)
+  assert.ok(card, 'aucune carte dans la démo')
+  await page.keyboard.press('Enter')
+  await page.waitForURL((url) => /^\/cartes\/[^/]+\/\d+$/.test(url.pathname) && url.pathname.endsWith(`/${card[1]}`))
 
   // Au téléphone : plein écran, rien ne déborde.
   await page.setViewportSize({ width: 390, height: 844 })
@@ -221,7 +274,7 @@ try {
   await palette.waitFor({ state: 'detached' })
 
   assert.deepEqual(errors, [])
-  console.log(`OK : toutes les familles d'une saisie, MCP, réglages, flou, fichiers de tous les projets, ouverture dans le bon panneau, skill, sessions, gestes de projet, téléphone${shots ? ` ; captures dans ${shots}` : ''}`)
+  console.log(`OK : toutes les familles d'une saisie, MCP, réglages, flou, fichiers de tous les projets, ouverture dans le bon panneau, contenu des fichiers et sa pastille, skill, sessions, gestes de projet, page carte, téléphone${shots ? ` ; captures dans ${shots}` : ''}`)
 } finally {
   await browser?.close()
   await Promise.all(processes.map(async (child) => {

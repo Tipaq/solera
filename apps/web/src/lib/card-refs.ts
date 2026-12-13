@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { CardDto } from '@solera/protocol'
+import { cardPageHref } from './card-tree'
 import { useCards } from './cards'
 
 /**
@@ -43,7 +44,7 @@ export function useCardRefs(): { projectId: string | null; cards: Map<number, Ca
   return { projectId, cards: byNumber, numbers }
 }
 
-/** L'adresse d'une carte : le tableau de son projet, sa fiche ouverte. */
+/** L'adresse d'une carte : sa page (#352). */
 export function cardHref(projectId: string, number: number): string {
-  return `/p/${projectId}/board?fiche=${number}`
+  return cardPageHref(projectId, number)
 }

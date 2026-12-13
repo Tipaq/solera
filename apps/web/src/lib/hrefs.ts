@@ -34,3 +34,17 @@ export function newSessionHref(projectId: string | null | undefined, params: New
 export function milestoneHref(projectId: string, number: number): string {
   return `/p/${projectId}/timeline/${number}`
 }
+
+/** Les onglets de la page d'un projet, en dehors des Cartes qui sont son défaut. */
+export type ProjectPageTab = 'sessions' | 'worktrees' | 'actions'
+
+/** La page d'un projet (#352), sur un onglet ; d'autres paramètres suivent l'onglet. */
+export function projectPageHref(projectId: string, tab?: ProjectPageTab, params: Record<string, string> = {}): string {
+  const search = new URLSearchParams(tab ? { onglet: tab, ...params } : params).toString()
+  return search ? `/cartes/${projectId}?${search}` : `/cartes/${projectId}`
+}
+
+/** Les sessions de tous les projets, dans la Bibliothèque (#459), une recherche déjà posée. */
+export function librarySessionsHref(search = ''): string {
+  return search ? `/bibliotheque/sessions?${new URLSearchParams({ q: search })}` : '/bibliotheque/sessions'
+}

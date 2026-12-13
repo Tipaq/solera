@@ -40,7 +40,7 @@ interface Listing {
 
 const listings = new Map<string, Promise<Listing>>()
 
-function listing(cwd: string): Promise<Listing> {
+export function workspaceListing(cwd: string): Promise<Listing> {
   const cached = listings.get(cwd)
   if (cached) return cached
 
@@ -80,7 +80,7 @@ async function inBatches<T, R>(items: readonly T[], size: number, run: (item: T)
  * rend pas tous ses fichiers.
  */
 async function searchOne(target: FileSearchTarget, tokens: string[]): Promise<PaletteFileGroupDto> {
-  const { paths, folded } = await listing(target.cwd)
+  const { paths, folded } = await workspaceListing(target.cwd)
   const project = foldForMatch(target.projectName)
   // Les mots que le nom du projet ne porte pas doivent tous se trouver dans le chemin :
   // de quoi écarter d'un coup les milliers de chemins hors course.

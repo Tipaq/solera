@@ -169,6 +169,7 @@ export const queryKeys = {
   palette: {
     catalog: ['palette', 'catalog'],
     files: (query: Part, conversationId: Part) => ['palette', 'files', query, conversationId],
+    content: (query: Part, scope: Part, conversationId: Part, projectId: Part) => ['palette', 'content', query, scope, conversationId, projectId],
   },
   webPage: {
     ofUrl: (url: Part) => ['web-page', url],

@@ -6,6 +6,7 @@ import { ActionsView } from '../../components/automations/ActionsView'
 import { HeaderBand } from '../../components/HeaderBand'
 import { HeaderTabs, PageTitle } from '../../components/page/PageHeader'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
+import { PanelHost } from '../../components/shell/PanelHost'
 import { SessionsBrowser } from '../../components/sessions/SessionsBrowser'
 import { WorktreesBrowser } from '../../components/worktrees/WorktreesBrowser'
 import { useParamWriter } from '../../lib/address'
@@ -61,29 +62,35 @@ export function ProjectPage() {
     )
 
   return (
-    <div className="h-full overflow-auto">
-      <div className="flex flex-col pb-24">
-        <HeaderBand gutter="place">
-          <PageTitle icon={<ProjectAvatar project={project} className="size-4 shrink-0" />}>{project.name}</PageTitle>
-          <HeaderTabs label={t('projectPage.tabs')} tabs={TABS.map((entry) => ({ key: entry.key, label: t(entry.label) }))} current={tab} onChange={setTab} />
-          <span className="flex-1" />
-          <span className="flex shrink-0 items-center gap-1">
-            <IconButton label={t('projectPage.settings')} size="sm" onClick={() => navigate(`/cartes/${project.id}/reglages`)}>
-              <Settings size={15} />
-            </IconButton>
-          </span>
-        </HeaderBand>
-        {/* Une remise à zéro par projet : recherche et filtres ne passent pas d'un projet à l'autre. */}
-        {tab === 'actions' ? (
-          <ActionsView scope={{ projectId: project.id }} />
-        ) : tab === 'sessions' ? (
-          <SessionsBrowser key={project.id} project={project} statusOf={tree.statusOf} />
-        ) : tab === 'worktrees' ? (
-          <WorktreesBrowser key={project.id} project={project} statusOf={tree.statusOf} closedCards={closedCards} />
-        ) : (
-          <CardsTab key={project.id} project={project} node={node} tree={tree} />
-        )}
+    // `relative` : le panneau du projet se pose par-dessus la page, hors de son défilement.
+    <div className="relative h-full">
+      <div className="h-full overflow-auto">
+        <div className="flex flex-col pb-24">
+          <HeaderBand gutter="place">
+            <PageTitle icon={<ProjectAvatar project={project} className="size-4 shrink-0" />}>{project.name}</PageTitle>
+            <HeaderTabs label={t('projectPage.tabs')} tabs={TABS.map((entry) => ({ key: entry.key, label: t(entry.label) }))} current={tab} onChange={setTab} />
+            <span className="flex-1" />
+            <span className="flex shrink-0 items-center gap-1">
+              <IconButton label={t('projectPage.settings')} size="sm" onClick={() => navigate(`/cartes/${project.id}/reglages`)}>
+                <Settings size={15} />
+              </IconButton>
+            </span>
+          </HeaderBand>
+          {/* Une remise à zéro par projet : recherche et filtres ne passent pas d'un projet à l'autre. */}
+          {tab === 'actions' ? (
+            <ActionsView scope={{ projectId: project.id }} />
+          ) : tab === 'sessions' ? (
+            <SessionsBrowser key={project.id} project={project} statusOf={tree.statusOf} />
+          ) : tab === 'worktrees' ? (
+            <WorktreesBrowser key={project.id} project={project} statusOf={tree.statusOf} closedCards={closedCards} />
+          ) : (
+            <CardsTab key={project.id} project={project} node={node} tree={tree} />
+          )}
+        </div>
       </div>
+      {/* Le panneau du projet, qu'un fichier ouvert depuis la palette appelle (#462).
+          L'onglet Actions (`ActionsView`) monte déjà le sien. */}
+      {tab === 'actions' ? null : <PanelHost projectId={project.id} />}
     </div>
   )
 }
