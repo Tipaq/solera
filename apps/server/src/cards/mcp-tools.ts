@@ -7,7 +7,7 @@ import { performRequest } from '../mcp/requests.js'
 import { STEP_TO_COLUMNS, stepRefusal } from './steps.js'
 import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
 import { AGENT_CARD_COLUMNS, AGENT_CARD_TARGETS, MAX_CARD_CHANGES } from '../sessions/agent-requests.js'
-import { MAX_PRECISION_CHARS, planPrecision, planRewrite } from '../sessions/card-gestures.js'
+import { MAX_PRECISION_CHARS, PREPARING_TARGETS, ownCardIdOf, planPrecision, planRewrite } from '../sessions/card-gestures.js'
 import { Refusal } from '../sessions/refusal.js'
 
 /**
@@ -184,27 +184,33 @@ type OwnCard = {
   description: string
   toClarifySince: number | null
   sessionTitle: string
+  /** Une session de découpage, qui prépare cette carte sans la traiter (#453). */
+  preparing: boolean
 }
 
 function ownCardOf(ctx: McpToolContext): OwnCard | null {
   if (ctx.caller.kind !== 'session') return null
-  return (
-    ctx.app.db
-      .select({
-        id: cards.id,
-        projectId: cards.projectId,
-        number: cards.number,
-        column: cards.column,
-        title: cards.title,
-        description: cards.description,
-        toClarifySince: cards.toClarifySince,
-        sessionTitle: conversations.title,
-      })
-      .from(conversations)
-      .innerJoin(cards, eq(cards.id, conversations.cardId))
-      .where(eq(conversations.id, ctx.caller.grant.conversationId))
-      .get() ?? null
-  )
+  const session = ctx.app.db
+    .select({ cardId: conversations.cardId, splitCardId: conversations.splitCardId, purpose: conversations.purpose, title: conversations.title })
+    .from(conversations)
+    .where(eq(conversations.id, ctx.caller.grant.conversationId))
+    .get()
+  const id = session ? ownCardIdOf(session) : null
+  if (!session || !id) return null
+  const card = ctx.app.db
+    .select({
+      id: cards.id,
+      projectId: cards.projectId,
+      number: cards.number,
+      column: cards.column,
+      title: cards.title,
+      description: cards.description,
+      toClarifySince: cards.toClarifySince,
+    })
+    .from(cards)
+    .where(eq(cards.id, id))
+    .get()
+  return card ? { ...card, sessionTitle: session.title, preparing: session.cardId === null } : null
 }
 
 /**
@@ -215,7 +221,8 @@ type IsStep = (number: number) => boolean
 
 function stepLookup(ctx: McpToolContext, own: OwnCard | null): IsStep {
   return (number) => {
-    if (!own) return false
+    // Préparer une carte n'est pas la traiter : ses étapes restent à la session qui la prendra.
+    if (!own || own.preparing) return false
     const card = ctx.app.db.select().from(cards).where(and(eq(cards.projectId, own.projectId), eq(cards.number, number))).get()
     return card !== undefined && stepRefusal(ctx.app.db, own.id, card) === null
   }
@@ -251,7 +258,7 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): {
   }
   const agentTarget = (AGENT_CARD_TARGETS as readonly string[]).includes(change.column ?? '')
   if (change.column !== undefined) {
-    if (mine && change.close !== true && agentTarget && AGENT_CARD_COLUMNS.includes(own.column)) {
+    if (mine && change.close !== true && agentTarget && AGENT_CARD_COLUMNS.includes(own.column) && (!own.preparing || PREPARING_TARGETS.includes(change.column))) {
       gestures.push({ kind: 'move_card', payload: { column: change.column, ...(reason ? { reason } : {}) } })
     } else if (!mine && change.close !== true && (STEP_TO_COLUMNS as readonly string[]).includes(change.column) && isStep(number)) {
       gestures.push({ kind: 'move_step_card', payload: { card: number, column: change.column, ...(reason ? { reason } : {}) } })
@@ -285,7 +292,7 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): {
 export const updateCardsTool = defineTool({
   name: 'update_cards',
   description:
-    "Change une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou le titre et la description de la tienne. Un seul geste, et Solera décide : ce que tu peux faire seul s'applique tout de suite, le reste devient une demande qui attend le clic du propriétaire du projet, et la réponse dit lequel. **Sur ta carte**, et sans demander : la ranger en à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review), quand ton travail change d'étape — « à préciser » quand elle ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand une personne doit relire (une PR ouverte, par exemple) ; compléter sa description (`append_description`) quand le cahier des charges a bougé en route, en fin, dans une section « Précisions », sans toucher au texte d'origine — pas pour un compte rendu, c'est le rôle de add_card_note. Tant qu'elle est « à préciser », le temps de la préparer avec l'utilisateur, tu peux aussi réécrire son titre (`title`) et sa description entière (`description`). **Sur une étape de ta carte** (une sous-carte, à n'importe quelle profondeur) qui n'a ni session à elle ni sous-cartes, et sans demander : la ranger en todo, in_progress, review ou **done** — c'est ainsi que tu termines une petite étape que tu as faite toi-même, sans lui ouvrir de session. **Ce qui attend un clic** : terminé et abandonné, qui sont des verdicts, la parente, l'échéance, les blocages, et tout changement sur une autre carte que la tienne ou que ces étapes. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire pour ce qui attend un clic. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble. L'issue d'une demande t'arrive en message à ton prochain tour, sans te relancer.",
+    "Change une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou le titre et la description de la tienne. Un seul geste, et Solera décide : ce que tu peux faire seul s'applique tout de suite, le reste devient une demande qui attend le clic du propriétaire du projet, et la réponse dit lequel. **Sur ta carte**, et sans demander : la ranger en à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review), quand ton travail change d'étape — « à préciser » quand elle ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand une personne doit relire (une PR ouverte, par exemple) ; compléter sa description (`append_description`) quand le cahier des charges a bougé en route, en fin, dans une section « Précisions », sans toucher au texte d'origine — pas pour un compte rendu, c'est le rôle de add_card_note. Tant qu'elle est « à préciser », le temps de la préparer avec l'utilisateur, tu peux aussi réécrire son titre (`title`) et sa description entière (`description`) : l'ancien texte reste dans une note sur la carte, et c'est elle qui permet de revenir en arrière. Une session de découpage range ainsi la carte qu'elle prépare, en « à préciser » ou en « à faire ». **Sur une étape de ta carte** (une sous-carte, à n'importe quelle profondeur) qui n'a ni session à elle ni sous-cartes, et sans demander : la ranger en todo, in_progress, review ou **done** — c'est ainsi que tu termines une petite étape que tu as faite toi-même, sans lui ouvrir de session. **Ce qui attend un clic** : terminé et abandonné, qui sont des verdicts, la parente, l'échéance, les blocages, et tout changement sur une autre carte que la tienne ou que ces étapes. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire pour ce qui attend un clic. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble. L'issue d'une demande t'arrive en message à ton prochain tour, sans te relancer.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({

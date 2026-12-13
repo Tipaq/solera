@@ -95,6 +95,8 @@ import { Reviews } from '../reviews/reviews.js'
 import {
   appendOwnDescription,
   rewriteOwnCard,
+  ownCardIdOf,
+  PREPARING_TARGETS,
   cardByNumber,
   cardNumbers,
   createCardFor,
@@ -2214,7 +2216,11 @@ export class AgentRequests {
         `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
       )
     }
-    const card = requester.cardId
+    const ownId = ownCardIdOf(requester)
+    if (!requester.cardId && ownId && !PREPARING_TARGETS.includes(target)) {
+      throw new Refusal('Une session de découpage ne range la carte qu’elle prépare qu’en « à préciser » (to_clarify) ou en « à faire » (todo).')
+    }
+    const card = ownId
       ? this.ctx.db
           .select({
             id: cards.id,
@@ -2224,7 +2230,7 @@ export class AgentRequests {
             toClarifySince: cards.toClarifySince,
           })
           .from(cards)
-          .where(and(eq(cards.id, requester.cardId), eq(cards.projectId, project.id)))
+          .where(and(eq(cards.id, ownId), eq(cards.projectId, project.id)))
           .get()
       : undefined
     if (!card) {

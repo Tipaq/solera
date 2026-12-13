@@ -454,3 +454,38 @@ test('update_cards : titre et description de sa carte se réécrivent tant qu’
   assert.match(note.body, /> Le travail\./)
   assert.equal(h.db.select().from(cardRefs).all().some((ref) => ref.sourceId === 'card-1' && ref.targetId === 'card-2'), true)
 })
+
+test('update_cards : une session de découpage sans carte prépare celle d’où elle part (#453)', async (t) => {
+  const h = await harness(t)
+  h.db.insert(cards).values({
+    id: 'card-20', projectId: 'project', number: 20, title: 'Idée floue', column: 'todo', position: 20,
+    createdBy: 'owner', createdAt: 1, updatedAt: 1, acceptedAt: 1, description: 'Vite écrit.',
+  } as typeof cards.$inferInsert).run()
+  h.db.insert(cards).values({
+    id: 'card-21', projectId: 'project', number: 21, title: 'Étape', column: 'todo', position: 21, parentId: 'card-20',
+    createdBy: 'owner', createdAt: 1, updatedAt: 1, acceptedAt: 1,
+  } as typeof cards.$inferInsert).run()
+  h.db.insert(conversations).values({
+    id: 'prep', projectId: 'project', userId: 'owner', title: 'Préparer #20', agent: 'claude',
+    config: JSON.stringify({ ...DEFAULT_CLAUDE_CONFIG, cardFiling: true }), status: 'idle',
+    purpose: 'split', splitCardId: 'card-20', createdAt: 1, updatedAt: Date.now(),
+  }).run()
+  const prep = h.served(sessionScope({ projectId: 'project', conversationId: 'prep', cardFiling: true }))
+  const row = () => h.db.select().from(cards).where(eq(cards.id, 'card-20')).get()!
+
+  // « À préciser », réécrite, puis rendue « à faire » : tout seul, sans demande.
+  const clarify = await prep.call('update_cards', { changes: [{ column: 'to_clarify' }] })
+  assert.equal(clarify.isError, false, clarify.text)
+  assert.equal(typeof row().toClarifySince, 'number')
+  const rewritten = await prep.call('update_cards', { changes: [{ title: 'Idée claire', description: 'La cible.', column: 'todo' }] })
+  assert.equal(rewritten.isError, false, rewritten.text)
+  assert.deepEqual([row().title, row().description, row().column, row().toClarifySince], ['Idée claire', 'La cible.', 'todo', null])
+  assert.deepEqual(h.board().awaiting, [])
+
+  // Préparer n'est pas traiter : ni « en cours », ni les étapes, qui restent des demandes.
+  for (const change of [{ column: 'in_progress' }, { card: 21, column: 'done' }]) {
+    const refused = await prep.call('update_cards', { changes: [change] })
+    assert.equal(refused.isError, true)
+    assert.match(refused.text, /^Le champ `reason` est requis/)
+  }
+})

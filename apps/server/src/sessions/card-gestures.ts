@@ -150,11 +150,26 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
 
 // --- la carte de la conversation ---------------------------------------------------
 
+/**
+ * La carte d'une session : celle qu'elle traite, ou, pour une session de découpage sans
+ * carte, celle qu'elle prépare (#453). Le lancement d'un découpage ne rattache pas la
+ * carte (`routes/conversations.ts`), et `prepare-card` doit pourtant la réécrire et la
+ * ranger.
+ */
+export function ownCardIdOf(requester: Pick<ConversationRow, 'cardId' | 'splitCardId' | 'purpose'>): string | null {
+  return requester.cardId ?? (requester.purpose === 'split' ? requester.splitCardId : null)
+}
+
+/**
+ * Les colonnes où une session de découpage range la carte qu'elle prépare : la mettre
+ * « à préciser » pendant qu'elle la prépare, et la rendre « à faire » quand elle est prête.
+ */
+export const PREPARING_TARGETS: readonly string[] = ['to_clarify', 'todo']
+
 /** La carte de la conversation, ou un refus qui dit comment s'en donner une. */
-function ownCard(db: Db, requester: Pick<ConversationRow, 'cardId'>, projectId: string): CardRow {
-  const card = requester.cardId
-    ? db.select().from(cards).where(and(eq(cards.id, requester.cardId), eq(cards.projectId, projectId))).get()
-    : undefined
+function ownCard(db: Db, requester: Pick<ConversationRow, 'cardId' | 'splitCardId' | 'purpose'>, projectId: string): CardRow {
+  const id = ownCardIdOf(requester)
+  const card = id ? db.select().from(cards).where(and(eq(cards.id, id), eq(cards.projectId, projectId))).get() : undefined
   if (!card) {
     throw new Refusal(
       "Cette conversation n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec link_card ; ces gestes ne valent que pour la carte de la conversation.",
