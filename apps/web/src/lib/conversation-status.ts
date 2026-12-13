@@ -136,8 +136,8 @@ export function useLiveSeq(conversationId: string): number {
 }
 
 /**
- * Ce que la session fait en ce moment, `null` hors d'un tour ou tant que rien n'a été
- * poussé. Se lit en une ligne par `activityLine` (`session-activity.ts`).
+ * Ce que la session fait en ce moment, `null` hors d'un tour, avant son premier appel
+ * d'outil, ou tant que rien n'a été poussé : l'écran n'affiche alors rien. Se lit en une ligne par `activityLine` (`session-activity.ts`).
  */
 export function useLiveActivity(conversationId: string): SessionActivity | null {
   return useSyncExternalStore(
@@ -145,10 +145,6 @@ export function useLiveActivity(conversationId: string): SessionActivity | null 
     () => activities.get(conversationId) ?? null,
     () => null,
   )
-}
-
-export function liveActivity(conversationId: string): SessionActivity | null {
-  return activities.get(conversationId) ?? null
 }
 
 /** Lecture directe, pour les instantanés composés par les abonnés de `subscribeStatus`. */

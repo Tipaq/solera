@@ -238,7 +238,12 @@ class Connection {
     this.send({ t: 'status', ...update })
   }
 
-  /** Même portée et même contrôle que le statut : les lignes de carte suivent des fils non ouverts. */
+  /**
+   * Même portée et même contrôle que le statut : les lignes de carte suivent des fils non
+   * ouverts. Plus fréquent que lui (une poussée par seconde au plus par session qui
+   * travaille, pour chaque onglet), le contrôle reste une lecture SQLite locale par
+   * poussée ; à mettre en cache s'il venait à peser.
+   */
   notifyActivity(conversationId: string, activity: SessionActivity | null): void {
     if (!this.subscriptions.has(conversationId) && !canReadConversation(this.ctx, conversationId, this.userId)) return
     this.send({ t: 'activity', conversationId, activity })

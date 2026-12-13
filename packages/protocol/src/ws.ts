@@ -75,7 +75,10 @@ export interface SessionActivity {
   target: string | null
   /** Pour un sous-agent, sa sorte (« Explore ») ; nul pour tout autre outil. */
   agentType: string | null
-  /** Dernier fichier modifié pendant ce tour, tel que l'agent l'a nommé. */
+  /**
+   * Dernier fichier modifié par la session elle-même pendant ce tour, chemin entier, relatif
+   * au répertoire de travail quand il en fait partie : c'est à l'écran de le couper.
+   */
   file: string | null
   /** Sous-agents lancés pendant ce tour et pas encore revenus. */
   subagents: number

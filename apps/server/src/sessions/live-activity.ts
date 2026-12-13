@@ -8,7 +8,10 @@ import { clip } from '../text.js'
  * vol. Les lignes de carte, la page carte et le graphe n'ont que ça à montrer d'un tour
  * en cours, sans s'abonner au journal de chaque session.
  *
- * En mémoire seulement : l'activité appartient au tour, et meurt avec lui.
+ * En mémoire seulement : l'activité appartient au tour, et meurt avec lui. Elle est nulle
+ * avant le premier appel d'un tour : un écran n'a alors rien à montrer de plus que le statut.
+ * Un sous-agent lancé en fond cesse d'être compté au retour de son appel, qui n'attend pas
+ * sa fin : les travaux de fond ont leur compteur dans le statut (`background`).
  */
 
 /** Au-delà, la cible d'un appel ne tient plus sur une ligne de carte. */
@@ -35,6 +38,12 @@ function firstField(input: unknown, keys: readonly string[]): string | null {
   return null
 }
 
+/** Le premier fichier d'une modification Codex (`Edit` à `changes`, sans chemin à plat). */
+function firstChange(input: unknown): string | null {
+  const changes = input && typeof input === 'object' ? (input as Record<string, unknown>).changes : null
+  return Array.isArray(changes) ? field(changes[0], 'path') : null
+}
+
 /**
  * Ce sur quoi porte un appel, en clair et sans guillemets : le web les ajoute selon
  * l'outil. Un fichier se réduit à son nom, une commande à sa première ligne.
@@ -46,7 +55,7 @@ export function activityTarget(name: string, input: unknown, presentation?: Tool
     if (command) return command.split('\n')[0]!.trim()
     const pattern = firstField(input, PATTERN_KEYS)
     if (pattern) return pattern
-    const path = firstField(input, PATH_KEYS) ?? presentation?.paths?.[0] ?? null
+    const path = firstField(input, PATH_KEYS) ?? presentation?.paths?.[0] ?? firstChange(input)
     if (path) return basename(path)
     return firstField(input, OTHER_KEYS) ?? presentation?.title?.trim() ?? null
   })()
@@ -58,6 +67,8 @@ interface Tracked {
   /** L'appel affiché, que `tool.input_updated` peut encore préciser. */
   toolCallId: string | null
   subagents: Set<string>
+  /** Les appels faits par un sous-agent : leurs fichiers modifiés ne sont pas ceux de la session. */
+  nested: Set<string>
   timer: NodeJS.Timeout | null
   /** Un changement arrivé pendant la fenêtre, à pousser à son terme. */
   dirty: boolean
@@ -86,8 +97,11 @@ export class LiveActivity {
         return
       case 'tool.started': {
         // Les appels d'un sous-agent restent les siens : la session, elle, attend l'appel qui l'a lancé.
-        if (event.parentToolCallId !== null) return
         const entry = this.entry(conversationId)
+        if (event.parentToolCallId !== null) {
+          entry.nested.add(event.toolCallId)
+          return
+        }
         if (isSpawnTool(event.name)) entry.subagents.add(event.toolCallId)
         entry.toolCallId = event.toolCallId
         this.set(conversationId, entry, {
@@ -111,13 +125,14 @@ export class LiveActivity {
       }
       case 'tool.completed': {
         const entry = this.tracked.get(conversationId)
+        entry?.nested.delete(event.toolCallId)
         if (!entry?.subagents.delete(event.toolCallId) || !entry.activity) return
         this.set(conversationId, entry, {})
         return
       }
       case 'file.edited': {
         const entry = this.tracked.get(conversationId)
-        if (!entry?.activity) return
+        if (!entry?.activity || entry.nested.has(event.toolCallId)) return
         this.set(conversationId, entry, { file: event.path })
         return
       }
@@ -138,7 +153,7 @@ export class LiveActivity {
   private entry(conversationId: string): Tracked {
     let entry = this.tracked.get(conversationId)
     if (!entry) {
-      entry = { activity: null, toolCallId: null, subagents: new Set(), timer: null, dirty: false }
+      entry = { activity: null, toolCallId: null, subagents: new Set(), nested: new Set(), timer: null, dirty: false }
       this.tracked.set(conversationId, entry)
     }
     return entry

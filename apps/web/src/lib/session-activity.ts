@@ -4,10 +4,10 @@ import { toolKind } from './tool-kinds'
 import { toolOrigin } from './tool-presentation'
 
 /**
- * Ce qu'une session fait en ce moment, en une ligne : « Edit · task-tree.ts »,
- * « Bash · pnpm check:affected », « Grep · « statusBus » », « Agent · Explore « … » »
- * (#452, gabarit du prototype #352). Un outil MCP se lit sous son seul nom, sans son
- * serveur. Sans cible, l'outil seul.
+ * Ce qu'une session fait en ce moment, en une ligne : `Edit · task-tree.ts`,
+ * `Bash · pnpm check:affected`, `Grep · « statusBus »`, `Agent · Explore « parentId »` en
+ * français, les guillemets venant du catalogue (#452, gabarit du prototype #352). Un outil
+ * MCP se lit sous son seul nom, sans son serveur. Sans cible, l'outil seul.
  */
 export function activityLine(activity: SessionActivity): string {
   const tool = toolOrigin(activity.tool).name

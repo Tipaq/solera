@@ -33,6 +33,7 @@ test('la cible : un fichier par son nom, une commande par sa première ligne, un
   assert.equal(activityTarget('Grep', { pattern: 'statusBus', path: '/repo' }), 'statusBus')
   assert.equal(activityTarget('Agent', { subagent_type: 'Explore', description: 'parentId' }), 'parentId')
   assert.equal(activityTarget('ApplyPatch', {}, { paths: ['/repo/schema.ts'] }), 'schema.ts')
+  assert.equal(activityTarget('Edit', { changes: [{ path: '/repo/apps/server/src/pods.ts', kind: { type: 'update' } }] }), 'pods.ts')
   assert.equal(activityTarget('TodoWrite', { todos: [] }), null)
 })
 
@@ -51,7 +52,12 @@ test("le dernier appel de la session reste affiché, ceux d'un sous-agent resten
 test('le fichier modifié se retient, et la fin du tour éteint la ligne', () => {
   const { live, pushed } = tracker()
   live.observe('c', started('t1', 'Edit', { file_path: '/r/pods.ts' }))
-  live.observe('c', { type: 'file.edited', path: 'apps/server/src/pods.ts', action: 'modified' } as SoleraEvent)
+  live.observe('c', { type: 'file.edited', toolCallId: 't1', path: 'apps/server/src/pods.ts', action: 'modified' })
+  assert.equal(live.current('c')?.file, 'apps/server/src/pods.ts')
+  // Le fichier d'un sous-agent reste le sien.
+  live.observe('c', started('t2', 'Agent', { description: 'x' }))
+  live.observe('c', started('t3', 'Write', { file_path: '/r/notes.md' }, 't2'))
+  live.observe('c', { type: 'file.edited', toolCallId: 't3', path: 'notes.md', action: 'created' })
   assert.equal(live.current('c')?.file, 'apps/server/src/pods.ts')
   live.observe('c', { type: 'turn.completed' } as SoleraEvent)
   assert.equal(live.current('c'), null)
