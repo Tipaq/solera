@@ -152,7 +152,7 @@ async function* walk(root: string, criteria: SearchCriteria): AsyncGenerator<str
  * Le binaire se reconnaît à un octet nul dans le début du fichier — c'est la règle de
  * `grep`, et elle suffit : un fichier texte n'en contient jamais.
  */
-async function readText(absolute: string): Promise<string | null> {
+export async function readText(absolute: string): Promise<string | null> {
   let info
   try {
     info = await stat(absolute)
@@ -171,7 +171,7 @@ async function readText(absolute: string): Promise<string | null> {
 }
 
 /** Les correspondances d'une ligne, rognées autour de la première s'il le faut. */
-function matchesOf(line: number, text: string, expression: RegExp): ContentMatchDto | null {
+export function matchesOf(line: number, text: string, expression: RegExp): ContentMatchDto | null {
   expression.lastIndex = 0
   const ranges: [number, number][] = []
   let found: RegExpExecArray | null

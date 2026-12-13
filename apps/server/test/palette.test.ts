@@ -13,6 +13,7 @@ import {
   fuzzyTokens,
   matchFields,
   type PaletteCatalogDto,
+  type PaletteContentDto,
   type PaletteFilesDto,
 } from '@solera/protocol'
 import type { Config } from '../src/config.js'
@@ -98,6 +99,12 @@ function harness(t: TestContext) {
   files(secret, ['forecast-secret.ts'])
   const archived = join(dir, 'archived')
   files(archived, ['forecast-old.ts'])
+  // Du contenu pour la recherche dans les fichiers : le worktree a sa propre version.
+  writeFileSync(join(nimbus, 'src/lib/forecast.ts'), 'export const horizon = 7\n// rainfall model\n')
+  writeFileSync(join(nimbus, 'dist/forecast.js'), 'rainfall')
+  writeFileSync(join(worktree, 'src/lib/forecast-cache.ts'), 'const RAINFALL_TTL = 60\n')
+  writeFileSync(join(atlas, 'src/forecast-proxy.ts'), 'proxy(rainfall)\n')
+  writeFileSync(join(secret, 'forecast-secret.ts'), 'rainfall')
 
   const user = (id: string) => ({ id, username: id, displayName: id, passwordHash: '', isAdmin: false, createdAt: 1 })
   db.insert(users).values([user('owner'), user('stranger')]).run()
@@ -169,4 +176,36 @@ test('fichiers : tous les projets visibles, nom flou, dossier d’un seul tenant
   // Depuis une conversation en worktree, son projet se cherche dans le worktree.
   assert.deepEqual((await search('forecast', 'offline')).nimbus, ['src/lib/forecast.ts', 'src/lib/forecast-cache.ts'])
   assert.deepEqual((await search('forecast', 'main')).nimbus, ['src/lib/forecast.ts', 'src/components/ForecastCard.tsx'])
+})
+
+test('contenu : périmètre session, projet ou tous, le plus proche d’abord', async (t) => {
+  const { app } = harness(t)
+  const search = async (params: Record<string, string>) => {
+    const response = await app.inject({ url: `/api/palette/content?${new URLSearchParams(params)}` })
+    assert.equal(response.statusCode, 200, response.body)
+    return response.json<PaletteContentDto>().groups.map((group) => ({
+      where: group.conversationId ?? group.projectId,
+      hits: group.files.flatMap((file) => file.matches.map((match) => `${file.path}:${match.line}`)),
+    }))
+  }
+
+  // Le dossier de la session en worktree, et lui seul.
+  assert.deepEqual(await search({ q: 'rainfall', scope: 'session', conversationId: 'offline' }), [
+    { where: 'offline', hits: ['src/lib/forecast-cache.ts:1'] },
+  ])
+  // La racine du projet, sans ce que git ignore.
+  assert.deepEqual(await search({ q: 'rainfall', scope: 'project', projectId: 'nimbus' }), [
+    { where: 'nimbus', hits: ['src/lib/forecast.ts:2'] },
+  ])
+  // Tous les projets visibles ; la session remplace la racine de son projet, en tête.
+  assert.deepEqual(await search({ q: 'rainfall', scope: 'all', conversationId: 'offline' }), [
+    { where: 'offline', hits: ['src/lib/forecast-cache.ts:1'] },
+    { where: 'atlas', hits: ['src/forecast-proxy.ts:1'] },
+  ])
+  // Le projet sous les yeux passe devant.
+  assert.deepEqual((await search({ q: 'rainfall', scope: 'all', projectId: 'atlas' })).map((group) => group.where), ['atlas', 'nimbus'])
+
+  // Un projet qu'on ne voit pas n'est pas un périmètre.
+  const hidden = await app.inject({ url: '/api/palette/content?q=rainfall&scope=project&projectId=secret' })
+  assert.equal(hidden.statusCode, 404)
 })
