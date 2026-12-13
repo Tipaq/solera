@@ -1,7 +1,7 @@
 import { Sparkles, X } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import type { CardLinkDto, ProjectDto } from '@solera/protocol'
+import type { CardDto, CardLinkDto, ProjectDto } from '@solera/protocol'
 import { Button, Dialog } from '@solera/ui'
 import { ProjectPip } from '../places/ProjectPip'
 import { useCreateCard, useUpdateCard } from '../../lib/cards'
@@ -29,12 +29,16 @@ export function NewCardDialog({ project, open, onOpenChange }: { project: Projec
   const [description, setDescription] = useState('')
   const [parent, setParent] = useState<CardLinkDto | null>(null)
   const [dueAt, setDueAt] = useState<number | null>(null)
+  // La carte déjà créée par un lancement qui a échoué ensuite : le nouvel essai la reprend.
+  const prepared = useRef<CardDto | null>(null)
+  const launchRef = useRef<(() => void) | null>(null)
 
   const reset = () => {
     setTitle('')
     setDescription('')
     setParent(null)
     setDueAt(null)
+    prepared.current = null
   }
   const close = (next: boolean) => {
     onOpenChange(next)
@@ -58,16 +62,20 @@ export function NewCardDialog({ project, open, onOpenChange }: { project: Projec
 
   /** L'idée floue : la carte naît « à préciser » au lancement, et la session part dessus. */
   const prepareTarget = async () => {
-    const card = await create.mutateAsync({ title: title.trim() || firstWords(description, t('newCard.untitled')), description: description.trim() || undefined, column: 'todo', parentId: parent?.id, dueAt })
-    update.mutate({ id: card.id, toClarify: true })
-    close(false)
+    let card = prepared.current
+    if (!card) {
+      card = await create.mutateAsync({ title: title.trim() || firstWords(description, t('newCard.untitled')), description: description.trim() || undefined, column: 'todo', parentId: parent?.id, dueAt })
+      await update.mutateAsync({ id: card.id, toClarify: true })
+      prepared.current = card
+    }
+    // La fenêtre reste ouverte jusqu'à la session : le lanceur y montre une erreur, et l'ouverture de la session la remplace.
     return { cardId: card.id, title: t('newCard.prepTitle', { number: card.number, title: card.title }), card: { number: card.number, title: card.title }, text: prepPrompt(card.number) }
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
-      document.querySelector<HTMLButtonElement>('[data-new-card] [data-launch]')?.click()
+      launchRef.current?.()
     }
   }
 
@@ -120,12 +128,13 @@ export function NewCardDialog({ project, open, onOpenChange }: { project: Projec
         )}
       </div>
       {/* Les réglages de la session de préparation, comme partout où l'on lance. */}
-      <div data-new-card className="border-t border-line px-5 py-3">
+      <div className="border-t border-line px-5 py-3">
         <SessionLauncher
           project={project}
           hideText
           allowEmpty={Boolean(title.trim() || description.trim())}
           target={prepareTarget}
+          launchRef={launchRef}
           submitLabel={<><Sparkles size={14} /> {t('newCard.prepare')} <kbd className="ml-1 text-micro text-ink-faint">⌘↵</kbd></>}
           extra={<Button size="sm" variant="ghost" disabled={!title.trim() || create.isPending} onClick={submit}>{t('newCard.createOnly')}</Button>}
         />

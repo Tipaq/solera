@@ -1,5 +1,5 @@
 import { ArrowUp, Sparkles, Check, ChevronDown, FolderTree, GitBranch, IdCard, Plus } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { cardBranchName, environmentKey, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type ProjectDto } from '@solera/protocol'
 import { IconButton, Menu, MenuItem, cx } from '@solera/ui'
@@ -46,6 +46,7 @@ export function SessionLauncher({
   hideText = false,
   presets = [],
   onCancel,
+  launchRef,
 }: {
   /**
    * Des départs tout faits (une skill, en somme) : orchestrer, préparer, réaliser. Un
@@ -68,6 +69,8 @@ export function SessionLauncher({
   /** Lancer sans texte : la cible fournit son message. */
   allowEmpty?: boolean
   onCancel?: () => void
+  /** Reçoit le lancement, pour un raccourci posé hors du lanceur (⌘↵ de la fenêtre de création). */
+  launchRef?: MutableRefObject<(() => void) | null>
 }) {
   const t = useTranslate()
   const navigate = useNavigate()
@@ -105,20 +108,33 @@ export function SessionLauncher({
   const makeWorktree = useCreateWorktree(project.id)
   const newBranch = knownTarget?.card ? cardBranchName(knownTarget.card.number, knownTarget.card.title) : null
 
+  // Tout le lancement, cible comprise (la carte d'une fenêtre de création) : un second clic n'en crée pas une autre.
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const blocked = (!text.trim() && !allowEmpty) || busy
   const launch = async () => {
-    if ((!text.trim() && !allowEmpty) || create.isPending) return
-    const resolved: LaunchTarget & { text?: string } = typeof target === 'function' ? await target(text.trim()) : target
-    const created = await create.mutateAsync({
-      agent,
-      config: effective,
-      worktreeId,
-      cardId: resolved.cardId,
-      title: resolved.title,
-      ...(environment ? { environment } : {}),
-      firstMessage: { clientMessageId: uuidv4(), text: resolved.text ?? text.trim(), attachmentIds: [], mentions: [], skills: [] },
-    })
-    navigate(conversationPath({ id: created.id, projectId: project.id }))
+    if (blocked) return
+    setBusy(true)
+    setFailure(null)
+    try {
+      const resolved: LaunchTarget & { text?: string } = typeof target === 'function' ? await target(text.trim()) : target
+      const created = await create.mutateAsync({
+        agent,
+        config: effective,
+        worktreeId,
+        cardId: resolved.cardId,
+        title: resolved.title,
+        ...(environment ? { environment } : {}),
+        firstMessage: { clientMessageId: uuidv4(), text: resolved.text ?? text.trim(), attachmentIds: [], mentions: [], skills: [] },
+      })
+      navigate(conversationPath({ id: created.id, projectId: project.id }))
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
   }
+  if (launchRef) launchRef.current = () => void launch()
 
   return (
     <div
@@ -175,7 +191,7 @@ export function SessionLauncher({
           value={agent}
           onChange={(value) => setChosenAgent(value as AgentKind)}
         />
-        <ModelControl agent={agent} groups={groups} disabled={create.isPending} inputRef={textarea} />
+        <ModelControl agent={agent} groups={groups} disabled={busy} inputRef={textarea} />
         {accountGroup ? (
           <Pick
             icon={<IdCard size={13} />}
@@ -221,17 +237,17 @@ export function SessionLauncher({
         <span className="ml-auto flex items-center gap-1.5">
           {extra}
           {submitLabel === undefined || typeof submitLabel === 'string' ? (
-            <IconButton label={submitLabel ?? t('launcher.submit')} size="sm" disabled={(!text.trim() && !allowEmpty) || create.isPending} onClick={() => void launch()} className={cx('bg-accent text-white hover:bg-accent/90 disabled:opacity-40')}>
+            <IconButton label={submitLabel ?? t('launcher.submit')} size="sm" disabled={blocked} onClick={() => void launch()} className={cx('bg-accent text-white hover:bg-accent/90 disabled:opacity-40')}>
               <ArrowUp size={14} />
             </IconButton>
           ) : (
-            <button type="button" data-launch disabled={(!text.trim() && !allowEmpty) || create.isPending} onClick={() => void launch()} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium text-ink hover:border-line-strong disabled:opacity-40">
+            <button type="button" disabled={blocked} onClick={() => void launch()} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium text-ink hover:border-line-strong disabled:opacity-40">
               {submitLabel}
             </button>
           )}
         </span>
       </div>
-      {create.isError ? <p role="alert" className="px-3 pb-2 text-xs text-critical">{t('launcher.failed', { error: String(create.error) })}</p> : null}
+      {failure ? <p role="alert" className="px-3 pb-2 text-xs text-critical">{t('launcher.failed', { error: failure })}</p> : null}
     </div>
   )
 }

@@ -73,7 +73,7 @@ export function ProjectLayout() {
   }
   const tabs: PlaceTab[] = PROJECT_TABS.map((tab) => ({
     to: `/p/${projectId}${tab.path}`,
-    end: tab.path === '',
+    end: tab.key === 'overview',
     label: t(tab.label),
     icon: <tab.icon size={15} />,
     ...badges[tab.key],
