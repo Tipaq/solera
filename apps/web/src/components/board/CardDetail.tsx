@@ -1,10 +1,10 @@
 import { Ban, CalendarDays, Check, ChevronDown, CircleDot, CircleHelp, Copy, ListTree, MessageSquare, MoreHorizontal, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, parseSubtasks, type CardDto, type ProjectDto } from '@solera/protocol'
+import { CARD_CLOSED_COLUMNS, CARD_COLUMNS, parentCloseProposed, type CardDto, type ProjectDto } from '@solera/protocol'
 import { useLiveConversations } from '../../lib/activity'
 import { sheetSessions } from '../../lib/card-sheet'
-import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useToggleSubtask, useTriageCard, useUpdateCard } from '../../lib/cards'
+import { clarifyingThread, latestSession, useCardSaving, useDeleteCard, useTriageCard, useUpdateCard } from '../../lib/cards'
 import { useCardDraft } from '../../lib/card-drafts'
 import { conversationPath } from '../../lib/conversation-route'
 import { newSessionHref } from '../../lib/hrefs'
@@ -24,8 +24,6 @@ import { CardIssueComments, CardIssueLink } from './CardIssue'
 import { CardChooser } from './CardChooser'
 import { CardMilestone } from './CardMilestone'
 import { CardChildren, CardDue, CardParent } from './CardMeta'
-import { CardProgress } from './CardProgress'
-import { PromoteSubtask } from './PromoteSubtask'
 import { CardDuplicateOf, CardRelated } from './CardRelations'
 import { CardThread } from './CardThread'
 import { ColumnDot } from './ColumnDot'
@@ -61,7 +59,6 @@ export function CardDetail({
   lead,
   close,
   currentConversationId,
-  afterSubtasks,
 }: {
   card: CardDto
   projectId: string
@@ -80,8 +77,6 @@ export function CardDetail({
    * on y est déjà, et le fil la désigne au lieu d'en faire un lien.
    */
   currentConversationId?: string
-  /** Ce qui se lit juste après l'énoncé : le plan de l'agent, côté session. */
-  afterSubtasks?: ReactNode
 }) {
   const t = useTranslate()
   const navigate = useNavigate()
@@ -91,7 +86,6 @@ export function CardDetail({
   const isParent = card.children.length > 0
   const closed = CARD_CLOSED_COLUMNS.includes(card.column)
   const accepted = card.acceptedAt !== null
-  const toggleSubtask = useToggleSubtask(projectId, card.id)
   const saving = useCardSaving(card.id)
   const latest = latestSession(card)
   const resumable = latest && latest.id !== currentConversationId ? latest : undefined
@@ -118,32 +112,6 @@ export function CardDetail({
       .then(() => { acknowledge(draft); setEditing(false) })
       .catch(() => { /* L'erreur est affichée et le brouillon reste intact. */ })
   }
-
-  /**
-   * Cocher une case réécrit la description, et c'est le seul endroit de ce chantier où
-   * du texte de l'utilisateur peut se perdre. Deux garde-fous, et ils sont volontaires :
-   *
-   * - tant qu'un brouillon est ouvert, les cases ne se cochent pas. La description
-   *   affichée n'est alors plus celle qui est en base, et cocher écrirait par-dessus
-   *   une saisie en cours ou réécrirait la ligne d'un texte que le serveur ne connaît
-   *   pas encore ;
-   * - le clic n'envoie que le rang de la case et ce qu'elle dit, jamais la description
-   *   entière : une autre session peut l'avoir changée entre l'affichage et le clic, et
-   *   le serveur refuse plutôt que de cocher une ligne que personne n'a visée.
-   */
-  const subtasks = parseSubtasks(card.description)
-  const checkSubtask = editVisible
-    ? undefined
-    : (index: number, checked: boolean) => {
-        const task = subtasks[index]
-        if (!task || toggleSubtask.isPending) return
-        toggleSubtask.mutate({ index, checked, label: task.label })
-      }
-  // La sous-tâche dont on ouvre la promotion en carte (#71), par son rang. Sur une carte
-  // close, rien à promouvoir : la sœur naîtrait d'un travail déclaré fini.
-  const [promoting, setPromoting] = useState<number | null>(null)
-  const promoted = promoting === null ? undefined : subtasks[promoting]
-  const promoteSubtask = checkSubtask && !closed ? setPromoting : undefined
 
   const remove = () => {
     if (!confirm(translate('board.card.remove.confirm', { number: card.number }))) return
@@ -303,21 +271,15 @@ export function CardDetail({
               <div className="flex flex-col gap-2">
                 {card.description ? (
                   <div className="min-w-0 break-words text-sm leading-relaxed text-ink-soft">
-                    <Markdown text={card.description} onToggleTask={checkSubtask} onPromoteTask={promoteSubtask} />
+                    <Markdown text={card.description} />
                   </div>
                 ) : (
                   <button type="button" onClick={() => setEditing(true)} className="py-2 text-left text-sm text-ink-faint hover:text-accent">
                     {t('board.editor.addDescription')}
                   </button>
                 )}
-                {promoted && promoteSubtask ? (
-                  <PromoteSubtask key={promoted.index} card={card} projectId={projectId} subtask={promoted} onClose={() => setPromoting(null)} />
-                ) : null}
-                <CardProgress subtasks={subtasks} />
-                {toggleSubtask.isError ? <p role="alert" className="text-sm text-critical">{t('board.card.subtasks.error')}</p> : null}
               </div>
             )}
-            {afterSubtasks}
           </div>
 
           <div className="flex min-w-0 flex-col gap-5 [grid-area:thread]">

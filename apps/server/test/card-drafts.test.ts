@@ -116,7 +116,7 @@ async function harness(t: TestContext, as: 'owner' | 'other' = 'owner', splitCar
   return { db, card, start, propose, decide, journal, proposed, allCards }
 }
 
-test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leurs sous-tâches, blocages et liens', async (t) => {
+test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leurs blocages et liens', async (t) => {
   const { db, card, propose, decide, journal, proposed, allCards } = await harness(t)
   const existing = card('Le serveur MCP existant')
   const neighbour = card('Une carte voisine')
@@ -124,7 +124,7 @@ test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leur
   const { id, text, isError } = await propose({
     milestone: { title: 'Découper en cartes', description: 'La cible.' },
     cards: [
-      { key: 'api', title: 'Le protocole', description: 'Le schéma.', subtasks: ['Le type', 'Le fold'], blocked_by: [existing.number] },
+      { key: 'api', title: 'Le protocole', description: 'Le schéma.', blocked_by: [existing.number] },
       { key: 'ui', title: 'Le bloc éditable', after: ['api'], related: [neighbour.number] },
       { key: 'doc', title: 'Une doc de trop', after: ['ui'] },
     ],
@@ -147,7 +147,7 @@ test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leur
   const [milestone, api, ui] = created
   assert.equal(api!.parentId, milestone!.id)
   assert.equal(ui!.parentId, milestone!.id)
-  assert.match(api!.description, /- \[ \] Le type\n- \[ \] Le fold/)
+  assert.equal(api!.description, 'Le schéma.')
 
   const blocks = db.select().from(cardBlocks).all()
   assert.deepEqual(

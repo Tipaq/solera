@@ -257,14 +257,6 @@ try {
       assert.match(await head.getByText(/^échéance/).getAttribute('class'), /text-critical/, 'une échéance dépassée est rouge')
       await shot(head, 'carte')
 
-      // Sous-tâches : 1/3, la barre, une case cochée pour de vrai.
-      const subtasks = section(pane, 'Sous-tâches')
-      await subtasks.getByText('1/3').waitFor()
-      assert.equal(await subtasks.getByRole('progressbar').getAttribute('aria-valuenow'), '1')
-      await shot(subtasks, 'sous-taches')
-      await click(subtasks.getByRole('checkbox', { name: 'Le composant' }))
-      await assertSent(state, { method: 'POST', path: `/api/cards/${current.id}/subtasks`, body: { index: 1, checked: true, label: 'Le composant' } })
-
       // Dépendances : la fermée barrée, la voisine en pile (PPR-5).
       const deps = section(pane, 'Dépendances')
       assert.match(await deps.getByText('Cadre commun du panneau').getAttribute('class'), /line-through/)

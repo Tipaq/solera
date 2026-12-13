@@ -1,4 +1,4 @@
-import { parseSubtasks, type AgentKind, type CardColumn, type CardConversationDto, type CardDto, type CardLinkDto } from '@solera/protocol'
+import type { AgentKind, CardColumn, CardConversationDto, CardDto, CardLinkDto } from '@solera/protocol'
 import { awaitsMe, isLate, isOpen, liveSessions, loadedStatus, type StatusOf } from './card-state'
 import { isIdea } from './milestone-model'
 
@@ -34,7 +34,6 @@ export interface BoardMilestone {
 export interface BoardCard {
   card: CardDto
   milestone: BoardMilestone | null
-  subtasks: { done: number; total: number }
   /** Une session non archivée attend une réponse. */
   waiting: boolean
   /** Les sessions qui tournent ou attendent, à leur statut vivant. */
@@ -79,17 +78,13 @@ export function boardModel(
     milestones,
     cards: cards
       .filter((card) => card.children.length === 0 && !isIdea(card))
-      .map((card): BoardCard => {
-        const subtasks = parseSubtasks(card.description)
-        return {
-          card,
-          milestone: milestoneOf.get(card.id) ?? null,
-          subtasks: { done: subtasks.filter((task) => task.checked).length, total: subtasks.length },
-          waiting: awaitsMe(card, statusOf),
-          live: liveSessions(card, statusOf).map((session) => ({ ...session, status: statusOf(session) })),
-          late: isLate(card, now),
-        }
-      }),
+      .map((card): BoardCard => ({
+        card,
+        milestone: milestoneOf.get(card.id) ?? null,
+        waiting: awaitsMe(card, statusOf),
+        live: liveSessions(card, statusOf).map((session) => ({ ...session, status: statusOf(session) })),
+        late: isLate(card, now),
+      })),
   }
 }
 

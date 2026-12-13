@@ -132,7 +132,7 @@ try {
   const proposed = await mcp(env, session, 'propose_cards', {
       milestone: { title: 'Le mode hors ligne', description: 'Ouvrir l’application sans réseau, et rattraper en revenant.' },
       cards: [
-        { key: 'cache', title: 'Mettre les prévisions en cache', description: 'Le service worker garde les sept derniers jours.', subtasks: ['La stratégie de cache', 'La purge'], related: [neighbour.number] },
+        { key: 'cache', title: 'Mettre les prévisions en cache', description: 'Le service worker garde les sept derniers jours.', related: [neighbour.number] },
         { key: 'banner', title: 'Le bandeau hors ligne', after: ['cache'] },
         { key: 'sync', title: 'Rattraper au retour du réseau', after: ['cache'] },
         { key: 'doc', title: 'Une page de doc de trop', after: ['banner'] },
@@ -164,7 +164,7 @@ try {
   assert.equal(await rows.count(), 3)
   await rows.nth(2).getByRole('button', { name: /^Retirer le lien/ }).click()
   await rows.nth(0).getByRole('button', { name: 'Voir la description', exact: true }).click()
-  await block.getByRole('textbox', { name: 'Sous-tâches', exact: true }).waitFor()
+  await block.getByRole('textbox', { name: 'Description', exact: true }).waitFor()
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-edited.png') })
 
   await block.getByRole('button', { name: 'Créer le jalon et 3 cartes', exact: true }).click()

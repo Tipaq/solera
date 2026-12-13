@@ -16,7 +16,7 @@ import {
 import { isOpen } from '../../lib/card-state'
 import { formatAge } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
-import { CardFlags, DueLabel, LiveAgents, SubtaskBar } from './BoardTile'
+import { CardFlags, DueLabel, LiveAgents } from './BoardTile'
 import { columnDot, columnLabel } from './columns'
 import { tintDot } from './tints'
 import { CardLabel } from '../cards/CardLabel'
@@ -38,7 +38,7 @@ export interface ListViewProps {
 const KEY_COLUMNS: readonly CardColumn[] = ['todo', 'in_progress', 'review', 'done']
 
 /** Grille commune à l'en-tête et aux lignes, pour des colonnes alignées au pixel. */
-const GRID = 'grid grid-cols-[4.5rem_minmax(0,1fr)_7rem_5.5rem_5rem_6.5rem_4.5rem] items-center gap-3'
+const GRID = 'grid grid-cols-[4.5rem_minmax(0,1fr)_7rem_5rem_6.5rem_4.5rem] items-center gap-3'
 
 /**
  * La **Liste** du Tableau (B-5) : une table dense groupée par jalon, triée par ses
@@ -120,7 +120,6 @@ export function ListView({ entries, milestones, display, column, onOpen, onMove,
           {header('state', t('board.list.state'))}
           {header('title', t('board.list.title'))}
           <span>{t('board.list.signal')}</span>
-          <span>{t('board.list.subtasks')}</span>
           <span>{t('board.list.sessions')}</span>
           {header('due', t('board.list.due'))}
           {header('seen', t('board.list.seen'), 'justify-end')}
@@ -201,9 +200,6 @@ function Row({ entry, active, onOpen }: { entry: BoardCard; active: boolean; onO
       </span>
       <span className="flex min-w-0 items-center gap-1 overflow-hidden">
         <CardFlags entry={entry} />
-      </span>
-      <span>
-        <SubtaskBar {...entry.subtasks} />
       </span>
       <span>
         <LiveAgents entry={entry} />

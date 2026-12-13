@@ -151,8 +151,8 @@ try {
   await panel.getByRole('button', { name: 'Ajouter une note', exact: true }).click()
   await panel.getByText('Les documents de référence sont joints à la carte.', { exact: true }).waitFor()
 
-  // Les champs de la carte #36 : l'échéance, la parente, les sous-tâches du markdown et
-  // les liens « bloque ». Dans les propriétés de la fiche, qui disent ce qui est prévu,
+  // Les champs de la carte #36 : l'échéance, la parente et les liens
+  // « bloque ». Dans les propriétés de la fiche, qui disent ce qui est prévu,
   // et non dans son fil, qui raconte ce qui s'est passé.
   await panel.getByLabel('Échéance', { exact: true }).fill('2026-12-01')
   await page.waitForResponse((response) => response.url().endsWith(`/api/cards/${created.id}`))
@@ -162,37 +162,10 @@ try {
   await parents.getByRole('button', { name: /^#11 / }).click()
   await panel.getByRole('button', { name: 'Détacher de cette parente', exact: true }).waitFor()
 
-  // Cocher réécrit la description : la case n'a pas de table, c'est une ligne du texte.
-  await editCard(page, panel)
-  const tasks = panel.getByRole('textbox', { name: 'Description', exact: true })
-  await tasks.fill((await tasks.inputValue()) + '\n\n- [ ] Lister les écrans\n- [ ] Poser les échéances')
-  await tasks.press('Control+Enter')
-  await panel.getByRole('textbox', { name: 'Description', exact: true }).waitFor({ state: 'hidden' })
-  await panel.getByText('0/2', { exact: true }).waitFor()
-  await panel.locator('input[data-sg-task="0"]').click()
-  await panel.getByText('1/2', { exact: true }).waitFor()
-  const ticked = (await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json())
+  const fields = (await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json())
     .find((entry) => entry.id === created.id)
-  assert.match(ticked.description, /- \[x\] Lister les écrans/)
-  assert.equal(ticked.dueAt !== null, true)
-  assert.equal(ticked.parent.number, 11)
-
-  // Promouvoir une sous-tâche en carte (#71) : une sœur sous la même parente, qui bloque
-  // celle-ci, et la ligne devient `#N`, sa case désactivée puisqu'elle suit #N.
-  await panel.locator('li.sg-task-item').nth(1).hover()
-  await panel.locator('button[data-sg-promote="1"]').click()
-  await panel.getByLabel('Titre de la nouvelle carte', { exact: true }).waitFor()
-  await panel.getByText('Elle sera rangée sous #11, comme cette carte.', { exact: true }).waitFor()
-  await page.screenshot({ animations: 'disabled', path: join(shots, 'promouvoir-sous-tache.png') })
-  await panel.getByRole('button', { name: 'Créer la carte', exact: true }).click()
-  await panel.getByLabel('Titre de la nouvelle carte', { exact: true }).waitFor({ state: 'hidden' })
-  const all = await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json()
-  const sister = all.find((entry) => entry.title === 'Poser les échéances')
-  assert.equal(sister.parent.number, 11)
-  assert.deepEqual(sister.blocks.map((link) => link.number), [number])
-  assert.match(all.find((entry) => entry.id === created.id).description, new RegExp(`- \\[ \\] #${sister.number} Poser les échéances`))
-  await panel.locator('input[type="checkbox"][disabled]').first().waitFor()
-  assert.equal(await panel.locator('input[data-sg-task="1"]').count(), 0)
+  assert.equal(fields.dueAt !== null, true)
+  assert.equal(fields.parent.number, 11)
 
   // Un lien posé à la main, à côté des citations `#12` et sous son propre nom.
   await panel.getByRole('button', { name: 'Déclarer une carte bloquée', exact: true }).click()
@@ -544,7 +517,7 @@ try {
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
   await page.screenshot({ animations: 'disabled', path: join(shots, 'board-dark.png') })
   assert.deepEqual(errors, [])
-  console.log('OK : création et brouillon, aperçu Markdown, pièces multiples, téléchargement, erreur/réessai, retrait, notes, échéance, parente, sous-tâches, promotion d’une sous-tâche, lien « bloque », référence #n et aperçu, fiche refermée à côté, ancien `?carte=` relu, glisser persisté, tri retenu, recherche, drapeaux et « Ce qui t’attend », fiche sur place, filtre par jalon, couloirs, Terminé repliée, Liste (clavier, 1–4 persisté, tri, « Tout voir »), Par geste, mobile, Tableau du portefeuille (couloirs, filtres, Liste, fiche, « + Carte ») ; captures dans ' + shots)
+  console.log('OK : création et brouillon, aperçu Markdown, pièces multiples, téléchargement, erreur/réessai, retrait, notes, échéance, parente, lien « bloque », référence #n et aperçu, fiche refermée à côté, ancien `?carte=` relu, glisser persisté, tri retenu, recherche, drapeaux et « Ce qui t’attend », fiche sur place, filtre par jalon, couloirs, Terminé repliée, Liste (clavier, 1–4 persisté, tri, « Tout voir »), Par geste, mobile, Tableau du portefeuille (couloirs, filtres, Liste, fiche, « + Carte ») ; captures dans ' + shots)
 } finally {
   await browser?.close()
   await Promise.all(processes.map(async (child) => {

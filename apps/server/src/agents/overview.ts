@@ -185,7 +185,7 @@ function splitBriefing(db: Db, input: OverviewInput): string | null {
         .get()
     : undefined
   // Une carte de premier niveau s'affine comme un chantier ; une enfant se découpe en sous-cartes.
-  if (start && start.parentId === null) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions', input.cardFiling)
+  if (start && start.parentId === null) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions')
   return [
     `Cette conversation sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
       start
@@ -194,7 +194,7 @@ function splitBriefing(db: Db, input: OverviewInput): string | null {
     }`,
     "1. Lis le board (`list_cards`, puis `read_card` sur les cartes proches) pour ne pas doubler ce qui existe, et le code concerné, pour que tes cartes nomment les bons fichiers. Ne modifie aucun fichier.",
     "2. S'il te manque de quoi découper, pose tes questions dans ta réponse, toutes à la fois, et termine ton tour. Ne demande pas ce que le code ou le board te disent déjà.",
-    `3. Dépose le brouillon avec \`propose_cards\`${start ? '' : " : une parente neuve (`milestone`) pour un chantier qui en vaut la peine, ou une carte existante (`parent`)"}. Une carte est le travail d'une session et d'une PR ; les petits pas vont en sous-tâches. Chaque description se comprend sans ce fil. Les dépendances entre cartes du brouillon passent par \`after\`, celles envers des cartes existantes par \`blocked_by\`, et une carte proche qui existe déjà se cite dans \`related\` plutôt que de se recréer.`,
+    `3. Dépose le brouillon avec \`propose_cards\`${start ? '' : " : une parente neuve (`milestone`) pour un chantier qui en vaut la peine, ou une carte existante (`parent`)"}. Une carte est le travail d'une session et d'une PR. Chaque description se comprend sans ce fil. Les dépendances entre cartes du brouillon passent par \`after\`, celles envers des cartes existantes par \`blocked_by\`, et une carte proche qui existe déjà se cite dans \`related\` plutôt que de se recréer.`,
     "4. Écris comme ce projet écrit ses cartes : lis-en deux ou trois récentes du même genre et reprends leur forme — leurs sections, leur ton, ce qu'elles disent de ce qui est tranché et de ce qui reste ouvert.",
     "L'utilisateur corrige le brouillon dans le bloc, ou te le dit dans le fil : dans ce cas, redépose-le **entier** avec `propose_cards`, il remplace le précédent. Ne crée pas les cartes toi-même avec `create_card` : c'est son clic « Créer » qui les crée, et tu en recevras les numéros.",
   ].join('\n')
@@ -216,7 +216,6 @@ function refineBriefing(
   projectId: string,
   milestone: { number: number; title: string },
   mode: SplitMode,
-  cardFiling: boolean,
 ): string {
   const cap = db.select({ cap: projects.cap }).from(projects).where(eq(projects.id, projectId)).get()?.cap
   return [
@@ -227,11 +226,9 @@ function refineBriefing(
       : "Mode **questions d'abord** : pose ce qui te manque avant de découper.",
     "Tes questions passent par l'outil de question de ton CLI, **toutes à la fois** et 4 au plus, chacune avec ta proposition par défaut, puis attends les réponses : c'est ce qui les montre sur la page du jalon, où l'on y répond. Ne les écris pas dans ta réponse.",
     `Dépose le découpage avec \`propose_cards\` et \`parent: ${milestone.number}\`, jamais \`create_card\` : c'est le clic de l'utilisateur qui crée. Une correction se redépose entière.`,
-    // L'ajout au jalon (#185) : sans le rangement de carte, `update_cards` ne propose
-    // rien sur une autre carte, et l'ajout ne peut que devenir des cartes.
-    cardFiling
-      ? "Un message « Ajout au jalon : … » se range en sous-tâches d'une carte existante qui en parle déjà (`update_cards` avec `subtasks.add` et `reason`), sinon en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche)."
-      : "Un message « Ajout au jalon : … » se range en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche).",
+    // L'ajout au jalon (#185) devient des cartes : les sous-tâches en cases, l'autre
+    // rangement d'avant, sont des sous-cartes depuis #450.
+    "Un message « Ajout au jalon : … » se range en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche).",
   ]
     .filter((line) => line !== null)
     .join('\n')
@@ -285,7 +282,7 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
 
 /** Ce qu'un agent fait seul sur sa carte (#66), dit dans les deux cas du briefing. */
 const OWN_CARD_GESTURES =
-  "Tu ranges toi-même ta carte avec `update_cards`, qui l'applique sans demander : `column` « à préciser » quand tu attends des réponses, « en cours » quand tu travailles, « à vérifier » quand ton travail attend une relecture. Coche ses sous-tâches à mesure (`subtasks`), et si le cahier des charges change en route, complète sa description (`append_description`), sans réécrire ce qui précède. Promeus en carte sœur avec `create_card` et `from_subtask` la sous-tâche qui se révèle trop grosse pour ta session."
+  "Tu ranges toi-même ta carte avec `update_cards`, qui l'applique sans demander : `column` « à préciser » quand tu attends des réponses, « en cours » quand tu travailles, « à vérifier » quand ton travail attend une relecture. Si le cahier des charges change en route, complète sa description (`append_description`), sans réécrire ce qui précède. Une étape qui mérite sa propre session devient une carte enfant de la tienne (`create_card` avec `parent`)."
 
 /**
  * La clarification avant le code (#67).

@@ -1,7 +1,5 @@
 import type { ToolItem } from '@solera/protocol/chat-state'
 import {
-  changesBesidesSubtasks,
-  parseSubtasks,
   refinementState,
   type CardDraft,
   type CardDto,
@@ -170,57 +168,27 @@ export function additionHref(projectId: string, cardId: string, prompt: string):
 }
 
 /**
- * Ce que la session d'affinage propose de faire d'un ajout au jalon (AFF-7) :
+ * Ce que la session d'affinage propose de faire d'un ajout au jalon (AFF-7) : de nouvelles
+ * cartes (`propose_cards`) dans un jalon déjà découpé, chacune avec ce après quoi elle
+ * part. Les sous-tâches en cases, l'autre rangement d'avant, sont devenues des sous-cartes
+ * (#450).
  *
- * - `subtasks`, le ranger en sous-tâches de cartes qui existent (`update_cards` et
- *   `subtasks.add`, #185) ; chacune dit si la carte la porte déjà, puisque le clic la
- *   sautera ;
- * - `cards`, de nouvelles cartes (`propose_cards`) dans un jalon déjà découpé, chacune
- *   avec ce après quoi elle part.
- *
- * Un changement qui fait autre chose que des sous-tâches n'en est pas : il se décide dans
- * la session. Un brouillon sur un jalon sans cartes est son premier découpage, et reste
- * au brouillon éditable.
+ * Un brouillon sur un jalon sans cartes est son premier découpage, et reste au brouillon
+ * éditable.
  */
-export type ProposedAddition =
-  | {
-      kind: 'subtasks'
-      conversationId: string
-      requestId: string
-      targets: { cardId: string; number: number; title: string; subtasks: { label: string; present: boolean }[] }[]
-    }
-  | {
-      kind: 'cards'
-      conversationId: string
-      requestId: string
-      draft: CardDraft
-      cards: { key: string; title: string; after: { number: number } | { title: string } | null }[]
-    }
+export type ProposedAddition = {
+  kind: 'cards'
+  conversationId: string
+  requestId: string
+  draft: CardDraft
+  cards: { key: string; title: string; after: { number: number } | { title: string } | null }[]
+}
 
 export function proposedAdditions(
-  detail: Pick<CardRefinementDetailDto, 'draft' | 'change'> | undefined,
+  detail: Pick<CardRefinementDetailDto, 'draft'> | undefined,
   hasChildren: boolean,
-  cards: readonly Pick<CardDto, 'id' | 'description'>[],
 ): ProposedAddition[] {
   const additions: ProposedAddition[] = []
-  const change = detail?.change
-  if (change && change.changes.length > 0 && change.changes.every((line) => line.addSubtasks?.length && !changesBesidesSubtasks(line))) {
-    const descriptions = new Map(cards.map((card) => [card.id, card.description]))
-    additions.push({
-      kind: 'subtasks',
-      conversationId: change.conversationId,
-      requestId: change.requestId,
-      targets: change.changes.map((line) => {
-        const present = new Set(parseSubtasks(descriptions.get(line.cardId) ?? '').map((subtask) => subtask.label))
-        return {
-          cardId: line.cardId,
-          number: line.number,
-          title: line.title,
-          subtasks: (line.addSubtasks ?? []).map((label) => ({ label, present: present.has(label) })),
-        }
-      }),
-    })
-  }
   const draft = detail?.draft
   if (draft && hasChildren) {
     const titles = new Map(draft.draft.cards.map((card) => [card.key, card.title]))

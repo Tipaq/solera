@@ -147,17 +147,6 @@ export function DraftEditor({
                   <span className="italic">{t(index === 0 ? 'milestone.draft.startsNow' : 'milestone.draft.nothing')}</span>
                 ) : null}
               </div>
-
-              {card.subtasks.length ? (
-                <ul aria-label={t('milestone.draft.subtasks')} className="ml-8 flex flex-col gap-0.5 text-xs text-ink-soft">
-                  {card.subtasks.map((line, position) => (
-                    <li key={position} className="flex items-center gap-1.5">
-                      <span aria-hidden className="size-3 shrink-0 rounded-sm border border-line" />
-                      <span className="min-w-0 truncate">{line}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
             </li>
           )
         })}

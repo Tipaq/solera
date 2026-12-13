@@ -1,7 +1,6 @@
 import { useIsMutating, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
-  parseSubtasks,
   type CardColumn,
   type CardConversationDto,
   type CardDto,
@@ -179,65 +178,6 @@ export function useMoveCard() {
     },
     onSettled: (_card, _error, { projectId }) =>
       queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
-  })
-}
-
-/**
- * Coche ou décoche une sous-tâche de la description.
- *
- * L'indice et le libellé plutôt que la description entière : la carte est éditée
- * ailleurs, par une autre session ou dans un autre onglet, et renvoyer tout le texte
- * pour une case écraserait ce qu'on n'a pas lu. Le serveur refuse en 409 quand la
- * n-ième case ne dit plus ce qu'elle disait, et le board se recharge.
- */
-export function useToggleSubtask(projectId: string, cardId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationKey: ['toggle-subtask', cardId],
-    mutationFn: (task: { index: number; checked: boolean; label: string }) =>
-      api.post<CardDto>(`/api/cards/${cardId}/subtasks`, task),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
-    onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
-  })
-}
-
-/**
- * Les cases d'une carte, cochables : la fiche (#199) et l'onglet Projet (#229) les
- * lisent par ici.
- *
- * Pendant l'écriture, la case dit déjà ce qu'on a demandé, posé dans le même rendu que
- * le clic : la mutation n'est en cours qu'un tour plus tard, et une case contrôlée
- * reviendrait d'ici là. Oublié une fois la liste relue, réussite ou échec.
- */
-export function useCardSubtasks(projectId: string, card: Pick<CardDto, 'id' | 'description'>) {
-  const toggle = useToggleSubtask(projectId, card.id)
-  const [asked, setAsked] = useState<{ index: number; checked: boolean } | null>(null)
-  const subtasks = parseSubtasks(card.description).map((task) =>
-    asked?.index === task.index ? { ...task, checked: asked.checked } : task,
-  )
-  const check = (task: { index: number; label: string }, checked: boolean, onError?: () => void) => {
-    setAsked({ index: task.index, checked })
-    toggle.mutate({ index: task.index, checked, label: task.label }, { onSettled: () => setAsked(null), onError })
-  }
-  return {
-    subtasks,
-    done: subtasks.filter((task) => task.checked).length,
-    check,
-    pending: toggle.isPending,
-    failed: toggle.isError,
-  }
-}
-
-/**
- * Promeut une sous-tâche en carte sœur (#71). Le serveur vérifie la ligne comme pour
- * cocher, et refuse en 409 quand elle a changé : le board se recharge alors aussi.
- */
-export function usePromoteSubtask(projectId: string, cardId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (task: { index: number; label: string; title: string; blocks: boolean }) =>
-      api.post<{ card: CardDto; created: CardDto }>(`/api/cards/${cardId}/subtasks/promote`, task),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })
 }
 

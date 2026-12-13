@@ -19,7 +19,7 @@ import { uploadAttachment } from './attachments'
 import type { StatusOf } from './card-state'
 import { clarifyingThread, useCards } from './cards'
 import { useLiveCardStatuses } from './live-card-statuses'
-import { answerQuestion, decideCardDraft, decideCardFiling, sendMessage, useAllConversations } from './conversations'
+import { answerQuestion, decideCardDraft, sendMessage, useAllConversations } from './conversations'
 import { dayInputValue } from './dates'
 import { horizonOf, type MilestoneEntry } from './milestone-model'
 import { additionHref, additionPrompt, draftUnderMilestone, type ProposedAddition } from './refinement'
@@ -152,22 +152,19 @@ export function useValidateRefinementDraft(projectId: string) {
 }
 
 /**
- * Accepte ou laisse l'ajout proposé par la session d'affinage (#196, AFF-7) : des
- * sous-tâches se décident comme le changement de cartes qu'elles sont, de nouvelles
- * cartes comme le brouillon qu'elles sont — créées enfants du jalon. « Laisser tel quel »
- * refuse la demande.
+ * Accepte ou laisse l'ajout proposé par la session d'affinage (#196, AFF-7) : de
+ * nouvelles cartes, décidées comme le brouillon qu'elles sont — créées enfants du jalon.
+ * « Laisser tel quel » refuse la demande.
  */
 export function useDecideAddition(projectId: string, milestone: Pick<CardDto, 'id' | 'number' | 'title'>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ addition, accept }: { addition: ProposedAddition; accept: boolean }) =>
-      addition.kind === 'subtasks'
-        ? decideCardFiling(addition.conversationId, addition.requestId, accept ? 'accepted' : 'refused')
-        : decideCardDraft(
-            addition.conversationId,
-            addition.requestId,
-            accept ? { decision: 'created', draft: draftUnderMilestone(addition.draft, milestone) } : { decision: 'refused' },
-          ),
+      decideCardDraft(
+        addition.conversationId,
+        addition.requestId,
+        accept ? { decision: 'created', draft: draftUnderMilestone(addition.draft, milestone) } : { decision: 'refused' },
+      ),
     onSuccess: () => refreshRefinement(queryClient, projectId, milestone.id),
   })
 }

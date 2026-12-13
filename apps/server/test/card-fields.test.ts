@@ -8,7 +8,7 @@ import Fastify from 'fastify'
 import multipart from '@fastify/multipart'
 import { asc, eq } from 'drizzle-orm'
 import { cardMoves, cards, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
-import { parseSubtasks, promoteSubtaskLine, syncPromotedSubtasks, toggleSubtask, type CardDto } from '@solera/protocol'
+import type { CardDto } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
 import { AttachmentStore } from '../src/attachments/store.js'
 import { advanceCardOnLaunch, createCard } from '../src/cards/create.js'
@@ -362,117 +362,13 @@ test('liens informatifs : « liée à » se lit des deux bouts, « doublon de »
   assert.equal(cleared.json().duplicateOf, null)
 })
 
-test('sous-tâches : cochées par leur rang, refusées quand la description a bougé', async (t) => {
+test('sous-tâches : plus de cases à cocher ni à promouvoir, les routes sont retirées', async (t) => {
   const { app, create } = await harness(t)
-  const description = [
-    '- [ ] Écrire la migration',
-    '- [x] Lire le document de décision',
-    '',
-    '```sh',
-    '- [ ] ceci est un exemple, pas une tâche',
-    '```',
-  ].join('\n')
-  const card = await create('Les champs de carte', description)
-
-  // Le bloc de code ne compte pas : le rendu ne lui met pas de case, et le n-ième clic
-  // doit tomber sur la n-ième ligne cochable.
-  assert.equal(parseSubtasks(description).length, 2)
-
-  const checked = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${card.id}/subtasks`,
-    payload: { index: 0, checked: true, label: 'Écrire la migration' },
-  })
-  assert.equal(checked.statusCode, 200, checked.body)
-  assert.match(checked.json().description, /- \[x\] Écrire la migration/)
-  assert.match(checked.json().description, /- \[ \] ceci est un exemple/, 'le bloc de code est intact')
-
-  const stale = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${card.id}/subtasks`,
-    payload: { index: 1, checked: false, label: 'Un libellé que personne n’a affiché' },
-  })
-  assert.equal(stale.statusCode, 409, 'une description changée fait refuser, pas deviner')
-
-  const absent = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${card.id}/subtasks`,
-    payload: { index: 9, checked: true, label: 'Rien' },
-  })
-  assert.equal(absent.statusCode, 409)
-
-  // Décocher repasse par le même chemin et ne retouche que le caractère entre crochets.
-  assert.equal(
-    toggleSubtask('  - [x] fait', 0, false),
-    '  - [ ] fait',
-  )
-})
-
-test('promouvoir une sous-tâche : une sœur, la ligne en #N, et sa case qui suit la fermeture de #N', async (t) => {
-  const { app, db, create } = await harness(t)
-  const parent = await create('Le jalon')
-  const origin = await create('La carte d’origine', '- [ ] Lire\n- [ ] Écrire le moteur')
-  await app.inject({ method: 'PATCH', url: `/api/cards/${origin.id}`, payload: { parentId: parent.id } })
-
-  const stale = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks/promote`,
-    payload: { index: 1, label: 'Un autre libellé' },
-  })
-  assert.equal(stale.statusCode, 409, stale.body)
-
-  const promoted = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks/promote`,
-    payload: { index: 1, label: 'Écrire le moteur' },
-  })
-  assert.equal(promoted.statusCode, 201, promoted.body)
-  const { card, created } = promoted.json() as { card: CardDto; created: CardDto }
-  assert.equal(created.title, 'Écrire le moteur')
-  assert.equal(created.parent?.id, parent.id)
-  assert.equal(card.description, `- [ ] Lire\n- [ ] #${created.number} Écrire le moteur`)
-  assert.deepEqual(card.blockedBy.map((link) => link.id), [created.id])
-  assert.equal(parseSubtasks(card.description)[1]?.card, created.number)
-
-  const again = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks/promote`,
-    payload: { index: 1, label: `#${created.number} Écrire le moteur` },
-  })
-  assert.equal(again.statusCode, 409)
-  const manual = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks`,
-    payload: { index: 1, checked: true, label: `#${created.number} Écrire le moteur` },
-  })
-  assert.equal(manual.statusCode, 409, 'la case d’une sous-tâche promue suit sa carte')
-
-  const description = () => db.select().from(cards).where(eq(cards.id, origin.id)).get()?.description
-  const move = async (column: string) => {
-    const response = await app.inject({ method: 'PATCH', url: `/api/cards/${created.id}`, payload: { column } })
-    assert.equal(response.statusCode, 200, response.body)
+  const card = await create('Les champs de carte', '- [ ] Une ligne restée du markdown')
+  for (const url of [`/api/cards/${card.id}/subtasks`, `/api/cards/${card.id}/subtasks/promote`]) {
+    const response = await app.inject({ method: 'POST', url, payload: { index: 0, checked: true, label: 'Une ligne restée du markdown' } })
+    assert.equal(response.statusCode, 404, url)
   }
-  await move('review')
-  assert.match(description() ?? '', /- \[ \] #\d+ Écrire/, '« à vérifier » n’est pas fini')
-  await move('done')
-  assert.match(description() ?? '', /- \[x\] #\d+ Écrire/)
-  await move('in_progress')
-  assert.match(description() ?? '', /- \[ \] #\d+ Écrire/, 'rouverte, la case se décoche')
-  await move('abandoned')
-  assert.match(description() ?? '', /- \[x\] #\d+ Écrire/, 'abandonnée compte comme fermée')
-
-  // Sans parente, la sœur n'en a pas non plus ; et une citation en prose ne bouge pas.
-  const alone = await create('Seule', '- [ ] Voir #1\n- [ ] #1 déjà là')
-  assert.equal(syncPromotedSubtasks(alone.description, 1, true), '- [ ] Voir #1\n- [x] #1 déjà là')
-  assert.equal(promoteSubtaskLine('  * [ ] Une ligne', 0, 7), '  * [ ] #7 Une ligne')
-  const solo = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${alone.id}/subtasks/promote`,
-    payload: { index: 0, label: 'Voir #1', title: 'Voir la une', blocks: false },
-  })
-  assert.equal(solo.statusCode, 201, solo.body)
-  assert.equal((solo.json() as { created: CardDto }).created.parent, null)
-  assert.equal((solo.json() as { created: CardDto }).created.title, 'Voir la une')
 })
 
 test('card_moves : le menu de la carte et le lancement d\'une session écrivent une ligne', async (t) => {

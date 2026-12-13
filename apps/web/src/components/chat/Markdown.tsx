@@ -1,6 +1,5 @@
 import { useContext, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useCardRefs } from '../../lib/card-refs'
-import { useTranslate } from '../../lib/i18n'
 import { openTab } from '../../lib/editor-tabs'
 import { FileLinkContext, useKnownFiles } from '../../lib/file-links'
 import { parseMarkdown } from '../../lib/markdown'
@@ -28,28 +27,12 @@ import { useSessionReferencePortals } from './SessionReference'
 export function Markdown({
   text,
   base,
-  onToggleTask,
-  onPromoteTask,
 }: {
   text: string
   base?: string
-  /**
-   * Rend les cases `- [ ]` cliquables et dit laquelle vient d'être cochée, par son
-   * rang dans le document. Absent partout sauf sur la description d'une carte : c'est
-   * le seul texte que l'interface sait réécrire.
-   */
-  onToggleTask?: (index: number, checked: boolean) => void
-  /**
-   * Offre sur chaque case ouverte un bouton « promouvoir en carte » (#71), et dit
-   * laquelle par son rang. Seulement avec `onToggleTask` : c'est le même texte réécrit.
-   */
-  onPromoteTask?: (index: number) => void
 }) {
-  const t = useTranslate()
   const conversationId = useContext(FileLinkContext)
   const [viewing, setViewing] = useState<{ src: string; name: string } | null>(null)
-  const tasks = onToggleTask ? ('interactive' as const) : undefined
-  const taskPromote = onToggleTask && onPromoteTask ? t('board.card.promote.action') : undefined
   // Les cartes du projet, quand l'écran en a un : leurs `#12` deviennent des liens.
   // Index partagés par tous les messages : construits une fois par réponse, pas par bulle.
   const { projectId, cards: cardsByNumber, numbers: cards } = useCardRefs()
@@ -66,14 +49,12 @@ export function Markdown({
       parseMarkdown(text, {
         scope: conversationId ?? undefined,
         base,
-        tasks,
-        taskPromote,
         cards,
         projectId,
         sessionIds,
         origin,
       }),
-    [text, conversationId, base, tasks, taskPromote, cards, projectId, sessionIds, origin],
+    [text, conversationId, base, cards, projectId, sessionIds, origin],
   )
   const known = useKnownFiles(found.candidates)
 
@@ -90,15 +71,13 @@ export function Markdown({
             knownFiles: known,
             scope: conversationId ?? undefined,
             base,
-            tasks,
-            taskPromote,
             cards,
             projectId,
             sessionIds,
             origin,
           }).segments
         : found.segments,
-    [linkable, text, known, conversationId, base, tasks, taskPromote, cards, projectId, sessionIds, origin, found.segments],
+    [linkable, text, known, conversationId, base, cards, projectId, sessionIds, origin, found.segments],
   )
   const sessionRefs = useSessionReferencePortals({ root, segments, sessions, loading: loadingSessions })
 
@@ -109,25 +88,6 @@ export function Markdown({
    * quel, il n'y a pas de composant React où accrocher un `onClick`.
    */
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
-    const promote = (event.target as HTMLElement).closest<HTMLElement>('[data-sg-promote]')
-    if (promote && onPromoteTask) {
-      event.preventDefault()
-      onPromoteTask(Number(promote.dataset.sgPromote))
-      return
-    }
-
-    const task = (event.target as HTMLElement).closest<HTMLInputElement>('[data-sg-task]')
-    if (task && onToggleTask) {
-      // La case ne bascule pas d'elle-même : son état vit dans la description, pas
-      // dans le DOM injecté, et la laisser se cocher avant la réponse afficherait un
-      // travail fait que le serveur peut encore refuser.
-      // `checked` porte déjà l'état visé : le navigateur bascule la case avant de
-      // livrer le clic, et c'est `preventDefault` qui l'en fait revenir.
-      event.preventDefault()
-      onToggleTask(Number(task.dataset.sgTask), task.checked)
-      return
-    }
-
     const target = (event.target as HTMLElement).closest<HTMLElement>('[data-sg-path]')
     const path = target?.dataset.sgPath
 

@@ -87,7 +87,7 @@ test('une réponse à une question qui n’est plus ouverte est écartée', () =
 /* ------------------------------------------------------------------ le brouillon, l'activité */
 
 test('le brouillon validé sur la page d’un jalon range ses cartes sous ce jalon', () => {
-  const draft = { parent: null, cards: [{ key: 'a', title: 'A', description: '', subtasks: [], after: [], blockedBy: [], related: [] }] }
+  const draft = { parent: null, cards: [{ key: 'a', title: 'A', description: '', after: [], blockedBy: [], related: [] }] }
   assert.deepEqual(draftUnderMilestone(draft, idea).parent, { kind: 'existing', card: { cardId: 'card-320', number: 320, title: 'Mode hors ligne' } })
   assert.deepEqual(draftUnderMilestone(draft, idea).cards, draft.cards)
 })

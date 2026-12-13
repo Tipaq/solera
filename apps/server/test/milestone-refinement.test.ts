@@ -137,8 +137,8 @@ async function harness(t: TestContext, as: 'owner' | 'stranger' = 'owner') {
 const DRAFT: CardDraft = {
   parent: { kind: 'existing', card: { cardId: 'milestone', number: 7, title: 'Carte 7' } },
   cards: [
-    { key: 'a', title: 'Le serveur', description: '', subtasks: [], after: [], blockedBy: [], related: [] },
-    { key: 'b', title: 'Le web', description: '', subtasks: ['La page'], after: ['a'], blockedBy: [], related: [] },
+    { key: 'a', title: 'Le serveur', description: '', after: [], blockedBy: [], related: [] },
+    { key: 'b', title: 'Le web', description: '', after: ['a'], blockedBy: [], related: [] },
   ],
 }
 
@@ -221,20 +221,15 @@ test('la consigne d’une session d’affinage de jalon cite le skill, le cap, l
   assert.doesNotMatch(splits, /questions d'abord/)
 })
 
-test('un ajout au jalon se range en sous-tâches d’une carte existante, ou en nouvelles cartes (#185)', async (t) => {
+test('un ajout au jalon se range en nouvelles cartes, plus en sous-tâches (#185, #450)', async (t) => {
   const h = await harness(t)
   h.card('milestone', 7)
   h.session('refine', 'milestone')
 
-  const granted = h.briefing('refine')
-  assert.match(granted, /Ajout au jalon/)
-  assert.match(granted, /`update_cards` avec `subtasks\.add` et `reason`/)
-  assert.match(granted, /`propose_cards`, `blocked_by`/)
-
-  // Sans le rangement de carte, l'outil n'est pas listé : la consigne ne le cite pas.
-  const denied = h.briefing('refine', false)
-  assert.match(denied, /Ajout au jalon/)
-  assert.doesNotMatch(denied, /subtasks\.add|update_cards/)
+  for (const briefing of [h.briefing('refine'), h.briefing('refine', false)]) {
+    assert.match(briefing, /Ajout au jalon : … » se range en nouvelles cartes \(`propose_cards`, `blocked_by`/)
+    assert.doesNotMatch(briefing, /subtasks|sous-tâche/)
+  }
 })
 
 test('sans cap, la consigne d’affinage ne parle pas de cap ; le découpage d’une enfant garde la consigne ordinaire', async (t) => {
@@ -288,7 +283,7 @@ test('le brouillon et le changement en attente de la session sont comptés ; tra
   h.session('stranger-split', 'sibling')
 
   const draft = h.request('refine', 'propose_cards', { cards: [{ title: 'A' }, { title: 'B' }, { title: 'C' }] })
-  const change = h.request('refine', 'request_card_change', { changes: [{ card: 9, reason: 'r', add_subtasks: ['x'] }] })
+  const change = h.request('refine', 'request_card_change', { changes: [{ card: 9, reason: 'r', column: 'done' }] })
   // Une demande que le daemon n'a pas encore traitée, ou d'une autre session, ne compte pas.
   h.request('refine', 'propose_cards', { cards: [{ title: 'Z' }] }, false)
   h.request('stranger-split', 'propose_cards', { cards: [{ title: 'Y' }] })
@@ -352,12 +347,8 @@ test('le changement de cartes en attente se lit hors du fil, avec ses lignes', a
   h.card('milestone', 7)
   h.card('child', 8, { parentId: 'milestone' })
   h.session('refine', 'milestone')
-  const requestId = h.request('refine', 'request_card_change', { changes: [{ card: 8, reason: 'Ranger', add_subtasks: ['Le tiroir'] }] })
-  // L'ajout au jalon rangé en sous-tâche (#185) se lit comme le reste de la ligne.
-  const line = {
-    cardId: 'child', number: 8, title: 'Carte 8', fromColumn: 'todo' as const, toColumn: 'in_progress' as const,
-    addSubtasks: ['Le tiroir'], reason: 'Ranger',
-  }
+  const requestId = h.request('refine', 'request_card_change', { changes: [{ card: 8, reason: 'Ranger', column: 'in_progress' }] })
+  const line = { cardId: 'child', number: 8, title: 'Carte 8', fromColumn: 'todo' as const, toColumn: 'in_progress' as const, reason: 'Ranger' }
   h.log.append('refine', { type: 'card_filing.requested', requestId, cards: [line] })
 
   const detail = await h.detail('milestone')

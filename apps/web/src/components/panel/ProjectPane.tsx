@@ -22,7 +22,6 @@ import { memo, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CARD_COLUMNS, type CardDto, type CardLinkDto } from '@solera/protocol'
 import {
-  Checkbox,
   Menu,
   MenuItem,
   PanelEmpty,
@@ -39,7 +38,7 @@ import {
 import { useLiveConversations } from '../../lib/activity'
 import { recentNotes } from '../../lib/card-sheet'
 import { isLate, isOpen, type StatusOf } from '../../lib/card-state'
-import { useCardNotes, useCardSubtasks, useCards, useCreateCard, useMoveCard } from '../../lib/cards'
+import { useCardNotes, useCards, useCreateCard, useMoveCard } from '../../lib/cards'
 import type { ChatItem } from '../../lib/chat-fold'
 import { useAllConversations, useAttachCard } from '../../lib/conversations'
 import { formatAge } from '../../lib/format'
@@ -502,47 +501,10 @@ function CurrentCard({ card, projectId, conversationId, statusOf, onOpen, fail }
         </div>
       </section>
 
-      <Subtasks card={card} projectId={projectId} fail={fail} />
       <Dependencies card={card} onOpen={onOpen} />
       <CardSessions card={card} projectId={projectId} statusOf={statusOf} />
       <Notes card={card} onOpen={() => onOpen(card.number)} />
     </>
-  )
-}
-
-/** Les cases de la description, cochables d'ici, avec leur barre. */
-function Subtasks({ card, projectId, fail }: { card: CardDto; projectId: string; fail: ReportFailure }) {
-  const t = useTranslate()
-  const { subtasks, done, check, pending } = useCardSubtasks(projectId, card)
-  if (subtasks.length === 0) return null
-  return (
-    <section aria-label={t('panel.project.subtasks')}>
-      <PanelGroup title={t('panel.project.subtasks')} aside={<span className="tabular-nums text-ink-faint">{done}/{subtasks.length}</span>} />
-      <div
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={subtasks.length}
-        aria-valuenow={done}
-        aria-label={t('panel.project.subtasks')}
-        className="mx-3 mb-1 h-1 overflow-hidden rounded-full bg-surface-high"
-      >
-        <div className="h-full rounded-full bg-positive transition-[width]" style={{ width: `${(done / subtasks.length) * 100}%` }} />
-      </div>
-      <ul>
-        {subtasks.map((task) => (
-          <li key={task.index}>
-            <Checkbox
-              checked={task.checked}
-              disabled={pending}
-              onCheckedChange={(checked) => check(task, checked, () => fail(t('panel.project.subtaskError')))}
-              className={cx('px-3 py-2 text-sm hover:bg-surface-high/50 pointer-coarse:py-3', task.checked ? 'text-ink-faint line-through' : 'text-ink')}
-            >
-              {task.label}
-            </Checkbox>
-          </li>
-        ))}
-      </ul>
-    </section>
   )
 }
 

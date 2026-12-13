@@ -28,10 +28,6 @@ import {
   cardRelationKindSchema,
   createCardBodySchema,
   createCardNoteBodySchema,
-  toggleSubtask,
-  toggleSubtaskBodySchema,
-  promoteSubtaskBodySchema,
-  parseSubtasks,
   updateCardBodySchema,
   type CardConversationDto,
   type CardDto,
@@ -44,7 +40,6 @@ import { createCard, syncCardReferences } from '../../cards/create.js'
 import { addCardBlock, removeCardBlock } from '../../cards/blocks.js'
 import { addCardNote } from '../../cards/notes.js'
 import { addCardRelation, removeCardRelation } from '../../cards/relations.js'
-import { promoteSubtask } from '../../cards/promote.js'
 import { recordCardMove } from '../../cards/moves.js'
 import { readRefinements } from '../../cards/refinement.js'
 import { queueIssueRefusal, toCardIssueDto } from '../../issues/links.js'
@@ -731,61 +726,6 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     removeCardRelation(ctx.db, { sourceId: id, targetId, kind: cardRelationKindSchema.parse(kind) })
 
     return readCard(id, card.projectId)
-  })
-
-  /**
-   * Coche ou décoche une sous-tâche, c'est-à-dire réécrit une ligne de la description.
-   *
-   * Une route à part plutôt qu'un `PATCH description` : le client n'envoie pas le texte
-   * entier, donc il n'écrase pas ce qu'une autre session vient d'écrire. Le serveur
-   * relit la description, vérifie que la n-ième case dit toujours ce que le clic
-   * visait, et ne retouche que le caractère entre crochets. Si les deux ne concordent
-   * plus, il refuse en 409 : la page affichée est périmée, et c'est elle qu'il faut
-   * recharger, pas la description qu'il faut deviner.
-   */
-  app.post('/api/cards/:id/subtasks', async (request) => {
-    const user = requireUser(request)
-    const { id } = request.params as { id: string }
-    const body = toggleSubtaskBodySchema.parse(request.body)
-    const { card } = loadCard(id, user.id)
-
-    const current = parseSubtasks(card.description)[body.index]
-    if (!current || current.label !== body.label.trim()) {
-      throw conflict('card_subtask_moved', 'The description changed since this list was shown.')
-    }
-    // Une sous-tâche promue suit sa carte (#71) : la cocher à la main la ferait mentir.
-    if (current.card !== null) {
-      throw conflict('card_subtask_promoted', 'This subtask follows card #{number}.', { number: current.card })
-    }
-    if (current.checked === body.checked) return readCard(id, card.projectId)
-
-    const description = toggleSubtask(card.description, body.index, body.checked)
-    if (description === null) {
-      throw conflict('card_subtask_moved', 'The description changed since this list was shown.')
-    }
-
-    ctx.db.update(cards).set({ description, updatedAt: Date.now() }).where(eq(cards.id, id)).run()
-    // Les références ne changent pas en cochant une case, mais la description est la
-    // source des backlinks : la resynchroniser ici garde un seul chemin d'écriture.
-    syncCardReferences(ctx.db, card, description)
-
-    return readCard(id, card.projectId)
-  })
-
-  /**
-   * Promeut une sous-tâche en carte (#71) : une sœur de celle-ci, et la ligne devient
-   * `- [ ] #N libellé`. Rend la carte d'origine, dont la description a changé ; la
-   * nouvelle se lit dans la ligne, et le board la montre au rechargement de sa liste.
-   */
-  app.post('/api/cards/:id/subtasks/promote', async (request, reply) => {
-    const user = requireUser(request)
-    const { id } = request.params as { id: string }
-    const body = promoteSubtaskBodySchema.parse(request.body)
-    const { card } = loadCard(id, user.id)
-
-    const created = promoteSubtask(ctx.db, card, body, { userId: user.id })
-
-    return reply.status(201).send({ card: readCard(id, card.projectId), created: readCard(created.id, card.projectId) })
   })
 }
 
