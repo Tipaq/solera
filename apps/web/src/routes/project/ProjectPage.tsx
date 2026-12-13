@@ -1,9 +1,12 @@
 import { Settings } from 'lucide-react'
+import { useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { IconButton } from '@solera/ui'
 import { HeaderBand } from '../../components/HeaderBand'
 import { HeaderTabs, PageTitle } from '../../components/page/PageHeader'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
+import { SessionsBrowser } from '../../components/sessions/SessionsBrowser'
+import { WorktreesBrowser } from '../../components/worktrees/WorktreesBrowser'
 import { useParamWriter } from '../../lib/address'
 import { projectKey } from '../../lib/card-tree'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
@@ -40,6 +43,11 @@ export function ProjectPage() {
   const writeParams = useParamWriter()
   const tab = tabOf(params.get('onglet'))
   const project = projects.find((entry) => entry.id === projectId)
+  // Les cartes terminées ou abandonnées : leurs arbres encore là sont orphelins de fait.
+  const closedCards = useMemo(
+    () => new Set([...tree.index.byKey.values()].flatMap((entry) => (entry.card && (entry.card.column === 'done' || entry.card.column === 'abandoned') ? [entry.card.id] : []))),
+    [tree.index],
+  )
   if (!project) return null
   const node = tree.index.byKey.get(projectKey(project.id)) ?? null
 
@@ -65,8 +73,16 @@ export function ProjectPage() {
             </IconButton>
           </span>
         </HeaderBand>
-        {/* Les Sessions et les Worktrees du projet viennent avec #457. */}
-        {tab === 'actions' ? <ProjectActionsPage /> : tab === 'cards' ? <CardsTab key={project.id} project={project} node={node} tree={tree} /> : null}
+        {/* Une remise à zéro par projet : recherche et filtres ne passent pas d'un projet à l'autre. */}
+        {tab === 'actions' ? (
+          <ProjectActionsPage />
+        ) : tab === 'sessions' ? (
+          <SessionsBrowser key={project.id} project={project} statusOf={tree.statusOf} />
+        ) : tab === 'worktrees' ? (
+          <WorktreesBrowser key={project.id} project={project} statusOf={tree.statusOf} closedCards={closedCards} />
+        ) : (
+          <CardsTab key={project.id} project={project} node={node} tree={tree} />
+        )}
       </div>
     </div>
   )

@@ -60,7 +60,8 @@ export function NewActionMenu({
             <Plus size={14} aria-hidden /> {t(button ?? 'panel.actions.new')} <ChevronDown size={13} className="-mr-1 text-ink-faint" aria-hidden />
           </button>
         ) : (
-          <Button size="sm" icon={<Plus size={14} />} aria-label={t(label)}>
+          // Le bouton de création commun (#352) : secondaire, petit, comme Nouvelle carte.
+          <Button size="sm" variant="secondary" icon={<Plus size={14} />} aria-label={t(label)}>
             {t(button ?? 'actionsTab.new.button')} <ChevronDown size={13} className="-mr-1" aria-hidden />
           </Button>
         )
