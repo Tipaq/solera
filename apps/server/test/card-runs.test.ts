@@ -241,7 +241,7 @@ test('jalon : les cartes prêtes partent dans la limite de la concurrence, depui
   assert.deepEqual(status(), { 11: 'working', 13: 'working', 15: 'queued', 12: 'waiting', 14: 'waiting' })
   assert.equal(sent.length, 2)
   assert.match(sent[0]!.text, /Prends en charge la carte #11/)
-  assert.match(sent[0]!.text, /jalon #10 « Jalon vite »/)
+  assert.match(sent[0]!.text, /étape de la carte #10 « Jalon vite »/)
   assert.equal(card(11).column, 'in_progress')
 
   // La branche du jalon est poussée, et l'arbre de la carte en part, sur sa propre branche.
@@ -251,7 +251,7 @@ test('jalon : les cartes prêtes partent dans la limite de la concurrence, depui
   assert.equal(tree.name, 'feat/11-carte-11')
   assert.equal(tree.baseRef, 'parent/10-jalon-vite')
   assert.equal(git(repo, 'rev-parse', 'feat/11-carte-11'), git(repo, 'rev-parse', 'parent/10-jalon-vite'))
-  assert.match(notes()[0]!, /Jalon lancé : 5 carte\(s\), 2 session\(s\)/)
+  assert.match(notes()[0]!, /Pilotage lancé : 5 étape\(s\), 2 session\(s\)/)
 
   // Un second tour ne relance rien.
   await cardRuns.sweep()
@@ -269,7 +269,7 @@ test('jalon : une carte bloquée libère sa place et n’arrête que celles qui 
   assert.deepEqual(status(), { 11: 'blocked', 13: 'working', 15: 'working', 12: 'waiting', 14: 'waiting' })
   assert.equal(sent.length, 3)
   assert.equal(pushed.length, 1)
-  assert.match(pushed[0]!.title, /carte #11 bloquée/)
+  assert.match(pushed[0]!.title, /étape #11 bloquée/)
   assert.ok(notes().some((note) => /Carte #11 bloquée : sa session est en erreur\. #12, #14 l'attend/.test(note)))
 
   // Prévenu une seule fois pour la même raison.
@@ -382,7 +382,7 @@ test('jalon : une carte déjà au travail est suivie sans être relancée, et le
   const run = db.select().from(cardRunsTable).get()!
   assert.equal(run.state, 'finished')
   assert.ok(run.endedAt)
-  assert.ok(notes().some((note) => note.startsWith('Jalon terminé')))
+  assert.ok(notes().some((note) => note.startsWith('Pilotage terminé')))
   assert.equal(db.select().from(cardRunCards).all().length, 5)
 })
 
@@ -406,7 +406,7 @@ test('jalon à la main : le tour ne lance rien, adopte une session ouverte aille
   await cardRuns.sweep()
   assert.equal(sent.length, 0, 'à la main, le pilotage ne lance rien')
   assert.deepEqual(status(), { 11: 'queued', 13: 'queued', 15: 'queued', 12: 'waiting', 14: 'waiting' })
-  assert.match(notes()[0]!, /Jalon lancé à la main/)
+  assert.match(notes()[0]!, /Pilotage lancé à la main/)
 
   openSession(13, 'ouverte')
   await cardRuns.sweep()
@@ -430,7 +430,7 @@ test('jalon : la bascule à la main ↔ autonome en cours de route', async (t) =
   await cardRuns.sweep()
   assert.equal(sent.length, 1, 'passé en autonome, le tour reprend les lancements')
   assert.equal(status()[11], 'working')
-  assert.ok(notes().some((note) => /^Jalon passé en autonome/.test(note)))
+  assert.ok(notes().some((note) => /^Pilotage passé en autonome/.test(note)))
 
   const manual = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'manual' })
   assert.equal(manual.mode, 'manual')
@@ -438,7 +438,7 @@ test('jalon : la bascule à la main ↔ autonome en cours de route', async (t) =
   await cardRuns.sweep()
   assert.equal(sent.length, 1, 'repassé à la main, plus aucun lancement')
   assert.equal(status()[13], 'queued')
-  assert.ok(notes().some((note) => /^Jalon repassé à la main/.test(note)))
+  assert.ok(notes().some((note) => /^Pilotage repassé à la main/.test(note)))
 
   // Le même mode ne laisse pas de note.
   const before = notes().length
@@ -463,7 +463,7 @@ test('jalon : le confinement se change en cours de route, revérifié, pour les 
   environments.assertAvailable = () => {}
   const confined = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true })
   assert.equal(confined.confined, true)
-  assert.ok(notes().some((note) => /^Les prochaines sessions du jalon seront confinées/.test(note)))
+  assert.ok(notes().some((note) => /^Les prochaines sessions du pilotage seront confinées/.test(note)))
   setColumn(11, 'done')
   await cardRuns.sweep()
   assert.equal(sessionOf(13)!.environmentConfined, true, 'la carte suivante part confinée')
@@ -632,7 +632,7 @@ test('jalon : passer en autonome pendant une pause ne lance rien avant la repris
   cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'auto' })
   await cardRuns.sweep()
   assert.equal(sent.length, 0)
-  assert.ok(notes().some((note) => note === 'Jalon passé en autonome : les lancements reprendront avec lui.'))
+  assert.ok(notes().some((note) => note === 'Pilotage passé en autonome : les lancements reprendront avec lui.'))
   cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' })
   await cardRuns.sweep()
   assert.equal(sent.length, 3)

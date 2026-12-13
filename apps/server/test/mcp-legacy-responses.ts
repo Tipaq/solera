@@ -90,7 +90,19 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card'])
+const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session'])
+
+/**
+ * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
+ * le nombre de sessions de chaque étape dans `read_card`. Appliqué au texte de l'ancien
+ * serveur avant de comparer.
+ */
+const REWORDED_TEXT: [RegExp, string][] = [
+  [/<- celle de cette conversation/g, '<- celle de cette session'],
+  [/\[cette conversation, /g, '[cette session, '],
+  [/(Enfants \(la colonne de cette carte se déduit de la leur\) :\n- #1 \[en cours\] Carte 1)\n/g, '$1, 3 session(s)\n'],
+]
+const reworded = (text: string) => REWORDED_TEXT.reduce((acc, [from, to]) => acc.replace(from, to), text)
 
 export const ported = (mode: 'session' | 'global') =>
   new Set(MCP_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode && !CARDS.has(tool.name)).map((tool) => tool.name))
@@ -245,7 +257,7 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
 export async function sameCall(side: Side, name: string, args: object) {
   const legacy = await side.legacy.call(name, args)
   const served = await side.served.call(name, args)
-  assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, legacy, `${name} ${JSON.stringify(args)}`)
+  assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, { ...legacy, text: reworded(legacy.text) }, `${name} ${JSON.stringify(args)}`)
   return masked(served)
 }
 

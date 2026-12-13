@@ -67,7 +67,7 @@ const BLOCK_WORDS: Record<CardRunBlockReason, string> = {
   interrupted: 'sa session a été interrompue',
   idle: 'sa session est au repos sans PR à fusionner',
   escalated: 'sa revue a atteint son plafond de tours, et tu tranches',
-  merge_failed: 'sa fusion dans la branche du jalon a échoué',
+  merge_failed: 'sa fusion dans la branche de la carte mère a échoué',
   review_closed: 'sa revue est close sans fusion',
 }
 
@@ -233,8 +233,8 @@ export class CardRuns {
       parent.id,
       userId,
       body.mode === 'auto'
-        ? `Jalon lancé : ${taken.length} carte(s), ${body.concurrency} session(s) en parallèle au plus${confined}. Les cartes se fusionnent dans \`${plan.branch}\`.`
-        : `Jalon lancé à la main : ${taken.length} carte(s) suivie(s), lancées une à une${confined}. Les cartes se fusionnent dans \`${plan.branch}\`.`,
+        ? `Pilotage lancé : ${taken.length} étape(s), ${body.concurrency} session(s) en parallèle au plus${confined}. Les étapes se fusionnent dans \`${plan.branch}\`.`
+        : `Pilotage lancé à la main : ${taken.length} étape(s) suivie(s), lancées une à une${confined}. Les étapes se fusionnent dans \`${plan.branch}\`.`,
     )
     // Le premier tour sans attendre : l'aperçu promettait des départs immédiats.
     void this.sweep()
@@ -300,7 +300,7 @@ export class CardRuns {
     if (body.state !== undefined && body.state !== run.state) {
       patch.state = body.state
       if (body.state === 'stopped') patch.endedAt = now
-      const words = { running: 'Jalon repris.', paused: 'Jalon en pause : plus aucun lancement, les sessions en cours continuent.', stopped: 'Jalon arrêté : les cartes qui attendaient ne partiront pas, les sessions en cours continuent.' }
+      const words = { running: 'Pilotage repris.', paused: 'Pilotage en pause : plus aucun lancement, les sessions en cours continuent.', stopped: 'Pilotage arrêté : les étapes qui attendaient ne partiront pas, les sessions en cours continuent.' }
       this.note(run.cardId, userId, words[body.state])
     }
     if (body.mode !== undefined && body.mode !== run.mode) {
@@ -309,10 +309,10 @@ export class CardRuns {
         run.cardId,
         userId,
         body.mode === 'manual'
-          ? 'Jalon repassé à la main : plus aucun lancement, les sessions en cours continuent.'
+          ? 'Pilotage repassé à la main : plus aucun lancement, les sessions en cours continuent.'
           : (patch.state ?? run.state) === 'paused'
-            ? 'Jalon passé en autonome : les lancements reprendront avec lui.'
-            : `Jalon passé en autonome : Solera lance les cartes prêtes, ${patch.concurrency ?? run.concurrency} session(s) en parallèle au plus.`,
+            ? 'Pilotage passé en autonome : les lancements reprendront avec lui.'
+            : `Pilotage passé en autonome : Solera lance les étapes prêtes, ${patch.concurrency ?? run.concurrency} session(s) en parallèle au plus.`,
       )
     }
     if (environment) {
@@ -322,8 +322,8 @@ export class CardRuns {
         run.cardId,
         userId,
         body.confined === null || body.confined === undefined
-          ? `Les prochaines sessions du jalon suivront le réglage du projet : ${how}.`
-          : `Les prochaines sessions du jalon seront ${how}.`,
+          ? `Les prochaines sessions du pilotage suivront le réglage du projet : ${how}.`
+          : `Les prochaines sessions du pilotage seront ${how}.`,
       )
     }
     this.ctx.db.update(cardRuns).set(patch).where(eq(cardRuns.id, run.id)).run()
@@ -456,7 +456,7 @@ export class CardRuns {
     const statuses = [...facts.derived.values()].map((entry) => entry.status)
     if (statuses.every((status) => status === 'done' || status === 'abandoned')) {
       this.ctx.db.update(cardRuns).set({ state: 'finished', endedAt: now, updatedAt: now }).where(eq(cardRuns.id, run.id)).run()
-      this.note(run.cardId, null, 'Jalon terminé : toutes ses cartes sont closes. Solera ouvre la PR de sa branche vers la branche par défaut.')
+      this.note(run.cardId, null, 'Pilotage terminé : toutes les étapes sont closes. Solera ouvre la PR de sa branche vers la branche par défaut.')
       return
     }
     // À la main, une personne lance : le tour adopte, suit et termine, sans rien lancer.
@@ -535,7 +535,7 @@ export class CardRuns {
       const reason = errorMessage(err)
       this.ctx.db.update(cardRunCards).set({ launch: 'failed', error: reason, updatedAt: Date.now() }).where(where).run()
       this.note(run.cardId, null, `La carte #${card.number} n'a pas pu être lancée : ${reason}`)
-      this.note(card.id, null, `Session non lancée par le jalon : ${reason}`)
+      this.note(card.id, null, `Session non lancée par le pilotage : ${reason}`)
       await this.notify(facts, card, `n'a pas pu être lancée : ${reason}`)
       this.logger?.warn({ err, card: card.id }, 'carte de jalon non lancee')
       return reason
@@ -600,7 +600,7 @@ export class CardRuns {
       ?.dispatch(facts.run.startedBy, {
         kind: 'decision',
         push: {
-          title: `Jalon #${facts.parent.number} : carte #${card.number} bloquée`,
+          title: `#${facts.parent.number} : étape #${card.number} bloquée`,
           body: `${card.title} : ${what}`,
           url: conversationId ? `/p/${facts.project.id}/c/${conversationId}` : `/p/${facts.project.id}/board`,
           tag: `card-run-${facts.run.id}-${card.id}`,
@@ -795,15 +795,16 @@ function exclusionOf(child: CardRow): CardRunExcludedReason | null {
 }
 
 /**
- * Le premier message d'une carte lancée par son jalon : la phrase du board, puis ce
- * que la session ne peut pas deviner. La livraison (PR vers la branche du jalon, revue,
- * fusion) est dans son briefing, comme pour toute carte enfant.
+ * Le premier message d'une étape lancée par le pilotage de sa carte mère : la phrase du
+ * board, puis ce que la session ne peut pas deviner. La livraison (PR vers la branche de
+ * la mère, revue, fusion) est dans son briefing, comme pour toute carte enfant ; ses
+ * propres étapes, s'il y en a, aussi (`agents/overview.ts`).
  */
 export function mission(card: CardRow, parent: CardRow, base: string): string {
   return [
     `Prends en charge la carte #${card.number} de ce projet.`,
     '',
-    `Elle fait partie du jalon #${parent.number} « ${parent.title} », lancé par l'utilisateur : Solera en fait partir les cartes en parallèle, chacune dans son worktree, dans l'ordre de leurs liens « bloque ». Ton arbre part de \`${base}\`, qui contient déjà le travail des cartes qui bloquaient celle-ci ; d'autres sessions travaillent en même temps sur leurs propres branches.`,
-    "Si quelque chose t'empêche d'avancer, dis-le et attends : seules les cartes qui dépendent de la tienne attendront avec toi.",
+    `C'est une étape de la carte #${parent.number} « ${parent.title} », dont l'utilisateur a lancé le pilotage : Solera en fait partir les étapes en parallèle, chacune dans son worktree, dans l'ordre de leurs liens « bloque ». Ton arbre part de \`${base}\`, qui contient déjà le travail des étapes qui bloquaient celle-ci ; d'autres sessions travaillent en même temps sur leurs propres branches.`,
+    "Si quelque chose t'empêche d'avancer, dis-le et attends : seules les étapes qui dépendent de la tienne attendront avec toi.",
   ].join('\n')
 }

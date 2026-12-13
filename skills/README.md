@@ -7,8 +7,8 @@ version, et en installe le contenu dans sa bibliothèque globale au premier dém
 ## Ce qui a sa place ici
 
 Un skill **écrit pour Solera** : il s'appuie sur ses outils MCP (`read_card`,
-`propose_cards`…) ou sur son déroulé (board, jalons, sessions), et n'a pas de sens
-ailleurs. Exemples : `ranger-une-idee`, `affiner-un-jalon`.
+`propose_cards`…) ou sur son déroulé (board, cartes et étapes, sessions), et n'a pas de
+sens ailleurs. Exemples : `file-idea`, `prepare-card`.
 
 Un skill d'un autre auteur reste hors du dépôt, même s'il sert tous les jours dans la
 bibliothèque de Tim (Matt Pocock, Humanlayer…) : le dépôt est public et ces skills ne
@@ -27,3 +27,13 @@ sa place non plus : sa source naturelle est ailleurs.
 
 Le format est celui de tout skill de la bibliothèque : un dossier par skill, un
 `SKILL.md` dont le `name` est celui du dossier. Côté Claude, il s'appelle `/solera:<nom>`.
+Les noms sont en anglais ; le contenu peut rester en français.
+
+## Renommer un skill
+
+Une instance qui a déjà installé l'ancien nom ne le verrait pas changer : l'installation
+d'office ne se fait qu'une fois. `RENAMED_SOLERA_SKILLS`
+(`apps/server/src/skill-library/solera-skills.ts`) garde donc chaque ancien nom avec le
+nouveau. Au démarrage, un skill installé depuis cette source sous l'ancien nom est
+remplacé par le nouveau, désactivé s'il l'était. Un skill homonyme écrit par
+l'utilisateur n'est pas touché.

@@ -112,7 +112,7 @@ export function RefinementPanel({ projectId, entry }: { projectId: string; entry
 
       {state === 'none' ? (
         <p className="text-sm text-ink-faint">
-          {t('milestone.refine.introBefore')} <code className="text-xs">/affiner-un-jalon</code>
+          {t('milestone.refine.introBefore')} <code className="text-xs">/prepare-card</code>
           {t('milestone.refine.introAfter')}
         </p>
       ) : state === 'done' && !draft ? (

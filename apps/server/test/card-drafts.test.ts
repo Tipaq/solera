@@ -122,7 +122,7 @@ test('rien n’est créé au dépôt ; le clic crée le jalon, ses enfants, leur
   const neighbour = card('Une carte voisine')
 
   const { id, text, isError } = await propose({
-    milestone: { title: 'Découper en cartes', description: 'La cible.' },
+    new_parent: { title: 'Découper en cartes', description: 'La cible.' },
     cards: [
       { key: 'api', title: 'Le protocole', description: 'Le schéma.', blocked_by: [existing.number] },
       { key: 'ui', title: 'Le bloc éditable', after: ['api'], related: [neighbour.number] },

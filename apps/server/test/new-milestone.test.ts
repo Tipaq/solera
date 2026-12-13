@@ -68,14 +68,14 @@ test("« Affiner » mène au brouillon de découpage du jalon, le brief et ses p
   assert.equal(url.searchParams.get('mode'), null)
   assert.equal(
     url.searchParams.get('prompt'),
-    `/affiner-un-jalon #42\n\n${BRIEF.trim()}\n\nCartes jointes : #7 (à inclure dans le jalon), #9 (référence)\n\nLiens :\n- https://a.fr`,
+    `/prepare-card #42\n\n${BRIEF.trim()}\n\nCartes jointes : #7 (à inclure comme étape), #9 (référence)\n\nLiens :\n- https://a.fr`,
   )
 })
 
 test('« Découper directement » demande le mode direct', () => {
   const url = new URL(milestoneSessionHref(PROJECT, { id: 'c42', number: 42, refinement: null }, 'split', { brief: 'Brief' }), 'http://solera')
   assert.equal(url.searchParams.get('mode'), 'direct')
-  assert.equal(url.searchParams.get('prompt'), '/affiner-un-jalon #42 --decouper\n\nBrief')
+  assert.equal(url.searchParams.get('prompt'), '/prepare-card #42 --split\n\nBrief')
 })
 
 test("une session d'affinage qui existe déjà s'ouvre à la place du brouillon", () => {

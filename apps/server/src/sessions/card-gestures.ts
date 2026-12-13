@@ -16,7 +16,7 @@ import {
 import { addCardBlock } from '../cards/blocks.js'
 import { addCardNote } from '../cards/notes.js'
 import { addCardRelation, duplicateOf, removeCardRelation } from '../cards/relations.js'
-import { createCard, syncCardReferences } from '../cards/create.js'
+import { createCard, syncCardReferences, writeCardReferences } from '../cards/create.js'
 import { recordCardMove } from '../cards/moves.js'
 import { HttpError } from '../http/errors.js'
 import { clip } from '../text.js'
@@ -221,6 +221,59 @@ export function appendOwnDescription(
   rewriteDescription(db, card, description, `Description complétée, section « Précisions » :\n\n> ${excerpt.replace(/\n/g, '\n> ')}`, requester.id)
   syncCardReferences(db, card, description)
   return `Précision ajoutée en fin de description de #${card.number} « ${card.title} », section « Précisions ». Une note sur la carte le dit.`
+}
+
+/**
+ * Le titre et la description de sa carte une fois réécrits, ou un refus. Sans écrire :
+ * `update_cards` s'en sert pour tout valider avant son premier geste.
+ *
+ * Seulement tant que la carte est « à préciser » (#453) : c'est le temps où on la
+ * prépare avec l'utilisateur, et son texte est encore un brouillon. Ensuite, il est la
+ * consigne d'une personne, et une session ne fait plus que le compléter.
+ */
+export function planRewrite(
+  card: Pick<CardRow, 'number' | 'title' | 'description' | 'column' | 'toClarifySince'>,
+  payload: Record<string, unknown>,
+): { title: string; description: string } {
+  if (card.column !== 'todo' || card.toClarifySince === null) {
+    throw new Refusal(
+      `Le titre et la description de #${card.number} ne se réécrivent que tant qu'elle est « à préciser », le temps de la préparer. Complète-la plutôt avec \`append_description\`.`,
+    )
+  }
+  const title = typeof payload.title === 'string' ? payload.title.trim() : card.title
+  const description = typeof payload.description === 'string' ? payload.description.trim() : card.description
+  if (!title) throw new Refusal('Le titre ne peut pas être vide.')
+  if (title.length > TITLE_MAX) throw new Refusal(`Titre trop long (${TITLE_MAX} caractères au plus).`)
+  if (description.length > DESCRIPTION_MAX) throw new Refusal('Description trop longue (20 000 caractères au plus).')
+  return { title, description }
+}
+
+/**
+ * Réécrit le titre et la description de sa carte pendant sa préparation. L'ancien texte
+ * reste dans la note, qui en est l'historique.
+ */
+export function rewriteOwnCard(db: Db, requester: ConversationRow, projectId: string, payload: Record<string, unknown>): string {
+  const card = ownCard(db, requester, projectId)
+  const { title, description } = planRewrite(card, payload)
+  if (title === card.title && description === card.description) return `Rien à réécrire : #${card.number} dit déjà cela.`
+  const before = [
+    title !== card.title ? `Ancien titre : « ${card.title} »` : null,
+    description !== card.description ? `Ancienne description :\n\n> ${clip(card.description || '(vide)', 4000).replace(/\n/g, '\n> ')}` : null,
+  ].filter((part) => part !== null)
+  writeTransaction(db, (tx) => {
+    const at = Date.now()
+    const written = tx
+      .update(cards)
+      .set({ title, description, updatedAt: at })
+      .where(and(eq(cards.id, card.id), eq(cards.title, card.title), eq(cards.description, card.description)))
+      .run()
+    if (written.changes === 0) {
+      throw new Refusal(`#${card.number} vient de changer. Relis-la avec read_card, puis recommence.`)
+    }
+    noteFrom(tx, card.id, requester.id, `Carte réécrite pendant sa préparation.\n\n${before.join('\n\n')}`, at)
+    writeCardReferences(tx, card, description)
+  })
+  return `#${card.number} réécrite${title !== card.title ? ` : « ${title} »` : ''}. L'ancien texte est dans la note laissée sur la carte.`
 }
 
 /**

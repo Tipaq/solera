@@ -847,6 +847,8 @@ export const agentRequests = sqliteTable(
         // Les autres gestes qu'un agent fait seul sur sa carte (#66) : ils s'ajoutent ou
         // se reprennent, et ne défont le choix de personne.
         'append_card_description',
+        // Réécrire titre et description de sa carte tant qu'elle est « à préciser » (#453).
+        'rewrite_card',
         'link_card',
         // Ranger, jusqu'à « terminé », une étape de sa carte que personne d'autre ne traite :
         // une sous-carte sans session à elle, que la session mère a faite elle-même (#451).

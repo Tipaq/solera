@@ -1,6 +1,6 @@
 ---
-name: ranger-une-idee
-description: "Range une idée de l'utilisateur sur le board du projet : petite tâche, ajout à un jalon existant, nouveau jalon, ou questions d'abord. Use when the user's message starts with « idée : » (or /ranger-une-idee), or when they mention in passing a piece of work outside this conversation's subject."
+name: file-idea
+description: "Range une idée de l'utilisateur sur le board du projet : petite tâche, étape d'une carte existante, nouvelle carte avec ses étapes, ou questions d'abord. Use when the user's message starts with « idée : » (or /file-idea), or when they mention in passing a piece of work outside this conversation's subject."
 ---
 
 # Ranger une idée
@@ -28,12 +28,12 @@ Hors d'un projet (fil libre), il n'y a pas de board : dis-le en une ligne et arr
 
 ## 2. Situer l'idée
 
-1. `list_cards`, puis `read_card` sur chaque carte dont le titre touche au sujet. Un
-   **jalon** est une carte qui a des enfants ; lis ceux qui sont ouverts.
+1. `list_cards`, puis `read_card` sur chaque carte dont le titre touche au sujet. Une
+   carte qui a des enfants les liste : ce sont ses étapes. Lis celles qui sont ouvertes.
 2. Lis le code concerné si la taille du travail en dépend.
 
-**Fini quand** tu sais, pour chaque carte et chaque jalon ouverts proches, s'ils
-couvrent déjà l'idée, l'accueilleraient, ou n'ont rien à voir.
+**Fini quand** tu sais, pour chaque carte ouverte proche, si elle couvre déjà l'idée,
+l'accueillerait comme étape, ou n'a rien à voir.
 
 ## 3. Classer
 
@@ -43,12 +43,12 @@ Une seule des cinq formes :
 | --- | --- |
 | **Déjà là** | une carte ouverte demande déjà la même chose |
 | **Petite tâche** | une session, une PR, pas de dépendance à poser |
-| **Ajout à un jalon** | elle sert la cible d'un jalon ouvert, qu'elle soit petite ou non |
-| **Nouveau jalon** | plusieurs PR, ou des étapes qui dépendent les unes des autres, sans jalon qui l'accueille |
+| **Étape d'une carte** | elle sert la cible d'une carte ouverte, qu'elle soit petite ou non |
+| **Carte avec étapes** | plusieurs PR, ou des étapes qui dépendent les unes des autres, sans carte qui l'accueille |
 | **Trop flou** | tu ne saurais pas écrire le titre d'une carte sans deviner |
 
-Dans le doute entre *petite tâche* et *nouveau jalon*, prends la petite tâche : une carte
-qui grossit se découpe plus tard, un jalon vide ne sert à rien.
+Dans le doute entre *petite tâche* et *carte avec étapes*, prends la petite tâche : une
+carte qui grossit se découpe plus tard, et `prepare-card` est fait pour ça.
 
 ## 4. Proposer
 
@@ -58,10 +58,10 @@ corriger d'un mot : « Petite tâche : une PR suffit, rien ne la bloque. »
 - **Déjà là** — cite la carte (`#N`) et ce qui la distingue de l'idée, s'il y a
   quelque chose. Demande s'il faut la compléter ; ne crée rien.
 - **Petite tâche** — `propose_cards` avec une carte, `parent: 0`.
-- **Ajout à un jalon** — `propose_cards` avec `parent: <le jalon>`, et `blocked_by`
-  vers les cartes du jalon dont elle a besoin.
-- **Nouveau jalon** — si la cible, le périmètre et ce qui est hors champ sont clairs,
-  `propose_cards` avec `milestone` et ses cartes, reliées par `after`. Sinon, pose
+- **Étape d'une carte** — `propose_cards` avec `parent: <la carte>`, et `blocked_by`
+  vers ses autres étapes dont elle a besoin.
+- **Carte avec étapes** — si la cible, le périmètre et ce qui est hors champ sont clairs,
+  `propose_cards` avec `new_parent` et ses étapes, reliées par `after`. Sinon, pose
   d'abord **deux à quatre questions** (la cible, ce qui est hors champ, l'ordre,
   l'échéance s'il en a une), puis propose.
 - **Trop flou** — une à trois questions, pas de brouillon.
@@ -70,7 +70,7 @@ Toujours `propose_cards`, jamais `create_card` : c'est son clic qui crée. Les
 descriptions se lisent sans ce fil. Cite les cartes proches dans `related`. Pas
 d'échéance qu'il n'a pas donnée.
 
-S'il corrige la forme (« non, c'est un jalon », « mets-la dans #909 »), redépose un
+S'il corrige la forme (« non, il faut des étapes », « mets-la dans #909 »), redépose un
 brouillon **entier** dans la nouvelle forme.
 
 **Fini quand** un brouillon attend son clic, ou que tes questions sont posées, ou que
@@ -79,8 +79,8 @@ tu as montré la carte qui existait déjà.
 ## 5. Revenir au sujet
 
 Quand le message de validation arrive avec les numéros, réponds en une ligne
-(« Rangée en #142, sous le jalon #901. ») et reprends le travail de la conversation là
+(« Rangée en #142, étape de #901. ») et reprends le travail de la conversation là
 où il était.
 
-Ne lance pas de session et ne lance pas de jalon : ranger n'est pas exécuter. S'il veut
+Ne lance ni session ni pilotage : ranger n'est pas exécuter. S'il veut
 que ça parte, il le dira.

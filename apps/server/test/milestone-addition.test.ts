@@ -14,23 +14,23 @@ const { additionHref, additionPrompt, proposedAdditions } = await import('../../
 test('à la session qui vit, l’ajout part tel quel, ses liens à la suite', () => {
   assert.equal(
     additionPrompt({ number: 370, text: '  Gérer les pièces jointes hors ligne (#156)\n', links: ['https://github.com/Tipaq/solera/pull/212'], session: true }),
-    'Ajout au jalon : Gérer les pièces jointes hors ligne (#156)\n\nLiens :\n- https://github.com/Tipaq/solera/pull/212',
+    'Ajout à la carte : Gérer les pièces jointes hors ligne (#156)\n\nLiens :\n- https://github.com/Tipaq/solera/pull/212',
   )
 })
 
 test('sans session, il invoque le skill sur le jalon et nomme les fichiers joints au jalon', () => {
   assert.equal(
     additionPrompt({ number: 370, text: 'Une file d’envoi', files: ['maquette.png', 'notes.pdf'], session: false }),
-    '/affiner-un-jalon #370\n\nAjout au jalon : Une file d’envoi\n\nFichiers joints au jalon : maquette.png, notes.pdf',
+    '/prepare-card #370\n\nAjout à la carte : Une file d’envoi\n\nFichiers joints à la carte : maquette.png, notes.pdf',
   )
 })
 
 test('sans session, l’ajout ouvre un brouillon de découpage du jalon, pré-rempli', () => {
-  const url = new URL(additionHref('p1', 'card-370', 'Ajout au jalon : x'), 'http://solera')
+  const url = new URL(additionHref('p1', 'card-370', 'Ajout à la carte : x'), 'http://solera')
   assert.equal(url.pathname, '/p/p1/c/new')
   assert.equal(url.searchParams.get('split'), 'card-370')
   assert.equal(url.searchParams.get('mode'), null)
-  assert.equal(url.searchParams.get('prompt'), 'Ajout au jalon : x')
+  assert.equal(url.searchParams.get('prompt'), 'Ajout à la carte : x')
 })
 
 /* ------------------------------------------------------------------ la proposition */

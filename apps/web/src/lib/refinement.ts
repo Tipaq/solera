@@ -15,8 +15,8 @@ import { newSessionHref } from './hrefs'
 
 /**
  * Le premier message d'une session d'affinage (#184) : il invoque le skill
- * `affiner-un-jalon` sur le jalon, `--decouper` pour un découpage direct, puis le brief et
- * ses pièces jointes — les cartes citées, à inclure dans le jalon ou en référence, et les
+ * `prepare-card` sur le jalon, `--split` pour un découpage direct, puis le brief et
+ * ses pièces jointes — les cartes citées, à inclure comme étapes ou en référence, et les
  * liens. Les fichiers partent à part, en pièces jointes du message.
  *
  * Écrit pour l'agent et non traduit : c'est la ligne d'appel du skill, que l'utilisateur
@@ -35,11 +35,11 @@ export function refinePrompt({
   cards?: { number: number; include: boolean }[]
   links?: string[]
 }): string {
-  const parts = [`/affiner-un-jalon #${number}${mode === 'direct' ? ' --decouper' : ''}`]
+  const parts = [`/prepare-card #${number}${mode === 'direct' ? ' --split' : ''}`]
   if (brief.trim()) parts.push(brief.trim())
   if (cards.length > 0) {
     parts.push(
-      `Cartes jointes : ${cards.map((card) => `#${card.number}${card.include ? ' (à inclure dans le jalon)' : ' (référence)'}`).join(', ')}`,
+      `Cartes jointes : ${cards.map((card) => `#${card.number}${card.include ? ' (à inclure comme étape)' : ' (référence)'}`).join(', ')}`,
     )
   }
   if (links.length > 0) parts.push(`Liens :\n${links.map((link) => `- ${link}`).join('\n')}`)
@@ -138,7 +138,7 @@ export function activityTool(activity: RefinementActivityDto): ToolItem {
 
 /**
  * Le message d'un ajout au jalon (#196, ADD-4), écrit pour l'agent et non traduit comme
- * `refinePrompt` : « Ajout au jalon : … » est ce que le skill reconnaît. À la session qui
+ * `refinePrompt` : « Ajout à la carte : … » est ce que le skill reconnaît. À la session qui
  * vit, l'ajout part seul, ses fichiers en pièces jointes du message ; sans session, il
  * invoque d'abord le skill sur le jalon, et nomme les fichiers joints au jalon.
  */
@@ -155,10 +155,10 @@ export function additionPrompt({
   files?: string[]
   session: boolean
 }): string {
-  const parts = session ? [] : [`/affiner-un-jalon #${number}`]
-  parts.push(`Ajout au jalon : ${text.trim()}`)
+  const parts = session ? [] : [`/prepare-card #${number}`]
+  parts.push(`Ajout à la carte : ${text.trim()}`)
   if (links.length > 0) parts.push(`Liens :\n${links.map((link) => `- ${link}`).join('\n')}`)
-  if (files.length > 0 && !session) parts.push(`Fichiers joints au jalon : ${files.join(', ')}`)
+  if (files.length > 0 && !session) parts.push(`Fichiers joints à la carte : ${files.join(', ')}`)
   return parts.join('\n\n')
 }
 

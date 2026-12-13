@@ -183,14 +183,14 @@ test('une session split sans mode part « questions d’abord » ; une autre n�
 })
 
 test('le premier message invoque le skill avec le numéro, le drapeau de découpage direct et le brief', () => {
-  assert.equal(refinePrompt({ number: 7, mode: 'questions', brief: '' }), '/affiner-un-jalon #7')
-  assert.equal(refinePrompt({ number: 7, mode: 'direct', brief: '  Le brief.  ' }), '/affiner-un-jalon #7 --decouper\n\nLe brief.')
+  assert.equal(refinePrompt({ number: 7, mode: 'questions', brief: '' }), '/prepare-card #7')
+  assert.equal(refinePrompt({ number: 7, mode: 'direct', brief: '  Le brief.  ' }), '/prepare-card #7 --split\n\nLe brief.')
   assert.equal(
     refinePrompt({
       number: 7, mode: 'questions', brief: 'Le brief.',
       cards: [{ number: 12, include: true }, { number: 13, include: false }], links: ['https://example.com/pr/1'],
     }),
-    '/affiner-un-jalon #7\n\nLe brief.\n\nCartes jointes : #12 (à inclure dans le jalon), #13 (référence)\n\nLiens :\n- https://example.com/pr/1',
+    '/prepare-card #7\n\nLe brief.\n\nCartes jointes : #12 (à inclure comme étape), #13 (référence)\n\nLiens :\n- https://example.com/pr/1',
   )
 })
 
@@ -204,7 +204,7 @@ test('la consigne d’une session d’affinage de jalon cite le skill, le cap, l
   h.session('splits', 'milestone', { splitMode: 'direct' })
 
   const asks = h.briefing('asks')
-  assert.match(asks, /affiner-un-jalon/)
+  assert.match(asks, /prepare-card/)
   assert.match(asks, /#7 « Carte 7 »/)
   assert.match(asks, /Livrer la page projet v2 avant décembre\./)
   assert.match(asks, /outil de question/)
@@ -227,7 +227,7 @@ test('un ajout au jalon se range en nouvelles cartes, plus en sous-tâches (#185
   h.session('refine', 'milestone')
 
   for (const briefing of [h.briefing('refine'), h.briefing('refine', false)]) {
-    assert.match(briefing, /Ajout au jalon : … » se range en nouvelles cartes \(`propose_cards`, `blocked_by`/)
+    assert.match(briefing, /Ajout à la carte : … » se range en nouvelles étapes \(`propose_cards`, `blocked_by`/)
     assert.doesNotMatch(briefing, /subtasks|sous-tâche/)
   }
 })
@@ -242,7 +242,7 @@ test('sans cap, la consigne d’affinage ne parle pas de cap ; le découpage d�
   assert.doesNotMatch(h.briefing('refine'), /[Cc]ap du projet/)
   const split = h.briefing('split')
   assert.match(split, /découper un chantier en cartes/)
-  assert.doesNotMatch(split, /affiner-un-jalon/)
+  assert.doesNotMatch(split, /prepare-card/)
 })
 
 // --- CardDto.refinement ---------------------------------------------------------------

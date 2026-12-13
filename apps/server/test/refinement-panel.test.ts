@@ -32,13 +32,13 @@ test('sans session, « Affiner » ouvre un brouillon de découpage pré-rempli',
   assert.equal(url.searchParams.get('split'), 'card-320')
   // Le mode par défaut ne s'écrit pas : `questions` est celui du serveur.
   assert.equal(url.searchParams.get('mode'), null)
-  assert.equal(url.searchParams.get('prompt'), '/affiner-un-jalon #320\n\nMode hors ligne\n\nLire et écrire sans réseau.')
+  assert.equal(url.searchParams.get('prompt'), '/prepare-card #320\n\nMode hors ligne\n\nLire et écrire sans réseau.')
 })
 
 test('« Découper directement » le demande au skill et au serveur', () => {
   const url = new URL(refineHref(PROJECT, { ...idea, description: '' }, 'direct'), 'http://solera')
   assert.equal(url.searchParams.get('mode'), 'direct')
-  assert.equal(url.searchParams.get('prompt'), '/affiner-un-jalon #320 --decouper\n\nMode hors ligne')
+  assert.equal(url.searchParams.get('prompt'), '/prepare-card #320 --split\n\nMode hors ligne')
 })
 
 test('une session d’affinage déjà là s’ouvre au lieu d’en créer une', () => {

@@ -117,7 +117,7 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
     const excerpt = (row.description ?? '').trim().replace(/\s+/g, ' ')
     const summary = excerpt ? `\n  ${excerpt.length > CARD_EXCERPT_CHARS ? `${excerpt.slice(0, CARD_EXCERPT_CHARS)}...` : excerpt}` : ''
     const sessions = row.sessions > 0 ? `, ${row.sessions} session(s)` : ''
-    const self = row.number === mine ? ' <- celle de cette conversation' : ''
+    const self = row.number === mine ? ' <- celle de cette session' : ''
     const due = row.dueAt ? `, échéance ${dueDate(row.dueAt)}` : ''
     const parent = row.parentNumber ? `, enfant de #${row.parentNumber} « ${row.parentTitle} »` : ''
     const children = row.children > 0 ? `, ${row.children} enfant(s)` : ''
@@ -131,7 +131,7 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
 export const listCardsTool = defineTool({
   name: 'list_cards',
   description:
-    "Liste le board de ce projet : les cartes, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un chantier, distinct des conversations qui l'exécutent : elle leur survit et en porte plusieurs. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, si c'est un jalon et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
+    "Liste le board de ce projet : les cartes, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un travail, distinct des sessions qui l'exécutent : elle leur survit et en porte plusieurs. Elle se découpe en cartes enfants, ses étapes, à n'importe quelle profondeur. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, son nombre d'enfants et de sessions, et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -206,7 +206,12 @@ function readCard(db: Db, projectId: string, number: number) {
              v.background_count AS background, v.loop_count AS loops, v.updated_at AS updatedAt, w.name AS worktree
       FROM conversations AS v LEFT JOIN worktrees AS w ON w.id = v.worktree_id
       WHERE v.card_id = ${id} ORDER BY v.created_at LIMIT ${CARD_LIST_LIMIT}`),
-    children: links(sql`SELECT number, title, "column" FROM cards WHERE parent_id = ${id} ORDER BY number`),
+    // Le nombre de sessions de chaque étape : c'est ce qui dit à la session mère si une
+    // étape a déjà la sienne, ou si elle peut la faire elle-même (`cards/steps.ts`).
+    children: db.all<Link & { sessions: number }>(sql`
+      SELECT k.number AS number, k.title AS title, k.column AS "column",
+             (SELECT COUNT(*) FROM conversations AS v WHERE v.card_id = k.id) AS sessions
+      FROM cards AS k WHERE k.parent_id = ${id} ORDER BY k.number LIMIT ${CARD_LIST_LIMIT}`),
     references: links(sql`
       SELECT t.number AS number, t.title AS title, t.column AS "column"
       FROM card_refs AS r JOIN cards AS t ON t.id = r.target_id WHERE r.source_id = ${id} ORDER BY t.number`),
@@ -277,7 +282,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
     // La colonne d'une parente suit ses enfants : le dire évite qu'un agent la déplace à la main.
     head.push(
       `Enfants (la colonne de cette carte se déduit de la leur) :\n${card.children
-        .map((child) => `- #${child.number} [${columnLabel(child.column)}] ${child.title}`)
+        .map((child) => `- #${child.number} [${columnLabel(child.column)}] ${child.title}${child.sessions > 0 ? `, ${child.sessions} session(s)` : ''}`)
         .join('\n')}`,
     )
   }
@@ -307,7 +312,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
       const who = note.userName
         ? note.userName
         : note.conversationId === conversationId
-          ? 'cette conversation'
+          ? 'cette session'
           : `session ${note.agent ?? '?'}${note.conversationTitle ? ` « ${note.conversationTitle} »` : ''}`
       return `[${who}, ${ago(note.createdAt)}]\n${note.body}`
     })
@@ -328,7 +333,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
 export const readCardTool = defineTool({
   name: 'read_card',
   description:
-    "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges et complètes la description seul (update_cards) ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : update_cards en dépose la demande, qu'un clic tranche.",
+    "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges et complètes la description seul (update_cards), et tu ranges jusqu'à « terminé » ses étapes qui n'ont pas de session à elles ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : update_cards en dépose la demande, qu'un clic tranche.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({

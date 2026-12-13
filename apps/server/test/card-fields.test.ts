@@ -477,3 +477,29 @@ test('columnSince : le dernier arrivage dans la colonne, que la retouche du titr
   assert.ok(renamed.json().updatedAt > arrival!.movedAt)
   assert.equal(renamed.json().columnSince, arrival?.movedAt)
 })
+
+test('étapes : le briefing demande de juger chacune dès qu’une carte en a d’ouvertes (#453)', async (t) => {
+  const { app, db, create } = await harness(t)
+  const card = await create('Mère')
+  const briefing = () =>
+    projectOverview(db, { projectId: 'project', conversationId: 'session', soleraMcp: true, cardFiling: false }) ?? ''
+  db.insert(conversations).values({
+    id: 'session', projectId: 'project', userId: 'owner', title: 'Sur la mère', agent: 'claude', config: '{}',
+    status: 'running', cardId: card.id, createdAt: 1, updatedAt: 1,
+  }).run()
+  assert.doesNotMatch(briefing(), /étape\(s\) ouverte\(s\)/, 'sans enfant, rien à juger')
+
+  const step = await create('Petite étape')
+  const done = await create('Étape finie')
+  for (const child of [step, done]) {
+    await app.inject({ method: 'PATCH', url: `/api/cards/${child.id}`, payload: { parentId: card.id } })
+  }
+  await app.inject({ method: 'PATCH', url: `/api/cards/${done.id}`, payload: { column: 'done' } })
+  assert.match(briefing(), /Elle a 1 étape\(s\) ouverte\(s\)/)
+  assert.match(briefing(), /`start_session` et `card`/)
+  assert.match(briefing(), /`column: "done"`/)
+
+  // En relecture, plus rien à répartir.
+  db.update(cards).set({ column: 'review' }).where(eq(cards.id, card.id)).run()
+  assert.doesNotMatch(briefing(), /étape\(s\) ouverte\(s\)/)
+})
