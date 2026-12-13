@@ -2,7 +2,7 @@ import { type Maturity, type MilestoneEntry } from './milestone-model'
 
 /*
  * Le phare des jalons de l'Aperçu (#174, `projet.md` A-3) : le jalon courant en grand,
- * les suivants en file. Pur : `MilestoneBeacon` lui passe les jalons de `useMilestones`.
+ * les suivants en file. Pur : `projectSummaries` (`portfolio-overview.ts`) lui passe les jalons.
  */
 
 /** Le rang d'un jalon dans le phare (A-3.3) : ce qui avance d'abord, l'idée en dernier. */

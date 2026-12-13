@@ -6,8 +6,7 @@ import type { SessionRequest } from './session-request-summary'
 import { threadState } from './signals'
 
 /*
- * « Ce qui t'attend » (#163) : la liste unique de ce qui réclame Tim, que l'Aperçu,
- * Travail, le panneau, `/sessions` et le portefeuille montrent tous par `AskInbox`.
+ * « Ce qui t'attend » (#163) : la liste unique de ce qui réclame Tim.
  *
  * Le prototype en avait quatre constructeurs, un par écran, qui divergeaient déjà (le
  * jalon d'une session manquait sur `/sessions`, la PR prête au portefeuille). Il n'en

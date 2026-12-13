@@ -31,7 +31,7 @@ const DIFF_ACTIONS: Record<DiffFile['status'], EditedFile['action']> = {
   binary: 'modified',
 }
 
-/** Le bandeau collé en haut d'une liste de fichiers changés ; pour un titre de page, `places/SectionTitle`. */
+/** Le bandeau collé en haut d'une liste de fichiers changés. */
 export function DiffSectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="surface sticky top-0 z-10 flex items-center gap-2 border-b border-line px-2.5 py-1.5">

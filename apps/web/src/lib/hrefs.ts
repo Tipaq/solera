@@ -1,7 +1,7 @@
 /*
  * Les adresses des pages qu'on ouvre de partout (#348) : un seul endroit où les composer.
  * Une conversation se compose par `conversationPath` (`conversation-route.ts`), une carte
- * par `cardHref` (`card-refs.ts`), une action par `actionHref` (`portfolio-actions.ts`).
+ * par `cardHref` (`card-refs.ts`), une page de projet par `projectPageHref`.
  */
 
 /** Ce qu'un brouillon de session lit dans son adresse (`DraftConversationPage`). */

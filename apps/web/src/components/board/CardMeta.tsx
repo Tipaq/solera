@@ -13,7 +13,7 @@ import { CardLabel } from '../cards/CardLabel'
  * Deux champs et pas cinq : la maquette T2 en empilait autant qu'un ticket de forge,
  * et des cinq proposés un seul ajoute une colonne porteuse de sens nouveau (la date),
  * un autre réutilise la carte elle-même (la parente). Chacun est une ligne du tableau
- * des propriétés de `CardDetail`, qu'on lit avant de lire ce qu'il y a à faire.
+ * des propriétés de la carte, qu'on lit avant de lire ce qu'il y a à faire.
  */
 export function CardDue({ card, projectId }: { card: CardDto; projectId: string }) {
   const t = useTranslate()
