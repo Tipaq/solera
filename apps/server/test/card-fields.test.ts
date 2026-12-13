@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import multipart from '@fastify/multipart'
 import { asc, eq } from 'drizzle-orm'
-import { cardMoves, cards, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
+import { cardMoves, cardReviews, cards, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import type { CardDto } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
 import { AttachmentStore } from '../src/attachments/store.js'
@@ -196,6 +196,20 @@ test('colonne de la mère : avec sa propre session, elle ne retombe pas en « à
   await patch(step.id, { column: 'in_progress' })
   await patch(step.id, { column: 'todo' })
   assert.equal(column(mother.id), 'todo')
+
+  // La session qui relit sa PR est rattachée à la mère sans la traiter : elle ne la
+  // retient pas non plus (#468).
+  db.insert(conversations).values({
+    id: 'reviewer', projectId: 'project', userId: 'owner', title: 'Revue', agent: 'claude', config: '{}', status: 'running',
+    cardId: mother.id, createdAt: 1, updatedAt: 1,
+  }).run()
+  db.insert(cardReviews).values({
+    id: 'review', projectId: 'project', cardId: mother.id, authorConversationId: 'lead', reviewerConversationId: 'reviewer',
+    prNumber: 1, prUrl: 'https://example.test/pr/1', branch: 'feat/mere', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
+  }).run()
+  await patch(step.id, { column: 'in_progress' })
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'todo')
 })
 
 test('épingle : posée et levée par la fiche, en tête de la liste', async (t) => {
@@ -213,6 +227,9 @@ test('épingle : posée et levée par la fiche, en tête de la liste', async (t)
 
   await app.inject({ method: 'PATCH', url: `/api/cards/${second.id}`, payload: { pinned: false } })
   assert.deepEqual(await list(), [first.id, second.id])
+
+  // Épingler ne modifie pas la carte : sa date reste celle de sa dernière vraie modification.
+  assert.equal(pinned.json().updatedAt, second.updatedAt)
 })
 
 test('à préciser : ramène en « à faire », et s\'efface dès que la carte en sort', async (t) => {

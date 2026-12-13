@@ -311,6 +311,26 @@ test('jalon : une étape terminée par la session mère ne se lance pas (#451)',
   assert.deepEqual(sent.map((message) => /#(\d+)/.exec(message.text)?.[1]).sort(), ['11', '15'])
 })
 
+test('jalon : une étape qui a déjà sa session ne se relance pas, une passée en cours à la main si (#468)', async (t) => {
+  const { launch, cardRuns, status, setColumn, sessionOf, sent, openSession } = await harness(t)
+  await launch({ concurrency: 3 })
+  // Une personne passe #15 en cours depuis le board, sans session : elle part quand même.
+  setColumn(15, 'in_progress')
+  // Une session se rattache à #13 pendant le lancement de #11, dans le même tour.
+  const push = sent.push.bind(sent)
+  sent.push = (...items) => {
+    if (/#11\b/.test(items[0]?.text ?? '')) openSession(13, 'hand')
+    return push(...items)
+  }
+  await cardRuns.sweep()
+  assert.deepEqual(sent.map((message) => /#(\d+)/.exec(message.text)?.[1]).sort(), ['11', '15'])
+  assert.equal(sessionOf(13)?.id, 'hand')
+  // Le tour suivant l'adopte, sans en ouvrir une seconde.
+  await cardRuns.sweep()
+  assert.equal(status()[13], 'working')
+  assert.equal(sent.length, 2)
+})
+
 test('jalon : une revue au plafond bloque sans notification de plus', async (t) => {
   const { db, launch, cardRuns, status, sessionOf, pushed, ids, setSession } = await harness(t)
   await launch({ concurrency: 1 })

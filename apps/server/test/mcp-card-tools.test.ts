@@ -12,6 +12,7 @@ import {
   cardNotes,
   cardRefs,
   cardRelations,
+  cardReviews,
   cardRunCards,
   cardRuns,
   cards,
@@ -425,6 +426,43 @@ test('update_cards : la session mère range seule, jusqu’à « terminé », un
   assert.equal(launching.isError, true)
   assert.match(launching.text, /en train d'être lancée/)
   assert.equal(columns()[13], 'todo')
+
+  // Une étape encore en file dans le pilotage n'en sort que terminée : « en cours », le
+  // pilotage la lancerait quand même (#468). `update_cards` le propose donc par un clic.
+  card(14, { parentId: 'card-1' })
+  h.db.insert(cardRunCards).values({ runId: 'run', cardId: 'card-14', launch: 'queued', updatedAt: 1 } as typeof cardRunCards.$inferInsert).run()
+  const queued = await step(14, 'in_progress')
+  assert.equal(queued.isError, true)
+  assert.match(queued.text, /attend son tour dans le pilotage/)
+  const proposed = await author.call('update_cards', { changes: [{ card: 14, column: 'in_progress' }] })
+  assert.match(proposed.text, /^Le champ `reason` est requis/)
+  assert.equal((await step(14)).isError, false)
+  assert.equal(columns()[14], 'done')
+
+  // Une étape « à préciser » se termine, mais la réponse et la note le disent.
+  card(15, { parentId: 'card-1', toClarifySince: 1 })
+  const clarifying = await author.call('update_cards', { changes: [{ card: 15, column: 'done' }] })
+  assert.equal(clarifying.isError, false, clarifying.text)
+  assert.match(clarifying.text, /Elle était « à préciser » : ses questions restaient sans réponse\./)
+  const clarifyingNote = h.db.select().from(cardNotes).all().find((row) => row.cardId === 'card-15')
+  assert.match(clarifyingNote?.body ?? '', /Elle était « à préciser »/)
+
+  // La session qui relit la PR de la mère y est rattachée sans la traiter : elle ne range
+  // pas ses étapes (#468).
+  card(16, { parentId: 'card-1' })
+  h.db.insert(conversations).values({
+    id: 'reviewer', projectId: 'project', userId: 'owner', title: 'Revue', agent: 'claude',
+    config: JSON.stringify(DEFAULT_CLAUDE_CONFIG), status: 'idle', cardId: 'card-1', createdAt: 1, updatedAt: 1,
+  }).run()
+  h.db.insert(cardReviews).values({
+    id: 'review', projectId: 'project', cardId: 'card-1', authorConversationId: 'author', reviewerConversationId: 'reviewer',
+    prNumber: 1, prUrl: 'https://example.test/pr/1', branch: 'feat/mere', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
+  }).run()
+  const byReviewer = await requests.perform({ conversationId: 'reviewer', projectId: 'project', userId: null }, 'move_step_card', { card: 16, column: 'done' })
+  assert.equal(byReviewer.isError, true)
+  assert.match(byReviewer.text, /Une session de revue ne range pas les étapes/)
+  // Et elle ne fait pas de 16 une étape « qui a sa session » pour la mère.
+  assert.equal((await step(16)).isError, false)
 })
 
 test('update_cards : titre et description de sa carte se réécrivent tant qu’elle est « à préciser » (#453)', async (t) => {

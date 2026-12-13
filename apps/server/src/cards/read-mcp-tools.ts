@@ -79,6 +79,8 @@ interface BoardRow extends CardState {
   title: string
   description: string | null
   dueAt: number | null
+  /** 0 ou 1 : la requête est en SQL brut. */
+  pinned: number
   parentNumber: number | null
   parentTitle: string | null
   sessions: number
@@ -93,7 +95,7 @@ function listCards(db: Db, projectId: string, column: string | null): BoardRow[]
   return db.all<BoardRow>(sql`
     SELECT c.number AS number, c.title AS title, c.column AS "column", c.description AS description,
            c.due_at AS dueAt, c.accepted_at AS acceptedAt, c.to_clarify_since AS toClarifySince,
-           m.number AS parentNumber, m.title AS parentTitle,
+           c.pinned AS pinned, m.number AS parentNumber, m.title AS parentTitle,
            (SELECT COUNT(*) FROM conversations AS v WHERE v.card_id = c.id) AS sessions,
            (SELECT COUNT(*) FROM cards AS k WHERE k.parent_id = c.id) AS children
     FROM cards AS c
@@ -101,7 +103,7 @@ function listCards(db: Db, projectId: string, column: string | null): BoardRow[]
     WHERE c.project_id = ${projectId}
       AND (${column} IS NULL OR c.column = ${column})
     ORDER BY CASE c.column WHEN 'todo' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'review' THEN 2 WHEN 'done' THEN 3 ELSE 4 END,
-             c.position
+             c.pinned DESC, c.position
     LIMIT ${CARD_LIMIT + 1}`)
 }
 
@@ -118,10 +120,11 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
     const summary = excerpt ? `\n  ${excerpt.length > CARD_EXCERPT_CHARS ? `${excerpt.slice(0, CARD_EXCERPT_CHARS)}...` : excerpt}` : ''
     const sessions = row.sessions > 0 ? `, ${row.sessions} session(s)` : ''
     const self = row.number === mine ? ' <- celle de cette session' : ''
+    const pinned = row.pinned ? ', épinglée' : ''
     const due = row.dueAt ? `, échéance ${dueDate(row.dueAt)}` : ''
     const parent = row.parentNumber ? `, enfant de #${row.parentNumber} « ${row.parentTitle} »` : ''
     const children = row.children > 0 ? `, ${row.children} enfant(s)` : ''
-    return `- #${row.number} [${cardState(row)}] ${row.title}${due}${parent}${children}${sessions}${self}${summary}`
+    return `- #${row.number} [${cardState(row)}] ${row.title}${pinned}${due}${parent}${children}${sessions}${self}${summary}`
   })
   const head = `${shown.length} carte(s)${column ? ` en « ${columnLabel(column)} »` : ''} :`
   const tail = truncated ? `\n\n${rows.length - CARD_LIMIT} carte(s) de plus ne sont pas rendues. Filtrer par colonne pour voir le reste.` : ''

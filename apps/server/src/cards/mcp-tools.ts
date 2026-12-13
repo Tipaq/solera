@@ -214,17 +214,18 @@ function ownCardOf(ctx: McpToolContext): OwnCard | null {
 }
 
 /**
- * Vrai si la carte `number` est une étape que la session range seule (`cards/steps.ts`) :
- * une descendante de sa carte que personne d'autre ne traite.
+ * Vrai si la session range seule la carte `number` vers `to` (`cards/steps.ts`) : une
+ * descendante de sa carte que personne d'autre ne traite.
  */
-type IsStep = (number: number) => boolean
+type IsStep = (number: number, to: CardColumn) => boolean
 
 function stepLookup(ctx: McpToolContext, own: OwnCard | null): IsStep {
-  return (number) => {
+  return (number, to) => {
     // Préparer une carte n'est pas la traiter : ses étapes restent à la session qui la prendra.
-    if (!own || own.preparing) return false
+    if (!own || own.preparing || ctx.caller.kind !== 'session') return false
+    const requester = { id: ctx.caller.grant.conversationId, cardId: own.id }
     const card = ctx.app.db.select().from(cards).where(and(eq(cards.projectId, own.projectId), eq(cards.number, number))).get()
-    return card !== undefined && stepRefusal(ctx.app.db, own.id, card) === null
+    return card !== undefined && stepRefusal(ctx.app.db, requester, card, to) === null
   }
 }
 
@@ -260,7 +261,7 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): {
   if (change.column !== undefined) {
     if (mine && change.close !== true && agentTarget && AGENT_CARD_COLUMNS.includes(own.column) && (!own.preparing || PREPARING_TARGETS.includes(change.column))) {
       gestures.push({ kind: 'move_card', payload: { column: change.column, ...(reason ? { reason } : {}) } })
-    } else if (!mine && change.close !== true && (STEP_TO_COLUMNS as readonly string[]).includes(change.column) && isStep(number)) {
+    } else if (!mine && change.close !== true && (STEP_TO_COLUMNS as readonly string[]).includes(change.column) && isStep(number, change.column as CardColumn)) {
       gestures.push({ kind: 'move_step_card', payload: { card: number, column: change.column, ...(reason ? { reason } : {}) } })
     } else if (change.column === 'to_clarify') {
       return mine
@@ -401,11 +402,12 @@ export const updateCardsTool = defineTool({
       if (result.isError) return toolText(`${resultText(result)}${gestures.length > 0 ? ' Rien n’a été changé.' : ''}`, true)
       lines.push(resultText(result))
     }
-    for (const gesture of gestures) {
+    for (const [done, gesture] of gestures.entries()) {
       const result = await performRequest(ctx, gesture.kind, gesture.payload)
       if (result.isError) {
-        // Ne reste ici qu'une course : une personne qui édite la carte au même moment.
-        const rest = gestures.length > 1 ? ['Le reste de ta carte n’a pas été changé.'] : []
+        // Ne reste ici qu'une course : une personne qui édite la carte, ou l'étape, au même
+        // moment. Les gestes déjà faits le restent ; ceux d'après ne sont pas tentés.
+        const rest = gestures.length > done + 1 ? ['La suite de la liste n’a pas été appliquée.'] : []
         return toolText([...lines, resultText(result), ...rest].join('\n'), true)
       }
       lines.push(resultText(result))

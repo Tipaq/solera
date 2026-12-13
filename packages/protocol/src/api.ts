@@ -809,7 +809,8 @@ export interface WorktreeDto {
  * travail est livré, et c'est lui seul que « À décider » propose de nettoyer : un arbre
  * qu'on vient de créer ne doit pas être offert au nettoyage avant son premier commit.
  */
-export type WorktreeState = 'missing' | 'unreadable' | 'dirty' | 'unmerged' | 'empty' | 'merged'
+export const worktreeStateSchema = z.enum(['missing', 'unreadable', 'dirty', 'unmerged', 'empty', 'merged'])
+export type WorktreeState = z.infer<typeof worktreeStateSchema>
 
 /** Comment une conversation tient à un arbre : son cwd, ou des fichiers qu'elle y a écrits. */
 export type WorktreeLink = 'worktree' | 'edited'
@@ -1004,6 +1005,12 @@ export const worktreeCleanupBodySchema = z.object({
   path: z.string().min(1),
   deleteBranch: z.boolean().default(true),
   stopServices: z.boolean().default(true),
+  /**
+   * Les états où l'on a vu l'arbre en proposant de le nettoyer : le serveur refuse
+   * (`worktree_not_merged`) s'il n'y est plus au moment d'agir, une modification faite
+   * depuis dans un terminal ou un éditeur partirait sinon avec le dossier et sa branche.
+   */
+  requireStates: z.array(worktreeStateSchema).min(1).optional(),
 })
 
 export interface WorktreeCleanupResultDto {

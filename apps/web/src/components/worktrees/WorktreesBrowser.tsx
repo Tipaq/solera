@@ -2,7 +2,7 @@ import { ArrowUpRight, GitBranch, MoreHorizontal, Play, RotateCcw, SquareKanban,
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { ConversationStatus, ProjectDto, ProjectPullRequestDto, PullRequestBadgeState, WorktreeStatusDto } from '@solera/protocol'
-import { IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
+import { ConfirmDialog, IconButton, Menu, MenuItem, MenuSeparator, cx } from '@solera/ui'
 import type { StatusOf } from '../../lib/card-state'
 import { cardPageHref } from '../../lib/card-tree'
 import { conversationPath } from '../../lib/conversation-route'
@@ -23,8 +23,10 @@ const PR_STATE: Record<PullRequestBadgeState, MessageKey> = {
   ready: 'worktreesBrowser.pr.ready',
   merged: 'worktreesBrowser.pr.merged',
 }
-/** Livré : fusionné ou vide, sans commit que la base n'a pas. Supprimer sa branche ne perd rien. */
-const isCleanable = (tree: WorktreeStatusDto) => (tree.state === 'merged' || tree.state === 'empty') && !tree.unmergedCommits
+/** Fusionné ou vide, sans commit que la base n'a pas : supprimer sa branche ne perd rien. */
+const isSettled = (tree: WorktreeStatusDto) => (tree.state === 'merged' || tree.state === 'empty') && !tree.unmergedCommits
+/** Livré : fusionné. Un arbre neuf, sans premier commit, n'est pas offert au nettoyage (`WorktreeState`). */
+const isCleanable = (tree: WorktreeStatusDto) => tree.state === 'merged' && !tree.unmergedCommits
 
 interface Filter {
   key: string
@@ -46,7 +48,7 @@ function useWorktreeList(project: ProjectDto) {
     { key: 'dirty', label: 'worktreesBrowser.filter.dirty', test: (tree) => tree.state === 'dirty', dot: 'bg-caution' },
     { key: 'unmerged', label: 'worktreesBrowser.filter.unmerged', test: (tree) => tree.unmergedCommits },
     { key: 'pr', label: 'worktreesBrowser.filter.pr', test: (tree) => Boolean(prOf(tree)) },
-    { key: 'clean', label: 'worktreesBrowser.filter.clean', test: isCleanable },
+    { key: 'clean', label: 'worktreesBrowser.filter.clean', test: isSettled },
   ]
   return { trees, prOf, filters }
 }
@@ -62,6 +64,10 @@ export function WorktreesBrowser({ project, statusOf, closedCards }: { project: 
   const [filterKey, setFilterKey] = useState<string | null>(null)
   const { trees, prOf, filters } = useWorktreeList(project)
   const { data: conversations } = useAllConversations()
+  const clean = useCleanWorktree(project.id)
+  // L'arbre à nettoyer, tel qu'on l'a vu en le proposant. Gardé ici et non dans sa ligne :
+  // un refus rafraîchit la liste, la ligne change de groupe, et son erreur doit rester lisible.
+  const [cleaning, setCleaning] = useState<WorktreeStatusDto | null>(null)
   const liveIds = new Set((conversations ?? []).filter((entry) => LIVE.includes(statusOf(entry))).map((entry) => entry.id))
   const filter = filters.find((entry) => entry.key === filterKey) ?? null
   const q = query.trim().toLowerCase().replace(/^#/, '')
@@ -70,7 +76,7 @@ export function WorktreesBrowser({ project, statusOf, closedCards }: { project: 
     { key: 'dirty', title: 'worktreesBrowser.group.dirty', open: true, test: (tree) => tree.state === 'dirty' },
     { key: 'unmerged', title: 'worktreesBrowser.group.unmerged', open: true, test: (tree) => tree.state !== 'dirty' && tree.unmergedCommits },
     { key: 'lost', title: 'worktreesBrowser.group.lost', open: true, test: (tree) => tree.state === 'missing' || tree.state === 'unreadable' },
-    { key: 'clean', title: 'worktreesBrowser.group.clean', open: false, test: isCleanable },
+    { key: 'clean', title: 'worktreesBrowser.group.clean', open: false, test: isSettled },
   ]
   return (
     <div className="flex flex-col">
@@ -97,7 +103,10 @@ export function WorktreesBrowser({ project, statusOf, closedCards }: { project: 
               return (
                 <CardGroup key={group.key} title={t(group.title)} count={list.length} startOpen={group.open || q !== '' || filter !== null}>
                   {list.map((tree) => (
-                    <WorktreeRow key={tree.path} tree={tree} project={project} pr={prOf(tree)} live={tree.conversations.some((link) => liveIds.has(link.id))} closedCard={tree.card ? closedCards.has(tree.card.id) : false} />
+                    <WorktreeRow key={tree.path} tree={tree} project={project} pr={prOf(tree)} live={tree.conversations.some((link) => liveIds.has(link.id))} closedCard={tree.card ? closedCards.has(tree.card.id) : false} onClean={() => {
+                      clean.reset()
+                      setCleaning(tree)
+                    }} />
                   ))}
                 </CardGroup>
               )
@@ -107,6 +116,25 @@ export function WorktreesBrowser({ project, statusOf, closedCards }: { project: 
           <span className="text-sm text-ink-faint">{t(trees.length ? 'worktreesBrowser.none' : 'worktreesBrowser.empty')}</span>
         )}
       </div>
+      <ConfirmDialog
+        open={cleaning !== null}
+        onOpenChange={(open) => !open && setCleaning(null)}
+        title={t('worktreesBrowser.cleanConfirm.title', { name: cleaning?.branch ?? cleaning?.name ?? '' })}
+        confirmLabel={t('worktreesBrowser.cleanConfirm.action')}
+        tone="critical"
+        busy={clean.isPending}
+        onConfirm={() => {
+          if (!cleaning) return
+          // L'état vu ici a pu vieillir : le serveur relit l'arbre et refuse s'il a bougé depuis.
+          clean.mutate(
+            { path: cleaning.path, deleteBranch: true, stopServices: false, requireStates: [cleaning.state] },
+            { onSuccess: () => setCleaning(null) },
+          )
+        }}
+      >
+        <p>{t('worktreesBrowser.cleanConfirm.body')}</p>
+        {clean.error ? <p className="text-critical">{clean.error.message}</p> : null}
+      </ConfirmDialog>
     </div>
   )
 }
@@ -132,7 +160,7 @@ function useBadges(tree: WorktreeStatusDto, pr: ProjectPullRequestDto | undefine
 }
 
 /** Un arbre : sa branche, son état git, sa session active, sa carte et sa PR. Un clic reprend sa dernière session. */
-function WorktreeRow({ tree, project, pr, live, closedCard }: { tree: WorktreeStatusDto; project: ProjectDto; pr: ProjectPullRequestDto | undefined; live: boolean; closedCard: boolean }) {
+function WorktreeRow({ tree, project, pr, live, closedCard, onClean }: { tree: WorktreeStatusDto; project: ProjectDto; pr: ProjectPullRequestDto | undefined; live: boolean; closedCard: boolean; onClean: () => void }) {
   const t = useTranslate()
   const navigate = useNavigate()
   const badges = useBadges(tree, pr)
@@ -185,19 +213,29 @@ function WorktreeRow({ tree, project, pr, live, closedCard }: { tree: WorktreeSt
       ) : (
         <span className="size-6 shrink-0" />
       )}
-      <WorktreeRowMenu tree={tree} project={project} prUrl={pr?.url} />
+      <WorktreeRowMenu tree={tree} project={project} prUrl={pr?.url} onClean={onClean} />
     </div>
   )
 }
 
 /** Le ⋯ d'un worktree : y reprendre, y lancer, aller à sa carte ou sa PR, le nettoyer s'il est livré. */
-function WorktreeRowMenu({ tree, project, prUrl }: { tree: WorktreeStatusDto; project: ProjectDto; prUrl?: string }) {
+function WorktreeRowMenu({ tree, project, prUrl, onClean }: { tree: WorktreeStatusDto; project: ProjectDto; prUrl?: string; onClean: () => void }) {
   const t = useTranslate()
   const navigate = useNavigate()
-  const clean = useCleanWorktree(project.id)
   const session = tree.conversations[0]
   const name = tree.branch ?? tree.name
   const card = tree.card
+  // Un arbre neuf créé hors de Solera, sans session ni carte ni PR : rien à proposer, pas de ⋯ vide.
+  // Le bouton reste en place, invisible, pour que la colonne de la carte ne bouge pas d'une ligne à l'autre.
+  if (!session && !tree.id && !card && !prUrl && !isCleanable(tree)) {
+    return (
+      <span aria-hidden className="invisible -mr-1 shrink-0">
+        <IconButton label="" size="sm" disabled tabIndex={-1}>
+          <MoreHorizontal size={14} />
+        </IconButton>
+      </span>
+    )
+  }
   return (
     <span onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className="-mr-1 shrink-0">
       <Menu
@@ -228,14 +266,7 @@ function WorktreeRowMenu({ tree, project, prUrl }: { tree: WorktreeStatusDto; pr
             <MenuItem
               icon={<Trash2 size={14} />}
               tone="critical"
-              disabled={clean.isPending}
-              onSelect={() => {
-                if (!window.confirm(t('worktreesBrowser.cleanConfirm', { name }))) return
-                clean.mutate(
-                  { path: tree.path, deleteBranch: true, stopServices: false },
-                  { onError: (reason) => window.alert(t('worktreesBrowser.cleanFailed', { error: reason.message })) },
-                )
-              }}
+              onSelect={onClean}
             >
               {t('worktreesBrowser.clean')}
             </MenuItem>

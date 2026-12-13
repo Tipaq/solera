@@ -1,7 +1,7 @@
-import { and, eq } from 'drizzle-orm'
-import { cardRunCards, cards, type CardRow, type Db, type Tx } from '@solera/db'
+import { and, eq, inArray } from 'drizzle-orm'
+import { cardRunCards, cardRuns, type CardRow, type Db, type Tx } from '@solera/db'
 import type { CardColumn } from '@solera/protocol'
-import { hasChildren, hasOwnSession } from './tree.js'
+import { descendsFrom, hasChildren, hasOwnSession, isReviewer } from './tree.js'
 
 /**
  * Les étapes d'une carte que sa session traite elle-même (#451).
@@ -18,25 +18,22 @@ import { hasChildren, hasOwnSession } from './tree.js'
 export const STEP_FROM_COLUMNS: readonly CardColumn[] = ['todo', 'in_progress', 'review']
 export const STEP_TO_COLUMNS: readonly CardColumn[] = ['todo', 'in_progress', 'review', 'done']
 
-/** Garde-fou contre un arbre corrompu, comme `cards/tree.ts`. */
-const MAX_DEPTH = 64
-
-/** Vrai si `card` descend de `ancestorId`, à n'importe quelle profondeur. */
-export function descendsFrom(db: Db | Tx, card: Pick<CardRow, 'parentId'>, ancestorId: string): boolean {
-  let cursor = card.parentId
-  for (let depth = 0; cursor && depth <= MAX_DEPTH; depth += 1) {
-    if (cursor === ancestorId) return true
-    cursor = db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, cursor)).get()?.parentId ?? null
-  }
-  return false
-}
-
 /**
- * Pourquoi la session de `ownCardId` ne range pas elle-même cette carte ; `null` si elle
- * le peut. Les raisons sont écrites pour l'agent.
+ * Pourquoi la session `requester` ne range pas elle-même cette carte vers `to` ; `null`
+ * si elle le peut. Les raisons sont écrites pour l'agent.
+ *
+ * La session qui relit une PR est rattachée à la carte de l'auteur sans la traiter : elle
+ * ne range pas ses étapes. Une étape encore en file dans un pilotage n'en sort que
+ * terminée : posée « en cours » ou « à vérifier », le pilotage la lancerait quand même.
  */
-export function stepRefusal(db: Db | Tx, ownCardId: string, card: CardRow): string | null {
-  if (!descendsFrom(db, card, ownCardId)) return `#${card.number} n'est pas une étape de ta carte.`
+export function stepRefusal(
+  db: Db | Tx,
+  requester: { id: string; cardId: string },
+  card: CardRow,
+  to: CardColumn,
+): string | null {
+  if (isReviewer(db, requester.id)) return 'Une session de revue ne range pas les étapes de la carte qu\'elle relit.'
+  if (!descendsFrom(db, card, requester.cardId)) return `#${card.number} n'est pas une étape de ta carte.`
   if (hasChildren(db, card.id)) {
     return `#${card.number} a ses propres sous-cartes : sa colonne se déduit d'elles.`
   }
@@ -49,6 +46,15 @@ export function stepRefusal(db: Db | Tx, ownCardId: string, card: CardRow): stri
     .where(and(eq(cardRunCards.cardId, card.id), eq(cardRunCards.launch, 'launching')))
     .get()
   if (launching) return `#${card.number} est en train d'être lancée par le pilotage : sa session la rangera.`
+  if (to !== 'done') {
+    const queued = db
+      .select({ cardId: cardRunCards.cardId })
+      .from(cardRunCards)
+      .innerJoin(cardRuns, eq(cardRuns.id, cardRunCards.runId))
+      .where(and(eq(cardRunCards.cardId, card.id), eq(cardRunCards.launch, 'queued'), inArray(cardRuns.state, ['running', 'paused'])))
+      .get()
+    if (queued) return `#${card.number} attend son tour dans le pilotage, qui la lancera : tu ne peux que la terminer.`
+  }
   if (!STEP_FROM_COLUMNS.includes(card.column)) {
     return `#${card.number} est close, un verdict posé par une personne.`
   }

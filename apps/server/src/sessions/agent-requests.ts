@@ -2319,16 +2319,21 @@ export class AgentRequests {
       throw new Refusal("Cette conversation n'est rattachée à aucune carte : elle n'a pas d'étape à ranger.")
     }
     const card = cardByNumber(this.ctx.db, project.id, payload.card as number)
-    const refusal = stepRefusal(this.ctx.db, requester.cardId, card)
+    const mother = { id: requester.id, cardId: requester.cardId }
+    const refusal = stepRefusal(this.ctx.db, mother, card, column)
     if (refusal) throw new Refusal(`Refusé : ${refusal} Propose le changement avec update_cards et une raison.`)
     if (card.column === column) return `L'étape #${card.number} « ${card.title} » est déjà en « ${COLUMN_WORDS[column]} ».`
 
     const reason = typeof payload.reason === 'string' ? payload.reason.trim().slice(0, MAX_CARD_MOVE_REASON_CHARS) : ''
+    // Une étape « à préciser » attendait des réponses : la ranger efface cet état sans
+    // qu'elles soient venues, et la note comme la réponse le disent.
+    const clarifying = card.column === 'todo' && card.toClarifySince !== null
+    const unanswered = clarifying ? ' Elle était « à préciser » : ses questions restaient sans réponse.' : ''
     const now = Date.now()
     const moved = writeTransaction(this.ctx.db, (tx) => {
       // Relue dans la transaction : une session a pu s'y rattacher entre-temps.
       const fresh = tx.select().from(cards).where(eq(cards.id, card.id)).get()
-      if (!fresh || fresh.column !== card.column || stepRefusal(tx, requester.cardId!, fresh)) return false
+      if (!fresh || fresh.column !== card.column || stepRefusal(tx, mother, fresh, column)) return false
       const [last] = tx
         .select({ position: max(cards.position) })
         .from(cards)
@@ -2342,13 +2347,13 @@ export class AgentRequests {
       addCardNote(tx, {
         cardId: card.id,
         conversationId: requester.id,
-        body: `${column === 'done' ? 'Terminée par la session de sa carte mère' : `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} » par la session de sa carte mère`}.${reason ? ` ${reason}` : ''}`,
+        body: `${column === 'done' ? 'Terminée par la session de sa carte mère' : `Déplacée de « ${COLUMN_WORDS[card.column]} » vers « ${COLUMN_WORDS[column]} » par la session de sa carte mère`}.${unanswered}${reason ? ` ${reason}` : ''}`,
         at: now,
       })
       return true
     })
     if (!moved) throw new Refusal(`L'étape #${card.number} vient de changer. Relis-la avec read_card, puis recommence.`)
-    return `Étape #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ». Une note sur l'étape le dit.`
+    return `Étape #${card.number} « ${card.title} » passée de « ${COLUMN_WORDS[card.column]} » à « ${COLUMN_WORDS[column]} ».${unanswered} Une note sur l'étape le dit.`
   }
 
   // --- request_decision ----------------------------------------------------------
