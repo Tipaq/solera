@@ -2339,7 +2339,6 @@ export const fr: Catalog = {
   'board.card.related.add': 'Lier une carte',
   'board.card.related.remove': 'Délier #{number}',
   'board.card.related.error': 'Le lien n’a pas pu être ajouté.',
-  'place.settings': 'Réglages',
   'place.count.openCards.one': '{count} carte ouverte',
   'place.count.openCards.other': '{count} cartes ouvertes',
   'toolbar.search': 'Chercher',
