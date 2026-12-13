@@ -503,7 +503,9 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     }
 
     if (Object.keys(patch).length > 0) {
-      patch.updatedAt = Date.now()
+      // Épingler range la liste de celui qui regarde ; ce n'est pas une modification de la
+      // carte, comme `conversations.pinned`.
+      if (Object.keys(patch).some((key) => key !== 'pinned')) patch.updatedAt = Date.now()
       ctx.db.update(cards).set(patch).where(eq(cards.id, id)).run()
     }
     if (patch.column) {

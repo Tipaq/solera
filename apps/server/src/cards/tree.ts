@@ -1,5 +1,5 @@
-import { and, eq, isNull } from 'drizzle-orm'
-import { cards, conversations, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
+import { and, eq, isNull, notExists } from 'drizzle-orm'
+import { cardReviews, cards, conversations, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
 import { CARD_CLOSED_COLUMNS, deriveParentColumn } from '@solera/protocol'
 import { badRequest, conflict, notFound } from '../http/errors.js'
 import { recordCardMove } from './moves.js'
@@ -73,13 +73,18 @@ export function resolveParent(db: Db | Tx, card: Pick<CardRow, 'id' | 'projectId
     .where(and(eq(cards.id, parentId), eq(cards.projectId, card.projectId)))
     .get()
   if (!parent) throw notFound('card_not_found', 'Card not found.')
-  // On remonte depuis la future parente : si l'on croise la carte, elle en descend.
-  let cursor: string | null = parent.parentId
+  if (descendsFrom(db, parent, card.id)) throw conflict('card_parent_cycle', 'This card is an ancestor of the chosen parent.')
+  return parent.id
+}
+
+/** Vrai si `card` descend de `ancestorId`, à n'importe quelle profondeur. */
+export function descendsFrom(db: Db | Tx, card: Pick<CardRow, 'parentId'>, ancestorId: string): boolean {
+  let cursor = card.parentId
   for (let depth = 0; cursor && depth <= MAX_DEPTH; depth += 1) {
-    if (cursor === card.id) throw conflict('card_parent_cycle', 'This card is an ancestor of the chosen parent.')
+    if (cursor === ancestorId) return true
     cursor = db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, cursor)).get()?.parentId ?? null
   }
-  return parent.id
+  return false
 }
 
 /**
@@ -114,15 +119,31 @@ export function writeCardParent(
   syncParentColumn(tx, next, { ...by, at })
 }
 
-/** Une session non archivée rattachée à la carte elle-même, pas à l'une de ses enfants. */
+/**
+ * Une session non archivée qui traite la carte elle-même, pas l'une de ses enfants. La
+ * session qui relit une PR est rattachée à la carte de l'auteur (`reviews/reviews.ts`)
+ * sans la traiter : elle ne compte pas.
+ */
 export function hasOwnSession(db: Db | Tx, cardId: string): boolean {
   return (
     db
       .select({ id: conversations.id })
       .from(conversations)
-      .where(and(eq(conversations.cardId, cardId), isNull(conversations.archivedAt)))
+      .where(and(eq(conversations.cardId, cardId), isNull(conversations.archivedAt), notReviewer(db, conversations.id)))
       .get() !== undefined
   )
+}
+
+/** Vrai si la conversation relit une PR (`card_reviews`). */
+export function isReviewer(db: Db | Tx, conversationId: string): boolean {
+  return (
+    db.select({ id: cardReviews.id }).from(cardReviews).where(eq(cardReviews.reviewerConversationId, conversationId)).get() !==
+    undefined
+  )
+}
+
+function notReviewer(db: Db | Tx, conversationId: typeof conversations.id) {
+  return notExists(db.select({ id: cardReviews.id }).from(cardReviews).where(eq(cardReviews.reviewerConversationId, conversationId)))
 }
 
 export function hasChildren(db: Db | Tx, cardId: string): boolean {
