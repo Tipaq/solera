@@ -5937,6 +5937,8 @@ export const en = {
   "sessionsPage.bulk.delete.note": "Their messages and attachments go with them. This cannot be undone.",
   "sessionsPage.bulk.failed.one": "One session did not follow: {error}",
   "sessionsPage.bulk.failed.other": "{count} sessions did not follow: {error}",
+  "sessionActivity.line": "{tool} · {target}",
+  "sessionActivity.quoted": "“{text}”",
   "cards.state.todo": "To do",
   "cards.state.clarify": "To clarify",
   "cards.state.inProgress": "In progress",
