@@ -296,6 +296,11 @@ export const cards = sqliteTable(
      */
     toClarifySince: timestamp('to_clarify_since'),
     /**
+     * Épinglée : remontée en tête des listes, sur le modèle de `conversations.pinned`.
+     * Un repère de la personne, sans effet sur la colonne ni sur le pilotage.
+     */
+    pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+    /**
      * La branche d'une carte parente, où ses enfants se fusionnent (#68) : créée et
      * poussée au premier besoin, puis gardée pour qu'un titre renommé ne la déplace pas.
      * Null pour une carte sans enfant, ou dont aucune enfant n'a encore eu d'arbre.

@@ -341,6 +341,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       refinement: refinements.get(row.id) ?? null,
       acceptedAt: row.acceptedAt,
       toClarifySince: row.toClarifySince,
+      pinned: row.pinned,
       createdBy: row.createdBy,
       createdByName: authors.get(row.createdBy) ?? '',
       createdAt: row.createdAt,
@@ -377,7 +378,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       .select()
       .from(cards)
       .where(eq(cards.projectId, id))
-      .orderBy(cards.position, cards.number)
+      .orderBy(desc(cards.pinned), cards.position, cards.number)
       .all()
 
     return buildDtos(id, rows)
@@ -488,6 +489,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     if (body.title !== undefined) patch.title = body.title
     if (body.description !== undefined) patch.description = body.description
     if (body.dueAt !== undefined) patch.dueAt = body.dueAt
+    if (body.pinned !== undefined) patch.pinned = body.pinned
     if (body.column !== undefined && body.column !== card.column) {
       patch.column = body.column
       // Changer de colonne depuis le détail place la carte en fin de la nouvelle,
