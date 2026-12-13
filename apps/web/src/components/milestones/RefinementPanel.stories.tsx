@@ -25,10 +25,10 @@ const session = (extra: Partial<CardRefinementDto> = {}): CardRefinementDto => (
 const DRAFT: CardDraft = {
   parent: { kind: 'existing', card: { cardId: 'card-182', number: 182, title: 'Page projet v2 · Jalons' } },
   cards: [
-    { key: 'a', title: 'Échelle et axe du Gantt', description: '', subtasks: ['Échelle par jour', 'Axe des mois'], after: [], blockedBy: [], related: [] },
-    { key: 'b', title: 'Barres de cartes', description: '', subtasks: [], after: ['a'], blockedBy: [], related: [] },
-    { key: 'c', title: 'Infobulle flottante', description: '', subtasks: [], after: ['a'], blockedBy: [{ cardId: 'card-161', number: 161, title: 'Tiroir commun' }], related: [] },
-    { key: 'd', title: 'Horizon des jalons', description: '', subtasks: [], after: ['b', 'c'], blockedBy: [], related: [] },
+    { key: 'a', title: 'Échelle et axe du Gantt', description: '', after: [], blockedBy: [], related: [] },
+    { key: 'b', title: 'Barres de cartes', description: '', after: ['a'], blockedBy: [], related: [] },
+    { key: 'c', title: 'Infobulle flottante', description: '', after: ['a'], blockedBy: [{ cardId: 'card-161', number: 161, title: 'Tiroir commun' }], related: [] },
+    { key: 'd', title: 'Horizon des jalons', description: '', after: ['b', 'c'], blockedBy: [], related: [] },
   ],
 }
 
@@ -147,24 +147,6 @@ export const AuRepos: Story = {
   },
 }
 
-/** Un ajout rangé en sous-tâches d'une carte du jalon ; l'une y est déjà, le clic la sautera. */
-export const AjoutEnSousTaches: Story = {
-  render: (args) => {
-    const refinement = session({ change: { requestId: 'c1', count: 1 } })
-    const entry = entryOf(refinement, true)
-    const target = entry.children[1]!
-    target.description = '## Sous-tâches\n- [ ] Barres par jour'
-    const detail = detailOf({
-      session: refinement,
-      change: {
-        requestId: 'c1', conversationId: SESSION,
-        changes: [{ cardId: target.id, number: target.number, title: target.title, fromColumn: 'todo', reason: 'Elle dessine déjà les barres.', addSubtasks: ['Barres par jour', 'Pièces jointes hors ligne'] }],
-      },
-    })
-    return <Seeded detail={detail} cards={[entry.card, ...entry.children]}><RefinementPanel {...args} entry={entry} /></Seeded>
-  },
-}
-
 /** Un ajout en nouvelles cartes dans un jalon déjà découpé. */
 export const AjoutEnCartes: Story = {
   render: (args) => {
@@ -173,8 +155,8 @@ export const AjoutEnCartes: Story = {
     const draft: CardDraft = {
       parent: DRAFT.parent,
       cards: [
-        { key: 'a', title: 'Pièces jointes hors ligne', description: '', subtasks: [], after: [], blockedBy: [{ cardId: 'card-192', number: 192, title: 'Barres de cartes' }], related: [] },
-        { key: 'b', title: 'Vignettes en cache', description: '', subtasks: [], after: [], blockedBy: [], related: [] },
+        { key: 'a', title: 'Pièces jointes hors ligne', description: '', after: [], blockedBy: [{ cardId: 'card-192', number: 192, title: 'Barres de cartes' }], related: [] },
+        { key: 'b', title: 'Vignettes en cache', description: '', after: [], blockedBy: [], related: [] },
       ],
     }
     const detail = detailOf({ session: refinement, draft: { requestId: 'd2', conversationId: SESSION, draft } })

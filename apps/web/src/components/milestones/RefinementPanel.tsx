@@ -8,7 +8,6 @@ import { useLiveStatus } from '../../lib/conversation-status'
 import { useAllConversations } from '../../lib/conversations'
 import { useTranslate } from '../../lib/i18n'
 import type { MilestoneEntry } from '../../lib/milestone-model'
-import { useCards } from '../../lib/cards'
 import { useAnswerRefinement, useCardRefinement, useDecideAddition, useValidateRefinementDraft } from '../../lib/milestones'
 import {
   activityTool,
@@ -71,10 +70,9 @@ export function RefinementPanel({ projectId, entry }: { projectId: string; entry
     void refetch()
   }, [signal, refetch])
 
-  const { data: cards } = useCards(projectId)
   const questions = openQuestions(detail, entry)
   const state = refinePanelState(session, entry.children.length > 0, live, questions !== null)
-  const additions = proposedAdditions(detail, entry.children.length > 0, cards ?? entry.children)
+  const additions = proposedAdditions(detail, entry.children.length > 0)
   // De nouvelles cartes dans un jalon découpé se lisent en ajout, pas en découpage à refaire.
   const draft = additions.some((addition) => addition.kind === 'cards') ? null : (detail?.draft ?? null)
   // Ce que la session attend sans le proposer ici : une réponse dans le fil, ou un

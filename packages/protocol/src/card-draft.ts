@@ -16,8 +16,6 @@ export const MAX_DRAFT_CARDS = 20
 /** Bornes d'accord avec `card-gestures.ts` et la route du board. */
 export const DRAFT_TITLE_MAX = 200
 export const DRAFT_DESCRIPTION_MAX = 20_000
-export const DRAFT_SUBTASKS_MAX = 30
-export const DRAFT_SUBTASK_MAX = 300
 export const DRAFT_LINKS_MAX = 20
 
 /** Une carte existante nommée dans le brouillon : de quoi l'afficher sans relire la base. */
@@ -29,7 +27,6 @@ export const cardDraftCardSchema = z.object({
   key: z.string().min(1).max(40),
   title: z.string().trim().min(1).max(DRAFT_TITLE_MAX),
   description: z.string().max(DRAFT_DESCRIPTION_MAX).default(''),
-  subtasks: z.array(z.string().max(DRAFT_SUBTASK_MAX)).max(DRAFT_SUBTASKS_MAX).default([]),
   /** Les clés des cartes du brouillon qui doivent être finies avant celle-ci. */
   after: z.array(z.string()).max(DRAFT_LINKS_MAX).default([]),
   /** Les cartes existantes qui doivent être finies avant celle-ci. */

@@ -25,20 +25,6 @@ export function BoardMilestoneTag({ milestone, className }: { milestone: BoardMi
   )
 }
 
-/** La barre fine des sous-tâches, et leur compte. */
-export function SubtaskBar({ done, total }: { done: number; total: number }) {
-  const t = useTranslate()
-  if (total === 0) return null
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs tabular-nums text-ink-faint" title={t('board.card.subtasks')}>
-      <span className="h-1 w-10 overflow-hidden rounded-full bg-surface-high">
-        <span className="block h-full rounded-full bg-ink-soft" style={{ width: `${(done / total) * 100}%` }} />
-      </span>
-      {t('board.card.subtasks.count', { done, total })}
-    </span>
-  )
-}
-
 /** Les agents qui tournent sur la carte, trois au plus ; l'anneau ambre dit celui qui t'attend. */
 export function LiveAgents({ entry }: { entry: BoardCard }) {
   const t = useTranslate()
@@ -115,7 +101,6 @@ function TileBody({ entry, showMilestone }: { entry: BoardCard; showMilestone: b
       </span>
       <span className="flex items-center gap-2.5">
         <span className="text-xs tabular-nums text-ink-faint">#{entry.card.number}</span>
-        <SubtaskBar {...entry.subtasks} />
         <DueLabel entry={entry} />
         <span className="ml-auto flex items-center gap-1.5">
           <LiveAgents entry={entry} />

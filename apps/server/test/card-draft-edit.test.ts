@@ -12,7 +12,6 @@ const card = (key: string, title: string, after: string[] = [], extra: Partial<C
   key,
   title,
   description: '',
-  subtasks: [],
   after,
   blockedBy: [],
   related: [],

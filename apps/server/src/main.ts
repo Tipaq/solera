@@ -49,6 +49,7 @@ import { linkedDesignSystems, StorybookSupervisor } from './design-system/storyb
 import { VaultIndex } from './vault/index-service.js'
 import { backfillCommandPaths } from './worktrees/backfill.js'
 import { backfillConfigLayers } from './conversations/config-backfill.js'
+import { migrateSubtasksToCards } from './cards/subtask-migration.js'
 import { WorktreeCleanup } from './worktrees/cleanup.js'
 import { watchMergedCards } from './worktrees/merged-cards.js'
 import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.js'
@@ -67,6 +68,8 @@ async function main(): Promise<void> {
   backfillCommandPaths(db)
   // L'héritage vivant (#120) : les copies complètes deviennent des écarts, sans perte.
   backfillConfigLayers(db)
+  // Tout-cartes (#450) : les cases `- [ ]` des descriptions deviennent des sous-cartes.
+  migrateSubtasksToCards(db)
   await purgeExpiredSessions(db)
   purgeIdempotencyKeys(db)
 

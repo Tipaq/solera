@@ -132,16 +132,6 @@ export function CardFilingPrompt({
                       {t('cardFiling.change.unblocks', { cards: card.unblocks.map((other) => `#${other.number}`).join(', ') })}
                     </span>
                   ) : null}
-                  {card.addSubtasks ? (
-                    <div className="mt-0.5 text-ink">
-                      {t(`cardFiling.change.subtasks.${pluralOf(card.addSubtasks.length)}`, { count: String(card.addSubtasks.length) })}
-                      <ul className="list-disc pl-4 text-ink-soft">
-                        {card.addSubtasks.map((label) => (
-                          <li key={label}>{label}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
                   {card.close ? <ClosePlanLines close={card.close} /> : null}
                   <span className="mt-0.5 block text-ink-soft">{card.reason}</span>
                   {closedByNumber.has(card.number) ? (

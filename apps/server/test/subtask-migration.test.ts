@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { asc, eq } from 'drizzle-orm'
+import { appSettings, cardNotes, cardRefs, cards, openDatabase, projects, runMigrations, users, type Db } from '@solera/db'
+import type { CardColumn } from '@solera/protocol'
+import { migrateSubtasksToCards } from '../src/cards/subtask-migration.js'
+
+/**
+ * Les cases `- [ ]` des descriptions deviennent des sous-cartes (#450), une fois, sur une
+ * vraie base migrée.
+ */
+async function database(t: TestContext): Promise<{ db: Db; card: (description: string, extra?: Partial<typeof cards.$inferInsert>) => string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-subtask-migration-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
+  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+  t.after(() => sqlite.close())
+  db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
+  db.insert(projects).values({ id: 'project', name: 'Test', workspacePath: dir, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
+  let next = 1
+  const card = (description: string, extra: Partial<typeof cards.$inferInsert> = {}) => {
+    const id = randomUUID()
+    const number = next++
+    db.insert(cards)
+      .values({ id, projectId: 'project', number, title: `Carte ${number}`, description, column: 'in_progress', position: number, createdBy: 'owner', acceptedAt: 1, createdAt: 1, updatedAt: 1, ...extra })
+      .run()
+    return id
+  }
+  return { db, card }
+}
+
+function childrenOf(db: Db, parentId: string): Array<{ number: number; title: string; column: CardColumn; description: string }> {
+  return db
+    .select({ number: cards.number, title: cards.title, column: cards.column, description: cards.description })
+    .from(cards)
+    .where(eq(cards.parentId, parentId))
+    .orderBy(asc(cards.number))
+    .all()
+}
+
+function descriptionOf(db: Db, id: string): string {
+  return db.select({ description: cards.description }).from(cards).where(eq(cards.id, id)).get()!.description
+}
+
+test('une case cochée devient une sous-carte terminée, une case vide une sous-carte à faire, et la section vide part', async (t) => {
+  const { db, card } = await database(t)
+  const id = card('Le but.\n\n## Sous-tâches\n\n- [x] Écrire la migration\n- [ ] Retirer les routes\n')
+
+  const report = migrateSubtasksToCards(db)
+
+  assert.deepEqual(report, { cards: 1, created: 2, attached: 0 })
+  assert.deepEqual(childrenOf(db, id), [
+    { number: 2, title: 'Écrire la migration', column: 'done', description: '' },
+    { number: 3, title: 'Retirer les routes', column: 'todo', description: '' },
+  ])
+  assert.equal(descriptionOf(db, id), 'Le but.')
+  // La colonne de la mère n'est pas recalculée : la migration n'est le geste de personne.
+  assert.equal(db.select({ column: cards.column }).from(cards).where(eq(cards.id, id)).get()?.column, 'in_progress')
+  const notes = db.select({ body: cardNotes.body, userId: cardNotes.userId, conversationId: cardNotes.conversationId }).from(cardNotes).where(eq(cardNotes.cardId, id)).all()
+  assert.equal(notes.length, 1)
+  assert.match(notes[0]!.body, /#2, #3/)
+  assert.equal(notes[0]!.userId, null)
+  assert.equal(notes[0]!.conversationId, null)
+})
+
+test('une case déjà promue rattache sa carte à la carte d’origine', async (t) => {
+  const { db, card } = await database(t)
+  const parent = card('Le jalon.')
+  const origin = card('À faire :\n- [ ] #3 Une grosse étape\n- [ ] Une petite\n\nLa suite du texte.', { parentId: parent })
+  const promoted = card('', { parentId: parent })
+
+  const report = migrateSubtasksToCards(db)
+
+  assert.deepEqual(report, { cards: 1, created: 1, attached: 1 })
+  assert.equal(db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, promoted)).get()?.parentId, origin)
+  assert.deepEqual(
+    childrenOf(db, origin).map((child) => child.title),
+    ['Carte 3', 'Une petite'],
+  )
+  assert.equal(descriptionOf(db, origin), 'À faire :\n\nLa suite du texte.')
+})
+
+test('une case promue vers une ancêtre ou une carte disparue reste en simple puce', async (t) => {
+  const { db, card } = await database(t)
+  const parent = card('')
+  const origin = card('- [ ] #1 La parente\n- [ ] #99 Disparue', { parentId: parent })
+
+  migrateSubtasksToCards(db)
+
+  assert.equal(db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, parent)).get()?.parentId, null)
+  assert.equal(descriptionOf(db, origin), '- #1 La parente\n- #99 Disparue')
+  assert.deepEqual(childrenOf(db, origin), [])
+})
+
+test('sous une carte fermée, une case vide devient une sous-carte abandonnée', async (t) => {
+  const { db, card } = await database(t)
+  const id = card('- [x] Fait\n- [ ] Jamais fait', { column: 'done' })
+
+  migrateSubtasksToCards(db)
+
+  assert.deepEqual(
+    childrenOf(db, id).map((child) => child.column),
+    ['done', 'abandoned'],
+  )
+})
+
+test('les cases d’un bloc de code restent, et un libellé trop long passe en description', async (t) => {
+  const { db, card } = await database(t)
+  const long = `Voir #1 ${'x'.repeat(250)}`
+  const id = card(`Exemple :\n\n\`\`\`md\n- [ ] pas une tâche\n\`\`\`\n\n- [ ] ${long}`)
+
+  migrateSubtasksToCards(db)
+
+  assert.equal(descriptionOf(db, id), 'Exemple :\n\n```md\n- [ ] pas une tâche\n```')
+  const [child] = childrenOf(db, id)
+  assert.equal(child?.title.length, 200)
+  assert.ok(child?.title.endsWith('…'))
+  assert.equal(child?.description, long)
+  // La référence du libellé suit la sous-carte qui le porte désormais.
+  const childId = db.select({ id: cards.id }).from(cards).where(eq(cards.number, child!.number)).get()!.id
+  assert.equal(db.select().from(cardRefs).where(eq(cardRefs.sourceId, childId)).all().length, 1)
+})
+
+test('la migration ne se joue qu’une fois : une case écrite après reste du markdown', async (t) => {
+  const { db, card } = await database(t)
+  card('- [ ] Une étape')
+  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 1, attached: 0 })
+  assert.ok(db.select().from(appSettings).where(eq(appSettings.key, 'subtasks_to_cards')).get())
+
+  const later = card('- [ ] Écrite à la main', { number: 10 })
+  assert.equal(migrateSubtasksToCards(db), null)
+  assert.equal(descriptionOf(db, later), '- [ ] Écrite à la main')
+})

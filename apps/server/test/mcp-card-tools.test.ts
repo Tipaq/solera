@@ -34,10 +34,13 @@ import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-
  * fixture garde ce qu'il annonçait, ce qu'il répondait et l'état du board après chaque
  * appel, capturés sur la même suite d'appels avant le retrait.
  *
- * Depuis #366, `update_cards` reprend `move_card`, `edit_subtasks`,
- * `append_card_description` et `request_card_change`, et `create_card` promeut une
- * sous-tâche (`promote_subtask`) : leurs appels se rejouent sous la forme nouvelle, le board
- * doit rester le même, et les textes qui ont changé s'attendent ici.
+ * Depuis #366, `update_cards` reprend `move_card`, `append_card_description` et
+ * `request_card_change` : leurs appels se rejouent sous la forme nouvelle, le board doit
+ * rester le même, et les textes qui ont changé s'attendent ici.
+ *
+ * Depuis #450, les cases ne sont plus des sous-tâches : `edit_subtasks` et
+ * `promote_subtask` ne se rejouent plus, et le board se compare sans ce qu'ils avaient
+ * écrit (`withoutSubtasks`).
  */
 
 interface Result {
@@ -125,10 +128,40 @@ async function harness(t: TestContext) {
 /** Les outils de cartes fondus par #366, et celui qui les reprend. */
 const MERGED_INTO: Record<string, string> = {
   move_card: 'update_cards',
-  edit_subtasks: 'update_cards',
   append_card_description: 'update_cards',
   request_card_change: 'update_cards',
-  promote_subtask: 'create_card',
+}
+
+/** Les gestes retirés avec les cases (#450), sautés au rejeu. */
+const RETIRED = new Set(['edit_subtasks', 'promote_subtask'])
+
+/** La carte que `promote_subtask` créait dans la fixture, et qui n'existe donc plus. */
+const PROMOTED = '#5'
+
+type Board = {
+  cards: { number: number; title: string; column: string; parent: string | null; description: string }[]
+  blocks: string[]
+  relations: string[]
+  links: string[]
+  awaiting: string[]
+}
+
+/** Une description sans ses cases ni leur section : ce que les gestes retirés écrivaient. */
+const withoutCases = (text: string) =>
+  text
+    .split('\n')
+    .filter((line) => !/^\s*[-*+]\s+\[[ xX]\]/.test(line) && line.trim() !== '## Sous-tâches')
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+
+/** Un board sans ce que les gestes retirés y avaient mis : les cases, et la carte promue. */
+function withoutSubtasks(board: Board): Board {
+  return {
+    ...board,
+    cards: board.cards.filter((card) => `#${card.number}` !== PROMOTED).map((card) => ({ ...card, description: withoutCases(card.description) })),
+    blocks: board.blocks.filter((link) => !link.split('>').includes(PROMOTED)),
+  }
 }
 
 /**
@@ -141,8 +174,12 @@ const REWORDED_STEPS: Record<number, Result> = {
     text: "Le champ `reason` est requis pour #1 : ce changement attend le clic d'une personne. Dis ce que tu as constaté, en une phrase. Une demande sans raison n'est pas une proposition.",
     isError: true,
   },
+  // Les sous-tâches de `create_card` sont retirées avec les cases (#450).
+  3: {
+    text: 'Carte #4 « Bug croisé » créée dans « à faire » (enfant de #1, bloque #3). Pour la faire traiter tout de suite : start_session avec card=4.',
+    isError: false,
+  },
   6: { text: 'Le champ `append_description` est vide.', isError: true },
-  10: { text: 'Le paramètre `from_subtask` est le libellé de la sous-tâche.', isError: true },
   12: {
     text: "#3 « Carte 3 » est désormais doublon de #2 « Carte 2 ». La fiche de #3 propose de l'abandonner ; c'est un clic de l'utilisateur, ou une demande par update_cards.",
     isError: false,
@@ -163,14 +200,14 @@ function translated(name: string, args: Record<string, unknown>): [string, objec
       return ['update_cards', { changes: [args] }]
     case 'append_card_description':
       return ['update_cards', { changes: [{ append_description: args.text }] }]
-    case 'edit_subtasks':
-      return ['update_cards', { changes: [{ subtasks: args }] }]
     case 'request_card_change':
       return ['update_cards', args]
-    case 'promote_subtask': {
-      const { subtask, ...rest } = args
-      return ['create_card', { from_subtask: subtask, ...rest }]
+    case 'create_card': {
+      const { subtasks: _subtasks, ...rest } = args
+      return ['create_card', rest]
     }
+    case 'propose_cards':
+      return ['propose_cards', { ...args, cards: (args.cards as Record<string, unknown>[]).map(({ subtasks: _subtasks, ...card }) => card) }]
     default:
       return [name, args]
   }
@@ -191,29 +228,35 @@ test('outils de cartes portés : le même catalogue que l ancien serveur, porté
   const cardTools = (tools: ListedTool[]) => tools.filter((tool) => NAMES.has(tool.name)).sort((a, b) => a.name.localeCompare(b.name))
   // Les mêmes portées, les outils fondus remplacés par celui qui les reprend.
   for (const [scope, names] of Object.entries(legacy.offered)) {
-    const expected = [...new Set(names.map((name) => MERGED_INTO[name] ?? name))].sort()
+    const expected = [...new Set(names.filter((name) => !RETIRED.has(name)).map((name) => MERGED_INTO[name] ?? name))].sort()
     assert.deepEqual(cardTools(await h.served(scopes[scope]!).tools()).map((tool) => tool.name), expected, scope)
   }
   // `update_cards` s'offre sans la famille cardFiling : c'est la demande qui la requiert.
   assert.ok((await h.served(scopes.plain!).tools()).some((tool) => tool.name === 'update_cards'))
-  // Inchangé : `propose_cards`. Les autres citent les outils nouveaux.
+  // `propose_cards` : inchangé, sauf les sous-tâches retirées (#450). Les autres citent les outils nouveaux.
   const served = cardTools(await h.served(scopes.author!).tools())
-  assert.deepEqual(served.find((tool) => tool.name === 'propose_cards'), legacy.tools.find((tool) => tool.name === 'propose_cards'))
+  const propose = structuredClone(legacy.tools.find((tool) => tool.name === 'propose_cards')!)
+  const proposed = propose.inputSchema.properties.cards as { description: string; items: { properties: Record<string, unknown> } }
+  delete proposed.items.properties.subtasks
+  proposed.description = proposed.description.replace(' Les petits pas vont en sous-tâches.', '')
+  propose.description = propose.description.replace('descriptions, sous-tâches et dépendances', 'descriptions et dépendances')
+  assert.deepEqual(served.find((tool) => tool.name === 'propose_cards'), propose)
   for (const tool of served) {
-    assert.doesNotMatch(tool.description, /\b(move_card|edit_subtasks|append_card_description|request_card_change|promote_subtask)\b/, tool.name)
+    assert.doesNotMatch(tool.description, /\b(move_card|edit_subtasks|append_card_description|request_card_change|promote_subtask|from_subtask)\b/, tool.name)
+    assert.doesNotMatch(JSON.stringify(tool.inputSchema), /subtask/, tool.name)
   }
   const create = served.find((tool) => tool.name === 'create_card')!
-  assert.ok(create.inputSchema.properties.from_subtask)
-  assert.deepEqual(create.inputSchema.required ?? [], [])
+  assert.deepEqual(create.inputSchema.required ?? [], ['title'])
 })
 
 test('outils de cartes portés : les mêmes réponses et les mêmes écritures que par agent_requests', async (t) => {
   const h = await harness(t)
   for (const [index, { call: [legacyName, legacyArgs, scope], result, board }] of legacy.steps.entries()) {
+    if (RETIRED.has(legacyName)) continue
     const [name, args] = translated(legacyName, legacyArgs as Record<string, unknown>)
     const label = `${name} ${JSON.stringify(args)}`
     assert.deepEqual(masked(await h.served(scopes[scope]!).call(name, args)), REWORDED_STEPS[index] ?? result, label)
-    assert.deepEqual(h.board(), board, label)
+    assert.deepEqual(withoutSubtasks(h.board()), withoutSubtasks(board as Board), label)
   }
 })
 
@@ -248,7 +291,7 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
 
   // Sans raison, la demande est refusée avant le premier geste.
   const noReason = await h.served(scopes.author!).call('update_cards', {
-    changes: [{ column: 'review', subtasks: { check: ['Écrire'] } }, { card: 2, column: 'done' }],
+    changes: [{ column: 'review', append_description: 'Une précision.' }, { card: 2, column: 'done' }],
   })
   assert.equal(noReason.isError, true)
   assert.match(noReason.text, /^Le champ `reason` est requis pour #2/)
@@ -264,13 +307,13 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
   assert.equal(h.db.select().from(agentRequests).all().length, 0)
 
   // Une demande refusée par le service (une autre attend déjà) : ni la demande, ni
-  // le geste sur sa carte, et rien de ses sous-tâches ajouté deux fois si l'agent relance.
+  // le geste sur sa carte, et rien de sa description ajouté deux fois si l'agent relance.
   const author = h.served(scopes.author!)
   const first = await author.call('update_cards', { changes: [{ card: 2, column: 'done', reason: 'Fusionnée.' }] })
   assert.equal(first.isError, false, first.text)
   const waiting = h.board()
   const pending = await author.call('update_cards', {
-    changes: [{ column: 'review', subtasks: { add: ['Relire'] } }, { card: 3, column: 'abandoned', reason: 'Sans objet.' }],
+    changes: [{ column: 'review', append_description: 'Relire.' }, { card: 3, column: 'abandoned', reason: 'Sans objet.' }],
   })
   assert.equal(pending.isError, true)
   assert.match(pending.text, /déjà une proposition de changement de carte en attente.* Rien n’a été changé\.$/)
@@ -278,14 +321,14 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
   assert.deepEqual(h.board().cards, waiting.cards)
   assert.deepEqual(h.board().awaiting.filter((row) => row.endsWith(':false')), ['request_card_change:false'])
 
-  // Un geste invalide sur sa carte (une sous-tâche inconnue) : la demande n'est pas déposée.
-  const unknown = await h.served(scopes.plain!).call('update_cards', { changes: [{ column: 'review', subtasks: { check: ['Inconnue'] } }] })
+  // Un geste invalide sur sa carte (une précision trop longue) : la demande n'est pas déposée.
+  const unknown = await h.served(scopes.plain!).call('update_cards', { changes: [{ column: 'review', append_description: 'x'.repeat(5000) }] })
   assert.equal(unknown.isError, true)
-  assert.match(unknown.text, /^Aucune sous-tâche « Inconnue » sur #1\./)
+  assert.match(unknown.text, /^Ajout trop long/)
   assert.deepEqual(h.board().cards, waiting.cards)
 
   // La même carte deux fois : refusée, plutôt que deux déplacements à la suite.
-  const twice = await author.call('update_cards', { changes: [{ column: 'review' }, { card: 1, subtasks: { add: ['Relire'] } }] })
+  const twice = await author.call('update_cards', { changes: [{ column: 'review' }, { card: 1, append_description: 'Relire.' }] })
   assert.equal(twice.isError, true)
   assert.match(twice.text, /^La carte #1 apparaît deux fois/)
   assert.deepEqual(h.board().cards, waiting.cards)
@@ -297,36 +340,17 @@ test('update_cards : une demande refusée ne laisse rien appliquer, geste de sa 
   assert.equal(h.board().cards[0]!.column, 'review')
 })
 
-test('create_card avec from_subtask : la sous-tâche promue, bloquante ou non', async (t) => {
+test('create_card : sans `from_subtask` ni `subtasks`, une étape est une carte enfant (#450)', async (t) => {
   const h = await harness(t)
   const author = h.served(scopes.author!)
-
-  // `blocks: []` : la carte promue ne bloque pas la sienne, et prend le libellé pour titre.
-  const free = await author.call('create_card', { from_subtask: 'Tester', blocks: [] })
-  assert.equal(free.isError, false, free.text)
-  assert.match(free.text, /^Carte #4 « Tester » créée dans « à faire »/)
-  assert.doesNotMatch(free.text, /bloque/)
-  let board = h.board()
-  assert.deepEqual(board.blocks, [])
-  assert.match(board.cards[0]!.description, /- \[ \] #4 Tester/)
-  assert.equal(board.cards[3]!.parent, null)
-
-  // Sans `blocks`, elle bloque la carte de la session.
-  assert.match((await author.call('create_card', { from_subtask: 'Écrire', title: 'Écrire le module' })).text, /^Carte #5 « Écrire le module » créée dans « à faire », elle bloque #1\./)
-  board = h.board()
-  assert.deepEqual(board.blocks, ['#5>#1'])
-
-  // Les refus : un autre champ que `title` et `blocks: []`, un `blocks` non vide, une session sans carte à elle.
   const before = h.board()
-  for (const args of [
-    { from_subtask: 'Un gros morceau', parent: 2 },
-    { from_subtask: 'Un gros morceau', subtasks: ['x'] },
-    { from_subtask: 'Un gros morceau', blocks: [2] },
-  ]) {
-    const refused = await author.call('create_card', args)
-    assert.equal(refused.isError, true, JSON.stringify(args))
-    assert.match(refused.text, /Avec `from_subtask`/)
-  }
-  assert.equal((await h.served(scopes.loose!).call('create_card', { from_subtask: 'Un gros morceau' })).isError, true)
+  const refused = await author.call('create_card', { from_subtask: 'Tester' })
+  assert.equal(refused.isError, true)
   assert.deepEqual(h.board(), before)
+
+  const child = await author.call('create_card', { title: 'Tester', parent: 1 })
+  assert.equal(child.isError, false, child.text)
+  assert.match(child.text, /^Carte #4 « Tester » créée dans « à faire » \(enfant de #1\)/)
+  // La description de la carte mère ne bouge pas : l'étape vit dans sa propre carte.
+  assert.equal(h.board().cards[0]!.description, before.cards[0]!.description)
 })

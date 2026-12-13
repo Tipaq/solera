@@ -842,9 +842,10 @@ export const agentRequests = sqliteTable(
         // Les autres gestes qu'un agent fait seul sur sa carte (#66) : ils s'ajoutent ou
         // se reprennent, et ne défont le choix de personne.
         'append_card_description',
-        'edit_subtasks',
         'link_card',
-        // Promouvoir une sous-tâche de sa carte en carte sœur (#71).
+        // Cocher les cases de sa carte, et promouvoir l'une d'elles en carte sœur (#71) :
+        // retirés avec les cases (#450), gardés pour relire l'historique.
+        'edit_subtasks',
         'promote_subtask',
         // Les liens informatifs entre cartes (#109) : ils ne défont rien.
         'relate_cards',

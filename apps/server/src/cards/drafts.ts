@@ -4,11 +4,8 @@ import {
   CARD_CLOSED_COLUMNS,
   DRAFT_DESCRIPTION_MAX,
   DRAFT_LINKS_MAX,
-  DRAFT_SUBTASK_MAX,
-  DRAFT_SUBTASKS_MAX,
   DRAFT_TITLE_MAX,
   MAX_DRAFT_CARDS,
-  appendSubtasks,
   cardDraftProblems,
   type CardDraft,
   type CardDraftCard,
@@ -56,7 +53,7 @@ function text(value: unknown, field: string, max: number): string {
 function list<T>(value: unknown, field: string, check: (item: unknown) => item is T, what: string): T[] {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value) || !value.every(check)) throw new Refusal(`Le champ \`${field}\` est une liste ${what}.`)
-  if (value.length > DRAFT_LINKS_MAX && field !== 'subtasks') {
+  if (value.length > DRAFT_LINKS_MAX) {
     throw new Refusal(`Trop d'éléments dans \`${field}\` (${DRAFT_LINKS_MAX} au plus).`)
   }
   return [...new Set(value)]
@@ -99,7 +96,7 @@ export function readAgentDraft(
   }
   if (rawCards.length > MAX_DRAFT_CARDS) {
     throw new Refusal(
-      `Trop de cartes dans un brouillon (${rawCards.length}, ${MAX_DRAFT_CARDS} au plus). Découpe en plusieurs parentes, ou regroupe les petits pas en sous-tâches.`,
+      `Trop de cartes dans un brouillon (${rawCards.length}, ${MAX_DRAFT_CARDS} au plus). Découpe en plusieurs parentes.`,
     )
   }
 
@@ -133,14 +130,6 @@ export function readAgentDraft(
     const key = card.key === undefined ? String(index + 1) : text(card.key, `cards[${index}].key`, 40)
     if (!key) throw new Refusal(`La clé de ${position} est vide.`)
 
-    const subtasks = list(card.subtasks, 'subtasks', isString, 'de libellés')
-      .map((label) => label.replace(/\s+/g, ' ').trim())
-      .filter((label) => label !== '')
-    if (subtasks.length > DRAFT_SUBTASKS_MAX) throw new Refusal(`Trop de sous-tâches pour ${position} (${DRAFT_SUBTASKS_MAX} au plus).`)
-    if (subtasks.some((label) => label.length > DRAFT_SUBTASK_MAX)) {
-      throw new Refusal(`Une sous-tâche tient en une ligne (${DRAFT_SUBTASK_MAX} caractères au plus).`)
-    }
-
     const existing = (field: string) =>
       list(card[field], field, isInteger, 'de numéros de carte, sans le `#`').map((number) => ref(cardIn(db, projectId, number)))
 
@@ -148,7 +137,6 @@ export function readAgentDraft(
       key,
       title,
       description: text(card.description, `cards[${index}].description`, DRAFT_DESCRIPTION_MAX),
-      subtasks,
       after: list(card.after, 'after', isString, 'de clés du brouillon'),
       blockedBy: existing('blocked_by'),
       related: existing('related'),
@@ -188,7 +176,7 @@ export interface DraftCreation {
 
 /**
  * Crée le brouillon tel que la personne l'a validé, en une transaction : la parente
- * neuve s'il y en a une, les cartes sous elle, leurs sous-tâches, leurs liens « bloque »
+ * neuve s'il y en a une, les cartes sous elle, leurs liens « bloque »
  * et leurs liens « liée à ». Un brouillon à moitié écrit laisserait sur le board des
  * cartes sans leurs dépendances, qu'on lancerait dans le mauvais ordre.
  *
@@ -212,11 +200,6 @@ export function createDraftCards(
     existingParent = live(draft.parent.card) ?? null
     if (!existingParent || CARD_CLOSED_COLUMNS.includes(existingParent.column)) {
       throw badRequest('card_draft_parent_closed', 'The parent card is gone or closed.')
-    }
-  }
-  for (const card of draft.cards) {
-    if (appendSubtasks(card.description.trim(), card.subtasks).length > DRAFT_DESCRIPTION_MAX) {
-      throw badRequest('card_draft_too_long', 'A card description is too long.')
     }
   }
 
@@ -244,7 +227,7 @@ export function createDraftCards(
         db,
         projectId,
         userId,
-        { title: card.title.trim(), description: appendSubtasks(card.description.trim(), card.subtasks), column: 'todo' },
+        { title: card.title.trim(), description: card.description.trim(), column: 'todo' },
         { parentId: parent?.id ?? null, conversationId },
       )
       byKey.set(card.key, row)

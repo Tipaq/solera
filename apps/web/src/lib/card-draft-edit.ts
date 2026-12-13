@@ -102,7 +102,6 @@ export function addDraftCard(draft: CardDraft, title: string): CardDraft {
     key: `k${n}`,
     title: clean,
     description: '',
-    subtasks: [],
     after: last ? [last.key] : [],
     blockedBy: [],
     related: [],

@@ -4,13 +4,13 @@ import type { CardDraft } from '@solera/protocol'
 import { DraftEditor } from './DraftEditor'
 
 const card = (key: string, title: string, after: string[] = [], extra: Partial<CardDraft['cards'][number]> = {}) => ({
-  key, title, description: '', subtasks: [], after, blockedBy: [], related: [], ...extra,
+  key, title, description: '', after, blockedBy: [], related: [], ...extra,
 })
 
 const DRAFT: CardDraft = {
   parent: { kind: 'existing', card: { cardId: 'card-182', number: 182, title: 'Page projet v2 · Jalons' } },
   cards: [
-    card('a', 'Échelle et axe du Gantt', [], { subtasks: ['Échelle par jour', 'Axe des mois'] }),
+    card('a', 'Échelle et axe du Gantt', []),
     card('b', 'Barres de cartes', ['a']),
     card('c', 'Infobulle flottante', ['a'], { blockedBy: [{ cardId: 'card-161', number: 161, title: 'Tiroir commun' }] }),
     card('d', 'Horizon des jalons', ['b', 'c']),

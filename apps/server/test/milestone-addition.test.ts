@@ -49,43 +49,19 @@ const changeOf = (...changes: CardFilingChangeDto[]): CardRefinementDetailDto['c
 const DRAFT: CardDraft = {
   parent: { kind: 'existing', card: { cardId: 'card-370', number: 370, title: 'Hors ligne' } },
   cards: [
-    { key: 'a', title: 'Pièces jointes hors ligne', description: '', subtasks: [], after: [], blockedBy: [{ cardId: 'card-372', number: 372, title: 'Cache' }], related: [] },
-    { key: 'b', title: 'Vignettes en cache', description: '', subtasks: [], after: ['a'], blockedBy: [], related: [] },
-    { key: 'c', title: 'Bandeau', description: '', subtasks: [], after: [], blockedBy: [], related: [] },
+    { key: 'a', title: 'Pièces jointes hors ligne', description: '', after: [], blockedBy: [{ cardId: 'card-372', number: 372, title: 'Cache' }], related: [] },
+    { key: 'b', title: 'Vignettes en cache', description: '', after: ['a'], blockedBy: [], related: [] },
+    { key: 'c', title: 'Bandeau', description: '', after: [], blockedBy: [], related: [] },
   ],
 }
 
-const CARDS = [{ id: 'card-372', description: '## Sous-tâches\n- [x] Lire les fils\n- [ ] Écrire hors ligne' }]
-
-test('des sous-tâches dans une carte du jalon : « Ranger dans #N », celles qu’elle a déjà repérées', () => {
-  const additions = proposedAdditions({ change: changeOf(line(372, { addSubtasks: ['Lire les fils', 'Pièces jointes'] })), draft: null }, true, CARDS)
-  assert.deepEqual(additions, [
-    {
-      kind: 'subtasks',
-      conversationId: 'split',
-      requestId: 'c1',
-      targets: [
-        {
-          cardId: 'card-372',
-          number: 372,
-          title: 'Carte 372',
-          subtasks: [
-            { label: 'Lire les fils', present: true },
-            { label: 'Pièces jointes', present: false },
-          ],
-        },
-      ],
-    },
-  ])
-})
-
-test('un changement qui fait autre chose que des sous-tâches reste à décider dans la session', () => {
-  const moved = changeOf(line(372, { addSubtasks: ['Pièces jointes'] }), line(373, { toColumn: 'done' }))
-  assert.deepEqual(proposedAdditions({ change: moved, draft: null }, true, CARDS), [])
+test('un changement de cartes n’est pas un ajout : il se décide dans la session (#450)', () => {
+  const detail = { draft: null, change: changeOf(line(372, { toColumn: 'done' })) }
+  assert.deepEqual(proposedAdditions(detail, true), [])
 })
 
 test('de nouvelles cartes dans un jalon déjà découpé : la liste, et après quoi chacune part', () => {
-  const additions = proposedAdditions({ change: null, draft: { requestId: 'd2', conversationId: 'split', draft: DRAFT } }, true, CARDS)
+  const additions = proposedAdditions({ draft: { requestId: 'd2', conversationId: 'split', draft: DRAFT } }, true)
   assert.equal(additions.length, 1)
   const [cards] = additions
   assert.equal(cards?.kind, 'cards')
@@ -99,6 +75,6 @@ test('de nouvelles cartes dans un jalon déjà découpé : la liste, et après q
 })
 
 test('le premier découpage n’est pas un ajout : il reste au brouillon éditable', () => {
-  assert.deepEqual(proposedAdditions({ change: null, draft: { requestId: 'd1', conversationId: 'split', draft: DRAFT } }, false, CARDS), [])
-  assert.deepEqual(proposedAdditions(undefined, true, CARDS), [])
+  assert.deepEqual(proposedAdditions({ draft: { requestId: 'd1', conversationId: 'split', draft: DRAFT } }, false), [])
+  assert.deepEqual(proposedAdditions(undefined, true), [])
 })
