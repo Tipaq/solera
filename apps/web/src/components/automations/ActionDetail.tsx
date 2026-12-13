@@ -103,10 +103,10 @@ export function ActionDetail({
   const timeZone = useServerTimeZone()
   const mutations = useAutomationMutations(projectId)
   const run = useRunAction()
-  const switching = useServiceSwitch()
   const served = useServedIndex(projectId)
   const nameOf = useTargetName()
   const launchHere = useLaunchHere(served.trees, conversationId)
+  const switching = useServiceSwitch(launchHere)
   // L'arbre de la conversation ; hors conversation, on ne lance pas « ici ».
   const hereTree = useHereTree(served.trees, conversationId)
   const detailed = useDetailed(listed, served.trees, conversationId ? hereTree : null)
@@ -177,7 +177,7 @@ export function ActionDetail({
         onSuccess: (result) => {
           if (result.terminal) onPanel({ mode: 'run', terminalId: result.terminal.id, back: item.id })
         },
-        onError: (reason) => switching.askIfElsewhere(action, reason, launchHere),
+        onError: (reason) => switching.askIfElsewhere(action, reason),
       },
     )
   }
