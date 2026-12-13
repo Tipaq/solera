@@ -39,6 +39,9 @@ export function projectPageHref(projectId: string, tab?: ProjectPageTab, params:
   return search ? `/cartes/${projectId}?${search}` : `/cartes/${projectId}`
 }
 
+/** Les Paramètres d'un projet. */
+export const projectSettingsHref = (projectId: string): string => `/cartes/${projectId}/reglages`
+
 /** Les sessions de tous les projets, dans la Bibliothèque (#459), une recherche déjà posée. */
 export function librarySessionsHref(search = ''): string {
   return search ? `/bibliotheque/sessions?${new URLSearchParams({ q: search })}` : '/bibliotheque/sessions'

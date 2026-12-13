@@ -1,8 +1,6 @@
 import type { CardBranchPrDto, CardDto, CardRunDto } from '@solera/protocol'
 import { isOpen, loadedStatus, type StatusOf } from './card-state'
-import type { MessageKey, MessageParams } from './i18n'
-import { requestSummary, type SessionRequest } from './session-request-summary'
-import { pluralOf } from './i18n'
+import { type SessionRequest } from './session-request-summary'
 
 /*
  * Le modèle des jalons (#188, spec jalons MAT-1..12) : où en est chaque jalon d'un projet
@@ -14,11 +12,10 @@ import { pluralOf } from './i18n'
  */
 
 /** Les étapes, dans l'ordre du parcours (MAT-1). `split` se lit « À régler ». */
-export const MATURITIES = ['idea', 'refine', 'split', 'ready', 'launched', 'delivered'] as const
-export type Maturity = (typeof MATURITIES)[number]
+export type Maturity = 'idea' | 'refine' | 'split' | 'ready' | 'launched' | 'delivered'
 
 /** Une carte mère de premier niveau : sans parente, avec des enfants. Le drapeau « jalon » est retiré (#449). */
-export function isMilestone(card: Pick<CardDto, 'parent' | 'children'>): boolean {
+function isMilestone(card: Pick<CardDto, 'parent' | 'children'>): boolean {
   return card.parent === null && card.children.length > 0
 }
 
@@ -196,30 +193,6 @@ export function analyseMilestone(
   }
 }
 
-/* ------------------------------------------------------------------ prochaine action */
-
-/**
- * Ce que l'étape appelle (MAT-6), en données : `nextActionText` en fait des phrases.
- * `refining` (l'affinage travaille, rien n'attend encore) et `openRefine` (il attend,
- * mais pas une question qu'on sache lire ici : une permission) ne sont pas dans le
- * prototype, qui n'avait pas de session vivante sans question.
- */
-export type NextAction =
-  | { kind: 'refine' }
-  | { kind: 'validateDraft'; count: number }
-  | { kind: 'answer'; count: number }
-  | { kind: 'refining' }
-  | { kind: 'openRefine' }
-  | { kind: 'settle'; toClarify: number[]; notAccepted: number[]; cycle: number[] }
-  | { kind: 'undoCycle'; cycle: number[] }
-  | { kind: 'reviewDeps' }
-  | { kind: 'launch'; count: number }
-  | { kind: 'merge'; pr: CardBranchPrDto }
-  | { kind: 'prClosed'; pr: CardBranchPrDto }
-  | { kind: 'answerBlock'; card: number; request: SessionRequest | null }
-  | { kind: 'follow'; done: number; total: number; added: number; paused: boolean }
-  | { kind: 'review'; count: number }
-
 /**
  * L'étage d'une carte dans le jeu (VAG-3) : 0 sans bloqueur dedans, sinon un de plus que
  * le plus haut de ses bloqueurs. Un cycle est coupé là où le parcours le referme, pour
@@ -266,53 +239,4 @@ export function waveProgress(
 ): { kind: 'finished' } | { kind: 'open'; open: number; passes: number } {
   const open = wave.filter(isOpen).length
   return open === 0 ? { kind: 'finished' } : { kind: 'open', open, passes: Math.ceil(open / Math.max(1, concurrency)) }
-}
-
-/* ------------------------------------------------------------------ en mots */
-
-type Translate = (key: MessageKey, params?: MessageParams) => string
-
-const listed = (cards: readonly number[]) => cards.map((number) => `#${number}`).join(', ')
-
-/** La prochaine action en un libellé de bouton et une ligne de détail. */
-export function nextActionText(action: NextAction, t: Translate): { label: string; detail: string } {
-  const label = t(`milestones.next.${action.kind}.label`)
-  switch (action.kind) {
-    case 'refine':
-    case 'refining':
-    case 'openRefine':
-    case 'reviewDeps':
-      return { label, detail: t(`milestones.next.${action.kind}.detail`) }
-    case 'validateDraft':
-    case 'answer':
-    case 'launch':
-    case 'review':
-      return { label, detail: t(`milestones.next.${action.kind}.detail.${pluralOf(action.count)}`, { count: action.count }) }
-    case 'settle': {
-      const parts = [
-        action.toClarify.length ? t(`milestones.next.settle.toClarify.${pluralOf(action.toClarify.length)}`, { count: action.toClarify.length }) : null,
-        action.notAccepted.length ? t('milestones.next.settle.notAccepted', { count: action.notAccepted.length }) : null,
-        action.cycle.length ? t('milestones.next.settle.cycle', { cards: listed(action.cycle) }) : null,
-      ]
-      return { label, detail: parts.filter(Boolean).join(' · ') }
-    }
-    case 'undoCycle':
-      return { label, detail: t('milestones.next.settle.cycle', { cards: listed(action.cycle) }) }
-    case 'merge':
-    case 'prClosed':
-      return { label, detail: t(`milestones.next.${action.kind}.detail`, { number: action.pr.number }) }
-    case 'answerBlock':
-      return {
-        label,
-        detail: action.request
-          ? t('milestones.next.answerBlock.detail', { question: requestSummary(action.request, t) })
-          : t('milestones.next.answerBlock.unknown', { number: action.card }),
-      }
-    case 'follow': {
-      const parts = [t('milestones.next.follow.detail', { done: action.done, total: action.total })]
-      if (action.added) parts.push(t('milestones.next.follow.added', { count: action.added }))
-      if (action.paused) parts.push(t('milestones.next.follow.paused'))
-      return { label, detail: parts.join(' · ') }
-    }
-  }
 }

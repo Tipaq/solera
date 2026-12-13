@@ -1,22 +1,22 @@
 import { Info } from 'lucide-react'
 import type { KeyboardEvent, MouseEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
-import { useParamWriter } from '../../lib/address'
-import { withSheet } from '../../lib/card-sheet'
+import { cardHref } from '../../lib/card-refs'
 import { useTranslate } from '../../lib/i18n'
 
 /**
- * L'icône `ℹ` d'une carte cliquable (FCH-1) : elle ouvre la fiche **sur place**
- * (`?fiche=N`), et non la session où mène la carte. La page monte `CardSheetHost`.
+ * L'icône `ℹ` d'une carte cliquable (FCH-1) : elle ouvre la page de la carte, et non la
+ * session où mène la carte.
  */
-export function CardInfoButton({ card, className }: { card: Pick<CardDto, 'number'>; className?: string }) {
+export function CardInfoButton({ projectId, card, className }: { projectId: string; card: Pick<CardDto, 'number'>; className?: string }) {
   const t = useTranslate()
-  const write = useParamWriter()
+  const navigate = useNavigate()
   const open = (event: MouseEvent | KeyboardEvent) => {
     event.preventDefault()
     event.stopPropagation()
-    write((current) => withSheet(current, card.number))
+    navigate(cardHref(projectId, card.number))
   }
   /* Un `span` qui joue le bouton, et non un `button` : l'icône se pose dans des liens et
      des boutons (la carte entière mène à sa session), où un bouton imbriqué est invalide.

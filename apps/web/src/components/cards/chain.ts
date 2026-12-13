@@ -4,7 +4,7 @@
  */
 
 /** Ce que la chaîne lit d'une carte. */
-export interface Linked {
+export interface ChainCard {
   id: string
   blockedBy: readonly { id: string }[]
 }
@@ -14,7 +14,7 @@ export interface Linked {
  * bloque en descendant — pas ses voisines par un bloqueur commun. C'est ce qui
  * s'éclaire au survol. `null` au repos.
  */
-export function chainOf(cards: readonly Linked[], id: string | null): ReadonlySet<string> | null {
+export function chainOf(cards: readonly ChainCard[], id: string | null): ReadonlySet<string> | null {
   if (id === null) return null
   const byId = new Map(cards.map((card) => [card.id, card]))
   const blocks = new Map<string, string[]>()

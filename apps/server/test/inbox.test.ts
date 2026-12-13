@@ -69,12 +69,11 @@ test('boîte : seules les sessions qui te demandent quelque chose y entrent', ()
   assert.equal(tone.get('s-asking'), 'awaiting')
 })
 
-test('boîte : une ligne de session porte sa demande, sa carte, son jalon et son fil', () => {
+test('boîte : une ligne de session porte sa demande, sa carte et son fil', () => {
   const request = question('Où le voit-on ?')
   const [item] = buildInbox({
     live: [live('w', 'awaiting_input', {
       card: { id: 'c', number: 163, title: 'AskInbox', column: 'in_progress' },
-      parentCard: { id: 'm', number: 157, title: 'Socle commun' },
       isOwner: false,
       since: 42,
     })],
@@ -87,7 +86,6 @@ test('boîte : une ligne de session porte sa demande, sa carte, son jalon et son
   assert.equal(item.title, 'Session w')
   assert.equal(item.project, null)
   assert.equal(item.cardNumber, 163)
-  assert.deepEqual(item.milestone, { number: 157, title: 'Socle commun', to: '/cartes/p1/157' })
   assert.equal(item.threadPath, '/p/p1/c/w')
   assert.equal(item.request, request)
   assert.equal(item.canDecide, false)

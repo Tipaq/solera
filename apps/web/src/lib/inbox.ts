@@ -13,16 +13,9 @@ import { threadState } from './signals'
  * reste qu'un, pur, et chaque écran ne choisit que ce qu'il lui passe (`useInbox`).
  */
 
-/** Le jalon d'une demande : de quoi rendre l'étiquette « Jalon #N » et son lien. */
-export interface InboxMilestone {
-  number: number
-  title: string
-  to: string
-}
-
 /**
- * Une ligne. Les *lourdes* demandent une réponse (`session`, et pour le domaine Jalons
- * `refine`, `draft`, `merge`) ; les *légères* un coup d'œil (`light`).
+ * Une ligne. Les *lourdes* demandent une réponse (`session`) ; les *légères* un coup
+ * d'œil (`light`).
  */
 export type InboxItem =
   | {
@@ -38,7 +31,6 @@ export type InboxItem =
       /** `broken` : la session s'est arrêtée (erreur, interruption) et attend qu'on la relance. */
       tone: 'awaiting' | 'broken'
       since: number
-      milestone: InboxMilestone | null
       cardNumber: number | null
       /** Le chemin du fil de la session. */
       threadPath: string
@@ -46,39 +38,6 @@ export type InboxItem =
       request: SessionRequest | null
       /** Seul le propriétaire du fil y répond. */
       canDecide: boolean
-    }
-  | {
-      kind: 'refine'
-      key: string
-      milestone: InboxMilestone
-      /**
-       * Les questions encore ouvertes : l'appelant retire celles qui sont répondues, et la
-       * dernière répondue referme la ligne.
-       */
-      questions: { id: string; text: string }[]
-      /** Le refus du dernier envoi : les questions reviennent, avec sa raison. */
-      error: string | null
-      onAnswer: (id: string, text: string) => void
-    }
-  | {
-      kind: 'draft'
-      key: string
-      milestone: InboxMilestone
-      cards: { key: string; title: string; after: string[] }[]
-      /** Le refus de la dernière validation, `null` sinon. */
-      error: string | null
-      onValidate: () => void
-    }
-  | {
-      kind: 'merge'
-      key: string
-      milestone: InboxMilestone
-      /** La branche du jalon, et celle où elle se fusionne : la branche par défaut. */
-      branch: string
-      base: string
-      /** Le refus de la dernière fusion tentée, `null` sinon. */
-      error: string | null
-      onMerge: () => void
     }
   | {
       kind: 'light'
@@ -96,19 +55,9 @@ export type InboxItem =
     }
 
 export type SessionInboxItem = Extract<InboxItem, { kind: 'session' }>
-export type HeavyInboxItem = Exclude<InboxItem, { kind: 'light' }>
 export type LightInboxItem = Extract<InboxItem, { kind: 'light' }>
 
-/**
- * Des demandes venues d'un autre domaine (les jalons, `milestoneInbox`), et les clés des
- * lignes qu'elles remplacent : une demande ne paraît qu'à un seul endroit.
- */
-export interface InboxExtra {
-  items: HeavyInboxItem[]
-  replaces: readonly string[]
-}
-
-/** La clé de la ligne d'une session, et celle d'une PR prête : ce qu'une demande remplace. */
+/** La clé de la ligne d'une session, et celle d'une PR prête. */
 export const sessionItemKey = (conversationId: string) => `s-${conversationId}`
 export const pullRequestItemKey = (projectId: string, number: number) => `pr-${projectId}-${number}`
 
@@ -123,8 +72,6 @@ export interface InboxInput {
   pullRequests?: { projectId: string; pullRequest: ProjectPullRequestDto }[]
   /** Préfixer chaque ligne de son projet : hors d'un projet, la liste les mêle. */
   prefixProject: boolean
-  /** Les demandes du domaine Jalons (`refine`, `draft`, `merge`), et ce qu'elles remplacent. */
-  extra?: InboxExtra
 }
 
 /**
@@ -137,14 +84,12 @@ export interface InboxInput {
  */
 export function buildInbox(input: InboxInput): InboxItem[] {
   const projectName = (id: string | null) => (input.prefixProject && id ? (input.projects.get(id)?.name ?? null) : null)
-  const replaced = new Set(input.extra?.replaces)
 
   const sessions = input.live.flatMap((entry): SessionInboxItem[] => {
     const { conversation } = entry
     const request = input.requests.get(conversation.id) ?? null
     const state = threadState({ status: entry.status, busy: entry.running, unread: false })
     if (!request && state !== 'broken' && state !== 'awaiting') return []
-    if (replaced.has(sessionItemKey(conversation.id))) return []
     const projectId = conversation.projectId
     return [{
       kind: 'session',
@@ -157,14 +102,6 @@ export function buildInbox(input: InboxInput): InboxItem[] {
       tone: state === 'broken' ? 'broken' : 'awaiting',
       // L'âge de la demande, comme dans l'Activité ; à défaut, la dernière écriture du fil.
       since: request?.requestedAt ?? entry.since,
-      milestone:
-        conversation.parentCard && projectId
-          ? {
-              number: conversation.parentCard.number,
-              title: conversation.parentCard.title,
-              to: cardHref(projectId, conversation.parentCard.number),
-            }
-          : null,
       cardNumber: conversation.card?.number ?? null,
       threadPath: conversationPath({ id: conversation.id, projectId }),
       request,
@@ -189,7 +126,7 @@ export function buildInbox(input: InboxInput): InboxItem[] {
     }))
 
   const pullRequests = (input.pullRequests ?? [])
-    .filter(({ projectId, pullRequest }) => pullRequest.state === 'ready' && !replaced.has(pullRequestItemKey(projectId, pullRequest.number)))
+    .filter(({ pullRequest }) => pullRequest.state === 'ready')
     .map(({ projectId, pullRequest }): LightInboxItem => ({
       kind: 'light',
       key: pullRequestItemKey(projectId, pullRequest.number),
@@ -207,7 +144,6 @@ export function buildInbox(input: InboxInput): InboxItem[] {
     (a.since ?? Number.POSITIVE_INFINITY) - (b.since ?? Number.POSITIVE_INFINITY)
   return [
     ...sessions.sort(bySince),
-    ...(input.extra?.items ?? []),
     ...[...cards, ...pullRequests].sort(bySince),
   ]
 }

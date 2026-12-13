@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, CardRunDto } from '@solera/protocol'
 import type { SessionRequest } from '../../web/src/lib/session-request-summary.js'
 
-const { MATURITIES, cycleOf, horizonOf, layersOf, nextActionText, waveProgress, wavesOf } = await import('../../web/src/lib/milestone-model.js')
+const { cycleOf, horizonOf, layersOf, waveProgress, wavesOf } = await import('../../web/src/lib/milestone-model.js')
 const { cardDestination, cardDestinationHref } = await import('../../web/src/lib/card-destination.js')
 
 /* ------------------------------------------------------------------ fixtures */
@@ -108,12 +108,6 @@ const only = (cards: CardDto[], options: Options = {}) => {
 /** Un faux `t` : la clé et ses paramètres, de quoi vérifier ce qui est dit sans catalogue. */
 const t = (key: string, params?: Record<string, string | number>) =>
   params ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')})` : key
-
-/* ------------------------------------------------------------------ MAT-1, MAT-3 */
-
-test('MAT-1 : six étapes, dans l’ordre du parcours', () => {
-  assert.deepEqual(MATURITIES, ['idea', 'refine', 'split', 'ready', 'launched', 'delivered'])
-})
 
 test('horizon : les jalons du projet, sans les cartes ordinaires ni les jalons abandonnés', () => {
   const entries = analyse([
@@ -258,30 +252,6 @@ test('MAT-11 : les enfants qu’une session attend, au statut vivant', () => {
   assert.deepEqual(only(entries, { statusOf: live }).awaiting.map((entry) => entry.card.number), [2, 4])
 })
 
-test('MAT-6 : la prochaine action dite en clés, pluriels et listes de numéros', () => {
-  assert.equal(nextActionText({ kind: 'refine' }, t).label, 'milestones.next.refine.label')
-  assert.equal(nextActionText({ kind: 'answer', count: 1 }, t).detail, 'milestones.next.answer.detail.one(count=1)')
-  assert.equal(nextActionText({ kind: 'answer', count: 3 }, t).detail, 'milestones.next.answer.detail.other(count=3)')
-  assert.equal(
-    nextActionText({ kind: 'settle', toClarify: [2, 3], notAccepted: [4], cycle: [5, 6] }, t).detail,
-    'milestones.next.settle.toClarify.other(count=2) · milestones.next.settle.notAccepted(count=1) · milestones.next.settle.cycle(cards=#5, #6)',
-  )
-  assert.equal(
-    nextActionText({ kind: 'follow', done: 1, total: 3, added: 2, paused: true }, t).detail,
-    'milestones.next.follow.detail(done=1,total=3) · milestones.next.follow.added(count=2) · milestones.next.follow.paused',
-  )
-  assert.equal(nextActionText({ kind: 'follow', done: 0, total: 2, added: 0, paused: false }, t).detail, 'milestones.next.follow.detail(done=0,total=2)')
-  assert.equal(
-    nextActionText({ kind: 'answerBlock', card: 4, request: questionRequest('Je peux supprimer ?') }, t).detail,
-    'milestones.next.answerBlock.detail(question=Je peux supprimer ?)',
-  )
-  assert.equal(
-    nextActionText({ kind: 'answerBlock', card: 4, request: null }, t).detail,
-    'milestones.next.answerBlock.unknown(number=4)',
-    'sans demande lisible, le numéro de la carte',
-  )
-})
-
 /* ------------------------------------------------------------------ VAG-3..5 */
 
 test('VAG-3 : l’étage d’une carte, 0 sans bloqueur dans le jeu, sinon un de plus que le plus haut', () => {
@@ -333,9 +303,9 @@ test('VAG-5 : une vague terminée, en parallèle, ou en plusieurs passes à la c
 
 /* ------------------------------------------------------------------ FCH-10 */
 
-test('FCH-10 : une carte qui t’attend ouvre sa fiche, pour répondre sur place', () => {
+test('FCH-10 : une carte qui t’attend ouvre sa page', () => {
   const waiting = card(4, { conversations: [session('a', 'running', NOW), session('b', 'awaiting_input', NOW - DAY)] })
-  assert.deepEqual(cardDestination(waiting), { kind: 'sheet', number: 4 })
+  assert.deepEqual(cardDestination(waiting), { kind: 'card', number: 4 })
   const live = (entry: { id: string; status: CardConversationDto['status'] }) => (entry.id === 'b' ? 'idle' : entry.status)
   assert.deepEqual(cardDestination(waiting, live), { kind: 'session', conversationId: 'a' }, 'au statut vivant')
 })
@@ -364,11 +334,8 @@ test('FCH-10 : sans session, un brouillon rattaché à la carte ; un jalon sans 
   )
 })
 
-test('FCH-10 : l’adresse, la fiche gardant les autres paramètres de la page', () => {
+test('FCH-10 : l’adresse', () => {
   assert.equal(cardDestinationHref('p', card(4)), '/p/p/c/new?card=c-4')
   assert.equal(cardDestinationHref('p', card(4, { conversations: [session('a', 'idle')] })), '/p/p/c/a')
-  assert.equal(
-    cardDestinationHref('p', card(4, { conversations: [session('a', 'awaiting_input')] }), { search: new URLSearchParams('vue=gantt') }),
-    '?vue=gantt&fiche=4',
-  )
+  assert.equal(cardDestinationHref('p', card(4, { conversations: [session('a', 'awaiting_input')] })), '/cartes/p/4')
 })

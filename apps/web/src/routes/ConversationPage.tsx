@@ -82,6 +82,7 @@ import { useChatStream } from '../lib/use-chat-stream'
 import { useGitHead, useWorktrees } from '../lib/worktrees'
 import { PanelToggle, ProjectPanelToggle } from '../components/panel/PanelToggle'
 import { queryKeys } from '../lib/query-keys'
+import { projectPageHref } from '../lib/hrefs'
 
 /** Le passage de relais, chargé à son ouverture (#128) : hors du paquet d'entrée. */
 const HandoffDialog = lazy(() =>
@@ -998,7 +999,7 @@ export function ConversationPage() {
                 )
               ) : (
                 <Link
-                  to={`/cartes/${conversation.projectId}`}
+                  to={projectPageHref(conversation.projectId)}
                   className="block w-fit min-w-0 max-w-full shrink truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   {projects?.find((project) => project.id === conversation.projectId)?.name}

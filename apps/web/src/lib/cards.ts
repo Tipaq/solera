@@ -90,8 +90,6 @@ export function useCreateCard(projectId: string) {
       parentId?: string
       /** L'échéance, en minuit local du jour. */
       dueAt?: number | null
-      /** Le drapeau « jalon » ; refusé avec une parente. */
-      milestone?: boolean
     }) =>
       api.post<CardDto>(`/api/projects/${projectId}/cards`, input),
     onSuccess: (card) => {
@@ -122,8 +120,6 @@ export function useUpdateCard(projectId: string) {
       parentId?: string | null
       /** Pose ou lève l'état « à préciser » ; le poser ramène la carte en « à faire ». */
       toClarify?: boolean
-      /** Coche ou décoche « C'est un jalon » ; refusé sur une enfant ou une carte qui a des enfants. */
-      milestone?: boolean
     }) => api.patch<CardDto>(`/api/cards/${id}`, patch),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
   })

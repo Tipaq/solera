@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import type { CardDto } from '@solera/protocol'
 import { Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
@@ -201,7 +201,6 @@ function WaveNode({
   statusOf: StatusOf
 }) {
   const t = useTranslate()
-  const [search] = useSearchParams()
   const state = cardState(card)
   const live = liveSessions(card, statusOf)
   const late = isLate(card)
@@ -212,7 +211,7 @@ function WaveNode({
 
   return (
     <Link
-      to={cardDestinationHref(projectId, card, { statusOf, search })}
+      to={cardDestinationHref(projectId, card, { statusOf })}
       style={style}
       onMouseEnter={() => onHover(card.id)}
       onFocus={() => onHover(card.id)}
@@ -239,7 +238,7 @@ function WaveNode({
           )}
         />
         <CardLabel wrap number={card.number} title={card.title} className="line-clamp-2 min-w-0 flex-1 text-ink" />
-        <CardInfoButton card={card} className="-mt-0.5 -mr-1" />
+        <CardInfoButton projectId={projectId} card={card} className="-mt-0.5 -mr-1" />
       </span>
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-faint">
         <span className={cx('shrink-0', asking && 'font-medium text-caution')}>

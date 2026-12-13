@@ -2,21 +2,8 @@ import type { CardConversationDto, CardDto, ConversationStatus } from '@solera/p
 import type { StatusOf } from './card-state'
 
 /*
- * La fiche d'une carte (#199, #343) : ce que les pages ouvrent par-dessus elles, sans
- * quitter la page. Ici, ce qui se décide sans React — l'adresse, les sessions de la
- * carte, la case « C'est un jalon ».
+ * Les sessions d'une carte (#199, #343), lues sans React.
  */
-
-/** L'état de la fiche est dans l'adresse : un lien partagé la rouvre. */
-export const CARD_SHEET_PARAM = 'fiche'
-
-/** Ouvre la fiche de `number`, ou la ferme avec `null`, sans toucher aux autres paramètres. */
-export function withSheet(params: URLSearchParams, number: number | null): URLSearchParams {
-  const next = new URLSearchParams(params)
-  if (number === null) next.delete(CARD_SHEET_PARAM)
-  else next.set(CARD_SHEET_PARAM, String(number))
-  return next
-}
 
 /** Les sessions de la carte qui comptent : les archivées n'y sont pas, la plus récente vient d'abord. */
 export function sheetSessions(card: Pick<CardDto, 'conversations'>): CardConversationDto[] {

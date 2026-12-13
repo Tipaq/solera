@@ -52,6 +52,7 @@ import {
 } from '../lib/skill-library'
 import { shortCommit } from '../lib/skill-sources'
 import { openSettings } from '../lib/settings-dialog'
+import { projectSettingsHref } from '../lib/hrefs'
 
 const errorOf = (error: unknown): string | null => (error instanceof ApiRequestError ? error.message : null)
 
@@ -143,7 +144,7 @@ function SkillEditor({
   const back = () => {
     // Quitter, c'est quitter la page : ouvrir la modale sans naviguer laissait l'éditeur
     // dessous, et après une suppression, sur `/skills/<id supprimé>`.
-    navigate(skill.scope === 'global' ? '/' : `/cartes/${skill.projectId}/reglages`)
+    navigate(skill.scope === 'global' || !skill.projectId ? '/' : projectSettingsHref(skill.projectId))
     if (skill.scope === 'global') openSettings('skills')
   }
   const backLabel =
