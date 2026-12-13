@@ -1,4 +1,4 @@
-import { FileText, FolderPlus } from 'lucide-react'
+import { FilePlus2, FileText, FolderPlus } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
@@ -48,7 +48,6 @@ export function useArrangeConversation(conversation: ConversationDto) {
   const candidates = useCandidates(conversation)
   const [refusal, setRefusal] = useState<ArrangeRefusal | null>(null)
   const [stopping, setStopping] = useState(false)
-  const [searching, setSearching] = useState(false)
   const [arranging, setArranging] = useState(false)
 
   // Le fil change d'adresse : rester sur l'ancienne afficherait une page introuvable à
@@ -114,21 +113,11 @@ export function useArrangeConversation(conversation: ConversationDto) {
     toProject,
     keepAsNote,
     canKeepAsNote: vault?.configured === true && !keep.isPending,
-    openSearch: () => setSearching(true),
     /** La modale du fil libre, ouverte depuis l'en-tête de la conversation. */
     openFreeThread: () => setArranging(true),
     pending: move.isPending || keep.isPending,
     dialogs: (
       <>
-        <ProjectSearchDialog
-          conversation={conversation}
-          open={searching}
-          onOpenChange={setSearching}
-          onPick={(projectId) => {
-            setSearching(false)
-            toProject(projectId)
-          }}
-        />
         <ArrangeFreeThreadDialog
           projects={candidates}
           open={arranging}
@@ -145,6 +134,11 @@ export function useArrangeConversation(conversation: ConversationDto) {
           onNewProject={() => {
             setArranging(false)
             navigate(`/projects/new?adopt=${conversation.id}`)
+          }}
+          // Rendre une session rangée à « Sans projet » : le pendant exact du rangement.
+          onLeaveProject={conversation.projectId === null ? undefined : () => {
+            setArranging(false)
+            toProject(null)
           }}
         />
         <ArrangeRefusalDialog
@@ -261,41 +255,10 @@ export function ArrangeRefusalDialog({
 }
 
 /**
- * Chercher un projet quand les récents ne suffisent pas.
+ * Déplacer une session (cartes #118 et #352), depuis son ⋯ ou l'en-tête d'un fil libre.
  *
- * Un champ et une liste, rien d'autre : ce n'est pas la palette, qui cherche partout,
- * mais la suite d'un geste déjà engagé — on sait ce qu'on range, il ne reste qu'à dire où.
- */
-function ProjectSearchDialog({
-  conversation,
-  open,
-  onOpenChange,
-  onPick,
-}: {
-  conversation: ConversationDto
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onPick: (projectId: string) => void
-}) {
-  const t = useTranslate()
-  return (
-    <ProjectPickerDialog
-      title={t('arrange.search.title')}
-      projects={useCandidates(conversation)}
-      open={open}
-      onOpenChange={onOpenChange}
-      onPick={onPick}
-    />
-  )
-}
-
-/**
- * Ranger un fil libre, depuis son en-tête (carte #118).
- *
- * L'en-tête d'un fil rangé garde le nom de son projet en lien : seul le fil libre, qui
- * n'a pas de projet à nommer, ouvre cette modale. Elle reprend la recherche et y ajoute
- * les deux autres destinations : garder le fil en note dans le Savoir, ou en faire un
- * projet.
+ * Un projet de la liste, garder la session en note dans le Savoir, en faire un projet,
+ * ou, si elle en a un, la rendre à « Sans projet ».
  */
 export function ArrangeFreeThreadDialog({
   projects,
@@ -305,6 +268,7 @@ export function ArrangeFreeThreadDialog({
   onPick,
   onKeepAsNote,
   onNewProject,
+  onLeaveProject,
 }: {
   projects: ProjectDto[]
   open: boolean
@@ -313,6 +277,8 @@ export function ArrangeFreeThreadDialog({
   onPick: (projectId: string) => void
   onKeepAsNote: () => void
   onNewProject: () => void
+  /** Absent pour une session sans projet, qui n'a rien à quitter. */
+  onLeaveProject?: () => void
 }) {
   const t = useTranslate()
   return (
@@ -330,6 +296,11 @@ export function ArrangeFreeThreadDialog({
           <PickerRow icon={<FolderPlus size={16} />} onClick={onNewProject}>
             {t('arrange.newProject')}
           </PickerRow>
+          {onLeaveProject ? (
+            <PickerRow icon={<FilePlus2 size={16} />} onClick={onLeaveProject}>
+              {t('arrange.none')}
+            </PickerRow>
+          ) : null}
         </>
       }
     />

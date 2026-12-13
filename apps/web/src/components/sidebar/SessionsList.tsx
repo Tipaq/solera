@@ -101,6 +101,11 @@ const DAY = 86_400_000
 
 const closed = (card: CardDto) => card.column === 'done' || card.column === 'abandoned'
 
+/**
+ * `projects` : tous les projets, archivés compris. Seuls les vivants se choisissent, se
+ * réordonnent et se rangent par carte ; un archivé ne sert qu'à nommer le groupe de ses
+ * sessions, rangé après les autres.
+ */
 export function SessionsList({ conversations, projects, onNavigate }: { conversations: ConversationDto[]; projects: ProjectDto[]; onNavigate: () => void }) {
   const t = useTranslate()
   const navigate = useNavigate()
@@ -109,12 +114,18 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
   )
-  const prefs = useSessionsListPrefs()
+  const stored = useSessionsListPrefs()
+  const live = useMemo(() => projects.filter((project) => !project.archivedAt), [projects])
+  // Un projet choisi puis supprimé ou archivé fait retomber la liste sur tous les projets.
+  const prefs = useMemo(
+    () => (stored.focus && !live.some((project) => project.id === stored.focus) ? { ...stored, focus: null } : stored),
+    [stored, live],
+  )
   const setPrefs = setSessionsListPrefs
   const openId = useOpenConversationId()
   // Toutes les cartes, et pas seulement quand la liste les range : une carte épinglée se
   // montre quel que soit le réglage.
-  const { cards } = useAllCards(projects)
+  const { cards } = useAllCards(live)
   const cardById = useMemo(() => new Map<string, CardDto>(cards.map((card) => [card.id, card])), [cards])
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const [shut, setShut] = useState<Set<string>>(new Set())
@@ -139,6 +150,10 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
     return () => observer.disconnect()
   }, [box])
   const flatLimit = prefs.limit === 'fit' ? room : prefs.limit === 'all' ? Infinity : Number(prefs.limit)
+  // Par groupe, un nombre ou « Toutes » s'applique à chacun ; « Remplir » garde la mesure
+  // du prototype : 8 lignes par projet, 6 sessions sans carte.
+  const perProject = prefs.limit === 'fit' ? PER_PROJECT : flatLimit
+  const perLoose = prefs.limit === 'fit' ? PER_GROUP : flatLimit
   const group = sessionsGroup(prefs)
   const now = Date.now()
   const horizon = prefs.age === 'day' ? now - DAY : prefs.age === 'week' ? now - 7 * DAY : prefs.age === 'month' ? now - 30 * DAY : 0
@@ -245,10 +260,10 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
       ...(loose.length && sessionsShown ? [
         <li key={looseKey}>
           {head({ key: looseKey, depth, open: looseOpen, onToggle: () => flip(looseKey, looseOpen), title: <span className="truncate text-ink-soft">{t('sidebar.noCard')}</span>, aside: <span className="tabular-nums text-ink-faint">{loose.length}</span> })}
-          {looseOpen ? branch(depth, loose.slice(0, PER_GROUP).map((entry) => line(entry, depth + 1))) : null}
+          {looseOpen ? branch(depth, loose.slice(0, perLoose).map((entry) => line(entry, depth + 1))) : null}
         </li>,
       ] : []),
-      ...(roots.length > shownRoots.length || loose.length > PER_GROUP ? [more(moreTo, t('sidebar.seeAllInProject'), depth)] : []),
+      ...(roots.length > shownRoots.length || loose.length > perLoose ? [more(moreTo, t('sidebar.seeAllInProject'), depth)] : []),
     ]
   }
 
@@ -264,14 +279,15 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
     // « Sans projet » est un projet comme un autre.
     const byProject = new Map<string, ConversationDto[]>()
     // Cartes seules : tous les projets, même sans session récente.
-    if (group === 'only') for (const project of projects) byProject.set(project.id, [])
+    if (group === 'only') for (const project of live) byProject.set(project.id, [])
     else for (const entry of list) (byProject.get(entry.projectId ?? '') ?? byProject.set(entry.projectId ?? '', []).get(entry.projectId ?? '')!).push(entry)
     // L'ordre des projets est le tien (glisser un en-tête pour le changer) ; « Sans
     // projet » en tête, comme une boîte de réception.
-    const order = new Map(projects.map((project, index) => [project.id, index]))
+    const order = new Map([...live, ...projects.filter((project) => project.archivedAt)].map((project, index) => [project.id, index]))
     const entries = [...byProject.entries()].sort(([a], [b]) => (order.get(a) ?? -1) - (order.get(b) ?? -1))
     const onDragEnd = ({ active, over }: DragEndEvent) => {
       if (!over || active.id === over.id) return
+      // Tous les projets, archivés compris : l'ordre envoyé remplace celui du serveur.
       const ids = projects.map((project) => project.id)
       const from = ids.indexOf(String(active.id))
       const to = ids.indexOf(String(over.id))
@@ -280,7 +296,7 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
     }
     body = (
       <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis, restrictToParentElement]} onDragEnd={onDragEnd}>
-        <SortableContext items={entries.map(([projectId]) => projectId).filter(Boolean)} strategy={verticalListSortingStrategy}>
+        <SortableContext items={entries.map(([projectId]) => projectId).filter((projectId) => projectId && !projectById.get(projectId)?.archivedAt)} strategy={verticalListSortingStrategy}>
           <ul>
             {entries.map(([projectId, items]) => {
               const project = projectById.get(projectId)
@@ -288,7 +304,7 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
               const open = !shut.has(key)
               const moreTo = project ? `/cartes/${project.id}?onglet=sessions` : '/bibliotheque'
               return (
-                <SortableProject key={key} id={projectId} header={head({
+                <SortableProject key={key} id={projectId} fixed={!project || Boolean(project.archivedAt)} header={head({
                   key, depth: 0, open, onToggle: () => toggle(key),
                   icon: project ? <ProjectAvatar project={project} className="size-4 shrink-0" /> : undefined,
                   title: project
@@ -302,9 +318,9 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
                 })}>
                   {open ? (
                     <ul>
-                      {group === 'project' || !project
-                        ? [...items.slice(0, PER_PROJECT).map((entry) => line(entry, 1)), ...(items.length > PER_PROJECT ? [more(moreTo, t('sidebar.seeAll'), 1)] : [])]
-                        : cardBlocks(projectId, items, 1, PER_PROJECT, moreTo)}
+                      {group === 'project' || !project || project.archivedAt
+                        ? [...items.slice(0, perProject).map((entry) => line(entry, 1)), ...(items.length > perProject ? [more(moreTo, t('sidebar.seeAll'), 1)] : [])]
+                        : cardBlocks(projectId, items, 1, perProject, moreTo)}
                     </ul>
                   ) : null}
                 </SortableProject>
@@ -357,7 +373,7 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
         }>
           <MenuItem icon={!prefs.focus ? <Check size={14} /> : <span className="size-3.5" />} onSelect={() => setPrefs({ focus: null })}>{t('sidebar.scope.all')}</MenuItem>
           <MenuSeparator />
-          {projects.map((project) => (
+          {live.map((project) => (
             <MenuItem key={project.id} icon={prefs.focus === project.id ? <Check size={14} /> : <ProjectAvatar project={project} className="size-3.5" />} onSelect={() => setPrefs({ focus: project.id })}>{project.name}</MenuItem>
           ))}
           {focused ? (
@@ -443,9 +459,9 @@ function CardAside({ card, sessions, count, onNavigate }: { card: CardDto; sessi
   )
 }
 
-/** Un projet qu'on déplace en glissant son en-tête ; « Sans projet » ne bouge pas. */
-function SortableProject({ id, header, children }: { id: string; header: ReactNode; children: ReactNode }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !id })
+/** Un projet qu'on déplace en glissant son en-tête ; « Sans projet » et un projet archivé ne bougent pas. */
+function SortableProject({ id, fixed, header, children }: { id: string; fixed: boolean; header: ReactNode; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: fixed })
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={cx(isDragging && 'relative z-10 opacity-80')}>
       {/* Seul l'en-tête sert de poignée : glisser une session ne déplace pas son projet. */}

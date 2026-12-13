@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useAllConversations } from '../../lib/conversations'
 import { useRefreshLists, useStatusFeed } from '../../lib/conversation-status'
 import { useTranslate } from '../../lib/i18n'
-import { useProjects } from '../../lib/projects'
+import { useArchivedProjects, useProjects } from '../../lib/projects'
 import { useSessionsListPrefs } from '../../lib/sessions-list'
 import { useMediaQuery } from '../../lib/viewport'
 import { HeaderBand } from '../HeaderBand'
@@ -48,6 +48,14 @@ export function Sidebar({
   const { data: projects } = useProjects()
   const { data: conversations } = useAllConversations()
   const { focus } = useSessionsListPrefs()
+  // Une session restée dans un projet archivé : il faut ce projet pour nommer son groupe.
+  const orphans = useMemo(() => {
+    if (!projects || !conversations) return false
+    const known = new Set(projects.map((project) => project.id))
+    return conversations.some((entry) => entry.projectId && !known.has(entry.projectId))
+  }, [projects, conversations])
+  const { data: archived } = useArchivedProjects(orphans)
+  const allProjects = useMemo(() => [...(projects ?? []), ...(archived ?? [])], [projects, archived])
   const scroller = useRef<HTMLDivElement>(null)
   useStatusFeed()
   const { refreshing, refresh } = useRefreshLists()
@@ -58,7 +66,6 @@ export function Sidebar({
     () => (conversations ?? []).filter((entry) => !entry.scheduleId),
     [conversations],
   )
-  const liveProjects = useMemo(() => (projects ?? []).filter((project) => !project.archivedAt), [projects])
 
   return (
     <div className="flex h-full flex-col">
@@ -109,7 +116,7 @@ export function Sidebar({
           focus={focus ?? undefined}
         />
 
-        <SessionsList conversations={conversations ?? []} projects={liveProjects} onNavigate={stableNavigate} />
+        <SessionsList conversations={conversations ?? []} projects={allProjects} onNavigate={stableNavigate} />
       </div>
 
       <AccountMenu onNavigate={stableNavigate} />

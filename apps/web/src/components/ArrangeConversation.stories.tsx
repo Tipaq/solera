@@ -39,6 +39,9 @@ type Story = StoryObj<typeof meta>
 /** Un fil libre, et un vault réglé. */
 export const FilLibre: Story = { name: 'Fil libre' }
 
+/** Une session déjà rangée : elle peut aussi revenir à « Sans projet ». */
+export const SessionRangee: Story = { name: 'Session rangée', args: { onLeaveProject: () => undefined } }
+
 /** Sans vault : l'entrée reste là, hors d'atteinte. */
 export const SansVault: Story = { name: 'Sans vault', args: { canKeepAsNote: false } }
 
