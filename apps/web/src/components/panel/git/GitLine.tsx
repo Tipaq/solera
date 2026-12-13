@@ -134,8 +134,7 @@ export function GitLine({
     // Le repère sert aux suites : la ligne doit tenir sur 48 px sans déborder.
     <div data-git-line className="shrink-0">
       <PanelToolbar
-        title={t('panel.tab.git')}
-        meta={state?.branch ? <span className="font-mono">{state.branch}</span> : null}
+        // Ni « Git » ni la branche : l'onglet et l'en-tête de la session les disent déjà.
         foldTitle
         lead={
           <>

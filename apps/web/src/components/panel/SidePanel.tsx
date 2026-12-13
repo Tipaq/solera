@@ -1,4 +1,4 @@
-import { Bot, ChevronLeft, FileCode, FileText, GitCompare, Globe, Search, SquareKanban, SquareTerminal, X, Zap } from 'lucide-react'
+import { Bot, ChevronLeft, FileCode, FileText, GitCompare, Globe, SquareTerminal, X, Zap } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
 import type { BackgroundWork } from '../../lib/background'
@@ -28,8 +28,6 @@ import { useRefreshTree } from '../../lib/tree'
 import { useProjectEnvironments, useProjects } from '../../lib/projects'
 import { actionsTabBadge } from '../../lib/actions-tab'
 import { useActionsStatus } from '../../lib/automations-query'
-import { useCards } from '../../lib/cards'
-import { toReviewCount } from '../../lib/project-pane'
 import { IconButton, cx } from '@solera/ui'
 import { ActionsPane } from './ActionsPane'
 import { PanelTabButton } from './PanelTabButton'
@@ -37,9 +35,8 @@ import { useTeammates } from '../../lib/teammates'
 import { AgentsPane } from './AgentsPane'
 import { FilesPane } from './FilesPane'
 import { GitPane } from './GitPane'
-import { SearchPane } from './SearchPane'
 import { TerminalsPane } from './TerminalsPane'
-import { ProjectPane, type ProjectPaneSession } from './ProjectPane'
+import type { ProjectPaneSession } from './ProjectPane'
 import { WebPane } from './WebPane'
 import { ArtifactPane } from './ArtifactPane'
 import { useArtifactPane } from '../../lib/artifact-pane'
@@ -160,31 +157,30 @@ export const SidePanel = memo(function SidePanel({
     if (confined) return conversationId ? { conversationId } : null
     return projectId ? { projectId } : null
   }, [inContainer, confined, conversationId, projectId])
+  // Recherche et Projet n'ont plus d'onglet (#352) : un choix mémorisé avant retombe
+  // sur la vue qui en tient lieu, plutôt que d'ouvrir un panneau sans onglet actif.
+  const kept: PanelTab = chosenTab === 'search' ? 'files' : chosenTab === 'project' ? 'agents' : chosenTab
   // L'onglet choisi survit d'une vue à l'autre ; en vue projet, un onglet de session
   // retombe sur les fichiers plutôt que d'afficher un panneau vide. Sans dossier, c'est
   // l'inverse : seul *Agent* existe, et c'est lui qu'on retrouve en revenant.
-  const sessionTab = chosenTab === 'agents' || chosenTab === 'project'
+  const sessionTab = kept === 'agents'
   // Sur un arbre, les vues qui s'ouvriraient à la racine retombent sur Git.
-  const rootOnlyTab = worktreeView && (chosenTab === 'terminals' || chosenTab === 'actions')
-  const tab: PanelTab = chosenTab === 'web'
+  const rootOnlyTab = worktreeView && (kept === 'terminals' || kept === 'actions')
+  const tab: PanelTab = kept === 'web'
     ? hasWeb ? 'web' : hasWorkspace ? 'files' : 'agents'
-    : chosenTab === 'artifact'
+    : kept === 'artifact'
     ? hasArtifact ? 'artifact' : hasWorkspace ? 'files' : 'agents'
     : !hasWorkspace
       ? 'agents'
       : rootOnlyTab
         ? 'git'
-        : chosenTab === 'git' && !hasGit
+        : kept === 'git' && !hasGit
           ? 'files'
           : conversationId || !sessionTab
-            ? chosenTab
+            ? kept
             : 'files'
   // Lus seulement quand l'onglet Agent est ouvert : c'est le seul à les montrer.
   const teammates = useTeammates(tab === 'agents' ? conversationId : undefined, tab === 'agents' ? (projectId ?? undefined) : undefined)
-  // Le badge de *Projet* compte ce qui attend une relecture : c'est la seule chose du
-  // board qui réclame quelqu'un, et le reste se lit en ouvrant l'onglet.
-  const { data: cards } = useCards(conversationId && projectId ? projectId : undefined)
-  const reviewCount = toReviewCount(cards)
   const selectedSubAgent = useSelectedSubAgent()
   /**
    * Le premier rendu se fait volontairement hors écran, l'entrée n'étant lancée qu'au
@@ -386,7 +382,6 @@ export const SidePanel = memo(function SidePanel({
         hasWeb={hasWeb}
         hasArtifact={hasArtifact}
         agentBadge={subAgents.filter((entry) => entry.status === 'running').length + background.length}
-        projectBadge={reviewCount}
         projectId={projectId}
       />
 
@@ -404,7 +399,8 @@ export const SidePanel = memo(function SidePanel({
         </div>
       ) : null}
 
-      {history?.hasMore && (tab === 'agents' || tab === 'git') ? (
+      {/* Plus de bandeau sur Git (#352) : son graphe se charge seul au défilement. */}
+      {history?.hasMore && tab === 'agents' ? (
         <button
           type="button"
           disabled={history.loading}
@@ -427,22 +423,6 @@ export const SidePanel = memo(function SidePanel({
           turnRunning={turnRunning}
           onOpenFile={openInFiles}
         />
-      ) : null}
-
-      {/* Montée même derrière une autre vue, comme les fichiers : cliquer un résultat
-          bascule sur l'éditeur, et revenir à la recherche doit retrouver la frappe,
-          les drapeaux, les filtres et les résultats — pas un champ vide. */}
-      {hasWorkspace ? (
-        <div
-          className={cx(
-            'min-h-0 min-w-0 flex-1 overflow-hidden',
-            tab === 'search' ? 'flex' : 'hidden',
-          )}
-        >
-          <div className="min-h-0 min-w-0 flex-1">
-            <SearchPane scope={scope} onOpenFile={openInFiles} />
-          </div>
-        </div>
       ) : null}
 
       {/* Monté dès que le panneau existe, et non seulement quand l'onglet est actif :
@@ -487,14 +467,6 @@ export const SidePanel = memo(function SidePanel({
           hasGit={hasGit}
           onOpenFile={openInFiles}
         />
-      ) : null}
-
-      {/* Monté seulement quand on le regarde : tout vient du board, déjà en cache, et
-          du fil, que la page tient. Rien ne s'y perd à le démonter. Remonté à chaque
-          conversation : la page ne l'est pas, et la carte empilée, le segment ou la carte
-          créée mais pas rattachée d'une session n'ont rien à faire dans la suivante. */}
-      {tab === 'project' && conversationId && projectId && session ? (
-        <ProjectPane key={conversationId} projectId={projectId} conversationId={conversationId} session={session} />
       ) : null}
 
       {/* Montée tant qu'une page est ouverte, comme les terminaux : la page en direct
@@ -549,21 +521,20 @@ export const SidePanel = memo(function SidePanel({
  * Elles sont nommées tant qu'il y a la place, et les noms tombent **tous ensemble**
  * sous 38 rem : une rangée où seul l'onglet actif garde son nom change de largeur à
  * chaque choix, et les quatre autres deviennent des devinettes. Le seuil suit le nombre
- * de vues : 30 rem tenaient six noms, *Actions* en a fait sept. Quand le panneau
- * recouvre l'écran, l'actif garde le sien — la bande au-dessus dit déjà où l'on est,
- * mais c'est le seul repère écrit qui reste de la vue elle-même.
+ * de vues. Quand le panneau recouvre l'écran, l'actif garde le sien — la bande
+ * au-dessus dit déjà où l'on est, mais c'est le seul repère écrit qui reste de la vue
+ * elle-même.
  *
- * Le trait sépare les cinq vues du répertoire des deux qui regardent la session,
- * *Agent* et *Projet*. Sur un fil libre il ne reste qu'*Agent* — sans board, *Projet*
- * n'a rien à montrer — et le trait n'a donc rien à séparer.
+ * Le trait sépare les vues du répertoire de celle qui regarde la session, *Agent*. Sur
+ * un fil libre il ne reste qu'*Agent*, et le trait n'a donc rien à séparer.
  */
-function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, hasConversation, hasWeb, hasArtifact, agentBadge, projectBadge, projectId }: {
+function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, hasConversation, hasWeb, hasArtifact, agentBadge, projectId }: {
   /** Vrai quand cette rangée *est* le segment de bande du panneau, à sa hauteur. */
   band: boolean
   /** Le panneau recouvre le bouton du fil : il porte alors sa propre fermeture. */
   closable: boolean
   tab: PanelTab
-  /** Faux sur un fil libre : les cinq vues de répertoire n'ont rien à montrer. */
+  /** Faux sur un fil libre : les vues de répertoire n'ont rien à montrer. */
   hasWorkspace: boolean
   /** Faux hors d'un dépôt git : la vue Git n'aurait rien à montrer. */
   hasGit: boolean
@@ -575,8 +546,6 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
   /** Un artefact est ouvert dans la vue *Artefact*. */
   hasArtifact: boolean
   agentBadge: number
-  /** Cartes du projet en attente de relecture. */
-  projectBadge: number
   projectId: string | null
 }) {
   const t = useTranslate()
@@ -586,8 +555,6 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
         <>
           <PanelTabButton icon={<FileCode size={15} />} label={t('panel.tab.files')} keepLabel={!band}
             active={tab === 'files'} onSelect={() => setPanelTab('files')} />
-          <PanelTabButton icon={<Search size={15} />} label={t('panel.tab.search')} keepLabel={!band}
-            active={tab === 'search'} onSelect={() => setPanelTab('search')} />
           {hasGit ? (
             <PanelTabButton icon={<GitCompare size={15} />} label={t('panel.tab.git')} keepLabel={!band}
               active={tab === 'git'} onSelect={() => setPanelTab('git')} />
@@ -606,11 +573,6 @@ function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, has
           {hasWorkspace ? <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" /> : null}
           <PanelTabButton icon={<Bot size={15} />} label={t('panel.tab.agents')} keepLabel={!band}
             badge={agentBadge} active={tab === 'agents'} onSelect={() => setPanelTab('agents')} />
-          {hasWorkspace ? (
-            <PanelTabButton icon={<SquareKanban size={15} />} label={t('panel.tab.project')} keepLabel={!band}
-              badge={projectBadge} badgeLabel={t('panel.tab.project.badge', { label: t('panel.tab.project'), count: projectBadge })}
-              badgeTone="caution" active={tab === 'project'} onSelect={() => setPanelTab('project')} />
-          ) : null}
         </>
       ) : null}
       {hasWeb ? (

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TurnCheckpoint } from '../../lib/chat-fold'
@@ -93,6 +93,8 @@ export const GitPane = memo(function GitPane({
   const client = useQueryClient()
   const [destination, setDestination] = useState<Destination>('graph')
   const [limit, setLimit] = useState(GRAPH_PAGE)
+  // Stable : la sentinelle du graphe recrée son observateur quand il change.
+  const loadMore = useCallback(() => setLimit((value) => value + GRAPH_PAGE), [])
   /** Hash ouvert dans le graphe. `''` est le nœud « en cours », qui n'est pas un commit. */
   const [selected, setSelected] = useState<string | null>(null)
   const [filters, setFilters] = useState<GraphFilters>({})
@@ -271,7 +273,7 @@ export const GitPane = memo(function GitPane({
                 scope={scope}
                 filters={{}}
                 limit={limit}
-                onMore={() => setLimit((value) => value + GRAPH_PAGE)}
+                onMore={loadMore}
                 selected={beside ? selected : null}
                 onSelect={select}
                 menus={menus}
@@ -311,7 +313,7 @@ export const GitPane = memo(function GitPane({
                 filters={filters}
                 onFilters={setFilters}
                 limit={limit}
-                onMore={() => setLimit((value) => value + GRAPH_PAGE)}
+                onMore={loadMore}
                 selected={beside ? selected : null}
                 onSelect={select}
                 menus={menus}
