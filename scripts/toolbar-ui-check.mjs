@@ -99,9 +99,9 @@ try {
     const displayName = () => display.getAttribute('aria-label')
     const action = toolbar.getByRole('button', { name: 'Carte' })
 
-    // BAR-1 / BAR-3 : une ligne de 48 px, les boutons à la hauteur de `Button size="sm"`.
+    // BAR-1 / BAR-3 : une ligne de 50 px, les boutons à la hauteur de `Button size="sm"`.
     const oneLine = async (when) => {
-      assert.equal((await box(toolbar)).height, 48, `${when} : hauteur de la barre`)
+      assert.equal((await box(toolbar)).height, 50, `${when} : hauteur de la barre`)
       const controls = await Promise.all([search.locator('xpath=..'), filter, display, action].map(box))
       assert.equal(new Set(controls.map((c) => c.center)).size, 1, `${when} : tout sur une ligne ${JSON.stringify(controls)}`)
       assert.equal(new Set(controls.map((c) => c.height)).size, 1, `${when} : hauteurs ${controls.map((c) => c.height)}`)

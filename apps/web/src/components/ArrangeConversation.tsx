@@ -2,8 +2,8 @@ import { FilePlus2, FileText, FolderPlus, Search, SquareLibrary } from 'lucide-r
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { Button, cx, Dialog, DialogBody, DialogClose, DialogFooter, EmptyLine, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
-import { SearchLine } from './SearchLine'
+import { Button, Dialog, DialogBody, DialogClose, DialogFooter, MenuItem, MenuSeparator, MenuSub, useUiLabels } from '@solera/ui'
+import { PickerDialog, PickerRow } from './PickerDialog'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ApiRequestError } from '../lib/api'
@@ -408,30 +408,6 @@ export function ArrangeFreeThreadDialog({
   )
 }
 
-function PickerRow({
-  icon,
-  disabled = false,
-  onClick,
-  children,
-}: {
-  icon: ReactNode
-  disabled?: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink disabled:pointer-events-none disabled:opacity-50"
-    >
-      <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-      <span className="min-w-0 truncate">{children}</span>
-    </button>
-  )
-}
-
 /** Un champ, la liste des projets qui y répondent, et ce que l'appelant ajoute dessous. */
 export function ProjectPickerDialog({
   title,
@@ -449,53 +425,19 @@ export function ProjectPickerDialog({
   footer?: ReactNode
 }) {
   const t = useTranslate()
-  const [query, setQuery] = useState('')
-  const needle = query.trim().toLocaleLowerCase()
-  const matches = needle
-    ? projects.filter((project) => project.name.toLocaleLowerCase().includes(needle))
-    : projects
-
   return (
-    <Modal
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setQuery('')
-        onOpenChange(next)
-      }}
+    <PickerDialog
       title={title}
-      titleClassName="border-b border-line px-4 py-3 text-sm font-medium pt-safe"
-      aria-describedby={undefined}
-      className={cx(
-        'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
-        'inset-0 border-0',
-        'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(28rem,92vw)]',
-        'sm:-translate-x-1/2 sm:rounded-xl sm:border',
-      )}
-    >
-      <SearchLine
-        autoFocus
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        label={t('arrange.search.placeholder')}
-        placeholder={t('arrange.search.placeholder')}
-      />
-
-      <div className={cx('min-h-0 flex-1 overflow-y-auto p-1', !footer && 'pb-safe')}>
-        {matches.map((project) => (
-          <PickerRow
-            key={project.id}
-            icon={<ProjectAvatar project={project} className="size-4" />}
-            onClick={() => onPick(project.id)}
-          >
-            {project.name}
-          </PickerRow>
-        ))}
-        {matches.length === 0 ? (
-          <EmptyLine className="justify-center px-2.5 py-6">{t('arrange.search.empty')}</EmptyLine>
-        ) : null}
-      </div>
-
-      {footer ? <div className="shrink-0 border-t border-line p-1 pb-safe">{footer}</div> : null}
-    </Modal>
+      items={projects}
+      keyOf={(project) => project.id}
+      labelOf={(project) => project.name}
+      iconOf={(project) => <ProjectAvatar project={project} className="size-4" />}
+      open={open}
+      onOpenChange={onOpenChange}
+      onPick={(project) => onPick(project.id)}
+      placeholder={t('arrange.search.placeholder')}
+      empty={t('arrange.search.empty')}
+      footer={footer}
+    />
   )
 }

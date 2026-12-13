@@ -41,8 +41,17 @@ function cycle(): CardDto[] {
   return [a, b, after(fixtureCard(923, 'Recherche', 'todo'), b)]
 }
 
+/** Un cycle de trois cartes : #931 attend #933, qui attend #932, qui attend #931. */
+function longCycle(): CardDto[] {
+  const a = fixtureCard(931, 'Modèle des cartes', 'todo')
+  const b = after(fixtureCard(932, 'Routes du serveur', 'todo'), a)
+  const c = after(fixtureCard(933, 'Pages du web', 'todo'), b)
+  after(a, c)
+  return [a, b, c]
+}
+
 const meta = {
-  title: "Composants d'application/Vagues d'un jalon",
+  title: "Composants d'application/Vagues d'une carte",
   component: WaveGraph,
   parameters: {
     docs: {
@@ -66,6 +75,9 @@ export const UneALaFois: Story = { args: { concurrency: 1 } }
 
 /** Un cycle : l'arête qui remonte passe par-dessus, en pointillé rouge. */
 export const Cycle: Story = { args: { cards: cycle(), launchedAt: null } }
+
+/** Un cycle de trois cartes : ELK route aussi l'arête qui remonte, elle reste rouge. */
+export const CycleLong: Story = { name: 'Cycle de trois cartes', args: { cards: longCycle(), launchedAt: null } }
 
 /** Au téléphone : les vagues empilées, les liens en clair. */
 export const Etroit: Story = {

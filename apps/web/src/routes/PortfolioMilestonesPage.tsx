@@ -12,7 +12,8 @@ import { useTranslate, pluralOf } from '../lib/i18n'
 import { maturityCounts } from '../lib/milestone-horizon'
 import { toggled } from '../lib/filters'
 import { MATURITIES } from '../lib/milestone-model'
-import { useLiveCardStatuses, usePortfolioActiveMilestones } from '../lib/milestones'
+import { useLiveCardStatuses } from '../lib/live-card-statuses'
+import { usePortfolioActiveMilestones } from '../lib/milestones'
 import { usePortfolioLive } from '../lib/portfolio'
 import {
   NO_PORTFOLIO_MILESTONE_FILTERS,
