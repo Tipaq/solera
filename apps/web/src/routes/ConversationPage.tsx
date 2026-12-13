@@ -889,20 +889,6 @@ export function ConversationPage() {
     [stream.hasMore, stream.loadingOlder, loadOlder],
   )
   const sessionTitle = conversation?.title ?? ''
-  const sessionCard = conversation?.card ?? null
-  const contextRatio = stream.state.context?.ratio ?? null
-  const session = useMemo(
-    () => ({
-      title: sessionTitle,
-      card: sessionCard,
-      items: stream.state.items,
-      running: stream.state.turnRunning,
-      activity,
-      model: stream.state.model,
-      contextRatio,
-    }),
-    [sessionTitle, sessionCard, stream.state.items, stream.state.turnRunning, activity, stream.state.model, contextRatio],
-  )
 
   // `config` est nul exactement quand la conversation l'est, mais le typage ne le sait
   // pas : il rejoint la garde plutôt que d'être forcé plus bas.
@@ -1518,7 +1504,7 @@ export function ConversationPage() {
             open={panel.open}
             docked={panelLayout.docked}
             canDock={panelLayout.canDock}
-            session={session}
+            sessionTitle={sessionTitle}
             environment={conversation.environment}
           />
         </Suspense>

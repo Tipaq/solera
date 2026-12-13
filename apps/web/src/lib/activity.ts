@@ -2,7 +2,6 @@ import { useMemo, useRef, useSyncExternalStore } from 'react'
 import type { ConversationDto, ConversationStatus } from '@solera/protocol'
 import { liveBackground, liveSeq, liveSettledAt, liveStatus, statusVersion, subscribeStatus } from './conversation-status'
 import { isUnread } from './reads'
-import { threadState } from './signals'
 
 /**
  * Ce que les pages de lieu lisent d'une conversation : son statut vivant, et non celui
@@ -122,18 +121,4 @@ export function useLiveConversations(
       }]
     })
   }, [conversations, states])
-}
-
-/**
- * Les sessions qui te demandent quelque chose : une question, une permission, **ou une
- * erreur** — dans les deux cas c'est à toi d'agir —, plus celles dont une demande reste
- * ouverte sans tenir le fil en attente : une décision, une question asynchrone (#112). Le compteur ambre de l'onglet
- * Activité, et son premier groupe.
- */
-export function askingCount(live: LiveConversation[], requests?: ReadonlyMap<string, unknown>): number {
-  return live.filter((entry) => {
-    if (requests?.has(entry.conversation.id)) return true
-    const state = threadState({ status: entry.status, busy: entry.running, unread: false })
-    return state === 'broken' || state === 'awaiting'
-  }).length
 }

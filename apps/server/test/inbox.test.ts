@@ -5,7 +5,7 @@ import type { LiveConversation } from '../../web/src/lib/activity.js'
 import type { SessionRequest } from '../../web/src/lib/session-request-summary.js'
 
 // Hors navigateur, les catalogues restent sur l'anglais, la langue de repli.
-const { buildInbox, inboxMilestoneNumber, inboxSummary, waitingByMilestone } = await import('../../web/src/lib/inbox.js')
+const { buildInbox } = await import('../../web/src/lib/inbox.js')
 const { requestSummary } = await import('../../web/src/lib/session-request-summary.js')
 const { translate } = await import('../../web/src/lib/i18n/index.js')
 
@@ -149,41 +149,6 @@ test('boîte : les cartes feuilles à relire et les PR prêtes, en lignes légè
   assert.deepEqual(
     { tone: pr.tone, number: pr.number, title: pr.title, to: pr.to, external: pr.external, projectId: pr.projectId },
     { tone: 'review-pr', number: 17, title: 'PR 17', to: 'https://github.com/o/r/pull/17', external: true, projectId: 'p1' },
-  )
-})
-
-test('boîte : les lourdes avant les légères, chacune de la plus ancienne à la plus récente', () => {
-  const items = buildInbox({
-    live: [live('recent', 'awaiting_input', { since: 300 }), live('old', 'error', { since: 100 })],
-    requests: new Map(),
-    projects,
-    reviewCards: [card('late', 2, { columnSince: 5 }), card('early', 1, { columnSince: 1 })],
-    pullRequests: [{ projectId: 'p1', pullRequest: pullRequest(7, 'ready', 3) }],
-    extra: { items: [{ kind: 'merge', key: 'm-157', milestone: { number: 157, title: 'Socle', to: '/x' }, branch: 'jalon/157', base: 'main', error: null, onMerge: () => {} }], replaces: [] },
-    prefixProject: false,
-  })
-  assert.deepEqual(keys(items), ['s-old', 's-recent', 'm-157', 'c-early', 'pr-p1-7', 'c-late'])
-  assert.deepEqual(inboxSummary(items), { requests: 3, review: 3 })
-})
-
-test('boîte : le jalon d’une demande, et ce qui attend dans chaque jalon', () => {
-  const milestone = { id: 'm', number: 157, title: 'Socle' }
-  const items = buildInbox({
-    live: [
-      live('a', 'awaiting_input', { parentCard: milestone, since: 1 }),
-      live('b', 'error', { parentCard: milestone, since: 2 }),
-      live('c', 'awaiting_input'),
-    ],
-    requests: new Map(),
-    projects,
-    reviewCards: [card('leaf', 12)],
-    extra: { items: [{ kind: 'refine', key: 'q-182', milestone: { number: 182, title: 'Jalons', to: '/y' }, questions: [{ id: '1', text: '?' }], onAnswer: () => {} }], replaces: [] },
-    prefixProject: false,
-  })
-  assert.deepEqual(items.map(inboxMilestoneNumber), [157, 157, null, 182, null])
-  assert.deepEqual(
-    [...waitingByMilestone(items)],
-    [[157, { count: 2, key: 's-a' }], [182, { count: 1, key: 'q-182' }]],
   )
 })
 

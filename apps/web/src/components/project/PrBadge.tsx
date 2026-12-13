@@ -17,17 +17,6 @@ const LOOK: Record<PullRequestBadgeState, { word: MessageKey; tone: StatusTone; 
   merged: { word: 'code.pr.merged', tone: 'neutral', pill: 'bg-loop/12 text-loop', text: 'text-loop' },
 }
 
-/** Le ton d'un état de PR, pour le point d'un `PanelStatusIcon`. */
-export function prTone(state: PullRequestBadgeState): StatusTone {
-  return LOOK[state].tone
-}
-
-/** L'état d'une PR en mot, à sa couleur. */
-export function PrStateWord({ state, className }: { state: PullRequestBadgeState; className?: string }) {
-  const t = useTranslate()
-  return <span className={cx(LOOK[state].text, className)}>{t(LOOK[state].word)}</span>
-}
-
 const REVIEW: Partial<Record<NonNullable<ProjectPullRequestDto['review']>, MessageKey>> = {
   reviewing: 'projectActivity.pr.review.reviewing',
   changes: 'projectActivity.pr.review.changes',

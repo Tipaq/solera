@@ -4,7 +4,7 @@ import type { ActionPlacement, ActionServedVersion } from '@solera/protocol'
 import type { Automation } from '../../web/src/lib/automations.js'
 import type { ServedTree } from '../../web/src/lib/served.js'
 
-const { runningElsewhereOf, servedByTree, servedIndex, servedInstances, servedName, shortBranch, switchTargets, unlessElsewhere } = await import('../../web/src/lib/served.js')
+const { runningElsewhereOf, servedIndex, servedInstances, servedName, shortBranch, switchTargets, unlessElsewhere } = await import('../../web/src/lib/served.js')
 
 const served = (over: Partial<ActionServedVersion>): ActionServedVersion => ({
   path: null, worktreeId: null, root: false, branch: null, head: null, ahead: null, behind: null, dirtyFiles: null, ...over,
@@ -29,24 +29,6 @@ const trees = [
   tree('/w/a', { id: 'a', branch: 'feat/a', ahead: 4, behind: 1, uncommitted: 7 }),
   tree('/w/shell', { branch: 'feat/shell' }),
 ]
-
-test('le service qui sert un arbre : par son worktree, sinon la racine, sinon le chemin', () => {
-  const marks = servedByTree(
-    [
-      service('dev', [5173], served({ worktreeId: 'a', path: '/w/a' })),
-      service('api', [], served({ root: true, path: '/p' })),
-      service('shell', [8080, 8081], served({ path: '/w/shell' })),
-      // Arrêté, ou hors du projet : rien.
-      service('off', [9000], served({ worktreeId: 'a' }), { running: false }),
-      service('away', [9001], served({ path: '/ailleurs' })),
-    ],
-    trees,
-  )
-  assert.deepEqual(marks.get('/w/a'), [{ automationId: 'a-dev', label: 'Service dev', port: 5173 }])
-  assert.deepEqual(marks.get('root'), [{ automationId: 'a-api', label: 'Service api', port: null }])
-  assert.deepEqual(marks.get('/w/shell'), [{ automationId: 'a-shell', label: 'Service shell', port: 8080 }])
-  assert.equal(marks.size, 3)
-})
 
 test("ce qu'il sert : l'état git lu par le serveur, l'arbre reconnu, par action et par arbre", () => {
   const index = servedIndex(
@@ -158,20 +140,6 @@ const perTree = (id: string, instances: { unit: string; state: string; cwd: stri
       },
     },
   }) as unknown as Automation
-
-test('une instance par worktree : chaque arbre servi porte sa marque et son port', () => {
-  const item = perTree('dev', [
-    { unit: 'u-a', state: 'active', cwd: '/w/a', ports: [41001], served: served({ worktreeId: 'a', path: '/w/a', branch: 'feat/a' }) },
-    { unit: 'u-root', state: 'active', cwd: '/p', ports: [41000], served: served({ root: true, path: '/p', branch: 'main' }) },
-    { unit: 'u-shell', state: 'failed', cwd: '/w/shell', ports: [], served: null },
-  ])
-  const marks = servedByTree([item], trees)
-  assert.deepEqual(marks.get('/w/a'), [{ automationId: 'a-dev', label: 'Service dev', port: 41001 }])
-  assert.deepEqual(marks.get('root'), [{ automationId: 'a-dev', label: 'Service dev', port: 41000 }])
-  assert.equal(marks.has('/w/shell'), false)
-  // Rien ne se bascule : chaque arbre a la sienne.
-  assert.equal(servedIndex([item], trees).byAutomation.get('a-dev')?.switchable, false)
-})
 
 test('une instance par worktree : le détail les liste toutes, chacune avec son lien, les échecs compris', () => {
   const item = perTree('dev', [

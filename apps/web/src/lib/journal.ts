@@ -1,10 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
 import {
   JOURNAL_DEFAULT_DAYS,
   type JournalDto,
-  type JournalEntryDto,
-  type JournalKind,
 } from '@solera/protocol'
 import { api } from './api'
 import { queryKeys } from './query-keys'
@@ -32,50 +29,4 @@ export function useJournal(projectId: string | undefined, days = JOURNAL_DEFAULT
     // (15 s), parce qu'un `git log` par projet se paie à chaque relecture.
     staleTime: 60_000,
   })
-}
-
-/** Le libellé en petites capitales qui ouvre une ligne, un par nature. */
-export const JOURNAL_KIND_LABELS = {
-  note: 'journal.kind.note',
-  cardOpened: 'journal.kind.cardOpened',
-  cardClosed: 'journal.kind.cardClosed',
-  session: 'journal.kind.session',
-  run: 'journal.kind.run',
-  branch: 'journal.kind.branch',
-  audit: 'journal.kind.audit',
-} as const satisfies Record<JournalKind, string>
-
-/** Un jour de journal, tel que la page l'écrit : un en-tête, puis ses lignes. */
-export interface JournalDay {
-  /** Minuit local, qui sert de clé et de date à écrire. */
-  at: number
-  entries: JournalEntryDto[]
-}
-
-/**
- * Les lignes du journal, groupées par jour.
- *
- * Le découpage se fait **chez le lecteur** et non au serveur : « aujourd'hui » dépend du
- * fuseau de qui regarde, et un journal rendu avec les jours du serveur ferait commencer
- * la veille à 2 h du matin pour qui voyage. Le serveur ne rend que des instants.
- */
-export function useJournalDays(entries: JournalEntryDto[] | undefined): JournalDay[] {
-  return useMemo(() => {
-    const days: JournalDay[] = []
-    for (const entry of entries ?? []) {
-      const at = midnight(entry.at)
-      const last = days[days.length - 1]
-      // Les lignes arrivent déjà triées du plus récent au plus ancien : comparer au
-      // dernier groupe suffit, et aucune table intermédiaire n'est nécessaire.
-      if (last && last.at === at) last.entries.push(entry)
-      else days.push({ at, entries: [entry] })
-    }
-    return days
-  }, [entries])
-}
-
-function midnight(ts: number): number {
-  const date = new Date(ts)
-  date.setHours(0, 0, 0, 0)
-  return date.getTime()
 }

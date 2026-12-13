@@ -6,15 +6,24 @@ import { Tooltip, cx } from '@solera/ui'
 import { AgentIcon } from '../AgentIcon'
 import { CardInfoButton } from './CardInfoButton'
 import { CARD_DOT } from '../board/columns'
-import { chainOf } from '../gantt/scale'
+import { chainOf } from './chain'
 import { cardDestinationHref } from '../../lib/card-destination'
-import { awaitsMe, cardState, isLate, isOpen, liveSessions, loadedStatus, type StatusOf } from '../../lib/card-state'
+import { awaitsMe, cardState, isLate, isOpen, liveSessions, loadedStatus, type CardState, type StatusOf } from '../../lib/card-state'
 import { formatDay } from '../../lib/format'
 import { useTranslate, pluralOf } from '../../lib/i18n'
 import { layersOf, waveProgress, wavesOf } from '../../lib/milestone-model'
-import { STATE_NODE } from '../milestones/tones'
 import { useElementSize } from '../../lib/element-size'
 import { CardLabel } from './CardLabel'
+
+/** Un nœud du graphe des vagues : cadre et fond, au ton de l'état. */
+const STATE_NODE: Record<CardState, string> = {
+  todo: 'border-line-strong bg-surface',
+  blocked: 'border-caution/60 bg-caution/8',
+  running: 'border-accent/70 bg-accent-wash/60',
+  review: 'border-positive/60 bg-positive/8',
+  done: 'border-positive/40 bg-positive/5',
+  abandoned: 'border-dashed border-line opacity-50',
+}
 
 /** Largeur minimale d'une colonne : en dessous, le titre ne tient plus sur deux lignes. */
 const MIN_COL = 220

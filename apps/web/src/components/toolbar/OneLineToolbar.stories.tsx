@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Columns3, Hand, List, Plus, Replace, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Button, PanelToolbar, panelToolClass } from '@solera/ui'
-import { toggled } from '../../lib/filters'
 import { useView } from '../../lib/use-view'
 import { FilterChip, OneLineToolbar, ToolbarSearch, toolbarFieldClass } from './OneLineToolbar'
 import { DisplayMenu, FilterMenu, MenuCheck, MenuHeading, MenuSegment, type ViewOption } from './ToolbarMenus'
@@ -90,6 +89,14 @@ export function ToolbarDemo({ initial = [] }: { initial?: string[] }) {
       </p>
     </div>
   )
+}
+
+/** L'ensemble, avec ou sans `value`. */
+function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
+  const next = new Set(set)
+  if (next.has(value)) next.delete(value)
+  else next.add(value)
+  return next
 }
 
 const meta = {

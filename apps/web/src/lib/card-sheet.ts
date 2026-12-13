@@ -1,4 +1,4 @@
-import type { CardConversationDto, CardDto, CardNoteDto, ConversationStatus } from '@solera/protocol'
+import type { CardConversationDto, CardDto, ConversationStatus } from '@solera/protocol'
 import type { StatusOf } from './card-state'
 
 /*
@@ -10,45 +10,11 @@ import type { StatusOf } from './card-state'
 /** L'état de la fiche est dans l'adresse : un lien partagé la rouvre. */
 export const CARD_SHEET_PARAM = 'fiche'
 
-/** Le numéro de la carte dont la fiche est ouverte, ou `null`. `param` lit une autre clé : un ancien `?carte=`. */
-export function sheetNumber(params: URLSearchParams, param = CARD_SHEET_PARAM): number | null {
-  const raw = params.get(param)
-  if (!raw || !/^\d+$/.test(raw)) return null
-  const number = Number(raw)
-  return Number.isSafeInteger(number) && number > 0 ? number : null
-}
-
 /** Ouvre la fiche de `number`, ou la ferme avec `null`, sans toucher aux autres paramètres. */
 export function withSheet(params: URLSearchParams, number: number | null): URLSearchParams {
   const next = new URLSearchParams(params)
   if (number === null) next.delete(CARD_SHEET_PARAM)
   else next.set(CARD_SHEET_PARAM, String(number))
-  return next
-}
-
-/**
- * La fiche **au portefeuille**, où les cartes de plusieurs projets se côtoient : le
- * numéro n'y suffit plus, `?fiche=<projet>:<N>` dit aussi d'où sort la carte.
- */
-export interface PortfolioSheet {
-  projectId: string
-  number: number
-}
-
-/** La carte dont la fiche est ouverte au portefeuille, ou `null`. */
-export function portfolioSheet(params: URLSearchParams): PortfolioSheet | null {
-  const raw = params.get(CARD_SHEET_PARAM)
-  const match = raw ? /^(.+):(\d+)$/.exec(raw) : null
-  if (!match) return null
-  const number = Number(match[2])
-  return Number.isSafeInteger(number) && number > 0 ? { projectId: match[1]!, number } : null
-}
-
-/** Ouvre au portefeuille la fiche de `sheet`, ou la ferme avec `null`, sans toucher aux autres paramètres. */
-export function withPortfolioSheet(params: URLSearchParams, sheet: PortfolioSheet | null): URLSearchParams {
-  const next = new URLSearchParams(params)
-  if (sheet === null) next.delete(CARD_SHEET_PARAM)
-  else next.set(CARD_SHEET_PARAM, `${sheet.projectId}:${sheet.number}`)
   return next
 }
 
@@ -75,10 +41,4 @@ export function leadSession(sessions: CardConversationDto[], statusOf: StatusOf)
     }
   }
   return lead ?? sessions[0]
-}
-
-/** Les notes récentes d'une carte, les plus récentes d'abord, et combien elle en a. */
-export function recentNotes(notes: CardNoteDto[] | undefined, count = 3): { shown: CardNoteDto[]; total: number } {
-  const all = notes ?? []
-  return { shown: [...all].sort((a, b) => b.createdAt - a.createdAt).slice(0, count), total: all.length }
 }

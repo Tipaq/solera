@@ -1,12 +1,10 @@
-import { Link2, Plus, X } from 'lucide-react'
-import { useState } from 'react'
+import { X } from 'lucide-react'
 import type { CardDto } from '@solera/protocol'
-import { ancestorIds, descendantIds, useCards, useCreateCard, useUpdateCard } from '../../lib/cards'
+import { descendantIds, useCards, useUpdateCard } from '../../lib/cards'
 import { dayFromInput, dayInputValue } from '../../lib/dates'
 import { useTranslate } from '../../lib/i18n'
-import { Button, EmptyLine, IconButton, cx } from '@solera/ui'
+import { Button, IconButton, cx } from '@solera/ui'
 import { CardChooser } from './CardChooser'
-import { ColumnDot } from './ColumnDot'
 import { CardLabel } from '../cards/CardLabel'
 
 /**
@@ -110,110 +108,6 @@ export function CardParent({
           }
         />
       )}
-    </div>
-  )
-}
-
-/**
- * Les enfants d'une carte, et les deux façons de la découper : lui créer un enfant, ou
- * rattacher sous elle une carte qui existe déjà. La carte ne change pas de nature en
- * gagnant des enfants ; elle sort du kanban, qui ne montre que les feuilles, et sa
- * colonne suit désormais la leur.
- */
-export function CardChildren({
-  card,
-  projectId,
-  onSelectCard,
-}: {
-  card: CardDto
-  projectId: string
-  onSelectCard: (number: number) => void
-}) {
-  const t = useTranslate()
-  const updateCard = useUpdateCard(projectId)
-  const createCard = useCreateCard(projectId)
-  const { data: cards } = useCards(projectId)
-  const [title, setTitle] = useState('')
-  const [adding, setAdding] = useState(false)
-
-  // Ni elle-même, ni ses ancêtres (l'arbre bouclerait), ni ses enfants déjà là.
-  const above = ancestorIds(cards ?? [], card)
-  const excluded = [card.id, ...above, ...card.children.map((child) => child.id)]
-
-  const submit = () => {
-    const value = title.trim()
-    if (!value || createCard.isPending) return
-    createCard.mutate({ title: value, parentId: card.id }, { onSuccess: () => setTitle('') })
-  }
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs font-medium tracking-wide text-ink-faint uppercase">{t('board.card.children')}</h3>
-        <div className="flex items-center gap-0.5">
-          <Button variant="ghost" size="sm" icon={<Plus size={14} />} onClick={() => setAdding(true)}>
-            {t('board.card.children.new')}
-          </Button>
-          <CardChooser
-            projectId={projectId}
-            label={t('board.card.children.attach')}
-            excludeIds={excluded}
-            onPick={(picked) => updateCard.mutate({ id: picked.id, parentId: card.id })}
-            trigger={
-              <IconButton label={t('board.card.children.attach')} size="sm">
-                <Link2 size={14} />
-              </IconButton>
-            }
-          />
-        </div>
-      </div>
-      {adding ? (
-        <div className="flex items-center gap-1">
-          <input
-            autoFocus
-            value={title}
-            maxLength={200}
-            aria-label={t('board.card.children.new')}
-            placeholder={t('board.card.new.placeholder')}
-            onChange={(event) => setTitle(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                submit()
-              }
-              if (event.key === 'Escape') {
-                setAdding(false)
-                setTitle('')
-              }
-            }}
-            className="min-h-9 min-w-0 flex-1 rounded-md border border-line bg-sunken px-2 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-accent"
-          />
-          <IconButton label={t('board.card.cancel')} size="sm" onClick={() => { setAdding(false); setTitle('') }}>
-            <X size={13} />
-          </IconButton>
-        </div>
-      ) : null}
-      {card.children.length === 0 ? (
-        adding ? null : <EmptyLine>{t('board.card.children.none')}</EmptyLine>
-      ) : (
-        <ul className="flex flex-col gap-0.5">
-          {card.children.map((child) => (
-            <li key={child.id}>
-              <button
-                type="button"
-                onClick={() => onSelectCard(child.number)}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink"
-              >
-                <CardLabel number={child.number} title={child.title} className="flex-1" />
-                <ColumnDot column={child.column} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {createCard.isError || updateCard.isError ? (
-        <p role="alert" className="text-sm text-critical">{t('board.card.saveError')}</p>
-      ) : null}
     </div>
   )
 }
