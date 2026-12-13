@@ -52,10 +52,10 @@ export function TerminalsLine({
   return (
     // Le repère sert aux suites : la ligne doit tenir sur 48 px sans déborder.
     <div data-terminals-line className="shrink-0">
-      <PanelToolbar title={t('panel.tab.terminals')} meta={terminals.length > 0 ? terminals.length : undefined}>
-        {/* Les pastilles cèdent avant le titre et son compte : elles défilent, alors
-            qu'un « Terminaux 6 » tronqué ne se lit plus. */}
-        <span className="flex min-w-0 shrink-[999] items-center gap-1 overflow-x-auto">
+      {/* Ni « Terminaux » ni leur compte : les pastilles les montrent. */}
+      <PanelToolbar>
+        {/* Les pastilles défilent, sans barre visible : elle butait contre le « + ». */}
+        <span className="flex min-w-0 shrink-[999] items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {terminals.map((terminal) => {
             const selected = terminal.id === active
             const dir = terminalDir(terminal, workspacePath)
@@ -63,18 +63,19 @@ export function TerminalsLine({
               <span
                 key={terminal.id}
                 data-terminal-pill
-                className={cx(panelToolClass(selected), 'group/term gap-1.5 pr-1 pl-2')}
+                // Une pastille plus petite que les onglets du panneau.
+                className={cx(panelToolClass(selected), 'group/term h-7 shrink-0 gap-1.5 pr-1 pl-2 text-xs')}
               >
                 <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', DOTS[terminalTone(terminal)])} />
                 <button
                   type="button"
                   aria-pressed={selected}
                   onClick={() => onSelect(terminal.id)}
-                  title={terminal.cwd}
+                  title={`${terminal.title} · ${dir ?? t('worktree.root.label')}`}
                   className="flex items-baseline gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <span className="max-w-[8rem] truncate">{terminal.title}</span>
-                  <span className="text-micro text-ink-faint">{dir ?? t('worktree.root.label')}</span>
+                  {/* Le dossier passe en infobulle : « Dossier du projet » sur chaque pastille ne disait rien. */}
+                  <span className="max-w-[7rem] truncate">{terminal.title}</span>
                   {/* Le point est muet : l'état se dit aussi en toutes lettres. */}
                   <span className="sr-only">{stateLabel(terminal)}</span>
                 </button>

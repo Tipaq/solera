@@ -282,6 +282,8 @@ export const en = {
   'conversation.meta.project': 'project',
   'conversation.meta.branchOf': 'Branch of "{title}"',
   'conversation.meta.apiControlled': 'External session driven by {label}',
+  'conversation.openCard': 'Open card #{number}',
+  'conversation.openCard.tip': 'Open card #{number} {title}',
   'conversation.meta.details': 'Conversation details',
   'conversation.usage.label': 'Usage',
   'conversation.agent.running': '{agent} — turn running',

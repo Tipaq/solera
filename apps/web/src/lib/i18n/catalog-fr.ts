@@ -191,7 +191,7 @@ export const fr: Catalog = {
   'settings.reading.title': 'Confort de lecture',
   'settings.syntax.title': 'Coloration syntaxique',
 
-  'draft.title': 'Nouvelle conversation',
+  'draft.title': 'Nouvelle session',
   'destination.label': 'Destination',
   'destination.none': 'Sans projet',
   'arrange.label': 'Ranger…',
@@ -268,6 +268,8 @@ export const fr: Catalog = {
   'conversation.meta.project': 'projet',
   'conversation.meta.branchOf': 'Branche de « {title} »',
   'conversation.meta.apiControlled': 'Session externe pilotée par {label}',
+  'conversation.openCard': 'Ouvrir la carte #{number}',
+  'conversation.openCard.tip': 'Ouvrir la carte #{number} {title}',
   'conversation.meta.details': 'Détails de la conversation',
   'conversation.usage.label': 'Utilisation',
   'conversation.agent.running': '{agent} — tour en cours',
