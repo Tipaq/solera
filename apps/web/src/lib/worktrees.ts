@@ -7,6 +7,7 @@ import type {
   WorktreeCleanupPlanDto,
   WorktreeCleanupResultDto,
   WorktreeDto,
+  WorktreeState,
   WorktreeStatusListDto,
 } from '@solera/protocol'
 import { api } from './api'
@@ -165,9 +166,10 @@ export function useWorktreeCleanupPlans(projectId: string, paths: string[]): (pa
 export function useCleanWorktree(projectId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: { path: string; deleteBranch: boolean; stopServices: boolean }) =>
+    mutationFn: (input: { path: string; deleteBranch: boolean; stopServices: boolean; requireStates?: WorktreeState[] }) =>
       api.post<WorktreeCleanupResultDto>(`/api/projects/${projectId}/worktrees/cleanup`, input),
-    onSuccess: () => {
+    // Un refus aussi : l'arbre a bougé depuis que la liste l'a jugé, elle doit le montrer.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees(projectId) })
       void queryClient.invalidateQueries({ queryKey: queryKeys.worktreeStatus.ofProject(projectId) })
       // Celle du portefeuille aussi : Travail y nettoie projet par projet.

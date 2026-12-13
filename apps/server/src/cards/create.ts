@@ -110,6 +110,7 @@ function insertCard(
       parentId: options.parentId,
       acceptedAt: options.accepted === false ? null : now,
       toClarifySince: null,
+      pinned: false,
       branch: null,
       branchPrNumber: null,
       branchPrUrl: null,

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { AppearanceSync } from './lib/appearance-sync'
 import { visibleSections } from './components/settings/sections'
@@ -101,9 +101,7 @@ const PortfolioActionsPage = lazy(() =>
 const PortfolioTravailPage = lazy(() =>
   import('./routes/PortfolioTravailPage').then((m) => ({ default: m.PortfolioTravailPage })),
 )
-const SchedulesPage = lazy(() => import('./routes/SchedulesPage').then((m) => ({ default: m.SchedulesPage })))
-const ArtifactsPage = lazy(() => import('./routes/ArtifactsPage').then((m) => ({ default: m.ArtifactsPage })))
-const SessionsPage = lazy(() => import('./routes/SessionsPage').then((m) => ({ default: m.SessionsPage })))
+const LibraryPage = lazy(() => import('./routes/LibraryPage').then((m) => ({ default: m.LibraryPage })))
 const ServicesPage = lazy(() => import('./routes/ServicesPage').then((m) => ({ default: m.ServicesPage })))
 const BoardPage = lazy(() => import('./routes/BoardPage').then((m) => ({ default: m.BoardPage })))
 const ProjectActionsPage = lazy(() => import('./routes/ProjectActionsPage').then((m) => ({ default: m.ProjectActionsPage })))
@@ -149,6 +147,18 @@ function OnboardingExit() {
   const { data: projects } = useProjects()
   if (!projects) return null
   return <Navigate to={projects.length === 0 ? '/projects/new' : '/'} replace />
+}
+
+/**
+ * `/sessions` (#459) : un seul projet filtré mène à l'onglet Sessions de sa page, sinon la
+ * Bibliothèque, avec la recherche (`?q=`). Les autres filtres de l'ancienne page se perdent.
+ */
+function SessionsRedirect() {
+  const [params] = useSearchParams()
+  const projects = (params.get('projet') ?? '').split(',').filter((id) => id && id !== 'none')
+  if (projects.length === 1) return <Navigate to={`/cartes/${projects[0]}?onglet=sessions`} replace />
+  const search = params.get('q')
+  return <Navigate to={search ? `/bibliotheque/sessions?${new URLSearchParams({ q: search })}` : '/bibliotheque/sessions'} replace />
 }
 
 /** `/p/:id` mène à la page du projet, onglet Cartes (#352). */
@@ -289,9 +299,12 @@ export function App() {
           <Route path="/cartes/:projectId" element={<Deferred><ProjectPage /></Deferred>} />
           <Route path="/cartes/:projectId/reglages" element={<Deferred><ProjectSettingsView /></Deferred>} />
           <Route path="/cartes/:projectId/:number" element={<Deferred><CardPage /></Deferred>} />
-          <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
-          <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
-          <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />
+          <Route path="/bibliotheque" element={<Deferred><LibraryPage /></Deferred>} />
+          <Route path="/bibliotheque/:tab" element={<Deferred><LibraryPage /></Deferred>} />
+          {/* Les anciennes pages, fondues dans la Bibliothèque. */}
+          <Route path="/sessions" element={<SessionsRedirect />} />
+          <Route path="/schedules" element={<Navigate to="/bibliotheque/actions" replace />} />
+          <Route path="/artifacts" element={<Navigate to="/bibliotheque/artefacts" replace />} />
           {/* Avant la note : « parcourir » ne doit pas être pris pour un chemin de note.
               Pas de voile d'attente : la page arrive quand son code est là, plutôt que
               de faire clignoter un écran vide entre deux notes. */}

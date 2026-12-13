@@ -585,7 +585,7 @@ export function CommandPalette({
       label: task.name,
       // Une tâche sans projet ne se lit que sur la page Planifiées, qui les porte toutes.
       meta: task.projectId ? projectNames.get(task.projectId) : t('destination.none'),
-      run: () => go(task.projectId ? projectActionsHref(task.projectId) : '/schedules'),
+      run: () => go(task.projectId ? projectActionsHref(task.projectId) : '/bibliotheque/actions'),
     }))
 
     // Un skill global n'a pas de projet ; celui d'un projet qu'on ne voit plus (archivé

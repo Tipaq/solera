@@ -1,9 +1,10 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod4'
 import { cards, conversations } from '@solera/db'
 import { MAX_DRAFT_CARDS, cardColumnSchema, type CardColumn } from '@solera/protocol'
 import { globalVariant } from '../mcp/global.js'
 import { performRequest } from '../mcp/requests.js'
+import { STEP_TO_COLUMNS, stepRefusal } from './steps.js'
 import { defineTool, grantedFamilies, listedAs, projectSession, toolText, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
 import { AGENT_CARD_COLUMNS, AGENT_CARD_TARGETS, MAX_CARD_CHANGES } from '../sessions/agent-requests.js'
 import { MAX_PRECISION_CHARS, planPrecision } from '../sessions/card-gestures.js'
@@ -165,18 +166,26 @@ type FiledChange = Omit<CardUpdate, 'append_description'> & { card: number; reas
 type OwnGesture =
   | { kind: 'move_card'; payload: { column: string; reason?: string } }
   | { kind: 'append_card_description'; payload: { text: string } }
+  | { kind: 'move_step_card'; payload: { card: number; column: string; reason?: string } }
 
 /**
  * La carte de la conversation : son numéro, sa colonne, qui dit si elle se range seule, et
  * de quoi valider les précisions de sa description (`planPrecision`).
  */
-type OwnCard = { number: number; column: CardColumn; description: string; sessionTitle: string }
+type OwnCard = { id: string; projectId: string; number: number; column: CardColumn; description: string; sessionTitle: string }
 
 function ownCardOf(ctx: McpToolContext): OwnCard | null {
   if (ctx.caller.kind !== 'session') return null
   return (
     ctx.app.db
-      .select({ number: cards.number, column: cards.column, description: cards.description, sessionTitle: conversations.title })
+      .select({
+        id: cards.id,
+        projectId: cards.projectId,
+        number: cards.number,
+        column: cards.column,
+        description: cards.description,
+        sessionTitle: conversations.title,
+      })
       .from(conversations)
       .innerJoin(cards, eq(cards.id, conversations.cardId))
       .where(eq(conversations.id, ctx.caller.grant.conversationId))
@@ -185,11 +194,27 @@ function ownCardOf(ctx: McpToolContext): OwnCard | null {
 }
 
 /**
+ * Vrai si la session range seule la carte `number` vers `to` (`cards/steps.ts`) : une
+ * descendante de sa carte que personne d'autre ne traite.
+ */
+type IsStep = (number: number, to: CardColumn) => boolean
+
+function stepLookup(ctx: McpToolContext, own: OwnCard | null): IsStep {
+  return (number, to) => {
+    if (!own || ctx.caller.kind !== 'session') return false
+    const requester = { id: ctx.caller.grant.conversationId, cardId: own.id }
+    const card = ctx.app.db.select().from(cards).where(and(eq(cards.projectId, own.projectId), eq(cards.number, number))).get()
+    return card !== undefined && stepRefusal(ctx.app.db, requester, card, to) === null
+  }
+}
+
+/**
  * Sépare une ligne en ce que la session fait seule et ce qui se propose. Seule : sur sa
  * carte, la colonne quand ni l'arrivée ni le départ ne sont des verdicts, et les
- * précisions. Le reste attend le clic d'une personne. Rend un refus en texte.
+ * précisions ; sur une étape de sa carte sans session à elle, la colonne jusqu'à
+ * « terminé » (#451). Le reste attend le clic d'une personne. Rend un refus en texte.
  */
-function splitUpdate(change: CardUpdate, own: OwnCard | null): { gestures: OwnGesture[]; filed: FiledChange | null } | string {
+function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): { gestures: OwnGesture[]; filed: FiledChange | null } | string {
   const number = change.card ?? own?.number
   if (number === undefined) {
     return "Cette conversation n'est rattachée à aucune carte : donne `card`, ou rattache-la avec link_card si une carte décrit ton travail."
@@ -206,6 +231,8 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null): { gestures: OwnGe
   if (change.column !== undefined) {
     if (mine && change.close !== true && agentTarget && AGENT_CARD_COLUMNS.includes(own.column)) {
       gestures.push({ kind: 'move_card', payload: { column: change.column, ...(reason ? { reason } : {}) } })
+    } else if (!mine && change.close !== true && (STEP_TO_COLUMNS as readonly string[]).includes(change.column) && isStep(number, change.column as CardColumn)) {
+      gestures.push({ kind: 'move_step_card', payload: { card: number, column: change.column, ...(reason ? { reason } : {}) } })
     } else if (change.column === 'to_clarify') {
       return mine
         ? `La carte #${number} est en terminé ou abandonné : elle n'est plus à préciser. Pour l'en sortir, demande une autre colonne.`
@@ -236,7 +263,7 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null): { gestures: OwnGe
 export const updateCardsTool = defineTool({
   name: 'update_cards',
   description:
-    "Change une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou complète la description de la tienne. Un seul geste, et Solera décide : ce que tu peux faire seul s'applique tout de suite, le reste devient une demande qui attend le clic du propriétaire du projet, et la réponse dit lequel. **Sur ta carte**, et sans demander : la ranger en à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review), quand ton travail change d'étape — « à préciser » quand elle ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand une personne doit relire (une PR ouverte, par exemple) ; compléter sa description (`append_description`) quand le cahier des charges a bougé en route, en fin, dans une section « Précisions », sans toucher au texte d'origine — pas pour un compte rendu, c'est le rôle de add_card_note. **Ce qui attend un clic** : terminé et abandonné, qui sont des verdicts, la parente, l'échéance, les blocages, et tout changement sur une autre carte. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire pour ce qui attend un clic. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble. L'issue d'une demande t'arrive en message à ton prochain tour, sans te relancer.",
+    "Change une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou complète la description de la tienne. Un seul geste, et Solera décide : ce que tu peux faire seul s'applique tout de suite, le reste devient une demande qui attend le clic du propriétaire du projet, et la réponse dit lequel. **Sur ta carte**, et sans demander : la ranger en à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review), quand ton travail change d'étape — « à préciser » quand elle ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand une personne doit relire (une PR ouverte, par exemple) ; compléter sa description (`append_description`) quand le cahier des charges a bougé en route, en fin, dans une section « Précisions », sans toucher au texte d'origine — pas pour un compte rendu, c'est le rôle de add_card_note. **Sur une étape de ta carte** (une sous-carte, à n'importe quelle profondeur) qui n'a ni session à elle ni sous-cartes, et sans demander : la ranger en todo, in_progress, review ou **done** — c'est ainsi que tu termines une petite étape que tu as faite toi-même, sans lui ouvrir de session. **Ce qui attend un clic** : terminé et abandonné, qui sont des verdicts, la parente, l'échéance, les blocages, et tout changement sur une autre carte que la tienne ou que ces étapes. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire pour ce qui attend un clic. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble. L'issue d'une demande t'arrive en message à ton prochain tour, sans te relancer.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -284,6 +311,7 @@ export const updateCardsTool = defineTool({
       return toolText(`Trop de cartes à la fois (${changes.length}, ${MAX_CARD_CHANGES} au plus). Garde ce qui se décide ensemble.`, true)
     }
     const own = ownCardOf(ctx)
+    const isStep = stepLookup(ctx, own)
     const gestures: OwnGesture[] = []
     const filed: FiledChange[] = []
     const seen = new Set<number>()
@@ -295,7 +323,7 @@ export const updateCardsTool = defineTool({
         if (seen.has(number)) return toolText(`La carte #${number} apparaît deux fois : regroupe ses changements sur une seule ligne.`, true)
         seen.add(number)
       }
-      const split = splitUpdate(change, own)
+      const split = splitUpdate(change, own, isStep)
       if (typeof split === 'string') return toolText(split, true)
       gestures.push(...split.gestures)
       if (split.filed) filed.push(split.filed)
@@ -333,11 +361,12 @@ export const updateCardsTool = defineTool({
       if (result.isError) return toolText(`${resultText(result)}${gestures.length > 0 ? ' Rien n’a été changé.' : ''}`, true)
       lines.push(resultText(result))
     }
-    for (const gesture of gestures) {
+    for (const [done, gesture] of gestures.entries()) {
       const result = await performRequest(ctx, gesture.kind, gesture.payload)
       if (result.isError) {
-        // Ne reste ici qu'une course : une personne qui édite la carte au même moment.
-        const rest = gestures.length > 1 ? ['Le reste de ta carte n’a pas été changé.'] : []
+        // Ne reste ici qu'une course : une personne qui édite la carte, ou l'étape, au même
+        // moment. Les gestes déjà faits le restent ; ceux d'après ne sont pas tentés.
+        const rest = gestures.length > done + 1 ? ['La suite de la liste n’a pas été appliquée.'] : []
         return toolText([...lines, resultText(result), ...rest].join('\n'), true)
       }
       lines.push(resultText(result))

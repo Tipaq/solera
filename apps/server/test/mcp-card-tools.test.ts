@@ -8,7 +8,12 @@ import { asc } from 'drizzle-orm'
 import {
   agentRequests,
   cardBlocks,
+  cardMoves,
+  cardNotes,
   cardRelations,
+  cardReviews,
+  cardRunCards,
+  cardRuns,
   cards,
   conversations,
   openDatabase,
@@ -353,4 +358,107 @@ test('create_card : sans `from_subtask` ni `subtasks`, une étape est une carte 
   assert.match(child.text, /^Carte #4 « Tester » créée dans « à faire » \(enfant de #1\)/)
   // La description de la carte mère ne bouge pas : l'étape vit dans sa propre carte.
   assert.equal(h.board().cards[0]!.description, before.cards[0]!.description)
+})
+
+test('update_cards : la session mère range seule, jusqu’à « terminé », une étape sans session (#451)', async (t) => {
+  const h = await harness(t)
+  const card = (number: number, values: Partial<typeof cards.$inferInsert>) =>
+    h.db.insert(cards).values({
+      id: `card-${number}`, projectId: 'project', number, title: `Étape ${number}`, column: 'todo', position: number,
+      createdBy: 'owner', createdAt: 1, updatedAt: 1, acceptedAt: 1, ...values,
+    } as typeof cards.$inferInsert).run()
+  card(10, { parentId: 'card-1' })
+  card(11, { parentId: 'card-10' })
+  card(12, { parentId: 'card-1' })
+  h.db.insert(conversations).values({
+    id: 'step-12', projectId: 'project', userId: 'owner', title: 'Étape 12', agent: 'claude',
+    config: JSON.stringify(DEFAULT_CLAUDE_CONFIG), status: 'idle', cardId: 'card-12', createdAt: 1, updatedAt: 1,
+  }).run()
+  const author = h.served(scopes.author!)
+  const columns = () => Object.fromEntries(h.board().cards.map((row) => [row.number, row.column]))
+
+  // Une petite-fille sans session se termine sans raison ni clic ; celle qui a sa session
+  // reste une demande.
+  const result = await author.call('update_cards', {
+    changes: [{ card: 11, column: 'done' }, { card: 12, column: 'done', reason: 'Faite dans la mère.' }],
+  })
+  assert.equal(result.isError, false, result.text)
+  const lines = result.text.split('\n')
+  assert.equal(lines[0], 'Demande déposée pour #12 : vers « terminé ».')
+  assert.equal(lines.at(-1), 'Étape #11 « Étape 11 » passée de « à faire » à « terminé ». Une note sur l\'étape le dit.')
+  // La sous-mère de l'étape suit, par la colonne déduite.
+  assert.deepEqual([columns()[11], columns()[10], columns()[12], columns()[1]], ['done', 'in_progress', 'todo', 'in_progress'])
+  assert.deepEqual(h.board().awaiting, ['request_card_change:false'])
+  const move = h.db.select().from(cardMoves).all().find((row) => row.cardId === 'card-11')
+  assert.equal(move?.conversationId, 'author')
+  const note = h.db.select().from(cardNotes).all().find((row) => row.cardId === 'card-11')
+  assert.equal(note?.body, 'Terminée par la session de sa carte mère.')
+
+  // Une étape qui a ses propres sous-cartes, ou « abandonné », restent des demandes : sans
+  // raison, refusées.
+  for (const change of [{ card: 10, column: 'done' }, { card: 11, column: 'abandoned' }]) {
+    const refused = await author.call('update_cards', { changes: [change] })
+    assert.equal(refused.isError, true)
+    assert.match(refused.text, /^Le champ `reason` est requis/)
+  }
+
+  // Le geste direct revérifie : pas une carte hors de l'arbre, ni une étape en lancement.
+  const requests = new AgentRequests(
+    { db: h.db, config: { mcp: {} } as unknown as Config },
+    { statusBus: { emit() {} } } as unknown as SessionManager,
+    {} as AgentRegistry,
+    new EventLog(h.db),
+  )
+  const step = (card: number, column = 'done') =>
+    requests.perform({ conversationId: 'author', projectId: 'project', userId: null }, 'move_step_card', { card, column })
+  const outside = await step(2)
+  assert.equal(outside.isError, true)
+  assert.match(outside.text, /#2 n'est pas une étape de ta carte/)
+  card(13, { parentId: 'card-1' })
+  h.db.insert(cardRuns).values({
+    id: 'run', projectId: 'project', cardId: 'card-1', state: 'running', mode: 'auto', concurrency: 1, config: '{}',
+    startedBy: 'owner', createdAt: 1, updatedAt: 1,
+  } as typeof cardRuns.$inferInsert).run()
+  h.db.insert(cardRunCards).values({ runId: 'run', cardId: 'card-13', launch: 'launching', updatedAt: 1 } as typeof cardRunCards.$inferInsert).run()
+  const launching = await step(13)
+  assert.equal(launching.isError, true)
+  assert.match(launching.text, /en train d'être lancée/)
+  assert.equal(columns()[13], 'todo')
+
+  // Une étape encore en file dans le pilotage n'en sort que terminée : « en cours », le
+  // pilotage la lancerait quand même (#468). `update_cards` le propose donc par un clic.
+  card(14, { parentId: 'card-1' })
+  h.db.insert(cardRunCards).values({ runId: 'run', cardId: 'card-14', launch: 'queued', updatedAt: 1 } as typeof cardRunCards.$inferInsert).run()
+  const queued = await step(14, 'in_progress')
+  assert.equal(queued.isError, true)
+  assert.match(queued.text, /attend son tour dans le pilotage/)
+  const proposed = await author.call('update_cards', { changes: [{ card: 14, column: 'in_progress' }] })
+  assert.match(proposed.text, /^Le champ `reason` est requis/)
+  assert.equal((await step(14)).isError, false)
+  assert.equal(columns()[14], 'done')
+
+  // Une étape « à préciser » se termine, mais la réponse et la note le disent.
+  card(15, { parentId: 'card-1', toClarifySince: 1 })
+  const clarifying = await author.call('update_cards', { changes: [{ card: 15, column: 'done' }] })
+  assert.equal(clarifying.isError, false, clarifying.text)
+  assert.match(clarifying.text, /Elle était « à préciser » : ses questions restaient sans réponse\./)
+  const clarifyingNote = h.db.select().from(cardNotes).all().find((row) => row.cardId === 'card-15')
+  assert.match(clarifyingNote?.body ?? '', /Elle était « à préciser »/)
+
+  // La session qui relit la PR de la mère y est rattachée sans la traiter : elle ne range
+  // pas ses étapes (#468).
+  card(16, { parentId: 'card-1' })
+  h.db.insert(conversations).values({
+    id: 'reviewer', projectId: 'project', userId: 'owner', title: 'Revue', agent: 'claude',
+    config: JSON.stringify(DEFAULT_CLAUDE_CONFIG), status: 'idle', cardId: 'card-1', createdAt: 1, updatedAt: 1,
+  }).run()
+  h.db.insert(cardReviews).values({
+    id: 'review', projectId: 'project', cardId: 'card-1', authorConversationId: 'author', reviewerConversationId: 'reviewer',
+    prNumber: 1, prUrl: 'https://example.test/pr/1', branch: 'feat/mere', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
+  }).run()
+  const byReviewer = await requests.perform({ conversationId: 'reviewer', projectId: 'project', userId: null }, 'move_step_card', { card: 16, column: 'done' })
+  assert.equal(byReviewer.isError, true)
+  assert.match(byReviewer.text, /Une session de revue ne range pas les étapes/)
+  // Et elle ne fait pas de 16 une étape « qui a sa session » pour la mère.
+  assert.equal((await step(16)).isError, false)
 })

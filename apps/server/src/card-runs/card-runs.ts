@@ -22,6 +22,7 @@ import {
   DEFAULT_CARD_RUN_CONCURRENCY,
   CARD_RUN_BUSY_STATUSES,
   type AgentConfig,
+  CARD_CLOSED_COLUMNS,
   type ConversationStatus,
   type LaunchCardRunCardBody,
   type CardRunBlockReason,
@@ -38,6 +39,7 @@ import type { AgentRegistry } from '../agents/registry.js'
 import { advanceCardOnLaunch } from '../cards/create.js'
 import { addCardNote } from '../cards/notes.js'
 import { ensureParentBranch, parentBranchOf } from '../cards/parent-branch.js'
+import { hasOwnSession } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
 import { readGitStatus } from '../git.js'
 import type { AppContext } from '../http/context.js'
@@ -474,6 +476,14 @@ export class CardRuns {
       // Relu juste avant : une pause posée pendant un lancement lent doit l'emporter.
       const state = this.ctx.db.select({ state: cardRuns.state }).from(cardRuns).where(eq(cardRuns.id, run.id)).get()?.state
       if (state !== 'running') break
+      // Relue aussi : la session de la mère a pu terminer l'étape elle-même pendant un
+      // lancement précédent (#451), ou une session s'y rattacher (#468) — celle d'une
+      // personne qui la reprend, ou un `startCard` du même tour. Le tour suivant l'adopte.
+      // Passée « en cours » à la main sans session, elle part quand même : sinon le jalon
+      // ne finirait jamais. Sans `await` d'ici à la prise, la mère ne peut plus la ranger
+      // ensuite : une étape « en lancement » appartient à sa future session.
+      const column = this.ctx.db.select({ column: cards.column }).from(cards).where(eq(cards.id, row.cardId)).get()?.column
+      if (column === undefined || CARD_CLOSED_COLUMNS.includes(column) || hasOwnSession(this.ctx.db, row.cardId)) continue
       const claimed = this.ctx.db
         .update(cardRunCards)
         .set({ launch: 'launching', updatedAt: Date.now() })
