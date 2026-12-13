@@ -75,7 +75,7 @@ const NO_INTERRUPT = () => {}
  * Les comptes de Solera prêts, par CLI, dans l'ordre de leur liste ; `undefined` tant
  * que la liste n'est pas là. Listes déjà en cache pour le composer.
  */
-function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
+export function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
   const { data: claude } = useClaudeAccounts()
   const { data: codex } = useDeviceAccounts('codex')
   const { data: grok } = useDeviceAccounts('grok')
@@ -90,7 +90,7 @@ function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
 }
 
 /** Le compte du fil le plus récemment actif de ce CLI qui en désigne un. */
-function lastUsedAccount(conversations: ConversationDto[] | undefined, agent: AgentKind): string | null {
+export function lastUsedAccount(conversations: ConversationDto[] | undefined, agent: AgentKind): string | null {
   let latest: { at: number; account: string } | null = null
   for (const conversation of conversations ?? []) {
     if (conversation.agent !== agent) continue
@@ -109,7 +109,7 @@ function lastUsedAccount(conversations: ConversationDto[] | undefined, agent: Ag
  * du tout (#147). Un compte hérité qui existe encore l'emporte : il a été choisi dans
  * les réglages.
  */
-function withSoleraAccount(
+export function withSoleraAccount(
   config: AgentConfig,
   accounts: string[] | undefined,
   lastUsed: string | null,

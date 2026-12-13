@@ -111,6 +111,9 @@ const MilestonesPage = lazy(() =>
   import('./routes/milestones/MilestonesPage').then((m) => ({ default: m.MilestonesPage })),
 )
 const ProjectSettingsPage = lazy(() => import('./routes/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })))
+const ProjectsHomePage = lazy(() => import('./routes/ProjectsHomePage').then((m) => ({ default: m.ProjectsHomePage })))
+const ProjectPage = lazy(() => import('./routes/project/ProjectPage').then((m) => ({ default: m.ProjectPage })))
+const ProjectSettingsView = lazy(() => import('./routes/project/ProjectSettingsView').then((m) => ({ default: m.ProjectSettingsView })))
 
 /** Une vue chargée à part, sans voile d'attente : elle arrive quand son code est là. */
 function Deferred({ children }: { children: ReactNode }) {
@@ -145,6 +148,12 @@ function OnboardingExit() {
   const { data: projects } = useProjects()
   if (!projects) return null
   return <Navigate to={projects.length === 0 ? '/projects/new' : '/'} replace />
+}
+
+/** `/p/:id` mène à la page du projet, onglet Cartes (#352). */
+function ProjectPageRedirect() {
+  const { projectId } = useParams()
+  return <Navigate to={`/cartes/${projectId}`} replace />
 }
 
 /**
@@ -274,6 +283,10 @@ export function App() {
             ))}
             <Route path="journal" element={<Navigate to="/projects/travail?vue=moment" replace />} />
           </Route>
+          {/* L'accueil des projets et la page d'un projet (#352). */}
+          <Route path="/cartes" element={<Deferred><ProjectsHomePage /></Deferred>} />
+          <Route path="/cartes/:projectId" element={<Deferred><ProjectPage /></Deferred>} />
+          <Route path="/cartes/:projectId/reglages" element={<Deferred><ProjectSettingsView /></Deferred>} />
           <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
           <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
           <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />
@@ -288,8 +301,9 @@ export function App() {
               la vue, et la rangée d'onglets qui les porte, réglages compris. Les
               conversations restent dehors, leur bande nommant la session plutôt que le
               projet. */}
+          <Route path="/p/:projectId" element={<ProjectPageRedirect />} />
           <Route path="/p/:projectId" element={<ProjectLayout />}>
-            <Route index element={<ProjectOverviewPage />} />
+            <Route path="apercu" element={<ProjectOverviewPage />} />
             <Route path="travail" element={<Suspense fallback={null}><ProjectTravailPage /></Suspense>} />
             <Route path="board" element={<Deferred><BoardPage /></Deferred>} />
             <Route path="actions" element={<Deferred><ProjectActionsPage /></Deferred>} />

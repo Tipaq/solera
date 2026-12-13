@@ -92,7 +92,7 @@ const NOTES: CardNoteDto[] = [{
   author: { kind: 'agent', agent: 'claude', conversationId: 'c-old', conversationTitle: 'Card display dans le right panel' },
 }]
 
-const PROJECT = {
+export const PROJECT = {
   id: PROJECT_ID, name: 'Solera', image: null, workspacePath: '/srv/solera', ownerId: 'u1', ownerName: 'Tim',
   visibility: 'private', color: null, isOwner: true, position: 0, archivedAt: null, createdAt: now - 60 * DAY,
   conversationCount: 12, configLayer: { shared: {}, claude: {}, codex: {}, opencode: {}, grok: {} }, instructionsMode: null, activeTerminals: 0, git: null,
