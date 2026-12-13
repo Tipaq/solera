@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { StatusOf } from './card-state'
-import { buildCardTree, indexTree, type CardNode, type TreeIndex } from './card-tree'
+import { buildCardTree, indexTree, type CardAddress, type CardNode, type TreeIndex } from './card-tree'
 import { useAllCards } from './cards'
 import { useLiveCardStatuses } from './live-card-statuses'
 import { usePortfolioLive } from './portfolio'
@@ -16,10 +16,11 @@ export interface CardTree {
 /**
  * L'arbre des cartes de tous les projets visibles, avec ce qui t'attend, les sessions
  * vivantes et les PR. `showDone` garde les cartes terminées parmi les enfants.
+ * `keep` garde une carte même abandonnée. `isPending` tant que les projets ou leurs cartes se chargent.
  */
-export function useCardTree({ showDone }: { showDone: boolean }): CardTree {
-  const { projects } = usePortfolioLive()
-  const { cards } = useAllCards(projects)
+export function useCardTree({ showDone, keep = null }: { showDone: boolean; keep?: CardAddress | null }): CardTree & { isPending: boolean } {
+  const { projects, isPending: projectsPending } = usePortfolioLive()
+  const { cards, isPending: cardsPending } = useAllCards(projects)
   const statusOf = useLiveCardStatuses(cards)
   const inbox = useInbox({ portfolio: true })
   const { data: prs } = usePortfolioPullRequests(true)
@@ -27,10 +28,13 @@ export function useCardTree({ showDone }: { showDone: boolean }): CardTree {
     () => Object.fromEntries(Object.entries(prs?.projects ?? {}).map(([id, list]) => [id, list.available ? list.pullRequests : []])),
     [prs],
   )
+  const keepProject = keep?.projectId
+  const keepNumber = keep?.number
   const roots = useMemo(
-    () => buildCardTree({ projects, cards, inbox, statusOf, pullRequests, showDone }),
-    [projects, cards, inbox, statusOf, pullRequests, showDone],
+    () => buildCardTree({ projects, cards, inbox, statusOf, pullRequests, showDone, keep: keepProject && keepNumber !== undefined ? { projectId: keepProject, number: keepNumber } : null }),
+    [projects, cards, inbox, statusOf, pullRequests, showDone, keepProject, keepNumber],
   )
   const index = useMemo(() => indexTree(roots), [roots])
-  return { roots, index, statusOf }
+  // Les projets, puis leurs cartes : tant que l'un manque, une carte absente n'est pas encore une carte introuvable.
+  return { roots, index, statusOf, isPending: projectsPending || cardsPending }
 }
