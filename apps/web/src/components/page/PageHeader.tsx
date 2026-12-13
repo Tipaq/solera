@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { cx } from '@solera/ui'
 
 /**
@@ -28,29 +29,38 @@ export function HeaderTabs<K extends string>({
   tabs,
   current,
   onChange,
+  hrefOf,
 }: {
   /** Le nom accessible de la navigation. */
   label: string
   tabs: readonly HeaderTab<K>[]
   current: K
-  onChange: (key: K) => void
+  onChange?: (key: K) => void
+  /** Une adresse par onglet : les onglets deviennent des liens (ouvrir dans un onglet, copier). */
+  hrefOf?: (key: K) => string
 }) {
   return (
     <>
       <span aria-hidden className="mx-2 h-4 w-px shrink-0 bg-line" />
       <nav aria-label={label} className="flex shrink-0 items-stretch gap-1 self-stretch">
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => onChange(tab.key)}
-            aria-current={current === tab.key ? 'page' : undefined}
-            className={cx('relative flex items-center gap-1.5 px-2.5 text-sm transition-colors', current === tab.key ? 'font-medium text-ink' : 'text-ink-soft hover:text-ink')}
-          >
-            {tab.label}
-            {current === tab.key ? <span aria-hidden className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-full bg-ink" /> : null}
-          </button>
-        ))}
+        {tabs.map((tab) => {
+          const className = cx('relative flex items-center gap-1.5 px-2.5 text-sm transition-colors', current === tab.key ? 'font-medium text-ink' : 'text-ink-soft hover:text-ink')
+          const content = (
+            <>
+              {tab.label}
+              {current === tab.key ? <span aria-hidden className="absolute inset-x-1.5 -bottom-px h-0.5 rounded-full bg-ink" /> : null}
+            </>
+          )
+          return hrefOf ? (
+            <Link key={tab.key} to={hrefOf(tab.key)} aria-current={current === tab.key ? 'page' : undefined} className={className}>
+              {content}
+            </Link>
+          ) : (
+            <button key={tab.key} type="button" onClick={() => onChange?.(tab.key)} aria-current={current === tab.key ? 'page' : undefined} className={className}>
+              {content}
+            </button>
+          )
+        })}
       </nav>
     </>
   )

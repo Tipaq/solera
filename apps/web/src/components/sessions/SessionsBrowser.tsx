@@ -58,10 +58,10 @@ export function useSessionList(project: ProjectDto | 'all', statusOf: StatusOf) 
  * La liste des sessions avec sa barre (recherche, filtres, nouvelle session) : l'onglet
  * Sessions d'un projet, et pour tous les projets (`'all'`), avec le projet sur chaque ligne.
  */
-export function SessionsBrowser({ statusOf, project }: { statusOf: StatusOf; project: ProjectDto | 'all' }) {
+export function SessionsBrowser({ statusOf, project, initialQuery = '' }: { statusOf: StatusOf; project: ProjectDto | 'all'; initialQuery?: string }) {
   const t = useTranslate()
   const navigate = useNavigate()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [filterKey, setFilterKey] = useState<string | null>(null)
   const { sessions, filters } = useSessionList(project, statusOf)
   const filter = filters.find((entry) => entry.key === filterKey) ?? null

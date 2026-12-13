@@ -61,13 +61,11 @@ export function AppShell() {
   // auraient deux au téléphone.
   const projectsRoute = useMatch('/projects')
   const portfolioRoute = useMatch('/projects/*')
-  const plannedRoute = useMatch('/schedules')
-  const sessionsRoute = useMatch('/sessions')
   const vaultRoute = useMatch('/vault/*')
   const vaultRootRoute = useMatch('/vault')
   const contextualHeader = Boolean(
     conversationRoute || freeConversationRoute || servicesRoute
-    || projectRoute || projectRootRoute || projectsRoute || portfolioRoute || plannedRoute || sessionsRoute
+    || projectRoute || projectRootRoute || projectsRoute || portfolioRoute
     || vaultRoute || vaultRootRoute,
   )
   const navInactive = wide ? hidden : !navOpen
