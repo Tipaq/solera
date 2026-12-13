@@ -56,17 +56,20 @@ export function ActionSection({
 /**
  * La ligne d'une action dans la Liste (LST-2, LST-3) : sa nature, son libellé et sa puce,
  * dessous ce qu'elle fait (ce qui tourne, la raison de la relecture, sinon le prompt ou
- * la commande), ce qu'elle sert ; à droite, les gestes de sa section.
+ * la commande), ce qu'elle sert ; à droite, les gestes de sa section. `place` : son
+ * projet, quand la Liste en mêle plusieurs.
  */
 export function ActionRow({
   item,
   section,
   served,
+  place,
   handlers,
 }: {
   item: Automation
   section: Section
   served: ServedVersion | null
+  place?: ReactNode
   handlers: ActionHandlers
 }) {
   const t = useTranslate()
@@ -88,6 +91,7 @@ export function ActionRow({
           <span className="hidden min-w-0 sm:inline-flex">
             <KindChip item={item} />
           </span>
+          {place}
         </span>
         {detail ? <span className={cx('max-w-full truncate text-xs text-ink-faint', mono && 'font-mono')}>{detail}</span> : null}
         {served ? <ServedLine served={served} className="max-w-full" /> : null}

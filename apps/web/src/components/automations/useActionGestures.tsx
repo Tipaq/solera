@@ -49,13 +49,16 @@ export interface ActionHandlers {
  * Les gestes sont rendus en `handlers`, prêts pour `ActionTile`, `ActionRow` et `ActionLine`. L'hôte rend
  * `dialogs` (la bascule, la confirmation de suppression) hors des menus qui les ont
  * ouverts, et `error` en tête de sa vue.
+ *
+ * `projectId` null : des actions de plusieurs projets (la Liste des Actions de la
+ * Bibliothèque) ; ce qu'un service sert n'y est pas lu.
  */
-export function useActionGestures(projectId: string, onPanel: (panel: ActionPanel) => void, { conversationId }: { conversationId?: string } = {}) {
+export function useActionGestures(projectId: string | null, onPanel: (panel: ActionPanel) => void, { conversationId }: { conversationId?: string } = {}) {
   const t = useTranslate()
   const mutations = useAutomationMutations(projectId)
   const run = useRunAction()
   const runTask = useRunSchedule()
-  const served = useServedIndex(projectId)
+  const served = useServedIndex(projectId ?? undefined)
   const nameOf = useTargetName()
   // Là où « Basculer » redémarrerait le service : l'arbre de la conversation, sinon la racine.
   const here = useLaunchHere(served.trees, conversationId)

@@ -1,6 +1,7 @@
 import { Library } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { HeaderBand } from '../components/HeaderBand'
+import { ActionsView } from '../components/automations/ActionsView'
 import { HeaderTabs, PageTitle } from '../components/page/PageHeader'
 import { SessionsBrowser } from '../components/sessions/SessionsBrowser'
 import { useAllCards } from '../lib/cards'
@@ -8,8 +9,6 @@ import { useTranslate, type MessageKey } from '../lib/i18n'
 import { useLiveCardStatuses } from '../lib/live-card-statuses'
 import { usePortfolioLive } from '../lib/portfolio'
 import { ArtifactsPage } from './ArtifactsPage'
-import { PortfolioActionsPage } from './PortfolioActionsPage'
-import { SchedulesPage } from './SchedulesPage'
 import { VaultPage } from './VaultPage'
 
 export type LibraryTab = 'sessions' | 'savoir' | 'actions' | 'artefacts'
@@ -31,8 +30,8 @@ export const libraryHref = (tab: LibraryTab) => `/bibliotheque/${tab}`
 /**
  * La Bibliothèque (#352) : ce qui n'est pas du travail en cours, sous une seule entrée de
  * la colonne. L'en-tête est celui de la page projet ; les onglets reprennent les pages
- * existantes. Actions montre, en attendant leur vue unique (#460), les actions de tous
- * les projets puis les tâches planifiées.
+ * existantes. Actions est la vue des Actions pour tous les projets, avec les tâches hors
+ * projet, qui n'ont pas d'autre page.
  */
 export function LibraryPage() {
   const t = useTranslate()
@@ -48,10 +47,7 @@ export function LibraryPage() {
         {tab === 'savoir' ? (
           <VaultPage />
         ) : tab === 'actions' ? (
-          <>
-            <PortfolioActionsPage />
-            <SchedulesPage />
-          </>
+          <ActionsView scope={{ all: true }} />
         ) : tab === 'artefacts' ? (
           <ArtifactsPage />
         ) : (
