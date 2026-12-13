@@ -85,7 +85,7 @@ const PR_STATE: Record<string, MessageKey> = {
 }
 
 /** Ce qu'une demande est, en clair, et les gestes qui y répondent là où il faut. */
-function useAskDescribe(index: TreeIndex) {
+export function useAskDescribe(index: TreeIndex) {
   const t = useTranslate()
   const navigate = useNavigate()
   const move = useMoveCard()

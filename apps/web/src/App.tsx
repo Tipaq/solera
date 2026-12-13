@@ -16,7 +16,6 @@ import { HomePage } from './routes/HomePage'
 import { LoginPage } from './routes/LoginPage'
 import { PortfolioLayout } from './routes/PortfolioLayout'
 import { ProjectLayout } from './routes/ProjectLayout'
-import { cardHref } from './lib/card-refs'
 import { ProjectOverviewPage } from './routes/ProjectOverviewPage'
 import { PortfolioOverviewPage } from './routes/PortfolioOverviewPage'
 
@@ -114,6 +113,7 @@ const MilestonesPage = lazy(() =>
 const ProjectSettingsPage = lazy(() => import('./routes/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })))
 const ProjectsHomePage = lazy(() => import('./routes/ProjectsHomePage').then((m) => ({ default: m.ProjectsHomePage })))
 const ProjectPage = lazy(() => import('./routes/project/ProjectPage').then((m) => ({ default: m.ProjectPage })))
+const CardPage = lazy(() => import('./routes/project/CardPage').then((m) => ({ default: m.CardPage })))
 const ProjectSettingsView = lazy(() => import('./routes/project/ProjectSettingsView').then((m) => ({ default: m.ProjectSettingsView })))
 
 /** Une vue chargée à part, sans voile d'attente : elle arrive quand son code est là. */
@@ -149,12 +149,6 @@ function OnboardingExit() {
   const { data: projects } = useProjects()
   if (!projects) return null
   return <Navigate to={projects.length === 0 ? '/projects/new' : '/'} replace />
-}
-
-/** Provisoire, jusqu'à la page carte (#458) : `/cartes/:id/:n` ouvre la fiche de la carte. */
-function CardPageRedirect() {
-  const { projectId, number } = useParams()
-  return <Navigate to={cardHref(projectId ?? '', Number(number))} replace />
 }
 
 /** `/p/:id` mène à la page du projet, onglet Cartes (#352). */
@@ -294,8 +288,7 @@ export function App() {
           <Route path="/cartes" element={<Deferred><ProjectsHomePage /></Deferred>} />
           <Route path="/cartes/:projectId" element={<Deferred><ProjectPage /></Deferred>} />
           <Route path="/cartes/:projectId/reglages" element={<Deferred><ProjectSettingsView /></Deferred>} />
-          {/* En attendant la page carte (#458) : la fiche de la carte, sur le board. */}
-          <Route path="/cartes/:projectId/:number" element={<CardPageRedirect />} />
+          <Route path="/cartes/:projectId/:number" element={<Deferred><CardPage /></Deferred>} />
           <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
           <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
           <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />
