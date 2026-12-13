@@ -1,0 +1,73 @@
+import { Settings } from 'lucide-react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { IconButton } from '@solera/ui'
+import { HeaderBand } from '../../components/HeaderBand'
+import { HeaderTabs, PageTitle } from '../../components/page/PageHeader'
+import { ProjectAvatar } from '../../components/ProjectAvatar'
+import { useParamWriter } from '../../lib/address'
+import { projectKey } from '../../lib/card-tree'
+import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { usePortfolioLive } from '../../lib/portfolio'
+import { useCardTree } from '../../lib/use-card-tree'
+import { ProjectActionsPage } from '../ProjectActionsPage'
+import { CardsTab } from './CardsTab'
+
+export type ProjectTab = 'cards' | 'sessions' | 'worktrees' | 'actions'
+
+const TABS: { key: ProjectTab; label: MessageKey }[] = [
+  { key: 'cards', label: 'projectPage.tab.cards' },
+  { key: 'sessions', label: 'projectPage.tab.sessions' },
+  { key: 'worktrees', label: 'projectPage.tab.worktrees' },
+  { key: 'actions', label: 'projectPage.tab.actions' },
+]
+
+/** L'onglet courant, dans l'adresse : `?onglet=`, pour ne pas croiser le `?vue=` de la page Actions. */
+function tabOf(value: string | null): ProjectTab {
+  return value === 'sessions' || value === 'worktrees' || value === 'actions' ? value : 'cards'
+}
+
+/**
+ * La page d'un projet (`/cartes/:id`, #352) : son nom, ses onglets comme ceux d'un dépôt
+ * GitHub (une seule nature d'objet à la fois), et ses Paramètres au bout de la bande.
+ */
+export function ProjectPage() {
+  const t = useTranslate()
+  const navigate = useNavigate()
+  const { projectId } = useParams()
+  const { projects } = usePortfolioLive()
+  const tree = useCardTree({ showDone: true })
+  const [params] = useSearchParams()
+  const writeParams = useParamWriter()
+  const tab = tabOf(params.get('onglet'))
+  const project = projects.find((entry) => entry.id === projectId)
+  if (!project) return null
+  const node = tree.index.byKey.get(projectKey(project.id)) ?? null
+
+  const setTab = (next: ProjectTab) =>
+    writeParams(
+      (copy) => {
+        if (next === 'cards') copy.delete('onglet')
+        else copy.set('onglet', next)
+      },
+      { replace: true },
+    )
+
+  return (
+    <div className="h-full overflow-auto">
+      <div className="flex flex-col pb-24">
+        <HeaderBand gutter="place">
+          <PageTitle icon={<ProjectAvatar project={project} className="size-4 shrink-0" />}>{project.name}</PageTitle>
+          <HeaderTabs label={t('projectPage.tabs')} tabs={TABS.map((entry) => ({ key: entry.key, label: t(entry.label) }))} current={tab} onChange={setTab} />
+          <span className="flex-1" />
+          <span className="flex shrink-0 items-center gap-1">
+            <IconButton label={t('projectPage.settings')} size="sm" onClick={() => navigate(`/cartes/${project.id}/reglages`)}>
+              <Settings size={15} />
+            </IconButton>
+          </span>
+        </HeaderBand>
+        {/* Les Sessions et les Worktrees du projet viennent avec #457. */}
+        {tab === 'actions' ? <ProjectActionsPage /> : tab === 'cards' ? <CardsTab key={project.id} project={project} node={node} tree={tree} /> : null}
+      </div>
+    </div>
+  )
+}

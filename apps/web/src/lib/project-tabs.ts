@@ -5,7 +5,7 @@ export type ProjectTabKey = 'overview' | 'travail' | 'board' | 'timeline' | 'act
 
 export interface ProjectTab {
   key: ProjectTabKey
-  /** Ce qui suit `/p/:id` ; vide pour l'Aperçu, la porte du projet. */
+  /** Ce qui suit `/p/:id`. `/p/:id` seul mène à la page projet de #352 : l'Aperçu a son chemin. */
   path: string
   label: MessageKey
   icon: LucideIcon
@@ -20,7 +20,7 @@ export interface ProjectTab {
  * la rangée, à part.
  */
 export const PROJECT_TABS: readonly ProjectTab[] = [
-  { key: 'overview', path: '', label: 'project.view.overview', icon: Target },
+  { key: 'overview', path: '/apercu', label: 'project.view.overview', icon: Target },
   { key: 'travail', path: '/travail', label: 'project.view.travail', icon: Layers },
   { key: 'board', path: '/board', label: 'project.board.title', icon: SquareKanban },
   { key: 'timeline', path: '/timeline', label: 'project.view.timeline', icon: Flag },
