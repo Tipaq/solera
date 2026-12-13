@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { boardModel, type BoardModel } from './board-model'
 import type { StatusOf } from './card-state'
 import { useCards } from './cards'
-import { useLiveCardStatuses } from './milestones'
+import { useLiveCardStatuses } from './live-card-statuses'
 
 /**
  * Les tuiles et les jalons du Tableau d'un projet (B-2), au statut vivant des sessions.

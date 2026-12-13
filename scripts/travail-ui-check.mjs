@@ -270,7 +270,7 @@ try {
   const toolbar = page.locator('[data-toolbar]')
   const search = toolbar.getByRole('searchbox', { name: 'Chercher, #12, branche', exact: true })
   await search.waitFor()
-  assert.equal(Math.round((await toolbar.boundingBox()).height), 48, 'Une seule ligne de 48 px')
+  assert.equal(Math.round((await toolbar.boundingBox()).height), 50, 'Une seule ligne de 50 px')
   // Le bilan, neutre : les worktrees sans la racine.
   const treeCount = trees.worktrees.length
   await toolbar.getByText(new RegExp(`^${treeCount} arbres?`)).waitFor()
@@ -574,7 +574,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`${base}/p/${nimbus.id}/travail?vue=fil`)
   await page.getByRole('heading', { name: 'Maintenant', exact: true }).waitFor()
-  assert.equal(Math.round((await toolbar.boundingBox()).height), 48, 'La barre tient sur une ligne au téléphone')
+  assert.equal(Math.round((await toolbar.boundingBox()).height), 50, 'La barre tient sur une ligne au téléphone')
   assert.equal(await index.isVisible(), false, 'L’index se replie au téléphone')
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Rien ne déborde à 390 px')
   await page.waitForTimeout(300)
