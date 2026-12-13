@@ -5,11 +5,10 @@ import type { WorktreeStatusDto } from '@solera/protocol'
 import { ConfirmDialog, EmptyLine, IconButton, Menu, MenuItem, cx } from '@solera/ui'
 import { HeaderBand } from '../../components/HeaderBand'
 import { Markdown } from '../../components/chat/Markdown'
-import { CardInfos, type TreeOf } from '../../components/cards/CardInfos'
+import { CardInfos, CardStateChip, type TreeOf } from '../../components/cards/CardInfos'
 import { CardNotes } from '../../components/cards/CardNotes'
 import { CardSessions, type SessionUsage } from '../../components/cards/CardSessions'
 import { CardSteps } from '../../components/cards/CardSteps'
-import { StateChip } from '../../components/cards/TaskState'
 import { ancestorsOf, cardNodeHref, type CardNode } from '../../lib/card-tree'
 import { useCardNotes, useDeleteCard, useMoveCard, useUpdateCard } from '../../lib/cards'
 import { useAllConversations } from '../../lib/conversations'
@@ -17,10 +16,18 @@ import { formatDuration, formatTokens } from '../../lib/format'
 import { useTranslate } from '../../lib/i18n'
 import { createStoredStore } from '../../lib/storage'
 import { useCardTree, type CardTree } from '../../lib/use-card-tree'
+import { useMediaQuery } from '../../lib/viewport'
 import { usePortfolioWorktreeStatuses } from '../../lib/worktrees'
 
-/** Le panneau Infos, ouvert ou replié, retenu d'une carte à l'autre. */
-const infosOpen = createStoredStore<boolean>({ key: 'solera.cardPage.infos', read: (raw) => raw !== '0', write: (open) => (open ? null : '0') })
+/**
+ * Le panneau Infos, ouvert ou replié, retenu d'une carte à l'autre. `null` tant qu'on n'y
+ * a pas touché : ouvert sur grand écran, fermé sous `md`, où il prendrait toute la place.
+ */
+const infosOpen = createStoredStore<boolean | null>({
+  key: 'solera.cardPage.infos',
+  read: (raw) => (raw === '1' ? true : raw === '0' ? false : null),
+  write: (open) => (open === null ? null : open ? '1' : '0'),
+})
 
 /**
  * La page d'une carte (`/cartes/:id/:n`, #352) : l'en-tête, ses sessions, ses étapes en
@@ -30,7 +37,8 @@ const infosOpen = createStoredStore<boolean>({ key: 'solera.cardPage.infos', rea
 export function CardPage() {
   const t = useTranslate()
   const { projectId, number } = useParams()
-  const tree = useCardTree({ showDone: true })
+  // Une carte abandonnée n'est dans aucun arbre ; sa propre page la montre quand même.
+  const tree = useCardTree({ showDone: true, keep: projectId ? { projectId, number: Number(number) } : null })
   const { data: conversations } = useAllConversations()
   const usage: SessionUsage = useMemo(
     () => new Map((conversations ?? []).map((entry) => [entry.id, { tokens: entry.inputTokens + entry.outputTokens, createdAt: entry.createdAt, updatedAt: entry.updatedAt }])),
@@ -53,8 +61,8 @@ export function CardPage() {
     [tree.index, projectId, number],
   )
   if (!node) {
-    // L'arbre se charge, ou la carte n'existe pas (abandonnée, supprimée, autre projet).
-    return tree.roots.length ? <EmptyLine className="px-6 py-6">{t('cardPage.notFound')}</EmptyLine> : null
+    // Rien tant que les cartes se chargent ; ensuite, elle n'existe pas (abandonnée, supprimée, autre projet).
+    return tree.isPending ? null : <EmptyLine className="px-6 py-6">{t('cardPage.notFound')}</EmptyLine>
   }
   return <CardPageView key={node.key} node={node} tree={tree} usage={usage} treeOf={treeOf} />
 }
@@ -88,7 +96,9 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   const remove = useDeleteCard(node.project.id)
   const { data: notes } = useCardNotes(card.id)
   const usageText = useUsageText(usage)
-  const showInfos = infosOpen.use()
+  // Sous `md`, le panneau passe par-dessus la page plutôt que de l'écraser.
+  const wide = useMediaQuery('(min-width: 48rem)')
+  const showInfos = infosOpen.use() ?? wide
   const toggleInfos = () => infosOpen.set(!showInfos)
   // Édition en place, sans mode : chaque chose s'édite d'un clic et s'enregistre en sortant.
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
@@ -214,7 +224,7 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
     son défilement à elle ; la page garde le sien.
   */
   const panel = showInfos ? (
-    <aside aria-label={t('cardPage.infos.title')} className="flex w-full shrink-0 flex-col border-l border-line bg-surface/50 md:w-96">
+    <aside aria-label={t('cardPage.infos.title')} className={cx('flex shrink-0 flex-col border-l border-line md:w-96', wide ? 'bg-surface/50' : 'absolute inset-0 z-20 bg-canvas')}>
       <HeaderBand zone="panel">
         <span className="flex-1 pl-2 text-sm font-medium text-ink">{t('cardPage.infos.title')}</span>
         <IconButton label={t('cardPage.infos.closePanel')} size="sm" onClick={toggleInfos}><X size={15} /></IconButton>
@@ -226,13 +236,13 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   ) : null
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <div className="flex flex-col">
           <HeaderBand gutter="place">
             <div className="flex min-w-0 flex-1 flex-col">
               {breadcrumb}
-              <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}<StateChip state={node.state} />{reviewAction}</h1>
+              <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}<CardStateChip node={node} />{reviewAction}</h1>
             </div>
             {actions}
           </HeaderBand>

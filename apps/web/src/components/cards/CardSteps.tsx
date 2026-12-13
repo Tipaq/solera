@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { MAX_CARD_RUN_CONCURRENCY, type CardDto } from '@solera/protocol'
-import { Button, IconButton, Menu, MenuItem, MenuSeparator, Popover, cx } from '@solera/ui'
+import { Button, ConfirmDialog, IconButton, Menu, MenuItem, MenuSeparator, Popover, cx } from '@solera/ui'
 import { PickerDialog } from '../PickerDialog'
 import { api } from '../../lib/api'
 import type { StatusOf } from '../../lib/card-state'
@@ -39,6 +39,8 @@ export function CardSteps({
   const create = useCreateCard(node.project.id)
   const statusLine = useCardStatus(index, statusOf)
   const [adding, setAdding] = useState<string | null>(null)
+  // L'échec d'un lien posé ou retiré depuis le ⋯ d'une étape : le menu est déjà fermé.
+  const [linkError, setLinkError] = useState<string | null>(null)
   const stepsTotal = node.children.length
   const stepsDone = node.children.filter((child) => child.state === 'done').length
   const childCards = node.children.flatMap((child) => (child.card ? [child.card] : []))
@@ -86,7 +88,7 @@ export function CardSteps({
           >
             <span className="flex items-start gap-1">
               <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-snug font-medium text-ink">{entry.title}</span>
-              <span className="-mt-1 -mr-1.5"><StepMenu projectId={node.project.id} child={child} siblings={childCards} /></span>
+              <span className="-mt-1 -mr-1.5"><StepMenu projectId={node.project.id} child={child} siblings={childCards} onError={setLinkError} /></span>
             </span>
             {/* L'état sur toute la largeur et sur deux lignes ; le geste en icône à droite. */}
             <span className="flex min-w-0 items-end gap-2 text-xs leading-snug">
@@ -129,6 +131,7 @@ export function CardSteps({
           <span className="shrink-0 text-xs text-ink-faint">{t('cardPage.steps.addHint')}</span>
         </div>
       ) : null}
+      {linkError ? <p role="alert" className="text-xs text-critical">{linkError}</p> : null}
       {stepsTotal ? graph : null}
     </section>
   )
@@ -143,6 +146,7 @@ export function StepsRun({ projectId, card }: { projectId: string; card: CardDto
   const t = useTranslate()
   const [open, setOpen] = useState(false)
   const [concurrency, setConcurrency] = useState(2)
+  const [stopping, setStopping] = useState(false)
   const { data: run } = useMilestoneRun(card.id, true)
   const { data: plan } = useMilestonePlan(card.id, open)
   const launch = useLaunchMilestone(projectId, card.id)
@@ -160,7 +164,18 @@ export function StepsRun({ projectId, card }: { projectId: string; card: CardDto
         <IconButton label={t('cardPage.run.less')} size="sm" disabled={run.concurrency <= 1} onClick={() => update.mutate({ concurrency: run.concurrency - 1 })}><span className="text-sm">−</span></IconButton>
         <IconButton label={t('cardPage.run.more')} size="sm" disabled={run.concurrency >= MAX_CARD_RUN_CONCURRENCY} onClick={() => update.mutate({ concurrency: run.concurrency + 1 })}><Plus size={13} /></IconButton>
         <IconButton label={t(running ? 'cardPage.run.pause' : 'cardPage.run.resume')} size="sm" onClick={() => update.mutate({ state: running ? 'paused' : 'running' })}>{running ? <Pause size={13} /> : <Play size={13} />}</IconButton>
-        <IconButton label={t('cardPage.run.stop')} size="sm" onClick={() => { if (window.confirm(t('cardPage.run.stopConfirm'))) update.mutate({ state: 'stopped' }) }}><Square size={12} /></IconButton>
+        <IconButton label={t('cardPage.run.stop')} size="sm" onClick={() => setStopping(true)}><Square size={12} /></IconButton>
+        <ConfirmDialog
+          open={stopping}
+          onOpenChange={setStopping}
+          title={t('cardPage.run.stopTitle')}
+          confirmLabel={t('cardPage.run.stop')}
+          tone="critical"
+          busy={update.isPending}
+          onConfirm={() => update.mutate({ state: 'stopped' }, { onSuccess: () => setStopping(false) })}
+        >
+          <p>{t('cardPage.run.stopConfirm')}</p>
+        </ConfirmDialog>
       </span>
     )
   }
@@ -215,12 +230,26 @@ export function StepsRun({ projectId, card }: { projectId: string; card: CardDto
  * session à elle), et tracer à la main ce qu'elle attend, pour que les vagues ne viennent
  * pas que des agents.
  */
-export function StepMenu({ projectId, child, siblings }: { projectId: string; child: CardDto; siblings: CardDto[] }) {
+export function StepMenu({ projectId, child, siblings, onError }: {
+  projectId: string
+  child: CardDto
+  siblings: CardDto[]
+  /** Un lien qui n'a pas pu se poser ou se retirer, dit en clair ; `null` quand un geste réussit. */
+  onError: (message: string | null) => void
+}) {
   const t = useTranslate()
   const [picking, setPicking] = useState(false)
   const move = useMoveCard()
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
+  const link = (request: Promise<unknown>, failure: string) =>
+    void request.then(
+      () => {
+        onError(null)
+        return refresh()
+      },
+      (error: unknown) => onError(t('cardPage.step.linkFailed', { what: failure, error: error instanceof Error ? error.message : String(error) })),
+    )
   const waits = child.blockedBy.filter((link) => siblings.some((sibling) => sibling.id === link.id))
   const candidates = siblings.filter((sibling) => sibling.id !== child.id && !waits.some((link) => link.id === sibling.id) && sibling.column !== 'abandoned')
   return (
@@ -229,9 +258,9 @@ export function StepMenu({ projectId, child, siblings }: { projectId: string; ch
         <MenuItem icon={<Check size={14} />} disabled={child.column === 'done'} onSelect={() => move.mutate({ id: child.id, projectId, column: 'done' })}>{t('cardPage.step.done')}</MenuItem>
         <MenuItem icon={<Link2 size={14} />} onSelect={() => setPicking(true)}>{t('cardPage.step.waitFor')}</MenuItem>
         {waits.length ? <MenuSeparator /> : null}
-        {waits.map((link) => (
-          <MenuItem key={link.id} icon={<Unlink size={14} />} onSelect={() => void api.delete(`/api/cards/${link.id}/blocks/${child.id}`).then(refresh)}>
-            {t('cardPage.step.noLongerWaits', { number: link.number })}
+        {waits.map((waited) => (
+          <MenuItem key={waited.id} icon={<Unlink size={14} />} onSelect={() => link(api.delete(`/api/cards/${waited.id}/blocks/${child.id}`), t('cardPage.step.noLongerWaits', { number: waited.number }))}>
+            {t('cardPage.step.noLongerWaits', { number: waited.number })}
           </MenuItem>
         ))}
       </Menu>
@@ -244,7 +273,10 @@ export function StepMenu({ projectId, child, siblings }: { projectId: string; ch
         searchOf={(card) => `${card.number} ${card.title}`}
         open={picking}
         onOpenChange={setPicking}
-        onPick={(card) => { setPicking(false); void api.post(`/api/cards/${card.id}/blocks`, { blockedId: child.id }).then(refresh) }}
+        onPick={(card) => {
+          setPicking(false)
+          link(api.post(`/api/cards/${card.id}/blocks`, { blockedId: child.id }), t('cardPage.step.waitsOn', { number: child.number, other: card.number }))
+        }}
         placeholder={t('cardPage.step.searchPlaceholder')}
         empty={t('cardPage.step.searchEmpty')}
       />

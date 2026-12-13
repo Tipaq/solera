@@ -26,6 +26,13 @@ const COLUMNS: { column: CardColumn; label: MessageKey }[] = [
   { column: 'abandoned', label: 'cardPage.column.abandoned' },
 ]
 
+/** L'état d'une carte en pastille ; une abandonnée le dit, plutôt que « Terminé ». */
+export function CardStateChip({ node }: { node: CardNode }) {
+  const t = useTranslate()
+  if (node.card?.column !== 'abandoned') return <StateChip state={node.state} />
+  return <span className="rounded bg-surface-high px-1.5 py-px text-meta font-medium whitespace-nowrap text-ink-faint">{t('cardPage.column.abandoned')}</span>
+}
+
 /** Le menu d'état d'une carte : la pastille, et les colonnes où l'envoyer. */
 export function CardStateMenu({ node }: { node: CardNode }) {
   const t = useTranslate()
@@ -35,7 +42,7 @@ export function CardStateMenu({ node }: { node: CardNode }) {
     <Menu
       align="start"
       trigger={
-        <button type="button" className="flex items-center gap-1 rounded px-1 hover:bg-surface-high"><StateChip state={node.state} /><ChevronDown size={13} className="text-ink-faint" /></button>
+        <button type="button" className="flex items-center gap-1 rounded px-1 hover:bg-surface-high"><CardStateChip node={node} /><ChevronDown size={13} className="text-ink-faint" /></button>
       }
     >
       {COLUMNS.map((entry) => (
