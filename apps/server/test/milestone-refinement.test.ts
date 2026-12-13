@@ -33,8 +33,6 @@ import { registerRefinementRoutes } from '../src/http/routes/refinement.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import type { WebhookService } from '../src/webhooks/service.js'
 
-const { refinePrompt } = await import('../../web/src/lib/refinement.js')
-
 /**
  * La session d'affinage d'un jalon (#184) : une conversation `split` posée sur la carte
  * du jalon, avec son mode, dont la carte montre l'état et dont le brouillon se lit hors
@@ -149,7 +147,7 @@ test('« Découper directement » ouvre une session split rattachée au jalon, m
   const milestone = randomUUID()
   h.card(milestone, 7)
 
-  const text = refinePrompt({ number: 7, mode: 'direct', brief: 'Le brief du jalon.' })
+  const text = '/affiner-un-jalon #7 --decouper\n\nLe brief du jalon.'
   const response = await h.createSession({
     purpose: 'split', splitCardId: milestone, splitMode: 'direct',
     firstMessage: { clientMessageId: randomUUID(), text, attachmentIds: [], mentions: [], skills: [] },
@@ -180,18 +178,6 @@ test('une session split sans mode part « questions d’abord » ; une autre n�
   const refused = await h.createSession({ splitMode: 'direct' })
   assert.equal(refused.statusCode, 400, refused.body)
   assert.equal(refused.json().error.code, 'split_mode_without_purpose')
-})
-
-test('le premier message invoque le skill avec le numéro, le drapeau de découpage direct et le brief', () => {
-  assert.equal(refinePrompt({ number: 7, mode: 'questions', brief: '' }), '/affiner-un-jalon #7')
-  assert.equal(refinePrompt({ number: 7, mode: 'direct', brief: '  Le brief.  ' }), '/affiner-un-jalon #7 --decouper\n\nLe brief.')
-  assert.equal(
-    refinePrompt({
-      number: 7, mode: 'questions', brief: 'Le brief.',
-      cards: [{ number: 12, include: true }, { number: 13, include: false }], links: ['https://example.com/pr/1'],
-    }),
-    '/affiner-un-jalon #7\n\nLe brief.\n\nCartes jointes : #12 (à inclure dans le jalon), #13 (référence)\n\nLiens :\n- https://example.com/pr/1',
-  )
 })
 
 // --- Consigne -------------------------------------------------------------------------

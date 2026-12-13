@@ -1,7 +1,7 @@
 /*
  * Les adresses des pages qu'on ouvre de partout (#348) : un seul endroit où les composer.
  * Une conversation se compose par `conversationPath` (`conversation-route.ts`), une carte
- * par `cardHref` (`card-refs.ts`), une action par `actionHref` (`portfolio-actions.ts`).
+ * par `cardHref` (`card-refs.ts`), une page de projet par `projectPageHref`.
  */
 
 /** Ce qu'un brouillon de session lit dans son adresse (`DraftConversationPage`). */
@@ -30,11 +30,6 @@ export function newSessionHref(projectId: string | null | undefined, params: New
   return query ? `${base}?${query}` : base
 }
 
-/** La page d'un jalon, dans la frise de son projet. */
-export function milestoneHref(projectId: string, number: number): string {
-  return `/p/${projectId}/timeline/${number}`
-}
-
 /** Les onglets de la page d'un projet, en dehors des Cartes qui sont son défaut. */
 export type ProjectPageTab = 'sessions' | 'worktrees' | 'actions'
 
@@ -43,6 +38,9 @@ export function projectPageHref(projectId: string, tab?: ProjectPageTab, params:
   const search = new URLSearchParams(tab ? { onglet: tab, ...params } : params).toString()
   return search ? `/cartes/${projectId}?${search}` : `/cartes/${projectId}`
 }
+
+/** Les Paramètres d'un projet. */
+export const projectSettingsHref = (projectId: string): string => `/cartes/${projectId}/reglages`
 
 /** Les sessions de tous les projets, dans la Bibliothèque (#459), une recherche déjà posée. */
 export function librarySessionsHref(search = ''): string {

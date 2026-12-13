@@ -12,13 +12,11 @@ import {
 } from '../../lib/conversations'
 import { useLiveBackground, useLiveLoops, useLiveSeq, useLiveStatus } from '../../lib/conversation-status'
 import { conversationPath, useOpenConversationId } from '../../lib/conversation-route'
-import { useDisplaySettings } from '../../lib/display-settings'
 import { useTranslate } from '../../lib/i18n'
 import { useMediaQuery } from '../../lib/viewport'
 import { isUnreadSettled } from '../../lib/reads'
 import { buildSidebarSignals, threadState } from '../../lib/signals'
 import { AGENT_LABELS } from '../AgentIcon'
-import { ProjectAvatar } from '../ProjectAvatar'
 import { rowDotState, SignalDot } from '../chat/Signals'
 import { RenameInput } from './RenameInput'
 import { useRowMenu } from './row-menu'
@@ -41,11 +39,10 @@ import { SessionStateDot } from '../sessions/SessionState'
  *
  * Mémoïsée : la liste est réécrite à chaque curseur de lecture, et seule la ligne dont
  * l'objet a changé doit rendre. Le reste de son état vient de ses propres abonnements
- * (statut vivant, route ouverte, réglages), qui la rendent d'eux-mêmes.
+ * (statut vivant, route ouverte), qui la rendent d'eux-mêmes.
  */
 export const ConversationLine = memo(function ConversationLine({
   conversation,
-  project,
   onNavigate,
   lead,
   indent = 0,
@@ -55,12 +52,9 @@ export const ConversationLine = memo(function ConversationLine({
   /** Une icône dans la colonne du chevron des cartes, pour s'y aligner. */
   lead?: ReactNode
   conversation: ConversationDto
-  /** Montré en puce quand la ligne vit hors de son projet — dans le lieu *Fils*. */
-  project?: Parameters<typeof ProjectAvatar>[0]['project']
   onNavigate: () => void
 }) {
   const t = useTranslate()
-  const display = useDisplaySettings()
   const rename = useRenameConversation()
   const remove = useDeleteConversation()
   const setArchived = useArchiveConversation()
@@ -144,7 +138,6 @@ export const ConversationLine = memo(function ConversationLine({
         <span className={cx('min-w-0 flex-1 truncate', unread && 'font-medium')}>{conversation.title}</span>
         {/* Le non-lu n'a plus de point, le gras le dit : un lecteur d'écran l'entend ici. */}
         {unread ? <span className="sr-only">{t('sessionState.unread')}</span> : null}
-        {project && display.projectDot ? <ProjectAvatar project={project} className="size-3" /> : null}
         {/* Au doigt, le ⋯ reste affiché : la pastille ne peut plus partager sa case,
             elle s'y posait dessus. Elle passe au bout du titre. */}
         {coarse ? mark : null}

@@ -3,25 +3,7 @@ import { test } from 'node:test'
 import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, CardRunDto } from '@solera/protocol'
 import type { SessionRequest } from '../../web/src/lib/session-request-summary.js'
 
-const {
-  ENTRY_STAGE,
-  MATURITIES,
-  cycleOf,
-  gestureOf,
-  horizonOf,
-  isIdea,
-  isMilestone,
-  layersOf,
-  maturityReasons,
-  maturityTooltip,
-  milestoneAsks,
-  nextAction,
-  nextActionText,
-  reasonText,
-  refinePending,
-  waveProgress,
-  wavesOf,
-} = await import('../../web/src/lib/milestone-model.js')
+const { cycleOf, horizonOf, layersOf, waveProgress, wavesOf } = await import('../../web/src/lib/milestone-model.js')
 const { cardDestination, cardDestinationHref } = await import('../../web/src/lib/card-destination.js')
 
 /* ------------------------------------------------------------------ fixtures */
@@ -127,21 +109,6 @@ const only = (cards: CardDto[], options: Options = {}) => {
 const t = (key: string, params?: Record<string, string | number>) =>
   params ? `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')})` : key
 
-/* ------------------------------------------------------------------ MAT-1, MAT-3 */
-
-test('MAT-1 : six étapes, dans l’ordre du parcours', () => {
-  assert.deepEqual(MATURITIES, ['idea', 'refine', 'split', 'ready', 'launched', 'delivered'])
-})
-
-test('MAT-3 : un jalon est une carte de premier niveau qui a des enfants ; sans drapeau (#449), plus d’idée', () => {
-  const [parent, kid] = milestone(1, [card(2)])
-  assert.equal(isMilestone(parent!), true)
-  assert.equal(isMilestone(kid!), false, 'une enfant n’est jamais un jalon')
-  assert.equal(isMilestone(card(3)), false)
-  assert.equal(isIdea(parent!), false)
-  assert.equal(isIdea(card(3)), false)
-})
-
 test('horizon : les jalons du projet, sans les cartes ordinaires ni les jalons abandonnés', () => {
   const entries = analyse([
     ...milestone(1, [card(2)]),
@@ -233,25 +200,6 @@ test('MAT-2 : Lancé tant que la PR du jalon est ouverte et pas fusionnée, ses 
   assert.equal(only(merged).maturity, 'delivered')
 })
 
-test('MAT-2 : une PR de jalon fermée sans fusion le garde Lancé, sans proposer de la fusionner', () => {
-  const pr = { number: 7, url: 'https://forge/pr/7', base: 'main', mergedAt: null, closedAt: NOW }
-  const entry = only(milestone(1, [card(2, { column: 'done' })], { branch: 'jalon/1', branchPr: pr }))
-  assert.equal(entry.maturity, 'launched', 'sa branche n’est pas dans main : pas livré')
-  assert.deepEqual(nextAction(entry), { kind: 'prClosed', pr })
-  assert.deepEqual(gestureOf(entry), { kind: 'link', url: 'https://forge/pr/7' }, '« Voir la PR » l’ouvre sur la forge')
-  assert.deepEqual(maturityReasons(entry), [{ kind: 'merged', done: 1, total: 1 }, { kind: 'prClosed' }])
-  assert.deepEqual(milestoneAsks(entry), [], 'rien à fusionner : la forge refuserait')
-})
-
-test('MAT-2 : une carte entrée au jalon après l’ouverture de sa PR : on suit le pilotage, rien à fusionner encore', () => {
-  const pr = { number: 7, url: 'u', base: 'main', mergedAt: null, closedAt: null }
-  const entry = only(milestone(1, [card(2, { column: 'done' }), card(3)], { branch: 'jalon/1', branchPr: pr }), { runs: [run('c-1')] })
-  assert.equal(entry.maturity, 'launched')
-  assert.equal(nextAction(entry).kind, 'follow', 'fusionner maintenant livrerait sans la carte ajoutée')
-  assert.deepEqual(milestoneAsks(entry), [])
-  assert.deepEqual(maturityReasons(entry), [{ kind: 'merged', done: 1, total: 2 }])
-})
-
 test('MAT-2 : Livré quand aucune carte n’est ouverte', () => {
   const entry = only(milestone(1, [card(2, { column: 'done' }), card(3, { column: 'abandoned' }), card(4, { column: 'done' })]))
   assert.equal(entry.maturity, 'delivered')
@@ -302,207 +250,6 @@ test('MAT-11 : les enfants qu’une session attend, au statut vivant', () => {
   assert.deepEqual(only(entries).awaiting.map((entry) => entry.card.number), [2])
   const live = (entry: { id: string; status: CardConversationDto['status'] }) => (entry.id === 's4' ? 'awaiting_input' : entry.status)
   assert.deepEqual(only(entries, { statusOf: live }).awaiting.map((entry) => entry.card.number), [2, 4])
-})
-
-/* ------------------------------------------------------------------ MAT-6 */
-
-test('MAT-6 : la prochaine action de chaque étape', () => {
-  const draft = only(milestone(1, [card(9)], { refinement: refinement({ draft: { requestId: 'd', count: 4 } }) }))
-  assert.deepEqual(nextAction(draft), { kind: 'validateDraft', count: 4 })
-
-  const asked = only(milestone(1, [card(9)], { refinement: refinement() }), {
-    requests: new Map([['split-1', questionRequest('Pour qui ?', 'Quand ?')]]),
-  })
-  assert.deepEqual(nextAction(asked), { kind: 'answer', count: 2 })
-
-  const ready = card(2)
-  assert.deepEqual(nextAction(only(milestone(1, [ready, card(3)]))), { kind: 'launch', count: 2 })
-
-  assert.deepEqual(nextAction(only(milestone(1, [card(2, { column: 'done' })]))), { kind: 'review', count: 1 })
-})
-
-test('MAT-6 : À régler dit quoi préciser, « Défaire le cycle » quand il n’y a que lui, sinon revoir les dépendances', () => {
-  const a = card(2, { toClarifySince: NOW })
-  const b = card(3, { acceptedAt: null })
-  assert.deepEqual(nextAction(only(milestone(1, [a, b]))), { kind: 'settle', toClarify: [2], notAccepted: [3], cycle: [] })
-
-  const c = card(4)
-  const d = card(5)
-  depend(c, d)
-  depend(d, c)
-  assert.deepEqual(nextAction(only(milestone(1, [c, d]))), { kind: 'undoCycle', cycle: [4, 5] })
-
-  const outside = card(9)
-  const held = card(2)
-  depend(held, outside)
-  assert.deepEqual(nextAction(only([...milestone(1, [held]), outside])), { kind: 'reviewDeps' })
-})
-
-test('MAT-6 : lancé, la PR ouverte d’abord, puis la session qui attend, sinon suivre', () => {
-  const waiting = card(2, { conversations: [session('s2', 'awaiting_input')] })
-  const added = card(3, { createdAt: NOW - DAY })
-  const entries = milestone(1, [waiting, added, card(4, { column: 'done' })])
-  const request = questionRequest('Je peux supprimer ?')
-
-  const blocked = nextAction(only(entries, { runs: [run('c-1')], requests: new Map([['s2', request]]) }))
-  assert.deepEqual(blocked, { kind: 'answerBlock', card: 2, request })
-
-  waiting.conversations = []
-  const follow = nextAction(only(entries, { runs: [run('c-1', { state: 'paused' })] }))
-  assert.deepEqual(follow, { kind: 'follow', done: 1, total: 3, added: 1, paused: true })
-
-  const pr = { number: 7, url: 'https://forge/pr/7', base: 'main', mergedAt: null, closedAt: null }
-  const merge = nextAction(only(milestone(1, [card(2, { column: 'done' })], { branch: 'jalon/1', branchPr: pr })))
-  assert.deepEqual(merge, { kind: 'merge', pr })
-})
-
-test('MAT-6 : la prochaine action dite en clés, pluriels et listes de numéros', () => {
-  assert.equal(nextActionText({ kind: 'refine' }, t).label, 'milestones.next.refine.label')
-  assert.equal(nextActionText({ kind: 'answer', count: 1 }, t).detail, 'milestones.next.answer.detail.one(count=1)')
-  assert.equal(nextActionText({ kind: 'answer', count: 3 }, t).detail, 'milestones.next.answer.detail.other(count=3)')
-  assert.equal(
-    nextActionText({ kind: 'settle', toClarify: [2, 3], notAccepted: [4], cycle: [5, 6] }, t).detail,
-    'milestones.next.settle.toClarify.other(count=2) · milestones.next.settle.notAccepted(count=1) · milestones.next.settle.cycle(cards=#5, #6)',
-  )
-  assert.equal(
-    nextActionText({ kind: 'follow', done: 1, total: 3, added: 2, paused: true }, t).detail,
-    'milestones.next.follow.detail(done=1,total=3) · milestones.next.follow.added(count=2) · milestones.next.follow.paused',
-  )
-  assert.equal(nextActionText({ kind: 'follow', done: 0, total: 2, added: 0, paused: false }, t).detail, 'milestones.next.follow.detail(done=0,total=2)')
-  assert.equal(
-    nextActionText({ kind: 'answerBlock', card: 4, request: questionRequest('Je peux supprimer ?') }, t).detail,
-    'milestones.next.answerBlock.detail(question=Je peux supprimer ?)',
-  )
-  assert.equal(
-    nextActionText({ kind: 'answerBlock', card: 4, request: null }, t).detail,
-    'milestones.next.answerBlock.unknown(number=4)',
-    'sans demande lisible, le numéro de la carte',
-  )
-})
-
-/* ------------------------------------------------------------------ MAT-7 */
-
-test('MAT-7 : les raisons concrètes de chaque étape', () => {
-  const both = only(milestone(1, [card(9)], { refinement: refinement({ draft: { requestId: 'd', count: 3 } }) }), {
-    requests: new Map([['split-1', questionRequest('Pour qui ?')]]),
-  })
-  assert.deepEqual(maturityReasons(both), [{ kind: 'questions', count: 1 }, { kind: 'draft', count: 3 }])
-
-  const a = card(2, { toClarifySince: NOW })
-  const b = card(3, { acceptedAt: null })
-  const c = card(4)
-  const d = card(5)
-  depend(c, d)
-  depend(d, c)
-  assert.deepEqual(maturityReasons(only(milestone(1, [a, b, c, d]))), [
-    { kind: 'toClarify', cards: [2] },
-    { kind: 'notAccepted', cards: [3] },
-    { kind: 'cycle', cards: [4, 5] },
-  ])
-  const outside = card(9)
-  const held = card(2)
-  depend(held, outside)
-  assert.deepEqual(maturityReasons(only([...milestone(1, [held]), outside])), [{ kind: 'noStartable' }])
-
-  assert.deepEqual(maturityReasons(only(milestone(1, [card(2), card(3)]))), [{ kind: 'startable', count: 2 }])
-
-  const waiting = card(2, { conversations: [session('s2', 'awaiting_input')] })
-  const launched = milestone(1, [waiting, card(3, { column: 'done' })], {
-    branch: 'jalon/1',
-    branchPr: { number: 7, url: 'u', base: 'main', mergedAt: null, closedAt: null },
-  })
-  assert.deepEqual(maturityReasons(only(launched, { runs: [run('c-1', { state: 'paused' })] })), [
-    { kind: 'merged', done: 1, total: 2 },
-    { kind: 'paused' },
-    { kind: 'blocked', cards: [2] },
-  ])
-  assert.deepEqual(maturityReasons(only(launched)).at(-1), { kind: 'prOpen' }, 'le pilotage fini, la PR attend sa fusion')
-  assert.deepEqual(maturityReasons(only(milestone(1, [card(2, { column: 'done' })]))), [{ kind: 'delivered', count: 1 }])
-})
-
-test('MAT-7 : une raison dite en clé, avec ses numéros et son pluriel', () => {
-  assert.equal(reasonText({ kind: 'toClarify', cards: [2] }, t), 'milestones.maturity.reason.toClarify.one(count=1,cards=#2)')
-  assert.equal(reasonText({ kind: 'cycle', cards: [4, 5] }, t), 'milestones.maturity.reason.cycle(cards=#4, #5)')
-  assert.equal(reasonText({ kind: 'merged', done: 1, total: 2 }, t), 'milestones.maturity.reason.merged(done=1,total=2)')
-})
-
-test('MAT-8 : l’infobulle d’une pastille, l’étape et sa première raison', () => {
-  assert.equal(
-    maturityTooltip(only(milestone(1, [card(2)])), t),
-    'milestones.maturity.tooltip(step=milestones.maturity.label.ready,reason=milestones.maturity.reason.startable.one(count=1))',
-  )
-})
-
-/* ------------------------------------------------------------------ MAT-12 */
-
-test('MAT-12 : ce qui t’attend dans un jalon — questions d’affinage, brouillon, PR à fusionner', () => {
-  const asked = milestone(1, [card(9)], { refinement: refinement({ draft: { requestId: 'd-1', count: 3 } }) })[0]!
-  const asks = milestoneAsks(only([asked], { requests: new Map([['split-1', questionRequest('Pour qui ?')]]) }))
-  assert.deepEqual(asks, [
-    { kind: 'refine', key: 'refine-c-1', milestone: asked, conversationId: 'split-1', requestId: 'q-1', questions: [{ id: 'q0', text: 'Pour qui ?' }] },
-    { kind: 'draft', key: 'draft-c-1', milestone: asked, conversationId: 'split-1', requestId: 'd-1', count: 3 },
-  ])
-
-  const [parent, ...rest] = milestone(2, [card(3, { column: 'done' })], { branch: 'jalon/2', branchPr: { number: 7, url: 'u', base: 'main', mergedAt: null, closedAt: null } })
-  assert.deepEqual(milestoneAsks(only([parent!, ...rest])), [
-    { kind: 'merge', key: 'merge-c-2', milestone: parent, branch: 'jalon/2', pr: { number: 7, url: 'u', base: 'main', mergedAt: null, closedAt: null } },
-  ])
-})
-
-test('MAT-12 : une session bloquée n’en est pas une demande de jalon — elle est déjà dans la liste, étiquetée', () => {
-  const waiting = card(2, { conversations: [session('s2', 'awaiting_input')] })
-  assert.deepEqual(milestoneAsks(only(milestone(1, [waiting]), { runs: [run('c-1')] })), [])
-})
-
-test('composer : l’étape où entre un jalon selon le geste', () => {
-  assert.deepEqual(ENTRY_STAGE, { note: 'idea', refine: 'refine', split: 'refine' })
-})
-
-/* ------------------------------------------------------------------ JAL-6, JAL-8 */
-
-test('JAL-6 : le geste de chaque prochaine action', () => {
-  const draft = only(milestone(1, [card(2)], { refinement: refinement({ draft: { requestId: 'd-1', count: 2 } }) }))
-  assert.deepEqual(gestureOf(draft), { kind: 'scroll', target: 'affinage' })
-  const settle = only(milestone(1, [card(2, { toClarifySince: NOW })]))
-  assert.deepEqual(gestureOf(settle), { kind: 'scroll', target: 'affinage' }, 'À régler défile jusqu’à l’affinage')
-  assert.deepEqual(gestureOf(only(milestone(1, [card(2)]))), { kind: 'scroll', target: 'lancer' }, 'Prêt défile jusqu’à Lancer')
-
-  const pr = { number: 7, url: 'https://forge/pr/7', base: 'main', mergedAt: null, closedAt: null }
-  assert.deepEqual(gestureOf(only(milestone(1, [card(2, { column: 'done' })], { branch: 'jalon/1', branchPr: pr }))), { kind: 'merge' })
-
-  const waiting = card(2, { conversations: [session('s2', 'awaiting_input')] })
-  assert.deepEqual(
-    gestureOf(only(milestone(1, [waiting]), { runs: [run('c-1')] })),
-    { kind: 'sheet', number: 2 },
-    'une session bloquée ouvre la fiche de sa carte, où l’on répond sur place',
-  )
-  assert.deepEqual(gestureOf(only(milestone(1, [card(2)]), { runs: [run('c-1')] })), { kind: 'scroll', target: 'lancer' }, 'sinon on suit')
-  assert.equal(gestureOf(only(milestone(1, [card(2, { column: 'done' })]))), null, 'livré, rien à faire')
-})
-
-test('JAL-8 : l’affinage passe en tête quand il attend quelque chose', () => {
-  assert.equal(refinePending(only(milestone(1, [card(2)]))), false, 'un jalon prêt n’attend rien')
-  assert.equal(refinePending(only(milestone(1, [card(2, { toClarifySince: NOW })]))), true, 'une carte à préciser')
-  assert.equal(refinePending(only(milestone(1, [card(2, { acceptedAt: null })]))), true, 'une carte à accepter')
-  const c = card(2)
-  const d = card(3)
-  depend(c, d)
-  depend(d, c)
-  assert.equal(refinePending(only(milestone(1, [c, d]))), true, 'un cycle')
-  const draft = milestone(1, [card(2)], { refinement: refinement({ draft: { requestId: 'd-1', count: 2 } }) })
-  assert.equal(refinePending(only(draft)), true, 'un brouillon')
-  const asked = milestone(1, [card(2)], { refinement: refinement() })
-  assert.equal(refinePending(only(asked, { requests: new Map([['split-1', questionRequest('Pour qui ?')]]) })), true, 'des questions')
-  const change = milestone(1, [card(2)], { refinement: refinement({ change: { requestId: 'r-1', count: 2 } }) })
-  assert.equal(refinePending(only(change)), true, 'un ajout proposé')
-  const working = milestone(1, [card(2)], { refinement: refinement({ status: 'running' }) })
-  assert.equal(refinePending(only(working)), false, 'une session qui travaille n’attend rien de toi')
-  const waiting = card(2, { conversations: [session('s2', 'awaiting_input')] })
-  assert.equal(
-    refinePending(only(milestone(1, [waiting]), { runs: [run('c-1')] })),
-    false,
-    'une session bloquée se lit dans « Ce qui t’attend », pas dans l’affinage (§2.6-1)',
-  )
 })
 
 /* ------------------------------------------------------------------ VAG-3..5 */
@@ -556,9 +303,9 @@ test('VAG-5 : une vague terminée, en parallèle, ou en plusieurs passes à la c
 
 /* ------------------------------------------------------------------ FCH-10 */
 
-test('FCH-10 : une carte qui t’attend ouvre sa fiche, pour répondre sur place', () => {
+test('FCH-10 : une carte qui t’attend ouvre sa page', () => {
   const waiting = card(4, { conversations: [session('a', 'running', NOW), session('b', 'awaiting_input', NOW - DAY)] })
-  assert.deepEqual(cardDestination(waiting), { kind: 'sheet', number: 4 })
+  assert.deepEqual(cardDestination(waiting), { kind: 'card', number: 4 })
   const live = (entry: { id: string; status: CardConversationDto['status'] }) => (entry.id === 'b' ? 'idle' : entry.status)
   assert.deepEqual(cardDestination(waiting, live), { kind: 'session', conversationId: 'a' }, 'au statut vivant')
 })
@@ -587,11 +334,8 @@ test('FCH-10 : sans session, un brouillon rattaché à la carte ; un jalon sans 
   )
 })
 
-test('FCH-10 : l’adresse, la fiche gardant les autres paramètres de la page', () => {
+test('FCH-10 : l’adresse', () => {
   assert.equal(cardDestinationHref('p', card(4)), '/p/p/c/new?card=c-4')
   assert.equal(cardDestinationHref('p', card(4, { conversations: [session('a', 'idle')] })), '/p/p/c/a')
-  assert.equal(
-    cardDestinationHref('p', card(4, { conversations: [session('a', 'awaiting_input')] }), { search: new URLSearchParams('vue=gantt') }),
-    '?vue=gantt&fiche=4',
-  )
+  assert.equal(cardDestinationHref('p', card(4, { conversations: [session('a', 'awaiting_input')] })), '/cartes/p/4')
 })

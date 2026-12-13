@@ -1,80 +1,11 @@
-import { ArrowRight, ClipboardCheck, FormInput, MessageCircleQuestion, ShieldQuestion } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { useState } from 'react'
 import type { AgentQuestion } from '@solera/protocol'
 import { Button, cx } from '@solera/ui'
 import { HighlightedCode } from '../chat/HighlightedCode'
 import { answerQuestion, decidePermission } from '../../lib/conversations'
 import { openDecision } from '../../lib/decisions'
-import { formatAge } from '../../lib/format'
-import { useTranslate, type MessageKey } from '../../lib/i18n'
+import { useTranslate } from '../../lib/i18n'
 import { permissionTarget, permissionTitle, type SessionRequest } from '../../lib/session-request-summary'
-
-const KIND_LABEL: Record<SessionRequest['kind'], MessageKey> = {
-  question: 'projectActivity.preview.question',
-  permission: 'projectActivity.preview.permission',
-  plan: 'projectActivity.preview.plan',
-  elicitation: 'projectActivity.preview.elicitation',
-  decision: 'projectActivity.preview.decision',
-}
-
-const KIND_ICON: Record<SessionRequest['kind'], ReactNode> = {
-  question: <MessageCircleQuestion size={15} aria-hidden />,
-  permission: <ShieldQuestion size={15} aria-hidden />,
-  plan: <ClipboardCheck size={15} aria-hidden />,
-  elicitation: <FormInput size={15} aria-hidden />,
-  decision: <MessageCircleQuestion size={15} aria-hidden />,
-}
-
-/**
- * Ce qu'une session te demande, déplié sous sa ligne de l'Activité (#112, planche B2) :
- * de quoi trancher sans ouvrir le fil.
- *
- * **Les mêmes chemins que le fil.** Une question part par la route des questions, une
- * permission par celle des permissions, avec les trois mêmes boutons ; une décision
- * ouvre le dialogue de la colonne. Rien n'est anticipé : la demande disparaît quand le
- * journal dit qu'elle est tranchée, comme dans le fil.
- *
- * Une question se répond d'un clic sur un choix — ou de son chiffre au clavier —, ou par
- * le champ libre. Quand l'envoi en porte plusieurs, ou des choix multiples, les choix se
- * cochent et partent ensemble. Un plan et une saisie MCP demandent à lire plus que ce que
- * la liste peut montrer : ils renvoient au fil.
- */
-export function SessionRequestPreview({
-  conversationPath,
-  conversationId,
-  request,
-  canDecide,
-}: {
-  conversationPath: string
-  conversationId: string
-  request: SessionRequest
-  canDecide: boolean
-}) {
-  const t = useTranslate()
-
-  return (
-    <div className="border-t border-line bg-sunken/60 px-4 py-3 md:pl-[3.375rem]">
-      <div className="flex items-center gap-2 text-sm">
-        <span className="shrink-0 text-caution">{KIND_ICON[request.kind]}</span>
-        <span className="text-caution">{t(KIND_LABEL[request.kind])}</span>
-        <span className="text-ink-faint">
-          · {t('projectActivity.preview.since', { age: formatAge(request.requestedAt) })}
-        </span>
-        <Link
-          to={conversationPath}
-          className="ml-auto inline-flex shrink-0 items-center gap-1 text-ink-soft hover:text-ink"
-        >
-          {t('projectActivity.preview.open')}
-          <ArrowRight size={14} aria-hidden />
-        </Link>
-      </div>
-      <div className="mt-2">
-        <SessionRequestBody conversationId={conversationId} request={request} canDecide={canDecide} />
-      </div>
-    </div>
-  )
-}
 
 /**
  * Le corps seul, sans l'en-tête : la modale d'Activité (#121) le reprend sous sa propre

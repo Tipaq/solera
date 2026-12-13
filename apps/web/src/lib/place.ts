@@ -21,15 +21,3 @@ export const NEW_PARAM = 'nouvelle'
 export function openLeafCount(cards: readonly Pick<CardDto, 'children' | 'column'>[] | undefined): number {
   return (cards ?? []).filter((card) => card.children.length === 0 && !CARD_CLOSED_COLUMNS.includes(card.column)).length
 }
-
-/**
- * L'adresse où mène une ancienne vue, sa requête gardée : un lien partagé vers
- * `/schedules` doit mener sous `/actions`, sa requête comprise.
- * `force` impose des paramètres par-dessus ceux de l'ancienne adresse.
- */
-export function movedView(to: string, search: string, force: Record<string, string> = {}): string {
-  const params = new URLSearchParams(search)
-  for (const [key, value] of Object.entries(force)) params.set(key, value)
-  const query = params.toString()
-  return query ? `${to}?${query}` : to
-}

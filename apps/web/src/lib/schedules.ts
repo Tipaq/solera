@@ -11,10 +11,8 @@ import type {
   ScheduledTaskDto,
 } from '@solera/protocol'
 import { api } from './api'
-import type { MessageKey } from './i18n'
 import { useInstance } from './instance'
 import { queryKeys } from './query-keys'
-
 
 /**
  * Toutes les tâches planifiées visibles, tous projets confondus : la sidebar et la page
@@ -150,43 +148,4 @@ export function useApproveScheduleCheck() {
     onSuccess: invalidate,
   })
 }
-
-/**
- * Ce que la tâche est en train de faire, en un mot : c'est l'état de sa ligne.
- *
- * Le tir en cours prime sur la pause : une tâche mise en pause pendant un tir tourne
- * encore, et l'afficher « en pause » cacherait la session qui travaille.
- */
-export type ScheduleState = 'running' | 'approval' | 'paused' | 'failed' | 'done' | 'waiting'
-
-export const SCHEDULE_STATE_LABELS: Record<ScheduleState, MessageKey> = {
-  running: 'schedule.state.running',
-  approval: 'schedule.state.approval',
-  paused: 'schedule.state.paused',
-  failed: 'schedule.state.failed',
-  done: 'schedule.state.done',
-  waiting: 'schedule.state.waiting',
-}
-
-/**
- * Le dernier tir qui dit quelque chose de la tâche.
- *
- * Les sautés sont écartés : ils signalent un chevauchement, pas une santé. Une ligne
- * resserrée n'a la place que d'un verdict, et c'est celui-là.
- */
-export function lastRun(task: ScheduledTaskDto): ScheduledRunDto | undefined {
-  return task.runs.find((run) => run.status !== 'skipped')
-}
-
-export function scheduleState(task: ScheduledTaskDto): ScheduleState {
-  const last = lastRun(task)
-  if (last?.status === 'running' || last?.status === 'checking') return 'running'
-  // Avant la pause : une tâche qui attend une validation ne fait rien tant qu'on ne l'a
-  // pas donnée, et c'est la seule chose qu'on attende de qui la regarde.
-  if (task.check && !task.check.approved) return 'approval'
-  if (!task.enabled) return task.cadence?.kind === 'once' && task.lastRunAt ? 'done' : 'paused'
-  if (last?.status === 'failed' || last?.status === 'timed_out') return 'failed'
-  return 'waiting'
-}
-
 

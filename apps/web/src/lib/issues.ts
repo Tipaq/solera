@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { CardIssueCommentsDto, IssueSourceDto } from '@solera/protocol'
+import type { IssueSourceDto } from '@solera/protocol'
 import { api } from './api'
 import { queryKeys } from './query-keys'
 
@@ -37,15 +37,5 @@ export function usePollIssueSource(projectId: string) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) })
       }, 8_000)
     },
-  })
-}
-
-/** Les commentaires de l'issue d'une carte, lus en direct par le serveur, jamais stockés. */
-export function useCardIssueComments(cardId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: queryKeys.cardIssueComments(cardId),
-    queryFn: () => api.get<CardIssueCommentsDto>(`/api/cards/${cardId}/issue/comments`),
-    enabled,
-    staleTime: 60_000,
   })
 }

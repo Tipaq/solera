@@ -1,8 +1,7 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { ConversationDto } from '@solera/protocol'
 import { api } from './api'
-import { liveBackground, liveSeq, liveStatus, subscribeStatus } from './conversation-status'
 import { queryKeys } from './query-keys'
 
 /**
@@ -35,41 +34,6 @@ export function isUnreadSettled(
   busy: boolean,
 ): boolean {
   return !busy && isUnread(conversation, pushedSeq)
-}
-
-/**
- * Le non-lu d'une conversation, lu directement dans les tables vivantes.
- *
- * Pour les agrégats, qui parcourent des listes et ne peuvent pas appeler un hook par
- * ligne. Les vues qui tiennent déjà statut et travaux de fond passent par
- * `isUnreadSettled`, sans relire les tables.
- */
-export function unreadNow(conversation: ConversationDto): boolean {
-  const status = liveStatus(conversation.id) ?? conversation.status
-  return isUnreadSettled(
-    conversation,
-    liveSeq(conversation.id),
-    status === 'running' || liveBackground(conversation.id) > 0,
-  )
-}
-
-/**
- * Vrai si l'une de ces conversations a du nouveau.
- *
- * Instantané booléen plutôt qu'abonnement par ligne : un projet replié n'affiche aucune
- * ligne et n'a donc personne pour s'abonner à sa place. La valeur étant primitive,
- * `useSyncExternalStore` ne rend que lorsqu'elle bascule vraiment.
- */
-export function useHasUnread(
-  conversations: ConversationDto[],
-  /** Le fil ouvert, qui ne compte pas : on est dedans. */
-  openConversationId?: string,
-): boolean {
-  const snapshot = () =>
-    conversations.some(
-      (entry) => entry.id !== openConversationId && unreadNow(entry),
-    )
-  return useSyncExternalStore(subscribeStatus, snapshot, snapshot)
 }
 
 /**

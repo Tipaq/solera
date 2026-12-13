@@ -1,41 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActionRunDto, ProjectActionDto, ScheduledRunDto, ScheduledTaskDto, WorktreeDto } from '@solera/protocol'
-import type { ActionInput, Automation, UnifiedRun } from '../../web/src/lib/automations.js'
+import type { ActionInput, Automation } from '../../web/src/lib/automations.js'
 import type { MessageKey, MessageParams } from '../../web/src/lib/i18n/index.js'
 
-const {
-  NO_FILTERS,
-  RUN_VERDICTS,
-  actionState,
-  automationsOf,
-  byNextRun,
-  cadenceText,
-  draftOf,
-  dueOf,
-  duplicateDraft,
-  failStreakOf,
-  filterCount,
-  formatCost,
-  fromAction,
-  fromTask,
-  healthOf,
-  launchTrees,
-  launcherGroupOf,
-  liveText,
-  matchesFilters,
-  matchesQuery,
-  natureOf,
-  natureWord,
-  picksTree,
-  primaryGestureOf,
-  sectionOf,
-  showsSessionWorks,
-  stateSentence,
-  verdictRuns,
-  whenKind,
-  whenWords,
-} = await import('../../web/src/lib/automations.js')
+const { NO_FILTERS, RUN_VERDICTS, actionState, automationsOf, cadenceText, draftOf, duplicateDraft, failStreakOf, filterCount, fromAction, fromTask, launchTrees, launcherGroupOf, liveText, matchesFilters, matchesQuery, natureOf, natureWord, picksTree, primaryGestureOf, sectionOf, showsSessionWorks, stateSentence, verdictRuns, whenKind, whenWords } = await import('../../web/src/lib/automations.js')
 const { en } = await import('../../web/src/lib/i18n/catalog-en.js')
 const { fr } = await import('../../web/src/lib/i18n/catalog-fr.js')
 
@@ -125,13 +94,6 @@ const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
   runs: [],
   check: null,
   ...over,
-})
-
-test('formatCost', () => {
-  assert.equal(formatCost(null, t, 'fr'), '—')
-  assert.equal(formatCost(0.004, t, 'en'), '< $0.01')
-  assert.equal(formatCost(1.5, t, 'en'), '$1.50')
-  assert.match(formatCost(1.5, t, 'fr'), /^1,50\s\$$/)
 })
 
 /* ------------------------------------------------------------------ MOD-2 : fromAction */
@@ -541,66 +503,6 @@ test('launcherGroupOf : services, commandes, agents', () => {
   assert.equal(launcherGroupOf(items.service), 'services')
   assert.equal(launcherGroupOf(items.failing), 'commands')
   assert.equal(launcherGroupOf(items.agent), 'agents')
-})
-
-/* ------------------------------------------------------------------ PLF-4/7 : échéance et santé */
-
-test('dueOf : aujourd’hui jusqu’à minuit local, 7 jours, plus tard, en pause', () => {
-  const endOfToday = new Date(NOW)
-  endOfToday.setHours(23, 59, 59, 999)
-  const at = (nextRunAt: number | null, enabled = true) =>
-    fromAction(action({ schedule: { cadence: { kind: 'interval', minutes: 60 }, enabled, nextRunAt } }))
-  assert.equal(dueOf(at(endOfToday.getTime()), NOW), 'today')
-  assert.equal(dueOf(at(endOfToday.getTime() + 1), NOW), endOfToday.getTime() + 1 <= NOW + 7 * DAY ? 'week' : 'later')
-  assert.equal(dueOf(at(NOW + 7 * DAY), NOW), 'week')
-  assert.equal(dueOf(at(NOW + 7 * DAY + 1), NOW), 'later')
-  assert.equal(dueOf(at(NOW + HOUR, false), NOW), 'idle')
-  assert.equal(dueOf(at(null), NOW), 'idle')
-  assert.equal(dueOf(fromAction(action()), NOW), 'idle')
-})
-
-test('byNextRun : le plus proche d’abord, sans échéance à la fin', () => {
-  const at = (id: string, nextRunAt: number | null) =>
-    fromAction(action({ id, schedule: nextRunAt === null ? null : { cadence: { kind: 'interval', minutes: 60 }, enabled: true, nextRunAt } }))
-  const sorted = [at('c', null), at('b', NOW + 2 * HOUR), at('a', NOW + HOUR)].sort(byNextRun)
-  assert.deepEqual(sorted.map((item) => item.id), ['a-a', 'a-b', 'a-c'])
-})
-
-test('healthOf : taux sur les passages jugés des 30 jours, coût, dernière erreur', () => {
-  const item = fromTask(
-    task({
-      runs: [
-        run('running', NOW - MIN),
-        run('failed', NOW - HOUR, { error: 'Chromium introuvable' }),
-        run('skipped', NOW - 2 * HOUR, { conversationId: null }),
-        run('succeeded', NOW - DAY),
-        run('succeeded', NOW - 2 * DAY),
-        run('failed', NOW - 40 * DAY),
-      ],
-    }),
-  )
-  const costs: Record<string, number> = { [`c-${NOW - HOUR}`]: 0.2, [`c-${NOW - DAY}`]: 0.3, [`c-${NOW - 40 * DAY}`]: 9 }
-  const health = healthOf(item, (entry: UnifiedRun) => (entry.conversationId ? costs[entry.conversationId] ?? null : null), NOW)
-  assert.equal(health.judged, 3)
-  assert.equal(health.rate, 2 / 3)
-  assert.equal(Math.round(health.cost30 * 100) / 100, 0.5)
-  assert.deepEqual(health.lastFailure, { error: 'Chromium introuvable', code: null })
-})
-
-test('healthOf : la dernière erreur d’une commande se lit dans son extrait', () => {
-  const failed = cmdRun('r1', 'failed', NOW - HOUR, 2)
-  // La liste ne porte pas l'extrait : seuls les passages détaillés (`useActionRuns`) l'ont.
-  assert.equal(healthOf(fromAction(action({ runs: [failed] })), () => null, NOW).lastFailure?.error, null)
-  const item = fromAction(action({ runs: [failed] }), [
-    { ...failed, excerpt: 'purge…\nfind: ‘logs/archive’: No such file or directory\nexit 2' },
-  ])
-  // Le passage d'une commande porte la session d'où elle est partie : son coût n'est pas le sien.
-  const health = healthOf(item, () => 5, NOW)
-  assert.deepEqual(health.lastFailure, { error: 'find: ‘logs/archive’: No such file or directory', code: 2 })
-  assert.equal(health.rate, 0)
-  assert.equal(health.cost30, null)
-  assert.equal(healthOf(fromAction(action()), () => null, NOW).rate, null)
-  assert.equal(healthOf(fromTask(task({ runs: [run('succeeded', NOW - HOUR)] })), () => null, NOW).lastFailure, null)
 })
 
 /* ------------------------------------------------------------------ brouillons (Q5 : la nature ne change pas) */

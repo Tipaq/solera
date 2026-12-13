@@ -6,6 +6,7 @@ import { useTranslate, pluralOf } from '../../lib/i18n'
 import type { ProjectSummary } from '../../lib/portfolio-overview'
 import { ProjectAvatar } from '../ProjectAvatar'
 import { CardLabel } from '../cards/CardLabel'
+import { projectPageHref } from '../../lib/hrefs'
 
 /**
  * La carte d'un projet à l'Aperçu du portefeuille (PF-10) : son nom, ce qui l'attend,
@@ -20,7 +21,7 @@ export function ProjectSummaryCard({ summary }: { summary: ProjectSummary }) {
   const share = milestone && milestone.total > 0 ? milestone.done / milestone.total : 0
   return (
     <Link
-      to={`/p/${project.id}`}
+      to={projectPageHref(project.id)}
       className={cx(
         'flex flex-col gap-3 rounded-xl border bg-surface/40 p-4 transition-colors hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent',
         waiting > 0 ? 'border-caution/50' : 'border-line',

@@ -66,15 +66,6 @@ export interface RunningElsewhere {
   href: string | null
 }
 
-/** Un service en marche qui sert un arbre : « ⚡ :5173 ». */
-export interface ServedMark {
-  /** L'identifiant de l'onglet Actions (`a-<id>`), pour ouvrir son détail. */
-  automationId: string
-  label: string
-  /** Le premier port écouté ; null tant qu'il n'en écoute aucun. */
-  port: number | null
-}
-
 export interface ServedIndex<T extends TreeRef = TreeRef> {
   byAutomation: Map<string, ServedVersion<T>>
   /** Les services qui servent un arbre, par clé d'arbre. */
@@ -202,18 +193,6 @@ export function servedIndex<T extends TreeRef>(items: readonly Automation[], tre
     }
   }
   return { byAutomation, byTree }
-}
-
-/**
- * Les services en marche, rangés par l'arbre qu'ils servent (`projet.md` T-4.3, T-11.1) :
- * la marque « ⚡ :5173 » de Travail.
- */
-export function servedByTree(items: readonly Automation[], trees: readonly TreeRef[]): Map<string, ServedMark[]> {
-  const out = new Map<string, ServedMark[]>()
-  for (const [key, list] of servedIndex(items, trees).byTree) {
-    out.set(key, list.map((served) => ({ automationId: served.automationId, label: served.label, port: served.ports[0] ?? null })))
-  }
-  return out
 }
 
 /** Au-delà, le menu « Basculer sur » devient une liste à parcourir. */

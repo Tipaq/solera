@@ -16,6 +16,7 @@ const {
   worksShown,
   scopedActions,
   inScopes,
+  actionsTabBadge,
 } = await import('../../web/src/lib/actions-tab.js')
 const { NO_FILTERS } = await import('../../web/src/lib/automations.js')
 
@@ -173,4 +174,10 @@ test('le filtre Projet : sans case cochée, tout passe', () => {
   assert.equal(inScopes('p1', []), true)
   assert.equal(inScopes('p1', ['p1', 'vault']), true)
   assert.equal(inScopes('none', ['p1']), false)
+})
+
+test('le compte de l’onglet Actions : ambre « à relire » d’abord, sinon vert « en marche », rien à zéro (ACT-2)', () => {
+  assert.deepEqual(actionsTabBadge({ running: 3, toReview: 2 }), { count: 2, tone: 'caution', countTitle: 'actionsTab.status.review' })
+  assert.deepEqual(actionsTabBadge({ running: 3, toReview: 0 }), { count: 3, tone: 'running', countTitle: 'actionsTab.status.running' })
+  assert.equal(actionsTabBadge({ running: 0, toReview: 0 }), null)
 })

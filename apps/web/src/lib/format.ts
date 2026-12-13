@@ -141,11 +141,6 @@ export function formatDay(ts: number, lang: string = locale()): string {
   return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short' }).format(ts)
 }
 
-/** Le jour en toutes lettres : « lundi 10 novembre ». */
-export function formatDayLong(ts: number, lang: string = locale()): string {
-  return new Intl.DateTimeFormat(lang, { weekday: 'long', day: 'numeric', month: 'long' }).format(ts)
-}
-
 /** L'heure seule : « 14:05 ». */
 export function formatTime(ts: number, lang: string = locale()): string {
   return new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(ts)

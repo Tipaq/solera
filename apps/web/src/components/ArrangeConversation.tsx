@@ -152,8 +152,6 @@ export function useArrangeConversation(conversation: ConversationDto) {
   }
 }
 
-export type ArrangeConversation = ReturnType<typeof useArrangeConversation>
-
 /** Les projets où ce fil peut aller. */
 function useCandidates(conversation: ConversationDto): ProjectDto[] {
   const { data: projects } = useProjects()
