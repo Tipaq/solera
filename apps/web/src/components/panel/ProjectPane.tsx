@@ -48,7 +48,8 @@ import { conversationPath } from '../../lib/conversation-route'
 import { milestoneHref, newSessionHref } from '../../lib/hrefs'
 import { pluralOf, useTranslate } from '../../lib/i18n'
 import { beaconOf, beaconProgress, beaconWaves, currentWave } from '../../lib/milestone-beacon'
-import { useLiveCardStatuses, useMilestones } from '../../lib/milestones'
+import { useLiveCardStatuses } from '../../lib/live-card-statuses'
+import { useMilestones } from '../../lib/milestones'
 import { setPanelTab } from '../../lib/panel'
 import {
   otherActiveSessions,

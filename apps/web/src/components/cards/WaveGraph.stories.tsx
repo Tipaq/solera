@@ -42,7 +42,7 @@ function cycle(): CardDto[] {
 }
 
 const meta = {
-  title: "Composants d'application/Vagues d'un jalon",
+  title: "Composants d'application/Vagues d'une carte",
   component: WaveGraph,
   parameters: {
     docs: {
