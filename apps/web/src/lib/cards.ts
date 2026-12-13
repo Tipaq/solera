@@ -181,6 +181,30 @@ export function useMoveCard() {
   })
 }
 
+/**
+ * Épingle une carte, ou la désépingle : elle passe dans les *Épinglées* de la colonne.
+ * Comme `useMoveCard`, la variable porte le projet, et le cache change avant la réponse.
+ */
+export function usePinCard() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, pinned }: { id: string; projectId: string; pinned: boolean }) =>
+      api.patch<CardDto>(`/api/cards/${id}`, { pinned }),
+    onMutate: async ({ id, projectId, pinned }) => {
+      const key = queryKeys.cards.ofProject(projectId)
+      await queryClient.cancelQueries({ queryKey: key })
+      const before = queryClient.getQueryData<CardDto[]>(key)
+      queryClient.setQueryData<CardDto[]>(key, (cards) => cards?.map((card) => (card.id === id ? { ...card, pinned } : card)))
+      return { before }
+    },
+    onError: (_error, { projectId }, context) => {
+      if (context?.before) queryClient.setQueryData(queryKeys.cards.ofProject(projectId), context.before)
+    },
+    onSettled: (_card, _error, { projectId }) =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.cards.ofProject(projectId) }),
+  })
+}
+
 /** Pose le lien « cette carte bloque celle-là », qui survit aux réécritures du texte. */
 export function useAddCardBlock(projectId: string, cardId: string) {
   const queryClient = useQueryClient()
