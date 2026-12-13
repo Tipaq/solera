@@ -299,6 +299,18 @@ test('jalon : une carte terminée débloque la suivante, qui part de la branche 
   assert.equal(tree.baseRef, 'parent/10-jalon-vite')
 })
 
+test('jalon : une étape terminée par la session mère ne se lance pas (#451)', async (t) => {
+  const { launch, cardRuns, status, setColumn, sessionOf, sent } = await harness(t)
+  await launch({ concurrency: 3 })
+  // Terminée sans session avant le premier tour : la file ne la lance pas, et sa place va
+  // à la suivante.
+  setColumn(13, 'done')
+  await cardRuns.sweep()
+  assert.equal(status()[13], 'done')
+  assert.equal(sessionOf(13), undefined)
+  assert.deepEqual(sent.map((message) => /#(\d+)/.exec(message.text)?.[1]).sort(), ['11', '15'])
+})
+
 test('jalon : une revue au plafond bloque sans notification de plus', async (t) => {
   const { db, launch, cardRuns, status, sessionOf, pushed, ids, setSession } = await harness(t)
   await launch({ concurrency: 1 })

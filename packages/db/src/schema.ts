@@ -848,6 +848,9 @@ export const agentRequests = sqliteTable(
         // se reprennent, et ne défont le choix de personne.
         'append_card_description',
         'link_card',
+        // Ranger, jusqu'à « terminé », une étape de sa carte que personne d'autre ne traite :
+        // une sous-carte sans session à elle, que la session mère a faite elle-même (#451).
+        'move_step_card',
         // Cocher les cases de sa carte, et promouvoir l'une d'elles en carte sœur (#71) :
         // retirés avec les cases (#450), gardés pour relire l'historique.
         'edit_subtasks',

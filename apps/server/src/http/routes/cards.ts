@@ -511,8 +511,9 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     }
     if (body.parentId !== undefined) setCardParent(ctx.db, card, body.parentId, { userId: user.id })
     // Une parente ouverte ne garde pas une colonne choisie à la main : la rouvrir, ou la
-    // poser ailleurs qu'en fermé, revient à la colonne que ses enfants disent. La fermer
-    // reste un geste, celui que `parentCloseProposed` propose.
+    // poser ailleurs qu'en fermé, revient à la colonne que ses enfants disent, sauf
+    // « à vérifier » et les exceptions de `syncParentColumn`. La fermer reste un geste,
+    // celui que `parentCloseProposed` propose.
     if (patch.column) syncOwnColumn(id, user.id)
     if (body.toClarify !== undefined) setToClarify(ctx.db, id, body.toClarify, { userId: user.id })
     if (body.description !== undefined) syncCardReferences(ctx.db, card, body.description)

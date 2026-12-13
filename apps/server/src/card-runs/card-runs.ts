@@ -22,6 +22,7 @@ import {
   DEFAULT_CARD_RUN_CONCURRENCY,
   CARD_RUN_BUSY_STATUSES,
   type AgentConfig,
+  CARD_CLOSED_COLUMNS,
   type ConversationStatus,
   type LaunchCardRunCardBody,
   type CardRunBlockReason,
@@ -474,6 +475,11 @@ export class CardRuns {
       // Relu juste avant : une pause posée pendant un lancement lent doit l'emporter.
       const state = this.ctx.db.select({ state: cardRuns.state }).from(cardRuns).where(eq(cardRuns.id, run.id)).get()?.state
       if (state !== 'running') break
+      // Relue aussi : la session de la mère a pu terminer l'étape elle-même pendant un
+      // lancement précédent (#451). Sans `await` d'ici à la prise, elle ne peut plus la
+      // ranger ensuite : une étape « en lancement » appartient à sa future session.
+      const column = this.ctx.db.select({ column: cards.column }).from(cards).where(eq(cards.id, row.cardId)).get()?.column
+      if (column === undefined || CARD_CLOSED_COLUMNS.includes(column)) continue
       const claimed = this.ctx.db
         .update(cardRunCards)
         .set({ launch: 'launching', updatedAt: Date.now() })
