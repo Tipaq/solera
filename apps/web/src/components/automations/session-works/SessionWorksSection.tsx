@@ -1,5 +1,5 @@
 import { Waves } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Banner, PanelGroup } from '@solera/ui'
 import type { EditorSeed } from '../../../lib/action-editor'
 import { useTranslate } from '../../../lib/i18n'
@@ -20,35 +20,41 @@ export type SessionWorksVariant = 'tiles' | 'rows' | 'compact'
  *
  * « Arrêter » est tenu ici ; son échec remonte à `onError` quand l'hôte a une bande
  * pour le dire (le panneau), sinon il s'affiche sous le titre.
+ *
+ * Dans les Actions de la Bibliothèque, les lignes mêlent les projets : `projectId` donne
+ * celui de chaque processus, et `place` le nomme sur sa ligne.
  */
 export function SessionWorksSection({
   projectId,
   works,
   variant,
   currentConversationId,
+  place,
   onMakeAction,
   onError,
 }: {
-  projectId: string
+  projectId: string | ((work: SessionWork) => string)
   works: SessionWork[]
   variant: SessionWorksVariant
   /** Dans le panneau d'une conversation : ses propres processus ne portent pas sa pastille. */
   currentConversationId?: string
-  onMakeAction: (seed: EditorSeed) => void
+  place?: (work: SessionWork) => ReactNode
+  onMakeAction: (seed: EditorSeed, work: SessionWork) => void
   onError?: (message: string) => void
 }) {
   const t = useTranslate()
-  const stop = useStopWork(projectId)
+  const stop = useStopWork(typeof projectId === 'string' ? projectId : undefined)
   const [failure, setFailure] = useState<string | null>(null)
   if (works.length === 0) return null
-  const gestures: WorkGestures = {
-    onMakeAction,
+  const projectOf = (work: SessionWork) => (typeof projectId === 'string' ? projectId : projectId(work))
+  const gesturesOf = (work: SessionWork): WorkGestures => ({
+    onMakeAction: (seed) => onMakeAction(seed, work),
     stopping: stop.isPending ? (stop.variables?.id ?? null) : null,
     onStop: (work) => {
       setFailure(null)
       stop.mutate(work, { onError: (error) => (onError ? onError(error.message) : setFailure(error.message)) })
     },
-  }
+  })
   const banner = failure ? <Banner>{failure}</Banner> : null
 
   if (variant === 'compact') {
@@ -58,7 +64,7 @@ export function SessionWorksSection({
         {banner ? <div className="px-3 pb-1">{banner}</div> : null}
         <ul className="flex flex-col">
           {works.map((work) => (
-            <SessionWorkLine key={work.id} projectId={projectId} work={work} currentConversationId={currentConversationId} gestures={gestures} />
+            <SessionWorkLine key={work.id} projectId={projectOf(work)} work={work} currentConversationId={currentConversationId} gestures={gesturesOf(work)} />
           ))}
         </ul>
       </section>
@@ -71,7 +77,7 @@ export function SessionWorksSection({
         {banner}
         <LauncherGroup icon={<Waves size={14} />} title={t('sessionWorks.section.title')} count={works.length}>
           {works.map((work) => (
-            <SessionWorkTile key={work.id} projectId={projectId} work={work} gestures={gestures} />
+            <SessionWorkTile key={work.id} projectId={projectOf(work)} work={work} gestures={gesturesOf(work)} />
           ))}
         </LauncherGroup>
       </div>
@@ -88,7 +94,7 @@ export function SessionWorksSection({
       {banner}
       <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
         {works.map((work) => (
-          <SessionWorkRow key={work.id} projectId={projectId} work={work} gestures={gestures} />
+          <SessionWorkRow key={work.id} projectId={projectOf(work)} work={work} place={place?.(work)} gestures={gesturesOf(work)} />
         ))}
       </ul>
     </section>

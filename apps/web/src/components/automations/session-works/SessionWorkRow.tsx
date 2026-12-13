@@ -1,4 +1,5 @@
 import { Square, Wand2 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, IconButton, buttonClass, cx } from '@solera/ui'
 import { useTranslate } from '../../../lib/i18n'
@@ -9,9 +10,10 @@ import { FamilyIcon, PortLink, useWorkText, type WorkGestures } from './parts'
 /**
  * La ligne d'un processus dans la Liste (PRC-4) : point vert, icône de famille, libellé
  * humain, `$ commande`, puis les faits (session d'origine en lien, famille, depuis,
- * :port) ; à droite « :port ↗ », « En faire une action » et « ■ ».
+ * :port) ; à droite « :port ↗ », « En faire une action » et « ■ ». `place` : son projet,
+ * quand la Liste en mêle plusieurs.
  */
-export function SessionWorkRow({ projectId, work, gestures }: { projectId: string; work: SessionWork; gestures: WorkGestures }) {
+export function SessionWorkRow({ projectId, work, place, gestures }: { projectId: string; work: SessionWork; place?: ReactNode; gestures: WorkGestures }) {
   const t = useTranslate()
   const { name, short, load, since, sessionHref } = useWorkText(projectId, work)
   return (
@@ -23,6 +25,7 @@ export function SessionWorkRow({ projectId, work, gestures }: { projectId: strin
         <span className="truncate text-sm text-ink">{name}</span>
         {short ? <code className="truncate font-mono text-xs text-ink-faint" title={work.command ?? undefined}>$ {short}</code> : null}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-ink-faint">
+          {place}
           <Link to={sessionHref} className="inline-flex min-w-0 items-center gap-1 underline-offset-2 hover:text-ink hover:underline">
             {work.agent ? <AgentIcon agent={work.agent} size={11} decorative /> : null}
             <span className="truncate">{work.conversationTitle}</span>

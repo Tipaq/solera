@@ -20,9 +20,9 @@ import type { ScheduleTarget } from './schedules'
 import { pluralOf } from './i18n'
 
 /**
- * La page globale des **Planifiées** (`actions.md` §1.J, AC-20) : ce qu'elle montre, ses
- * filtres, ses groupes, ce que dit une tuile et une ligne de la Liste. Pur :
- * `SchedulesPage` le rend, les tests le lisent seul. L'état d'une action vient de
+ * Les tâches planifiées et leur **portée** (`actions.md` §1.J, AC-20) : ce que montrait la
+ * page Planifiées, ses filtres, ses groupes, ce que dit une tuile et une ligne. Pur :
+ * `ActionsView` (la portée) et l'éditeur le lisent, les tests aussi. L'état d'une action vient de
  * `lib/automations.ts` ; ici, ce qu'y ajoute la **portée** : le projet, le Savoir,
  * l'instance ou rien.
  */

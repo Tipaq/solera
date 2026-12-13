@@ -8,8 +8,8 @@ import type { SessionWork } from './session-works'
  * L'onglet Actions du portefeuille (`coque.md` PF-32 à PF-37) : les actions de tous les
  * projets, filtrées par projet, par nature et par cadence ; ce qui tourne sur l'instance ;
  * et l'adresse, dans l'onglet Actions de son projet, de ce qu'on y ouvre. Une action vit
- * dans son projet : son détail et son éditeur aussi. Pur : `PortfolioActionsPage` le
- * rend, les tests le lisent seul.
+ * dans son projet : son détail et son éditeur aussi. Pur : la palette et la colonne en
+ * lisent les adresses, les tests le reste.
  */
 
 export interface PortfolioActionFilters {

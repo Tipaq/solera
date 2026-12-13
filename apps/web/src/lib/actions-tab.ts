@@ -5,6 +5,7 @@ import {
   launcherGroupOf,
   matchesState,
   matchesWhen,
+  scheduleTargetOf,
   sectionOf,
   showsSessionWorks,
   type Automation,
@@ -17,12 +18,13 @@ import {
 } from './automations'
 import type { MessageKey } from './i18n'
 import { NEW_PARAM } from './place'
+import { scopeOfTarget, type PlannedItem, type ScopeProject } from './planned'
 import type { SessionWork } from './session-works'
 
 /**
  * L'onglet Actions d'un projet (`actions.md` §1.B) : ce que sa barre compte et filtre, et
- * comment ses vues rangent les actions. Pur : `ProjectActionsPage` le rend, les tests le
- * lisent seul. Ce que dit une action (son état, sa section, son groupe) vient de
+ * comment ses vues rangent les actions, pour un projet ou pour tous. Pur : `ActionsView` le
+ * rend, les tests le lisent seul. Ce que dit une action (son état, sa section, son groupe) vient de
  * `lib/automations.ts`.
  */
 
@@ -122,6 +124,25 @@ export function worksShown(
     [labelOf(work), work.command, work.conversationTitle].some((text) => text?.toLocaleLowerCase().includes(needle)),
   )
 }
+
+/* ------------------------------------------------------------------ tous les projets (#460) */
+
+/**
+ * Les Actions de la Bibliothèque : celles des projets qu'on montre et les tâches hors
+ * projet, qui n'ont pas d'autre page, chacune avec sa portée. Celles d'un projet archivé
+ * ou disparu n'y sont pas.
+ */
+export function scopedActions(items: readonly Automation[], projects: readonly ScopeProject[]): PlannedItem[] {
+  const byId = new Map(projects.map((project) => [project.id, project]))
+  return items.flatMap((item) =>
+    item.projectId !== null && !byId.has(item.projectId)
+      ? []
+      : [{ ...item, scope: scopeOfTarget(scheduleTargetOf(item), (id) => byId.get(id) ?? null) }],
+  )
+}
+
+/** Le filtre Projet : aucune case cochée laisse tout passer. */
+export const inScopes = (key: string, scopes: readonly string[]): boolean => scopes.length === 0 || scopes.includes(key)
 
 /* ------------------------------------------------------------------ l'adresse (AO-7) */
 

@@ -44,8 +44,8 @@ export function activityCapacity(height: number, requests: number, sessions: num
 }
 
 /**
- * L'Activité : ce qui t'attend, puis ce qui a fini sans être lu, puis ce qui tourne
- * (#121). Un seul bloc, entre les lieux et la zone basse.
+ * L'Activité : ce qui t'attend, puis ce qui tourne (#121). Un seul bloc, entre les
+ * entrées du haut et la liste des sessions.
  *
  * **Ce qui t'attend passe en tête** : les fils bloqués, les décisions, les accords, dans
  * cet ordre et quel que soit le projet. Une ligne par demande — un fil qui tourne et
@@ -68,7 +68,7 @@ export function SidebarActivity({
   onNavigate: () => void
   /** Vrai au doigt : l'en-tête seul, sans aucune ligne. */
   coarse?: boolean
-  /** Le projet que montre la colonne en mode projet (#51) : ses demandes passent devant. */
+  /** Le projet seul que montre la liste des sessions : ses demandes passent devant. */
   focus?: string | null
 }) {
   const t = useTranslate()
@@ -92,7 +92,9 @@ export function SidebarActivity({
 
   // L'Activité éteinte dans l'affichage ne cache pas ce qui t'attend : c'était la place
   // de « À décider », qui ne se retirait pas. Seules les sessions disparaissent.
-  const sessions = display.activity ? [...groups.unread, ...groups.running] : []
+  // La colonne ne montre que ce qui tourne et ce qui t'attend ; les non lues restent
+  // dans la modale, et le gras les dit dans la liste des sessions.
+  const sessions = display.activity ? groups.running : []
   if (!display.activity && forYou.length === 0) return null
 
   const capacity = coarse ? 0 : activityCapacity(height, forYou.length, sessions.length)

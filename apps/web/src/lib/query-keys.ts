@@ -25,6 +25,8 @@ export const queryKeys = {
 
   projects: {
     all: ['projects'],
+    /** Les projets archivés, sous `projects` : ce qui invalide la liste les relit aussi. */
+    archived: ['projects', 'archived'],
     environments: (projectId: Part) => ['projects', projectId, 'environments'],
     devcontainer: (projectId: Part) => ['projects', projectId, 'devcontainer'],
     prototypes: (projectId: Part) => ['projects', projectId, 'prototypes'],
