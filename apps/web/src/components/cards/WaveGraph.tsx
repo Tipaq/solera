@@ -398,8 +398,9 @@ function Edges({
         const faded = chain !== null && !lit
         const backwards = b.x <= a.x
         let d: string
-        // Tracés d'ELK : dessinés plus bas, segments fusionnés (voir `MergedRoutes`).
-        if (routes?.has(`${from}->${to}`)) return null
+        // Tracés d'ELK : dessinés plus bas, segments fusionnés (voir `MergedRoutes`). Un lien
+        // qui remonte ferme un cycle : il garde son tracé à lui, rouge, même routé par ELK.
+        if (!backwards && routes?.has(`${from}->${to}`)) return null
         if (backwards) {
           const x1 = a.x + column / 2
           const x2 = b.x + column / 2
@@ -437,7 +438,7 @@ function Edges({
           />
         )
       })}
-      {routes ? <MergedRoutes edges={edges} routes={routes} chain={chain} /> : null}
+      {routes ? <MergedRoutes edges={edges.filter(({ from, to }) => position.get(to)!.x > position.get(from)!.x)} routes={routes} chain={chain} /> : null}
     </svg>
   )
 }

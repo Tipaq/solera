@@ -5937,7 +5937,7 @@ export const fr: Catalog = {
   "cards.state.review": "À vérifier",
   "cards.state.done": "Terminé",
   "cards.stack.segment": "{state} : {count}",
-  "cards.due.late": "en retard · ",
+  "cards.due.late": "en retard · {date}",
   "cards.picker.placeholder": "Chercher une carte, #numéro…",
   "cards.picker.empty": "Aucune carte ne correspond.",
   "cards.property.add": "Ajouter une propriété",

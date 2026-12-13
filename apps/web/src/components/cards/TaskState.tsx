@@ -48,8 +48,7 @@ export function DueText({ dueAt, late }: { dueAt: number | null; late: boolean }
   if (dueAt === null) return null
   return (
     <span className={cx('text-xs whitespace-nowrap tabular-nums', late ? 'font-medium text-critical' : 'text-ink-faint')}>
-      {late ? t('cards.due.late') : ''}
-      {relativeDate(dueAt)}
+      {late ? t('cards.due.late', { date: relativeDate(dueAt) }) : relativeDate(dueAt)}
     </span>
   )
 }

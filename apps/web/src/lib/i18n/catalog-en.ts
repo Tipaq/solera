@@ -5941,7 +5941,7 @@ export const en = {
   "cards.state.review": "To review",
   "cards.state.done": "Done",
   "cards.stack.segment": "{state}: {count}",
-  "cards.due.late": "late · ",
+  "cards.due.late": "late · {date}",
   "cards.picker.placeholder": "Search a card, #number…",
   "cards.picker.empty": "No card matches.",
   "cards.property.add": "Add a property",
