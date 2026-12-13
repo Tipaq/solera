@@ -670,7 +670,7 @@ async function composerStep(width) {
   assert.equal(draft.searchParams.get('mode'), 'direct')
   const prompt = draft.searchParams.get('prompt')
   assert.ok(prompt.startsWith('/prepare-card #970 --split\n\n# Mode hors-ligne complet'), prompt)
-  assert.match(prompt, /Cartes jointes : #931 \(référence\), #960 \(à inclure dans le jalon\)/)
+  assert.match(prompt, /Cartes jointes : #931 \(référence\), #960 \(à inclure comme étape\)/)
   assert.match(prompt, /Liens :\n- https:\/\/github\.com\/Tipaq\/solera\/pull\/212$/)
 
   console.log(width, 'CMP-13, CMP-16 : envoyé, le brouillon part ; pas de fermeture pendant l’envoi ; Noter l’idée reste sur l’horizon et le dit')
