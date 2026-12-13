@@ -175,15 +175,16 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
     else { toggleShut(key, false); setOpened((set) => new Set(set).add(key)) }
   }
   /** Une ligne d'en-tête (projet, carte, « Sans carte ») au gabarit des sessions. */
-  const head = ({ key, depth, open, leaf = false, icon, title, aside, onToggle }: { key: string; depth: number; open: boolean; leaf?: boolean; icon?: ReactNode; title: ReactNode; aside?: ReactNode; onToggle: () => void }) => (
+  // `bare` : sans la case du chevron, l'icône tombe sur la colonne d'icônes des sessions (les épinglées).
+  const head = ({ key, depth, open, leaf = false, bare = false, icon, title, aside, onToggle }: { key: string; depth: number; open: boolean; leaf?: boolean; bare?: boolean; icon?: ReactNode; title: ReactNode; aside?: ReactNode; onToggle: () => void }) => (
     <div key={key} className="group/head flex h-8 items-center rounded-md pr-0.5 text-xs text-ink-soft hover:bg-surface-high hover:text-ink pointer-coarse:pr-0" style={{ paddingLeft: 10 + depth * INDENT }}>
-      {leaf ? <span className="size-4 shrink-0" /> : (
+      {bare ? null : leaf ? <span className="size-4 shrink-0" /> : (
         <button type="button" onClick={onToggle} aria-label={t(open ? 'sidebar.fold' : 'sidebar.unfold')} className="flex size-4 shrink-0 items-center justify-center text-ink-faint hover:text-ink">
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
       )}
       {/* L'icône dans une case de 16 px, puis 10 px : la même géométrie que l'icône d'une session. */}
-      <span className="ml-1.5 flex min-w-0 flex-1 items-center gap-2.5">{icon ? <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span> : null}{title}</span>
+      <span className={cx('flex min-w-0 flex-1 items-center gap-2.5', !bare && 'ml-1.5')}>{icon ? <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span> : null}{title}</span>
       <span className="flex size-7 shrink-0 items-center justify-center">{aside}</span>
     </div>
   )
@@ -337,7 +338,7 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
               const sessions = conversations.filter((entry) => entry.card?.id === card.id && !entry.archivedAt)
               return (
                 <li key={`pin:${card.id}`}>
-                  {head({ key: `pin:${card.id}`, depth: 0, open: false, leaf: true, onToggle: () => undefined, icon: cardIcon, title: cardTitle(card), aside: <CardAside card={card} sessions={sessions} count={sessions.length} onNavigate={onNavigate} /> })}
+                  {head({ key: `pin:${card.id}`, depth: 0, open: false, bare: true, onToggle: () => undefined, icon: cardIcon, title: cardTitle(card), aside: <CardAside card={card} sessions={sessions} count={sessions.length} onNavigate={onNavigate} /> })}
                 </li>
               )
             })}
