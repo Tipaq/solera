@@ -521,13 +521,12 @@ export const SidePanel = memo(function SidePanel({
  * Elles sont nommées tant qu'il y a la place, et les noms tombent **tous ensemble**
  * sous 38 rem : une rangée où seul l'onglet actif garde son nom change de largeur à
  * chaque choix, et les quatre autres deviennent des devinettes. Le seuil suit le nombre
- * de vues : 30 rem tenaient six noms, *Actions* en a fait sept. Quand le panneau
- * recouvre l'écran, l'actif garde le sien — la bande au-dessus dit déjà où l'on est,
- * mais c'est le seul repère écrit qui reste de la vue elle-même.
+ * de vues. Quand le panneau recouvre l'écran, l'actif garde le sien — la bande
+ * au-dessus dit déjà où l'on est, mais c'est le seul repère écrit qui reste de la vue
+ * elle-même.
  *
- * Le trait sépare les cinq vues du répertoire des deux qui regardent la session,
- * *Agent* et *Projet*. Sur un fil libre il ne reste qu'*Agent* — sans board, *Projet*
- * n'a rien à montrer — et le trait n'a donc rien à séparer.
+ * Le trait sépare les vues du répertoire de celle qui regarde la session, *Agent*. Sur
+ * un fil libre il ne reste qu'*Agent*, et le trait n'a donc rien à séparer.
  */
 function ViewBar({ band, closable, tab, hasWorkspace, hasGit, showRootViews, hasConversation, hasWeb, hasArtifact, agentBadge, projectId }: {
   /** Vrai quand cette rangée *est* le segment de bande du panneau, à sa hauteur. */

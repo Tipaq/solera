@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
   BlameDto,
   CommitDetailDto,
@@ -45,6 +45,14 @@ export function graphSearch(filters: GraphFilters, limit: number): string {
   return params.toString()
 }
 
+/** Les filtres seuls, sans la taille de page : ce qui distingue deux listes. */
+function withoutLimit(search: unknown): string | null {
+  if (typeof search !== 'string') return null
+  const params = new URLSearchParams(search)
+  params.delete('limit')
+  return params.toString()
+}
+
 export function useGraph(scope: WorkspaceScope, filters: GraphFilters, limit: number) {
   const search = graphSearch(filters, limit)
   return useQuery({
@@ -52,6 +60,13 @@ export function useGraph(scope: WorkspaceScope, filters: GraphFilters, limit: nu
     queryFn: () => api.get<GraphDto>(`${workspaceApiBase(scope)}/graph?${search}`),
     staleTime: Infinity,
     refetchOnMount: 'always',
+    // La page suivante garde les lignes déjà là : sans elles, la liste se viderait, le
+    // défilement retomberait en haut et la sentinelle du bas disparaîtrait. Des filtres
+    // changés, eux, ne montrent pas les anciens résultats.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && previousQuery.queryKey[1] === scope && withoutLimit(previousQuery.queryKey[2]) === withoutLimit(search)
+        ? keepPreviousData(previous)
+        : undefined,
   })
 }
 

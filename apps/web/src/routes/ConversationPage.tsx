@@ -1034,10 +1034,6 @@ export function ConversationPage() {
             labelClassName="@max-[44rem]/thread:hidden"
           />
 
-          {/* Tout à droite, contre le bord : c'est le panneau qu'il ouvre, et il doit
-              se trouver du côté où celui-ci apparaît. Le panneau appartient à la
-              conversation, il lit le répertoire de travail de ce fil, worktree
-              compris, pas celui du projet. Son point dit ce que le ⚡ retiré disait. */}
           {/*
             Où l'agent écrit, en texte, juste avant les gestes : deux fils voisins d'un
             même projet sont indiscernables sans lui. Rien à dire sur un fil libre : il
@@ -1085,6 +1081,10 @@ export function ConversationPage() {
               </Link>
             </Tooltip>
           ) : null}
+          {/* Tout à droite, contre le bord : c'est le panneau qu'il ouvre, et il doit
+              se trouver du côté où celui-ci apparaît. Le panneau appartient à la
+              conversation, il lit le répertoire de travail de ce fil, worktree
+              compris, pas celui du projet. Son point dit ce que le ⚡ retiré disait. */}
           {conversation.projectId ? (
             <ProjectPanelToggle projectId={conversation.projectId} open={panel.open} />
           ) : (

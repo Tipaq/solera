@@ -204,7 +204,7 @@ export const en = {
   'settings.reading.title': 'Reading comfort',
   'settings.syntax.title': 'Syntax highlighting',
 
-  'draft.title': 'New conversation',
+  'draft.title': 'New session',
   'destination.label': 'Destination',
   'destination.none': 'No project',
   'arrange.label': 'File…',
