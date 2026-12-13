@@ -24,7 +24,7 @@ import type { WorktreeStatusService } from '../src/worktrees/status-service.js'
  * forge, et la fusion depuis Solera. La forge est simulée : aucun `gh` ne part.
  */
 
-const BRANCH = 'jalon/6-jalon-vite'
+const BRANCH = 'parent/6-jalon-vite'
 const URL_PR = 'https://github.com/t/nimbus/pull/101'
 
 function forged(overrides: Partial<PullRequest> = {}): PullRequest {

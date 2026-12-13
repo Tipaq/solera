@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CardConversationDto, CardDto, CardLinkDto, CardNoteDto } from '@solera/protocol'
 
-const { leadSession, milestoneFlag, recentNotes, sheetNumber, sheetSessions, withSheet } =
+const { leadSession, recentNotes, sheetNumber, sheetSessions, withSheet } =
   await import('../../web/src/lib/card-sheet.js')
 
 const link = (number: number): CardLinkDto => ({ id: `c-${number}`, number, title: `carte ${number}`, column: 'todo' })
@@ -52,19 +52,6 @@ test('fiche : l’état vivant du socket prime sur celui du chargement', () => {
   const second = session('second', 'running', 1)
   const live = (entry: CardConversationDto) => (entry.id === 'first' ? 'awaiting_input' : 'idle')
   assert.equal(leadSession([first, second], live)?.id, 'first')
-})
-
-test('case « C’est un jalon » : d’office avec des enfants, impossible sous une parente, libre sinon', () => {
-  assert.deepEqual(milestoneFlag(card({ milestone: true, children: [link(2), link(3)] })), {
-    checked: true,
-    disabled: true,
-    reason: 'children',
-  })
-  assert.deepEqual(milestoneFlag(card({ parent: link(1) })), { checked: false, disabled: true, reason: 'parent' })
-  assert.deepEqual(milestoneFlag(card({ milestone: true })), { checked: true, disabled: false, reason: 'free' })
-  assert.deepEqual(milestoneFlag(card()), { checked: false, disabled: false, reason: 'free' })
-  // Un drapeau incohérent venu d'ailleurs ne coche pas la case d'une enfant.
-  assert.equal(milestoneFlag(card({ parent: link(1), milestone: true })).checked, false)
 })
 
 test('fiche : les trois notes les plus récentes, et combien il y en a', () => {

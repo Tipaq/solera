@@ -113,7 +113,7 @@ async function harness(t: TestContext, { parent = false }: { parent?: boolean } 
   // La lecture d'une PR par sa branche (celle d'une parente) ne trouve rien : ouverte par Solera.
   const forge: Forge = {
     readPullRequest: async (_cwd, ref) => {
-      if (ref.startsWith('jalon/')) throw new ForgeError('no pull requests found')
+      if (ref.startsWith('parent/')) throw new ForgeError('no pull requests found')
       return { ...pr }
     },
     mergePullRequest: async (_cwd, number, sha) => {
@@ -332,14 +332,14 @@ test('revue : au plafond, une décision part, et « un tour de plus » relève l
   assert.equal(review().maxRounds, 4)
 })
 
-const PARENT_BRANCH = 'jalon/6-jalon-vite'
+const PARENT_BRANCH = 'parent/6-jalon-vite'
 
 test('revue : une carte enfant vise la branche de sa parente, que Solera crée et pousse', async (t) => {
   const { db, repo, origin, pr, call, review } = await harness(t, { parent: true })
 
   const wrong = await call(AUTHOR, 'request_review', { pr: '42' })
   assert.equal(wrong.isError, true)
-  assert.match(wrong.text, /gh pr edit 42 --base jalon\/6-jalon-vite/)
+  assert.match(wrong.text, /gh pr edit 42 --base parent\/6-jalon-vite/)
   assert.equal(db.select().from(cards).where(eq(cards.id, 'parent')).get()!.branch, PARENT_BRANCH)
   assert.equal(git(origin, 'rev-parse', PARENT_BRANCH), git(repo, 'rev-parse', 'main'), 'Poussée depuis la branche par défaut')
 
@@ -349,7 +349,7 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
   assert.equal(review().base, PARENT_BRANCH)
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief, /gh pr create --base jalon\/6-jalon-vite/)
+  assert.match(brief, /gh pr create --base parent\/6-jalon-vite/)
 })
 
 test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tait, et la carte se termine', async (t) => {
@@ -372,7 +372,7 @@ test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tai
   assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'done')
   const move = db.select().from(cardMoves).where(eq(cardMoves.toColumn, 'done')).get()!
   assert.equal(move.userId, null)
-  assert.match(inbox(AUTHOR).at(-1)!.body, /fusionnée dans `jalon\/6-jalon-vite`/)
+  assert.match(inbox(AUTHOR).at(-1)!.body, /fusionnée dans `parent\/6-jalon-vite`/)
 
   await requests.sweep()
   assert.equal(merged.length, 1, 'Une seule fusion')

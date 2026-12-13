@@ -9,7 +9,7 @@ const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, num
 
 /** Le jalon #182 et ses cartes, liées dans les deux sens comme le serveur les rend. */
 function entryOf(kids: CardDto[]) {
-  const milestone = fixtureCard(182, 'Page projet v2 · Jalons', 'todo', { milestone: true })
+  const milestone = fixtureCard(182, 'Page projet v2 · Jalons', 'todo', {})
   for (const kid of kids) kid.parent = link(milestone)
   milestone.children = kids.map(link)
   return horizonOf({ cards: [milestone, ...kids], runs: [], requests: new Map() })[0]!

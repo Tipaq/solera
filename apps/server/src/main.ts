@@ -22,7 +22,7 @@ import { registerMaintenanceJobs } from './scheduler/jobs.js'
 import { Scheduler } from './scheduler/scheduler.js'
 import { TaskScheduler } from './scheduler/task-scheduler.js'
 import { AgentRequests } from './sessions/agent-requests.js'
-import { MilestoneRuns } from './milestones/milestone-runs.js'
+import { CardRuns } from './card-runs/card-runs.js'
 import { SessionRelay } from './sessions/session-relay.js'
 import { GitCredentialStore } from './git-credential/store.js'
 import { ghForge } from './reviews/forge.js'
@@ -177,7 +177,7 @@ async function main(): Promise<void> {
   })
   // Les jalons lancés (#72) : leurs cartes partent en sessions dans l'ordre de leurs liens
   // « bloque ». Construit avant l'application, qui expose ses routes, démarré après elle.
-  const milestones = new MilestoneRuns({ db, config }, sessions, registry, notifications)
+  const cardRuns = new CardRuns({ db, config }, sessions, registry, notifications)
   // Construit avant l'application, qui expose la route capable de le reprogrammer, mais
   // démarré après elle, faute de logger avant.
   const scheduler = new Scheduler()
@@ -214,7 +214,7 @@ async function main(): Promise<void> {
     actions,
     cardClosure,
     issueSources,
-    milestones,
+    cardRuns,
     pullRequests,
     agentRequests,
   )
@@ -246,7 +246,7 @@ async function main(): Promise<void> {
   agentRequests.start(app.log)
   // Après `recoverInterrupted` : une session coupée par le redémarrage doit se lire
   // interrompue, et bloquer sa carte, plutôt que de compter comme au travail.
-  milestones.start(app.log)
+  cardRuns.start(app.log)
   issueSources.start(app.log)
   // Après `recoverInterrupted` aussi : un tir coupé par le redémarrage doit se lire
   // « interrompu », pas « en cours » jusqu'à sa durée maximale.

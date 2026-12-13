@@ -647,8 +647,8 @@ try {
   let pauses = 0
   // L'état du pilotage simulé suit la pause : le panneau relit le jalon après le geste.
   let runState = milestoneRun.state
-  await page.route('**/api/projects/*/milestones/active', (route) => route.fulfill({ json: [{ ...milestoneRun, state: runState }] }))
-  await page.route(`**/api/cards/${parent.id}/milestone`, async (route) => {
+  await page.route('**/api/projects/*/card-runs/active', (route) => route.fulfill({ json: [{ ...milestoneRun, state: runState }] }))
+  await page.route(`**/api/cards/${parent.id}/run`, async (route) => {
     if (route.request().method() === 'PATCH') {
       assert.deepEqual(route.request().postDataJSON(), { state: 'paused' })
       pauses += 1

@@ -1792,11 +1792,11 @@
   ],
   "mcp-read-tools.test.ts::list_cards et read_card : mêmes réponses, liens et notes compris": [
    {
-    "text": "6 carte(s) :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4\n- #1 [en cours] Carte 1, échéance <date> (dans 3 j), enfant de #2 « Le jalon », 3 session(s) <- celle de cette conversation\n  Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail....\n- #2 [en cours] Le jalon, jalon, échéance <date> (dépassée de 2 j), 1 enfant(s)\n- #5 [terminé] Carte 5\n- #6 [abandonné] Carte 6",
+    "text": "6 carte(s) :\n- #3 [à faire, non acceptée] Carte 3\n- #4 [à faire, à préciser] Carte 4\n- #1 [en cours] Carte 1, échéance <date> (dans 3 j), enfant de #2 « Le jalon », 3 session(s) <- celle de cette conversation\n  Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail....\n- #2 [en cours] Le jalon, échéance <date> (dépassée de 2 j), 1 enfant(s)\n- #5 [terminé] Carte 5\n- #6 [abandonné] Carte 6",
     "isError": false
    },
    {
-    "text": "2 carte(s) en « à faire » :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4",
+    "text": "2 carte(s) en « à faire » :\n- #3 [à faire, non acceptée] Carte 3\n- #4 [à faire, à préciser] Carte 4",
     "isError": false
    },
    {
@@ -1804,7 +1804,7 @@
     "isError": false
    },
    {
-    "text": "6 carte(s) :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4\n- #1 [en cours] Carte 1, échéance <date> (dans 3 j), enfant de #2 « Le jalon », 3 session(s) <- celle de cette conversation\n  Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail....\n- #2 [en cours] Le jalon, jalon, échéance <date> (dépassée de 2 j), 1 enfant(s)\n- #5 [terminé] Carte 5\n- #6 [abandonné] Carte 6",
+    "text": "6 carte(s) :\n- #3 [à faire, non acceptée] Carte 3\n- #4 [à faire, à préciser] Carte 4\n- #1 [en cours] Carte 1, échéance <date> (dans 3 j), enfant de #2 « Le jalon », 3 session(s) <- celle de cette conversation\n  Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail. Le travail, en détail....\n- #2 [en cours] Le jalon, échéance <date> (dépassée de 2 j), 1 enfant(s)\n- #5 [terminé] Carte 5\n- #6 [abandonné] Carte 6",
     "isError": false
    },
    {
@@ -1812,11 +1812,11 @@
     "isError": false
    },
    {
-    "text": "#2 [en cours] Le jalon\n\nJalon : ses enfants livrent dans sa branche, et sa colonne se déduit de la leur.\nÉchéance : <date> (dépassée de 2 j).\nEnfants (la colonne de cette carte se déduit de la leur) :\n- #1 [en cours] Carte 1\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.",
+    "text": "#2 [en cours] Le jalon\n\nCarte mère : ses enfants livrent dans sa branche, et sa colonne se déduit de la leur.\nÉchéance : <date> (dépassée de 2 j).\nEnfants (la colonne de cette carte se déduit de la leur) :\n- #1 [en cours] Carte 1\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.",
     "isError": false
    },
    {
-    "text": "#3 [à faire, non acceptée] Carte 3\n\nCarte venue de l'extérieur, pas encore acceptée : elle attend qu'une personne l'accepte, la rattache ou la refuse, et ne lance pas de session.\nIdée de jalon : pas encore d'enfant, elle attend d'être affinée et découpée en cartes.\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.\n\nDoublons de celle-ci :\n- #1 [en cours] Carte 1",
+    "text": "#3 [à faire, non acceptée] Carte 3\n\nCarte venue de l'extérieur, pas encore acceptée : elle attend qu'une personne l'accepte, la rattache ou la refuse, et ne lance pas de session.\n\n(aucune description)\n\nAucune session n'a encore travaillé sur cette carte.\n\nDoublons de celle-ci :\n- #1 [en cours] Carte 1",
     "isError": false
    },
    {
@@ -1840,7 +1840,7 @@
     "isError": true
    },
    {
-    "text": "40 carte(s) :\n- #3 [à faire, non acceptée] Carte 3, idée de jalon\n- #4 [à faire, à préciser] Carte 4\n- #10 [à faire] Carte 10\n- #11 [à faire] Carte 11\n- #12 [à faire] Carte 12\n- #13 [à faire] Carte 13\n- #14 [à faire] Carte 14\n- #15 [à faire] Carte 15\n- #16 [à faire] Carte 16\n- #17 [à faire] Carte 17\n- #18 [à faire] Carte 18\n- #19 [à faire] Carte 19\n- #20 [à faire] Carte 20\n- #21 [à faire] Carte 21\n- #22 [à faire] Carte 22\n- #23 [à faire] Carte 23\n- #24 [à faire] Carte 24\n- #25 [à faire] Carte 25\n- #26 [à faire] Carte 26\n- #27 [à faire] Carte 27\n- #28 [à faire] Carte 28\n- #29 [à faire] Carte 29\n- #30 [à faire] Carte 30\n- #31 [à faire] Carte 31\n- #32 [à faire] Carte 32\n- #33 [à faire] Carte 33\n- #34 [à faire] Carte 34\n- #35 [à faire] Carte 35\n- #36 [à faire] Carte 36\n- #37 [à faire] Carte 37\n- #38 [à faire] Carte 38\n- #39 [à faire] Carte 39\n- #40 [à faire] Carte 40\n- #41 [à faire] Carte 41\n- #42 [à faire] Carte 42\n- #43 [à faire] Carte 43\n- #44 [à faire] Carte 44\n- #45 [à faire] Carte 45\n- #46 [à faire] Carte 46\n- #47 [à faire] Carte 47\n\n1 carte(s) de plus ne sont pas rendues. Filtrer par colonne pour voir le reste.",
+    "text": "40 carte(s) :\n- #3 [à faire, non acceptée] Carte 3\n- #4 [à faire, à préciser] Carte 4\n- #10 [à faire] Carte 10\n- #11 [à faire] Carte 11\n- #12 [à faire] Carte 12\n- #13 [à faire] Carte 13\n- #14 [à faire] Carte 14\n- #15 [à faire] Carte 15\n- #16 [à faire] Carte 16\n- #17 [à faire] Carte 17\n- #18 [à faire] Carte 18\n- #19 [à faire] Carte 19\n- #20 [à faire] Carte 20\n- #21 [à faire] Carte 21\n- #22 [à faire] Carte 22\n- #23 [à faire] Carte 23\n- #24 [à faire] Carte 24\n- #25 [à faire] Carte 25\n- #26 [à faire] Carte 26\n- #27 [à faire] Carte 27\n- #28 [à faire] Carte 28\n- #29 [à faire] Carte 29\n- #30 [à faire] Carte 30\n- #31 [à faire] Carte 31\n- #32 [à faire] Carte 32\n- #33 [à faire] Carte 33\n- #34 [à faire] Carte 34\n- #35 [à faire] Carte 35\n- #36 [à faire] Carte 36\n- #37 [à faire] Carte 37\n- #38 [à faire] Carte 38\n- #39 [à faire] Carte 39\n- #40 [à faire] Carte 40\n- #41 [à faire] Carte 41\n- #42 [à faire] Carte 42\n- #43 [à faire] Carte 43\n- #44 [à faire] Carte 44\n- #45 [à faire] Carte 45\n- #46 [à faire] Carte 46\n- #47 [à faire] Carte 47\n\n1 carte(s) de plus ne sont pas rendues. Filtrer par colonne pour voir le reste.",
     "isError": false
    },
    {

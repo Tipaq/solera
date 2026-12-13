@@ -176,9 +176,9 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
 test('list_cards et read_card : mêmes réponses, liens et notes compris', async (t) => {
   const h = await harness(t)
   const day = 86_400_000
-  card(h, 2, { milestone: true, title: 'Le jalon', dueAt: Date.now() - 2 * day, column: 'in_progress' })
+  card(h, 2, { title: 'Le jalon', dueAt: Date.now() - 2 * day, column: 'in_progress' })
   card(h, 1, { column: 'in_progress', description: 'Le travail, en détail.\n\n'.repeat(20), parentId: 'card-2', dueAt: Date.now() + 3 * day })
-  card(h, 3, { acceptedAt: null, milestone: true })
+  card(h, 3, { acceptedAt: null })
   card(h, 4, { toClarifySince: Date.now() - 90 * MINUTE })
   card(h, 5, { column: 'done', description: '' })
   card(h, 6, { column: 'abandoned' })

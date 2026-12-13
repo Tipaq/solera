@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardConversationDto, CardDto, CardLinkDto, CardRefinementDto, CardRunDto } from '@solera/protocol'
 
 const { horizonOf } = await import('../../web/src/lib/milestone-model.js')
 const { beaconOf, beaconProgress, beaconSessions, beaconWaves, concurrencyOf, currentWave, MATURITY_RANK } = await import(
@@ -47,7 +47,7 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
   }) as CardDto
 
 function milestone(number: number, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = card(number, { milestone: true, ...extra })
+  const parent = card(number, extra)
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -64,8 +64,8 @@ const refining: CardRefinementDto = {
   conversationId: 'split-1', title: 'Affinage', status: 'running', mode: 'questions', createdAt: NOW - DAY, draft: null, change: null,
 }
 
-const run = (cardId: string, extra: Partial<MilestoneRunDto> = {}) =>
-  ({ id: `run-${cardId}`, cardId, state: 'running', mode: 'auto', concurrency: 2, createdAt: NOW - 3 * DAY, cards: [], ...extra }) as MilestoneRunDto
+const run = (cardId: string, extra: Partial<CardRunDto> = {}) =>
+  ({ id: `run-${cardId}`, cardId, state: 'running', mode: 'auto', concurrency: 2, createdAt: NOW - 3 * DAY, cards: [], ...extra }) as CardRunDto
 
 /** Un jalon de chaque étape, numérotés à rebours de leur rang pour que le tri se voie. */
 function horizon() {
@@ -97,10 +97,12 @@ test('A-3.3 : le jalon courant est le premier non livré par rang, puis par num�
   assert.equal(current?.card.number, 14)
 })
 
-test('A-3.9 : Ensuite prend le lancé au-delà du premier, le prêt et l’à régler ; Plus tard l’à affiner et l’idée', () => {
+// Sans drapeau (#449), une carte sans enfant n'est plus un jalon : l'idée et l'à affiner
+// sans cartes ne paraissent plus, et Plus tard reste vide.
+test('A-3.9 : Ensuite prend le lancé au-delà du premier, le prêt et l’à régler', () => {
   const { next, later, delivered } = beaconOf(horizon())
   assert.deepEqual(numbers(next), [15, 13, 12])
-  assert.deepEqual(numbers(later), [11, 10])
+  assert.deepEqual(numbers(later), [])
   assert.equal(delivered, 2)
 })
 
@@ -147,9 +149,7 @@ test('A-3.7 : la vague courante est la première qui a encore du travail', () =>
   assert.equal(waves[0]!.open, 0)
 })
 
-test('A-3.7 : sans carte, pas de vague', () => {
-  const [entry] = horizonOf({ cards: milestone(40, []), runs: [], requests: new Map() })
-  assert.deepEqual(beaconWaves(entry!), [])
+test('A-3.7 : sans vague, pas de vague courante', () => {
   assert.equal(currentWave([]), -1)
 })
 
@@ -211,6 +211,4 @@ test('A-3.4 : l’avancement compte les faites sur les cartes non abandonnées',
   ])
   const [entry] = horizonOf({ cards, runs: [], requests: new Map() })
   assert.deepEqual(beaconProgress(entry!), { done: 3, total: 3, share: 1 })
-  const [empty] = horizonOf({ cards: milestone(95, []), runs: [], requests: new Map() })
-  assert.deepEqual(beaconProgress(empty!), { done: 0, total: 0, share: 0 })
 })

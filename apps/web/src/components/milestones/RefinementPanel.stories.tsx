@@ -48,7 +48,7 @@ const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, num
 /** Le jalon #182, avec ou sans enfants, et sa session d'affinage. */
 function entryOf(refinement: CardRefinementDto | null, withChildren = false) {
   const milestone = fixtureCard(182, 'Page projet v2 · Jalons', 'todo', {
-    milestone: true, refinement, description: 'L’onglet Jalons, la page d’un jalon, son affinage et son lancement.',
+    refinement, description: 'L’onglet Jalons, la page d’un jalon, son affinage et son lancement.',
   })
   const kids = withChildren ? [fixtureCard(191, 'Échelle et axe', 'todo'), fixtureCard(192, 'Barres de cartes', 'todo')] : []
   for (const kid of kids) kid.parent = link(milestone)

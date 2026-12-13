@@ -6,9 +6,9 @@ import type {
   CardConversationDto,
   CardDto,
   CardLinkDto,
-  MilestoneCardStatus,
-  MilestoneRunCardDto,
-  MilestoneRunDto,
+  CardRunCardStatus,
+  CardRunCardDto,
+  CardRunDto,
   ProjectEnvironmentsDto,
 } from '@solera/protocol'
 import { horizonOf, type MilestoneEntry } from '../../lib/milestone-model'
@@ -21,7 +21,7 @@ const HOUR = 3_600_000
 const link = ({ id, number, title, column }: CardDto): CardLinkDto => ({ id, number, title, column })
 
 function milestone(number: number, title: string, kids: CardDto[], extra: Partial<CardDto> = {}): CardDto[] {
-  const parent = fixtureCard(number, title, 'in_progress', { milestone: true, branch: `jalon/${number}-acces-distant-fiable`, ...extra })
+  const parent = fixtureCard(number, title, 'in_progress', { branch: `jalon/${number}-acces-distant-fiable`, ...extra })
   for (const kid of kids) kid.parent = link(parent)
   parent.children = kids.map(link)
   return [parent, ...kids]
@@ -37,12 +37,12 @@ const session = (id: string, status: CardConversationDto['status']): CardConvers
   id, title: id, agent: 'claude', status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: Date.now() - HOUR,
 })
 
-const pilot = (card: CardDto, status: MilestoneCardStatus, extra: Partial<MilestoneRunCardDto> = {}): MilestoneRunCardDto => ({
+const pilot = (card: CardDto, status: CardRunCardStatus, extra: Partial<CardRunCardDto> = {}): CardRunCardDto => ({
   cardId: card.id, number: card.number, title: card.title, layer: 0, status, blockReason: null, blockedBy: [], conversationId: null,
   conversationTitle: null, conversationStatus: null, worktreeName: null, agent: null, model: null, error: null, ...extra,
 })
 
-function runOf(parent: CardDto, cards: MilestoneRunCardDto[], extra: Partial<MilestoneRunDto> = {}): MilestoneRunDto {
+function runOf(parent: CardDto, cards: CardRunCardDto[], extra: Partial<CardRunDto> = {}): CardRunDto {
   return {
     id: `run-${parent.id}`, cardId: parent.id, cardNumber: parent.number, cardTitle: parent.title, state: 'running', mode: 'auto',
     concurrency: 3, confined: null, agent: 'claude', model: 'opus', branch: parent.branch!, busy: 2, cards,
@@ -50,13 +50,13 @@ function runOf(parent: CardDto, cards: MilestoneRunCardDto[], extra: Partial<Mil
   }
 }
 
-const entryOf = (cards: CardDto[], runs: MilestoneRunDto[] = []): MilestoneEntry => horizonOf({ cards, runs, requests: new Map() })[0]!
+const entryOf = (cards: CardDto[], runs: CardRunDto[] = []): MilestoneEntry => horizonOf({ cards, runs, requests: new Map() })[0]!
 
 /**
  * Un jalon en route : une fusionnée, une au travail, une en revue, une qui t'attend, une
  * en file, une qui attend ses bloqueurs, et une ajoutée depuis le lancement.
  */
-function launched(extra: Partial<MilestoneRunDto> = {}): MilestoneEntry {
+function launched(extra: Partial<CardRunDto> = {}): MilestoneEntry {
   const merged = fixtureCard(931, 'Adresse de secours par IP', 'done')
   const working = fixtureCard(932, 'Sonde réseau', 'in_progress', { conversations: [session('s-932', 'running')] })
   const review = fixtureCard(933, 'Doc d’installation mobile', 'review', { conversations: [session('s-933', 'idle')] })

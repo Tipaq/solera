@@ -179,12 +179,13 @@ function splitBriefing(db: Db, input: OverviewInput): string | null {
 
   const start = row.splitCardId
     ? db
-        .select({ number: cards.number, title: cards.title, milestone: cards.milestone })
+        .select({ number: cards.number, title: cards.title, parentId: cards.parentId })
         .from(cards)
         .where(eq(cards.id, row.splitCardId))
         .get()
     : undefined
-  if (start?.milestone) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions', input.cardFiling)
+  // Une carte de premier niveau s'affine comme un chantier ; une enfant se découpe en sous-cartes.
+  if (start && start.parentId === null) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions', input.cardFiling)
   return [
     `Cette conversation sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
       start

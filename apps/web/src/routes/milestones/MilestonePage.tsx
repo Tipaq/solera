@@ -1,7 +1,7 @@
 import { ArrowLeft, Flag, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { DEFAULT_MILESTONE_CONCURRENCY } from '@solera/protocol'
+import { DEFAULT_CARD_RUN_CONCURRENCY } from '@solera/protocol'
 import type { CardDto } from '@solera/protocol'
 import { Badge, Button, EmptyState, cx } from '@solera/ui'
 import { CardInfoButton } from '../../components/cards/CardInfoButton'
@@ -83,7 +83,7 @@ function MilestoneView({
   const merge = useMergeBranchPullRequest(projectId)
   const [adding, setAdding] = useState(false)
   // Choisie dans Lancer, montrée par les vagues (VAG-1) ; celle du pilotage, une fois lancé.
-  const [concurrency, setConcurrency] = useState(DEFAULT_MILESTONE_CONCURRENCY)
+  const [concurrency, setConcurrency] = useState(DEFAULT_CARD_RUN_CONCURRENCY)
   const { card } = entry
 
   const action = nextActionText(nextAction(entry), t)

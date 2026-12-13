@@ -1,4 +1,4 @@
-import type { MilestoneCardStatus, MilestoneRunCardDto, MilestoneRunDto } from '@solera/protocol'
+import type { CardRunCardStatus, CardRunCardDto, CardRunDto } from '@solera/protocol'
 
 /**
  * Ce qu'on lit d'un jalon lancé (#116), en fonctions pures : le bandeau de l'Activité et
@@ -16,7 +16,7 @@ import type { MilestoneCardStatus, MilestoneRunCardDto, MilestoneRunDto } from '
  */
 export type MilestoneTone = 'merged' | 'review' | 'working' | 'blocked' | 'queued' | 'waiting' | 'failed' | 'dropped'
 
-const TONE_OF: Record<MilestoneCardStatus, MilestoneTone> = {
+const TONE_OF: Record<CardRunCardStatus, MilestoneTone> = {
   done: 'merged',
   merging: 'review',
   reviewing: 'review',
@@ -29,7 +29,7 @@ const TONE_OF: Record<MilestoneCardStatus, MilestoneTone> = {
   abandoned: 'dropped',
 }
 
-export function milestoneToneOf(status: MilestoneCardStatus): MilestoneTone {
+export function milestoneToneOf(status: CardRunCardStatus): MilestoneTone {
   return TONE_OF[status]
 }
 
@@ -58,7 +58,7 @@ export interface MilestoneCounts {
   asking: number
 }
 
-export function milestoneCounts(run: Pick<MilestoneRunDto, 'cards'>): MilestoneCounts {
+export function milestoneCounts(run: Pick<CardRunDto, 'cards'>): MilestoneCounts {
   const live = run.cards.filter((card) => card.status !== 'abandoned')
   return {
     merged: live.filter((card) => card.status === 'done').length,
@@ -79,6 +79,6 @@ function waveRank(layer: number): number {
  * segments du bandeau et de la frise le suivent, pour qu'une carte ait la même place
  * partout — le serveur, lui, range un cycle en tête.
  */
-export function milestoneOrder(cards: MilestoneRunCardDto[]): MilestoneRunCardDto[] {
+export function milestoneOrder(cards: CardRunCardDto[]): CardRunCardDto[] {
   return [...cards].sort((a, b) => waveRank(a.layer) - waveRank(b.layer) || a.number - b.number)
 }

@@ -102,13 +102,13 @@ test('une recréation de table ne vide pas les tables en cascade', async (t) => 
   assert.equal(count('conversations'), 2)
 })
 
-test('le drapeau « jalon » est posé sur les cartes de premier niveau qui ont des enfants', async (t) => {
+test('retirer le drapeau « jalon » garde les cartes et leur arbre', async (t) => {
   const dir = await harness(t)
   const file = join(dir, 'test.sqlite')
-  const before = await migrationsBefore(dir, '0071_drapeau_jalon_et_cap')
+  const before = await migrationsBefore(dir, '0091_sans_drapeau_jalon')
 
-  // Un arbre d'avant le drapeau : un jalon, son enfant qui a lui-même une enfant, et une
-  // carte seule.
+  // Un arbre d'avant le retrait : un jalon drapeauté, son enfant qui a lui-même une
+  // enfant, et une idée de jalon seule.
   const first = openDatabase(file)
   runMigrations(first.db, before)
   first.sqlite.exec(`
@@ -116,11 +116,11 @@ test('le drapeau « jalon » est posé sur les cartes de premier niveau qui ont 
       VALUES ('u1', 'alex', 'Alex', '', 0, 1);
     INSERT INTO projects (id, owner_id, name, workspace_path, visibility, position, created_at)
       VALUES ('p1', 'u1', 'Projet', '/tmp/p1', 'private', 0, 1);
-    INSERT INTO cards (id, project_id, number, title, column, created_by, created_at, updated_at, parent_id)
-      VALUES ('top', 'p1', 1, 'Jalon', 'todo', 'u1', 1, 1, NULL),
-             ('mid', 'p1', 2, 'Étape', 'todo', 'u1', 1, 1, 'top'),
-             ('leaf', 'p1', 3, 'Sous-étape', 'todo', 'u1', 1, 1, 'mid'),
-             ('alone', 'p1', 4, 'Seule', 'todo', 'u1', 1, 1, NULL);
+    INSERT INTO cards (id, project_id, number, title, column, created_by, created_at, updated_at, parent_id, milestone)
+      VALUES ('top', 'p1', 1, 'Jalon', 'todo', 'u1', 1, 1, NULL, 1),
+             ('mid', 'p1', 2, 'Étape', 'todo', 'u1', 1, 1, 'top', 0),
+             ('leaf', 'p1', 3, 'Sous-étape', 'todo', 'u1', 1, 1, 'mid', 0),
+             ('idea', 'p1', 4, 'Idée', 'todo', 'u1', 1, 1, NULL, 1);
   `)
   first.sqlite.close()
 
@@ -128,12 +128,12 @@ test('le drapeau « jalon » est posé sur les cartes de premier niveau qui ont 
   t.after(() => sqlite.close())
   runMigrations(db, MIGRATIONS)
 
-  const flags = Object.fromEntries(
-    (sqlite.prepare('select id, milestone from cards').all() as { id: string; milestone: number }[]).map((row) => [row.id, row.milestone]),
+  const columns = (sqlite.prepare('pragma table_info(cards)').all() as { name: string }[]).map((column) => column.name)
+  assert.ok(!columns.includes('milestone'))
+  const tree = Object.fromEntries(
+    (sqlite.prepare('select id, parent_id from cards').all() as { id: string; parent_id: string | null }[]).map((row) => [row.id, row.parent_id]),
   )
-  // Une enfant n'est jamais un jalon, même quand elle a des enfants à son tour.
-  assert.deepEqual(flags, { top: 1, mid: 0, leaf: 0, alone: 0 })
-  assert.equal((sqlite.prepare("select cap from projects where id = 'p1'").get() as { cap: string | null }).cap, null)
+  assert.deepEqual(tree, { top: null, mid: 'top', leaf: 'mid', idea: null })
 })
 
 test('rendre la cadence facultative garde les tâches planifiées et leurs tirs', async (t) => {
