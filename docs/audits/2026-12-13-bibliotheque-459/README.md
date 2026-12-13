@@ -22,7 +22,9 @@ de recherche.
 9. `30-artefacts` — l'onglet Artefacts
 
 Redirections vérifiées sur la branche : `/sessions` → `/bibliotheque/sessions`,
-`/schedules` → `/bibliotheque/actions`, `/artifacts` → `/bibliotheque/artefacts`.
+`/sessions?projet=<id>` → `/cartes/<id>?onglet=sessions`, `/sessions?q=radar` →
+`/bibliotheque/sessions?q=radar` (recherche remplie), `/schedules` →
+`/bibliotheque/actions`, `/artifacts` → `/bibliotheque/artefacts`.
 
 Non capturé : le menu du compte sans « Artefacts ». Il vit dans la colonne, que le
 prototype a refaite (#455) : la comparaison n'aurait pas de sens avant elle.

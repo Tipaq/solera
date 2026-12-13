@@ -66,7 +66,7 @@ export function ArtifactsSettingsPage() {
                 >
                   {t('artifactsSettings.cleanup')}
                 </Button>
-                <Link to="/artifacts" onClick={() => closeSettings()} className="text-sm text-ink-soft underline-offset-2 hover:text-ink hover:underline">
+                <Link to="/bibliotheque/artefacts" onClick={() => closeSettings()} className="text-sm text-ink-soft underline-offset-2 hover:text-ink hover:underline">
                   {t('artifactsSettings.manage')}
                 </Link>
               </div>

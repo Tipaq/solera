@@ -128,7 +128,7 @@ function TaskLine({ task, project, onNavigate }: {
           composer `/p/null/actions` donnerait une adresse qui se charge et ne trouve
           rien. `scheduled_tasks.project_id` est nullable depuis la migration 0032. */}
       <NavLink
-        to={task.projectId ? projectActionsHref(task.projectId) : '/schedules'}
+        to={task.projectId ? projectActionsHref(task.projectId) : '/bibliotheque/actions'}
         onClick={onNavigate}
         title={`${task.name} · ${t(SCHEDULE_STATE_LABELS[state])}`}
         className={({ isActive }) => cx(

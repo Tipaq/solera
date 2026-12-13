@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { AppearanceSync } from './lib/appearance-sync'
 import { visibleSections } from './components/settings/sections'
@@ -155,6 +155,18 @@ function CardPageRedirect() {
   return <Navigate to={cardHref(projectId ?? '', Number(number))} replace />
 }
 
+/**
+ * `/sessions` (#459) : un seul projet filtré mène à l'onglet Sessions de sa page, sinon la
+ * Bibliothèque, avec la recherche (`?q=`). Les autres filtres de l'ancienne page se perdent.
+ */
+function SessionsRedirect() {
+  const [params] = useSearchParams()
+  const projects = (params.get('projet') ?? '').split(',').filter((id) => id && id !== 'none')
+  if (projects.length === 1) return <Navigate to={`/cartes/${projects[0]}?onglet=sessions`} replace />
+  const search = params.get('q')
+  return <Navigate to={search ? `/bibliotheque/sessions?${new URLSearchParams({ q: search })}` : '/bibliotheque/sessions'} replace />
+}
+
 /** `/p/:id` mène à la page du projet, onglet Cartes (#352). */
 function ProjectPageRedirect() {
   const { projectId } = useParams()
@@ -297,7 +309,7 @@ export function App() {
           <Route path="/bibliotheque" element={<Deferred><LibraryPage /></Deferred>} />
           <Route path="/bibliotheque/:tab" element={<Deferred><LibraryPage /></Deferred>} />
           {/* Les anciennes pages, fondues dans la Bibliothèque. */}
-          <Route path="/sessions" element={<Navigate to="/bibliotheque/sessions" replace />} />
+          <Route path="/sessions" element={<SessionsRedirect />} />
           <Route path="/schedules" element={<Navigate to="/bibliotheque/actions" replace />} />
           <Route path="/artifacts" element={<Navigate to="/bibliotheque/artefacts" replace />} />
           {/* Avant la note : « parcourir » ne doit pas être pris pour un chemin de note.

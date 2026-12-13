@@ -1,5 +1,5 @@
 import { Library } from 'lucide-react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { HeaderBand } from '../components/HeaderBand'
 import { HeaderTabs, PageTitle } from '../components/page/PageHeader'
 import { SessionsBrowser } from '../components/sessions/SessionsBrowser'
@@ -62,10 +62,11 @@ export function LibraryPage() {
   )
 }
 
-/** Les sessions de tous les projets, dans l'interface de l'onglet Sessions d'un projet. */
+/** Les sessions de tous les projets, dans l'interface de l'onglet Sessions d'un projet. `?q=` pose la recherche de départ. */
 function LibrarySessions() {
+  const [params] = useSearchParams()
   const { projects } = usePortfolioLive()
   const { cards } = useAllCards(projects)
   const statusOf = useLiveCardStatuses(cards)
-  return <SessionsBrowser project="all" statusOf={statusOf} />
+  return <SessionsBrowser project="all" statusOf={statusOf} initialQuery={params.get('q') ?? ''} />
 }
