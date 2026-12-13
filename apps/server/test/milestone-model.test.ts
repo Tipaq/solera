@@ -54,7 +54,6 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
     column: 'todo',
     dueAt: null,
     parent: null,
-    milestone: false,
     children: [],
     branch: null,
     branchPr: null,

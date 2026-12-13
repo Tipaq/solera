@@ -35,7 +35,6 @@ const card = (projectId: string, number: number, extra: Partial<CardDto> = {}): 
     column: 'todo',
     dueAt: null,
     parent: null,
-    milestone: false,
     children: [],
     branch: null,
     branchPr: null,

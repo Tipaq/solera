@@ -43,7 +43,6 @@ const card = (number: number, extra: Partial<CardDto> = {}): CardDto =>
     position: number,
     dueAt: null,
     parent: null,
-    milestone: false,
     children: [],
     branch: null,
     branchPr: null,
@@ -147,7 +146,7 @@ test('pullRequestChecks : réussis sur le total, null sans check', () => {
 test('sessionInMilestone : la carte de la session est-elle dans le jalon ?', () => {
   const kid = card(50)
   const outsider = card(60)
-  const parent = card(5, { milestone: true, children: [link(kid)] })
+  const parent = card(5, { children: [link(kid)] })
   kid.parent = link(parent)
   const [entry] = horizonOf({ cards: [parent, kid, outsider], runs: [], requests: new Map() })
   assert.equal(sessionInMilestone(entry, kid), true)

@@ -11,7 +11,8 @@ const NETWORK_TIMEOUT_MS = 60_000
  * La branche d'une carte parente, où ses enfants se fusionnent (#68).
  *
  * Créée au premier besoin, c'est-à-dire au premier arbre d'une enfant ou à sa première
- * PR, depuis la branche par défaut telle que la forge la connaît, puis **poussée** : la
+ * PR, depuis la branche par défaut telle que la forge la connaît (ou, pour une carte
+ * mère qui a elle-même une mère, depuis la branche de celle-ci), puis **poussée** : la
  * PR d'une enfant ne peut viser qu'une branche qui existe sur la forge. Son nom est
  * gardé sur la carte, pour qu'un titre renommé ne la déplace pas en route.
  *
@@ -47,11 +48,19 @@ export async function ensureParentBranch(db: Db, project: ProjectRow, parent: Ca
   }
 
   if (!(await gitOk(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]))) {
-    const base = (await defaultBase(repo)) ?? 'HEAD'
-    const local = base.replace(/^origin\//, '')
-    let start = base
-    if (hasOrigin && (await gitOk(repo, ['fetch', '--quiet', 'origin', local], { timeout: NETWORK_TIMEOUT_MS }))) {
-      start = `refs/remotes/origin/${local}`
+    // Une carte mère imbriquée part de la branche de sa propre mère : le travail de ses
+    // enfants remonte ainsi l'arbre jusqu'à la carte de premier niveau, jamais à côté.
+    const mother = motherOf(db, project, parent)
+    let start: string
+    if (mother) {
+      start = `refs/heads/${await ensureParentBranch(db, project, mother)}`
+    } else {
+      const base = (await defaultBase(repo)) ?? 'HEAD'
+      const local = base.replace(/^origin\//, '')
+      start = base
+      if (hasOrigin && (await gitOk(repo, ['fetch', '--quiet', 'origin', local], { timeout: NETWORK_TIMEOUT_MS }))) {
+        start = `refs/remotes/origin/${local}`
+      }
     }
     const created = await gitResult(repo, ['branch', '--no-track', name, start])
     // Une autre enfant a pu la créer entre-temps : seul compte qu'elle existe.
@@ -78,3 +87,9 @@ export async function ensureParentBranch(db: Db, project: ProjectRow, parent: Ca
   return name
 }
 
+
+/** La mère d'une carte, du même projet ; null pour une carte de premier niveau. */
+export function motherOf(db: Db, project: Pick<ProjectRow, 'id'>, card: Pick<CardRow, 'parentId'>): CardRow | null {
+  if (!card.parentId) return null
+  return db.select().from(cards).where(and(eq(cards.id, card.parentId), eq(cards.projectId, project.id))).get() ?? null
+}

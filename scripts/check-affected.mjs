@@ -31,10 +31,10 @@ const git = (...args) => {
 
 /** La base la plus proche : celle dont la branche s'écarte du moins de commits. */
 function guessBase() {
-  const candidates = git('for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin/main', 'refs/remotes/origin/jalon/*')
+  const candidates = git('for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin/main', 'refs/remotes/origin/parent/*', 'refs/remotes/origin/jalon/*')
     .split('\n')
     .filter(Boolean)
-  if (!candidates.length) throw new Error('ni origin/main ni branche de jalon : donner la base par --base')
+  if (!candidates.length) throw new Error('ni origin/main ni branche de carte mère : donner la base par --base')
   const ahead = (ref) => Number(git('rev-list', '--count', `${ref}..HEAD`))
   return candidates.map((ref) => ({ ref, ahead: ahead(ref) })).sort((a, b) => a.ahead - b.ahead)[0].ref
 }

@@ -9,7 +9,7 @@ const link = (number: number): CardLinkDto => ({ id: `c-${number}`, number, titl
 const session = (id: string, status: CardConversationDto['status'], createdAt: number, archivedAt: number | null = null) =>
   ({ id, status, createdAt, archivedAt }) as CardConversationDto
 const card = (extra: Partial<CardDto> = {}) =>
-  ({ parent: null, children: [], milestone: false, conversations: [], ...extra }) as CardDto
+  ({ parent: null, children: [], conversations: [], ...extra }) as CardDto
 const loaded = (entry: CardConversationDto) => entry.status
 
 test('fiche : l’adresse porte le numéro de la carte, et rien d’autre n’en sort', () => {

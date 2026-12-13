@@ -58,7 +58,7 @@ async function harness(t: TestContext) {
   db.insert(cards)
     .values({
       id: 'parent', projectId: 'project', number: 6, title: 'Jalon vite', description: '', column: 'done', position: 0,
-      milestone: true, branch: BRANCH, branchPrNumber: 101, branchPrUrl: URL_PR, createdBy: 'owner', createdAt: 1, updatedAt: 1,
+      branch: BRANCH, branchPrNumber: 101, branchPrUrl: URL_PR, createdBy: 'owner', createdAt: 1, updatedAt: 1,
     })
     .run()
   db.insert(cards)
