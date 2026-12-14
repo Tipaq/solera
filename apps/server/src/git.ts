@@ -308,6 +308,9 @@ export async function finishInterruptedRemovals(repo: string): Promise<string[]>
 
 async function finishRemoval(repo: string, path: string): Promise<void> {
   await rm(path, { recursive: true, force: true })
+  // Un git déclaré tué au délai a pu aller au bout, entrée comprise : la sortie arrive
+  // après le délai, ou le signal après l'effacement (#719). Rien à retirer alors.
+  if (!(await worktreeAdminDir(repo, path))) return
   // Le dossier parti, git retire l'entrée sans rien avoir à effacer. Deux `--force` :
   // le verrou de Solera, reposé par un dev container, ne doit pas la retenir.
   await git(repo, ['worktree', 'remove', '--force', '--force', path])
