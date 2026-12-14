@@ -3740,6 +3740,8 @@ export const en = {
   'schedule.form.unattended': "In the project environment, nobody will be there to answer a request: a run that asks waits until its maximum duration. Prefer auto mode. Bypass is never allowed there.",
   'schedule.form.maxDuration': "Maximum duration (min)",
   'schedule.form.maxDurationHint': "Beyond it, the run is interrupted.",
+  'schedule.form.replyTimeout': "Reply timeout (min)",
+  'schedule.form.replyTimeoutHint': "A request left unanswered beyond it is refused, and the run stops. Never longer than the maximum duration.",
   'schedule.form.overlap': "If the previous run is still going",
   'schedule.form.overlap.skip': "skip",
   'schedule.form.overlap.skipHint': "This run does not happen; the next one keeps its slot.",

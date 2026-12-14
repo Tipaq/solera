@@ -336,6 +336,7 @@ test('draftFrom : un agent, sa cadence ou null, où il tourne, ses options', () 
       overlapPolicy: 'wait',
       confined: false,
       maxDurationMinutes: 20,
+      replyTimeoutMinutes: 15,
       checkScript: null,
     },
   })

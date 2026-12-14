@@ -3733,6 +3733,8 @@ export const fr: Catalog = {
   "schedule.form.unattended": "Dans l'environnement du projet, personne ne sera là pour répondre à une demande : un tir qui en pose une attend jusqu'à sa durée maximale. Préfère l'auto mode. Le bypass n'y est jamais permis.",
   "schedule.form.maxDuration": "Durée maximale (min)",
   "schedule.form.maxDurationHint": "Au-delà, le tir est interrompu.",
+  "schedule.form.replyTimeout": "Délai de refus (min)",
+  "schedule.form.replyTimeoutHint": "Une demande restée sans réponse au-delà est refusée, et le tir s'arrête. Jamais plus que la durée maximale.",
   "schedule.form.overlap": "Si le tir précédent tourne encore",
   "schedule.form.overlap.skip": "sauter",
   "schedule.form.overlap.skipHint": "Ce tir n’a pas lieu ; le suivant garde son créneau.",

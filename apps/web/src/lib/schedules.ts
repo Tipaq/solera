@@ -46,6 +46,8 @@ export interface ScheduleInput {
   /** Tirs confinés ou non (#146) ; null : le réglage du projet. */
   confined: boolean | null
   maxDurationMinutes: number
+  /** Délai de refus d'une demande sans réponse ; absent : 15 min à la création, inchangé ensuite. */
+  replyTimeoutMinutes?: number
   /** Null retire la vérification. */
   checkScript?: string | null
   checkTimeoutSeconds?: number

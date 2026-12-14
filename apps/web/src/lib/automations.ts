@@ -591,6 +591,7 @@ export function draftOf(item: Automation): AutomationDraft {
       overlapPolicy: task.overlapPolicy,
       confined: task.confined,
       maxDurationMinutes: task.maxDurationMinutes,
+      replyTimeoutMinutes: task.replyTimeoutMinutes,
       checkScript: task.check?.script ?? null,
       ...(task.check ? { checkTimeoutSeconds: task.check.timeoutSeconds } : {}),
     },
