@@ -19,6 +19,7 @@ import {
   parseRemoteUrl,
   putProjectDevcontainerBodySchema,
   trustProjectDevcontainerBodySchema,
+  type DevcontainerTrustDto,
   readProjectLayer,
   reorderProjectsBodySchema,
   serializeProjectLayer,
@@ -393,9 +394,18 @@ export function registerProjectRoutes(
   const managed = managedDevcontainers(ctx.config.paths)
   const trust = devcontainerTrust(ctx.config.paths)
 
-  /** La confiance du projet, celui qui l'a donnée nommé plutôt que désigné par son id. */
+  /**
+   * La confiance du projet, celui qui l'a donnée nommé plutôt que désigné par son id. Un
+   * `.devcontainer/` trop gros pour être lu n'en a pas : les réglages s'affichent quand
+   * même, et le démarrage dira pourquoi il refuse.
+   */
   const trustOf = (project: { id: string; workspacePath: string }) => {
-    const state = trust.state(project)
+    let state: DevcontainerTrustDto | null
+    try {
+      state = trust.state(project)
+    } catch {
+      return null
+    }
     if (!state?.trustedBy) return state
     const by = ctx.db.select({ name: users.displayName }).from(users).where(eq(users.id, state.trustedBy)).get()
     return { ...state, trustedBy: by?.name ?? null }

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import type { DevcontainerTrustDto } from '@solera/protocol'
 import { stripJsonc } from './managed.js'
 import { ContainerRefusal } from './refusal.js'
@@ -19,8 +20,9 @@ import { composeFilesOf, devcontainerConfigOf } from './tools.js'
  * Le `devcontainer.json` que Solera garde pour un projet (`managed`) n'y passe pas : seul
  * le propriétaire l'écrit, depuis les réglages du projet.
  *
- * L'empreinte couvre le `devcontainer.json`, les fichiers docker-compose qu'il nomme, et
- * tout le dossier `.devcontainer/` (Dockerfile, scripts, features locales) : le dossier que
+ * L'empreinte couvre le `devcontainer.json`, les fichiers docker-compose qu'il nomme et
+ * ceux qu'ils incluent ou étendent, le `.env` qu'ils interpolent, et tout le dossier
+ * `.devcontainer/` (Dockerfile, scripts, features locales), liens suivis : le dossier que
  * les sessions confinées ne peuvent pas réécrire (S10). Un script appelé hors de ce dossier
  * par `initializeCommand` n'y est pas : la demande le montre en clair.
  */
@@ -36,7 +38,7 @@ export interface DevcontainerFingerprint {
   hash: string
   /** Chemins relatifs au projet (ou absolus hors de lui), triés. */
   files: string[]
-  /** Les clés de `HOST_KEYS` présentes, telles qu'écrites (JSON). */
+  /** Ce qui touche l'hôte, tel qu'écrit (JSON) : les clés du `devcontainer.json`, puis celles des services (`db.privileged`). */
   hostEntries: { key: string; value: string }[]
 }
 
@@ -129,7 +131,10 @@ export function devcontainerFingerprint(workspace: string, configPath: string): 
   } catch {
     // Illisible : seul son texte compte.
   }
-  for (const file of composeFilesOf(configuration, configPath)) files.add(file)
+  const compose = composeFilesOf(configuration, configPath)
+  const composeEntries = composeClosure(compose, files)
+  // Le `.env` du dossier du projet docker-compose, qu'il lit pour interpoler : absent, il compte aussi.
+  if (compose[0]) files.add(join(dirname(compose[0]), '.env'))
   const folder = dirname(configPath)
   if (basename(folder) === '.devcontainer') for (const file of filesUnder(folder)) files.add(file)
 
@@ -141,7 +146,7 @@ export function devcontainerFingerprint(workspace: string, configPath: string): 
   const ordered = [configPath, ...[...files].filter((file) => file !== configPath).sort((a, b) => shown(a).localeCompare(shown(b)))]
   const hash = createHash('sha256')
   for (const file of ordered) hash.update(`${shown(file)}\0${contentHash(file)}\n`)
-  return { hash: hash.digest('hex'), files: ordered.map(shown), hostEntries: hostEntriesOf(configuration) }
+  return { hash: hash.digest('hex'), files: ordered.map(shown), hostEntries: [...hostEntriesOf(configuration), ...composeEntries] }
 }
 
 function contentHash(file: string): string {
@@ -152,15 +157,69 @@ function contentHash(file: string): string {
   }
 }
 
-/** Les fichiers d'un dossier, sous-dossiers compris ; un lien est lu comme ce qu'il vise. */
+/** Ce qui, dans un service docker-compose, ouvre l'hôte au conteneur. */
+const COMPOSE_HOST_KEYS = ['privileged', 'cap_add', 'security_opt', 'network_mode', 'pid', 'ipc', 'devices', 'volumes'] as const
+
+/**
+ * Les fichiers docker-compose que docker-compose lira, de proche en proche : ceux que
+ * nomme le `devcontainer.json`, puis ceux qu'ils incluent (`include`) ou dont un service
+ * hérite (`extends.file`). Ajoutés à `files` ; rend ce qui, dans leurs services, ouvre l'hôte.
+ */
+function composeClosure(roots: string[], files: Set<string>): { key: string; value: string }[] {
+  const entries: { key: string; value: string }[] = []
+  const queue = [...roots]
+  const seen = new Set<string>()
+  while (queue.length > 0) {
+    const file = queue.shift()!
+    if (seen.has(file)) continue
+    seen.add(file)
+    files.add(file)
+    let document: unknown
+    try {
+      document = parseYaml(readFileSync(file, 'utf8'))
+    } catch {
+      continue
+    }
+    if (typeof document !== 'object' || document === null) continue
+    const { include, services } = document as { include?: unknown; services?: unknown }
+    const near = (path: unknown) => (typeof path === 'string' ? [isAbsolute(path) ? path : resolve(dirname(file), path)] : [])
+    for (const item of Array.isArray(include) ? include : include === undefined ? [] : [include]) {
+      const path = typeof item === 'object' && item !== null ? (item as { path?: unknown }).path : item
+      for (const entry of Array.isArray(path) ? path : [path]) queue.push(...near(entry))
+    }
+    if (typeof services !== 'object' || services === null) continue
+    for (const [name, service] of Object.entries(services as Record<string, unknown>)) {
+      if (typeof service !== 'object' || service === null) continue
+      const config = service as Record<string, unknown>
+      const extended = config.extends
+      if (typeof extended === 'object' && extended !== null) queue.push(...near((extended as { file?: unknown }).file))
+      for (const key of COMPOSE_HOST_KEYS) {
+        if (config[key] !== undefined) entries.push({ key: `${name}.${key}`, value: JSON.stringify(config[key]) })
+      }
+    }
+  }
+  return entries
+}
+
+/**
+ * Les fichiers d'un dossier, sous-dossiers compris. Un lien est suivi : vers un fichier,
+ * il compte pour son contenu ; vers un dossier, celui-ci est parcouru sous le nom du lien,
+ * une seule fois (un lien qui revient sur un dossier déjà vu ne boucle pas).
+ */
 function filesUnder(root: string): string[] {
   const found: string[] = []
+  const visited = new Set<string>()
   const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const real = realpathSync(dir)
+    if (visited.has(real)) return
+    visited.add(real)
+    // Triées : le nom sous lequel un dossier lié est vu ne dépend pas de l'ordre du système de fichiers.
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const path = join(dir, entry.name)
       const stats = entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false }) : entry
-      if (stats?.isDirectory() && !entry.isSymbolicLink()) walk(path)
-      else if (stats?.isFile() || entry.isSymbolicLink()) found.push(path)
+      // Un lien cassé compte aussi : son apparition ou sa disparition change l'empreinte.
+      if (stats?.isDirectory()) walk(path)
+      else found.push(path)
       if (found.length > MAX_FILES) {
         throw new ContainerRefusal('devcontainer_failed', `${root} holds more than ${MAX_FILES} files: Solera does not read it to ask for trust.`)
       }
