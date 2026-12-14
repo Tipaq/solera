@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { openDatabase, type SqliteHandle } from '@solera/db'
@@ -102,4 +102,52 @@ test('une sauvegarde abîmée ne touche pas à l’instance', async (t) => {
   assert.equal(readFileSync(paths.secretKey, 'utf8'), 'clé-avant')
   assert.ok(!existsSync(`${paths.database}.restauration`))
   assert.deepEqual(readdirSync(join(paths.database, '..')).filter((n) => n.includes('avant-restauration')), [])
+})
+
+test('une restauration qui échoue à mi-chemin remet l’instance comme avant', async (t) => {
+  const { paths, sqlite, backups } = await instance(t)
+  mark(sqlite, 'sauvegardé')
+  const done = await takeBackup(paths, backups, { keep: 3 })
+  mark(sqlite, 'en place')
+  writeFileSync(join(paths.memory, 'projects', 'p1', 'MEMORY.md'), 'en place\n')
+  writeFileSync(paths.secretKey, 'clé-en-place')
+  sqlite.close()
+  // La dernière entrée ne peut pas se copier : un dossier là où un fichier est attendu.
+  rmSync(join(done.dir, 'secrets', 'vapid.json'))
+  mkdirSync(join(done.dir, 'secrets', 'vapid.json'))
+
+  await assert.rejects(restoreBackup(paths, done.dir), /revenue à son état d'avant/)
+  assert.deepEqual(marks(paths.database), ['en place', 'sauvegardé'])
+  assert.equal(readFileSync(join(paths.memory, 'projects', 'p1', 'MEMORY.md'), 'utf8'), 'en place\n')
+  assert.equal(readFileSync(paths.secretKey, 'utf8'), 'clé-en-place')
+  assert.equal(readFileSync(paths.vapidKeys, 'utf8'), '{"publicKey":"a"}')
+  assert.deepEqual(readdirSync(join(paths.database, '..')).filter((n) => n.includes('restauration')), [])
+})
+
+test('un manifeste tronqué est refusé avant de toucher à l’instance', async (t) => {
+  const { paths, sqlite, backups } = await instance(t)
+  const done = await takeBackup(paths, backups, { keep: 3 })
+  sqlite.close()
+  const manifest = join(done.dir, 'manifest.json')
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').slice(0, 30))
+  await assert.rejects(restoreBackup(paths, done.dir), /manifest\.json est illisible/)
+
+  writeFileSync(manifest, '{"createdAt": "hier"}')
+  await assert.rejects(restoreBackup(paths, done.dir), /n'est pas un manifeste de sauvegarde/)
+  assert.equal(readFileSync(paths.secretKey, 'utf8'), 'clé-avant')
+})
+
+test('deux passages ne se marchent pas dessus, et un verrou abandonné se reprend', async (t) => {
+  const { paths, backups } = await instance(t)
+  const first = takeBackup(paths, backups, { keep: 3, now: new Date('2026-12-14T03:30:00Z') })
+  await assert.rejects(takeBackup(paths, backups, { keep: 3, now: new Date('2026-12-14T03:31:00Z') }), /déjà en cours/)
+  await first
+  assert.deepEqual(await listBackups(backups), ['2026-12-14T03-30-00Z'])
+  assert.ok(!existsSync(join(backups, '.lock')))
+
+  // Un passage tué en route : son pid n'existe plus.
+  const dead = { host: hostname(), pid: 2 ** 22 + 1, since: new Date().toISOString() }
+  writeFileSync(join(backups, '.lock'), JSON.stringify(dead))
+  await takeBackup(paths, backups, { keep: 3, now: new Date('2026-12-15T03:30:00Z') })
+  assert.equal((await listBackups(backups)).length, 2)
 })

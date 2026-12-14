@@ -1,10 +1,12 @@
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { chmod, copyFile, cp, mkdir, open, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, cp, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, join } from 'node:path'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
 import { createGzip } from 'node:zlib'
+import { z } from 'zod'
 import type { Paths } from '../config.js'
 import { CURRENT_VERSION } from '../update/version.js'
 
@@ -13,8 +15,9 @@ import { CURRENT_VERSION } from '../update/version.js'
  * rien ne régénère. Voir `docs/backup.md` et l'ADR 0005.
  *
  * Une sauvegarde est un dossier daté, `AAAA-MM-JJTHH-MM-SSZ`, qui n'apparaît sous ce nom
- * qu'une fois complet : il s'écrit sous `.partial` et se renomme à la fin. Un dossier
- * `.partial` est donc toujours un passage interrompu, que le suivant efface.
+ * qu'une fois complet : il s'écrit sous `.partial` et se renomme à la fin. Un passage
+ * tient le verrou `.lock` du dossier des sauvegardes du début à la fin : un dossier
+ * `.partial` trouvé verrou en main est donc toujours un passage interrompu, qu'on efface.
  *
  *   solera.db.gz        la base, prise par VACUUM INTO puis compressée
  *   memory/             la mémoire des agents
@@ -29,12 +32,46 @@ import { CURRENT_VERSION } from '../update/version.js'
 
 export type BackupPaths = Pick<Paths, 'database' | 'memory' | 'skillLibrary' | 'secretKey' | 'vapidKeys'>
 
-export interface BackupManifest {
-  createdAt: string
-  soleraVersion: string
+/** L'entrée de la base dans une sauvegarde : prise à part, par `VACUUM INTO` puis gzip. */
+export const DATABASE_ENTRY = 'solera.db.gz'
+
+/**
+ * Le reste de ce qu'une sauvegarde contient, la seule liste que la sauvegarde et la
+ * restauration parcourent : `entry` est son chemin dans la sauvegarde, `path` sa place
+ * dans l'instance. Ce qui manque à l'instance n'est pas sauvegardé, et ce qui manque à
+ * la sauvegarde n'est pas restauré.
+ */
+export const BACKUP_ENTRIES: readonly { entry: string; kind: 'dir' | 'secret'; path: (paths: BackupPaths) => string }[] = [
+  { entry: 'memory', kind: 'dir', path: (p) => p.memory },
+  { entry: 'skill-library', kind: 'dir', path: (p) => p.skillLibrary },
+  { entry: 'secrets/secret.key', kind: 'secret', path: (p) => p.secretKey },
+  { entry: 'secrets/vapid.json', kind: 'secret', path: (p) => p.vapidKeys },
+]
+
+const manifestSchema = z.object({
+  createdAt: z.string(),
+  soleraVersion: z.string(),
   /** Taille de la base avant compression, pour juger de la place qu'une restauration demande. */
-  databaseBytes: number
-  contents: string[]
+  databaseBytes: z.number(),
+  contents: z.array(z.string()),
+})
+
+export type BackupManifest = z.infer<typeof manifestSchema>
+
+/** Lit le `manifest.json` d'une sauvegarde, et dit en quoi il est illisible plutôt que de planter. */
+export async function readManifest(file: string): Promise<BackupManifest> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(await readFile(file, 'utf8'))
+  } catch (err) {
+    throw new Error(`${file} est illisible : ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const parsed = manifestSchema.safeParse(raw)
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')} ${issue.message}`)
+    throw new Error(`${file} n'est pas un manifeste de sauvegarde : ${issues.join(', ')}`)
+  }
+  return parsed.data
 }
 
 export interface BackupResult {
@@ -46,6 +83,9 @@ export interface BackupResult {
 
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/
 const PARTIAL = '.partial'
+const LOCK = '.lock'
+/** Au-delà, un verrou est tenu pour abandonné : un passage dure des minutes. */
+const LOCK_STALE_MS = 6 * 60 * 60 * 1000
 
 /** Le nom du dossier d'une sauvegarde, triable comme une chaîne. */
 export function backupStamp(at: Date): string {
@@ -76,6 +116,16 @@ export async function takeBackup(
   if (existsSync(dir)) throw new Error(`La sauvegarde ${dir} existe déjà.`)
 
   await mkdir(root, { recursive: true })
+  return withBackupLock(root, () => takeBackupLocked(paths, root, dir, now, options.keep))
+}
+
+async function takeBackupLocked(
+  paths: BackupPaths,
+  root: string,
+  dir: string,
+  now: Date,
+  keep: number,
+): Promise<BackupResult> {
   await removePartials(root)
   const partial = dir + PARTIAL
   // 0700 : le dossier porte la clé des secrets.
@@ -93,25 +143,21 @@ export async function takeBackup(
       pipeline(createReadStream(raw), createGzip({ level: 6 }), createWriteStream(`${raw}.gz`)),
     )
     await unlink(raw)
-    contents.push('solera.db.gz')
+    contents.push(DATABASE_ENTRY)
 
-    for (const [from, to] of [
-      [paths.memory, 'memory'],
-      [paths.skillLibrary, 'skill-library'],
-    ] as const) {
+    await mkdir(join(partial, 'secrets'), { mode: 0o700 })
+    for (const { entry, kind, path } of BACKUP_ENTRIES) {
+      const from = path(paths)
       if (!existsSync(from)) continue
-      await cp(from, join(partial, to), { recursive: true, preserveTimestamps: true })
-      contents.push(`${to}/`)
-    }
-
-    const secrets = join(partial, 'secrets')
-    await mkdir(secrets, { mode: 0o700 })
-    for (const file of [paths.secretKey, paths.vapidKeys]) {
-      if (!existsSync(file)) continue
-      const target = join(secrets, basename(file))
-      await copyFile(file, target)
-      await chmod(target, 0o600)
-      contents.push(`secrets/${basename(file)}`)
+      const target = join(partial, entry)
+      if (kind === 'dir') {
+        await cp(from, target, { recursive: true, preserveTimestamps: true })
+        contents.push(`${entry}/`)
+      } else {
+        await copyFile(from, target)
+        await chmod(target, 0o600)
+        contents.push(entry)
+      }
     }
 
     const manifest: BackupManifest = {
@@ -127,7 +173,7 @@ export async function takeBackup(
     throw err
   }
 
-  const pruned = await pruneBackups(root, options.keep)
+  const pruned = await pruneBackups(root, keep)
   return { dir, bytes: await sizeOf(dir), pruned }
 }
 
@@ -137,6 +183,71 @@ export async function pruneBackups(root: string, keep: number): Promise<string[]
   const stale = all.slice(0, Math.max(0, all.length - keep))
   for (const name of stale) await rm(join(root, name), { recursive: true, force: true })
   return stale
+}
+
+/**
+ * Tient le verrou `.lock` de `root` le temps de `work`. Sans lui, un `backup.js` lancé
+ * pendant le passage de la nuit effaçait son `.partial`, et l'autre échouait.
+ *
+ * Le verrou porte la machine et le pid qui le tiennent : celui d'un processus mort sur
+ * cette machine, ou pris il y a plus de six heures, est repris.
+ */
+export async function withBackupLock<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const file = join(root, LOCK)
+  const holder: LockHolder = { host: hostname(), pid: process.pid, since: new Date().toISOString() }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await writeFile(file, JSON.stringify(holder), { flag: 'wx' })
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) {
+        throw new Error(`Impossible de prendre le verrou ${file} : ${err instanceof Error ? err.message : String(err)}`)
+      }
+      const other = await readLock(file)
+      if (other && !isStale(other)) {
+        throw new Error(
+          `Une sauvegarde est déjà en cours dans ${root} (pid ${other.pid} sur ${other.host}, depuis ${other.since}).`,
+        )
+      }
+      await rm(file, { force: true })
+    }
+  }
+  try {
+    return await work()
+  } finally {
+    await rm(file, { force: true })
+  }
+}
+
+interface LockHolder {
+  host: string
+  pid: number
+  since: string
+}
+
+async function readLock(file: string): Promise<LockHolder | null> {
+  try {
+    const raw = JSON.parse(await readFile(file, 'utf8')) as Partial<LockHolder>
+    if (typeof raw.host === 'string' && typeof raw.pid === 'number' && typeof raw.since === 'string') {
+      return raw as LockHolder
+    }
+  } catch {
+    // Illisible : un verrou écrit à moitié, par un processus tué au milieu.
+  }
+  return null
+}
+
+function isStale(holder: LockHolder): boolean {
+  const since = Date.parse(holder.since)
+  // L'âge vaut aussi pour cette machine : un conteneur relancé reprend souvent le même pid.
+  if (Number.isNaN(since) || Date.now() - since > LOCK_STALE_MS) return true
+  if (holder.host !== hostname()) return false
+  try {
+    process.kill(holder.pid, 0)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH'
+  }
 }
 
 async function removePartials(root: string): Promise<void> {
@@ -163,7 +274,7 @@ async function sizeOf(path: string): Promise<number> {
  * 7,49 Go sur 7,52, une session ayant dû lancer `sync` en boucle pour s'en sortir.
  * Vider le seul fichier écrit suffit, sans toucher au reste de la machine.
  */
-async function flushingWhile<T>(file: string, work: Promise<T>): Promise<T> {
+export async function flushingWhile<T>(file: string, work: Promise<T>): Promise<T> {
   let flushing: Promise<void> = Promise.resolve()
   const timer = setInterval(() => {
     flushing = flushing.then(async () => {
