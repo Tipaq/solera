@@ -82,7 +82,7 @@ export function WorktreesBrowser({ project, statusOf, closedCards }: { project: 
     <div className="flex flex-col">
       <ListBar>
         <ListSearch value={query} onChange={setQuery} placeholder={t('worktreesBrowser.search')} />
-        <span className="flex flex-wrap gap-1">
+        <span className="flex shrink-0 gap-1">
           {filters.map((entry) => {
             const count = trees.filter(entry.test).length
             return (

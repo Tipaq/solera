@@ -37,7 +37,7 @@ export function HeaderBand({
   zone?: 'nav' | 'view' | 'panel'
   /**
    * `place` : la gouttière d'un lieu, 16 px puis 24 px dès `md`, celle de la rangée,
-   * de la barre d'outils et du contenu qui suivent (`PlaceBand`). `tight` : celle des
+   * de la barre d'outils et du contenu qui suivent (pages projet, carte, Bibliothèque). `tight` : celle des
    * bandes qui n'ont rien à aligner dessous — une conversation, un panneau.
    */
   gutter?: 'tight' | 'place'

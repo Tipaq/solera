@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { ArtifactListItemDto } from '@solera/protocol'
 import { Banner, ConfirmDialog, EmptyState, IconButton, Select } from '@solera/ui'
-import { PlaceBand } from '../components/places/PlaceBand'
 import { useParamWriter } from '../lib/address'
 import { NO_PROJECT_FILTER, useArtifacts, useDeleteArtifact } from '../lib/artifact-list'
 import { downloadArtifact } from '../lib/artifacts'
@@ -22,6 +21,9 @@ const ALL_PROJECTS = '*'
  * fil supprimé n'en retire aucun. C'est aussi d'ici qu'on les supprime — le contenu,
  * rangé une fois par empreinte, n'est libéré que lorsque le dernier artefact qui le lit
  * disparaît.
+ *
+ * Elle vit dans un onglet de la Bibliothèque, sous la bande de celle-ci : elle n'a pas la
+ * sienne (#473).
  */
 export function ArtifactsPage() {
   const t = useTranslate()
@@ -50,8 +52,7 @@ export function ArtifactsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PlaceBand icon={<Package size={16} className="text-ink-faint" />} title={t('artifacts.title')} />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 md:px-6">
         <Select
           label={t('artifacts.filter.label')}
           value={project ?? ALL_PROJECTS}

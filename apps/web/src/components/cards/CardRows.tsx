@@ -130,7 +130,8 @@ export function CardRows({ nodes, statusOf, statusLine }: { nodes: CardNode[]; s
             <span className={cx('truncate text-xs', status.tone)} title={status.title}>{status.text}</span>
           </span>
           <span className="hidden w-36 shrink-0 items-center gap-2 md:flex"><StackBar progress={node} className="flex-1" /><span className="text-[11px] tabular-nums text-ink-faint">{node.done}/{node.total}</span></span>
-          <span className="flex w-24 shrink-0 justify-end"><ActionLink action={status.action} tone={status.tone} /></span>
+          {/* `min-w-24` et non `w-24` : « Valider (terminée) » est plus large, et recouvrait l’avancement (#473). */}
+          <span className="flex min-w-24 shrink-0 justify-end"><ActionLink action={status.action} tone={status.tone} /></span>
           <CardRowMenu node={node} />
         </div>
         {isOpen ? node.children.map((child) => row(child, depth + 1)) : null}
