@@ -113,6 +113,11 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   la session. Une passerelle du serveur (`confined/egress/gateway.ts`), que le CLI vise
   comme son URL d'API, pose le vrai jeton vers le seul hôte d'API. Un compte que le
   masquage ne couvre pas, ou une passerelle qui ne démarre pas, refuse la session.
+  Codex (#678) lit sa clé dans l'`auth.json` de son home : une session masquée part
+  sur le home masqué du compte, dont l'`auth.json` ne porte qu'une sentinelle, propre
+  au compte et non à la session. Le home du compte, qui tient la vraie clé, n'est pas
+  monté. Seuls les comptes à clé d'API se masquent ; un compte connecté par ChatGPT
+  rafraîchit son jeton, et sa session est refusée.
   Dans le cluster (#737), le pod d'une session confinée ne reçoit de même que la
   sentinelle : sa passerelle est servie par le serveur, dans un autre pod, sur le port
   des agents que la NetworkPolicy lui ouvre déjà (`confined/egress/routes.ts`). Ce port

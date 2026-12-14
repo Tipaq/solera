@@ -92,6 +92,7 @@ import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import { readCredentialMasking } from '../settings/app-settings.js'
 import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
+import { CODEX_API_KEY_VARIABLE } from '../environments/confined/egress/masking.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
@@ -1267,9 +1268,23 @@ export class SessionManager {
         : `Le compte ${side.name} choisi pour cette session n'existe plus`
       missing(side.code, `${reason} : la session part sur le compte « ${account.label} ».`)
     }
+    // Confinée, jeton masqué (#678) : le home masqué du compte, et sa clé par la variable
+    // que le masquage remplace par la sentinelle. Un compte ChatGPT part sur son home, et
+    // la portée confinée le refuse : son jeton se rafraîchit.
+    const apiKey = config.agent === 'codex' && this.masksCodex(conversation) ? this.codexAccounts.homes.apiKey(account.id) : null
+    if (apiKey) {
+      const { home } = this.codexAccounts.homes.ensureMasked(account.id)
+      this.bringConversation(conversation, home)
+      return { CODEX_HOME: home, [CODEX_API_KEY_VARIABLE]: apiKey }
+    }
     const home = side.homes.ensure(account.id)
     this.bringConversation(conversation, home)
     return { [side.variable]: home }
+  }
+
+  /** La session part-elle confinée, le jeton de Codex masqué ? Relu à chaque lancement, comme le compte. */
+  private masksCodex(conversation: ConversationRow): boolean {
+    return isConfined(environmentOf(conversation)) && readCredentialMasking(this.db).codex
   }
 
   /** Le home du compte Codex ou Grok sur lequel la session partira, sur l'hôte ; rien pour un autre agent. */

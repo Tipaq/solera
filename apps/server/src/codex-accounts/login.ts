@@ -178,6 +178,7 @@ export class CodexLoginService {
     // de côté avant qu'il disparaisse, pour qu'un fil se reprenne encore sur un autre.
     this.homes.keepConversations(accountId, ownerId)
     await rm(this.homes.path(accountId), { recursive: true, force: true })
+    await rm(this.homes.masked(accountId), { recursive: true, force: true })
   }
 
   /** Ferme ce qui attend encore, au démarrage comme à l'arrêt : rien n'y survit. */

@@ -5,7 +5,8 @@ import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../..
 import { gitIdentityEnv } from '../../git/exec.js'
 import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
-import { claudeMaskedCredential } from './egress/masking.js'
+import { maskedSentinelOf } from '../../codex-accounts/homes.js'
+import { claudeMaskedCredential, CODEX_API_KEY_VARIABLE, codexMaskedCredential } from './egress/masking.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
 import { assertNoRunLaterLink } from './run-later.js'
@@ -72,6 +73,27 @@ function refuse(code: string, agent: AgentKind, message: string): never {
 }
 
 /**
+ * Le jeton masqué d'un compte Codex ou Grok, ou le refus. Codex : une clé d'API, que
+ * `accountEnv` passe avec le home masqué du compte, dont l'`auth.json` ne porte que la
+ * sentinelle (#678). Une connexion ChatGPT, qui rafraîchit son jeton, ne se masque pas.
+ * Grok : pas encore (#679).
+ */
+function maskedAccount(agent: 'codex' | 'grok', home: string, accountEnv: Record<string, string>) {
+  if (agent === 'grok') {
+    refuse('credential_masking_unsupported', agent, 'Credential masking is on for {agent}, and its accounts cannot be masked yet: the session is refused rather than run with its token in the clear.')
+  }
+  if (!accountEnv[CODEX_API_KEY_VARIABLE]) {
+    refuse('credential_masking_refreshing_account', agent, 'Credential masking is on for {agent}, and this account signs in with ChatGPT, whose token refreshes and cannot be masked: the session is refused rather than run with its token in the clear.')
+  }
+  const sentinel = maskedSentinelOf(home)
+  if (!sentinel) {
+    const detail = `the masked home ${home} holds no sentinel`
+    throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, detail, { code: 'credential_masking_failed', params: { detail } })
+  }
+  return codexMaskedCredential(sentinel)
+}
+
+/**
  * Ce qu'une session confinée voit de l'hôte, selon son agent. Lève quand elle ne peut
  * pas tourner confinée : elle ne retombe jamais sur la connexion du CLI de l'hôte, qui
  * vit dans un dossier personnel que le confinement cache.
@@ -80,11 +102,13 @@ function refuse(code: string, agent: AgentKind, message: string): never {
  *   montés depuis l'hôte, survivent au home privé (la reprise et la resynchronisation
  *   les lisent là) ; les consignes et les skills de l'utilisateur sont lisibles.
  * - Codex et Grok : le home du compte, monté en écriture (le CLI y rafraîchit sa
- *   connexion et y écrit ses fils), et lui seul (#139).
+ *   connexion et y écrit ses fils), et lui seul (#139) ; jeton masqué, le home masqué
+ *   du compte Codex, sans la vraie clé (#678).
  * - OpenCode : pas encore de compte isolé, donc pas de confinement.
  *
- * Masquage actif (D12, #423) : le jeton de Claude passe par une passerelle, et un CLI
- * dont le compte ne se masque pas encore est refusé, jamais lancé avec son jeton.
+ * Masquage actif (D12, #423) : le jeton de Claude et la clé d'API de Codex passent par
+ * une passerelle, et un compte qui ne se masque pas (une connexion ChatGPT, Grok) est
+ * refusé, jamais lancé avec son jeton.
  */
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
@@ -121,11 +145,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     if (!home) {
       refuse('confinement_account_required', agent, 'A confined session needs one of your Solera accounts, not the CLI login.')
     }
-    // Le home du compte tient un `auth.json` que le CLI rafraîchit : rien encore pour
-    // le remplacer par une sentinelle (#678, #679).
-    if (input.masking) {
-      refuse('credential_masking_unsupported', agent, 'Credential masking is on for {agent}, and its accounts cannot be masked yet: the session is refused rather than run with its token in the clear.')
-    }
+    if (input.masking) masked.push(maskedAccount(agent, home, accountEnv))
     writable.push(home)
   }
   return {

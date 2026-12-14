@@ -12,6 +12,7 @@ import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
 import { claudeMaskedCredential, codexMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
+import { CodexAccountHomes } from '../src/codex-accounts/homes.js'
 import { linuxBackend, probeLinux, serverSocat } from '../src/environments/confined/srt.js'
 import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
@@ -207,7 +208,7 @@ test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeto
   assert.equal(env.U, undefined)
 })
 
-test('portée de session : Claude masqué par sa passerelle, Codex et Grok refusés tant que leurs comptes ne se masquent pas', async (t) => {
+test('portée de session : Claude et Codex masqués par leur passerelle, un compte ChatGPT et Grok refusés', async (t) => {
   const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-test-')))
   t.after(() => rm(base, { recursive: true, force: true }))
   execFileSync('git', ['init', '-q', base])
@@ -221,9 +222,22 @@ test('portée de session : Claude masqué par sa passerelle, Codex et Grok refus
   ])
   assert.equal(sessionScope({ ...input, agent: 'claude', accountEnv: { CLAUDE_CODE_OAUTH_TOKEN: REAL } }).masked, undefined)
 
-  const refused = (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === 'credential_masking_unsupported'
-  assert.throws(() => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' }, masking: true }), refused)
-  assert.throws(() => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }), refused)
+  // Codex : le home masqué, sa sentinelle, et la clé par la variable de Solera (#678).
+  const homes = new CodexAccountHomes(join(base, 'codex-accounts'))
+  const { home, sentinel } = homes.ensureMasked('compte')
+  const codex = sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: home, SOLERA_CODEX_API_KEY: 'sk-proj-cle' }, masking: true })
+  assert.deepEqual(codex.masked, [codexMaskedCredential(sentinel)])
+  assert.ok(codex.writable.includes(home))
+
+  const refused = (code: string) => (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === code
+  // Sans clé : un compte ChatGPT, dont le jeton se rafraîchit.
+  assert.throws(() => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' }, masking: true }), refused('credential_masking_refreshing_account'))
+  // Une clé sans home masqué qui porte la sentinelle : refusé plutôt que lancé.
+  assert.throws(
+    () => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c', SOLERA_CODEX_API_KEY: 'k' }, masking: true }),
+    refused('credential_masking_failed'),
+  )
+  assert.throws(() => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }), refused('credential_masking_unsupported'))
   assert.ok(sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' } }).writable.includes('/data/c'))
 })
 
