@@ -51,10 +51,12 @@ conversation, qui reprend sa session (elles vivent dans la base d'opencode).
 
 Sauf les serveurs MCP : leurs en-têtes et leur environnement portent des jetons, et
 l'environnement d'un process se lit dans `/proc/<pid>/environ` par tout process du même
-uid (#708). `OpencodeServer` les envoie un par un par `POST /mcp` une fois le serveur en
-écoute, en mémoire seulement. `POST /instance/dispose` les oublie : ils sont renvoyés
-après chaque rechargement. Un serveur refusé passe en `failed` dans l'inventaire, avec
-la raison, sans emporter les autres ni la session. Changer de serveurs relance toujours
+uid (#708). `OpencodeServer` les envoie en parallèle par `POST /mcp` une fois le serveur
+en écoute, en mémoire seulement. `POST /instance/dispose` les oublie : ils sont renvoyés
+après chaque rechargement. Un serveur injoignable passe en `failed` dans l'inventaire,
+avec la raison, sans emporter les autres ni la session : opencode accepte l'envoi et
+rend l'échec dans `GET /mcp` (sondé sur la 1.19.3). Un envoi qu'il refuse en HTTP est
+joint à l'inventaire de la même façon. Changer de serveurs relance toujours
 le serveur de la conversation.
 
 Modèle (`fournisseur/modèle`), variante et agent primaire partent avec chaque message et
@@ -136,6 +138,14 @@ La sonde manuelle `pnpm --filter @solera/server opencode:probe` fait un vrai tou
 l'opencode installé, avec le modèle gratuit `opencode/big-pickle`. Elle laisse une
 session dans la base d'opencode et affiche son identifiant, à supprimer avec
 `opencode session delete <id>`.
+
+La sonde manuelle `pnpm --filter @solera/server opencode:mcp-probe` vérifie les
+serveurs MCP envoyés par `POST /mcp` (#722) : l'outil d'un serveur HTTP à jeton est
+appelé au premier tour d'une session neuve, après un rechargement de l'instance et au
+premier tour d'une session reprise ; un serveur injoignable est en `failed` ; aucun
+process `opencode serve` ne porte de `solera_mcp_` dans `/proc/<pid>/environ`. Elle
+supprime sa session à la fin. `OPENCODE_BIN` désigne un autre binaire que
+`~/.opencode/bin/opencode`.
 
 Pour mettre à jour l'API : lancer `pnpm opencode:types`, relire le diff, corriger
 `packages/opencode-bindings/src/index.ts` si un schéma a bougé, puis relancer la sonde.
