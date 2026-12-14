@@ -18,7 +18,15 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { AGENTS_MOUNT, ContainerAgents, linuxPackage } from '../src/environments/devcontainer/agents.js'
-import { Devcontainers, parseEnv, targetArch, unreachableAdvice } from '../src/environments/devcontainer/containers.js'
+import {
+  accountDirs,
+  Devcontainers,
+  parseEnv,
+  targetArch,
+  unmounted,
+  unreachableAdvice,
+  type ContainerAccounts,
+} from '../src/environments/devcontainer/containers.js'
 import { DevcontainerEnvironment, type RunningContainer } from '../src/environments/devcontainer/environment.js'
 import {
   assertDevcontainerJson,
@@ -29,6 +37,8 @@ import {
 } from '../src/environments/devcontainer/managed.js'
 import { DevcontainerTools, hostAddressOf, parseUpResult } from '../src/environments/devcontainer/tools.js'
 import { Environments } from '../src/environments/environments.js'
+
+const NO_ACCOUNTS: ContainerAccounts = { usersOf: () => [], accountHomesOf: () => [] }
 
 async function tempDir(t: TestContext, prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix))
@@ -294,7 +304,7 @@ test("le dev container n'est proposé qu'à un projet qui a un devcontainer.json
   const workspace = join(dir, 'workspace')
   await mkdir(workspace)
   db.insert(projects).values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
-  const environments = new Environments(db, new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths))
+  const environments = new Environments(db, new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS))
 
   assert.equal(environments.hasDevcontainer('p'), false)
   assert.equal(environments.choices('p').some((choice) => choice.where === 'devcontainer'), false)
@@ -327,7 +337,7 @@ async function projectDatabase(t: TestContext) {
 
 test('un projet sans .devcontainer a le dev container que Solera lui garde, et celui du dépôt prévaut', async (t) => {
   const { dir, db, workspace } = await projectDatabase(t)
-  const devcontainers = new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths)
+  const devcontainers = new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS)
   const environments = new Environments(db, devcontainers)
   const project = { id: 'p', workspacePath: workspace }
 
@@ -416,4 +426,42 @@ test('les réglages du projet créent, lisent et retirent le devcontainer.json g
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   assert.equal((await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>().repository, join('.devcontainer', 'devcontainer.json'))
+})
+
+test("un dev container ne monte ni le home ni les comptes Codex et Grok d'un autre utilisateur (#705)", () => {
+  const paths = { containerHomes: '/data/container-homes' }
+  const homes: Record<string, string[]> = {
+    alice: ['/data/codex-accounts/a1', '/data/grok-accounts/a2'],
+    bob: ['/data/codex-accounts/b1', '/data/grok-accounts/b2'],
+    carol: ['/data/codex-accounts/c1'],
+  }
+  // Bob a ses comptes sur ce serveur, mais aucune session dans ce projet.
+  const accounts: ContainerAccounts = {
+    usersOf: (projectId) => (projectId === 'p1' ? ['alice'] : ['bob']),
+    accountHomesOf: (userId) => homes[userId] ?? [],
+  }
+  const dirs = accountDirs(paths, accounts, 'p1', 'carol')
+  assert.deepEqual(dirs.sort(), [
+    '/data/codex-accounts/a1',
+    '/data/codex-accounts/c1',
+    '/data/container-homes/alice',
+    '/data/container-homes/carol',
+    '/data/grok-accounts/a2',
+  ])
+  assert.ok(!dirs.some((dir) => ['/data/container-homes/bob', ...homes.bob!].includes(dir)), 'rien de Bob')
+  // Pas de racine entière, ni de nom qui sortirait du dossier des homes.
+  assert.ok(!dirs.includes('/data/container-homes') && !dirs.includes('/data/codex-accounts'))
+  assert.deepEqual(accountDirs(paths, { ...accounts, usersOf: () => ['../x', 'alice'] }, 'p1', undefined), [
+    '/data/container-homes/alice',
+    ...homes.alice!,
+  ])
+})
+
+test("une session refuse un dev container qui ne monte pas son home ou celui de son compte : il date d'avant elle", () => {
+  const targets = new Set(['/data/container-homes/alice', '/data/codex-accounts/a1'])
+  assert.deepEqual(unmounted(targets, ['/data/container-homes/alice', '/data/codex-accounts/a1']), [])
+  assert.deepEqual(unmounted(targets, ['/data/container-homes/carol']), ['/data/container-homes/carol'])
+  assert.deepEqual(unmounted(targets, ['/data/codex-accounts/a3']), ['/data/codex-accounts/a3'])
+  // Un conteneur d'avant #705, qui montait toute la racine, se reconstruit.
+  assert.deepEqual(unmounted(new Set(['/data/container-homes']), ['/data/container-homes/alice']), ['/data/container-homes/alice'])
 })

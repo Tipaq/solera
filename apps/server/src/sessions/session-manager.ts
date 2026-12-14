@@ -278,7 +278,14 @@ export class SessionManager {
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
     const pods = PodEnvironments.inCluster(config.paths, config.server, (projectId) => podUsersOf(db, projectId))
-    this.environments = new Environments(db, new Devcontainers(config.paths, config.server), nativeConfinement, pods)
+    const accounts = {
+      usersOf: (projectId: string) => podUsersOf(db, projectId),
+      accountHomesOf: (userId: string) => [
+        ...codexAccounts.store.list(userId).map((account) => codexAccounts.homes.path(account.id)),
+        ...grokAccounts.store.list(userId).map((account) => grokAccounts.homes.path(account.id)),
+      ],
+    }
+    this.environments = new Environments(db, new Devcontainers(config.paths, accounts, config.server), nativeConfinement, pods)
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
       (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
@@ -1063,6 +1070,14 @@ export class SessionManager {
     return { [side.variable]: home }
   }
 
+  /** Le home du compte Codex ou Grok sur lequel la session partira, sur l'hôte ; rien pour un autre agent. */
+  private accountHomeOf(conversation: ConversationRow, config: AgentConfig): string | undefined {
+    if (config.agent !== 'codex' && config.agent !== 'grok') return undefined
+    const account = this.soleraAccount(conversation.userId, config.agent, config.account).account
+    if (!account) return undefined
+    return (config.agent === 'codex' ? this.codexAccounts : this.grokAccounts).homes.path(account.id)
+  }
+
   /**
    * Le compte Codex ou Grok sur lequel une session part : celui que la conversation
    * désigne s'il est connecté, sinon le premier compte connecté de l'utilisateur.
@@ -1664,6 +1679,7 @@ export class SessionManager {
         cwd: this.resolveCwd(conversation),
         onLog: notices.onLog,
         userId: conversation.userId,
+        accountHome: this.accountHomeOf(conversation, config),
       })
       notices.ready()
     } catch (err) {

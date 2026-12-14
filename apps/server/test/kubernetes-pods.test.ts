@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { mountedHomes, PodEnvironments, podReady, type PodObject } from '../src/environments/kubernetes/pods.js'
+import { mountedHomes, PodEnvironments, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
 import {
   githubRepositoryOf,
@@ -306,6 +306,18 @@ test('un exec dont le signal est déjà annulé ne lance rien', async () => {
 })
 
 /** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
+/** Les réglages des pods d'un serveur de test, ceux que `podSettingsOf` donnerait. */
+const POD_SETTINGS: PodSettings = {
+  namespace: 'solera-envs',
+  soleraUrl: 'http://solera.solera.svc:7517',
+  workspaceDir: '/home/node/workspace',
+  workspaceClaim: 'solera-workspace',
+  dataClaim: 'solera-data',
+  memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
+  previewTag: null,
+  hostImage: null,
+}
+
 function servicePods(data: string, pod: () => PodObject | null = () => null) {
   const calls: string[] = []
   const api = {
@@ -316,17 +328,9 @@ function servicePods(data: string, pod: () => PodObject | null = () => null) {
   } as unknown as KubeApi
   const pods = new PodEnvironments(
     api,
-    {
-      namespace: 'solera-envs',
-      soleraUrl: 'http://solera.solera.svc:7517',
-      workspaceDir: '/home/node/workspace',
-      workspaceClaim: 'solera-workspace',
-      dataClaim: 'solera-data',
-      memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
-      previewTag: null,
-      hostImage: null,
-    },
+    POD_SETTINGS,
     { data, containerAgents: join(data, 'container-agents') } as Paths,
+    () => [],
   )
   pods.deleteTimeoutMs = 0
   const volume = join(data, 'service-data', 'p1', 'pgdata')
@@ -405,16 +409,7 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
     } as unknown as KubeApi
     const pods = new PodEnvironments(
       api,
-      {
-        namespace: 'solera-envs',
-        soleraUrl: 'http://solera.solera.svc:7517',
-        workspaceDir,
-        workspaceClaim: 'solera-workspace',
-        dataClaim: 'solera-data',
-        memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
-        previewTag: null,
-        hostImage: null,
-      },
+      { ...POD_SETTINGS, workspaceDir },
       {
         data,
         containerAgents: join(data, 'container-agents'),

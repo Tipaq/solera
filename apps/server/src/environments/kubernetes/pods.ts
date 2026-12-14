@@ -185,7 +185,7 @@ export class PodEnvironments implements ProjectContainers {
      * Les utilisateurs des sessions non confinées d'un projet dans son dev container : les
      * seuls dont son pod monte le home de CLI, avec celui qui le démarre (#398).
      */
-    private readonly usersOf: (projectId: string) => string[] = () => [],
+    private readonly usersOf: (projectId: string) => string[],
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
