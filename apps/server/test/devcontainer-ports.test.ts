@@ -135,6 +135,29 @@ test("un port qui écoute dans le conteneur est servi sur l'hôte, sous un autre
   )
 })
 
+test("une connexion relayée garde le conteneur en usage tant qu'elle reste ouverte (#744)", async (t) => {
+  const fake = await fakeContainer(t)
+  const port = await httpServer(t, 'aperçu')
+  await fake.listen([procLine(`0100007F:${hex(port)}`, '0A')])
+  const forwarder = new PortForwarder('c0ffee', fake.docker, portsConfigOf({}), { pollMs: 60_000 })
+  t.after(() => forwarder.close())
+  await forwarder.start()
+  assert.equal(forwarder.inUse(), false)
+  assert.equal(forwarder.usedAt(), null)
+
+  const hostPort = forwarder.list()[0]!.hostPort!
+  const socket = connect(hostPort, '127.0.0.1')
+  await new Promise((resolve, reject) => socket.once('connect', resolve).once('error', reject))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(forwarder.inUse(), true)
+
+  const closed = Date.now()
+  socket.destroy()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(forwarder.inUse(), false)
+  assert.ok(forwarder.usedAt()! >= closed)
+})
+
 test('un port déclaré est servi avant d’écouter ; requireLocalPort le laisse en erreur plutôt que de changer son numéro', async (t) => {
   const fake = await fakeContainer(t)
   const taken = await httpServer(t, 'hôte')

@@ -308,7 +308,7 @@ export class SessionManager {
     let sealed: { ca: SealedCa; trust: TrustFiles } | null = null
     this.environments = new Environments(
       db,
-      new Devcontainers(config.paths, accounts, config.server),
+      new Devcontainers(config.paths, accounts, config.server, config.devcontainers?.idleMinutes ?? 0),
       nativeConfinement,
       pods,
       currentOs(),

@@ -25,7 +25,7 @@ import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
 import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject, type SealedPodNetwork } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
-import { IdleStops, idleMinutesOf } from './idle.js'
+import { IdleStops, idleMinutesOf } from '../idle.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,

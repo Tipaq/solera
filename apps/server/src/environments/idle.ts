@@ -1,4 +1,7 @@
-/** Le délai sans usage après lequel un pod de projet s'arrête, faute de réglage du chart (#741). */
+/**
+ * Le délai sans usage après lequel le conteneur d'un projet s'arrête, faute de réglage :
+ * du chart pour un pod (#741), de `config.toml` pour un dev container Docker (#744).
+ */
 export const DEFAULT_IDLE_MINUTES = 30
 
 /**
@@ -12,12 +15,13 @@ export function idleMinutesOf(value: string | undefined): number {
 }
 
 /**
- * Le compte de l'inactivité des pods de projet (#741), par projet : depuis quand rien ne
- * s'en sert, quand il s'arrêtera, et quand il s'est arrêté faute d'usage. Ne sait rien de
- * ce qu'est un usage : `PodEnvironments` le relève et le lui dit.
+ * Le compte de l'inactivité des conteneurs de projet, pods (#741) et dev containers
+ * Docker (#744), par projet : depuis quand rien ne s'en sert, quand il s'arrêtera, et
+ * quand il s'est arrêté faute d'usage. Ne sait rien de ce qu'est un usage : le moteur
+ * (`PodEnvironments`, `Devcontainers`) le relève et le lui dit.
  *
- * Un pod vu pour la première fois (un serveur redémarré qui retrouve les siens) part
- * d'un délai entier : son dernier usage est inconnu.
+ * Un conteneur vu pour la première fois (un serveur redémarré qui retrouve les siens)
+ * part d'un délai entier : son dernier usage est inconnu.
  */
 export class IdleStops {
   private readonly lastActive = new Map<string, number>()
@@ -33,13 +37,13 @@ export class IdleStops {
     return this.delayMs > 0
   }
 
-  /** Un usage du pod du projet, maintenant ou à `at` : son délai repart, et il n'est plus « arrêté ». */
+  /** Un usage du conteneur du projet, maintenant ou à `at` : son délai repart, et il n'est plus « arrêté ». */
   touch(projectId: string, at = this.now()): void {
     if ((this.lastActive.get(projectId) ?? -Infinity) < at) this.lastActive.set(projectId, at)
     this.stopped.delete(projectId)
   }
 
-  /** Un relevé du pod du projet, qui tourne, occupé ou non. Rend vrai quand son délai est écoulé. */
+  /** Un relevé du conteneur du projet, qui tourne, occupé ou non. Rend vrai quand son délai est écoulé. */
   observe(projectId: string, busy: boolean): boolean {
     if (!this.enabled) return false
     const now = this.now()
@@ -51,30 +55,30 @@ export class IdleStops {
     return now - last >= this.delayMs
   }
 
-  /** Le délai du pod du projet est-il écoulé, sans rien relever ? Un usage arrivé depuis le relevé le repousse. */
+  /** Le délai du conteneur du projet est-il écoulé, sans rien relever ? Un usage arrivé depuis le relevé le repousse. */
   due(projectId: string): boolean {
     const last = this.lastActive.get(projectId)
     return this.enabled && last !== undefined && this.now() - last >= this.delayMs
   }
 
-  /** Quand le pod s'arrêtera si rien ne s'en sert d'ici là ; null sans délai, ou avant son premier relevé. */
+  /** Quand le conteneur s'arrêtera si rien ne s'en sert d'ici là ; null sans délai, ou avant son premier relevé. */
   stopsAt(projectId: string): number | null {
     const last = this.lastActive.get(projectId)
     return this.enabled && last !== undefined ? last + this.delayMs : null
   }
 
-  /** Le pod du projet vient d'être arrêté faute d'usage. */
+  /** Le conteneur du projet vient d'être arrêté faute d'usage. */
   markStopped(projectId: string): void {
     this.lastActive.delete(projectId)
     this.stopped.set(projectId, this.now())
   }
 
-  /** Quand le pod du projet a été arrêté faute d'usage ; null s'il ne l'a pas été depuis son dernier usage. */
+  /** Quand le conteneur du projet a été arrêté faute d'usage ; null s'il ne l'a pas été depuis son dernier usage. */
   stoppedAt(projectId: string): number | null {
     return this.stopped.get(projectId) ?? null
   }
 
-  /** Les projets dont le pod n'est plus là : leur dernier usage ne compte plus. Les arrêts restent dits. */
+  /** Les projets dont le conteneur n'est plus là : leur dernier usage ne compte plus. Les arrêts restent dits. */
   keepOnly(projectIds: ReadonlySet<string>): void {
     for (const projectId of this.lastActive.keys()) if (!projectIds.has(projectId)) this.lastActive.delete(projectId)
   }

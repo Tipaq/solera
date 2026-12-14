@@ -15,6 +15,7 @@ import { ConfinedEnvironment } from '../environments/confined/confined.js'
 import type { Devcontainers } from '../environments/devcontainer/containers.js'
 import { DevcontainerEnvironment } from '../environments/devcontainer/environment.js'
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
+import { vscodeIn } from '../environments/devcontainer/running.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { devStatus, FAILING, isConfinedPod, podReady, projectOfPod, servicesOfPod, servicesTrouble, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
@@ -209,15 +210,6 @@ export function podState(
 /** Les ports en écoute d'un espace réseau, d'après ses tables `/proc/net/tcp*` mises bout à bout. */
 export function listeningPorts(tables: string): number[] {
   return [...new Set(listeningSockets(tables).values())].sort((a, b) => a - b)
-}
-
-/**
- * Un serveur de VS Code tourne-t-il parmi ces lignes de commande ? Dans le home
- * (`~/.vscode-server`) ou dans le volume de l'extension Dev Containers
- * (`/vscode/vscode-server`), sans point.
- */
-export function vscodeIn(commandLines: string): boolean {
-  return /vscode-server|\.vscode-remote|cursor-server/.test(commandLines)
 }
 
 /**
@@ -431,12 +423,21 @@ export class EnvironmentInventory {
         containerIds: main ? [main.id, ...companions.map((container) => container.id)] : [],
         pids: [],
         owner: null,
+        // Arrêté faute d'usage, il le dit (#744).
+        idleStoppedAt: state === 'stopped' ? devcontainers.idleStatus(project.id).stoppedAt : null,
       }
       entries.push(entry)
       if (main?.state === 'running' && docker) running.push({ entry, id: main.id })
     }
+    const projectEntries = running.filter(({ entry }) => entry.kind === 'devcontainer').map(({ entry }) => entry)
     entries.push(...this.ephemeralContainers(listed, sessions, terminals, running))
     if (docker && running.length > 0) await this.measure(docker, running, listed)
+    // Le compte à rebours ne se montre que lorsque rien ne s'en sert, VS Code compris.
+    for (const entry of projectEntries) {
+      if (entry.conversationIds.length === 0 && entry.terminals.length === 0 && !entry.vscodeAttached) {
+        entry.idleStopsAt = devcontainers.idleStatus(entry.projectId!).stopsAt
+      }
+    }
     return entries
   }
 
