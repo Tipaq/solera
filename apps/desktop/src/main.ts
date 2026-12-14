@@ -6,12 +6,14 @@ import { loginShellEnv, pathKey } from './shell-env'
 import { text } from './texts'
 import { setupUpdates } from './updates'
 import { setupWindowChrome, windowChromeOptions } from './window-chrome'
+import { prepareWslServer, statusWindow, type Status } from './wsl-setup'
 
 /**
  * Processus principal de l'application de bureau.
  *
- * Il lance le serveur de Solera, celui des releases, avec le Node embarqué ; pose en
- * cookie la session que ce serveur lui remet, sous le nom qu'il lui donne ; et montre dans une fenêtre l'interface
+ * Il lance le serveur de Solera, celui des releases : avec le Node embarqué sous macOS et
+ * Linux, dans WSL2 sous Windows (`wsl-setup.ts`). Il pose en cookie la session que ce
+ * serveur lui remet, sous le nom qu'il lui donne, et montre dans une fenêtre l'interface
  * qu'il sert. Tout le reste est l'application web, la même que sur une instance
  * hébergée, qui adapte ses écrans au profil `desktop` que le serveur lui annonce.
  */
@@ -26,22 +28,25 @@ let server: RunningServer | null = null
 let origin = ''
 let quitting = false
 /** De quoi relancer le serveur : après une panne, ou une mise à jour qui n'a pas pu partir. */
-let launchSettings: { env: NodeJS.ProcessEnv; port: number } | null = null
+let startServerProcess: (() => RunningServer) | null = null
+/** Sous Windows, ce que fait l'app pendant qu'elle prépare le serveur dans WSL. */
+let status: Status | null = null
 
 // Un profil jetable pour le contrôle de lancement (scripts/desktop-ui-check.mjs), qui ne
 // touche ni aux projets ni aux réglages de l'utilisateur. Avant toute lecture du chemin.
-// Sous Windows, dans AppData\Local plutôt que Roaming : la base peut peser des gigaoctets,
-// et un profil itinérant la recopierait à chaque ouverture de session.
+// Sous Windows, dans AppData\Local plutôt que Roaming : la base d'avant WSL2 y est restée,
+// et un profil itinérant recopierait le journal à chaque ouverture de session.
 if (process.env.SOLERA_DESKTOP_USER_DATA) app.setPath('userData', process.env.SOLERA_DESKTOP_USER_DATA)
 else if (process.platform === 'win32' && process.env.LOCALAPPDATA) app.setPath('userData', join(process.env.LOCALAPPDATA, 'Solera'))
 const userData = app.getPath('userData')
 const logFile = join(userData, 'logs', 'server.log')
 
 // Empaquetée, l'app trouve le serveur et Node dans ses ressources ; lancée depuis le
-// dépôt, dans `stage/`, que remplit `scripts/desktop-stage.mjs`.
+// dépôt, dans `stage/`, que remplit `scripts/desktop-stage.mjs`. Sous Windows, ses
+// ressources ne portent que les scripts lancés dans WSL (`wsl/`).
 const resources = app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'stage')
-const node =
-  process.platform === 'win32' ? join(resources, 'node', 'node.exe') : join(resources, 'node', 'bin', 'node')
+const wslScripts = app.isPackaged ? join(process.resourcesPath, 'wsl') : join(__dirname, '..', 'wsl')
+const node = join(resources, 'node', 'bin', 'node')
 
 // Une seule instance : deux serveurs sur la même base se disputeraient le planificateur et
 // la synchro du board, et le second ouvrirait sa page sur un autre port, donc sans les
@@ -63,26 +68,54 @@ if (!app.requestSingleInstanceLock()) {
 
 async function boot(): Promise<void> {
   setupWindowChrome(isAppUrl)
-  const env = await loginShellEnv(node, posixLocale(app.getSystemLocale()))
-  // Node et npm embarqués en dernier recours : ceux que l'utilisateur maintient passent
-  // devant, mais Solera peut installer un CLI et le lancer sur un poste qui n'a rien.
-  const key = pathKey(env)
-  env[key] = [env[key], dirname(node)].filter(Boolean).join(delimiter)
+  const lang = posixLocale(app.getSystemLocale())
   const port = await stablePort(join(userData, 'desktop.json'))
+  const start = process.platform === 'win32' ? await prepareWsl(port, lang) : await prepareNative(port, lang)
+  if (!start) {
+    quitting = true
+    app.quit()
+    return
+  }
+  startServerProcess = start
 
-  launchSettings = { env, port }
-
-  await launch(launchSettings)
+  await launch(start)
   setupUpdates({
     userData,
     logDir: dirname(logFile),
     isAppUrl,
     stopServer,
     restartServer: async () => {
-      if (launchSettings) await relaunchServer(launchSettings)
+      if (startServerProcess) await relaunchServer(startServerProcess)
     },
   })
   openWindow()
+  status?.close()
+  status = null
+}
+
+async function prepareNative(port: number, lang: string): Promise<() => RunningServer> {
+  const env = await loginShellEnv(node, lang)
+  // Node et npm embarqués en dernier recours : ceux que l'utilisateur maintient passent
+  // devant, mais Solera peut installer un CLI et le lancer sur un poste qui n'a rien.
+  const key = pathKey(env)
+  env[key] = [env[key], dirname(node)].filter(Boolean).join(delimiter)
+  return () =>
+    startServer({
+      node,
+      runtime: join(resources, 'solera'),
+      dataDir: join(userData, 'data'),
+      configFile: join(userData, 'config.toml'),
+      logFile,
+      port,
+      env,
+    })
+}
+
+/** Le serveur dans WSL2 ; null quand WSL2 manque, ce que l'app a expliqué avant de quitter. */
+async function prepareWsl(port: number, lang: string): Promise<(() => RunningServer) | null> {
+  status = statusWindow(BACKGROUND)
+  status.show(text('wslStarting'))
+  return prepareWslServer({ userData, logFile, scripts: wslScripts, port, lang, status })
 }
 
 /**
@@ -95,16 +128,8 @@ function posixLocale(tag: string): string {
   return language && region ? `${language}_${region}.UTF-8` : 'en_US.UTF-8'
 }
 
-async function launch({ env, port }: { env: NodeJS.ProcessEnv; port: number }): Promise<void> {
-  const started = startServer({
-    node,
-    runtime: join(resources, 'solera'),
-    dataDir: join(userData, 'data'),
-    configFile: join(userData, 'config.toml'),
-    logFile,
-    port,
-    env,
-  })
+async function launch(start: () => RunningServer): Promise<void> {
+  const started = start()
   server = started
   const handshake = await started.ready
   origin = handshake.origin
@@ -120,12 +145,12 @@ async function launch({ env, port }: { env: NodeJS.ProcessEnv; port: number }): 
   started.onExit((code) => {
     if (quitting || server !== started) return
     server = null
-    void stopped(code, { env, port })
+    void stopped(code, start)
   })
 }
 
 /** Le serveur est tombé en cours de route : le dire, et proposer de le relancer. */
-async function stopped(code: number | null, settings: { env: NodeJS.ProcessEnv; port: number }): Promise<void> {
+async function stopped(code: number | null, start: () => RunningServer): Promise<void> {
   const { response } = await dialog.showMessageBox({
     type: 'error',
     message: text('stopped'),
@@ -138,12 +163,12 @@ async function stopped(code: number | null, settings: { env: NodeJS.ProcessEnv; 
     app.quit()
     return
   }
-  await relaunchServer(settings)
+  await relaunchServer(start)
 }
 
-async function relaunchServer(settings: { env: NodeJS.ProcessEnv; port: number }): Promise<void> {
+async function relaunchServer(start: () => RunningServer): Promise<void> {
   try {
-    await launch(settings)
+    await launch(start)
     for (const win of BrowserWindow.getAllWindows()) win.reload()
   } catch (err) {
     fatal(err)

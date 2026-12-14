@@ -31,6 +31,9 @@ const COMMON_BIN_DIRS = [
  * comme un terminal, d'afficher le sien. C'est le Node embarqué qui l'écrit, en JSON :
  * la sortie ne dépend ni du shell (zsh, bash, fish) ni des valeurs sur plusieurs lignes.
  *
+ * macOS et Linux : sous Windows, le serveur tourne dans WSL2, et son lanceur y passe par
+ * le shell de connexion de la distribution (`wsl/install.sh`).
+ *
  * `lang` sert quand aucune locale n'est posée, ce qui est la règle pour une app lancée
  * depuis le Finder : sans elle, zsh affiche les accents en séquences d'octets.
  */
@@ -38,7 +41,7 @@ export async function loginShellEnv(node: string, lang: string): Promise<NodeJS.
   const base = withoutLauncherVars(process.env)
   let env: NodeJS.ProcessEnv
   try {
-    env = process.platform === 'win32' ? base : await askLoginShell(node, base)
+    env = await askLoginShell(node, base)
   } catch {
     env = { ...base, PATH: [base.PATH, ...COMMON_BIN_DIRS].filter(Boolean).join(delimiter) }
   }

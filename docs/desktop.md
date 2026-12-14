@@ -2,8 +2,9 @@
 
 Solera Desktop is the edition for your workstation: an app for macOS (Apple Silicon),
 Windows (x64) and Linux (x64 and arm64). It bundles the server of the release and its own Node,
-starts them when you open it, and shows the interface in its own window. There is no
-server to set up, no account to create and no password.
+starts them when you open it, and shows the interface in its own window. On Windows, the
+server runs inside WSL 2 instead, as VS Code does in WSL mode ([below](#windows)). There
+is no server to set up, no account to create and no password.
 
 It is the simplest way to try Solera, or to use it on the machine where you code.
 To follow your agents from a phone or another computer and leave them working,
@@ -18,7 +19,7 @@ directly:
 | System | Package |
 |---|---|
 | macOS, Apple Silicon | [Solera-mac-arm64.dmg](https://github.com/Tipaq/solera/releases/latest/download/Solera-mac-arm64.dmg) (or the [`.zip`](https://github.com/Tipaq/solera/releases/latest/download/Solera-mac-arm64.zip)) |
-| Windows | [Solera-win-x64.exe](https://github.com/Tipaq/solera/releases/latest/download/Solera-win-x64.exe) |
+| Windows (with WSL 2) | [Solera-win-x64.exe](https://github.com/Tipaq/solera/releases/latest/download/Solera-win-x64.exe) |
 | Debian, Ubuntu | [x64 `.deb`](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-amd64.deb) or [arm64 `.deb`](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-arm64.deb) |
 | Other Linux | [x64 AppImage](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-x86_64.AppImage) or [arm64 AppImage](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-arm64.AppImage) |
 
@@ -42,18 +43,49 @@ Run the `.exe`: it installs Solera for your user, without administrator rights. 
 app is not signed yet, so SmartScreen warns on the first run: click **More info**, then
 **Run anyway**.
 
-Solera needs [Git for Windows](https://git-scm.com/download/win): for git itself, and
-for its bash, which runs the check scripts of scheduled tasks, written in `sh` syntax.
-Claude Code needs it on Windows too. Terminals open in PowerShell (PowerShell 7 when
-it is installed).
+The app is the window; the server, its sessions, worktrees and dev containers live in
+a Linux distribution of WSL 2, as with VS Code in WSL mode. Docker Desktop already
+needs WSL 2. Without it, the app explains how to install it and quits: in PowerShell,
+as administrator, run `wsl --install`, restart Windows, open Ubuntu once to create
+your Linux user, then open Solera again. A distribution under WSL 1 is refused the same
+way (`wsl --set-version <distribution> 2`).
 
-A server running natively on Windows does not start dev containers: Windows paths
-do not mount as they are in a Linux container, binds on `C:\` are slow and file
-watching is unreliable. Run Solera inside WSL2 for dev containers and confined
-sessions ([Windows](windows.md)); Docker Desktop already needs WSL2.
+- **Distribution.** Solera uses the default distribution of WSL (`wsl --list
+  --verbose` marks it with `*`); Docker Desktop's own is never used. When you have
+  several, the app menu (the button in the title bar) has a **WSL distribution**
+  entry to pick another one. Solera then restarts there, with the data of that
+  distribution: each one has its own projects and conversations.
+- **Server.** On the first launch of each version, the app downloads the Linux server
+  of the same release into the distribution, under
+  `~/.local/share/solera-desktop/server/<version>`, with a private Node under
+  `~/.local/share/solera-desktop/node`. Only the current version is kept. When the
+  distribution cannot reach the internet (a proxy Windows knows and Linux does not),
+  the app downloads the archives on the Windows side and copies them in.
+- **In the distribution**, Solera needs git (preinstalled on Ubuntu). It drives the
+  `claude`, `codex`, `opencode` and `grok` CLIs of the distribution, not the Windows
+  ones: install them there, or let Solera do it. The server reads the environment of
+  your login shell in the distribution, as a terminal would; Windows folders are left
+  out of its `PATH`. Keep your projects in the Linux file system (`~/projects`):
+  Windows drives under `/mnt/c` are several times slower for git and the agents.
+- **Coming from an older version**, whose server ran on Windows: on the first launch,
+  the app copies its database, secrets, conversations, memory and settings from
+  `%LOCALAPPDATA%\Solera` into the distribution, once, and leaves the original where
+  it is. The Windows paths it recorded are then repointed: attachments, memory and
+  agent accounts to their copies in the distribution, projects to the same folders
+  through `/mnt/c` (`C:\dev\p` becomes `/mnt/c/dev/p`). Those projects keep working,
+  but slowly: clone them again inside the distribution when you can. Worktrees are not
+  copied, nor are the Windows repositories touched.
+
+To try a build that has no release (`0.0.0-dev`), set `SOLERA_DESKTOP_WSL_ARCHIVES` to
+a Windows folder holding `solera-v<version>-linux-x64.tar.gz` and its `SHA256SUMS`
+(`sha256sum *.tar.gz > SHA256SUMS`), and optionally the Node archive and
+`SHASUMS256.txt`: the app takes them from there instead of downloading. The archive of
+a release is checked against the `SHA256SUMS` published with it.
 
 To keep Solera running when your computer is off, or to reach it from your phone, use
-the server edition under WSL2 instead ([Windows](windows.md)).
+the server edition under WSL2 instead ([Windows](windows.md)). Both can run side by
+side: the desktop one keeps its data in `~/.local/share/solera-desktop`, the server
+in `~/.local/share/solera`.
 
 ### Linux
 
@@ -72,7 +104,7 @@ profile.
 
 Install Claude Code, Codex, OpenCode or Grok Build the usual way, or from the app,
 which brings its own npm. At launch, the app reads the environment of your login
-shell (on Windows, your user environment): CLIs installed with Homebrew, npm, nvm or
+shell (on Windows, the one of your WSL distribution): CLIs installed with Homebrew, npm, nvm or
 their own installers are found as they are in your terminal.
 
 The agents use your own sign-ins and settings (`~/.claude`, `~/.codex`, …). A session
@@ -85,9 +117,10 @@ drive the same session from both at once.
   `127.0.0.1` and serves only the app's window: no other page on the machine, opened
   in your browser or served by another program, can use your session.
 - **Your data stays with the app**, in `~/Library/Application Support/Solera` on
-  macOS, `%LOCALAPPDATA%\Solera` on Windows and `~/.config/Solera` on Linux:
-  projects, conversations and settings in `data/`, the server log in
-  `logs/server.log`. A server install on the same machine
+  macOS, `~/.config/Solera` on Linux, and on Windows in the WSL distribution, under
+  `~/.local/share/solera-desktop`: projects, conversations and settings in `data/`.
+  The server log is in `logs/server.log` of the first two, and in
+  `%LOCALAPPDATA%\Solera\logs` on Windows. A server install on the same machine
   keeps its own data, port and session cookie: both can run side by side.
 - **One account.** Projects have no private or shared setting: nobody else can see
   them.
@@ -132,7 +165,8 @@ the application menu.
 - **macOS:** quit Solera, then delete `/Applications/Solera.app` and
   `~/Library/Application Support/Solera`.
 - **Windows:** uninstall Solera from Settings > Apps, then delete
-  `%LOCALAPPDATA%\Solera`.
+  `%LOCALAPPDATA%\Solera`, and in the WSL distribution
+  `rm -rf ~/.local/share/solera-desktop`.
 - **Linux:** `sudo apt remove solera`, or delete the AppImage, then delete
   `~/.config/Solera`.
 
@@ -150,4 +184,8 @@ terminal runs, and quitting stops the server. On Linux it needs a display:
 to end: an installed version finds a newer one in a folder served over HTTP
 (`SOLERA_DESKTOP_UPDATE_FEED`), downloads it, then replaces and relaunches itself. The
 workflow runs it with `update-check`, on two versions it packages for the purpose
-(0.0.1 and 0.0.2); the CI does so on Linux and Windows.
+(0.0.1 and 0.0.2); the CI does so on Linux. On Windows, the workflow only packages
+the app: its server runs in WSL 2, which hosted runners lack. `pnpm --filter
+@solera/desktop test` covers what can be tested without it: reading `wsl --list`,
+choosing the distribution, the `wsl.exe` commands, the fallback download, and the
+scripts run in the distribution (`apps/desktop/wsl/`), played under Linux.

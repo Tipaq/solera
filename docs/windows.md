@@ -4,6 +4,9 @@ Solera runs on Windows inside WSL2, the Linux virtual machine built into Windows
 The server, the agents and your projects live in a Linux distribution; you use
 Solera from your usual Windows browser at `http://localhost:7517`.
 
+For Solera in its own window rather than in the browser, [Solera Desktop](desktop.md#windows)
+runs its server in WSL2 the same way, and installs it there by itself.
+
 The same installer as on Linux does the work. Under WSL it also enables systemd
 when needed, and adds a **Solera** entry to the Start menu.
 
