@@ -44,7 +44,7 @@ export function PageHeader<K extends string>({ icon, title, tabs, actions }: { i
       <HeaderBand gutter="place">
         <PageTitle icon={icon}>{title}</PageTitle>
         {tabs ? (
-          <span className="hidden self-stretch md:flex">
+          <span className="hidden gap-2 self-stretch md:flex">
             <span aria-hidden className="mx-2 h-4 w-px shrink-0 self-center bg-line" />
             <HeaderTabs {...tabs} />
           </span>
