@@ -92,7 +92,7 @@ import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import { readCredentialMasking } from '../settings/app-settings.js'
 import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
-import { CODEX_API_KEY_VARIABLE } from '../environments/confined/egress/masking.js'
+import { CODEX_API_KEY_VARIABLE, GROK_API_KEY_VARIABLE } from '../environments/confined/egress/masking.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
@@ -1261,8 +1261,8 @@ export class SessionManager {
     // aucun compte connecté, `refuseWithoutAccount` a refusé le lancement plus tôt.
     const side =
       config.agent === 'codex'
-        ? { ...this.codexAccounts, variable: 'CODEX_HOME', name: 'Codex', code: 'codex_account_missing' }
-        : { ...this.grokAccounts, variable: 'GROK_HOME', name: 'Grok', code: 'grok_account_missing' }
+        ? { ...this.codexAccounts, variable: 'CODEX_HOME', keyVariable: CODEX_API_KEY_VARIABLE, name: 'Codex', code: 'codex_account_missing' }
+        : { ...this.grokAccounts, variable: 'GROK_HOME', keyVariable: GROK_API_KEY_VARIABLE, name: 'Grok', code: 'grok_account_missing' }
     const { chosen, account } = this.soleraAccount(conversation.userId, config.agent, config.account)
     if (!account) throw accountRequired(config.agent)
     if (config.account && account !== chosen) {
@@ -1271,15 +1271,15 @@ export class SessionManager {
         : `Le compte ${side.name} choisi pour cette session n'existe plus`
       missing(side.code, `${reason} : la session part sur le compte « ${account.label} ».`)
     }
-    // Confinée, jeton masqué (#678) : le home masqué du compte, et sa clé par la variable
-    // que le masquage remplace par la sentinelle. Un compte ChatGPT part sur son home, et
-    // la portée confinée le refuse : son jeton se rafraîchit.
-    const masked = config.agent === 'codex' && masking && isConfined(environmentOf(conversation))
-    const apiKey = masked ? this.codexAccounts.homes.apiKey(account.id) : null
+    // Confinée, jeton masqué (#678, #679) : le home masqué du compte, et sa clé par la
+    // variable que le masquage remplace par la sentinelle. Un compte ChatGPT ou grok.com
+    // part sur son home, et la portée confinée le refuse : son jeton se rafraîchit.
+    const masked = masking && isConfined(environmentOf(conversation))
+    const apiKey = masked ? side.homes.apiKey(account.id) : null
     if (apiKey) {
-      const { home } = this.codexAccounts.homes.ensureMasked(account.id)
+      const { home } = side.homes.ensureMasked(account.id)
       this.bringConversation(conversation, home)
-      return { CODEX_HOME: home, [CODEX_API_KEY_VARIABLE]: apiKey }
+      return { [side.variable]: home, [side.keyVariable]: apiKey }
     }
     const home = side.homes.ensure(account.id)
     this.bringConversation(conversation, home)

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import test, { type TestContext } from 'node:test'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
-import { claudeMaskedCredential, codexMaskedCredential, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { claudeMaskedCredential, codexMaskedCredential, grokMaskedCredential, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { CREDENTIAL_GATEWAY_PATH, CredentialRoutes } from '../src/environments/confined/egress/routes.js'
 import { EphemeralContainer, type EphemeralLauncher, type EphemeralSpec, type StartedEphemeral } from '../src/environments/devcontainer/ephemeral.js'
 import { EphemeralPod, type EphemeralPodSpec } from '../src/environments/kubernetes/confined.js'
@@ -172,6 +172,24 @@ test('pods : Codex reçoit l’URL de sa passerelle en argument, et sa sentinell
   await fetch(`${local(url, origin)}/v1/responses`, { method: 'POST', headers: { authorization: 'Bearer sk-proj-solera-sentinel-fixe' }, body: '{}' })
   assert.equal(upstream.seen.at(-1)?.url, '/v1/responses')
   assert.equal(upstream.seen.at(-1)?.headers.authorization, 'Bearer sk-proj-la-vraie-cle')
+  await pod.close()
+})
+
+test('pods : Grok reçoit l’URL de sa passerelle, avec /v1, et sa sentinelle à la place de la clé', async (t) => {
+  const upstream = await echoUpstream(t)
+  const { routes, origin } = await agentPort(t)
+  const { pod, spawned } = ephemeral(routes, [{ ...grokMaskedCredential('xai-solera-sentinel-fixe'), upstream: upstream.origin }])
+  await pod.open()
+  pod.spawn({ command: 'grok', args: ['agent', 'stdio'], cwd: '/w', env: { SOLERA_GROK_API_KEY: 'xai-la-vraie-cle' } })
+  const [request] = spawned
+  assert.ok(!JSON.stringify(spawned).includes('xai-la-vraie-cle'))
+  assert.equal(request!.env!.SOLERA_GROK_API_KEY, 'xai-solera-sentinel-fixe')
+  assert.deepEqual(request!.args, ['agent', 'stdio'])
+  const url = request!.env!.GROK_XAI_API_BASE_URL!
+  assert.match(url, /\/v1$/u)
+  await fetch(`${local(url, origin)}/responses`, { method: 'POST', headers: { authorization: 'Bearer xai-solera-sentinel-fixe' }, body: '{}' })
+  assert.equal(upstream.seen.at(-1)?.url, '/v1/responses')
+  assert.equal(upstream.seen.at(-1)?.headers.authorization, 'Bearer xai-la-vraie-cle')
   await pod.close()
 })
 

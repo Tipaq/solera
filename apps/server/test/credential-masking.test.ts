@@ -10,9 +10,10 @@ import { test, type TestContext } from 'node:test'
 import { openDatabase, runMigrations } from '@solera/db'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { injected, isSentinel, newSentinel, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
-import { claudeMaskedCredential, codexMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { claudeMaskedCredential, codexMaskedCredential, grokMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
 import { CodexAccountHomes } from '../src/codex-accounts/homes.js'
+import { GrokAccountHomes } from '../src/grok-accounts/homes.js'
 import { linuxBackend, probeLinux, serverSocat } from '../src/environments/confined/srt.js'
 import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
@@ -202,6 +203,29 @@ test('masquage : Codex lit l’URL de sa passerelle dans un argument, et sa sent
   assert.deepEqual(await masked.apply({ PATH: '/usr/bin' }), [])
 })
 
+test('masquage : Grok lit l’URL de sa passerelle, avec /v1, dans GROK_XAI_API_BASE_URL, et sa sentinelle dans le home masqué', async (t) => {
+  const upstream = await echoUpstream(t)
+  const entry = { ...grokMaskedCredential('xai-solera-sentinel-fixe'), upstream: upstream.origin }
+  assert.deepEqual(grokMaskedCredential('s'), {
+    variable: 'SOLERA_GROK_API_KEY',
+    baseUrlVariable: 'GROK_XAI_API_BASE_URL',
+    baseUrlPath: '/v1',
+    upstream: 'https://api.x.ai',
+    sentinelPrefix: 'xai-',
+    sentinel: 's',
+  })
+  const masked = new MaskedCredentials([entry])
+  t.after(() => masked.close())
+  const env: Record<string, string> = { SOLERA_GROK_API_KEY: 'xai-la-vraie-cle' }
+  assert.deepEqual(await masked.apply(env), [])
+  assert.equal(env.SOLERA_GROK_API_KEY, 'xai-solera-sentinel-fixe')
+  assert.match(env.GROK_XAI_API_BASE_URL!, /^http:\/\/127\.0\.0\.1:\d+\/v1$/u)
+  // Grok ajoute `/responses`, `/models` à cette URL (sondé sur 1.0.62).
+  await raw(env.GROK_XAI_API_BASE_URL!.replace(/\/v1$/u, ''), '/v1/responses', { authorization: 'Bearer xai-solera-sentinel-fixe' }, '{}')
+  assert.equal(upstream.seen.at(-1)!.url, '/v1/responses')
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, 'Bearer xai-la-vraie-cle')
+})
+
 test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeton reste hors de l’environnement', async () => {
   const masked = new MaskedCredentials([{ variable: 'V', baseUrlVariable: 'U', upstream: 'https://x.example', sentinelPrefix: '' }], () =>
     Promise.reject(new Error('EADDRINUSE')),
@@ -211,7 +235,7 @@ test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeto
   assert.equal(env.U, undefined)
 })
 
-test('portée de session : Claude et Codex masqués par leur passerelle, un compte ChatGPT et Grok refusés', async (t) => {
+test('portée de session : Claude, Codex et Grok masqués par leur passerelle, un compte ChatGPT ou grok.com refusé', async (t) => {
   const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-test-')))
   t.after(() => rm(base, { recursive: true, force: true }))
   execFileSync('git', ['init', '-q', base])
@@ -243,7 +267,25 @@ test('portée de session : Claude et Codex masqués par leur passerelle, un comp
     () => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c', SOLERA_CODEX_API_KEY: 'k' }, masking: true }),
     refused('credential_masking_failed'),
   )
-  assert.throws(() => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }), refused('credential_masking_unsupported'))
+
+  // Grok : de même, son home masqué et sa clé par la variable de Solera (#679).
+  const grokHomes = new GrokAccountHomes(join(base, 'grok-accounts'))
+  const grokMasked = grokHomes.ensureMasked('compte')
+  const grok = sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: grokMasked.home, SOLERA_GROK_API_KEY: 'xai-cle' }, masking: true })
+  assert.deepEqual(grok.masked, [grokMaskedCredential(grokMasked.sentinel)])
+  assert.ok(grok.writable.includes(grokMasked.home))
+  const grokToggled = sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: grokMasked.home, SOLERA_GROK_API_KEY: 'xai-cle' } })
+  assert.deepEqual(grokToggled.masked, [grokMaskedCredential(grokMasked.sentinel)])
+  // Sans clé : un compte connecté par grok.com, dont le jeton se rafraîchit.
+  assert.throws(
+    () => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }),
+    (err: unknown) => refused('credential_masking_refreshing_account')(err) && (err as EnvironmentUnavailableError).params?.login === 'grok.com',
+  )
+  assert.throws(
+    () => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g', SOLERA_GROK_API_KEY: 'k' }, masking: true }),
+    refused('credential_masking_failed'),
+  )
+  assert.ok(sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' } }).writable.includes('/data/g'))
   assert.ok(sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' } }).writable.includes('/data/c'))
 })
 

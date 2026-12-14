@@ -139,14 +139,27 @@ test('connexion refusée : l’échec garde le motif écrit par Grok', async (t)
   assert.equal(store.find('owner', account.id)!.status, 'pending')
 })
 
-test('connexion par clé API : Grok l’écrit dans le home du compte, Solera n’en garde rien', async (t) => {
+test('connexion par clé API : la clé va dans le home du compte, Solera n’en garde rien', async (t) => {
   const { store, homes, login } = await harness(t)
   const account = store.create('owner', 'Équipe')
   await login.loginWithApiKey(account.id, 'xai-secret')
   assert.ok(homes.connected(account.id))
+  // 1.0.62 ne l'écrit pas lui-même : Solera la range sous la forme que Grok relit (#679).
+  assert.equal(homes.apiKey(account.id), 'xai-secret')
   const ready = store.find('owner', account.id)!
   assert.equal(ready.authMode, 'apiKey')
   assert.ok(!JSON.stringify(ready).includes('xai-secret'))
+})
+
+test('connexion par clé API : une version de Grok qui l’écrit elle-même la garde telle quelle', async (t) => {
+  const { store, homes, login } = await harness(t)
+  process.env.FIXTURE_APIKEY_STORE = '1'
+  t.after(() => { delete process.env.FIXTURE_APIKEY_STORE })
+  const account = store.create('owner', 'Équipe')
+  await login.loginWithApiKey(account.id, 'xai-secret')
+  const auth = JSON.parse(readFileSync(join(homes.path(account.id), 'auth.json'), 'utf8')) as Record<string, { create_time: string }>
+  assert.equal(auth['xai::api_key']!.create_time, '2026-12-14T00:00:00Z')
+  assert.equal(homes.apiKey(account.id), 'xai-secret')
 })
 
 test('consommation : enveloppe de crédits de la période, dépassement à la demande, formule', async (t) => {
