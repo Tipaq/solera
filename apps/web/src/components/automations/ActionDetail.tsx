@@ -42,13 +42,14 @@ import { conversationPath } from '../../lib/conversation-route'
 import { useEscapeLayer } from '../../lib/escape-layers'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { upcoming } from '../../lib/schedule-rule'
-import { useServerTimeZone } from '../../lib/schedules'
+import { useRevokeTaskGrant, useServerTimeZone } from '../../lib/schedules'
 import { actionInTree, servedInstances, switchTargets, unlessElsewhere, type TreeRef } from '../../lib/served'
 import { useServedIndex } from '../../lib/served-query'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
 import { WebLink } from '../WebLink'
 import { LaunchButton, type LaunchHere } from './ActionGestures'
 import { STATE_DOT } from './ActionMarks'
+import { TaskGrantList } from './TaskGrants'
 import { ActionBlock, ActionBody, ActionFooter, ActionHeader, Chip } from './ActionSheet'
 import { ServedBlock } from './served/ServedBlock'
 import { ServiceInstances } from './served/ServiceInstances'
@@ -103,6 +104,7 @@ export function ActionDetail({
   const timeZone = useServerTimeZone()
   const mutations = useAutomationMutations(projectId)
   const run = useRunAction()
+  const revokeGrant = useRevokeTaskGrant()
   const served = useServedIndex(projectId)
   const nameOf = useTargetName()
   const launchHere = useLaunchHere(served.trees, conversationId)
@@ -309,6 +311,21 @@ export function ActionDetail({
         >
           <Runs item={item} projectId={projectId} timeZone={timeZone} />
         </ActionBlock>
+
+        {/* Les « Toujours pour cette tâche » de ses tirs, révocables ici (#689). */}
+        {item.source.kind === 'task' ? (
+          <ActionBlock title={t('actionDetail.block.grants')}>
+            <TaskGrantList
+              grants={item.source.task.grants}
+              timeZone={timeZone}
+              revoking={revokeGrant.isPending ? (revokeGrant.variables?.grantId ?? null) : null}
+              onRevoke={(grant) => {
+                const task = (item.source as { kind: 'task'; task: { id: string } }).task
+                act(() => revokeGrant.mutateAsync({ taskId: task.id, grantId: grant.id }))
+              }}
+            />
+          </ActionBlock>
+        ) : null}
 
         <ActionBlock title={t('actionDetail.block.origin')}>
           <OriginLine item={item} projectId={projectId} timeZone={timeZone} />
