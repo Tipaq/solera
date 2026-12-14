@@ -7,6 +7,8 @@ import type { Backend } from '../src/environments/confined/backend.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import type { Devcontainers } from '../src/environments/devcontainer/containers.js'
 import { hostEnvironment } from '../src/environments/host.js'
+import { PodEnvironment } from '../src/environments/kubernetes/environment.js'
+import { THREADS_POD_PROJECT, type PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import {
   containerState,
   directoryBytes,
@@ -150,4 +152,38 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   assert.equal(session.projectId, 'p1')
   assert.deepEqual(session.owner, { conversationId: 'c1' })
   assert.deepEqual(session.terminals, [{ id: 't1', title: 'shell', pid: 42 }])
+})
+
+test("l'inventaire range le pod des fils sans projet comme celui d'un projet, sans projet à lui (#729)", async () => {
+  const threadsPod = {
+    metadata: { name: 'solera-env-threads', labels: { 'solera.dev/project': THREADS_POD_PROJECT } },
+    spec: { containers: [{ name: 'dev' }] },
+    status: { phase: 'Running', startTime: '2026-12-14T10:00:00Z', containerStatuses: [{ name: 'dev', ready: true }] },
+  }
+  const inPod = new PodEnvironment({ name: 'solera-env-threads' } as never, {} as never)
+  const pods = {
+    list: async () => [threadsPod],
+    status: () => ({ starting: false, podName: null, failure: null }),
+    podName: (projectId: string) => `solera-env-${projectId}`,
+    forwardedPorts: () => [],
+    usage: async () => ({ memoryBytes: 1, memoryLimitBytes: 2, tcp: '' }),
+    threads: { id: THREADS_POD_PROJECT, workspacePath: '/data/threads' },
+  } as unknown as PodEnvironments
+  const inventory = new EnvironmentInventory({
+    sessions: { liveEnvironments: () => [{ conversationId: 'c1', environment: inPod }] },
+    terminals: { live: () => [] },
+    devcontainers: null,
+    pods,
+    projects: () => [{ id: 'p1', workspacePath: '/w/p1' }],
+    projectOf: () => null,
+  })
+  const entries = await inventory.scan()
+  assert.equal(entries.length, 1)
+  const entry = entries[0]!
+  assert.equal(entry.id, `devcontainer:${THREADS_POD_PROJECT}`)
+  assert.equal(entry.projectId, null)
+  assert.equal(entry.podProject, THREADS_POD_PROJECT)
+  assert.equal(entry.state, 'running')
+  assert.deepEqual(entry.conversationIds, ['c1'])
+  assert.deepEqual([entry.memoryBytes, entry.memoryLimitBytes], [1, 2])
 })

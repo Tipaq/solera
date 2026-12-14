@@ -14,6 +14,7 @@ import { canSeeProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
 import { controlServiceApp, scanServiceApps, type ServiceApp } from '../../services/apps.js'
+import { THREADS_POD_PROJECT } from '../../environments/kubernetes/pods.js'
 import { EnvironmentInventory, sandboxUsage, type ScannedEnvironment } from '../../services/environments.js'
 import { readProcessHost } from '../../services/ownership.js'
 import { processOrigins } from '../../services/origins.js'
@@ -144,7 +145,9 @@ export function registerServiceRoutes(
   /**
    * Les environnements suivent la visibilité de leur projet, ou, sans projet, de la
    * session qu'ils font tourner. Un bac à sable se mesure dans le scan des processus :
-   * ses processus sont des enfants de Solera.
+   * ses processus sont des enfants de Solera. Le pod des fils sans projet (#729) sert
+   * les fils de tous : l'admin le voit et le pilote, un autre ne le voit qu'avec ses
+   * propres fils dedans, sans ceux des autres, et sans y toucher.
    */
   const visibleEnvironments = (
     entries: ScannedEnvironment[],
@@ -154,25 +157,29 @@ export function registerServiceRoutes(
   ): ServiceEnvironmentDto[] => {
     const attribute = attribution(userId, isAdmin)
     const ids = [...new Set(entries.flatMap((entry) => entry.conversationIds))]
-    const titles = new Map(
+    const rows = new Map(
       ids.length
-        ? ctx.db.select({ id: conversations.id, title: conversations.title }).from(conversations)
-          .where(inArray(conversations.id, ids)).all().map((row) => [row.id, row.title])
+        ? ctx.db.select({ id: conversations.id, title: conversations.title, userId: conversations.userId }).from(conversations)
+          .where(inArray(conversations.id, ids)).all().map((row) => [row.id, row])
         : [],
     )
     return entries.flatMap((entry): ServiceEnvironmentDto[] => {
+      const threads = entry.podProject === THREADS_POD_PROJECT
       const owner = entry.owner && 'conversationId' in entry.owner ? entry.owner.conversationId : null
-      const seen = attribute({ projectId: entry.projectId, conversationId: owner })
+      const seen = threads
+        ? isAdmin || entry.conversationIds.some((id) => rows.get(id)?.userId === userId) ? { project: null, conversation: null } : null
+        : attribute({ projectId: entry.projectId, conversationId: owner })
       if (!seen) return []
-      const manageable = !!seen.project || seen.conversation?.userId === userId
+      const manageable = threads ? isAdmin : !!seen.project || seen.conversation?.userId === userId
+      const conversationIds = threads && !isAdmin ? entry.conversationIds.filter((id) => rows.get(id)?.userId === userId) : entry.conversationIds
       // Un conteneur de session confinée se mesure par Docker, pas par ses processus.
       const usage = entry.kind === 'sandbox' && entry.engine !== 'docker' ? sandboxUsage(entry.pids, processes, (id) => cpuNow.get(id) ?? null) : null
       const devcontainer = entry.kind === 'devcontainer'
       const pod = entry.engine === 'kubernetes'
       return [{
         id: entry.id, kind: entry.kind, engine: entry.engine, name: entry.name, state: entry.state, error: entry.error,
-        projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null,
-        sessions: entry.conversationIds.map((conversationId) => ({ conversationId, title: titles.get(conversationId) ?? null })),
+        projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null, threads,
+        sessions: conversationIds.map((conversationId) => ({ conversationId, title: rows.get(conversationId)?.title ?? null })),
         terminals: entry.terminals, vscodeAttached: entry.vscodeAttached,
         cpu: usage?.cpu ?? entry.cpu, memoryBytes: usage?.memoryBytes ?? entry.memoryBytes,
         memoryLimitBytes: entry.memoryLimitBytes,
@@ -181,7 +188,7 @@ export function registerServiceRoutes(
         companions: entry.companions,
         // Un pod coincé (image introuvable) se supprime aussi : il tient sa place dans le quota.
         canStop: manageable && (pod
-          ? entry.containerIds.length > 0 && !pods?.status(entry.projectId!).starting
+          ? entry.containerIds.length > 0 && !pods?.status(entry.podProject!).starting
           : entry.state === 'running' || (entry.state === 'starting' && entry.containerIds.length > 0)),
         canRestart: manageable && devcontainer && entry.containerIds.length > 0 && entry.state !== 'starting',
         // Le redémarrage d'un pod relit déjà son `devcontainer.json` : c'est sa reconstruction.
@@ -253,7 +260,7 @@ export function registerServiceRoutes(
     if (scanned.kind === 'devcontainer' && scanned.engine === 'kubernetes') {
       // Pendant un démarrage, ni arrêt ni redémarrage : il recréerait le pod, ou en
       // garderait pour prêt un supprimé sous lui.
-      if (pods?.status(scanned.projectId!).starting) {
+      if (pods?.status(scanned.podProject!).starting) {
         throw new HttpError(409, 'service_environment_failed', 'This pod is starting.', { message: 'This pod is starting.' })
       }
     } else if (scanned.kind === 'devcontainer') {
@@ -277,10 +284,16 @@ export function registerServiceRoutes(
   const controlEnvironment = async (entry: ScannedEnvironment, action: ServiceEnvironmentAction) => {
     // Un bac à sable est celui de sa session ou de son terminal : les arrêter l'a arrêté.
     if (entry.kind === 'sandbox') return
-    const projectId = entry.projectId!
     if (entry.engine === 'kubernetes') {
       if (!pods) throw new Error('This server does not run in Kubernetes.')
-      if (action === 'stop') return pods.stop(projectId)
+      const podProject = entry.podProject!
+      if (action === 'stop') return pods.stop(podProject)
+      // Le pod des fils n'a ni projet ni services : le redémarrer relit seulement ses montages.
+      if (podProject === THREADS_POD_PROJECT) {
+        if (action === 'restart') void pods.restart(pods.threads).catch(() => undefined)
+        return
+      }
+      const projectId = podProject
       // Redémarrer recrée le pod, `devcontainer.json` relu : c'est aussi le reconstruire.
       const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
         .where(eq(projects.id, projectId)).get()?.workspacePath
@@ -290,6 +303,7 @@ export function registerServiceRoutes(
       void (action === 'reset-data' ? pods.resetServiceData(project) : pods.restart(project)).catch(() => undefined)
       return
     }
+    const projectId = entry.projectId!
     if (action === 'rebuild') {
       const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
         .where(eq(projects.id, projectId)).get()?.workspacePath
@@ -308,15 +322,15 @@ export function registerServiceRoutes(
   app.get('/api/services/environments/:id/log', async (request): Promise<ServiceEnvironmentLogDto> => {
     const { id } = request.params as { id: string }
     const { visible, scanned } = await findEnvironment(request, id, false)
-    if (!visible.hasLog || !scanned.projectId) throw new HttpError(404, 'not_found', 'This environment has no log.')
+    if (!visible.hasLog || !(scanned.podProject ?? scanned.projectId)) throw new HttpError(404, 'not_found', 'This environment has no log.')
     if (scanned.engine === 'kubernetes') {
       return {
-        startup: pods?.startupLog(scanned.projectId) ?? [],
+        startup: pods?.startupLog(scanned.podProject!) ?? [],
         output: scanned.containerIds[0] && pods ? await pods.output(scanned.containerIds[0]) : '',
       }
     }
     return {
-      startup: devcontainers?.startupLog(scanned.projectId) ?? [],
+      startup: devcontainers?.startupLog(scanned.projectId!) ?? [],
       output: scanned.containerIds[0] ? await inventory.output(scanned.containerIds[0]) : '',
     }
   })

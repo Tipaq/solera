@@ -39,6 +39,7 @@ test("dans le cluster, projets et sessions quittent la machine, et une session C
   session('confined', { profile: 'workspace', agentSessionId: 'cli-2' })
   session('codex', { agent: 'codex', agentSessionId: 'cli-3' })
   session('task', { projectId: null, place: 'instance' })
+  session('knowledge', { projectId: null, place: 'vault', config: JSON.stringify({ account: 'acc-1' }) })
   session('pod', { toolchain: 'devcontainer' })
 
   const folder = join(hostClaude, 'projects', transcriptFolderName(workspace))
@@ -48,9 +49,10 @@ test("dans le cluster, projets et sessions quittent la machine, et une session C
 
   const left = await leaveTheHost(db, paths, () => workspace)
   // Sans compte de Solera, une session Claude n'atteint plus sa connexion : signalée.
-  assert.deepEqual(left, { projects: 1, conversations: 3, transcripts: 1, withoutClaudeAccount: ['confined'] })
+  assert.deepEqual(left, { projects: 1, conversations: 4, transcripts: 1, withoutClaudeAccount: ['confined'] })
   const toolchainOf = (id: string) => db.select().from(conversations).where(eq(conversations.id, id)).get()!.toolchain
-  assert.deepEqual(['open', 'confined', 'codex', 'pod'].map(toolchainOf), ['devcontainer', 'devcontainer', 'devcontainer', 'devcontainer'])
+  // Le vault se monte dans le pod des fils (#729) : une tâche Savoir y passe.
+  assert.deepEqual(['open', 'confined', 'codex', 'pod', 'knowledge'].map(toolchainOf), ['devcontainer', 'devcontainer', 'devcontainer', 'devcontainer', 'devcontainer'])
   // Le lieu d'une tâche Instance n'est pas monté : elle reste sur la machine, que le résolveur refuse.
   assert.equal(toolchainOf('task'), 'machine')
   assert.ok(db.select().from(projects).all().every((project) => project.toolchain === 'devcontainer'))

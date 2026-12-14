@@ -550,15 +550,18 @@ function AppRow({ app, scannedAt, busy, onAction }: {
   )
 }
 
-/** Un environnement range son projet comme une app : sans projet, sous sa session. */
+/**
+ * Un environnement range son projet comme une app : sans projet, sous sa session. Le pod
+ * des sessions hors projet (#729) va sous « Sans projet » même vide : son origine est connue.
+ */
 function environmentAttribution(environment: ServiceEnvironmentDto): Attributed {
   const session = environment.projectId ? null : environment.sessions[0] ?? null
   return {
     projectId: environment.projectId,
     projectName: environment.projectName,
-    conversationId: session?.conversationId ?? null,
+    conversationId: session?.conversationId ?? (environment.threads ? environment.id : null),
     conversationTitle: session?.title ?? null,
-    origin: session ? 'agent' : 'unknown',
+    origin: session || environment.threads ? 'agent' : 'unknown',
   }
 }
 
@@ -621,7 +624,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
               environment.projectId
                 ? <Link to={projectPageHref(environment.projectId)} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
-                : null,
+                : environment.threads ? <span className="font-medium text-ink-soft">{t('services.environment.threads')}</span> : null,
               environment.startedAt !== null && environment.state === 'running'
                 ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,
               cpuText(environment.cpu, cores),

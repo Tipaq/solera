@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { mountedHomes, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
+import { mountedHomes, mountedVault, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
 import {
   githubRepositoryOf,
@@ -508,4 +508,41 @@ test("le pod des fils sans projet monte leurs dossiers et leur mémoire depuis s
   } finally {
     rmSync(data, { recursive: true, force: true })
   }
+})
+
+test('le pod des fils monte le vault à son chemin quand il est sur un volume, jamais le dossier de l’instance (#729)', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-vault-'))
+  try {
+    const workspaceDir = join(data, 'workspace')
+    const vault = join(workspaceDir, 'notes')
+    mkdirSync(vault, { recursive: true })
+    const { pods, created } = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' })
+    pods.vaultOf = () => vault
+    await assert.rejects(pods.prepare(pods.threads, { cwd: vault, userId: 'alice' }, false), /disappeared/)
+    const manifest = created[0] as unknown as Manifest & { spec: { containers: { workingDir: string }[] } }
+    const dev = manifest.spec.containers[0]!
+    assert.deepEqual(dev.volumeMounts.filter((mount) => mount.name === 'workspace').map((mount) => [mount.subPath, mount.mountPath]), [['notes', vault]])
+    // Le vault n'est pas le projet du pod : son dossier de travail reste la racine.
+    assert.equal(dev.workingDir, '/')
+
+    // Hors des deux volumes, ou contenant les données de Solera : dit, et pas monté.
+    assert.match(pods.vaultRefusal('/srv/notes') ?? '', /neither under/)
+    assert.match(pods.vaultRefusal(data) ?? '', /database/)
+    assert.match(pods.vaultRefusal(tmpdir()) ?? '', /database/)
+    assert.equal(pods.vaultRefusal(join(data, 'vault')), null)
+    const outside = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' })
+    outside.pods.vaultOf = () => data
+    await assert.rejects(outside.pods.prepare(outside.pods.threads, { cwd: join(data, 'threads', 'c1'), userId: 'alice' }, false), /disappeared/)
+    const mounts = (outside.created[0] as unknown as Manifest).spec.containers[0]!.volumeMounts
+    assert.ok(!mounts.some((mount) => mount.mountPath === data))
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test('le vault monté se lit dans les montages du pod, au chemin attendu seulement (#729)', () => {
+  const pod = { metadata: { name: 'p' }, spec: { containers: [{ name: 'dev', volumeMounts: [{ subPath: 'notes', mountPath: '/w/notes' }] }] } } as PodObject
+  assert.equal(mountedVault(pod, '/w/notes'), '/w/notes')
+  assert.equal(mountedVault(pod, '/w/autres'), null)
+  assert.equal(mountedVault(pod, null), null)
 })

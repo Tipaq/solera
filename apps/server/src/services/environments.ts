@@ -17,7 +17,7 @@ import { DevcontainerEnvironment } from '../environments/devcontainer/environmen
 import { EphemeralContainer } from '../environments/devcontainer/ephemeral.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { devStatus, FAILING, isConfinedPod, podReady, projectOfPod, servicesOfPod, servicesTrouble, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
+import { devStatus, FAILING, isConfinedPod, podReady, projectOfPod, servicesOfPod, servicesTrouble, THREADS_POD_PROJECT, type PodEnvironments, type PodObject } from '../environments/kubernetes/pods.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { listeningSockets } from './processes.js'
 
@@ -61,6 +61,11 @@ export interface ScannedEnvironment {
   pids: number[]
   /** La session dont un bac à sable est le seul : l'arrêter, c'est l'arrêter. */
   owner: { conversationId: string } | null
+  /**
+   * Le projet sous lequel `PodEnvironments` connaît un pod : le sien, ou le pseudo-projet
+   * des fils (#729), qui n'en est pas un. Absent hors d'un pod de projet.
+   */
+  podProject?: string
 }
 
 /** Ce que l'inventaire lit du reste du serveur. */
@@ -323,7 +328,9 @@ export class EnvironmentInventory {
       return projectId && !isConfinedPod(pod) ? [[projectId, pod] as const] : []
     }))
     const entries: ScannedEnvironment[] = []
-    for (const project of this.sources.projects()) {
+    // Le pod des fils sans projet s'y range comme le pod d'un projet (#729).
+    for (const project of [...this.sources.projects(), pods.threads]) {
+      const threads = project.id === THREADS_POD_PROJECT
       const solera = pods.status(project.id)
       const pod = byProject.get(project.id) ?? null
       if (!pod && !solera.starting && !solera.failure) continue
@@ -337,10 +344,10 @@ export class EnvironmentInventory {
         name,
         state,
         error,
-        projectId: project.id,
+        projectId: threads ? null : project.id,
         conversationIds: sessions.filter((session) => matches(session.environment)).map((session) => session.conversationId),
         terminals: terminals
-          .filter((terminal) => terminal.projectId === project.id && matches(terminal.environment))
+          .filter((terminal) => !threads && terminal.projectId === project.id && matches(terminal.environment))
           .map((terminal) => ({ id: terminal.id, title: terminal.title, pid: terminal.pid })),
         vscodeAttached: false,
         cpu: null,
@@ -355,6 +362,7 @@ export class EnvironmentInventory {
         containerIds: pod ? [name] : [],
         pids: [],
         owner: null,
+        podProject: project.id,
       }
       if (podReady(pod)) {
         const usage = await pods.usage(name).catch(() => null)

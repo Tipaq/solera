@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm'
 import { conversations, projects, type ConversationRow, type Db } from '@solera/db'
 import type { Paths } from '../../config.js'
 import { copyTranscript, hostTranscripts } from '../../agents/claude/transcript.js'
@@ -28,8 +28,9 @@ export interface LeftHost {
  * données : il y est copié, l'original laissé en place. Une session confinée avait
  * déjà son pod, et ses transcripts au même endroit.
  *
- * Les fils d'une tâche Savoir ou Instance restent sur la machine : leur lieu n'est pas
- * monté dans le pod des fils, et le résolveur les refuse en disant pourquoi.
+ * Les fils d'une tâche Instance restent sur la machine : le dossier de l'instance n'est
+ * monté dans aucun pod, et le résolveur les refuse en disant pourquoi. Ceux d'une tâche
+ * Savoir passent au pod des fils, qui monte le vault (#729).
  *
  * Une session Claude sans compte de Solera n'en reçoit pas d'office : la migration la
  * signale, et son refus dira d'en choisir un.
@@ -40,7 +41,7 @@ export async function leaveTheHost(db: Db, paths: Paths, cwdOf: (conversation: C
   const moving = db
     .select()
     .from(conversations)
-    .where(and(eq(conversations.toolchain, 'machine'), isNull(conversations.place)))
+    .where(and(eq(conversations.toolchain, 'machine'), or(isNull(conversations.place), ne(conversations.place, 'instance'))))
     .all()
   let transcripts = 0
   for (const conversation of moving) {
