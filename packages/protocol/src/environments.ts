@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AutonomousLaunch } from './agent-config.js'
 
 /**
  * L'environnement d'exécution d'une session : sa chaîne d'outils, et le profil
@@ -104,15 +105,14 @@ export interface ProjectEnvironmentsDto {
    */
   suggested: ExecutionEnvironment | null
   /**
-   * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
-   * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas (#146) ?
-   */
-  autonomousConfined: boolean
-  /**
    * Les variables d'environnement du serveur que ses sessions confinées voient (#403),
    * par leur nom. Vide par défaut : le reste est retiré par le nettoyage d'environnement.
    */
   agentSecrets: string[]
+  /** Les domaines que ses sessions `sealed` joignent en plus de l'API de leur CLI (#412). */
+  sealedDomains: string[]
+  /** La commande de la phase de préparation d'une session `sealed`, réseau ouvert (#412) ; null : aucune. */
+  sealedPrepareCommand: string | null
   /**
    * La mémoire du pod du projet, quand Solera tourne dans Kubernetes (#310) : celle que
    * le projet a réglée (null : le défaut), le défaut et le plafond, en octets. Null hors
@@ -126,6 +126,25 @@ export const AGENT_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** Au plus autant de secrets par projet. */
 export const AGENT_SECRETS_MAX = 50
+
+/**
+ * Un domaine qu'un projet peut ouvrir à ses sessions `sealed` (#412) : un nom,
+ * éventuellement `*.` devant, et un port facultatif. Ni IP (on n'ouvre pas une adresse
+ * du réseau local par ce biais), ni chemin, ni motif plus large que `*.exemple.com`.
+ */
+export const SEALED_DOMAIN = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:\d{1,5})?$/u
+
+export function isSealedDomain(value: string): boolean {
+  if (!SEALED_DOMAIN.test(value)) return false
+  const port = value.includes(':') ? Number(value.split(':')[1]) : null
+  return port === null || (port >= 1 && port <= 65535)
+}
+
+/** Au plus autant de domaines par projet. */
+export const SEALED_DOMAINS_MAX = 50
+
+/** La commande de préparation d'un projet, au plus. */
+export const SEALED_PREPARE_COMMAND_MAX = 2000
 
 /** La plus petite mémoire qu'un projet peut donner à son pod : de quoi loger une session. */
 export const POD_MEMORY_MIN = 512 * 1024 ** 2
@@ -211,17 +230,17 @@ export interface ForwardedPortDto {
 }
 
 /**
- * L'environnement d'une session autonome (tâche planifiée, carte lancée par un jalon,
- * session lancée par un agent) : celui du projet, ou sa version confinée (#146).
- * `confined` est le choix du lancement ; null, c'est le réglage du projet qui tranche.
+ * L'environnement d'une session autonome (D15, #425) : celui du projet, ou sa version
+ * confinée. `confined` est le choix du lancement ; null, c'est son défaut : confinée pour
+ * une tâche planifiée, celui du projet pour une session déléguée (`AutonomousLaunch`).
  * `false` rend celui du projet tel quel, confiné s'il l'est : on ne déconfine pas. On ne
  * fait que confiner, au profil `workspace` au moins : la chaîne d'outils reste celle du
  * projet, et un profil plus strict reste le sien.
  */
 export function autonomousEnvironment(
   project: ExecutionEnvironment,
-  projectConfined: boolean,
   confined: boolean | null,
+  launch: AutonomousLaunch,
 ): ExecutionEnvironment {
-  return (confined ?? projectConfined) && !isConfined(project) ? { toolchain: project.toolchain, profile: 'workspace' } : project
+  return (confined ?? launch === 'task') && !isConfined(project) ? { toolchain: project.toolchain, profile: 'workspace' } : project
 }

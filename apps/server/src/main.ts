@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { openDatabase, projects } from '@solera/db'
+import { eq } from 'drizzle-orm'
 import { UNKNOWN_AUTH } from './agents/auth.js'
 import { createAgentRegistry } from './agents/registry.js'
 import { purgeIdempotencyKeys } from './auth/api-tokens.js'
@@ -62,10 +63,11 @@ import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.j
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
 import { leaveTheHost } from './environments/kubernetes/leave-host.js'
+import { PodEnvironment } from './environments/kubernetes/environment.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
 import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
-import { ContainerRunnerHosts } from './environments/devcontainer/hosted.js'
+import { ContainerRunnerHosts, HostedDevcontainer } from './environments/devcontainer/hosted.js'
 import { soleraUrlForAgents } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
@@ -147,6 +149,23 @@ async function main(): Promise<void> {
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
   const actions = new ActionRunner(db, config, terminals, sessions.environments, undefined, (id) => sessions.runnerEnvironment(id))
+  // Un pod de projet sans session ni terminal s'arrête au bout de son délai (#741). Les
+  // actions et les services lancés par l'utilisateur y tournent dans un terminal.
+  sessions.environments.pods?.stopWhenIdle(
+    (podName) =>
+      sessions.liveEnvironments().some((session) => PodEnvironment.runsIn(session.environment, podName)) ||
+      terminals.live().some((terminal) => PodEnvironment.runsIn(terminal.environment, podName)),
+    (projectId) => db.select({ workspacePath: projects.workspacePath }).from(projects).where(eq(projects.id, projectId)).get()?.workspacePath ?? null,
+  )
+  // Hors cluster, de même pour le dev container Docker d'un projet (#744).
+  if (!sessions.environments.pods) {
+    sessions.environments.devcontainers?.stopWhenIdle(
+      (containerId) =>
+        sessions.liveEnvironments().some((session) => HostedDevcontainer.runsIn(session.environment, containerId)) ||
+        terminals.live().some((terminal) => HostedDevcontainer.runsIn(terminal.environment, containerId)),
+      () => db.select({ id: projects.id, workspacePath: projects.workspacePath }).from(projects).all(),
+    )
+  }
   // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
   if (sessions.environments.pods) {
     const left = await leaveTheHost(db, config.paths, (conversation) => {
@@ -337,7 +356,10 @@ async function main(): Promise<void> {
 
   await app.listen({ host: config.server.host, port: config.server.port })
   const agentServer = config.server.agentPort
-    ? await listenForAgents(app, config.server.host, config.server.agentPort)
+    ? await listenForAgents(app, config.server.host, config.server.agentPort, [
+        sessions.environments.pods?.credentials,
+        sessions.environments.devcontainers?.credentials,
+      ])
     : null
   let metricsServer: Awaited<ReturnType<typeof listenForMetrics>> | null = null
   if (config.server.metricsPort) {

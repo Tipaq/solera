@@ -53,7 +53,7 @@ export const startSessionTool = defineTool({
     confined: z
       .boolean()
       .describe(
-        "La confiner : elle n'écrit que dans son arbre, ne voit ni les identifiants de l'hôte ni les autres dépôts, et tourne sans demandes d'autorisation. Elle ne pourra donc ni pousser ni ouvrir de PR. `false` pour l'environnement du projet tel qu'il est réglé. Omettre pour le paramètre du projet. Une session confinée ne lance que des sessions confinées.",
+        "La confiner : elle n'écrit que dans son arbre, ne voit ni les identifiants de l'hôte ni les autres dépôts, et tourne en auto mode. Elle pousse et ouvre sa PR par `push_branch` et `open_pr`. Omettre ou `false` pour l'environnement du projet tel qu'il est réglé, en auto mode aussi : une session lancée ainsi ne tourne jamais en bypass. Une session confinée ne lance que des sessions confinées.",
       )
       .optional(),
   }),

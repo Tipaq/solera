@@ -1,6 +1,7 @@
 import { environmentKey, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { HttpError } from '../http/errors.js'
 import type { Process, PtyProcess } from './process.js'
+import type { StartupLog } from './startup-log.js'
 
 /**
  * Le fournisseur d'un environnement d'exécution : la seule porte par laquelle Solera
@@ -67,10 +68,19 @@ export interface EnvironmentProvider {
   copyOut(insidePath: string, hostPath: string): Promise<void>
   /**
    * Démarre ce que le fournisseur doit avoir avant un premier lancement : le conteneur
-   * éphémère d'une session confinée (#145), dont chaque ligne de démarrage passe par
-   * `onLog`. Absent : il n'y a rien à démarrer.
+   * éphémère d'une session confinée (#145), dont chaque ligne de démarrage, et chaque
+   * étape (#743), passe par `onLog`. Absent : il n'y a rien à démarrer.
    */
-  open?(onLog?: (line: string) => void): Promise<void>
+  open?(onLog?: StartupLog): Promise<void>
+  /**
+   * Ferme le réseau d'une session `sealed` (#412) : jusque-là, la phase de préparation
+   * (démarrage, installation du CLI, commande de préparation du projet) a le réseau
+   * ouvert ; ensuite, tout ce qui se lance passe par le proxy de la session, jusqu'à sa
+   * fin. Sans retour. `credentials` : le compte de la session, dont les passerelles de
+   * jetons (D12) doivent être joignables par le proxy. Absent : le réseau du fournisseur
+   * ne change jamais.
+   */
+  seal?(credentials?: Record<string, string>): Promise<void>
   /**
    * Les pièces jointes d'un message, rendues lisibles de l'intérieur, chemins compris.
    * Pour qui ne monte pas leur dossier, qui mêle tous les projets : le confinement et

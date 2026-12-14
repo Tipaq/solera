@@ -98,17 +98,22 @@ export const projects = sqliteTable(
     toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
     profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
     /**
-     * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
-     * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas
-     * (#146) ? Faux : elles prennent l'environnement du projet, comme les autres.
-     */
-    autonomousConfined: integer('autonomous_confined', { mode: 'boolean' }).notNull().default(false),
-    /**
      * Les variables d'environnement du serveur qu'une session confinée de ce projet voit
      * (#403), par leur nom : un `GH_TOKEN`, une clé d'API. Vide par défaut : le nettoyage
      * d'environnement retire tout le reste.
      */
     agentSecrets: text('agent_secrets', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    /**
+     * Les domaines qu'une session `sealed` de ce projet peut joindre en plus de l'API de
+     * son CLI et du MCP de Solera (#412) : `pypi.org`, `*.example.com`. Vide par défaut.
+     */
+    sealedDomains: text('sealed_domains', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    /**
+     * Une commande que la phase de préparation d'une session `sealed` lance, réseau
+     * ouvert, avant que l'agent démarre (#412) : `pnpm install`. Une fois par session, à
+     * son premier démarrage. Null : rien.
+     */
+    sealedPrepareCommand: text('sealed_prepare_command'),
     /**
      * La mémoire du pod du projet dans Kubernetes (#310), en octets : tous ses conteneurs
      * ensemble, le dev container et ses services. Null : la limite par défaut du chart.
@@ -683,7 +688,7 @@ export const cardRuns = sqliteTable(
     /** `auto` : le serveur lance les cartes prêtes ; `manual` : une personne les lance (#186). */
     mode: text('mode', { enum: ['manual', 'auto'] }).notNull().default('auto'),
     concurrency: integer('concurrency').notNull().default(3),
-    /** Ses sessions sont-elles confinées (#146) ; null : le réglage du projet. */
+    /** Ses sessions sont-elles confinées ; null : non, le défaut d'une session déléguée (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
     /** La configuration du jalon (JSON `AgentConfig`, CLI compris), celle des cartes sans réglage propre. */
     config: text('config').notNull(),
@@ -1087,6 +1092,12 @@ export const conversations = sqliteTable(
     engineId: text('engine_id'),
     engineVersion: integer('engine_version'),
     engineGuarantees: text('engine_guarantees', { mode: 'json' }).$type<EngineGuarantees>(),
+    /**
+     * Quand la phase de préparation d'une session `sealed` a lancé la commande du projet
+     * (#412). Elle ne la relance jamais : réseau ouvert, elle exécuterait ce que l'agent a
+     * pu écrire dans le dépôt depuis (un script de `package.json`). Null : pas encore.
+     */
+    sealedPreparedAt: timestamp('sealed_prepared_at'),
     /** Identifiant natif du CLI, pour `--resume` ou `thread/resume`. */
     agentSessionId: text('agent_session_id'),
     /**
@@ -1136,6 +1147,13 @@ export const conversations = sqliteTable(
      * tâche : la tâche supprimée, il doit reprendre là où il a commencé.
      */
     place: text('place').$type<SchedulePlace>(),
+    /**
+     * Une session sans personne devant l'écran (D15, #425) : tir d'une tâche, sous-carte
+     * d'un pilotage, session lancée par un agent, relecture. Le runner y refuse un auto
+     * mode que le CLI n'accorde pas, plutôt que d'attendre une réponse que personne ne
+     * donnera.
+     */
+    autonomous: integer('autonomous', { mode: 'boolean' }).notNull().default(false),
     /**
      * JSON `AgentConfig` : la configuration complète que ce fil reçoit, l'héritage puis
      * ses propres changements. Recalculée à chaque lancement de session et à chaque
@@ -1304,7 +1322,7 @@ export const scheduledTasks = sqliteTable(
     executionMode: text('execution_mode').$type<'fresh'>().notNull().default('fresh'),
     /** Que faire d'un tir qui arrive pendant que le précédent tourne encore. */
     overlapPolicy: text('overlap_policy').$type<'skip' | 'wait'>().notNull().default('skip'),
-    /** Ses tirs sont-ils confinés (#146) ; null : le réglage du projet, relu à chaque tir. */
+    /** Ses tirs sont-ils confinés ; null : oui, le défaut d'une tâche (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
     /** Au-delà, le tir est interrompu : rien d'autre n'arrêterait un agent qui s'égare. */
     maxDurationMinutes: integer('max_duration_minutes').notNull(),

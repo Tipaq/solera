@@ -8,12 +8,24 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import {
+  allowsBypass,
+  autonomousConfig,
+  permissionsForProfile,
   autonomousEnvironment,
+  isBypassConfig,
   DEFAULT_CLAUDE_CONFIG,
+  DEFAULT_CODEX_CONFIG,
+  EMPTY_CONFIG_LAYER,
+  DEFAULT_GROK_CONFIG,
+  DEFAULT_OPENCODE_CONFIG,
   DEVCONTAINER_ENVIRONMENT,
   MACHINE_WORKSPACE_ENVIRONMENT,
   MACHINE_ENVIRONMENT,
   type AgentConfig,
+  type ClaudeConfig,
+  type CodexConfig,
+  type GrokConfig,
+  type OpencodeConfig,
   type ProjectEnvironmentsDto,
 } from '@solera/protocol'
 import { AcpClient } from '../src/agents/acp/client.js'
@@ -26,6 +38,7 @@ import type { RunnerContext } from '../src/agents/types.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
 import { dataPaths, type Config } from '../src/config.js'
+import { resolveConversationConfig } from '../src/conversations/config-inheritance.js'
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
@@ -151,7 +164,12 @@ test("le SIGKILL que le SDK envoie après un SIGTERM resté sans effet tue le CL
 test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a un ; un autre est refusé avec son code", async (t) => {
   const { db } = await database(t)
   const environments = new Environments(db)
-  assert.deepEqual(environments.choices('project'), hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT] : [MACHINE_ENVIRONMENT])
+  // `sealed` sur l'hôte : Linux et WSL seulement, pas encore macOS (#412).
+  const sealedHere = process.platform === 'linux' ? [{ toolchain: 'machine', profile: 'sealed' }] : []
+  assert.deepEqual(
+    environments.choices('project'),
+    hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, ...sealedHere] : [MACHINE_ENVIRONMENT],
+  )
   assert.equal(environments.provider(MACHINE_ENVIRONMENT), hostEnvironment)
   assert.throws(() => environments.provider(DEVCONTAINER), (err: EnvironmentUnavailableError) =>
     err.code === 'devcontainer_missing' && err.statusCode === 409 && err.params?.environment === 'devcontainer.open')
@@ -262,7 +280,7 @@ test("créer une session fige l'environnement du projet, et refuse celui qu'on n
   assert.equal(db.select().from(conversations).all().length, 1, 'aucun fil condamné ne reste')
 })
 
-test("une session autonome prend l'environnement du projet, confiné si son lancement ou le projet le demandent", async (t) => {
+test("D15 : une tâche est confinée par défaut, une session déléguée tourne dans l'environnement du projet, jamais en bypass", async (t) => {
   const { db } = await database(t)
   const sessions = {
     resolveDefaults: async (config: AgentConfig) => config,
@@ -272,40 +290,80 @@ test("une session autonome prend l'environnement du projet, confiné si son lanc
     projectId: 'project', userId: 'owner', agent: 'claude' as const, config: DEFAULT_CLAUDE_CONFIG,
     worktreeId: null, cardId: null, origin: null,
   }
+  const bypass = { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'bypassPermissions' as const }
   const permissionOf = (row: { config: string }) => (JSON.parse(row.config) as { permissionMode: string }).permissionMode
 
-  // Un projet qui n'a rien réglé ne change pas : l'hôte, non confiné, ses autorisations.
-  const plain = await createConversation(db, sessions, { ...input, autonomous: { confined: null } })
-  assert.deepEqual([plain.toolchain, plain.profile, permissionOf(plain)], ['machine', 'open', 'manual'])
-
-  db.update(projects).set({ autonomousConfined: true }).run()
-  // Le lancement passe outre le réglage du projet, dans un sens comme dans l'autre.
-  const free = await createConversation(db, sessions, { ...input, autonomous: { confined: false } })
-  assert.deepEqual([free.toolchain, free.profile, permissionOf(free)], ['machine', 'open', 'manual'])
-  // Une session que l'utilisateur ouvre lui-même garde l'environnement du projet.
+  // Une session déléguée (pilotage, start_session, relecture) : l'environnement du
+  // projet, en auto mode, même quand on lui demandait le bypass.
+  const delegated = await createConversation(db, sessions, { ...input, config: bypass, autonomous: { confined: null, launch: 'delegated' } })
+  assert.deepEqual([delegated.toolchain, delegated.profile, permissionOf(delegated), delegated.autonomous], ['machine', 'open', 'auto', true])
+  // Une tâche sortie du confinement garde son mode, sauf le bypass, qui devient l'auto mode.
+  const freeTask = await createConversation(db, sessions, { ...input, autonomous: { confined: false, launch: 'task' } })
+  assert.deepEqual([freeTask.profile, permissionOf(freeTask)], ['open', 'manual'])
+  const freeBypass = await createConversation(db, sessions, { ...input, config: bypass, autonomous: { confined: false, launch: 'task' } })
+  assert.equal(permissionOf(freeBypass), 'auto')
+  // Le projet passé ensuite en bypass ne la remet pas en bypass : la garde vaut à chaque
+  // recalcul, même quand l'auto mode hérité n'a pas été retenu sur la conversation.
+  const layer = (claude: object) => JSON.stringify({ ...EMPTY_CONFIG_LAYER, claude })
+  db.update(projects).set({ defaultConfig: layer({ permissionMode: 'auto' }) }).run()
+  const inherits = await createConversation(db, sessions, { ...input, config: { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' }, autonomous: { confined: null, launch: 'delegated' } })
+  assert.equal(JSON.parse(inherits.configOverrides!).permissionMode, undefined, 'auto mode hérité, non retenu')
+  const person = await createConversation(db, sessions, { ...input, config: { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' } })
+  db.update(projects).set({ defaultConfig: layer({ permissionMode: 'bypassPermissions' }) }).run()
+  assert.equal((resolveConversationConfig(db, inherits) as ClaudeConfig).permissionMode, 'auto')
+  // Une session ouverte par une personne suit son projet, sauf le bypass, réservé à `sealed` (#633).
+  assert.equal((resolveConversationConfig(db, person) as ClaudeConfig).permissionMode, 'auto', 'pas de bypass hors de sealed')
+  db.update(projects).set({ defaultConfig: null }).run()
+  // Une session que l'utilisateur ouvre lui-même garde l'environnement du projet, et n'est pas autonome.
   const opened = await createConversation(db, sessions, input)
-  assert.equal(opened.profile, 'open')
+  assert.deepEqual([opened.profile, opened.autonomous], ['open', false])
 
   const before = db.select().from(conversations).all().length
   if ('backend' in (await nativeConfinement())) {
-    const confined = await createConversation(db, sessions, { ...input, autonomous: { confined: null } })
-    assert.deepEqual([confined.toolchain, confined.profile, permissionOf(confined)], ['machine', 'workspace', 'bypassPermissions'])
+    const task = await createConversation(db, sessions, { ...input, config: bypass, autonomous: { confined: null, launch: 'task' } })
+    assert.deepEqual([task.toolchain, task.profile, permissionOf(task)], ['machine', 'workspace', 'auto'])
+    // opencode n'a ni auto mode ni compte isolé : confiné, il ne tourne pas seul.
+    await assert.rejects(
+      createConversation(db, sessions, { ...input, agent: 'opencode', config: DEFAULT_OPENCODE_CONFIG, autonomous: { confined: null, launch: 'task' } }),
+      EnvironmentUnavailableError,
+    )
   } else {
-    // Sans confinement sur cette plateforme, elle refuse de démarrer, et ne tourne pas libre.
-    await assert.rejects(createConversation(db, sessions, { ...input, autonomous: { confined: null } }), EnvironmentUnavailableError)
-    assert.equal(db.select().from(conversations).all().length, before)
+    // Une machine qui ne sait pas confiner refuse la tâche, et ne la lance pas libre.
+    await assert.rejects(createConversation(db, sessions, { ...input, autonomous: { confined: null, launch: 'task' } }), EnvironmentUnavailableError)
   }
+  assert.equal(db.select().from(conversations).all().length, before + ('backend' in (await nativeConfinement()) ? 1 : 0))
 
   // `false` rend l'environnement du projet tel quel : on confine, on ne déconfine pas.
-  assert.deepEqual(autonomousEnvironment(DEVCONTAINER_CONFINED, false, false), DEVCONTAINER_CONFINED)
-  assert.deepEqual(autonomousEnvironment(DEVCONTAINER, true, null), DEVCONTAINER_CONFINED)
-  assert.deepEqual(autonomousEnvironment(DEVCONTAINER, true, false), DEVCONTAINER)
+  assert.deepEqual(autonomousEnvironment(DEVCONTAINER_CONFINED, false, 'task'), DEVCONTAINER_CONFINED)
+  assert.deepEqual(autonomousEnvironment(DEVCONTAINER, null, 'task'), DEVCONTAINER_CONFINED)
+  assert.deepEqual(autonomousEnvironment(DEVCONTAINER, null, 'delegated'), DEVCONTAINER)
+  assert.deepEqual(autonomousEnvironment(DEVCONTAINER, true, 'delegated'), DEVCONTAINER_CONFINED)
+  assert.deepEqual(autonomousEnvironment(DEVCONTAINER, false, 'task'), DEVCONTAINER)
 
   // Un fil libre n'a rien à confiner : refusé plutôt que lancé libre.
   await assert.rejects(
-    createConversation(db, sessions, { ...input, projectId: null, autonomous: { confined: true } }),
+    createConversation(db, sessions, { ...input, projectId: null, autonomous: { confined: true, launch: 'task' } }),
     EnvironmentUnavailableError,
   )
+})
+
+test('D15 : les permissions d’une session autonome, par CLI', () => {
+  // Confinée : auto mode pour Claude et Grok, `never` sans bac à sable pour Codex.
+  assert.equal((autonomousConfig({ ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'manual' }, true, 'task') as ClaudeConfig).permissionMode, 'auto')
+  assert.equal((autonomousConfig({ ...DEFAULT_GROK_CONFIG, permissionMode: 'bypassPermissions' }, true, 'task') as GrokConfig).permissionMode, 'auto')
+  const codex = autonomousConfig(DEFAULT_CODEX_CONFIG, true, 'task') as CodexConfig
+  assert.deepEqual([codex.askForApproval, codex.sandbox], ['never', 'danger-full-access'])
+  // Hors confinement : Codex garde son bac à sable s'il ne demande rien, jamais `never` à nu.
+  const looseCodex = autonomousConfig({ ...DEFAULT_CODEX_CONFIG, askForApproval: 'never', sandbox: 'danger-full-access' }, false, 'task') as CodexConfig
+  assert.deepEqual([looseCodex.askForApproval, looseCodex.sandbox], ['never', 'workspace-write'])
+  assert.equal(isBypassConfig({ ...DEFAULT_CODEX_CONFIG, askForApproval: 'never', sandbox: 'danger-full-access' }), true)
+  assert.equal(isBypassConfig({ ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' }), false)
+  // opencode demande pour ce qu'il ne refuse pas.
+  const opencode = autonomousConfig({ ...DEFAULT_OPENCODE_CONFIG, permissions: { edit: 'allow', bash: 'deny', webfetch: '' } }, false, 'delegated') as OpencodeConfig
+  assert.deepEqual([opencode.permissions.edit, opencode.permissions.bash], ['ask', 'deny'])
+  // Une tâche hors confinement garde le mode qu'on lui a choisi, une session déléguée passe en auto mode.
+  assert.equal((autonomousConfig({ ...DEFAULT_GROK_CONFIG, permissionMode: 'default' }, false, 'task') as GrokConfig).permissionMode, 'default')
+  assert.equal((autonomousConfig({ ...DEFAULT_GROK_CONFIG, permissionMode: 'default' }, false, 'delegated') as GrokConfig).permissionMode, 'auto')
 })
 
 test('projet : lire ses environnements, régler le sien, refuser ce qui ne se lance pas', async (t) => {
@@ -324,8 +382,9 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     default: MACHINE_ENVIRONMENT,
     choices: new Environments(db).choices('project'),
     suggested: null,
-    autonomousConfined: false,
     agentSecrets: [],
+    sealedDomains: [],
+    sealedPrepareCommand: null,
     // Hors d'un cluster, pas de pod : le réglage de sa mémoire se cache, et se refuse.
     podMemory: null,
   })
@@ -360,31 +419,6 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
   assert.equal(refused.statusCode, 409)
   assert.equal(refused.json<{ error: { code: string } }>().error.code, 'devcontainer_missing')
   assert.equal(db.select().from(projects).get()?.toolchain, 'machine')
-
-  // Le brouillon des réglages envoie l'environnement et le confinement des autonomes dans
-  // le même PATCH : le confinement se juge sur l'environnement que porte la requête, pas
-  // sur celui qu'elle remplace (ici un dev container, que ce serveur ne lance pas). La
-  // sonde est remplacée : le résultat ne dépend pas de bwrap sur la machine du test.
-  const draft = async (confinement: () => NativeConfinement) => {
-    const scoped = Fastify()
-    scoped.addHook('preHandler', async (request) => {
-      request.user = db.select().from(users).where(eq(users.id, 'owner')).get()
-    })
-    registerErrorHandler(scoped)
-    registerProjectRoutes(scoped, { db, config: { paths: dataPaths(dir) } as Config }, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager, undefined, new Environments(db, null, confinement))
-    t.after(() => scoped.close())
-    db.update(projects).set({ toolchain: 'devcontainer', autonomousConfined: false }).run()
-    return scoped.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: MACHINE_ENVIRONMENT, autonomousConfined: true } })
-  }
-  if (hasNativeConfinement()) {
-    const confined = await draft(() => ({ backend: {} as Backend }))
-    assert.equal(confined.statusCode, 200, confined.body)
-    assert.deepEqual([db.select().from(projects).get()?.toolchain, db.select().from(projects).get()?.autonomousConfined], ['machine', true])
-
-    const missing = await draft(() => ({ unavailable: { code: 'confinement_bwrap_missing', fix: 'bubblewrap' } }))
-    assert.equal(missing.statusCode, 409, missing.body)
-    assert.equal(missing.json<{ error: { code: string } }>().error.code, 'confinement_bwrap_missing', 'jugé sur l’hôte confiné, pas sur le dev container')
-  }
 })
 
 // Un faux `claude` : répond aux requêtes de contrôle, assez pour le SDK.
@@ -582,4 +616,21 @@ test('le pod d’un projet ne connaît que les utilisateurs de ses sessions dans
   // Le pod des fils : ceux des fils sans projet (#408).
   session('t1', 'bob', { projectId: null })
   assert.deepEqual(podUsersOf(db, 'threads'), ['bob'])
+})
+
+test('#633 : sauter les demandes exige sealed ; ailleurs, l’auto mode, et Codex garde srt pour bac à sable en workspace', () => {
+  const claude = { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'bypassPermissions' as const }
+  assert.equal((permissionsForProfile(claude, 'sealed') as ClaudeConfig).permissionMode, 'bypassPermissions')
+  assert.equal((permissionsForProfile(claude, 'workspace') as ClaudeConfig).permissionMode, 'auto')
+  assert.equal((permissionsForProfile(claude, 'open') as ClaudeConfig).permissionMode, 'auto')
+  const grok = { ...DEFAULT_GROK_CONFIG, permissionMode: 'bypassPermissions' as const }
+  assert.equal((permissionsForProfile(grok, 'open') as GrokConfig).permissionMode, 'auto')
+  const codex = { ...DEFAULT_CODEX_CONFIG, askForApproval: 'never' as const, sandbox: 'danger-full-access' as const }
+  assert.equal((permissionsForProfile(codex, 'workspace') as CodexConfig).sandbox, 'danger-full-access')
+  assert.equal((permissionsForProfile(codex, 'open') as CodexConfig).sandbox, 'workspace-write')
+  // Un mode qui demande reste tel quel.
+  const manual = { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'manual' as const }
+  assert.equal(permissionsForProfile(manual, 'open'), manual)
+  assert.equal(allowsBypass('sealed'), true)
+  assert.equal(allowsBypass('workspace'), false)
 })

@@ -130,6 +130,7 @@ with an intact database. The PVCs the chart creates carry
 | `environments.quota` | 8Gi requests, 24Gi limits, 30 pods | the namespace's `ResourceQuota` |
 | `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
 | `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
+| `environments.sealedProxyPorts` | `7600`–`7699` | the ports of Solera's pod where the proxies of `sealed` sessions listen, one per session (#412) |
 | `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
 | `environments.defaultImage` | `""` (= `<image.tag>-workstation`) | the pod image of a project without `devcontainer.json`, and of sessions outside a project |
 | `config` | `""` | contents of `config.toml` |
@@ -159,8 +160,8 @@ Solera is compromised:
 |---|---|
 | `Namespace` | Pod Security `restricted` (enforce, warn, audit): no privileged pod, host folder, root or capability. Kept on `helm uninstall`. `environments.createNamespace=false` if it exists |
 | `ResourceQuota`, `LimitRange` | `environments.quota`; container defaults, `environments.memoryMax` per container |
-| `NetworkPolicy` | in: Solera, and the preview proxies with `previewTag`. Out: DNS, Solera's agents port, the internet outside private ranges (`environments.networkPolicy.egressExcept`) |
-| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete), `pods/log` (get), `secrets` (get, create, patch, delete: one per pod, the boot of its runner host), `services` with `previewTag`; no `pods/exec` (everything in a pod runs through its runner host), no PVC |
+| `NetworkPolicy` | in: Solera, and the preview proxies with `previewTag`. Out: DNS, Solera's agents port, the internet outside private ranges (`environments.networkPolicy.egressExcept`). A sealed pod (`solera.dev/network: sealed`, #412) has its own: out, only `environments.sealedProxyPorts` of Solera's pod |
+| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete, patch), `networkpolicies` (get, list, create, delete: one per sealed pod), `pods/log` (get), `events` (list), `secrets` (get, create, patch, delete: one per pod, the boot of its runner host), `services` with `previewTag`; no `pods/exec` (everything in a pod runs through its runner host), no PVC |
 | `ClusterRole`, `ClusterRoleBinding` | `get` on that one namespace: Solera reads its Pod Security label |
 | `ValidatingAdmissionPolicy` ×1–2 | Solera's pods mount `solera-data` by `subPath` under the folders it uses only, without a service account token; its preview Services are a `ClusterIP` or a Tailscale `LoadBalancer`, without `externalIPs`. Needs Kubernetes 1.30 |
 

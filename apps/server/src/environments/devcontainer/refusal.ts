@@ -16,7 +16,10 @@ export class ContainerRefusal extends Error {
       /** Fournisseur « pod » : une image à construire, que le cluster ne construit pas (ADR 0002). */
       | 'devcontainer_prebuild'
       /** Un CLI que les pods ne portent pas encore (#312). */
-      | 'pod_agent_unsupported',
+      | 'pod_agent_unsupported'
+      /** Un pod `sealed` qui joint encore le réseau en direct, ou qu'on ne peut pas vérifier (#412). */
+      | 'sealed_not_enforced'
+      | 'sealed_unverifiable',
     message: string,
     /** Ce que la traduction du code demande en plus du message, qui fait `detail`. */
     readonly params: Record<string, string> = {},

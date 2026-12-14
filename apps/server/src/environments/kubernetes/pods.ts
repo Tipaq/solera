@@ -24,12 +24,17 @@ import type { ConfinementScope } from '../confined/plan.js'
 import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
-import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
+import { CredentialRoutes } from '../confined/egress/routes.js'
+import { backgroundStep, enterStep, silentLog, type StartupLog } from '../startup-log.js'
+import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject, type SealedPodNetwork } from './confined.js'
 import { PodEnvironment, podRunnerKey, type RunningPod } from './environment.js'
+import { IdleStops, idleMinutesOf } from '../idle.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
   CONFINED_LABEL,
+  NETWORK_LABEL,
+  sealedEgressPolicy,
   devMemoryOf,
   INSTANCE_LABEL,
   githubRepositoryOf,
@@ -97,6 +102,23 @@ export interface PodSettings {
    * projet est refusé, et dit de créer son `devcontainer.json`.
    */
   defaultImage: string | null
+  /**
+   * Les minutes sans session, terminal ni aperçu après lesquelles le pod d'un projet
+   * s'arrête (#741) ; 0 : jamais.
+   */
+  idleMinutes: number
+  /**
+   * Où écoutent les proxys des pods `sealed` (#412) : l'IP du pod de Solera, la plage de
+   * ports que la NetworkPolicy des pods scellés ouvre, et le port des agents, qu'elle
+   * ferme. Null : le chart ne les pose pas, et `sealed` est refusé dans ce cluster.
+   */
+  sealed: {
+    host: string
+    ports: { from: number; to: number }
+    agentPort: number
+    /** Le pod de Solera, tel qu'une NetworkPolicy le désigne : son namespace et ses labels. */
+    solera: { namespace: string; labels: Record<string, string> }
+  } | null
 }
 
 /**
@@ -115,7 +137,29 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     memory: podMemorySettingsOf(env),
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
     defaultImage: env.SOLERA_ENVS_DEFAULT_IMAGE || null,
+    idleMinutes: idleMinutesOf(env.SOLERA_ENVS_IDLE_MINUTES),
+    sealed: sealedSettingsOf(env),
   }
+}
+
+/**
+ * `SOLERA_POD_IP`, `SOLERA_ENVS_SEALED_PORTS` (`7600-7699`) et `SOLERA_ENVS_SOLERA_SELECTOR`
+ * (`clé=valeur,…`, les labels du pod de Solera), que le chart pose ; null s'il en manque.
+ */
+function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
+  const range = /^(\d+)-(\d+)$/u.exec(env.SOLERA_ENVS_SEALED_PORTS ?? '')
+  const agentPort = Number(env.SOLERA_AGENT_PORT)
+  const labels = Object.fromEntries(
+    (env.SOLERA_ENVS_SOLERA_SELECTOR ?? '')
+      .split(',')
+      .map((pair) => pair.split('='))
+      .filter((pair): pair is [string, string] => pair.length === 2 && pair[0] !== '' && pair[1] !== ''),
+  )
+  const namespace = env.SOLERA_NAMESPACE || KubeApi.ownNamespace()
+  if (!env.SOLERA_POD_IP || !range || !agentPort || Object.keys(labels).length === 0 || !namespace) return null
+  const ports = { from: Number(range[1]), to: Number(range[2]) }
+  if (ports.from < 1 || ports.to > 65535 || ports.from > ports.to) return null
+  return { host: env.SOLERA_POD_IP, ports, agentPort, solera: { namespace, labels } }
 }
 
 /** La mémoire des pods selon le chart ; une valeur illisible prend son défaut, et la limite ne dépasse pas le plafond. */
@@ -212,7 +256,9 @@ const PULL_HINT = 'Check that the CI workflow has pushed it, and that its ghcr p
  * moteur : le `devcontainer.json` reste la source de vérité.
  *
  * Solera démarre le pod à la première session ou au premier terminal qui en a besoin,
- * et ne l'arrête jamais de lui-même. Un serveur redémarré retrouve le sien par son nom.
+ * et l'arrête quand plus rien ne s'en sert depuis `idleMinutes` (#741) : la session
+ * suivante le recrée, les volumes de ses services gardés. Un serveur redémarré retrouve
+ * le sien par son nom.
  */
 export class PodEnvironments implements ProjectContainers {
   private readonly startups = new ProjectStartups<RunningPod>()
@@ -220,15 +266,22 @@ export class PodEnvironments implements ProjectContainers {
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
+  /** Les passerelles de jetons des pods de session, servies par le port des agents (D12, #737). */
+  readonly credentials: CredentialRoutes
   private trustStore: DevcontainerTrust | null = null
   private runners: PodRunners | null = null
   private managedStore: ManagedDevcontainers | null = null
   /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
   deleteTimeoutMs = 60_000
+  /** L'inactivité des pods de projet (#741). */
+  private readonly idle: IdleStops
+  /** Les arrêts pour inactivité en cours : un démarrage du même projet les attend. */
+  private readonly idleStopping = new Map<string, Promise<unknown>>()
+  private idleSweeping = false
 
   constructor(
     private readonly api: KubeApi,
-    private readonly settings: PodSettings,
+    readonly settings: PodSettings,
     private readonly paths: Paths,
     /**
      * Les utilisateurs des sessions non confinées d'un projet dans son dev container : les
@@ -237,7 +290,12 @@ export class PodEnvironments implements ProjectContainers {
     private readonly usersOf: (projectId: string) => string[],
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
+    this.credentials = new CredentialRoutes(
+      settings.soleraUrl,
+      "Solera's agent port is off (server.agent_port): a pod cannot reach the credential gateway.",
+    )
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
+    this.idle = new IdleStops(settings.idleMinutes * 60_000)
   }
 
   /** Les pods d'environnement de ce cluster, si ce serveur tourne dans un pod qui en a le droit. */
@@ -355,7 +413,11 @@ export class PodEnvironments implements ProjectContainers {
         `${project.workspacePath} has no .devcontainer/devcontainer.json, Solera keeps none for it, and this cluster has no default image: create one from the project settings to run it in a pod.`,
       )
     }
-    const pod = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
+    // Avant et après le démarrage : une session qui arrive n'est pas de l'inactivité, même
+    // tant que son runner n'est pas encore lancé.
+    this.idle.touch(project.id)
+    const pod = await this.ensureRunning(project, need.onLog ?? silentLog, need.userId)
+    this.idle.touch(project.id)
     if (need.userId && !this.homes.get(project.id)?.has(need.userId)) {
       throw new ContainerRefusal(
         'devcontainer_failed',
@@ -363,6 +425,7 @@ export class PodEnvironments implements ProjectContainers {
       )
     }
     if (need.agent) {
+      enterStep(need.onLog ?? silentLog, 'cli')
       const target = await this.target(pod)
       try {
         const inside = await this.agents.ensure(need.agent.kind, need.agent.version, target)
@@ -380,18 +443,54 @@ export class PodEnvironments implements ProjectContainers {
    * Le pod d'une session confinée dans le dev container (#312), à
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
-  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return new EphemeralPod(this.ephemeralLauncher, {
-      project,
-      agent: agent ?? null,
-      plan: ephemeralPlan(scope),
-      cwd: scope.workspaces[0]!,
-    })
+  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent'], sealed?: SealedPodNetwork): EphemeralPod {
+    return new EphemeralPod(
+      this.ephemeralLauncher,
+      {
+        project,
+        agent: agent ?? null,
+        plan: ephemeralPlan(scope),
+        cwd: scope.workspaces[0]!,
+        masked: scope.masked ?? [],
+        ...(sealed ? { sealed } : {}),
+      },
+      this.credentials,
+    )
   }
 
   private readonly ephemeralLauncher: EphemeralPodLauncher = {
     start: (spec, onLog) => this.startEphemeral(spec, onLog),
     remove: (podName) => this.removeEphemeral(podName),
+    seal: (podName, port) => this.sealEphemeral(podName, port),
+  }
+
+  /**
+   * Scelle un pod `sealed` (#412) : sa NetworkPolicy à lui, qui n'ouvre que le port du
+   * proxy de sa session dans le pod de Solera, puis le label qui le fait sortir de la
+   * NetworkPolicy commune. Celle des pods scellés ne laisse rien sortir : un pod scellé
+   * ne joint donc pas le proxy d'une autre session.
+   */
+  private async sealEphemeral(podName: string, port: number): Promise<void> {
+    const solera = this.settings.sealed?.solera
+    if (!solera) throw new ContainerRefusal('sealed_not_enforced', 'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts in the chart).')
+    try {
+      const pod = await this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${podName}`)
+      const confined = pod?.metadata.labels?.[CONFINED_LABEL]
+      if (!confined) throw new ContainerRefusal('sealed_not_enforced', `${podName} is not a confined pod.`)
+      await this.api.request('POST', `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies`, sealedEgressPolicy({
+        name: podName,
+        namespace: this.namespace,
+        instance: this.instance,
+        confined,
+        solera,
+        port,
+      }))
+      const patch = { metadata: { labels: { [NETWORK_LABEL]: 'sealed' } } }
+      await this.api.request('PATCH', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, patch, { contentType: 'application/merge-patch+json' })
+    } catch (err) {
+      if (err instanceof ContainerRefusal) throw err
+      throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+    }
   }
 
   /**
@@ -404,6 +503,14 @@ export class PodEnvironments implements ProjectContainers {
     const list = await this.api.request<{ items: PodObject[] }>('GET', `/api/v1/namespaces/${this.namespace}/pods?labelSelector=${selector}`)
     const orphans = list?.items ?? []
     await Promise.all(orphans.map((pod) => this.removeEphemeral(pod.metadata.name)))
+    // Les NetworkPolicy des pods scellés qu'il a laissées, pod parti ou non.
+    if (this.settings.sealed) {
+      const policies = await this.api.request<{ items: { metadata: { name: string } }[] }>(
+        'GET',
+        `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies?labelSelector=${encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)}`,
+      )
+      await Promise.all((policies?.items ?? []).map((policy) => this.removeSealedPolicy(policy.metadata.name)))
+    }
     return orphans.length
   }
 
@@ -440,7 +547,105 @@ export class PodEnvironments implements ProjectContainers {
   async stop(projectId: string): Promise<void> {
     if (this.startups.isStarting(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
     this.forget(projectId)
+    this.idle.forget(projectId)
     await this.delete(this.podName(projectId))
+  }
+
+  /**
+   * Arrête les pods de projet dont plus rien ne se sert (#741), relevé toutes les
+   * `everyMs` : ni session vivante ni terminal (`inUse`, qui sait les compter), ni
+   * démarrage en cours, ni quelqu'un branché sur leur aperçu tailnet. Les pods des
+   * sessions confinées partent déjà avec leur session. Sans délai réglé, rien.
+   */
+  stopWhenIdle(inUse: (podName: string) => boolean, workspaceOf: (projectId: string) => string | null, everyMs = 30_000): () => void {
+    if (!this.idle.enabled) return () => undefined
+    const timer = setInterval(() => {
+      void this.sweepIdle(inUse, workspaceOf).catch((err: unknown) => console.warn('[environments] relevé de l\'inactivité des pods impossible :', err))
+    }, everyMs)
+    timer.unref()
+    return () => clearInterval(timer)
+  }
+
+  /** Un relevé de l'inactivité : arrête les pods dont le délai est écoulé, et rend leurs projets. */
+  async sweepIdle(inUse: (podName: string) => boolean, workspaceOf: (projectId: string) => string | null = () => null): Promise<string[]> {
+    if (this.idleSweeping) return []
+    this.idleSweeping = true
+    try {
+      const listed = (await this.list()).filter((pod) => !isConfinedPod(pod) && !pod.metadata.deletionTimestamp)
+      const seen = new Set<string>()
+      const due: { projectId: string; name: string }[] = []
+      for (const pod of listed) {
+        const projectId = projectOfPod(pod)
+        if (!projectId || pod.metadata.name !== this.podName(projectId)) continue
+        seen.add(projectId)
+        // Un pod retrouvé par un serveur redémarré : son aperçu se suit dès maintenant, pas
+        // à la prochaine session. Si son `devcontainer.json` ne se lit plus, un Service
+        // d'aperçu en place le garde, faute de savoir si quelqu'un s'en sert.
+        const unwatched = !(await this.adoptPreview(pod, projectId, workspaceOf))
+        const usedAt = this.previews?.usedAt(projectId)
+        if (usedAt) this.idle.touch(projectId, usedAt)
+        const busy = this.startups.isStarting(projectId) || this.idleStopping.has(projectId) || inUse(pod.metadata.name) || unwatched
+        if (this.idle.observe(projectId, busy)) due.push({ projectId, name: pod.metadata.name })
+      }
+      this.idle.keepOnly(seen)
+      // Sans `await` entre la décision et l'oubli : un démarrage qui arrive après trouve
+      // le pod oublié, et attend sa suppression avant d'en recréer un.
+      // Les relevés d'aperçu ont attendu l'API : un usage arrivé depuis la décision l'annule.
+      const stops = due.filter(({ projectId }) => this.idle.due(projectId) && !this.startups.isStarting(projectId)).map(({ projectId, name }) => {
+        this.forget(projectId)
+        this.idle.markStopped(projectId)
+        const stopping = this.delete(name).finally(() => this.idleStopping.delete(projectId))
+        this.idleStopping.set(projectId, stopping)
+        console.info(`[environments] pod ${name} arrêté après ${this.settings.idleMinutes} min sans usage`)
+        return stopping.then(() => ({ projectId }))
+      })
+      return (await Promise.all(stops)).map((stop) => stop.projectId)
+    } finally {
+      this.idleSweeping = false
+    }
+  }
+
+  /**
+   * Où en est l'inactivité du pod d'un projet, pour Services : quand il s'arrêtera si
+   * rien ne s'en sert d'ici là, et quand il s'est arrêté faute d'usage.
+   */
+  idleStatus(projectId: string): { stopsAt: number | null; stoppedAt: number | null } {
+    // Quelqu'un est sur l'aperçu : rien ne s'annonce, son délai repart à chaque relevé.
+    const stopsAt = this.previews?.inUse(projectId) ? null : this.idle.stopsAt(projectId)
+    return { stopsAt, stoppedAt: this.idle.stoppedAt(projectId) }
+  }
+
+  /**
+   * Suit l'aperçu d'un pod qui tourne sans que ce serveur l'ait démarré. Rend faux quand
+   * son usage reste inconnu : le `devcontainer.json` ne se lit plus et un Service
+   * d'aperçu est en place. Vrai sans aperçu, ou déjà suivi.
+   */
+  private async adoptPreview(pod: PodObject, projectId: string, workspaceOf: (projectId: string) => string | null): Promise<boolean> {
+    if (!this.previews || this.previews.watching(projectId) || this.startups.isStarting(projectId)) return true
+    const name = pod.metadata.name
+    const uid = pod.metadata.uid
+    const workspacePath = projectId === THREADS_POD_PROJECT ? this.paths.threads : workspaceOf(projectId)
+    if (podReady(pod) && uid && workspacePath) {
+      try {
+        const { configuration, compose } = await this.devcontainerOf({ id: projectId, workspacePath })
+        this.watchPreview({ id: projectId, workspacePath }, { name, uid }, configuration, compose)
+        return true
+      } catch {
+        // Retombe sur le Service.
+      }
+    }
+    const service = await this.api.request('GET', `/api/v1/namespaces/${this.namespace}/services/${name}`, undefined, { missingOk: true })
+    return !service
+  }
+
+  private watchPreview(project: Project, pod: { name: string; uid: string }, configuration: unknown, compose: DevcontainerCompose | null): void {
+    this.previews?.watch({
+      projectId: project.id,
+      workspacePath: project.workspacePath,
+      pod,
+      ports: podPortsConfig(portsConfigOf(configuration), compose),
+      readSockets: () => this.sockets(pod.name),
+    })
   }
 
   /**
@@ -452,8 +657,9 @@ export class PodEnvironments implements ProjectContainers {
     this.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is already starting.', async () => {
       this.forget(project.id)
+      this.idle.touch(project.id)
       await this.delete(this.podName(project.id))
-      return this.start(project, () => undefined, undefined)
+      return this.start(project, silentLog, undefined)
     })
   }
 
@@ -490,8 +696,9 @@ export class PodEnvironments implements ProjectContainers {
     this.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is starting: reset its data once it has started.', async () => {
       this.forget(project.id)
+      this.idle.touch(project.id)
       await this.eraseServiceData(project.id)
-      return this.start(project, () => undefined, undefined)
+      return this.start(project, silentLog, undefined)
     })
   }
 
@@ -499,6 +706,7 @@ export class PodEnvironments implements ProjectContainers {
   async removeProject(projectId: string): Promise<void> {
     await this.startups.settled(projectId)
     this.forget(projectId)
+    this.idle.forget(projectId)
     await this.eraseServiceData(projectId)
   }
 
@@ -539,7 +747,9 @@ export class PodEnvironments implements ProjectContainers {
     return { memoryBytes: memory?.workingSet ?? null, memoryLimitBytes: memory?.limit ?? null, tcp }
   }
 
-  private ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+  private async ensureRunning(project: Project, onLog: StartupLog, userId: string | undefined): Promise<RunningPod> {
+    // Un arrêt pour inactivité en cours : le pod se recrée une fois l'ancien parti.
+    await this.idleStopping.get(project.id)?.catch(() => undefined)
     return this.startups.ensure(
       project.id,
       async (known) => podReady(await this.get(known.name)),
@@ -547,7 +757,7 @@ export class PodEnvironments implements ProjectContainers {
     )
   }
 
-  private start(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+  private start(project: Project, onLog: StartupLog, userId: string | undefined): Promise<RunningPod> {
     this.previews?.unwatch(project.id)
     return this.startups.journaled(
       project.id,
@@ -588,7 +798,9 @@ export class PodEnvironments implements ProjectContainers {
     return { configuration, compose, devcontainer }
   }
 
-  private async startPod(project: Project, log: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+  private async startPod(project: Project, log: StartupLog, userId: string | undefined): Promise<RunningPod> {
+    // La première étape avant tout refus : un échec dit laquelle (#743).
+    enterStep(log, 'pod')
     const { configuration, compose, devcontainer } = await this.devcontainerOf(project)
     const name = this.podName(project.id)
     const runners = this.requireRunners()
@@ -608,6 +820,7 @@ export class PodEnvironments implements ProjectContainers {
       existing = null
     }
     if (existing && token) runners.hosts.provision(podRunnerKey(name), token)
+    enterStep(log, 'pod', existing ? 'reused' : 'created')
     if (!existing) {
       const homes = sessionUsers(this.usersOf, project.id, userId)
       const services = this.servicesOf(compose, 'shared', project, devcontainer, log)
@@ -662,7 +875,18 @@ export class PodEnvironments implements ProjectContainers {
         log(`This pod runs with ${running} of memory, and the project now asks for ${wanted}: restart it from Services to apply it.`)
       }
     }
-    const ready = await this.waitReady(name, log, devcontainer.prebuilt)
+    const created = !existing
+    const ready = await this.waitImage(name, log, devcontainer.prebuilt)
+    // Ses services démarrent avec lui, sans que la session les attende : leur étape se
+    // coche à côté, au besoin après le lancement de l'agent (#743).
+    if (created && (ready.spec?.containers ?? []).some((container) => container.name !== POD_CONTAINER)) {
+      const services = backgroundStep(log, 'services')
+      void this.waitServices(name, log, false).then(
+        (trouble) => (trouble ? services.failed(trouble) : services.done()),
+        (err: unknown) => services.failed(kubeMessage(err)),
+      )
+    }
+    enterStep(log, 'checks')
     this.homes.set(project.id, mountedHomes(ready))
     const uid = ready.metadata.uid
     const pod: RunningPod = {
@@ -680,13 +904,7 @@ export class PodEnvironments implements ProjectContainers {
     if (this.previews && uid) {
       // Vite refuse un nom d'hôte qu'il ne connaît pas : celui du tailnet en est un.
       pod.env[VITE_ALLOWED_HOSTS] ??= '.ts.net'
-      this.previews.watch({
-        projectId: project.id,
-        workspacePath: project.workspacePath,
-        pod: { name, uid },
-        ports: podPortsConfig(portsConfigOf(configuration), compose),
-        readSockets: () => this.sockets(name),
-      })
+      this.watchPreview(project, { name, uid }, configuration, compose)
     }
     return pod
   }
@@ -697,7 +915,9 @@ export class PodEnvironments implements ProjectContainers {
    * kubelet suit les liens symboliques d'un sous-chemin, et un lien posé par un autre
    * agent entre la vérification et la création ouvrirait un autre dossier du volume.
    */
-  private async startEphemeral(spec: EphemeralPodSpec, log: (line: string) => void): Promise<PodEnvironment> {
+  private async startEphemeral(spec: EphemeralPodSpec, log: StartupLog): Promise<PodEnvironment> {
+    // La première étape avant tout refus : un échec dit laquelle (#743).
+    enterStep(log, 'pod', 'created')
     const project = spec.project
     const read = await this.devcontainerOf(project)
     const devcontainer = read.devcontainer
@@ -735,6 +955,7 @@ export class PodEnvironments implements ProjectContainers {
       memory,
       workingDir: spec.cwd,
       confined: id,
+      sealed: spec.sealed !== undefined,
       services,
       runner,
     })
@@ -750,8 +971,12 @@ export class PodEnvironments implements ProjectContainers {
       throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
     }
     try {
-      await this.waitReady(name, log, devcontainer.prebuilt)
-      if (services && services.containers.length > 0) await this.waitServices(name, log)
+      await this.waitImage(name, log, devcontainer.prebuilt)
+      if (services && services.containers.length > 0) {
+        enterStep(log, 'services')
+        await this.waitServices(name, log, true)
+      }
+      enterStep(log, 'checks')
       const pod: RunningPod = {
         name,
         namespace: this.namespace,
@@ -772,6 +997,7 @@ export class PodEnvironments implements ProjectContainers {
       await this.linkHome(pod, spec.plan.homeLinks)
       const agent = spec.agent
       if (agent) {
+        enterStep(log, 'cli')
         const inside = await this.agents.ensure(agent.kind, agent.version, await this.target(pod)).catch((err: Error) => {
           throw new ContainerRefusal('devcontainer_failed', `The Linux ${agent.kind} CLI ${agent.version} could not be fetched for the pod: ${err.message}`)
         })
@@ -791,7 +1017,7 @@ export class PodEnvironments implements ProjectContainers {
     mode: ServicesPlan['mode'],
     project: Project,
     devcontainer: PodDevcontainer,
-    log: (line: string) => void,
+    log: StartupLog,
   ): PodServices | null {
     if (!compose) return null
     const services = podServicesOf(compose, {
@@ -815,6 +1041,12 @@ export class PodEnvironments implements ProjectContainers {
     this.runners?.hosts.retire(podRunnerKey(podName))
     await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, undefined, { missingOk: true })
     await this.deleteRunnerSecret(podName)
+    if (this.settings.sealed) await this.removeSealedPolicy(podName)
+  }
+
+  /** La NetworkPolicy d'un pod scellé, qui porte son nom ; rien si elle n'existe pas. */
+  private async removeSealedPolicy(name: string): Promise<void> {
+    await this.api.request('DELETE', `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies/${name}`, undefined, { missingOk: true })
   }
 
   /** Le Node et le bundle de l'hôte, vus du pod ; le bundle copié avant que le pod existe. */
@@ -962,8 +1194,37 @@ export class PodEnvironments implements ProjectContainers {
     return { name: podName, namespace: this.namespace, workspace: '/', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: this.settings.soleraUrl }
   }
 
+  /**
+   * L'étape de l'image (#743) : le pod tire l'image puis démarre son conteneur, et le
+   * kubelet seul sait si elle était déjà là. Un pod déjà prêt la saute.
+   */
+  private async waitImage(name: string, log: StartupLog, prebuilt: boolean): Promise<PodObject> {
+    const current = await this.get(name)
+    if (current && podReady(current)) return current
+    enterStep(log, 'image')
+    const ready = await this.waitReady(name, log, prebuilt)
+    const origin = ready.metadata.uid ? await this.imageOrigin(name, ready.metadata.uid) : null
+    if (origin) enterStep(log, 'image', origin)
+    return ready
+  }
+
+  /**
+   * L'image du dev container tirée ou déjà là, d'après l'événement `Pulled` du kubelet ;
+   * null quand il ne se lit pas (droit `events` absent d'un chart plus ancien). Par
+   * l'uid : un pod recréé sous le même nom ne lit pas l'événement de l'ancien.
+   */
+  private async imageOrigin(name: string, uid: string): Promise<'pulled' | 'present' | null> {
+    const selector = encodeURIComponent(`involvedObject.kind=Pod,involvedObject.name=${name},involvedObject.uid=${uid},reason=Pulled`)
+    const events = await this.api
+      .request<{ items?: { message?: string; involvedObject?: { fieldPath?: string } }[] }>('GET', `/api/v1/namespaces/${this.namespace}/events?fieldSelector=${selector}`)
+      .catch(() => null)
+    const pulled = events?.items?.find((event) => event.involvedObject?.fieldPath === `spec.containers{${POD_CONTAINER}}`)
+    if (!pulled?.message) return null
+    return /already present/i.test(pulled.message) ? 'present' : 'pulled'
+  }
+
   /** Attend que le conteneur soit prêt ; lève dès qu'il est coincé (image introuvable, configuration refusée). */
-  private async waitReady(name: string, log: (line: string) => void, prebuilt: boolean): Promise<PodObject> {
+  private async waitReady(name: string, log: StartupLog, prebuilt: boolean): Promise<PodObject> {
     const deadline = Date.now() + START_TIMEOUT_MS
     let said = ''
     while (Date.now() < deadline) {
@@ -997,19 +1258,28 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   /**
-   * Attend que la copie des services d'un pod confiné tienne : chaque service tourne
-   * depuis quelques secondes, ou, ponctuel, est sorti sans erreur. Lève dès qu'un service
-   * est en panne : le pod ne le redémarrera pas. Passé le délai, la session démarre et
-   * le journal dit ceux qui démarrent encore.
+   * Attend que les services d'un pod tiennent : chaque service tourne depuis quelques
+   * secondes, ou, ponctuel, est sorti sans erreur. Rend null quand ils tiennent, et
+   * sinon ce qui ne va pas, aussi dit au journal : passé le délai, ceux qui démarrent
+   * encore.
+   *
+   * `copy` : la copie d'une session confinée, que son pod ne redémarrera pas ; un service
+   * en panne la refuse. Ceux du pod du projet, partagés, ne refusent rien : la session ne
+   * les attend pas (#743).
    */
-  private async waitServices(name: string, log: (line: string) => void): Promise<void> {
+  private async waitServices(name: string, log: StartupLog, copy: boolean): Promise<string | null> {
     const deadline = Date.now() + SERVICES_TIMEOUT_MS
     let pending: string[] = []
     while (Date.now() < deadline) {
       const pod = await this.get(name)
       if (!pod) throw new ContainerRefusal('devcontainer_failed', `The pod ${name} disappeared while starting.`)
       const trouble = servicesTrouble(pod) ?? stuckService(pod)
-      if (trouble) throw new ContainerRefusal('devcontainer_failed', `This session's copy of the docker-compose services cannot start: ${trouble}.`)
+      if (trouble && copy) throw new ContainerRefusal('devcontainer_failed', `This session's copy of the docker-compose services cannot start: ${trouble}.`)
+      if (trouble) {
+        const message = `A docker-compose service of this pod cannot start: ${trouble}.`
+        log(message)
+        return message
+      }
       const info = servicesInfoOf(pod)
       const statuses = new Map((pod.status?.containerStatuses ?? []).map((status) => [status.name, status]))
       pending = (pod.spec?.containers ?? []).flatMap((container) => {
@@ -1019,14 +1289,16 @@ export class PodEnvironments implements ProjectContainers {
         const settled = (!Number.isNaN(startedAt) && Date.now() - startedAt >= SERVICES_SETTLE_MS) || (info[container.name]?.oneShot && state?.terminated?.exitCode === 0)
         return settled ? [] : [serviceName(pod, container.name)]
       })
-      if (pending.length === 0) return
+      if (pending.length === 0) return null
       await new Promise((resolve) => setTimeout(resolve, 1_000))
     }
-    log(`These docker-compose services are still starting: ${pending.join(', ')}.`)
+    const late = `These docker-compose services are still starting: ${pending.join(', ')}.`
+    log(late)
+    return late
   }
 
   /** Le shell de l'utilisateur, son environnement de connexion, et `remoteEnv` résolu dessus. */
-  private async probe(pod: RunningPod, devcontainer: PodDevcontainer, log: (line: string) => void): Promise<void> {
+  private async probe(pod: RunningPod, devcontainer: PodDevcontainer, log: StartupLog): Promise<void> {
     const bare = this.environmentOf(pod)
     const who = await bare.exec({
       command: '/bin/sh',

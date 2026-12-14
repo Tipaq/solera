@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { AGENT_SECRETS_MAX, PROJECT_CAP_MAX, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
+import { AGENT_SECRETS_MAX, PROJECT_CAP_MAX, SEALED_DOMAINS_MAX, SEALED_PREPARE_COMMAND_MAX, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
 import { Banner, Button, EmptyState, SaveBar, SegmentedControl, Select, Switch } from '@solera/ui'
-import { AutonomousConfinementSelect, EnvironmentSelect } from '../components/Environment'
+import { EnvironmentSelect } from '../components/Environment'
 import { InstructionsPanel } from '../components/instructions/InstructionsPanel'
 import { MemoryPanel } from '../components/instructions/MemoryPanel'
 import { PathField } from '../components/PathField'
@@ -127,7 +127,12 @@ function useSettingsDraft(project: ProjectDto) {
 }
 
 /** La borne qu'un problème du brouillon cite. */
-const PROBLEM_MAX: Partial<Record<DraftProblem, number>> = { capTooLong: PROJECT_CAP_MAX, secretsTooMany: AGENT_SECRETS_MAX }
+const PROBLEM_MAX: Partial<Record<DraftProblem, number>> = {
+  capTooLong: PROJECT_CAP_MAX,
+  secretsTooMany: AGENT_SECRETS_MAX,
+  domainsTooMany: SEALED_DOMAINS_MAX,
+  prepareCommandTooLong: SEALED_PREPARE_COMMAND_MAX,
+}
 
 function ProjectSettings({ project }: { project: ProjectDto }) {
   const t = useTranslate()
@@ -226,19 +231,27 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
           ),
         } satisfies SettingItem,
         {
-          id: 'autonomous', category: 'general', group: execution, kind: 'row', disabled: !owner,
-          label: t('projectSettings.item.autonomous.label'), help: t('project.environment.autonomous'),
-          keywords: keywords('projectSettings.item.autonomous.keywords'), changed: isChanged('autonomousConfined'),
-          render: () => (
-            <AutonomousConfinementSelect hideLabel value={draft.autonomousConfined ?? false} onChange={(value) => set('autonomousConfined', Boolean(value))} />
-          ),
-        } satisfies SettingItem,
-        {
           id: 'agentSecrets', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
           label: t('projectSettings.item.agentSecrets.label'), help: t('projectSettings.item.agentSecrets.help'),
           keywords: keywords('projectSettings.item.agentSecrets.keywords'), changed: isChanged('agentSecrets'),
           render: () => (
             <SettingInput label={t('projectSettings.item.agentSecrets.label')} value={draft.agentSecrets ?? ''} onChange={(value) => set('agentSecrets', value)} />
+          ),
+        } satisfies SettingItem,
+        {
+          id: 'sealedDomains', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
+          label: t('projectSettings.item.sealedDomains.label'), help: t('projectSettings.item.sealedDomains.help'),
+          keywords: keywords('projectSettings.item.sealedDomains.keywords'), changed: isChanged('sealedDomains'),
+          render: () => (
+            <SettingInput label={t('projectSettings.item.sealedDomains.label')} value={draft.sealedDomains ?? ''} onChange={(value) => set('sealedDomains', value)} />
+          ),
+        } satisfies SettingItem,
+        {
+          id: 'sealedPrepareCommand', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
+          label: t('projectSettings.item.sealedPrepareCommand.label'), help: t('projectSettings.item.sealedPrepareCommand.help'),
+          keywords: keywords('projectSettings.item.sealedPrepareCommand.keywords'), changed: isChanged('sealedPrepareCommand'),
+          render: () => (
+            <SettingInput label={t('projectSettings.item.sealedPrepareCommand.label')} value={draft.sealedPrepareCommand ?? ''} onChange={(value) => set('sealedPrepareCommand', value)} />
           ),
         } satisfies SettingItem]
       : []),

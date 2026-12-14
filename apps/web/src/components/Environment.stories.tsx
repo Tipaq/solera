@@ -70,23 +70,18 @@ export const VersServices: Story = {
   },
 }
 
-function Autonomous({ inherited }: { inherited?: boolean }) {
-  const [value, setValue] = useState<boolean | null>(inherited === undefined ? false : null)
+function Autonomous() {
+  const [value, setValue] = useState<boolean | null>(null)
   return (
     <div className="w-80">
-      <AutonomousConfinementSelect value={value} inherited={inherited} onChange={setValue} />
+      <AutonomousConfinementSelect value={value} onChange={setValue} />
     </div>
   )
 }
 
-/** Dans les réglages du projet : l'environnement du projet, ou confinées (#146). */
-export const SessionsAutonomesProjet: Story = {
-  name: 'Sessions autonomes, réglage du projet',
+/** Une tâche planifiée : confinée, sauf choix contraire (D15). */
+export const SessionsAutonomesTache: Story = {
+  name: 'Sessions autonomes, tâche',
   render: () => <Autonomous />,
 }
 
-/** Au lancement d'une tâche ou d'un jalon : le réglage du projet en plus, choisi d'office. */
-export const SessionsAutonomesLancement: Story = {
-  name: 'Sessions autonomes, au lancement',
-  render: () => <Autonomous inherited />,
-}

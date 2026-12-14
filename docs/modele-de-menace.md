@@ -11,8 +11,12 @@ session : il ne la lance jamais moins isolée qu'on ne l'a demandé
 - **`workspace`** : l'agent n'écrit que dans son worktree, avec un `tmp` et un `home`
   privés. Il ne voit ni les identifiants de l'utilisateur, ni les autres dépôts, ni la
   base de Solera. Le serveur pousse à sa place (`push_branch`, `open_pr`).
-- **`sealed`** : `workspace`, plus un réseau qui passe par un proxy filtrant (#412).
-  **Aucun moteur ne le tient encore** : une session `sealed` est refusée partout.
+- **`sealed`** : `workspace`, plus un réseau qui ne passe que par le proxy de la session
+  (#412) : l'API de son CLI, le MCP de Solera au seul chemin `/api/v1/mcp`, et les
+  domaines que le projet ajoute. Tout le reste est refusé, télémétrie comprise. Sur
+  Linux et WSL, bwrap sans interface réseau et un relais vers le proxy ; dans un
+  cluster, un pod de session sous une NetworkPolicy qui ne sort que vers le proxy. C'est
+  le seul profil où l'agent peut sauter les demandes de permission (#633).
 
 Ce qu'est un profil, c'est `satisfies()` dans `apps/server/src/environments/engines.ts`.
 Un moteur tient `workspace` s'il borne l'écriture au worktree et ne donne que le compte
@@ -43,6 +47,8 @@ la version et les garanties du moteur qui l'a lancée (D3).
 | `docker-session` v1 | `devcontainer` | Linux, WSL, macOS | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
 | `pod-project` v1 | `devcontainer` | Kubernetes | le dossier du projet | ceux de l'utilisateur | ouvert | vivent avec le conteneur du projet | aucune | oui | — | — |
 | `pod-session` v1 | `devcontainer` | Kubernetes | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
+| `bwrap-sealed` v1 | `machine` | Linux, WSL | son seul worktree | le seul compte du CLI | par proxy filtrant | meurent avec la session | filtrée | oui | oui | oui |
+| `pod-session-sealed` v1 | `devcontainer` | Kubernetes | son seul worktree | le seul compte du CLI | par proxy filtrant | meurent avec la session | aucune | oui | oui | oui |
 
 <!-- fin: garanties -->
 
@@ -68,8 +74,8 @@ manifeste qui convient l'emporte.
 | `devcontainer.open` | `docker-project` | `docker-project` | `docker-project` | refus `devcontainer_windows` | `pod-project` |
 | `machine.workspace` | `bwrap` | `bwrap` | `seatbelt` | refus `confinement_platform` | refus `machine_in_cluster` |
 | `devcontainer.workspace` | `docker-session` | `docker-session` | `docker-session` | refus `devcontainer_windows` | `pod-session` |
-| `machine.sealed` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` |
-| `devcontainer.sealed` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` |
+| `machine.sealed` | `bwrap-sealed` | `bwrap-sealed` | refus `sealed_platform` | refus `confinement_platform` | refus `machine_in_cluster` |
+| `devcontainer.sealed` | refus `environment_unavailable` | refus `environment_unavailable` | refus `environment_unavailable` | refus `devcontainer_windows` | `pod-session-sealed` |
 
 <!-- fin: resolution -->
 
@@ -102,6 +108,21 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
 - **Les identifiants** passent par une variable d'environnement, ou par un dossier
   propre au compte qui ne contient que les siens. `~/.codex` et `~/.claude` ne sont
   jamais montés.
+- **Jeton masqué** (D12, #423), une bascule par CLI dans Réglages › Agents. Une fois
+  allumée, une session confinée sous srt ne voit qu'une sentinelle aléatoire, propre à
+  la session. Une passerelle du serveur (`confined/egress/gateway.ts`), que le CLI vise
+  comme son URL d'API, pose le vrai jeton vers le seul hôte d'API. Un compte que le
+  masquage ne couvre pas, ou une passerelle qui ne démarre pas, refuse la session.
+  Dans le cluster (#737), le pod d'une session confinée ne reçoit de même que la
+  sentinelle : sa passerelle est servie par le serveur, dans un autre pod, sur le port
+  des agents que la NetworkPolicy lui ouvre déjà (`confined/egress/routes.ts`). Ce port
+  est commun aux pods : une requête sans la sentinelle exacte de sa passerelle est
+  refusée sans rien relayer. Le port des agents éteint, la session est refusée.
+  Le conteneur éphémère d'une session confinée sous Docker (#739) fait de même : sa
+  passerelle est servie par le serveur principal, devant son routeur, à l'adresse où le
+  conteneur joint déjà le MCP. Un serveur qui n'écoute pas encore refuse la session.
+  Couvert aujourd'hui : les comptes Claude de Solera. Codex et Grok sont refusés tant
+  que la bascule est allumée (#678, #679), et OpenCode ne tourne pas confiné.
 - **Le MCP de Solera** se joint par HTTP, avec un jeton limité au projet, à la
   conversation et aux droits de la session, qui meurt avec elle.
 - **Dans un cluster**, une NetworkPolicy limite la sortie des pods d'environnement au
@@ -120,8 +141,10 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
 - **macOS n'a pas été essayé pour de vrai** depuis le passage à srt (#415) : seule la
   configuration générée est testée, faute de Mac et de CI macOS.
 - **Le réseau est ouvert** en `workspace`, sur tous les moteurs. Un agent confiné peut
-  donc envoyer ce qu'il lit (son worktree, le jeton de son compte) où il veut. Seul
-  `sealed` (#412) fermera cette voie. Sous srt, ce réseau ouvert passe par une voie que
+  donc envoyer ce qu'il lit (son worktree, le jeton de son compte s'il n'est pas
+  masqué) où il veut. Jeton masqué, il n'emporte que la sentinelle, mais il peut encore
+  se servir du compte à travers la passerelle tant que la session vit. Seul
+  `sealed` (#412) ferme cette voie. Sous srt, ce réseau ouvert passe par une voie que
   srt ne documente pas (`wrapWithSandbox` sans `initialize()`). Un test et un essai réel
   en CI le figent.
 - **Seule la racine du dossier de travail est protégée.** Un `.vscode/` ou un
@@ -143,6 +166,40 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   une session confinée. Un bandeau le dit.
 - **Une session `open` garde les identifiants de l'hôte**, donc `gh` et le force push.
   Le broker de push ne la borne que si elle passe par lui (#417).
+- **Le masquage du jeton ne vaut que pour les sessions confinées** (srt, conteneur
+  éphémère de Docker, pod de session). Les sessions non confinées, dans le dev container
+  ou le pod d'un projet, reçoivent encore le jeton en clair, même bascule allumée. Un
+  conteneur ou un pod de session peut aussi joindre l'API directement : il n'y emporte
+  que la sentinelle, qu'elle refuse. Les passerelles de Docker se servent sur le port de
+  l'interface : une requête qui ne porte pas la sentinelle exacte de la sienne n'obtient
+  rien.
+- **`sealed` filtre les destinations, pas le contenu.** L'agent peut encore envoyer ce
+  qu'il lit à un hôte permis : l'API de son CLI, un domaine du projet, le registre npm
+  pour OpenCode. Le proxy termine le TLS avec la CA de l'instance, et refuse un tunnel
+  qu'il ne peut pas terminer ; un WebSocket dans un tunnel terminé ne passe pas (Codex
+  retombe en HTTPS).
+- **La phase de préparation d'une session `sealed` a le réseau ouvert.** Le démarrage
+  du pod, l'installation du CLI et la commande de préparation du projet tournent avant
+  l'agent. La commande ne tourne qu'une fois par session, à son premier démarrage : à une
+  reprise, elle exécuterait, réseau ouvert, ce que l'agent a pu écrire dans le dépôt.
+  Elle exécute donc ce que le dépôt contient à la création de la session.
+- **`sealed` n'existe pas encore sous macOS ni avec Docker** : la session est refusée
+  (`sealed_platform`, `environment_unavailable`).
+- **Dans un cluster, chaque pod scellé a sa NetworkPolicy**, qui n'ouvre que le port du
+  proxy de sa session : il ne joint pas celui d'une autre. Solera vérifie, avant de
+  lancer l'agent, que le pod ne joint plus le pod de Solera en direct, et refuse la
+  session sinon (CNI sans NetworkPolicy, chart trop ancien, image sans outil pour le dire).
+- **Le serveur n'est joignable que par ses littéraux.** Les points d'entrée de Solera (le
+  MCP, la passerelle de jetons) sont dans la liste du proxy avec leur port, et refusés à
+  tout autre nom : un domaine du projet dont l'agent tient le DNS ne mène pas à la
+  boucle locale.
+- **Le MCP de Solera reste un relais.** Ses outils (`start_session`, `run_action`, les
+  actions du projet) lancent ailleurs ce que l'agent demande. Une session scellée ne s'en
+  sert pas pour sortir du réseau, mais elle peut faire agir d'autres sessions.
+- **La préparation sur l'hôte a tout le réseau de l'hôte, boucle locale comprise**, et
+  une session neuve sur un worktree déjà écrit par un agent exécute ce qu'il y a laissé.
+- **OpenCode a le registre npm**, en lecture comme en écriture : un `npm publish` avec un
+  jeton que l'agent apporterait sortirait par là.
 - **Le `home` privé d'une session confinée s'efface à sa fin**, mais ses transcripts
   Claude survivent. Une session non confinée du même dossier peut reprendre un
   historique que l'agent confiné a réécrit.

@@ -498,10 +498,10 @@ export class Reviews {
         cardId: card.id,
         title: `Revue de la PR #${review.prNumber} (#${card.number})`,
         origin: null,
-        // Elle lit l'arbre de l'auteur comme il le voit, dans son environnement ; confinée,
-        // elle tourne sans demandes d'autorisation.
+        // Elle lit l'arbre de l'auteur comme il le voit, dans son environnement, en auto
+        // mode (D15).
         environment: environmentOf(author),
-        autonomous: { confined: null },
+        autonomous: { confined: null, launch: 'delegated' },
       })
     } catch (err) {
       if (err instanceof EnvironmentUnavailableError) {

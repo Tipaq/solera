@@ -11,10 +11,12 @@ import { AGENTS_MOUNT } from '../src/environments/devcontainer/agents.js'
 import { ephemeralPlan } from '../src/environments/devcontainer/ephemeral.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import type { KubeApi } from '../src/environments/kubernetes/api.js'
-import { confinedMounts, DATA_SUBPATH_ROOTS } from '../src/environments/kubernetes/confined.js'
+import { confinedMounts, DATA_SUBPATH_ROOTS, EphemeralPod } from '../src/environments/kubernetes/confined.js'
+import { sealedPolicy } from '../src/environments/confined/sealed/policy.js'
+import { sealedCa, writeTrustFiles } from '../src/environments/confined/sealed/proxy.js'
 import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { isConfinedPod, PodEnvironments, podSettingsOf, type ContainerStatus, type PodObject } from '../src/environments/kubernetes/pods.js'
-import { podManifest } from '../src/environments/kubernetes/spec.js'
+import { podManifest, sealedEgressPolicy } from '../src/environments/kubernetes/spec.js'
 import { workspaceScope } from './environment-support.js'
 import { fakePodRunners, POD_LOG } from './pod-runners.js'
 
@@ -329,4 +331,134 @@ test("l'admission du chart permet sous solera-data les dossiers que Solera monte
   assert.ok(list, 'la liste blanche des subPath doit se trouver dans le template')
   const roots = [...list[1]!.matchAll(/'([^']+)'/g)].map((match) => match[1]!)
   assert.deepEqual(roots.sort(), [...DATA_SUBPATH_ROOTS].sort())
+})
+
+test('sealed (#631) : le pod naît en préparation, et les réglages des proxys viennent du chart', () => {
+  const manifest = podManifest({
+    name: 'solera-confined-abcd1234-0123abcd',
+    namespace: 'solera-envs',
+    projectId: 'p1',
+    instance: 'abcd1234',
+    devcontainer: { image: 'img', user: null, containerEnv: {}, remoteEnv: {}, forwardPorts: [] },
+    workspace: { claim: 'solera-workspace', mounts: [] },
+    data: { claim: 'solera-data', mounts: [] },
+    memory: { request: '512Mi', limit: '4Gi' },
+    runner: { secret: 'solera-confined-abcd1234-0123abcd', nodeDir: '/opt/solera/agents/node/v22.24.0', entry: '/opt/solera/agents/runner-host/x/main.js' },
+    confined: 'id-1',
+    sealed: true,
+  }) as { metadata: { labels: Record<string, string> } }
+  assert.equal(manifest.metadata.labels['solera.dev/network'], 'preparing')
+  const cluster = { KUBERNETES_SERVICE_HOST: '10.43.0.1' }
+  assert.equal(podSettingsOf(cluster, { port: 7517 })?.sealed, null)
+  const sealed = {
+    ...cluster,
+    SOLERA_POD_IP: '10.42.0.7',
+    SOLERA_ENVS_SEALED_PORTS: '7600-7699',
+    SOLERA_AGENT_PORT: '7518',
+    SOLERA_NAMESPACE: 'solera',
+    SOLERA_ENVS_SOLERA_SELECTOR: 'app.kubernetes.io/name=solera,app.kubernetes.io/instance=solera',
+  }
+  assert.deepEqual(podSettingsOf(sealed, { port: 7517 })?.sealed, {
+    host: '10.42.0.7',
+    ports: { from: 7600, to: 7699 },
+    agentPort: 7518,
+    solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera', 'app.kubernetes.io/instance': 'solera' } },
+  })
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SOLERA_SELECTOR: '' }, { port: 7517 })?.sealed, null)
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealed, null)
+})
+
+test('sealed (#631) : la NetworkPolicy commune laisse les pods scellés à la leur, qui ne sort que vers les proxys', () => {
+  const template = readFileSync(new URL('../../../deploy/helm/solera/templates/envs-networkpolicy.yaml', import.meta.url), 'utf8')
+  assert.match(template, /key: solera\.dev\/network\n\s+operator: NotIn\n\s+values: \["sealed"\]/u)
+  const sealed = template.slice(template.indexOf('-envs-sealed'))
+  assert.match(sealed, /solera\.dev\/network: sealed/u)
+  // Aucune sortie commune : chaque pod reçoit la sienne, vers le seul port de son proxy.
+  assert.match(sealed, /egress: \[\]/u)
+  assert.doesNotMatch(sealed, /port: 53|ipBlock|7518|sealedProxyPorts/u, 'ni DNS, ni internet, ni le port des agents, ni la plage')
+  const rbac = readFileSync(new URL('../../../deploy/helm/solera/templates/envs-rbac.yaml', import.meta.url), 'utf8')
+  assert.match(rbac, /resources: \["pods"\]\n\s+verbs: \[[^\]]*"patch"/u)
+  assert.match(rbac, /resources: \["networkpolicies"\]\n\s+verbs: \["get", "list", "create", "delete"\]/u)
+  const policy = sealedEgressPolicy({
+    name: 'solera-confined-x',
+    namespace: 'solera-envs',
+    instance: 'abcd1234',
+    confined: 'id-1',
+    solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera' } },
+    port: 7642,
+  }) as { spec: { podSelector: { matchLabels: Record<string, string> }; egress: { ports: { port: number }[]; to: unknown[] }[] } }
+  assert.deepEqual(policy.spec.podSelector.matchLabels, { 'solera.dev/confined': 'id-1', 'solera.dev/network': 'sealed' })
+  assert.deepEqual(policy.spec.egress.map((rule) => rule.ports.map((p) => p.port)), [[7642]])
+})
+
+/** Un pod confiné en mémoire, qui répond à la sonde de sortie directe par `probeCode`. */
+function fakeSealedPod(probeCode: () => number) {
+  const calls: string[] = []
+  const forced: Record<string, string>[] = []
+  const inner = {
+    podName: 'solera-confined-x',
+    exec: async (request: { args: string[] }) => {
+      const script = request.args[1] ?? ''
+      calls.push(script.startsWith('mkdir') ? 'mkdir' : 'probe')
+      return { stdout: '', stderr: '', code: script.startsWith('mkdir') ? 0 : probeCode() }
+    },
+    copyIn: async (_host: string, inside: string) => void calls.push(`copy ${inside}`),
+    force: (env: Record<string, string>) => void forced.push(env),
+    urlOfHost: (url: string) => url,
+  }
+  const launcher = {
+    start: async () => inner as unknown as PodEnvironment,
+    remove: async () => void calls.push('remove'),
+    seal: async (name: string, port: number) => void calls.push(`seal ${name} ${port > 0 ? 'port' : ''}`),
+  }
+  return { calls, forced, launcher }
+}
+
+test('sealed (#631) : le pod scellé reçoit la CA, son label, puis le proxy ; le MCP reste sur la boucle locale', async (t) => {
+  const v = volumes()
+  t.after(v.cleanup)
+  const dataDir = mkdtempSync(join(tmpdir(), 'solera-sealed-pod-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const ca = sealedCa(dataDir)
+  const trust = writeTrustFiles(join(dataDir, 'trust'), ca)
+  const mcp = { host: '127.0.0.1', port: 7518 }
+  const { calls, forced, launcher } = fakeSealedPod(() => 1)
+  const pod = new EphemeralPod(launcher, {
+    project: { id: 'p1', workspacePath: v.repo, memoryLimit: null },
+    plan: ephemeralPlan(workspaceScope(v.tree)),
+    cwd: v.tree,
+    agent: null,
+    sealed: { policy: sealedPolicy({ agent: 'claude', mcp }), ca, trust, listen: { host: '127.0.0.1', ports: { from: 47600, to: 47699 } }, mcp, probe: { host: '10.42.0.7', port: 7518 } },
+  })
+  t.after(() => pod.close())
+  assert.deepEqual(pod.environment, { toolchain: 'devcontainer', profile: 'sealed' })
+  await pod.open()
+  await pod.seal!()
+  assert.deepEqual(calls, ['mkdir', 'copy /tmp/solera-sealed/ca.crt', 'copy /tmp/solera-sealed/ca-bundle.crt', 'seal solera-confined-x port', 'probe'])
+  assert.match(forced[0]!.HTTPS_PROXY!, /^http:\/\/127\.0\.0\.1:476\d\d$/u)
+  assert.equal(forced[0]!.NO_PROXY, '')
+  assert.equal(forced[0]!.NODE_EXTRA_CA_CERTS, '/tmp/solera-sealed/ca.crt')
+  assert.equal(pod.urlOfHost('http://127.0.0.1:7517/api/v1/mcp'), 'http://127.0.0.1:7518/api/v1/mcp')
+  assert.ok(pod.isSealed)
+})
+
+test('sealed (#631) : une image sans outil pour vérifier la coupure refuse la session', async (t) => {
+  const v = volumes()
+  t.after(v.cleanup)
+  const dataDir = mkdtempSync(join(tmpdir(), 'solera-sealed-pod-'))
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const ca = sealedCa(dataDir)
+  const mcp = { host: '127.0.0.1', port: 7518 }
+  const { launcher } = fakeSealedPod(() => 2)
+  const pod = new EphemeralPod(launcher, {
+    project: { id: 'p1', workspacePath: v.repo, memoryLimit: null },
+    plan: ephemeralPlan(workspaceScope(v.tree)),
+    cwd: v.tree,
+    agent: null,
+    sealed: { policy: sealedPolicy({ agent: 'claude', mcp }), ca, trust: writeTrustFiles(join(dataDir, 'trust'), ca), listen: { host: '127.0.0.1', ports: { from: 47700, to: 47799 } }, mcp, probe: { host: '10.42.0.7', port: 7518 } },
+  })
+  t.after(() => pod.close())
+  await pod.open()
+  await assert.rejects(pod.seal!(), (err: unknown) => err instanceof ContainerRefusal && err.code === 'sealed_unverifiable')
+  assert.equal(pod.isSealed, false)
 })

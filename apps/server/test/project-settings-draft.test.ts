@@ -23,8 +23,9 @@ const environments: ProjectEnvironmentsDto = {
   default: MACHINE_ENVIRONMENT,
   choices: [MACHINE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT],
   suggested: null,
-  autonomousConfined: false,
   agentSecrets: ['GH_TOKEN'],
+  sealedDomains: ['pypi.org'],
+  sealedPrepareCommand: null,
   podMemory: null,
 }
 
@@ -33,7 +34,7 @@ test('base : les champs du projet, et ceux des requêtes à mesure qu’elles ar
   assert.deepEqual(alone, { name: 'Nimbus', workspacePath: '/w/nimbus', visibility: 'private', color: null, cap: '', turnCheckpoints: true })
   const full = settingsBaseOf(project, environments)
   assert.deepEqual(full.environment, MACHINE_ENVIRONMENT)
-  assert.equal(full.autonomousConfined, false)
+  assert.equal(full.agentSecrets, 'GH_TOKEN')
 })
 
 test('modifications : seules celles qui diffèrent de l’enregistré comptent', () => {
@@ -85,4 +86,17 @@ test('secrets (#403) : une liste tapée, comparée et envoyée comme le serveur 
   assert.deepEqual(settingsPatchOf(base, { agentSecrets: '' }), { agentSecrets: [] })
   assert.equal(draftProblem(draftOf(base, { agentSecrets: 'GH_TOKEN 1BAD' })), 'secretInvalid')
   assert.equal(draftProblem(draftOf(base, { agentSecrets: 'A B' })), null)
+})
+
+test('sealed (#412) : domaines comparés comme le serveur les garde, commande vide retirée', () => {
+  const base = settingsBaseOf(project, environments)
+  assert.equal(base.sealedDomains, 'pypi.org')
+  assert.equal(base.sealedPrepareCommand, '')
+  assert.deepEqual(changedFields(base, { sealedDomains: ' PyPI.org, pypi.org ' }), [])
+  assert.deepEqual(settingsPatchOf(base, { sealedDomains: 'pypi.org *.example.com' }), { sealedDomains: ['*.example.com', 'pypi.org'] })
+  assert.deepEqual(settingsPatchOf(base, { sealedPrepareCommand: ' pnpm install ' }), { sealedPrepareCommand: 'pnpm install' })
+  assert.deepEqual(settingsPatchOf(draftOf(base, { sealedPrepareCommand: 'x' }), { sealedPrepareCommand: '  ' }), { sealedPrepareCommand: null })
+  assert.equal(draftProblem(draftOf(base, { sealedDomains: '10.0.0.1' })), 'domainInvalid')
+  assert.equal(draftProblem(draftOf(base, { sealedDomains: '*' })), 'domainInvalid')
+  assert.equal(draftProblem(draftOf(base, { sealedDomains: 'pypi.org' })), null)
 })

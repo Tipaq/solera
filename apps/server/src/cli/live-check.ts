@@ -21,6 +21,8 @@ import { launchOf } from '../agents/launch.js'
 import { createAgentRegistry, type AgentAdapter } from '../agents/registry.js'
 import type { AgentRunner } from '../agents/types.js'
 import { loadConfig } from '../config.js'
+import { startCredentialGateway } from '../environments/confined/egress/gateway.js'
+import { claudeMaskedCredential } from '../environments/confined/egress/masking.js'
 import { hostEnvironment } from '../environments/host.js'
 
 /**
@@ -44,6 +46,10 @@ import { hostEnvironment } from '../environments/host.js'
  * Les identifiants viennent de l'environnement, comme pour une session de l'hôte :
  * `CLAUDE_CODE_OAUTH_TOKEN` ou `ANTHROPIC_API_KEY`, la connexion de `codex login`,
  * `XAI_API_KEY`. OpenCode passe par son modèle gratuit, sans identifiant.
+ *
+ * Claude joue en plus une seconde fois jeton masqué (D12, #423) : le CLI ne reçoit
+ * qu'une sentinelle et l'URL d'une passerelle de Solera, qui pose le vrai jeton. C'est
+ * l'essai de bout en bout qui permet d'activer le masquage de Claude par défaut.
  */
 
 const TURN_TIMEOUT_MS = 300_000
@@ -139,6 +145,28 @@ function assistantText(events: SoleraEvent[]): string {
     .join('\n')
 }
 
+/**
+ * `run` avec le jeton de Claude masqué : la variable du compte tient la sentinelle, et
+ * `ANTHROPIC_BASE_URL` l'adresse de la passerelle qui tient le vrai jeton.
+ */
+async function withMaskedClaude(run: () => Promise<void>): Promise<void> {
+  const credential = claudeMaskedCredential(process.env as Record<string, string>)
+  assert.ok(credential, 'Le masquage demande CLAUDE_CODE_OAUTH_TOKEN ou ANTHROPIC_API_KEY.')
+  const real = process.env[credential.variable]!
+  const previousBase = process.env[credential.baseUrlVariable]
+  const gateway = await startCredentialGateway({ upstream: credential.upstream, credential: real, sentinelPrefix: credential.sentinelPrefix })
+  process.env[credential.variable] = gateway.sentinel
+  process.env[credential.baseUrlVariable] = gateway.url
+  try {
+    await run()
+  } finally {
+    process.env[credential.variable] = real
+    if (previousBase === undefined) delete process.env[credential.baseUrlVariable]
+    else process.env[credential.baseUrlVariable] = previousBase
+    await gateway.close()
+  }
+}
+
 async function check(kind: AgentKind): Promise<void> {
   const { package: pkg, version } = PREFERRED_CLI_RELEASES[kind]
   const name = process.env[`${kind.toUpperCase()}_BIN`] ?? kind
@@ -189,17 +217,21 @@ const kinds = (requested.length ? requested : agentKindSchema.options).map((kind
  * défaut intermittent du protocole ne se cache pas derrière lui.
  */
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const jobs = kinds.flatMap((kind) => [
+  { name: kind, run: () => check(kind) },
+  ...(kind === 'claude' ? [{ name: 'claude (jeton masqué)', run: () => withMaskedClaude(() => check('claude')) }] : []),
+])
 let failed = false
-for (const kind of kinds) {
+for (const job of jobs) {
   try {
-    await check(kind)
+    await job.run()
   } catch (first) {
-    console.log(`::warning title=${kind}::Premier essai en échec, second essai : ${message(first)}`)
+    console.log(`::warning title=${job.name}::Premier essai en échec, second essai : ${message(first)}`)
     try {
-      await check(kind)
+      await job.run()
     } catch (error) {
       failed = true
-      console.error(`${kind} : ÉCHEC — ${message(error)}`)
+      console.error(`${job.name} : ÉCHEC — ${message(error)}`)
     }
   }
 }

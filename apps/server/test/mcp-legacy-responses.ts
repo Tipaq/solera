@@ -26,6 +26,7 @@ import { ArtifactStore } from '../src/artifacts/store.js'
 import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import { createApiToken } from '../src/auth/api-tokens.js'
 import type { Config } from '../src/config.js'
+import type { Backend } from '../src/environments/confined/backend.js'
 import { Environments } from '../src/environments/environments.js'
 import { EventLog } from '../src/events/event-log.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
@@ -216,7 +217,8 @@ export async function harness(t: TestContext) {
     },
     statusBus: new EventEmitter(),
     resolveDefaults: async (config: AgentConfig) => config,
-    environments: new Environments(db),
+    // Une tâche est confinée (D15) : la sonde est remplacée, la réponse ne dépend pas de la machine.
+    environments: new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux'),
     runnerEnvironment: () => undefined,
   } as unknown as SessionManager
   const catalog: Record<string, AgentModelDto[]> = {

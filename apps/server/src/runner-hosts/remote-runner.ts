@@ -70,6 +70,7 @@ export class RemoteRunner implements AgentRunner {
       ...(ctx.transcripts
         ? { transcripts: { ...ctx.transcripts, configDir: ctx.environment.pathInside(ctx.transcripts.configDir) } }
         : {}),
+      ...(ctx.autonomous ? { autonomous: true } : {}),
     }
   }
 

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { release } from 'node:os'
 import { SandboxManager, type FilesystemPathEntry, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
 import { shellQuote } from '../../platform/shells.js'
-import type { Backend, Launch, PrivateDirs, Unavailable } from './backend.js'
+import type { Backend, Launch, PrivateDirs, SealedLaunch, Unavailable } from './backend.js'
 import type { ConfinementPlan } from './plan.js'
 import { isWithin, realPathOf } from './paths.js'
 import { runProbe } from './probe.js'
@@ -60,11 +60,53 @@ export interface SrtFilesystemInput {
 /**
  * Le tmp que srt rend toujours inscriptible pour ses propres usages (son
  * `SANDBOX_OWN_WRITE_PATHS`), commun à tous les bacs à sable de la machine : une session
- * y écrirait ce qu'une autre lit. Refusé en écriture ; le tmp de la session est `TMPDIR`.
- * Sous macOS, le refus de lecture le cache aussi. Sous Linux, srt le remonte depuis
- * l'hôte par-dessus tout refus de lecture : il y reste lisible, en lecture seule.
+ * y écrirait ce qu'une autre lit. Caché et refusé ; le tmp de la session est `TMPDIR`.
+ * Sous Linux, srt le remonte depuis l'hôte par-dessus tout refus de lecture :
+ * `hideSharedTmp` le recouvre après lui.
  */
 const SRT_SHARED_DIRS = ['/tmp/claude', '/private/tmp/claude']
+
+/** Le tmp commun de srt sous Linux, recouvert d'un tmpfs vide en lecture seule. */
+const LINUX_SHARED_TMP = '/tmp/claude'
+
+/** Les mots d'une commande telle que srt la cite : séparés par une espace hors des guillemets. */
+function shellWords(line: string): string[] {
+  const words: string[] = []
+  let word = ''
+  let quote: string | null = null
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = null
+    } else if (char === "'" || char === '"') {
+      quote = char
+    } else if (char === ' ') {
+      if (word) words.push(word)
+      word = ''
+      continue
+    }
+    word += char
+  }
+  if (word) words.push(word)
+  return words
+}
+
+/**
+ * La commande bwrap de srt, `/tmp/claude` recouvert (#735). srt 0.0.83 le remonte de
+ * l'hôte à la fin de ses montages, refus de lecture ou pas (un chemin à lui, codé en
+ * dur) : une session y lirait ce que les commandes de Claude Code y laissent hors du
+ * confinement. bwrap monte dans l'ordre : un tmpfs vide posé juste avant le `--` qui
+ * clôt ses options (suivi de `<shell> -c`) passe par-dessus, que les montages de srt soient sur la ligne ou
+ * dans son fichier d'arguments (`--args`). Sans `--`, la forme de la commande a changé :
+ * refusé plutôt que lancé sans le recouvrement.
+ */
+export function hideSharedTmp(wrapped: string): string {
+  const words = shellWords(wrapped)
+  // srt clôt les options par `-- <shell> -c` : une valeur `--` n'y passe pas pour la fin.
+  const end = words.findIndex((word, index) => word === '--' && words[index + 2] === '-c')
+  if (end < 0) throw new Error(`srt: no end of bwrap options in ${wrapped}`)
+  words.splice(end, 0, '--tmpfs', LINUX_SHARED_TMP, '--remount-ro', LINUX_SHARED_TMP)
+  return words.join(' ')
+}
 
 /** Un chemin, jamais un motif : un `[` ou un `*` dans le nom d'un worktree reste un caractère. */
 const literal = (path: string): FilesystemPathEntry => ({ path, literal: true })
@@ -196,15 +238,48 @@ function commandLine(launch: Launch): string {
   return `exec ${[launch.command, ...launch.args].map(shellQuote).join(' ')}`
 }
 
+/**
+ * Le relais d'un lancement `sealed`, devant sa commande : socat écoute sur la boucle
+ * locale du bac à sable (le seul réseau qu'il ait) et mène au socket du proxy de la
+ * session. On attend qu'il écoute, trois secondes au plus, pour que la première requête
+ * du CLI ne tombe pas dans le vide. Il meurt avec le bac à sable.
+ */
+export function sealedRelayScript(sealed: SealedLaunch): string {
+  const listening = ` 0100007F:${sealed.port.toString(16).toUpperCase().padStart(4, '0')} 00000000:0000 0A`
+  return [
+    `${shellQuote(sealed.socat)} TCP4-LISTEN:${String(sealed.port)},bind=127.0.0.1,fork,reuseaddr,backlog=4096 UNIX-CONNECT:${shellQuote(sealed.socket)} >/dev/null 2>&1 &`,
+    `_solera_i=0; while [ "$_solera_i" -lt 100 ] && ! grep -q ${shellQuote(listening)} /proc/net/tcp 2>/dev/null; do sleep 0.03; _solera_i=$((_solera_i + 1)); done; unset _solera_i`,
+  ].join('\n')
+}
+
+/** Le socat du serveur, que le relais d'une session `sealed` lance ; null s'il manque. */
+export function serverSocat(): string | null {
+  return onServerPath('socat')
+}
+
+/** Le relais d'une session `sealed` peut-il démarrer ? Null : oui. */
+export function probeSealedRelay(): Unavailable | null {
+  return serverSocat() ? null : { code: 'confinement_socat_missing', fix: installCommand('socat') }
+}
+
 function srtBackend(name: Backend['name'], systemDirs: () => string[], deniedRoots: readonly string[]): Backend {
   return {
     name,
     coveredRoots: name === 'bwrap' ? LINUX_SYSTEM_DIRS : MACOS_SYSTEM_DIRS,
     deniedRoots,
-    async wrap(plan, dirs, launch, extraReadable) {
+    async wrap(plan, dirs, launch, extraReadable, sealed) {
       configureOnce()
-      const filesystem = srtFilesystem({ plan, dirs, extraReadable, systemDirs: systemDirs(), deniedRoots })
-      const wrapped = await SandboxManager.wrapWithSandbox(commandLine(launch), 'sh', { filesystem })
+      const readable = sealed ? [...extraReadable, sealed.dir, sealed.socat] : extraReadable
+      const filesystem = srtFilesystem({ plan, dirs, extraReadable: readable, systemDirs: systemDirs(), deniedRoots })
+      // `sealed` : une liste vide, sans proxy de srt (jamais `initialize()`), donne à bwrap
+      // `--unshare-net` sans aucun pont. Le seul chemin vers dehors est notre relais.
+      const line = sealed ? `${sealedRelayScript(sealed)}\n${commandLine(launch)}` : commandLine(launch)
+      const custom = sealed
+        ? ({ filesystem, network: { allowedDomains: [], deniedDomains: [] } } as unknown as Partial<SandboxRuntimeConfig>)
+        : { filesystem }
+      const command = await SandboxManager.wrapWithSandbox(line, 'sh', custom)
+      // Absent, srt ne le monte pas, et le tmpfs de `/tmp` le cache déjà.
+      const wrapped = name === 'bwrap' && existsSync(LINUX_SHARED_TMP) ? hideSharedTmp(command) : command
       return {
         command: '/bin/sh',
         args: ['-c', `exec ${wrapped}`],
@@ -252,9 +327,10 @@ function distroIds(): string[] {
   return [field('ID'), ...field('ID_LIKE').split(/\s+/u)].map((id) => id.toLowerCase()).filter(Boolean)
 }
 
-function installCommand(): string {
+function installCommand(pkg = 'bubblewrap'): string {
   const ids = distroIds()
-  return INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))?.command ?? 'bubblewrap'
+  const command = INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))?.command
+  return command ? command.replace(/bubblewrap$/u, pkg) : pkg
 }
 
 /**

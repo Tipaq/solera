@@ -3,6 +3,7 @@ import type { ConfinementScope } from './confined/plan.js'
 import type { ContainerNeed } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import type { EnvironmentProvider } from './provider.js'
+import { teeLog, type StartupLog } from './startup-log.js'
 
 export interface ContainerProject {
   id: string
@@ -15,7 +16,8 @@ export interface ContainerProject {
  * Le moteur des dev containers d'un serveur : Docker (`Devcontainers`, ADR 0001) ou un
  * pod par projet dans Kubernetes (`PodEnvironments`, ADR 0002). Un conteneur par
  * projet, partagé par ses sessions non confinées et ses terminaux, démarré à la
- * première qui en a besoin et jamais arrêté par Solera de lui-même.
+ * première qui en a besoin, arrêté quand plus rien ne s'en sert : un pod (#741) comme
+ * un dev container Docker (#744).
  *
  * `Environments` ne parle qu'à cette interface : ce qu'un seul moteur sait faire y est
  * optionnel, plutôt que d'être cherché par `instanceof` ou par un `if (this.pods)`.
@@ -125,18 +127,17 @@ export class ProjectStartups<T> {
    */
   async journaled(
     projectId: string,
-    onLog: (line: string) => void,
-    run: (log: (line: string) => void) => Promise<T>,
+    onLog: StartupLog,
+    run: (log: StartupLog) => Promise<T>,
     refusalOf: (err: unknown) => Error = (err) => err as Error,
   ): Promise<T> {
     this.running.delete(projectId)
     const journal: string[] = []
     this.journals.set(projectId, journal)
-    const log = (line: string) => {
+    const log = teeLog(onLog, (line) => {
       journal.push(line)
       if (journal.length > JOURNAL_LINES) journal.shift()
-      onLog(line)
-    }
+    })
     try {
       const started = await run(log)
       this.failures.delete(projectId)

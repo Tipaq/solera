@@ -15,14 +15,23 @@ metadata:
   labels:
     {{- include "solera.labels" . | nindent 4 }}
 rules:
+  # patch : le label réseau d'un pod `sealed`, qui passe de `preparing` à `sealed` (#412).
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch", "create", "delete"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  # La NetworkPolicy de chaque pod `sealed`, qui n'ouvre que le port du proxy de sa session (#412).
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "delete"]
   # Pas de pods/exec : tout ce qui tourne dans un pod passe par son hôte de runner, qui
   # joint lui-même Solera (#652, #654).
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # Lire l'événement `Pulled` d'un pod qui démarre : l'image tirée ou déjà là (#743).
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
   # Un Secret par pod, créé avant lui, monté en lecture seule pour son hôte de runner,
   # rattaché à lui (patch : ownerReferences) et supprimé avec lui (#652). Ni list ni
   # watch : Solera ne relit que celui d'un pod qu'il retrouve.

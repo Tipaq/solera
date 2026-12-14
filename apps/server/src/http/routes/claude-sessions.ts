@@ -166,6 +166,7 @@ export function registerClaudeSessionRoutes(
       projectId: project.id,
       worktreeId: null,
       place: null,
+      autonomous: false,
       // Une session importée depuis le CLI ne vient d'aucune carte.
       cardId: null,
       purpose: null,
@@ -178,6 +179,7 @@ export function registerClaudeSessionRoutes(
       agent: 'claude',
       ...environmentColumns(environment),
       ...NO_ENGINE,
+      sealedPreparedAt: null,
       agentSessionId: sessionId,
       forkedFromId: null,
       handoffFromId: null,

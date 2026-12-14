@@ -26,6 +26,7 @@ import {
   type CardLinkDto,
   type ConversationDto,
   type ConversationStatus,
+  type IsolationProfile,
   type McpServerStatus,
   type SlashCommandDto,
   type FileMatchDto,
@@ -162,6 +163,8 @@ interface ComposerProps {
    * `config` est un réglage choisi qui attend le redémarrage de la session.
    */
   appliedConfig?: AgentConfig | null
+  /** Le profil de la session : le bypass n'est proposé qu'en `sealed` (#633). */
+  profile?: IsolationProfile
   /**
    * Les commandes en `/` que le CLI de la session reconnaît, vide tant qu'il n'a rien
    * publié. La liste ne s'ouvre pas dans ce cas, plutôt que d'annoncer un vide.
@@ -273,6 +276,7 @@ export const Composer = memo(function Composer({
   disabled,
   mcpInventory,
   appliedConfig = null,
+  profile,
   commands,
   skills,
   onSend,
@@ -340,6 +344,7 @@ export const Composer = memo(function Composer({
     appliedConfig,
     mcpInventory,
     disabled,
+    profile,
   })
   const { summary, mcpPanel, mcpItems, mcpSummary, catalogError } = settingsOfCli
   const groups = useMemo(

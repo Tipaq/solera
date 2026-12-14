@@ -1,9 +1,21 @@
 import { eq } from 'drizzle-orm'
 import { appSettings, type Db } from '@solera/db'
-import { cronScheduleSchema, type AppSettingsDto } from '@solera/protocol'
+import { agentKindSchema, cronScheduleSchema, type AgentKind, type AppSettingsDto } from '@solera/protocol'
 import type { Config } from '../config.js'
 
 export type AppSettings = AppSettingsDto
+
+/**
+ * Le masquage du jeton actif par défaut, CLI par CLI (D12, #423) : seulement une fois
+ * essayé de bout en bout pour ce CLI, avec un vrai compte, par le proxy de Solera.
+ * Une bascule posée par l'administrateur l'emporte.
+ */
+export const CREDENTIAL_MASKING_DEFAULTS: Record<AgentKind, boolean> = {
+  claude: false,
+  codex: false,
+  opencode: false,
+  grok: false,
+}
 
 /**
  * Les réglages d'instance, défauts du `config.toml` compris.
@@ -39,7 +51,20 @@ export function readAppSettings(db: Db, config: Config): AppSettings {
     // Le fichier provisionne, la base l'emporte — comme le reste. Un vault posé dans
     // le `config.toml` d'une image sert une instance livrée avec son dossier de notes.
     vaultPath: readString(db, 'vaultPath') || config.vault.path,
+    credentialMasking: readCredentialMasking(db),
   }
+}
+
+/** Les bascules du masquage : chaque CLI à sa valeur posée, sinon à son défaut. */
+export function readCredentialMasking(db: Db): Record<AgentKind, boolean> {
+  const stored = readValue(db, 'credentialMasking')
+  const record = stored !== null && typeof stored === 'object' ? (stored as Record<string, unknown>) : {}
+  return Object.fromEntries(
+    agentKindSchema.options.map((agent) => {
+      const value = record[agent]
+      return [agent, typeof value === 'boolean' ? value : CREDENTIAL_MASKING_DEFAULTS[agent]]
+    }),
+  ) as Record<AgentKind, boolean>
 }
 
 /**
@@ -52,8 +77,18 @@ export function vaultRoot(db: Db, config: Pick<Config, 'vault'>): string | null 
   return path.length > 0 ? path : null
 }
 
-export function writeAppSettings(db: Db, patch: Partial<AppSettings>): void {
-  for (const [key, value] of Object.entries(patch)) {
+export type AppSettingsPatch = Partial<Omit<AppSettings, 'credentialMasking'>> & {
+  credentialMasking?: Partial<Record<AgentKind, boolean>>
+}
+
+export function writeAppSettings(db: Db, patch: AppSettingsPatch): void {
+  // Une bascule absente du patch garde ce qui est stocké, et une jamais posée suit son
+  // défaut : on fusionne avec le stocké, pas avec l'état lu.
+  const stored = readValue(db, 'credentialMasking')
+  const merged = patch.credentialMasking
+    ? { ...patch, credentialMasking: { ...(stored !== null && typeof stored === 'object' ? stored : {}), ...patch.credentialMasking } }
+    : patch
+  for (const [key, value] of Object.entries(merged)) {
     if (value === undefined) continue
 
     const now = Date.now()

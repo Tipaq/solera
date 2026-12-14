@@ -59,6 +59,11 @@ export class HostedDevcontainer extends RelayedEnvironment {
     return this.container.id
   }
 
+  /** L'environnement d'une session ou d'un terminal tourne-t-il dans ce conteneur ? `id` peut être court, comme `docker ps` l'écrit. */
+  static runsIn(environment: unknown, id: string): boolean {
+    return environment instanceof HostedDevcontainer && id !== '' && environment.containerId.startsWith(id)
+  }
+
   /** Le CLI d'un agent, tel que Solera l'a apporté dans le conteneur ; rien d'autre. */
   resolveBinary(binary: string): string | null {
     return this.container.agents.get(binaryName(binary)) ?? null

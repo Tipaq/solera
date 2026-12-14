@@ -18,8 +18,8 @@ import {
   parseDockerPs,
   parseDockerStats,
   sandboxUsage,
-  vscodeIn,
 } from '../src/services/environments.js'
+import { vscodeIn } from '../src/environments/devcontainer/running.js'
 
 test('les tailles de Docker : décimales pour le disque, binaires pour la mémoire', () => {
   assert.equal(parseBytes('73.7kB'), 73_700)
@@ -119,6 +119,7 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   const devcontainers = {
     status: (projectId: string) => ({ starting: false, containerId: null, failure: projectId === 'p1' ? 'docker absent' : null }),
     forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
   } as unknown as Devcontainers
   const inventory = new EnvironmentInventory({
     sessions: {
@@ -162,6 +163,7 @@ test('le pod des sessions hors projet a sa ligne, comme celui d’un projet (#73
     status: () => ({ starting: false, podName: null, failure: null }),
     podName: (projectId: string) => `solera-${projectId}`,
     forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
     threads: { id: 'threads', workspacePath: '/nulle/part/threads' },
   } as unknown as PodEnvironments
   const inventory = new EnvironmentInventory({
@@ -177,4 +179,28 @@ test('le pod des sessions hors projet a sa ligne, comme celui d’un projet (#73
   assert.deepEqual([...entries.map((entry) => entry.id)].sort(), ['devcontainer:p1', 'devcontainer:threads'])
   assert.equal(threads?.engine, 'kubernetes')
   assert.equal(threads?.name, 'solera-threads')
+})
+
+test("un pod sans usage annonce son arrêt, et celui arrêté faute d'usage garde sa ligne pour le dire (#741)", async () => {
+  const pods = {
+    list: async () => [{ metadata: { name: 'solera-p1', labels: { 'solera.dev/project': 'p1' } }, status: { phase: 'Pending' } }],
+    status: () => ({ starting: false, podName: null, failure: null }),
+    podName: (projectId: string) => `solera-${projectId}`,
+    forwardedPorts: () => [],
+    idleStatus: (projectId: string) => (projectId === 'p1' ? { stopsAt: 5_000, stoppedAt: null } : { stopsAt: null, stoppedAt: projectId === 'p2' ? 1_000 : null }),
+    threads: { id: 'threads', workspacePath: '/nulle/part/threads' },
+  } as unknown as PodEnvironments
+  const inventory = new EnvironmentInventory({
+    sessions: { liveEnvironments: () => [] },
+    terminals: { live: () => [] },
+    devcontainers: null,
+    pods,
+    projects: () => [{ id: 'p1', workspacePath: '/nulle/part/p1' }, { id: 'p2', workspacePath: '/nulle/part/p2' }, { id: 'p3', workspacePath: '/nulle/part/p3' }],
+    projectOf: () => null,
+  })
+  const byId = new Map((await inventory.scan()).map((entry) => [entry.id, entry]))
+  assert.deepEqual([...byId.keys()].sort(), ['devcontainer:p1', 'devcontainer:p2'])
+  // En attente, il ne s'annonce pas : seul un pod qui tourne sans servir s'arrêtera.
+  assert.equal(byId.get('devcontainer:p1')?.idleStopsAt ?? null, null)
+  assert.deepEqual({ state: byId.get('devcontainer:p2')?.state, at: byId.get('devcontainer:p2')?.idleStoppedAt }, { state: 'stopped', at: 1_000 })
 })

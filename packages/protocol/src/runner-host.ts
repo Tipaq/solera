@@ -90,6 +90,8 @@ export const runnerSpecSchema = z.object({
    * serveur d'avant) : celui du process de l'hôte.
    */
   transcripts: z.object({ configDir: z.string(), searchById: z.boolean().optional() }).optional(),
+  /** Une session sans personne devant l'écran (D15) ; absent : non. */
+  autonomous: z.boolean().optional(),
 })
 export type RunnerSpec = z.infer<typeof runnerSpecSchema>
 

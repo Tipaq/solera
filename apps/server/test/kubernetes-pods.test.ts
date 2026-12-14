@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -240,6 +241,7 @@ const POD_SETTINGS: PodSettings = {
   memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
   previewTag: null,
   defaultImage: null,
+  idleMinutes: 30,
 }
 
 /** Le namespace de `POD_SETTINGS`, tel que l'API le décrit quand il est verrouillé. */
@@ -583,6 +585,54 @@ test("un pod qui tourne garde son hôte : le serveur reprend le jeton de son Sec
   }
 })
 
+/** Un `PodEnvironments` dont le namespace porte les pods `listed`, et qui note ses suppressions. */
+function idlePods(data: string, listed: () => PodObject[], idleMinutes: number, settings: Partial<PodSettings> = {}, services: string[] = []) {
+  const deleted: string[] = []
+  const api = {
+    request: async (method: string, path: string) => {
+      // Les pods seuls : le Secret de son hôte part avec lui, sous le même nom.
+      if (method === 'DELETE' && path.includes('/pods/')) deleted.push(path.split('/').pop()!)
+      if (method === 'GET' && path.includes('/services/')) return services.includes(path.split('/').pop()!) ? { metadata: { name: path.split('/').pop() } } : null
+      // Un pod supprimé n'est plus listé.
+      if (method === 'GET' && path.includes('/pods?')) return { items: listed().filter((pod) => !deleted.includes(pod.metadata.name)) }
+      return null
+    },
+  } as unknown as KubeApi
+  const pods = new PodEnvironments(api, { ...POD_SETTINGS, idleMinutes, ...settings }, { data, containerAgents: join(data, 'container-agents') } as Paths, () => [])
+  return { pods, deleted }
+}
+
+test("un pod de projet dont rien ne se sert s'arrête au bout du délai, et Services le dit (#741)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
+  try {
+    let busy = true
+    let pods!: PodEnvironments
+    const podOf = (projectId: string, extra: Record<string, string> = {}): PodObject => ({
+      metadata: { name: pods.podName(projectId), labels: { 'solera.dev/project': projectId, ...extra } },
+    })
+    const fixture = idlePods(data, () => [podOf('p1'), podOf(THREADS_POD_PROJECT), { metadata: { name: 'solera-confined-x', labels: { 'solera.dev/project': 'p1', 'solera.dev/confined': 'x' } } }], 0.0005)
+    pods = fixture.pods
+    const inUse = (name: string) => busy && name === pods.podName('p1')
+    // Premier relevé : le délai part de là, même pour un pod que le serveur retrouve.
+    assert.deepEqual(await pods.sweepIdle(inUse), [])
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    // Le pod des fils ne sert à personne, celui du projet a une session.
+    assert.deepEqual(await pods.sweepIdle(inUse), [THREADS_POD_PROJECT])
+    assert.deepEqual(fixture.deleted, [pods.podName(THREADS_POD_PROJECT)])
+    assert.equal(typeof pods.idleStatus(THREADS_POD_PROJECT).stoppedAt, 'number')
+    assert.equal(pods.idleStatus('p1').stoppedAt, null)
+    assert.ok(pods.idleStatus('p1').stopsAt! > Date.now() - 1)
+    // La session finie, le pod du projet suit ; le pod confiné reste à sa session.
+    busy = false
+    assert.deepEqual(await pods.sweepIdle(inUse), [])
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(await pods.sweepIdle(inUse), ['p1'])
+    assert.ok(!fixture.deleted.includes('solera-confined-x'))
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
 test("un pod sans hôte, démarré par un Solera d'avant #652, est recréé avec son Secret et un jeton neuf", async () => {
   const data = mkdtempSync(join(tmpdir(), 'solera-pod-runner-'))
   try {
@@ -614,6 +664,22 @@ test("un pod sans hôte, démarré par un Solera d'avant #652, est recréé avec
   }
 })
 
+test("sans délai réglé, aucun pod ne s'arrête de lui-même (#741)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
+  try {
+    let pods!: PodEnvironments
+    const fixture = idlePods(data, () => [{ metadata: { name: pods.podName('p1'), labels: { 'solera.dev/project': 'p1' } } }], 0)
+    pods = fixture.pods
+    await pods.sweepIdle(() => false)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(await pods.sweepIdle(() => false), [])
+    assert.deepEqual(fixture.deleted, [])
+    assert.deepEqual(pods.idleStatus('p1'), { stopsAt: null, stoppedAt: null })
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
 test("la cible d'un pod se note sur son Secret, et un serveur redémarré la relit là quand le journal a tourné (#652)", async () => {
   const data = mkdtempSync(join(tmpdir(), 'solera-pod-runner-'))
   try {
@@ -627,6 +693,24 @@ test("la cible d'un pod se note sur son Secret, et un serveur redémarré la rel
     await pods.prepare(project, { cwd: project.workspacePath }, false)
     assert.deepEqual(nodes, ['x64-musl'])
     assert.ok(!calls.some((call) => call.includes('/log')), 'le journal n’est pas relu')
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("un pod retrouvé dont l'aperçu ne se suit pas encore n'est pas arrêté tant que son Service tailnet existe (#741)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
+  try {
+    // Le nom d'un pod ne dépend que du dossier de données et du projet.
+    const name = (projectId: string) => podNameOf(createHash('sha256').update(data).digest('hex').slice(0, 8), projectId)
+    const podOf = (projectId: string): PodObject => ({ metadata: { name: name(projectId), labels: { 'solera.dev/project': projectId } } })
+    // Aucun devcontainer.json ne se lit : seul le Service d'aperçu de p1 dit qu'on s'en sert peut-être.
+    const { pods, deleted } = idlePods(data, () => [podOf('p1'), podOf('p2')], 0.0005, { previewTag: 'tag:solera-dev' }, [name('p1')])
+    const sweep = () => pods.sweepIdle(() => false, () => null)
+    await sweep()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(await sweep(), ['p2'])
+    assert.deepEqual(deleted, [name('p2')])
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

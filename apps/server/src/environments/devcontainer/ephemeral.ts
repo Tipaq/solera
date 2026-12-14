@@ -1,10 +1,13 @@
 import { basename, posix } from 'node:path'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import type { MaskedCredential } from '../confined/egress/masking.js'
+import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
 import { releasePlaceholders } from '../confined/placeholders.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
 import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
+import { silentLog, type StartupLog } from '../startup-log.js'
 import type { ContainerProvider } from './containers.js'
 import type { RunningContainer } from './environment.js'
 
@@ -15,6 +18,8 @@ export interface EphemeralSpec {
   plan: ConfinementPlan
   /** Le dossier de travail, à son chemin de l'hôte : le `workspaceFolder` du conteneur. */
   cwd: string
+  /** Les jetons de compte que le conteneur ne voit pas (D12, #739) : la portée les nomme. */
+  masked?: MaskedCredential[]
 }
 
 /** Un conteneur éphémère démarré, et ce qui en dépend. */
@@ -29,9 +34,9 @@ export interface StartedEphemeral {
 
 /** Qui sait démarrer et supprimer un conteneur éphémère : les dev containers du serveur. */
 export interface EphemeralLauncher {
-  /** Le fournisseur du conteneur démarré : par son hôte de runner (#653), ou par `docker exec`. */
+  /** Le fournisseur du conteneur démarré, par son hôte de runner (#653). */
   provider(container: RunningContainer): EnvironmentProvider & ContainerProvider
-  start(spec: EphemeralSpec, onLog: (line: string) => void): Promise<StartedEphemeral>
+  start(spec: EphemeralSpec, onLog: StartupLog): Promise<StartedEphemeral>
   remove(started: StartedEphemeral): Promise<void>
 }
 
@@ -46,6 +51,10 @@ export interface EphemeralLauncher {
  *
  * Une instance par session, comme le bac à sable natif : son runner, et les commandes
  * que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
+ *
+ * Jeton masqué (D12, #739) : le conteneur ne reçoit que la sentinelle de la session, et
+ * l'URL d'une passerelle servie par le serveur principal, celui qu'il joint déjà pour le
+ * MCP (`CredentialRoutes`). Une passerelle qu'on ne peut pas ouvrir refuse le lancement.
  */
 export class EphemeralContainer implements EnvironmentProvider {
   readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT
@@ -53,13 +62,18 @@ export class EphemeralContainer implements EnvironmentProvider {
   private inner: (EnvironmentProvider & ContainerProvider) | null = null
   private opening: Promise<void> | null = null
   private closed = false
+  private readonly masked: RoutedCredentials
 
   constructor(
     private readonly launcher: EphemeralLauncher,
     private readonly spec: EphemeralSpec,
-  ) {}
+    routes: CredentialRoutes | null = null,
+  ) {
+    // La passerelle est servie sur l'hôte : le conteneur la joint comme le MCP.
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => this.urlOfHost(url))
+  }
 
-  open(onLog: (line: string) => void = () => undefined): Promise<void> {
+  open(onLog: StartupLog = silentLog): Promise<void> {
     this.opening ??= this.launcher.start(this.spec, onLog).then(async (started) => {
       // Fermé pendant son démarrage : il ne doit pas survivre à son propriétaire.
       if (this.closed) {
@@ -73,15 +87,19 @@ export class EphemeralContainer implements EnvironmentProvider {
   }
 
   spawn(request: SpawnRequest): Process {
-    return this.ready().spawn(request)
+    return this.ready().spawn(this.masked.request(request, this.environment))
   }
 
   spawnPty(request: PtyRequest): PtyProcess {
-    return this.ready().spawnPty(request)
+    return this.ready().spawnPty(this.masked.request(request, this.environment))
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
-    return this.ready().exec(request)
+    try {
+      return this.ready().exec(this.masked.request(request, this.environment))
+    } catch (err) {
+      return Promise.reject(err as Error)
+    }
   }
 
   resolveBinary(binary: string, managedDir = ''): string | null {
@@ -144,6 +162,7 @@ export class EphemeralContainer implements EnvironmentProvider {
     const started = this.started
     this.started = null
     this.inner = null
+    this.masked.close()
     if (started) await this.launcher.remove(started)
     await releasePlaceholders(this.spec.plan.placeholders)
   }

@@ -63,6 +63,19 @@ export class PodEnvironment extends RelayedEnvironment {
     return this.pod.name
   }
 
+  /** L'environnement d'une session ou d'un terminal tourne-t-il dans ce pod ? */
+  static runsIn(environment: unknown, podName: string): boolean {
+    return environment instanceof PodEnvironment && environment.podName === podName
+  }
+
+  /** Des variables posées par-dessus celles de chaque lancement : le proxy d'un pod `sealed` (#412). */
+  private forced: Record<string, string> = {}
+
+  /** Pose `env` par-dessus l'environnement de chaque lancement suivant, et des CLI de ses runners. */
+  force(env: Record<string, string>): void {
+    this.forced = { ...this.forced, ...env }
+  }
+
   /**
    * L'environnement de connexion du pod, puis ce que Solera ajoute à celui du serveur ;
    * le dossier du projet par défaut ; un shell de l'hôte devient celui du pod.
@@ -74,13 +87,13 @@ export class PodEnvironment extends RelayedEnvironment {
       command: command!,
       args,
       cwd: request.cwd ?? this.pod.workspace,
-      env: { ...this.pod.env, ...(this.confined ? withoutHostBindings(passed) : passed) },
+      env: { ...this.pod.env, ...(this.confined ? withoutHostBindings(passed) : passed), ...this.forced },
     }
   }
 
   /** L'environnement de connexion du pod, que l'hôte donne aussi aux CLI de ses runners. */
   runnerEnv(): Record<string, string> {
-    return { ...this.pod.env }
+    return { ...this.pod.env, ...this.forced }
   }
 
   /** Le CLI d'un agent, tel que Solera l'a apporté dans le pod ; rien d'autre. */

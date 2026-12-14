@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream'
 import type { FastifyInstance } from 'fastify'
 import { RUNNER_CONNECT_PATH } from '@solera/protocol'
 import { MCP_ENDPOINT_PATH } from '../agents/mcp-builtin.js'
+import type { CredentialRoutes } from '../environments/confined/egress/routes.js'
 
 /** Les en-têtes qu'un proxy pose, et qu'un agent n'a jamais à poser (#716). */
 const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host', 'x-forwarded-port'] as const
@@ -22,9 +23,20 @@ const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-proto', 'x-f
  * authentification. Un seul WebSocket : la connexion des hôtes de runner des pods et des
  * conteneurs (`RUNNER_CONNECT_PATH`, #637), remise à l'application principale comme si
  * elle était arrivée chez elle.
+ *
+ * Il sert aussi les passerelles de jetons des pods de session (D12, #737), et celles des
+ * conteneurs de Docker quand `server.agentUrl` vise ce port (#739) : relayées telles
+ * quelles vers l'API du CLI, hors du routeur.
  */
-export async function listenForAgents(app: FastifyInstance, host: string, port: number): Promise<Server> {
+export async function listenForAgents(
+  app: FastifyInstance,
+  host: string,
+  port: number,
+  credentials: ReadonlyArray<CredentialRoutes | null | undefined> = [],
+): Promise<Server> {
+  const served = credentials.filter((routes): routes is CredentialRoutes => !!routes)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    if (served.some((routes) => routes.handle(req, res))) return
     const path = (req.url ?? '/').split('?')[0]
     if (path !== MCP_ENDPOINT_PATH) {
       res.writeHead(404, { 'content-type': 'application/json' })
@@ -52,5 +64,6 @@ export async function listenForAgents(app: FastifyInstance, host: string, port: 
       resolve()
     })
   })
+  for (const routes of served) routes.markServed()
   return server
 }

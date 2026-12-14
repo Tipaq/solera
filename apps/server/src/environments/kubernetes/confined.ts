@@ -1,12 +1,18 @@
 import { basename, posix } from 'node:path'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type AgentKind, type ExecutionEnvironment } from '@solera/protocol'
+import { LOOPBACK_HOSTS } from '../devcontainer/environment.js'
 import { releasePlaceholders } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
+import type { Endpoint, SealedPolicy } from '../confined/sealed/policy.js'
+import { clientEnv, startSealedProxyInRange, type SealedCa, type SealedProxy, type TrustFiles } from '../confined/sealed/proxy.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import type { ContainerProject } from '../project-containers.js'
 import type { Process, PtyProcess } from '../process.js'
+import type { MaskedCredential } from '../confined/egress/masking.js'
+import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import { silentLog, type StartupLog } from '../startup-log.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
 
@@ -95,12 +101,61 @@ export interface EphemeralPodSpec {
   cwd: string
   /** Le CLI de la session, apporté à l'ouverture ; null quand le moteur ne l'a pas noté. */
   agent: { kind: AgentKind; binary: string; version: string } | null
+  /** Les jetons de compte que le pod ne voit pas (D12, #737) : la portée les nomme. */
+  masked?: MaskedCredential[]
+  /** Le réseau d'un pod `sealed` (#412) ; absent pour `workspace`. */
+  sealed?: SealedPodNetwork
 }
+
+/**
+ * Ce qu'il faut à un pod `sealed` : sa politique, la CA de l'instance, où le pod de
+ * Solera écoute (son IP et la plage de ports que la NetworkPolicy ouvre), et le MCP
+ * de Solera tel que le proxy le joint, sur la boucle locale du pod de Solera.
+ */
+export interface SealedPodNetwork {
+  policy: SealedPolicy
+  ca: SealedCa
+  /** La CA et le paquet d'autorités, écrits dans les données de Solera, à copier dans le pod. */
+  trust: TrustFiles
+  listen: { host: string; ports: { from: number; to: number } }
+  mcp: Endpoint
+  /**
+   * Une adresse du pod de Solera que la NetworkPolicy commune ouvre et que celle des
+   * pods scellés ferme (le port des agents) : tant que le pod la joint en direct, il
+   * n'est pas encore scellé.
+   */
+  probe: Endpoint
+}
+
+/** Combien de temps on attend que la NetworkPolicy des pods scellés s'applique. */
+const SEAL_TIMEOUT_MS = 30_000
+
+/**
+ * Le pod joint-il `$0:$1` en direct ? 0 : oui ; 1 : non (refusé, ou rien ne répond) ;
+ * 2 : aucun outil pour le dire. Avec ce que l'image a : curl, wget, bash, python3, node.
+ */
+const DIRECT_PROBE = [
+  'h=$0; p=$1',
+  'if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null --max-time 2 "http://$h:$p/"; c=$?; [ $c -eq 7 ] || [ $c -eq 28 ] && exit 1; exit 0; fi',
+  'if command -v wget >/dev/null 2>&1; then wget -q -T 2 -t 1 -O /dev/null "http://$h:$p/"; [ $? -eq 4 ] && exit 1; exit 0; fi',
+  'if command -v bash >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then timeout 2 bash -c "exec 3<>/dev/tcp/$h/$p" 2>/dev/null && exit 0; exit 1; fi',
+  'if command -v python3 >/dev/null 2>&1; then python3 -c "import socket,sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 2)" "$h" "$p" 2>/dev/null && exit 0; exit 1; fi',
+  'if command -v node >/dev/null 2>&1; then node -e "const s=require(\'net\').connect(+process.argv[2],process.argv[1],()=>process.exit(0));s.on(\'error\',()=>process.exit(1));setTimeout(()=>process.exit(1),2000)" "$h" "$p" && exit 0; exit 1; fi',
+  'exit 2',
+].join('\n')
+
+/** Où un pod `sealed` lit la CA de sa session : son tmp, à lui seul. */
+const SEALED_TRUST_DIR = '/tmp/solera-sealed'
 
 /** Qui sait démarrer et supprimer un pod confiné : les pods d'environnement du serveur. */
 export interface EphemeralPodLauncher {
-  start(spec: EphemeralPodSpec, onLog: (line: string) => void): Promise<PodEnvironment>
+  start(spec: EphemeralPodSpec, onLog: StartupLog): Promise<PodEnvironment>
   remove(podName: string): Promise<void>
+  /**
+   * Passe un pod `sealed` sous la NetworkPolicy des pods scellés (#412), et ne rend la
+   * main qu'une fois sa sortie directe coupée.
+   */
+  seal(podName: string, proxyPort: number): Promise<void>
 }
 
 /**
@@ -114,23 +169,35 @@ export interface EphemeralPodLauncher {
  *
  * Une instance par session, comme le conteneur éphémère de Docker : son runner, et les
  * commandes que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
+ *
+ * Jeton masqué (D12, #737) : le pod ne reçoit que la sentinelle de la session, et l'URL
+ * d'une passerelle servie par le serveur sur le port des agents (`CredentialRoutes`).
+ * Une passerelle qu'on ne peut pas ouvrir refuse le lancement.
  */
 export class EphemeralPod implements EnvironmentProvider {
   private inner: PodEnvironment | null = null
   private opening: Promise<void> | null = null
   private closed = false
+  private readonly masked: RoutedCredentials
+  private proxy: SealedProxy | null = null
+  private sealedNow = false
+  readonly seal?: () => Promise<void>
 
   constructor(
     private readonly launcher: EphemeralPodLauncher,
     private readonly spec: EphemeralPodSpec,
-  ) {}
-
-  get environment(): ExecutionEnvironment {
-    return DEVCONTAINER_WORKSPACE_ENVIRONMENT
+    routes: CredentialRoutes | null = null,
+  ) {
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes)
+    if (spec.sealed) this.seal = () => this.sealPod()
   }
 
-  open(onLog: (line: string) => void = () => undefined): Promise<void> {
-    this.opening ??= this.launcher.start(this.spec, onLog).then(async (inner) => {
+  get environment(): ExecutionEnvironment {
+    return this.spec.sealed ? { toolchain: 'devcontainer', profile: 'sealed' } : DEVCONTAINER_WORKSPACE_ENVIRONMENT
+  }
+
+  open(onLog: StartupLog = silentLog): Promise<void> {
+    this.opening ??= this.startProxy().then(() => this.launcher.start(this.spec, onLog)).then(async (inner) => {
       // Fermé pendant son démarrage : il ne doit pas survivre à son propriétaire.
       if (this.closed) {
         await this.launcher.remove(inner.podName).catch(() => undefined)
@@ -141,16 +208,71 @@ export class EphemeralPod implements EnvironmentProvider {
     return this.opening
   }
 
+  /** Le proxy d'un pod `sealed`, dans le pod de Solera, avant le pod lui-même. */
+  private async startProxy(): Promise<void> {
+    const sealed = this.spec.sealed
+    if (!sealed) return
+    this.proxy = await startSealedProxyInRange({ policy: sealed.policy, ca: sealed.ca, host: sealed.listen.host, ports: sealed.listen.ports })
+    // Un proxy qui s'arrête seul laisserait la session sans réseau, en silence : le pod part avec lui.
+    void this.proxy.closed.then(() => {
+      if (!this.closed) void this.close()
+    })
+  }
+
+  /**
+   * Ferme le réseau du pod : la CA de la session dans son tmp, puis le label qui le fait
+   * passer sous la NetworkPolicy des pods scellés, puis le proxy dans l'environnement de
+   * tout ce qui s'y lance ensuite.
+   */
+  private async sealPod(): Promise<void> {
+    const inner = this.ready()
+    const sealed = this.spec.sealed!
+    const proxy = this.proxy!
+    await inner.exec({ command: '/bin/sh', args: ['-c', `mkdir -p ${SEALED_TRUST_DIR}`], timeoutMs: 30_000 })
+    const trust = { ca: `${SEALED_TRUST_DIR}/ca.crt`, bundle: `${SEALED_TRUST_DIR}/ca-bundle.crt` }
+    await inner.copyIn(sealed.trust.ca, trust.ca)
+    await inner.copyIn(sealed.trust.bundle, trust.bundle)
+    await this.launcher.seal(inner.podName, proxy.port)
+    await this.untilSealed(inner, sealed.probe)
+    inner.force(clientEnv(`http://${proxy.host}:${String(proxy.port)}`, trust))
+    this.sealedNow = true
+  }
+
+  /**
+   * Attend que la NetworkPolicy des pods scellés s'applique : le CNI la pose après le
+   * changement de label, en quelques secondes. Un pod qui joint encore le pod de Solera
+   * en direct au bout du délai, ou une image sans aucun outil pour le vérifier, refuse
+   * la session : jamais un `sealed` qui ne l'est pas.
+   */
+  private async untilSealed(inner: PodEnvironment, probe: Endpoint): Promise<void> {
+    const deadline = Date.now() + SEAL_TIMEOUT_MS
+    for (;;) {
+      const result = await inner.exec({ command: '/bin/sh', args: ['-c', DIRECT_PROBE, probe.host, String(probe.port)], timeoutMs: 10_000 })
+      if (result.code === 1) return
+      if (result.code === 2) {
+        throw new ContainerRefusal('sealed_unverifiable', 'The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed pod lost its direct network.')
+      }
+      if (Date.now() > deadline) {
+        throw new ContainerRefusal('sealed_not_enforced', 'The sealed pod still reaches the network directly: this cluster does not apply the NetworkPolicy of sealed pods (a CNI without NetworkPolicy, or a chart older than this server).')
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+  }
+
   spawn(request: SpawnRequest): Process {
-    return this.ready().spawn(request)
+    return this.ready().spawn(this.masking(request))
   }
 
   spawnPty(request: PtyRequest): PtyProcess {
-    return this.ready().spawnPty(request)
+    return this.ready().spawnPty(this.masking(request))
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
-    return this.ready().exec(request)
+    try {
+      return this.ready().exec(this.masking(request))
+    } catch (err) {
+      return Promise.reject(err as Error)
+    }
   }
 
   resolveBinary(binary: string): string | null {
@@ -166,8 +288,23 @@ export class EphemeralPod implements EnvironmentProvider {
     return insidePath
   }
 
+  /**
+   * Scellé, la boucle locale de Solera reste la boucle locale : le CLI l'envoie au proxy
+   * (`NO_PROXY` vide), qui tourne dans le pod de Solera et joint le MCP sur la sienne.
+   */
   urlOfHost(url: string): string {
-    return this.ready().urlOfHost(url)
+    const sealed = this.spec.sealed
+    if (!sealed) return this.ready().urlOfHost(url)
+    const parsed = new URL(url)
+    if (!LOOPBACK_HOSTS.includes(parsed.hostname)) return url
+    parsed.hostname = sealed.mcp.host
+    parsed.port = String(sealed.mcp.port)
+    return parsed.toString().replace(/\/$/, '')
+  }
+
+  /** Le pod a-t-il fermé son réseau ? */
+  get isSealed(): boolean {
+    return this.sealedNow
   }
 
   copyIn(hostPath: string, insidePath: string): Promise<void> {
@@ -201,7 +338,12 @@ export class EphemeralPod implements EnvironmentProvider {
     this.closed = true
     const inner = this.inner
     this.inner = null
-    if (inner) await this.launcher.remove(inner.podName)
+    this.masked.close()
+    try {
+      if (inner) await this.launcher.remove(inner.podName)
+    } finally {
+      await this.proxy?.close()
+    }
     await releasePlaceholders(this.spec.plan.placeholders)
   }
 
@@ -221,6 +363,25 @@ export class EphemeralPod implements EnvironmentProvider {
 
   get projectId(): string {
     return this.spec.project.id
+  }
+
+  /** La requête, ses jetons masqués remplacés par leur sentinelle. */
+  private masking<T extends { env?: NodeJS.ProcessEnv }>(request: T): T {
+    const masked = this.masked.request(request, this.environment)
+    // Scellé, la passerelle se joint comme le MCP : par le proxy, sur la boucle locale du
+    // pod de Solera, au port des agents, et non par le nom de son Service.
+    const sealed = this.spec.sealed
+    if (!sealed || !masked.env) return masked
+    const env = { ...masked.env }
+    for (const entry of this.spec.masked ?? []) {
+      const url = env[entry.baseUrlVariable]
+      if (!url) continue
+      const parsed = new URL(url)
+      parsed.hostname = sealed.mcp.host
+      parsed.port = String(sealed.mcp.port)
+      env[entry.baseUrlVariable] = parsed.toString()
+    }
+    return { ...masked, env }
   }
 
   private ready(): PodEnvironment {
