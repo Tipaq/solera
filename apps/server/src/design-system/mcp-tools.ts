@@ -514,7 +514,7 @@ async function showPrototype(args: { file: string; story?: string }, ctx: McpToo
   }
   const requested = args.file.trim()
   if (!requested) return toolText('Le paramètre `file` est requis.', true)
-  // Un chemin à lettre de lecteur vu du conteneur se lit sur l'hôte ; relatif, il part du dossier de prototypes.
+  // Relatif, il part du dossier de prototypes.
   const file = resolve(scope.own, requested)
   if (!scope.isOwn(file)) {
     return toolText(`Un prototype de ce projet vit dans \`${scope.own}\`, et \`${file}\` n'y est pas.`, true)

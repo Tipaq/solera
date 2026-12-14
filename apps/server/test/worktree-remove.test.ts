@@ -116,3 +116,24 @@ test('le verrou de Solera ne retient pas un retrait interrompu', async (t) => {
   assert.deepEqual(await finishInterruptedRemovals(repo), [tree])
   assert.equal(await exists(tree), false)
 })
+
+test('un worktree verrouillé par Solera dont le dossier a disparu se retire encore', async (t) => {
+  const { repo, tree } = await repoWithTree(t)
+  const admin = await worktreeAdminDir(repo, tree)
+  assert.ok(admin)
+  git(repo, 'worktree', 'lock', '--reason', SOLERA_WORKTREE_LOCK, tree)
+  await rm(tree, { recursive: true, force: true })
+
+  await removeWorktree(repo, tree, true)
+  assert.equal(await exists(admin), false)
+  assert.doesNotMatch(git(repo, 'worktree', 'list'), /feat__arbre/)
+})
+
+test('le verrou posé par une personne reste', async (t) => {
+  const { repo, tree } = await repoWithTree(t)
+  git(repo, 'worktree', 'lock', '--reason', 'sur une clé USB', tree)
+
+  await assert.rejects(removeWorktree(repo, tree, true), /locked/)
+  assert.equal(await exists(tree), true)
+  assert.match(git(repo, 'worktree', 'list'), /feat__arbre.*locked/)
+})
