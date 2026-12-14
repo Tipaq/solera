@@ -76,6 +76,18 @@ export interface EnvironmentProvider {
    * l'aperçu web d'une session confinée dans un dev container (#145). Absent : aucun.
    */
   forwardedPorts?(): ForwardedPortDto[]
+  /**
+   * La clé de l'hôte de runner qui possède les processus de l'environnement (`pod:<nom>`,
+   * #652) : les runners de ses sessions y tournent aussi, et survivent au serveur.
+   * Absent : rien n'y porte un hôte.
+   */
+  readonly runnerHost?: string
+  /**
+   * Ce qu'un runner porté par `runnerHost` ajoute à l'environnement de l'hôte pour ses
+   * CLI : l'environnement de connexion d'un pod, `remoteEnv` compris, que l'hôte, lancé
+   * par la commande du conteneur, n'a pas. Absent : rien.
+   */
+  runnerEnv?(): Record<string, string>
   /** Libère ce que l'environnement tient pour Solera. Sans effet sur l'hôte. */
   close(): Promise<void>
 }

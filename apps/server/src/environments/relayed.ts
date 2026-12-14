@@ -27,6 +27,8 @@ export abstract class RelayedEnvironment implements EnvironmentProvider {
   constructor(
     readonly environment: ExecutionEnvironment,
     protected readonly relay: HostProcessRelay,
+    /** La clé de l'hôte de `relay` : les runners des sessions de l'environnement y tournent. */
+    readonly runnerHost: string,
     /** L'environnement du serveur, dont rien ne traverse : seulement ce que Solera y ajoute. */
     protected readonly serverEnv: NodeJS.ProcessEnv = process.env,
   ) {}
@@ -305,8 +307,9 @@ function localExit(child: ReturnType<typeof spawnLocal>, what: string): Promise<
 /** Un processus de l'environnement qui doit réussir. */
 async function remoteSuccess(child: Process, what: string): Promise<void> {
   const [exit, stderr] = await Promise.all([child.exit, text(child.stderr)])
-  if (exit.code === 0) return
+  // Une sortie perdue pendant une coupure porte une erreur, même si le `tar` a fini en 0.
   if (exit.error) throw exit.error
+  if (exit.code === 0) return
   const detail = stderr.trim()
   throw new Error(`Could not ${what} (exit ${exit.code ?? exit.signal})${detail ? `: ${detail}` : ''}.`)
 }

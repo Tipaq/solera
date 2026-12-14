@@ -86,7 +86,16 @@ export class RunnerBundle {
 
   /** Le dossier de Node d'une cible, relatif à la racine du cache. */
   static nodeEntry(target: LinuxTarget, version = RUNNER_NODE_VERSION): string {
-    return posix.join('node', `${version}-linux-${target.arch}${target.musl ? '-musl' : ''}`)
+    return `${RunnerBundle.nodeBase(version)}-linux-${target.arch}${target.musl ? '-musl' : ''}`
+  }
+
+  /**
+   * Le début commun des dossiers de Node d'une version, `node/v22.24.0` : un pod y ajoute
+   * lui-même sa cible (`-linux-x64`, `-linux-arm64-musl`), qu'il est seul à connaître
+   * avant que son hôte tourne (#652).
+   */
+  static nodeBase(version = RUNNER_NODE_VERSION): string {
+    return posix.join('node', version)
   }
 
   async ensureNode(target: LinuxTarget): Promise<string> {

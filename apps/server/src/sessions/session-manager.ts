@@ -824,9 +824,9 @@ export class SessionManager {
   }
 
   /**
-   * Les hôtes de runner, quand `runners.host` est vrai : les sessions non confinées de
-   * la machine y tournent, hors du process du serveur (ADR 0006). Null : tous les
-   * runners restent ici.
+   * Les hôtes de runner (ADR 0006) : ceux des pods dans un cluster (#652), et celui de la
+   * machine quand `runners.host` est vrai, où tournent alors ses sessions non confinées.
+   * Null : tous les runners restent ici.
    */
   private runnerHosts: RunnerHosts | null = null
 
@@ -839,17 +839,23 @@ export class SessionManager {
   setRunnerHosts(hosts: RunnerHosts): void {
     this.runnerHosts = hosts
     hosts.reclaim = (conversationId, build) => this.reclaimRunner(conversationId, build)
+    this.environments.pods?.useRunnerHosts(hosts)
   }
 
   /**
-   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner. Seul
-   * l'hôte non confiné y passe pour l'instant : le confinement (#415), les conteneurs et
-   * les pods (#416) gardent leurs runners dans le serveur.
+   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner :
+   * celui qui possède les processus de son environnement (un pod, #652), ou celui de la
+   * machine pour une session non confinée de l'hôte, si `runners.host` le demande. Le
+   * confinement natif (#415) garde ses runners dans le serveur.
    */
   private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
     const adapter = this.registry.adapter(conversation.agent)
-    if (this.runnerHosts && context.environment === hostEnvironment) {
-      return this.runnerHosts.createRunner('machine', context, adapter.steersImagesByPath ?? false)
+    const steers = adapter.steersImagesByPath ?? false
+    if (this.runnerHosts && context.environment.runnerHost) {
+      return this.runnerHosts.createRunner(context.environment.runnerHost, context, steers)
+    }
+    if (this.runnerHosts && this.config.runners.host && context.environment === hostEnvironment) {
+      return this.runnerHosts.createRunner('machine', context, steers)
     }
     return adapter.createRunner(context)
   }
@@ -1971,7 +1977,11 @@ export class SessionManager {
       await context.environment.close().catch(() => undefined)
       throw err
     }
-    const runner = await this.createRunner(fresh, { ...context, binary })
+    // Dans un pod, l'environnement de connexion d'abord : l'hôte de runner, lancé par la
+    // commande du conteneur, ne l'a pas (#652). Connu une fois l'environnement ouvert.
+    const runnerEnv = context.environment.runnerEnv?.()
+    const processEnv = runnerEnv ? { ...runnerEnv, ...context.processEnv } : context.processEnv
+    const runner = await this.createRunner(fresh, { ...context, binary, ...(processEnv ? { processEnv } : {}) })
 
     this.runners.set(conversationId, {
       runner,

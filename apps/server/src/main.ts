@@ -64,7 +64,7 @@ import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests
 import { leaveTheHost } from './environments/kubernetes/leave-host.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
-import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
+import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
 import { soleraUrlForAgents } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
@@ -118,15 +118,18 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
-  // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
-  if (config.runners.host) {
+  // Les runners hors du serveur (ADR 0006) : ceux de la machine, s'il le faut, et dans un
+  // cluster ceux des pods, qui y portent tous les processus (#652).
+  const pods = sessions.environments.pods
+  if (config.runners.host || pods) {
     sessions.setRunnerHosts(new RunnerHosts({
       db,
       journal: log,
-      // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal.
-      // Ceux des pods et des conteneurs passeront par `agentUrl`, le port des agents (#716).
-      connectUrl: () => runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
-      launch: detachedLauncher(config.paths.runnerHosts),
+      ...runnerHostRouting({
+        machineUrl: runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
+        launchMachine: detachedLauncher(config.paths.runnerHosts),
+        podUrl: pods?.soleraUrl ?? null,
+      }),
       spoolDir: join(config.paths.runnerHosts, 'spool'),
       orphanMs: config.runners.orphanHours * 3_600_000,
       log: (line) => console.info(`[runner-hosts] ${line}`),

@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import websocket from '@fastify/websocket'
 import Fastify from 'fastify'
-import { DEVCONTAINER_ENVIRONMENT, RUNNER_CONNECT_PATH } from '@solera/protocol'
+import { DEVCONTAINER_ENVIRONMENT, RUNNER_CONNECT_PATH, RUNNER_TOKEN_PREFIX } from '@solera/protocol'
 import { openDatabase, runMigrations } from '@solera/db'
 import { hostEnvironment } from '../src/environments/host.js'
 import type { ProcessExit } from '../src/environments/process.js'
@@ -15,6 +15,8 @@ import { RelayedEnvironment } from '../src/environments/relayed.js'
 import { RunnerHost } from '../src/runner-host/host.js'
 import { HostProcesses } from '../src/runner-host/processes.js'
 import { MemorySpool } from '../src/runner-host/spool.js'
+import { runnerHosts as runnerHostsTable } from '@solera/db'
+import type { RunnerHostBoot } from '../src/runner-hosts/launcher.js'
 import { RunnerHosts, type HostProcessRelay } from '../src/runner-hosts/registry.js'
 
 /**
@@ -26,7 +28,7 @@ import { RunnerHosts, type HostProcessRelay } from '../src/runner-hosts/registry
 /** Un environnement relayé dont les chemins sont ceux du test. */
 class TestEnvironment extends RelayedEnvironment {
   constructor(relay: HostProcessRelay) {
-    super(DEVCONTAINER_ENVIRONMENT, relay)
+    super(DEVCONTAINER_ENVIRONMENT, relay, 'pod:test')
   }
   resolveBinary(): string | null {
     return null
@@ -42,22 +44,16 @@ class TestEnvironment extends RelayedEnvironment {
   }
 }
 
-async function harness(t: TestContext, options: { protocol?: number; processGraceMs?: number; killAfterMs?: number } = {}) {
+async function harness(t: TestContext, options: { protocol?: number; processGraceMs?: number; killAfterMs?: number; external?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-runner-processes-'))
   const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
   const app = Fastify()
   await app.register(websocket)
   const started: RunnerHost[] = []
+  let launched = 0
   let url = ''
-  const hosts = new RunnerHosts({
-    db,
-    journal: { flush: () => undefined },
-    connectUrl: () => url,
-    spoolDir: '/unused',
-    orphanMs: 60_000,
-    connectTimeoutMs: 2_000,
-    launch: (_key, boot) => {
+  const start = (boot: RunnerHostBoot) => {
       const host = new RunnerHost({
         url: boot.url,
         token: boot.token,
@@ -78,6 +74,20 @@ async function harness(t: TestContext, options: { protocol?: number; processGrac
       }
       started.push(host)
       host.connect()
+      return host
+  }
+  const hosts = new RunnerHosts({
+    db,
+    journal: { flush: () => undefined },
+    connectUrl: () => url,
+    spoolDir: '/unused',
+    orphanMs: 60_000,
+    connectTimeoutMs: 2_000,
+    // Un hôte externe, comme celui d'un pod : le serveur ne le lance jamais (#652).
+    ...(options.external ? { external: () => true } : {}),
+    launch: (_key, boot) => {
+      launched++
+      start(boot)
       return undefined
     },
   })
@@ -93,7 +103,7 @@ async function harness(t: TestContext, options: { protocol?: number; processGrac
     sqlite.close()
     await rm(dir, { recursive: true, force: true })
   })
-  return { dir, hosts, started, environment: new TestEnvironment(hosts.processRelay('pod:test')) }
+  return { dir, db, hosts, started, start, launched: () => launched, environment: new TestEnvironment(hosts.processRelay('pod:test')) }
 }
 
 async function until(predicate: () => boolean | Promise<boolean>, what: string, timeoutMs = 3_000) {
@@ -296,4 +306,82 @@ test('une sortie qui déborde la file pendant une coupure : plus rien n’est ga
   // Le petit « fin » d'après le débordement n'est pas passé non plus : pas de sortie à trous.
   const output = sent.filter((message) => message.t === 'process.output').map((message) => Buffer.from(message.data!, 'base64').toString())
   assert.equal(output.join('').includes('fin'), false)
+})
+
+test("l'hôte d'un pod n'est jamais lancé par le serveur : il vient avec le boot de `provision`, que son Secret garde (#652)", async (t) => {
+  const { environment, hosts, start, launched, db } = await harness(t, { external: true })
+  // Sans boot préparé, rien à attendre : le refus est immédiat.
+  await assert.rejects(environment.exec({ command: '/bin/echo', args: [], timeoutMs: 5_000 }), /has not been set up/)
+  const boot = hosts.provision('pod:test')
+  assert.ok(boot.token.startsWith(RUNNER_TOKEN_PREFIX))
+  start(boot)
+  assert.equal((await environment.exec({ command: '/bin/echo', args: ['pod'], timeoutMs: 5_000 })).stdout, 'pod\n')
+  // Un serveur qui retrouve le pod reprend le jeton de son Secret : l'hôte connecté garde sa place.
+  hosts.provision('pod:test', boot.token)
+  assert.equal((await environment.exec({ command: '/bin/echo', args: ['encore'], timeoutMs: 5_000 })).stdout, 'encore\n')
+  assert.equal(launched(), 0)
+  assert.equal(db.select().from(runnerHostsTable).all().length, 1)
+})
+
+test("retirer l'hôte d'un pod supprimé finit ses processus tout de suite et oublie son jeton (#652)", async (t) => {
+  const { environment, hosts, start, db } = await harness(t, { external: true })
+  start(hosts.provision('pod:test'))
+  const child = environment.spawn({ command: '/bin/sleep', args: ['30'] })
+  await until(async () => (await Promise.race([child.exit.then(() => 'done'), new Promise((resolve) => setTimeout(() => resolve('running'), 50))])) === 'running', 'spawned')
+  hosts.retire('pod:test')
+  const exit = await child.exit
+  assert.equal(exit.code, null)
+  assert.match(String(exit.error?.message), /stopped answering/)
+  assert.equal(db.select().from(runnerHostsTable).all().length, 0)
+  await assert.rejects(environment.exec({ command: '/bin/echo', args: [], timeoutMs: 5_000 }), /has not been set up/)
+})
+
+test("un SIGINT n'est pas un kill : le processus qui lui survit n'est pas tué au retour de l'hôte", async (t) => {
+  const { environment, dir, hosts } = await harness(t)
+  const pidFile = join(dir, 'int.pid')
+  // Un signal ignoré le reste à travers `exec` : sleep survit à SIGINT.
+  const child = environment.spawn({ command: '/bin/sh', args: ['-c', `trap '' INT; echo $$ > ${pidFile}; exec sleep 30`] })
+  const pid = await readPid(pidFile)
+  let exited = false
+  void child.exit.then(() => (exited = true))
+  child.kill('SIGINT')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const record = (hosts as unknown as { hosts: Map<string, { link: { socket: { terminate(): void } } | null }> }).hosts.get('pod:test')!
+  const first = record.link!
+  first.socket.terminate()
+  await until(() => record.link !== null && record.link !== first, 'host back')
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(alive(pid), true)
+  assert.equal(exited, false)
+  child.kill('SIGKILL')
+  await child.exit
+})
+
+test("une copie dont la sortie s'est perdue échoue, même si le tar distant a fini en 0", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-relayed-copy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'a.txt')
+  await writeFile(file, 'a')
+  const relay: HostProcessRelay = {
+    spawn: async (_spec, sink) => {
+      setImmediate(() => sink.exit({ code: 0, signal: null, error: new Error('Output lost: the runner host was cut from the server.') }))
+      return { write: () => undefined, end: () => undefined, resize: () => undefined, kill: () => undefined }
+    },
+  }
+  await assert.rejects(new TestEnvironment(relay).copyIn(file, '/tmp/x/a.txt'), /Output lost/)
+})
+
+test("le groupe d'un chef sorti est encore tué quand l'hôte lâche tout : ses démons ne lui survivent pas", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-lingering-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const pidFile = join(dir, 'daemon.pid')
+  const sent: { t: string }[] = []
+  const processes = new HostProcesses({ send: (message) => (sent.push(message), true), killAfterMs: 200 })
+  processes.online()
+  processes.receive({ t: 'process.spawn', id: 'p', command: '/bin/sh', args: ['-c', `sleep 30 >/dev/null 2>&1 & echo $! > ${pidFile}`] })
+  const daemon = await readPid(pidFile)
+  await until(() => sent.some((message) => message.t === 'process.exit'), 'leader exited')
+  assert.equal(alive(daemon), true)
+  processes.releaseAll()
+  await until(() => !alive(daemon), 'lingering group killed')
 })

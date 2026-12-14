@@ -179,6 +179,12 @@ serveur les écrit au journal une seule fois, et un serveur redémarré reprend 
 que l'hôte annonce à son retour, au lieu de les marquer `interrupted`. Ce qu'aucun hôte
 n'a réclamé au bout d'une minute est marqué `interrupted` comme ci-dessus.
 
+Dans un cluster, chaque pod de projet ou de session confinée a son hôte (#652), qui est
+la commande de son conteneur et y porte **tous** les processus : runners, terminaux,
+services, actions, sondes. Son jeton vient d'un Secret du pod, monté en lecture seule.
+Les runners d'un pod de projet survivent à un redémarrage du serveur ; ceux d'une session
+confinée non, son pod étant supprimé au démarrage.
+
 ---
 
 ## 4. Modèle de données

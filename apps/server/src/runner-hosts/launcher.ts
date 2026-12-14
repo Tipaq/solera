@@ -122,3 +122,33 @@ export function detachedLauncher(logDir: string): RunnerHostLauncher {
 export function runnerConnectUrl(agentUrl: string): string {
   return `${agentUrl.replace(/^http/, 'ws')}${RUNNER_CONNECT_PATH}`
 }
+
+/** Où chaque hôte se connecte et qui le lance, d'après le préfixe de sa clé. */
+export interface RunnerHostRouting {
+  connectUrl(key: string): string
+  launch: RunnerHostLauncher
+  external(key: string): boolean
+}
+
+/**
+ * Le partage des hôtes par clé (#652) : `machine`, lancé détaché à côté du serveur, qu'il
+ * joint sur son port principal ; `pod:<nom>`, que le conteneur du pod lance lui-même avec
+ * le boot de son Secret, et qui joint le Service de Solera au port des agents (#716).
+ */
+export function runnerHostRouting(options: {
+  /** L'adresse de connexion de l'hôte de la machine. */
+  machineUrl: string
+  launchMachine: RunnerHostLauncher
+  /** Solera vu d'un pod, `http://solera.solera.svc:7518` ; null hors d'un cluster. */
+  podUrl: string | null
+}): RunnerHostRouting {
+  const pod = (key: string) => options.podUrl !== null && key.startsWith('pod:')
+  return {
+    connectUrl: (key) => (pod(key) ? runnerConnectUrl(options.podUrl!) : options.machineUrl),
+    launch: (key, boot) => {
+      if (pod(key)) throw new Error(`The runner host ${key} is launched by its pod, not by the server.`)
+      return options.launchMachine(key, boot)
+    },
+    external: pod,
+  }
+}
