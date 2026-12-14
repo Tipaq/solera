@@ -13,13 +13,15 @@ TLS a été prouvée avec une valeur factice.
 | --- | --- | --- | --- | --- | --- |
 | Claude | 2.1.301 | oui | oui (TLS terminé, 401 sur la sentinelle) | oui, jeton injecté par le proxy | propre, en 4 à 6 s (code 1, erreur d'API rendue en JSON) |
 | Codex | 0.177.1 | oui | oui en HTTPS (401 sur la sentinelle) ; **le WebSocket Responses échoue**, Codex retombe en HTTPS après 5 essais | oui, jeton injecté | propre (code 1 sur le 401) |
-| OpenCode | 1.19.6 | oui | oui, mais le palier gratuit répond 429 par le proxy et pas en direct (cause non trouvée) | oui (`opencode mcp list` : `connected`) | **non** : après le 429, ignore SIGINT et SIGTERM, il faut SIGKILL |
+| OpenCode | 1.19.6 | oui | hôte joint, mais **pas de sentinelle** (clé publique du palier gratuit) ; ce palier répond 429 par le proxy et pas en direct (cause non trouvée) | oui (`opencode mcp list` : `connected`) | **non** : après le 429, ignore SIGINT et SIGTERM, il faut SIGKILL |
 | Grok | 1.0.62 | oui | oui (la sentinelle arrive à `api.x.ai`, refusée : « Not signed in ») | oui (`grok mcp doctor` : handshake OK, 33 outils) | propre, en 2 s |
 
 Aucun CLI n'a obtenu de réponse du modèle par le proxy : pas de compte pour Codex,
 OpenCode et Grok, et le vrai jeton de Claude n'a pas été utilisé (voir
 [masking](#credential-masking-605)). « Joint » veut dire : l'hôte est atteint, TLS terminé
-par le proxy, et l'API répond à la requête authentifiée par la sentinelle.
+par le proxy, et l'API répond à la requête authentifiée par la sentinelle. « Arrêt » veut
+dire : le CLI sort de lui-même après l'erreur d'API ; l'arrêt par SIGTERM en plein tour
+n'a été essayé que pour OpenCode.
 
 Ce qui est tranché :
 
@@ -27,18 +29,23 @@ Ce qui est tranché :
    (bubblewrap) y est impossible sans changer le profil AppArmor du pod. Sur un hôte Linux
    ou WSL (bubblewrap) et sur macOS (Seatbelt), rien ne l'empêche a priori, mais ce spike
    n'a pas pu le vérifier depuis le pod.
-2. **La moitié réseau de `sealed` marche pour les quatre CLI sans bwrap** : `srt proxy`
-   avec un *décideur* externe (le rôle que tiendra Solera ou le runner) voit chaque requête
-   en clair — méthode, hôte, port, **chemin**, en-têtes — et y injecte le jeton.
+2. **Le proxy de `sealed` fonctionne avec les quatre CLI, sans bwrap** (aux réserves près
+   de Codex et d'OpenCode, plus bas) : `srt proxy` avec un *décideur* externe (le rôle que
+   tiendra Solera ou le runner) voit chaque requête en clair — méthode, hôte, port,
+   **chemin**, en-têtes — et y injecte le jeton. Le proxy seul n'est pas `sealed` : rien
+   n'oblige un client à l'emprunter. Il faut que le réseau soit contraint ailleurs — bwrap
+   ou Seatbelt sur un hôte, pod de session séparé et NetworkPolicy dans le cluster.
 3. **Le MCP de Solera passe par le proxy, limité au seul chemin `/api/v1/mcp`** : pas
-   besoin d'un port dédié pour filtrer (#604). Un port dédié reste souhaitable pour une
-   autre raison, voir [Décision MCP](#décision-mcp-604).
+   besoin d'un port dédié (#604), à condition que l'agent ne partage pas la pile réseau du
+   serveur, voir [Décision MCP](#décision-mcp-604).
 4. **Le jeton MCP peut rester hors de l'agent, et le mécanisme vaut pour les jetons de
    compte** (#605) : le client tient une sentinelle, le proxy la remplace à la sortie, sur
    HTTP clair vers le MCP (essayé avec un vrai jeton) comme sur TLS (essayé avec une valeur
    factice). Restent à faire : l'essai avec le vrai jeton de Claude, et le mode natif de srt
-   (`credentials.envVars`). Les comptes à rafraîchissement ne se masquent pas (inférence,
-   voir plus bas).
+   (`credentials.envVars`). Condition : le décideur (qui tient le vrai jeton) tourne sous
+   un autre uid, dans un autre pod ou hors du sandbox ; sinon l'agent lit le jeton dans
+   `/proc/<pid>/environ` du décideur. Les comptes à rafraîchissement ne se masquent pas
+   (inférence, voir plus bas).
 
 ## Installation de srt dans le pod
 
@@ -229,18 +236,24 @@ l'instant.** Le relais par le runner vient avec #414, sans attendre de port déd
 - Le décideur voit le chemin brut (`..` et `%2e%2e` compris) et n'autorise vers
   `host:port` de `agentUrl` que `/api/v1/mcp` (toutes méthodes : `POST`, `GET` du flux
   SSE, `DELETE` de fin de session). Le reste de l'API de Solera est refusé, et le tunnel
-  opaque (`CONNECT`) aussi. Cela suffit à fermer l'accès à l'API depuis l'agent.
+  opaque (`CONNECT`) aussi. Cela ne ferme l'accès à l'API que si l'agent ne peut pas
+  joindre le serveur autrement que par le proxy : **pod de session séparé (#408) avec une
+  NetworkPolicy, ou bwrap/Seatbelt**. Dans le pod actuel, où l'agent partage la pile
+  réseau du serveur, la NetworkPolicy ne filtre pas la boucle locale et `NO_PROXY` n'est
+  qu'un réglage du client : un agent joint `127.0.0.1:7517` en direct.
 - L'hôte se liste en **littéral IP avec son port** (`127.0.0.1:7517`) : srt refuse un nom
   qui résout vers la boucle locale, et `srt proxy` refuse par défaut les plages privées
   (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). Dans un pod de session,
-  `agentUrl` est une adresse de service : lister son IP et son port de la même façon.
+  `agentUrl` est une adresse de service : lister son IP et son port de la même façon (un
+  littéral IP en `10/8` accepté par `srt proxy` malgré ses plages refusées par défaut :
+  lu dans le code, pas essayé).
 - Les clients doivent envoyer `127.0.0.1` au proxy : `NO_PROXY` vide (Claude, Codex,
   OpenCode et Grok le suivent tous). Sous bwrap, de toute façon, la boucle locale du
   sandbox n'est pas celle de l'hôte : sans proxy, le MCP serait injoignable.
 - Le **runner** (#414) pourra relayer le MCP et tenir le jeton à la place du serveur ;
   ce sera la même règle de décideur, sur sa propre adresse. Un port dédié au MCP sur le
-  serveur n'apporterait qu'une défense de plus contre une erreur du décideur : à
-  reconsidérer si le décideur grossit.
+  serveur n'est pas nécessaire : il n'apporterait qu'une défense de plus contre une erreur
+  du décideur, à reconsidérer si le décideur grossit.
 
 Constat en passant, à corriger indépendamment de srt : **les jetons MCP des sessions
 Claude et OpenCode sont lisibles par n'importe quel processus du pod**. Claude les reçoit
@@ -257,6 +270,11 @@ un fichier lisible du seul CLI.
 **Le mécanisme marche ; l'essai bout en bout avec le vrai jeton de Claude reste à faire,
 avec l'accord de Tim** (la lecture du jeton d'un autre processus a été refusée, à raison,
 par le garde-fou de la session).
+
+Condition à tenir dans tous les cas : **le décideur, qui tient le vrai jeton, ne doit pas
+être lisible par l'agent** — autre uid, autre pod, ou hors du sandbox. Sous le même uid
+sans sandbox, l'agent lirait le jeton dans `/proc/<pid>/environ` du décideur : la faille
+relevée plus haut pour les jetons MCP.
 
 Ce qui est établi :
 
@@ -309,7 +327,9 @@ injected: true`.
 
 ## Ce que srt protège par défaut, et ce qu'il faudra ajouter
 
-Lu dans le README de la 0.0.83 et vérifié dans les journaux de `wrapWithSandbox` (les
+Source : README de la 0.0.83, sections « Filesystem Configuration », « Mandatory Deny
+Paths (Auto-Protected Files) », « Unix Socket Restrictions » et « Platform-Specific
+Dependencies » ; vérifié dans les journaux de `wrapWithSandbox` (les
 montages de `/dev/null` sur les chemins protégés apparaissent avant l'échec de bwrap).
 
 **Par défaut** :
@@ -353,10 +373,11 @@ montages de `/dev/null` sur les chemins protégés apparaissent avant l'échec d
 
 ## Suites pour le jalon
 
-- **#412 (S1, `sealed`)** : faisable en mode proxy, sans bwrap, dans le pod comme sur un
-  hôte : `srt proxy` + décideur dans le serveur, liste par CLI (ci-dessous), MCP filtré au
-  chemin et injecté, CA de terminaison fournie par variable selon le CLI. Dans le pod,
-  une NetworkPolicy ne laisse sortir que vers le proxy.
+- **#412 (S1, `sealed`)** : `srt proxy` + décideur, liste par CLI (ci-dessous), MCP
+  filtré au chemin et injecté, CA de terminaison fournie par variable selon le CLI. Le
+  proxy seul ne suffit que si le réseau est contraint ailleurs : dans le cluster, pod de
+  session séparé (#408) et NetworkPolicy qui ne laisse sortir que vers le proxy ; sur un
+  hôte, bwrap ou Seatbelt (D10), à essayer d'abord (#415).
 - **#415 (runners sous srt)** : d'abord l'essai bwrap sur un hôte (WSL2 Ubuntu 24.04 :
   `kernel.apparmor_restrict_unprivileged_userns`), impossible depuis le pod. Dans le
   cluster, le confinement reste celui du pod.
@@ -365,7 +386,8 @@ montages de `/dev/null` sur les chemins protégés apparaissent avant l'échec d
 - **Codex** : désactiver le transport WebSocket dans la config écrite par Solera.
 - **OpenCode** : SIGKILL après délai à l'arrêt ; ses paquets npm dans la toolchain ou en
   phase de préparation.
-- **Jetons MCP dans l'argv** : à corriger tout de suite (carte à ouvrir).
+- **Jetons MCP lisibles** (argv de Claude, environnement d'OpenCode) : à corriger tout de
+  suite, carte #708.
 - srt est une préversion (0.0.x) : épingler la version, relire le changelog à chaque
   montée (le format de config et le protocole du décideur bougent).
 
