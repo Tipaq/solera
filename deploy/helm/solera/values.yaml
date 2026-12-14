@@ -160,6 +160,20 @@ networkPolicy:
   # écrire son X-Forwarded-For si son adresse est dans trustedProxies.
   extraFrom: []
 
+# Les métriques Prometheus (#419) : `GET /metrics` sur un port à part, sans
+# authentification, que l'ingress ne connaît pas. Le pod porte les annotations
+# `prometheus.io/*` et `k8s.grafana.com/*` qu'Alloy et Prometheus savent lire, et
+# le Service expose le port `metrics`. Tableau de bord : deploy/grafana/.
+metrics:
+  enabled: false
+  port: 9464
+  # Qui lit les métriques, en sources de NetworkPolicy (`from`), quand
+  # `networkPolicy.enabled` : obligatoire alors. Pour Alloy dans `monitoring` :
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: monitoring
+  from: []
+
 # debug | info | warn | error
 logLevel: info
 

@@ -98,6 +98,16 @@ interface Inbound {
   event: RunnerEvent
 }
 
+/** Un hôte de runner tel que les métriques le voient. */
+export interface RunnerHostSnapshot {
+  key: string
+  connected: boolean
+  /** Conversations qui lui sont confiées. */
+  conversations: number
+  /** Événements reçus de lui et pas encore écrits au journal : le retard de son journal. */
+  inbox: number
+}
+
 /** Un hôte de runner connu du serveur : son jeton, sa connexion, ce qui est au journal. */
 interface HostRecord {
   key: string
@@ -152,6 +162,16 @@ export class RunnerHosts {
       .from(runnerHostConversations)
       .all()
       .map((row) => row.conversationId)
+  }
+
+  /** Ce que les métriques lisent de chaque hôte connu (#419). */
+  snapshot(): RunnerHostSnapshot[] {
+    return [...this.hosts.values()].map((host) => ({
+      key: host.key,
+      connected: host.link !== null,
+      conversations: host.conversations.size,
+      inbox: host.inbox.length,
+    }))
   }
 
   /** Une conversation qu'aucun hôte n'a réclamée à temps. */

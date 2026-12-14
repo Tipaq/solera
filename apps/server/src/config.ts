@@ -86,6 +86,12 @@ const configSchema = z.object({
        */
       agentPort: z.number().int().min(0).max(65535).default(0),
       /**
+       * Le port des métriques Prometheus (`metrics/listener.ts`), à part de celui de
+       * l'interface et sans authentification : à n'ouvrir qu'au collecteur. Zéro : pas
+       * de métriques.
+       */
+      metricsPort: z.number().int().min(0).max(65535).default(0),
+      /**
        * Les proxys dont les en-têtes `X-Forwarded-For`, `-Proto` et `-Host` sont crus :
        * une liste d'adresses, de plages CIDR ou de noms (`loopback`, `linklocal`,
        * `uniquelocal`), ou un nombre de sauts à croire en partant du socket.
@@ -459,6 +465,13 @@ export function loadConfig(): Config {
       throw new Error(`SOLERA_AGENT_PORT invalide: ${process.env.SOLERA_AGENT_PORT}`)
     }
     config.server.agentPort = port
+  }
+  if (process.env.SOLERA_METRICS_PORT) {
+    const port = Number(process.env.SOLERA_METRICS_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_METRICS_PORT invalide: ${process.env.SOLERA_METRICS_PORT}`)
+    }
+    config.server.metricsPort = port
   }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
   if (process.env.SOLERA_BACKUP_DIR) config.backup.dir = process.env.SOLERA_BACKUP_DIR

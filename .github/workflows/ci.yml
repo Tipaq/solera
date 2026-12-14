@@ -96,6 +96,7 @@ jobs:
       - run: helm template solera deploy/helm/solera --set image.variant= --set storage.home.enabled=false --set ingress.enabled=true > /dev/null
       - run: helm template solera deploy/helm/solera --set environments.enabled=true --set serviceAccount.name=solera > /dev/null
       - run: helm template solera deploy/helm/solera --set networkPolicy.enabled=true --set environments.enabled=true --set serviceAccount.name=solera > /dev/null
+      - run: helm template solera deploy/helm/solera --set metrics.enabled=true --set networkPolicy.enabled=true --set 'metrics.from[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=monitoring' > /dev/null
 
   ui-batch:
     # Les suites d'interface de bout en bout : vrai serveur, Vite et Chromium. Hors CI,

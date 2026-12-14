@@ -2212,6 +2212,15 @@ Deux points à retenir :
   le réserve aux pods de `environments.namespace` et l'autre à l'ingress. Restreindre
   `trustedProxies` aux pods de Traefik ne tenait pas : leurs adresses changent à
   chaque redémarrage (#716).
+- **Les métriques ont leur port** (`server.metrics_port`, `SOLERA_METRICS_PORT` ; 9464
+  dans le chart avec `metrics.enabled`). `GET /metrics` au format Prometheus, sans
+  authentification : ni l'ingress ni la NetworkPolicy ne l'ouvrent à d'autres que le
+  collecteur (`metrics.from`). Liste des séries et tableau de bord : `deploy/grafana/`
+  (#419).
+- **Liveness et readiness diffèrent** (#419). `/api/health` dit seulement que le process
+  répond : un échec redémarre le pod, la sonde ne touche donc à rien d'autre (#428).
+  `/api/ready` vérifie aussi la base et répond 503 dès le début d'un arrêt : un échec
+  ne fait que retirer le pod du Service. Les deux sont publiques.
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
   (`solera_session_<8 hex>`). Un cookie ne distingue pas les ports : deux instances sur
   la même machine — le daemon et un serveur d'essai — se voient sous le même nom d'hôte,

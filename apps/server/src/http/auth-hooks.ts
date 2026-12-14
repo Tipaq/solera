@@ -14,7 +14,7 @@ import { HttpError, unauthorized } from './errors.js'
  * ce soit, page de connexion comprise. La création du premier compte aussi : elle se
  * ferme d'elle-même dès qu'un compte existe.
  */
-const PUBLIC_ROUTES = new Set(['/api/auth/login', '/api/auth/setup', '/api/health', '/api/system/instance'])
+const PUBLIC_ROUTES = new Set(['/api/auth/login', '/api/auth/setup', '/api/health', '/api/ready', '/api/system/instance'])
 
 /**
  * L'API publique, réservée aux jetons.

@@ -178,7 +178,7 @@ export async function buildApp(
 
   registerAuthHooks(app, ctx, sessions.mcpTokens)
 
-  registerHealthRoutes(app)
+  registerHealthRoutes(app, ctx.db)
   registerAuthRoutes(app, ctx)
   registerProjectRoutes(app, ctx, attachments, new CloneJobs(), terminals, registry, sessions.environments, sessions.statusBus)
   registerConversationRoutes(app, ctx, log, sessions, registry, attachments, webhooks, cardClosure)

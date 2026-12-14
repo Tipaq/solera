@@ -2,6 +2,9 @@
 {{- if not (or .Values.networkPolicy.ingressFrom .Values.networkPolicy.extraFrom) }}
 {{- fail "networkPolicy.enabled : renseigne networkPolicy.ingressFrom, sinon personne ne joint Solera" }}
 {{- end }}
+{{- if and .Values.metrics.enabled (not .Values.metrics.from) }}
+{{- fail "metrics.enabled avec networkPolicy.enabled : renseigne metrics.from (le collecteur), sinon personne ne lit les métriques" }}
+{{- end }}
 # Réserve le port de l'interface à l'ingress : un pod du même CIDR qui joindrait le
 # Service directement pourrait écrire son propre X-Forwarded-For, cru par
 # trustedProxies, et contourner la limite de tentatives de connexion. Les pods de
@@ -31,6 +34,14 @@ spec:
         {{- with .Values.networkPolicy.extraFrom }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+    {{- if .Values.metrics.enabled }}
+    # Le collecteur de métriques, seul sur leur port.
+    - ports:
+        - port: metrics
+          protocol: TCP
+      from:
+        {{- toYaml .Values.metrics.from | nindent 8 }}
+    {{- end }}
     {{- if .Values.environments.enabled }}
     # Les pods de projet et de session joignent le MCP de Solera par son Service.
     - ports:
