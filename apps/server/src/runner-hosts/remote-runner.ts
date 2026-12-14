@@ -67,6 +67,7 @@ export class RemoteRunner implements AgentRunner {
       prototypesDir: ctx.prototypesDir,
       ...(ctx.processEnv ? { processEnv: ctx.processEnv } : {}),
       resumeSessionId: ctx.resumeSessionId,
+      ...(ctx.autonomous ? { autonomous: true } : {}),
     }
   }
 

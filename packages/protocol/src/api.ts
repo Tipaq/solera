@@ -175,8 +175,6 @@ export const updateProjectBodySchema = z
     turnCheckpoints: z.boolean(),
     /** L'environnement des sessions qu'on y ouvrira ; celles qui existent gardent le leur. */
     environment: executionEnvironmentSchema,
-    /** Les sessions autonomes confinées quand leur lancement ne dit rien (#146). */
-    autonomousConfined: z.boolean(),
     /** Les variables du serveur que ses sessions confinées voient, par leur nom (#403). */
     agentSecrets: z.array(z.string().regex(AGENT_SECRET_NAME)).max(AGENT_SECRETS_MAX),
     /** Les domaines que ses sessions `sealed` joignent en plus de l'API de leur CLI (#412). */

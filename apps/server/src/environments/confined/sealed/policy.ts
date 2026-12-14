@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 import { isSealedDomain, type AgentKind } from '@solera/protocol'
+import { CREDENTIAL_GATEWAY_PATH } from '../egress/routes.js'
 
 /**
  * Ce qu'une session `sealed` peut joindre (#412, D10) : la liste que son proxy tient.
@@ -26,6 +27,18 @@ export const CLI_HOSTS: Record<AgentKind, readonly string[]> = {
 
 /** Le seul chemin du serveur de Solera qu'un agent `sealed` peut joindre. */
 export const MCP_PATH = '/api/v1/mcp'
+
+/**
+ * Et, dans un cluster, les passerelles de jetons de D12, servies sous le même port
+ * (`egress/routes.ts`) : un identifiant, puis le chemin de l'API. Sans `..`, ni
+ * caractère encodé qui en cacherait un, ni barre oblique inverse.
+ */
+const GATEWAY_PATH = new RegExp(`^${CREDENTIAL_GATEWAY_PATH}/[A-Za-z0-9_-]+(/[^?#]*)?$`, 'u')
+
+function isServerPath(path: string): boolean {
+  if (path === MCP_PATH) return true
+  return GATEWAY_PATH.test(path) && !/(^|\/)\.\.?(\/|$)|%|\\/u.test(path)
+}
 
 /** Une adresse `hôte:port` jointe telle quelle : un littéral IP, comme srt l'exige pour la boucle locale. */
 export interface Endpoint {
@@ -87,7 +100,7 @@ export function sealedPolicy({ agent, mcp, local = [], projectDomains = [] }: Se
       if (sameHost(request.host, mcp.host) && request.port === mcp.port) {
         // Le chemin brut, tel que le client l'a écrit (`..` et `%2e%2e` compris) : seul le
         // chemin exact passe, la query étant un champ à part.
-        if (request.path !== MCP_PATH) {
+        if (!isServerPath(request.path)) {
           return { action: 'deny', status: 403, reason: `only ${MCP_PATH} of Solera is reachable from a sealed session` }
         }
         return { action: 'allow' }
@@ -103,7 +116,7 @@ export function sealedPolicy({ agent, mcp, local = [], projectDomains = [] }: Se
       if (!serverHosts.includes(hostEntry(endpoint.host))) {
         throw new Error(`${endpoint.host} is not a host this sealed proxy was started with.`)
       }
-      opened.push(endpoint)
+      if (!opened.some((known) => sameHost(known.host, endpoint.host) && known.port === endpoint.port)) opened.push(endpoint)
     },
   }
 }

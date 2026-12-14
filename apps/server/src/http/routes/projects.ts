@@ -3,7 +3,6 @@ import { and, asc, count, eq, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { cards, conversations, projectImages, projects, users, writeTransaction } from '@solera/db'
 import {
-  autonomousEnvironment,
   createProjectBodySchema,
   MAX_PROJECT_IMAGE_BYTES,
   EMPTY_CONFIG_LAYER,
@@ -320,17 +319,6 @@ export function registerProjectRoutes(
     }
 
     if (body.cap !== undefined) patch.cap = body.cap
-    if (body.autonomousConfined !== undefined) {
-      // Comme l'environnement du projet : un réglage que ce serveur ne sait pas tenir
-      // ferait refuser chaque tâche et chaque jalon lancés ensuite.
-      // Jugé sur l'environnement que porte la même requête, s'il y en a un : les réglages
-      // du projet envoient les deux ensemble.
-      if (body.autonomousConfined) {
-        const project = body.environment ?? environments.ofProject(id)
-        await environments.assertAvailable(id, autonomousEnvironment(project, true, null))
-      }
-      patch.autonomousConfined = body.autonomousConfined
-    }
     if (body.agentSecrets !== undefined) {
       // Les variables du serveur sont les secrets de l'instance : seul un admin choisit
       // celles qu'un agent voit.
@@ -386,7 +374,6 @@ export function registerProjectRoutes(
       default: current,
       choices: environments.choices(id),
       suggested,
-      autonomousConfined: project.autonomousConfined,
       agentSecrets: project.agentSecrets,
       sealedDomains: project.sealedDomains,
       sealedPrepareCommand: project.sealedPrepareCommand,

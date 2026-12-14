@@ -14,6 +14,12 @@ import {
   type ScheduleCheckResultDto,
   type ScheduleScope,
   type ScheduledTaskDto,
+  type AgentConfig,
+  isBypassConfig,
+  isConfined,
+  MACHINE_ENVIRONMENT,
+  parseAgentConfig,
+  runsUnattended,
 } from '@solera/protocol'
 import { listsChanged } from '../../events/server-bus.js'
 import type { AgentRegistry } from '../../agents/registry.js'
@@ -31,7 +37,7 @@ import {
 import type { SessionManager } from '../../sessions/session-manager.js'
 import { placeDirectory } from '../../workspace.js'
 import type { AppContext } from '../context.js'
-import { forbidden, notFound } from '../errors.js'
+import { forbidden, HttpError, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
 
 /**
@@ -69,9 +75,20 @@ export function registerScheduleRoutes(
     return task
   }
 
-  /** Une tâche confinée que ce serveur ne saurait pas lancer est refusée dès sa création (#146). */
-  const assertConfinable = async (projectId: string, confined: boolean | null) => {
-    await sessions.environments.assertAvailable(projectId, sessions.environments.forAutonomous(projectId, confined))
+  /**
+   * Une tâche que ses tirs ne pourraient pas tenir est refusée dès sa création (D15,
+   * #425) : un confinement que ce serveur ne saurait pas donner, un bypass dans
+   * l'environnement du projet, ou opencode confiné, qui n'a ni auto mode ni compte isolé.
+   */
+  const assertRunnable = async (projectId: string | null, confined: boolean | null, config: AgentConfig) => {
+    const environment = projectId === null ? MACHINE_ENVIRONMENT : sessions.environments.forAutonomous(projectId, confined, 'task')
+    if (!runsUnattended(config.agent, isConfined(environment))) {
+      throw new HttpError(400, 'schedule_opencode_confined', 'OpenCode only runs unattended unconfined, with permission prompts.')
+    }
+    if (!isConfined(environment) && isBypassConfig(config)) {
+      throw new HttpError(400, 'schedule_bypass_forbidden', 'An unconfined task cannot skip permissions: choose auto mode or prompts.')
+    }
+    if (projectId !== null) await sessions.environments.assertAvailable(projectId, environment)
   }
 
   const one = (row: ScheduledTaskRow): ScheduledTaskDto => tasksToDto(ctx.db, [row])[0]!
@@ -109,8 +126,8 @@ export function registerScheduleRoutes(
   ): Promise<ScheduledTaskDto> => {
     // Comme à la création d'une conversation : la tâche garde une configuration
     // explicite, pas un « défaut du CLI » qui changerait de sens d'un tir à l'autre.
-    if (project) await assertConfinable(project.id, body.confined)
     const config = await registry.adapter(body.agent).resolveDefaults(body.config)
+    await assertRunnable(project?.id ?? null, body.confined, config)
     const owner = { projectId: project?.id ?? null, scope: scope === 'project' ? undefined : scope, userId: user.id }
     return one(createScheduledTask(ctx.db, owner, { ...body, config }))
   }
@@ -159,11 +176,10 @@ export function registerScheduleRoutes(
     const { id } = request.params as { id: string }
     const body = updateScheduledTaskBodySchema.parse(request.body)
     const task = loadWritable(id, user.id)
-    if (body.confined !== undefined && task.projectId !== null) await assertConfinable(task.projectId, body.confined)
-
     const config = body.config
       ? await registry.adapter(body.agent ?? task.agent).resolveDefaults(body.config)
       : undefined
+    await assertRunnable(task.projectId, body.confined === undefined ? task.confined : body.confined, config ?? parseAgentConfig(task.config))
     return one(updateScheduledTask(ctx.db, task, { ...body, config }))
   })
 

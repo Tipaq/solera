@@ -98,12 +98,6 @@ export const projects = sqliteTable(
     toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
     profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
     /**
-     * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
-     * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas
-     * (#146) ? Faux : elles prennent l'environnement du projet, comme les autres.
-     */
-    autonomousConfined: integer('autonomous_confined', { mode: 'boolean' }).notNull().default(false),
-    /**
      * Les variables d'environnement du serveur qu'une session confinée de ce projet voit
      * (#403), par leur nom : un `GH_TOKEN`, une clé d'API. Vide par défaut : le nettoyage
      * d'environnement retire tout le reste.
@@ -694,7 +688,7 @@ export const cardRuns = sqliteTable(
     /** `auto` : le serveur lance les cartes prêtes ; `manual` : une personne les lance (#186). */
     mode: text('mode', { enum: ['manual', 'auto'] }).notNull().default('auto'),
     concurrency: integer('concurrency').notNull().default(3),
-    /** Ses sessions sont-elles confinées (#146) ; null : le réglage du projet. */
+    /** Ses sessions sont-elles confinées ; null : non, le défaut d'une session déléguée (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
     /** La configuration du jalon (JSON `AgentConfig`, CLI compris), celle des cartes sans réglage propre. */
     config: text('config').notNull(),
@@ -1154,6 +1148,13 @@ export const conversations = sqliteTable(
      */
     place: text('place').$type<SchedulePlace>(),
     /**
+     * Une session sans personne devant l'écran (D15, #425) : tir d'une tâche, sous-carte
+     * d'un pilotage, session lancée par un agent, relecture. Le runner y refuse un auto
+     * mode que le CLI n'accorde pas, plutôt que d'attendre une réponse que personne ne
+     * donnera.
+     */
+    autonomous: integer('autonomous', { mode: 'boolean' }).notNull().default(false),
+    /**
      * JSON `AgentConfig` : la configuration complète que ce fil reçoit, l'héritage puis
      * ses propres changements. Recalculée à chaque lancement de session et à chaque
      * changement d'un niveau du dessus ; c'est elle que lisent les runners et les gardes
@@ -1321,7 +1322,7 @@ export const scheduledTasks = sqliteTable(
     executionMode: text('execution_mode').$type<'fresh'>().notNull().default('fresh'),
     /** Que faire d'un tir qui arrive pendant que le précédent tourne encore. */
     overlapPolicy: text('overlap_policy').$type<'skip' | 'wait'>().notNull().default('skip'),
-    /** Ses tirs sont-ils confinés (#146) ; null : le réglage du projet, relu à chaque tir. */
+    /** Ses tirs sont-ils confinés ; null : oui, le défaut d'une tâche (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
     /** Au-delà, le tir est interrompu : rien d'autre n'arrêterait un agent qui s'égare. */
     maxDurationMinutes: integer('max_duration_minutes').notNull(),

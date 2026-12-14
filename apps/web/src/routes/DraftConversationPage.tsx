@@ -6,7 +6,7 @@ import {
   agentConfigSchema,
   agentKindSchema,
   cardBranchName,
-  unattendedConfig,
+  confinedConfig,
   withPermissionsOf,
   type AgentConfig,
   type AgentKind,
@@ -231,14 +231,14 @@ export function DraftConversationPage() {
   // casserait sa mémoïsation.
   const agentAccounts = readyAccounts[agent]
   const lastAccount = useMemo(() => lastUsedAccount(conversations, agent), [conversations, agent])
-  // Confinée, la session part sans demandes d'autorisation (#146) : le confinement est
+  // Confinée, la session part en auto mode (D15) : le confinement est
   // son garde-fou. C'est proposé, et le composer le montre et le laisse changer.
   const current = chosenEnvironment ?? environments?.default
   const confinedNow = current ? isConfined(current) : false
   const defaultsFor = useCallback(
     (confined: boolean) => {
       const inherited = withSoleraAccount(inheritedConfigFor(agent, userSettings, project), agentAccounts, lastAccount)
-      return confined ? unattendedConfig(inherited) : inherited
+      return confined ? confinedConfig(inherited) : inherited
     },
     [agent, userSettings, project, agentAccounts, lastAccount],
   )
@@ -469,6 +469,7 @@ export function DraftConversationPage() {
               // cinquième élément d'une liste par un CLI qui ne connaissait pas la carte.
               initialText={card ? `${t('draft.card.prompt', { number: card.number })} ` : ''}
               config={effective}
+              profile={current?.profile}
               // Rien n'est encore lancé : aucun CLI n'a d'inventaire MCP ni de compétences à
               // rapporter ; ils arriveront au premier tour. Les commandes en `/`, elles, se
               // lisent sans session là où le CLI le permet (`draftCommands`). Le composer

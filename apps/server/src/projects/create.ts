@@ -115,7 +115,6 @@ export async function insertProject(
     designSystemPath: null,
     cap: null,
     turnCheckpoints: true,
-    autonomousConfined: false,
     agentSecrets: [],
     sealedDomains: [],
     sealedPrepareCommand: null,

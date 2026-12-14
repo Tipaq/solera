@@ -7,12 +7,13 @@ import { basename, dirname, join } from 'node:path'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
 import { deferredProcess, type Process, type PtyProcess } from '../process.js'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
+import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SharedAttachment, type SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs, SealedLaunch } from './backend.js'
+import { MaskedCredentials } from './egress/masking.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, realPathOf } from './paths.js'
 import { releasePlaceholders } from './placeholders.js'
-import type { SealedPolicy } from './sealed/policy.js'
+import { endpointOf, type SealedPolicy } from './sealed/policy.js'
 import { clientEnv, startSealedProxy, writeTrustFiles, type SealedCa, type SealedProxy } from './sealed/proxy.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
@@ -62,6 +63,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   private readonly plans = new Map<string, ConfinementPlan>()
   private readonly live = new Set<Tracked>()
   private closed = false
+  private readonly masked: MaskedCredentials
 
   constructor(
     private readonly backend: Backend,
@@ -70,6 +72,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     /** Absent : le réseau de l'hôte, partagé (`workspace`). */
     private readonly sealed: SealedNetwork | null = null,
   ) {
+    this.masked = new MaskedCredentials(scope.masked ?? [])
     this.environment = sealed ? { toolchain: 'machine', profile: 'sealed' } : MACHINE_WORKSPACE_ENVIRONMENT
     if (sealed) {
       this.open = () => this.openSealed(sealed)
@@ -263,6 +266,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       state.relay.close()
       await state.proxy.close()
     }
+    await this.masked.close()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
     for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
@@ -318,6 +322,20 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       // Après la préparation : tout passe par le proxy de la session, plus par celui de l'hôte.
       ...state?.env,
     })
+    // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
+    try {
+      await this.masked.apply(env)
+    } catch (err) {
+      const detail = (err as Error).message
+      throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
+    }
+    // Scellée, la passerelle de jetons, sur la boucle locale de l'hôte, s'ouvre au proxy.
+    if (this.sealed) {
+      for (const entry of this.scope.masked ?? []) {
+        const url = env[entry.baseUrlVariable]
+        if (url) this.sealed.policy.allowLocal(endpointOf(url))
+      }
+    }
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.
     const extraReadable = [request.command, request.args[0] ?? '']

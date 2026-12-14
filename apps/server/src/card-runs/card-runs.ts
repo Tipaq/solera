@@ -190,7 +190,7 @@ export class CardRuns {
 
     // Un confinement que ce serveur ne sait pas donner refuse le jalon d'emblée, plutôt
     // que chacune de ses cartes à son tour.
-    const environment = this.sessions.environments.forAutonomous(project.id, body.confined)
+    const environment = this.sessions.environments.forAutonomous(project.id, body.confined, 'delegated')
     await this.sessions.environments.assertAvailable(project.id, environment)
     const config = body.config ?? this.defaultConfig(project, userId)
     const running = this.currentSessions(taken.map((card) => card.cardId))
@@ -296,7 +296,7 @@ export class CardRuns {
     // Revérifié avant toute écriture : un confinement que ce serveur ne sait pas donner
     // ne change rien, pas même le reste de la demande.
     const confinedChanged = body.confined !== undefined && body.confined !== run.confined
-    const environment = confinedChanged ? this.sessions.environments.forAutonomous(run.projectId, body.confined ?? null) : null
+    const environment = confinedChanged ? this.sessions.environments.forAutonomous(run.projectId, body.confined ?? null, 'delegated') : null
     if (environment) await this.sessions.environments.assertAvailable(run.projectId, environment)
     if (body.concurrency !== undefined) patch.concurrency = body.concurrency
     if (body.state !== undefined && body.state !== run.state) {
@@ -518,7 +518,7 @@ export class CardRuns {
         cardId: card.id,
         title: card.title,
         origin: null,
-        autonomous: { confined: run.confined },
+        autonomous: { confined: run.confined, launch: 'delegated' },
         firstMessage: {
           clientMessageId: randomUUID(),
           text: mission(card, facts.parent, base),

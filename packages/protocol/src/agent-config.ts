@@ -701,22 +701,107 @@ export function defaultConfigFor(agent: AgentConfig['agent']): AgentConfig {
 
 
 /**
- * La configuration d'une session confinée qui tourne sans demandes d'autorisation (#146) :
- * le confinement est son garde-fou, et une demande y attendrait quelqu'un pour rien. Le
- * reste de la configuration ne bouge pas. Codex lâche aussi son propre bac à sable, que
- * le confinement remplace. opencode n'a pas de session confinée : il reste tel quel.
+ * La configuration d'une session confinée laissée seule (D15, #425) : le confinement est
+ * son garde-fou, et une demande y attendrait quelqu'un pour rien. Claude et Grok passent
+ * en auto mode, où un classifieur tranche chaque appel, jamais en bypass. Codex n'a pas
+ * d'auto mode : `never`, et son propre bac à sable lâché, puisque celui de Solera
+ * l'enferme déjà (ce que recommande OpenAI dans un environnement isolé). opencode n'a pas
+ * de session confinée : il reste tel quel. Le reste de la configuration ne bouge pas.
  */
-export function unattendedConfig(config: AgentConfig): AgentConfig {
+export function confinedConfig(config: AgentConfig): AgentConfig {
   switch (config.agent) {
     case 'claude':
-      return { ...config, permissionMode: 'bypassPermissions' }
+      return { ...config, permissionMode: 'auto' }
     case 'codex':
       return { ...config, askForApproval: 'never', sandbox: 'danger-full-access' }
     case 'grok':
-      return { ...config, permissionMode: 'bypassPermissions' }
+      return { ...config, permissionMode: 'auto' }
     case 'opencode':
       return config
   }
+}
+
+/**
+ * Qui lance une session autonome (D15, #425) : une tâche planifiée, ou une session qui en
+ * délègue une autre (pilotage d'une carte mère, `start_session`, relecture). Une tâche
+ * est confinée sauf choix contraire et garde le mode de permission qu'on lui a choisi ;
+ * une session déléguée tourne dans l'environnement du projet, en auto mode, tant que le
+ * broker de push ne suffit pas à ses livraisons.
+ */
+export type AutonomousLaunch = 'task' | 'delegated'
+
+/**
+ * La configuration d'une session autonome, quel que soit ce qu'on a demandé : jamais de
+ * bypass, ni `never` sans bac à sable hors d'un confinement. Confinée, celle de
+ * `confinedConfig`. Dans l'environnement du projet (`open`), Claude et Grok passent du
+ * bypass à l'auto mode, et une session déléguée y passe toujours, personne n'étant là
+ * pour répondre. Codex garde son bac à sable s'il ne demande rien, et opencode, qui n'a
+ * pas d'auto mode, demande pour chaque modification et chaque commande qu'il ne refuse pas.
+ */
+export function autonomousConfig(config: AgentConfig, confined: boolean, launch: AutonomousLaunch): AgentConfig {
+  if (confined) return confinedConfig(config)
+  switch (config.agent) {
+    case 'claude':
+      return config.permissionMode === 'bypassPermissions' || launch === 'delegated' ? { ...config, permissionMode: 'auto' } : config
+    case 'grok':
+      return config.permissionMode === 'bypassPermissions' || launch === 'delegated' ? { ...config, permissionMode: 'auto' } : config
+    case 'codex':
+      return config.askForApproval === 'never' && config.sandbox === 'danger-full-access' ? { ...config, sandbox: 'workspace-write' } : config
+    case 'opencode': {
+      const ask = (value: OpencodePermission): OpencodePermission => (value === 'deny' ? 'deny' : 'ask')
+      return { ...config, permissions: { ...config.permissions, edit: ask(config.permissions.edit), bash: ask(config.permissions.bash) } }
+    }
+  }
+}
+
+/**
+ * Un CLI peut-il tourner seul dans ce profil (D15) : opencode, qui n'a ni auto mode ni
+ * compte isolé, ne tourne seul qu'hors confinement, en demandant.
+ */
+export function runsUnattended(agent: AgentConfig['agent'], confined: boolean): boolean {
+  return !(confined && agent === 'opencode')
+}
+
+/**
+ * Ce qu'une session autonome dans l'environnement du projet ne peut pas recevoir (D15) :
+ * le bypass de Claude ou de Grok, ou Codex sans bac à sable ni demande. Sert à refuser une
+ * tâche qui le demande, plutôt que de le corriger sans le dire.
+ */
+export function isBypassConfig(config: AgentConfig): boolean {
+  switch (config.agent) {
+    case 'claude':
+    case 'grok':
+      return config.permissionMode === 'bypassPermissions'
+    case 'codex':
+      return config.askForApproval === 'never' && config.sandbox === 'danger-full-access'
+    case 'opencode':
+      return false
+  }
+}
+
+/**
+ * Sauter les demandes de permission exige `sealed` (D10, #633) : hors d'une session
+ * scellée, le bypass de Claude et de Grok devient l'auto mode, où un classifieur tranche
+ * chaque appel. Codex garde `never` et `danger-full-access` dans un confinement, où srt
+ * l'enferme (D15) ; hors confinement, il retrouve son bac à sable. Appliqué à chaque
+ * calcul de la configuration d'un fil : un niveau hérité passé en bypass n'y échappe pas.
+ */
+export function permissionsForProfile(config: AgentConfig, profile: 'open' | 'workspace' | 'sealed'): AgentConfig {
+  if (profile === 'sealed' || !isBypassConfig(config)) return config
+  switch (config.agent) {
+    case 'claude':
+    case 'grok':
+      return { ...config, permissionMode: 'auto' }
+    case 'codex':
+      return profile === 'workspace' ? config : { ...config, sandbox: 'workspace-write' }
+    case 'opencode':
+      return config
+  }
+}
+
+/** Un mode qui saute les demandes est-il proposé dans ce profil (#633) ? */
+export function allowsBypass(profile: 'open' | 'workspace' | 'sealed'): boolean {
+  return profile === 'sealed'
 }
 
 /**

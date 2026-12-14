@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_REPLY_DEADLINE_SEC,
   V1_NOISY_EVENT_TYPES,
+  isConfined,
   createTaskBodySchema,
   taskEventsQuerySchema,
   taskListQuerySchema,
@@ -161,6 +162,7 @@ export function registerTaskRoutes(
         project,
         body,
         readUserSettings(ctx.db, user.id).agentLayer,
+        isConfined(sessions.environments.ofProject(id)),
       )
 
       const clientMessageId = randomUUID()

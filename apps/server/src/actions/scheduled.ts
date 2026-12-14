@@ -227,17 +227,18 @@ export class CommandScheduler {
   }
 
   /**
-   * Une commande planifiée tourne seule, comme une session autonome (#146) : dans
-   * l'environnement que le projet donne à celles-ci. Confiné ou dans un conteneur, la
-   * jouer sur l'hôte sortirait de ce qu'il a choisi : refusé et dit, plutôt que fait ailleurs.
+   * Une commande planifiée tourne dans l'environnement du projet : c'est un script que
+   * son auteur a écrit, pas un agent (D15 ne la confine pas). Confiné ou dans un
+   * conteneur, la jouer sur l'hôte sortirait de ce que le projet a choisi : refusé et dit,
+   * plutôt que fait ailleurs.
    */
   private offHost(action: ProjectActionRow): DetachedResult | null {
-    const environment = this.environments.forAutonomous(action.projectId, null)
+    const environment = this.environments.ofProject(action.projectId)
     if (sameEnvironment(environment, MACHINE_ENVIRONMENT)) return null
     return {
       exitCode: null,
       timedOut: false,
-      output: "Commande planifiée non lancée : ce projet fait tourner ses exécutions autonomes confinées ou dans un dev container, où une commande planifiée ne sait pas encore aller.",
+      output: "Commande planifiée non lancée : ce projet tourne confiné ou dans un dev container, où une commande planifiée ne sait pas encore aller.",
     }
   }
 

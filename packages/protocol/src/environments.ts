@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AutonomousLaunch } from './agent-config.js'
 
 /**
  * L'environnement d'exécution d'une session : sa chaîne d'outils, et le profil
@@ -103,11 +104,6 @@ export interface ProjectEnvironmentsDto {
    * projet qui a un `devcontainer.json` et tourne encore sur l'hôte. Null sinon.
    */
   suggested: ExecutionEnvironment | null
-  /**
-   * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
-   * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas (#146) ?
-   */
-  autonomousConfined: boolean
   /**
    * Les variables d'environnement du serveur que ses sessions confinées voient (#403),
    * par leur nom. Vide par défaut : le reste est retiré par le nettoyage d'environnement.
@@ -234,17 +230,17 @@ export interface ForwardedPortDto {
 }
 
 /**
- * L'environnement d'une session autonome (tâche planifiée, carte lancée par un jalon,
- * session lancée par un agent) : celui du projet, ou sa version confinée (#146).
- * `confined` est le choix du lancement ; null, c'est le réglage du projet qui tranche.
+ * L'environnement d'une session autonome (D15, #425) : celui du projet, ou sa version
+ * confinée. `confined` est le choix du lancement ; null, c'est son défaut : confinée pour
+ * une tâche planifiée, celui du projet pour une session déléguée (`AutonomousLaunch`).
  * `false` rend celui du projet tel quel, confiné s'il l'est : on ne déconfine pas. On ne
  * fait que confiner, au profil `workspace` au moins : la chaîne d'outils reste celle du
  * projet, et un profil plus strict reste le sien.
  */
 export function autonomousEnvironment(
   project: ExecutionEnvironment,
-  projectConfined: boolean,
   confined: boolean | null,
+  launch: AutonomousLaunch,
 ): ExecutionEnvironment {
-  return (confined ?? projectConfined) && !isConfined(project) ? { toolchain: project.toolchain, profile: 'workspace' } : project
+  return (confined ?? launch === 'task') && !isConfined(project) ? { toolchain: project.toolchain, profile: 'workspace' } : project
 }

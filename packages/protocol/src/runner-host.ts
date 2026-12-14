@@ -84,6 +84,8 @@ export const runnerSpecSchema = z.object({
   prototypesDir: z.string().nullable(),
   processEnv: z.record(z.string(), z.string()).optional(),
   resumeSessionId: z.string().nullable(),
+  /** Une session sans personne devant l'écran (D15) ; absent : non. */
+  autonomous: z.boolean().optional(),
 })
 export type RunnerSpec = z.infer<typeof runnerSpecSchema>
 

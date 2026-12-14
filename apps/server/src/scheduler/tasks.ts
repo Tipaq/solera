@@ -140,7 +140,7 @@ export interface ScheduledTaskInput {
   /** Absent : à la racine du projet. */
   worktreeMode?: ScheduleWorktreeMode
   overlapPolicy: ScheduleOverlapPolicy
-  /** Tirs confinés ou non (#146) ; null ou absent : le réglage du projet. */
+  /** Tirs confinés ou non ; null ou absent : confinés, le défaut d'une tâche (D15). */
   confined?: boolean | null
   maxDurationMinutes: number
   enabled: boolean

@@ -409,7 +409,7 @@ export class TaskScheduler {
         title: `${task.name} · ${stamp(startedAt)}`,
         origin: null,
         scheduleId: task.id,
-        autonomous: { confined: task.confined },
+        autonomous: { confined: task.confined, launch: 'task' },
         firstMessage: {
           clientMessageId: randomUUID(),
           text: buildRunPrompt({

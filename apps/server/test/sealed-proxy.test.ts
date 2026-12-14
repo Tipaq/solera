@@ -27,6 +27,11 @@ test('sealedPolicy: vers le MCP, seul le chemin exact passe', () => {
   assert.equal(to('/api/v1/mcp/../projects'), 'deny')
   assert.equal(to('/api/v1/mcp/%2e%2e/projects'), 'deny')
   assert.equal(to('/api/v1/mcpx'), 'deny')
+  // Les passerelles de jetons du port des agents (D12), sans échappée.
+  assert.equal(to('/api/v1/credential-gateway/abc_DEF-1/v1/messages'), 'allow')
+  assert.equal(to('/api/v1/credential-gateway/abc/../../projects'), 'deny')
+  assert.equal(to('/api/v1/credential-gateway/abc/%2e%2e/projects'), 'deny')
+  assert.equal(to('/api/v1/credential-gateway/'), 'deny')
   // Un autre port de la machine de Solera n'est ouvert que s'il a été enregistré.
   assert.equal(to('/anything', '127.0.0.1', 22), 'deny')
   policy.allowLocal({ host: '127.0.0.1', port: 9000 })

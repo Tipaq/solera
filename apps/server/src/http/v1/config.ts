@@ -1,5 +1,6 @@
 import type { ApiTokenRow, ProjectRow } from '@solera/db'
 import {
+  isBypassConfig,
   isPermissiveConfig,
   mergeAgentConfig,
   readProjectLayer,
@@ -26,6 +27,8 @@ export async function resolveTaskConfig(
   project: ProjectRow,
   body: CreateTaskBody,
   account: ConfigLayer,
+  /** La session tournera-t-elle confinée : l'environnement du projet l'est-il. */
+  confined: boolean,
 ): Promise<{ agent: AgentKind; config: AgentConfig }> {
   const agent = body.agent ?? token.agent
   const base = baseConfigFor(agent, token, account, readProjectLayer(project.defaultConfig))
@@ -63,6 +66,13 @@ export async function resolveTaskConfig(
       'config_requires_autonomous',
       'A configuration without guardrails requires the tasks:autonomous scope.',
     )
+  }
+
+  // Personne ne répond à une tâche de l'API : jamais de bypass (D15, #425), même avec la
+  // portée. Codex sans bac à sable ni demande n'est admis que confiné, où celui de Solera
+  // le remplace.
+  if (isBypassConfig(merged) && !(confined && merged.agent === 'codex')) {
+    throw badRequest('config_bypass_forbidden', 'An API task never skips permissions: choose auto mode or permission prompts.')
   }
 
   return { agent, config: await registry.adapter(agent).resolveDefaults(merged) }

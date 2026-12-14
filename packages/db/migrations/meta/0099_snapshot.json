@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "626d89e1-807f-4b5f-9c2c-f26cf6a9a563",
+  "id": "1b6d71b1-ae5a-4684-804d-f7cd1e2dc154",
   "prevId": "21a585a8-cb3b-4b3d-83ba-f88dc43fef3a",
   "tables": {
     "action_runs": {
@@ -2730,13 +2730,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "sealed_prepared_at": {
-          "name": "sealed_prepared_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "agent_session_id": {
           "name": "agent_session_id",
           "type": "text",
@@ -2785,6 +2778,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "autonomous": {
+          "name": "autonomous",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         },
         "config": {
           "name": "config",
@@ -4316,14 +4317,6 @@
           "autoincrement": false,
           "default": "'open'"
         },
-        "autonomous_confined": {
-          "name": "autonomous_confined",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": false
-        },
         "agent_secrets": {
           "name": "agent_secrets",
           "type": "text",
@@ -4331,21 +4324,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
-        },
-        "sealed_domains": {
-          "name": "sealed_domains",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "sealed_prepare_command": {
-          "name": "sealed_prepare_command",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         },
         "pod_memory_limit": {
           "name": "pod_memory_limit",

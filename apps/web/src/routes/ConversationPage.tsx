@@ -1434,6 +1434,7 @@ export function ConversationPage() {
                   initialText={draft}
                   draftKey={conversationId}
                   config={config}
+                  profile={conversation.environment.profile}
                   status={stream.status}
                   disabled={!isOwner}
                   context={stream.state.context}

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { gitMounts } from './git.js'
 import { hostToolchain, isWithin, outermost, realPathOf, type HostToolchain } from './paths.js'
 import { runLaterMounts } from './run-later.js'
+import type { MaskedCredential } from './egress/masking.js'
 import type { SealedPolicyInput } from './sealed/policy.js'
 
 /**
@@ -25,6 +26,13 @@ export interface ConfinementScope {
   homeLinks: Array<{ path: string; target: string }>
   /** Des variables propres au confinement : l'identité git que le home privé n'a plus. */
   env: Record<string, string>
+  /**
+   * Les jetons de compte que le bac à sable ne voit pas (D12, #423) : srt les remplace
+   * par une sentinelle et une passerelle (`egress/masking.ts`), le pod de session par
+   * une passerelle du port des agents (`egress/routes.ts`, #737). Le conteneur éphémère
+   * de Docker n'en tient pas encore compte.
+   */
+  masked?: MaskedCredential[]
   /**
    * Ce que la session peut joindre si son profil est `sealed` (#412) : son CLI, le MCP
    * de Solera, les domaines du projet. Ignoré pour `workspace` ; sans lui, une session
