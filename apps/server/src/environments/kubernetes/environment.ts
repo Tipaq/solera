@@ -74,6 +74,11 @@ export class PodEnvironment implements EnvironmentProvider {
     return this.pod.name
   }
 
+  /** L'environnement d'une session ou d'un terminal tourne-t-il dans ce pod ? */
+  static runsIn(environment: unknown, podName: string): boolean {
+    return environment instanceof PodEnvironment && environment.podName === podName
+  }
+
   spawn(request: SpawnRequest): Process {
     const launch = this.launch(request, false)
     const child = new PodProcess(launch.stop)

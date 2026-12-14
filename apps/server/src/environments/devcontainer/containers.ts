@@ -7,6 +7,7 @@ import type { Config, Paths } from '../../config.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
 import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
 import { alive } from '../confined/confined.js'
+import { CredentialRoutes } from '../confined/egress/routes.js'
 import type { ConfinementScope } from '../confined/plan.js'
 import { BridgeListeners } from './bridge.js'
 import {
@@ -96,13 +97,25 @@ export class Devcontainers implements ProjectContainers {
      * Docker Desktop, qui la relaie derrière `host.docker.internal`.
      */
     private readonly server: Pick<Config['server'], 'host' | 'port' | 'agentUrl'> = { host: '127.0.0.1', port: 0, agentUrl: '' },
-  ) {}
+  ) {
+    this.credentials = new CredentialRoutes(
+      () => soleraUrlForAgents(this.server),
+      'The Solera server is not listening yet: a container cannot reach the credential gateway.',
+    )
+  }
 
   /** Sous Linux natif, les écoutes du serveur sur les passerelles Docker. */
   private readonly bridges = new BridgeListeners()
 
+  /**
+   * Les passerelles de jetons des conteneurs de session (D12, #739), servies sur le
+   * serveur principal, à l'adresse où ces conteneurs joignent déjà le MCP.
+   */
+  readonly credentials: CredentialRoutes
+
   /** Le serveur HTTP que les conteneurs joignent, une fois qu'il écoute. */
   serve(server: HttpServer): void {
+    this.credentials.serveOn(server)
     this.bridges.serve(server)
   }
 
@@ -231,11 +244,16 @@ export class Devcontainers implements ProjectContainers {
    * `open` : sur l'image du conteneur du projet, que `prepare(…, true)` a démarré.
    */
   ephemeral(project: ContainerProject, scope: ConfinementScope): EphemeralContainer {
-    return new EphemeralContainer(this.ephemeralLauncher, {
-      projectId: project.id,
-      plan: ephemeralPlan(scope),
-      cwd: scope.workspaces[0]!,
-    })
+    return new EphemeralContainer(
+      this.ephemeralLauncher,
+      {
+        projectId: project.id,
+        plan: ephemeralPlan(scope),
+        cwd: scope.workspaces[0]!,
+        masked: scope.masked ?? [],
+      },
+      this.credentials,
+    )
   }
 
   private readonly ephemeralLauncher: EphemeralLauncher = {

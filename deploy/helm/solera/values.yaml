@@ -282,6 +282,11 @@ environments:
   memoryRequest: 512Mi
   memoryLimit: 4Gi
   memoryMax: 8Gi
+  # Le pod d'un projet (et celui des sessions hors projet) s'arrête après ces minutes
+  # sans session vivante, sans terminal ni action en cours, et sans personne branché
+  # sur son aperçu (#741). La session suivante le recrée ; les volumes de ses services
+  # docker-compose restent. 0 : jamais d'arrêt automatique.
+  idleMinutes: 30
   # L'aperçu des serveurs de dev sur le tailnet (#309) : un Service LoadBalancer de
   # l'opérateur Tailscale par pod, `<projet>-dev` sur le tailnet, en TCP brut. Il
   # faut l'opérateur dans le cluster, et le tag dans les tagOwners de l'ACL, possédé

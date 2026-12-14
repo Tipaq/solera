@@ -192,6 +192,13 @@ export interface ServiceEnvironmentDto {
   startedAt: number | null
   /** Les autres conteneurs de son docker-compose, comptés dans la consommation. */
   companions: string[]
+  /**
+   * Le pod d'un projet dont rien ne se sert (ni session, ni terminal, ni aperçu) : quand
+   * il s'arrêtera si cela dure (#741). Null s'il sert, ou sans arrêt automatique.
+   */
+  idleStopsAt: number | null
+  /** Le pod d'un projet arrêté faute d'usage, et quand (#741) ; la session suivante le recrée. */
+  idleStoppedAt: number | null
   canStop: boolean
   canRestart: boolean
   canRebuild: boolean

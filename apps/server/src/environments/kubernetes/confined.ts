@@ -11,7 +11,7 @@ import type { ContainerProject } from '../project-containers.js'
 import type { Process, PtyProcess } from '../process.js'
 import type { MaskedCredential } from '../confined/egress/masking.js'
 import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
-import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SpawnRequest } from '../provider.js'
+import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
 
@@ -357,28 +357,21 @@ export class EphemeralPod implements EnvironmentProvider {
 
   /** La requête, ses jetons masqués remplacés par leur sentinelle. */
   private masking<T extends { env?: NodeJS.ProcessEnv }>(request: T): T {
-    if (!request.env) return request
-    const env = { ...request.env }
-    try {
-      this.masked.apply(env)
-    } catch (err) {
-      const detail = (err as Error).message
-      throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
-    }
+    const masked = this.masked.request(request, this.environment)
     // Scellé, la passerelle se joint comme le MCP : par le proxy, sur la boucle locale du
     // pod de Solera, au port des agents, et non par le nom de son Service.
     const sealed = this.spec.sealed
-    if (sealed) {
-      for (const entry of this.spec.masked ?? []) {
-        const url = env[entry.baseUrlVariable]
-        if (!url) continue
-        const parsed = new URL(url)
-        parsed.hostname = sealed.mcp.host
-        parsed.port = String(sealed.mcp.port)
-        env[entry.baseUrlVariable] = parsed.toString()
-      }
+    if (!sealed || !masked.env) return masked
+    const env = { ...masked.env }
+    for (const entry of this.spec.masked ?? []) {
+      const url = env[entry.baseUrlVariable]
+      if (!url) continue
+      const parsed = new URL(url)
+      parsed.hostname = sealed.mcp.host
+      parsed.port = String(sealed.mcp.port)
+      env[entry.baseUrlVariable] = parsed.toString()
     }
-    return { ...request, env }
+    return { ...masked, env }
   }
 
   private ready(): PodEnvironment {
