@@ -72,7 +72,15 @@ stopped, it keeps a row saying so (`idleStoppedAt`, « Arrêté faute d'usage, i
 5 min ») with a *Start* button; the next session recreates it anyway, and its
 services' named volumes survive. The countdown lives in the server's memory: after a
 restart, a pod it finds again gets a full delay, and its preview is followed from the
-first reading. The page asks for confirmation when someone uses
+first reading.
+
+Outside a cluster, a project's Docker dev container stops the same way, with its
+docker-compose services (`docker stop`), after `[devcontainers] idle_minutes` in
+`config.toml` (30 by default, 0 turns it off) with no live session, no terminal, no
+start in progress, no connection open on its forwarded ports and no VS Code attached
+(#744). Its row says when it will stop and that it stopped; *Start* restarts it, and
+the next session's `devcontainer up` does too, its volumes untouched. A container on
+the host's network has no forwarded port: its preview is not seen. The page asks for confirmation when someone uses
 the environment (Solera sessions and terminals, VS Code if attached), and always
 before a rebuild or a data reset.
 

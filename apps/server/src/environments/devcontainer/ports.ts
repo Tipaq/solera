@@ -228,6 +228,10 @@ export class PortForwarder {
   private timer: NodeJS.Timeout | null = null
   private polling: Promise<void> | null = null
   private closed = false
+  /** Les connexions relayées ouvertes : un onglet sur l'aperçu, un client branché sur une base (#744). */
+  private connections = 0
+  /** La dernière fois qu'une connexion relayée s'est ouverte ou fermée ; null s'il n'y en a pas eu. */
+  private lastConnection: number | null = null
 
   constructor(
     readonly containerId: string,
@@ -278,6 +282,19 @@ export class PortForwarder {
         remapped: entry.hostPort !== null && entry.hostPort !== entry.containerPort,
         error: entry.error ?? (this.relay === null && entry.hostPort !== null ? NO_RELAY : null),
       }))
+  }
+
+  /**
+   * Quelqu'un est-il branché sur un port relayé ? Un conteneur sur le réseau de l'hôte
+   * n'a rien de relayé : son aperçu ne se voit pas d'ici.
+   */
+  inUse(): boolean {
+    return this.connections > 0
+  }
+
+  /** La dernière fois que l'aperçu a servi quelqu'un ; null s'il n'a servi personne. */
+  usedAt(): number | null {
+    return this.connections > 0 ? Date.now() : this.lastConnection
   }
 
   /** Relâche les ports de l'hôte ; les connexions ouvertes finissent d'elles-mêmes. */
@@ -402,6 +419,12 @@ export class PortForwarder {
   }
 
   private relayConnection(entry: Forward, socket: Socket): void {
+    this.connections += 1
+    this.lastConnection = Date.now()
+    socket.once('close', () => {
+      this.connections -= 1
+      this.lastConnection = Date.now()
+    })
     socket.pause()
     void this.relayCommand().then((relay) => {
       if (!relay) socket.destroy()
