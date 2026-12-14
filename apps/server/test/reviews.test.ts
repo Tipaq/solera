@@ -204,6 +204,9 @@ test('revue : la PR signalée lance une relectrice sur la carte, dans l’arbre 
   const forReviewer = await tools(reviewer.id)
   assert.ok(forReviewer.includes('submit_review'))
   assert.ok(!forReviewer.includes('request_review'))
+  // Pousser et ouvrir la PR par Solera (#417) : l'auteure seule.
+  assert.ok(forAuthor.includes('push_branch') && forAuthor.includes('open_pr'))
+  assert.ok(!forReviewer.includes('push_branch') && !forReviewer.includes('open_pr'))
 
   // Le briefing le dit aussi, chacune à sa façon.
   const brief = (id: string) => projectOverview(db, { projectId: 'project', conversationId: id, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
@@ -358,7 +361,8 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
   assert.equal(review().base, PARENT_BRANCH)
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
-  assert.match(brief, /gh pr create --base parent\/6-jalon-vite/)
+  assert.match(brief, /vers `parent\/6-jalon-vite`.*avec `open_pr`/)
+  assert.match(brief, /push_branch/)
 })
 
 test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tait, et la carte se termine', async (t) => {

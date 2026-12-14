@@ -868,6 +868,10 @@ export const agentRequests = sqliteTable(
         // La revue d'une PR de carte (#68) : l'auteur la signale, la revue rend son verdict.
         'request_review',
         'submit_review',
+        // Le broker de push (#417) : le serveur pousse la branche de la session, jamais en
+        // force, et ouvre sa PR, avec ses identifiants à lui.
+        'push_branch',
+        'open_pr',
         // Worktrees : git et l'avancement des arbres ne vivent que dans le daemon.
         'create_worktree',
         'list_worktrees',
