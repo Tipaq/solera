@@ -2027,7 +2027,6 @@ export const fr: Catalog = {
   'artifact.saveFailed': 'Enregistrement impossible.',
   'settings.section.artifacts': 'Artefacts',
   'settings.section.artifacts.description': 'Espace occupé par les fichiers que les agents livrent, et ménage',
-  'artifacts.title': 'Artefacts',
   'artifacts.filter.label': 'Projet',
   'artifacts.filter.all': 'Tous les projets',
   'artifacts.project.none': 'Sans projet',
