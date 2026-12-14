@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/main.ts",
-    "build": "tsup && mkdir -p dist/migrations dist/git-credential dist/storybook && cp -r ../../packages/db/migrations/. dist/migrations/ && cp src/storybook/*.mjs dist/storybook/ && cp src/git-credential/*.mjs dist/git-credential/",
+    "build": "tsup && tsup --config tsup.runner-host.config.ts && mkdir -p dist/migrations dist/git-credential dist/storybook && cp -r ../../packages/db/migrations/. dist/migrations/ && cp src/storybook/*.mjs dist/storybook/ && cp src/git-credential/*.mjs dist/git-credential/",
     "start": "node --max-old-space-size=256 dist/main.js",
     "migrate": "tsx src/cli/migrate.ts",
     "user:create": "tsx src/cli/user-create.ts",
@@ -19,6 +19,7 @@
     "steer:probe": "tsx src/cli/steer-probe.ts",
     "codex:probe": "tsx src/cli/codex-probe.ts",
     "cli:live": "tsx src/cli/live-check.ts",
+    "runner:skew": "tsx src/cli/runner-skew.ts",
     "codex:steer-probe": "tsx src/cli/codex-steer-probe.ts",
     "opencode:probe": "tsx src/cli/opencode-probe.ts",
     "secrets:check": "tsx src/cli/secret-check.ts",

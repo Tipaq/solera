@@ -72,6 +72,9 @@ export class GrokAdapter implements AgentAdapter {
     this.usageReader = new GrokUsageReader(this.cli)
   }
 
+  /** Voir `GrokRunner.steersImagesByPath`. */
+  readonly steersImagesByPath = true
+
   createRunner(ctx: RunnerContext): AgentRunner {
     return new GrokRunner(ctx)
   }
