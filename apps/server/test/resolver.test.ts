@@ -26,8 +26,8 @@ const EXPECTED: Record<string, Record<string, string>> = {
   windows: {
     'machine.open': 'process',
     'machine.workspace': '!confinement_platform',
-    'devcontainer.open': 'docker-project',
-    'devcontainer.workspace': 'docker-session',
+    'devcontainer.open': '!devcontainer_windows',
+    'devcontainer.workspace': '!devcontainer_windows',
   },
   'k8s+image': { 'machine.open': 'process', 'machine.workspace': 'pod:pod-machine', 'devcontainer.open': 'pod:pod-project', 'devcontainer.workspace': 'pod:pod-session' },
   k8s: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'pod:pod-project', 'devcontainer.workspace': 'pod:pod-session' },
@@ -94,7 +94,8 @@ test('resolve: un confinement natif qui ne démarre pas refuse avec sa raison, s
 test('resolve: sans dev container, la chaîne dev container est refusée partout', () => {
   for (const platform of Object.keys(PLATFORMS)) {
     for (const profile of ['open', 'workspace']) {
-      assert.equal(outcome(`devcontainer.${profile}`, facts(platform, { devcontainer: false })), '!devcontainer_missing', platform)
+      const expected = platform === 'windows' ? '!devcontainer_windows' : '!devcontainer_missing'
+      assert.equal(outcome(`devcontainer.${profile}`, facts(platform, { devcontainer: false })), expected, platform)
     }
   }
 })
