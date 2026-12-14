@@ -39,13 +39,13 @@ flowchart LR
 
   subgraph libre["Non confiné"]
     direction TB
-    host("Hôte\nà côté du serveur\nk8s : dans le pod de Solera")
+    host("Hôte\nà côté du serveur\njamais dans un cluster")
     dc("Dev container du projet\npartagé par ses sessions\nDocker · k8s : pod du projet")
   end
 
   subgraph confine["Confiné · n'écrit que dans son worktree"]
     direction TB
-    sandbox("Bac à sable natif\nbwrap (Linux, WSL) · seatbelt (macOS)\nk8s : pod éphémère")
+    sandbox("Bac à sable natif\nbwrap (Linux, WSL) · seatbelt (macOS)")
     dce("Conteneur éphémère\nmême image que le dev container\nDocker · k8s : pod éphémère")
   end
 
@@ -76,8 +76,11 @@ flowchart LR
 | **Linux, WSL2** | hôte · conteneur Docker du projet | bwrap · conteneur éphémère |
 | **macOS** | hôte · conteneur Docker du projet | seatbelt · conteneur éphémère |
 | **Windows (appli)** | hôte · conteneur Docker Desktop | conteneur éphémère seulement |
-| **Kubernetes** | pod de Solera · pod du projet | pod éphémère |
+| **Kubernetes** | pod du projet | pod éphémère |
 
+- **Dans un cluster, rien ne tourne dans le pod de Solera** (#408) : il tient la base et
+  `secret.key`. Un projet sans `devcontainer.json` a son pod sur l'image par défaut
+  (`workstation`), les fils sans projet partagent le pod des fils.
 - **Le CLI entier** tourne dans l'environnement, pas seulement ses commandes shell :
   outils de fichiers, hooks et serveurs MCP voient le même monde.
 - **Le CLI est apporté par Solera**, monté en lecture seule. Rien n'est installé dans

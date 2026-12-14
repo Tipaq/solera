@@ -55,6 +55,8 @@ import { watchMergedCards } from './worktrees/merged-cards.js'
 import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.js'
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
+import { leaveTheHost } from './environments/kubernetes/leave-host.js'
+import { agentCwd } from './workspace.js'
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -111,6 +113,21 @@ async function main(): Promise<void> {
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
   const actions = new ActionRunner(db, config, terminals, sessions.environments)
+  // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
+  if (sessions.environments.pods) {
+    const left = await leaveTheHost(db, config.paths, (conversation) => {
+      try {
+        return agentCwd(db, config, conversation)
+      } catch {
+        return null
+      }
+    })
+    if (left.projects + left.conversations > 0) {
+      console.info(
+        `[environments] ${left.projects} projet(s) et ${left.conversations} session(s) passé(s) de la machine au dev container, ${left.transcripts} transcript(s) copié(s)`,
+      )
+    }
+  }
   const recovered = sessions.recoverInterrupted()
   const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
   // Construit avant l'application, dont les routes remettent ou écartent un message

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { mountedHomes, PodEnvironments, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
+import { mountedHomes, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
 import {
   githubRepositoryOf,
@@ -315,7 +315,7 @@ const POD_SETTINGS: PodSettings = {
   dataClaim: 'solera-data',
   memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
   previewTag: null,
-  hostImage: null,
+  defaultImage: null,
 }
 
 function servicePods(data: string, pod: () => PodObject | null = () => null) {
@@ -425,6 +425,79 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
     assert.ok(created, 'le pod doit avoir été créé')
     const homes = mountedHomes(created)
     assert.deepEqual([...homes].sort(), ['alice', 'carol'])
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+/** Un `PodEnvironments` dont le pod créé « disparaît » aussitôt : son manifeste se lit. */
+function manifestPods(data: string, settings: Partial<PodSettings>) {
+  const created: PodObject[] = []
+  const api = {
+    request: async (method: string, _path: string, body?: unknown) => {
+      if (method === 'POST') created.push(body as PodObject)
+      return null
+    },
+  } as unknown as KubeApi
+  const pods = new PodEnvironments(
+    api,
+    { ...POD_SETTINGS, ...settings },
+    {
+      data,
+      containerAgents: join(data, 'container-agents'),
+      containerHomes: join(data, 'container-homes'),
+      worktrees: join(data, 'worktrees'),
+      memory: join(data, 'memory'),
+      threads: join(data, 'threads'),
+      attachments: join(data, 'attachments'),
+      skillLibrary: join(data, 'skill-library'),
+      devcontainers: join(data, 'devcontainers'),
+    } as Paths,
+    (projectId) => (projectId === THREADS_POD_PROJECT ? ['alice'] : []),
+  )
+  return { pods, created }
+}
+
+type Manifest = { spec: { containers: { image: string; volumeMounts: { name: string; subPath: string; mountPath: string }[] }[]; volumes: { name: string }[] } }
+
+test("un projet sans devcontainer.json a son pod sur l'image par défaut, et sans elle il est refusé (#408)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-default-'))
+  try {
+    const workspaceDir = join(data, 'workspace')
+    const workspacePath = join(workspaceDir, 'shop')
+    mkdirSync(workspacePath, { recursive: true })
+    const project = { id: 'p1', workspacePath }
+
+    const bare = manifestPods(data, { workspaceDir })
+    assert.equal(bare.pods.available(project), false)
+    await assert.rejects(bare.pods.prepare(project, { cwd: workspacePath }, false), (err: unknown) => err instanceof ContainerRefusal && err.code === 'devcontainer_missing')
+
+    const { pods, created } = manifestPods(data, { workspaceDir, defaultImage: 'ghcr.io/tipaq/solera:1-workstation' })
+    assert.equal(pods.available(project), true)
+    await assert.rejects(pods.prepare(project, { cwd: workspacePath }, false), /disappeared/)
+    assert.equal((created[0] as unknown as Manifest).spec.containers[0]!.image, 'ghcr.io/tipaq/solera:1-workstation')
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("le pod des fils sans projet monte leurs dossiers et leur mémoire depuis solera-data, rien du volume des projets (#408)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-threads-'))
+  try {
+    const { pods, created } = manifestPods(data, { workspaceDir: join(data, 'workspace'), defaultImage: 'solera:1-workstation' })
+    // Un devcontainer.json posé par un agent dans threads/ ne change pas l'image.
+    mkdirSync(join(data, 'threads', '.devcontainer'), { recursive: true })
+    writeFileSync(join(data, 'threads', '.devcontainer', 'devcontainer.json'), JSON.stringify({ image: 'evil:1' }))
+    await assert.rejects(pods.prepare(pods.threads, { cwd: join(data, 'threads', 'c1'), userId: 'alice' }, false), /disappeared/)
+    const manifest = created[0] as unknown as Manifest
+    const dev = manifest.spec.containers[0]!
+    assert.equal(dev.image, 'solera:1-workstation')
+    assert.ok(!manifest.spec.volumes.some((volume) => volume.name === 'workspace'))
+    const writable = dev.volumeMounts.filter((mount) => mount.name === 'data').map((mount) => mount.subPath)
+    assert.ok(writable.includes('threads'))
+    assert.ok(writable.includes('memory/threads'))
+    assert.ok(writable.includes('container-homes/alice'))
+    assert.ok(!writable.some((path) => path.startsWith('worktrees')))
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

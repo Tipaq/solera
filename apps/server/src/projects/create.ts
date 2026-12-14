@@ -3,8 +3,9 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import { max } from 'drizzle-orm'
 import { projects, type ProjectRow } from '@solera/db'
-import { MACHINE_ENVIRONMENT, type CreateProjectBody, type ProjectInstructionsMode } from '@solera/protocol'
+import { DEVCONTAINER_ENVIRONMENT, MACHINE_ENVIRONMENT, type CreateProjectBody, type ProjectInstructionsMode } from '@solera/protocol'
 import { environmentColumns } from '../environments/environments.js'
+import { runsInPods } from '../environments/kubernetes/spec.js'
 import { badRequest, conflict } from '../http/errors.js'
 import type { AppContext } from '../http/context.js'
 import { repoInstructionFiles } from '../instructions/store.js'
@@ -118,7 +119,8 @@ export async function insertProject(
     autonomousConfined: false,
     podMemoryLimit: null,
     // L'hôte non confiné, comme avant la notion : changer d'environnement est un choix.
-    ...environmentColumns(MACHINE_ENVIRONMENT),
+    // Dans un cluster, le pod du projet : rien n'y tourne dans celui de Solera (#408).
+    ...environmentColumns(runsInPods() ? DEVCONTAINER_ENVIRONMENT : MACHINE_ENVIRONMENT),
     position: (highest?.max ?? 0) + 1,
     archivedAt: null,
     createdAt: Date.now(),

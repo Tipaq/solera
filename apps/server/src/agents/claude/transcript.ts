@@ -159,6 +159,7 @@ export async function sessionLookup(
  * la session est reprise et prolongée là : le CLI préfère le fichier du cwd quand les
  * deux existent. Le dossier de même nom, qui tient les transcripts des sous-agents,
  * part avec. Une copie déjà présente n'est pas écrasée, et l'original reste où il est.
+ * Elle sert aussi à passer d'un foyer à l'autre, de l'hôte au pod d'un projet (#408).
  *
  * Faux quand il n'y avait rien à copier.
  */
@@ -167,9 +168,11 @@ export async function copyTranscript(
   toCwd: string,
   sessionId: string,
   home: TranscriptHome = hostTranscripts(),
+  /** Le foyer où la session reprend, quand elle change d'environnement ; par défaut le même. */
+  toHome: TranscriptHome = home,
 ): Promise<boolean> {
   const from = await locateTranscript(fromCwd, sessionId, home)
-  const to = transcriptPath(toCwd, sessionId, home)
+  const to = transcriptPath(toCwd, sessionId, toHome)
   if (from === to) return true
   await mkdir(dirname(to), { recursive: true })
   try {

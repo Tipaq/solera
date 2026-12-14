@@ -4031,6 +4031,8 @@ export const fr: Catalog = {
   'project.devcontainer.hint': "Gardé par Solera hors du dépôt, et édité ici. Un conteneur déjà démarré garde l'ancienne configuration jusqu'à sa reconstruction.",
   'project.devcontainer.save': "Enregistrer",
   'project.devcontainer.remove': "Retirer",
+  'error.machine_in_cluster': "Dans un cluster Kubernetes, une session tourne dans le pod de son projet ou dans le sien, jamais dans celui de Solera : choisissez le dev container.",
+  'error.place_in_cluster': "Une tâche Savoir ou Instance ne tourne pas encore dans un cluster Kubernetes : son dossier n'est pas monté dans le pod des fils.",
   'error.environment_unavailable': "Cet environnement ({environment}) ne peut pas encore être lancé par ce serveur.",
   'error.confinement_platform': "Cette plateforme n'a pas de confinement natif. Sous Windows, une session confinée passera par un conteneur.",
   'error.confinement_bwrap_missing': "Le confinement demande Bubblewrap, absent de cette machine. Installe-le : {fix}",

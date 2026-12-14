@@ -21,12 +21,9 @@ export interface ContainerProject {
  *
  * `Environments` ne parle qu'à cette interface : ce qu'un seul moteur sait faire y est
  * optionnel, plutôt que d'être cherché par `instanceof` ou par un `if (this.pods)`.
- * Seule exception, l'hôte confiné dans un pod (#312) : il remplace bwrap, pas un dev
- * container, et `Environments` le demande aux pods (`confinesHost`, `prepareHostConfined`,
- * `hostConfined`).
  */
 export interface ProjectContainers {
-  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui que Solera garde pour lui ? */
+  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui que Solera garde pour lui, ou une image par défaut ? */
   available(project: ContainerProject): boolean
   /**
    * Démarre le conteneur du projet s'il ne tourne pas, et y apporte le CLI de l'agent.

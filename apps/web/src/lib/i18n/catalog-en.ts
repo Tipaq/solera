@@ -4035,6 +4035,8 @@ export const en = {
   'project.devcontainer.hint': "Kept by Solera outside the repository, and edited here. A container already started keeps its previous configuration until it is rebuilt.",
   'project.devcontainer.save': "Save",
   'project.devcontainer.remove': "Remove",
+  'error.machine_in_cluster': "In a Kubernetes cluster, a session runs in its project's pod or in its own, never in Solera's: pick the dev container.",
+  'error.place_in_cluster': "A Knowledge or Instance task does not run in a Kubernetes cluster yet: its folder is not mounted in the pod of the threads.",
   'error.environment_unavailable': "This environment ({environment}) cannot be started by this server yet.",
   'error.confinement_platform': "This platform has no native confinement. On Windows, a confined session will run in a container.",
   'error.confinement_bwrap_missing': "Confinement needs Bubblewrap, which is missing on this machine. Install it: {fix}",

@@ -35,13 +35,11 @@ export interface ServiceContainerInfo {
 export const POD_UID = 1000
 
 /**
- * Ce que ce serveur confine dans des pods (#312), d'après les variables que le chart
- * pose : le dev container confiné dès qu'il tourne dans un cluster (sauf
- * `SOLERA_ENVS=off`), l'hôte confiné s'il connaît aussi sa propre image.
+ * Ce serveur fait-il tourner ses sessions dans des pods ? Dès qu'il tourne dans un
+ * cluster, sauf `SOLERA_ENVS=off` : toutes, confinées ou non (#312, #408).
  */
-export function confinesInPods(env: NodeJS.ProcessEnv = process.env): { devcontainer: boolean; host: boolean } {
-  const inCluster = env.SOLERA_ENVS !== 'off' && !!env.KUBERNETES_SERVICE_HOST
-  return { devcontainer: inCluster, host: inCluster && !!env.SOLERA_ENVS_HOST_IMAGE }
+export function runsInPods(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.SOLERA_ENVS !== 'off' && !!env.KUBERNETES_SERVICE_HOST
 }
 
 /** Ce qu'un pod d'environnement lit de son `devcontainer.json`. */

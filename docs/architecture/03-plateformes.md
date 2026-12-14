@@ -77,5 +77,7 @@ flowchart LR
 | Kubernetes | un cluster | volumes `data`, `home`, `workspace` | un ingress, qui termine le TLS |
 
 - **Une seule réplique** sous Kubernetes : la base SQLite ne supporte pas deux pods.
-- **L'image `workstation`** ajoute les outils dont les agents ont besoin en mode hôte
-  (compilateurs, Python, pnpm, `gh`, mise). C'est celle du chart par défaut.
+- **L'image `workstation`** ajoute les outils de développement courants (compilateurs,
+  Python, pnpm, `gh`, mise). Sous Kubernetes, c'est l'image par défaut des pods d'un
+  projet sans `devcontainer.json` et des fils sans projet ; le serveur tourne sur
+  l'image sobre, aucune session n'y tourne (#408).
