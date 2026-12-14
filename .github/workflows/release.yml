@@ -119,6 +119,11 @@ jobs:
   docker-manifest:
     needs: docker
     runs-on: ubuntu-latest
+    # Les attestations signent par OIDC (id-token) et s'enregistrent auprès de GitHub.
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -145,10 +150,33 @@ jobs:
             -t "$IMAGE:$version-workstation" \
             -t "$IMAGE:workstation" \
             $(printf "$IMAGE@sha256:%s " *)
+      - name: Read the manifest digests
+        id: manifest
+        run: |
+          version='${{ github.ref_name }}'
+          version="${version#v}"
+          echo "runtime=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+          echo "workstation=$(docker buildx imagetools inspect "$IMAGE:$version-workstation" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+      # Attestation de provenance poussée à côté de chaque image, vérifiable par
+      # `gh attestation verify oci://ghcr.io/tipaq/solera:X.Y.Z --repo Tipaq/solera`.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.runtime }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.workstation }}
+          push-to-registry: true
 
   release:
     needs: [tarball, docker-manifest]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -156,10 +184,18 @@ jobs:
           pattern: tarball-*
           merge-multiple: true
           path: dist
+      # SHA256SUMS, que install.sh vérifie avant de déballer, et une attestation de
+      # provenance par archive : `gh attestation verify <archive> --repo Tipaq/solera`
+      # prouve qu'elle sort de ce workflow, sur ce tag.
+      - name: Checksums
+        run: cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
       # Les notes générées listent les PR et commits depuis le tag précédent ;
       # l'écran « À propos » de l'application les affiche telles quelles.
       - name: Create the GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.tar.gz
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.tar.gz dist/SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -174,12 +210,21 @@ jobs:
     needs: [release, desktop]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: desktop-*
           merge-multiple: true
           path: desktop
+      # Une attestation de provenance par paquet, comme les archives du serveur.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ hashFiles('desktop/Solera-*') != '' }}
+        with:
+          subject-path: desktop/Solera-*
       # Les paquets d'abord, les latest*.yml ensuite : l'app de bureau lit ceux-ci pour se
       # mettre à jour, et un fichier publié avant ses paquets lui annoncerait une version
       # qu'elle ne pourrait pas encore télécharger.
