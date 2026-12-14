@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { constants } from 'node:os'
-import type { Readable, Writable } from 'node:stream'
+import { PassThrough, Writable, type Readable } from 'node:stream'
 import type { IPty } from 'node-pty'
 
 /**
@@ -76,6 +76,74 @@ export function childProcess(child: ChildProcessWithoutNullStreams): Process {
     exit,
     kill: (signal = 'SIGTERM') => {
       if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+    },
+  }
+}
+
+/**
+ * Un processus de la machine de Solera dont le lancement se prépare d'abord (un bac à
+ * sable dont srt compose la commande) : ce qu'on écrit avant attend qu'il démarre, un
+ * `kill` d'avant le tue dès qu'il démarre. Une préparation qui échoue est un processus
+ * qui n'a pas démarré.
+ */
+export function deferredProcess(
+  starting: Promise<ChildProcessWithoutNullStreams>,
+  /** Comment le tuer : le groupe entier pour un processus détaché. */
+  killChild: (child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals) => void = (child, signal) => child.kill(signal),
+): Process {
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  let child: ChildProcessWithoutNullStreams | null = null
+  let pending: Array<{ data?: Buffer; end?: true }> = []
+  let killedWith: NodeJS.Signals | null = null
+  let resolveExit!: (exit: ProcessExit) => void
+  const exit = new Promise<ProcessExit>((resolve) => (resolveExit = resolve))
+  const stdin = new Writable({
+    write: (chunk: Buffer, _encoding, callback) => {
+      if (child) child.stdin.write(chunk, callback)
+      else (pending.push({ data: chunk }), callback())
+    },
+    final: (callback) => {
+      if (child) child.stdin.end(callback)
+      else (pending.push({ end: true }), callback())
+    },
+  })
+  const fail = (error: Error) => {
+    stdout.end()
+    stderr.end()
+    resolveExit({ code: null, signal: null, error })
+  }
+  starting.then(
+    (started) => {
+      child = started
+      started.stdout.pipe(stdout)
+      started.stderr.pipe(stderr)
+      // Un CLI qui sort sans lire son entrée : l'écriture en attente échoue en EPIPE.
+      started.stdin.on('error', () => {})
+      void childProcess(started).exit.then(resolveExit)
+      for (const entry of pending) {
+        if (entry.data) started.stdin.write(entry.data)
+        if (entry.end) started.stdin.end()
+      }
+      pending = []
+      if (killedWith) killChild(started, killedWith)
+    },
+    (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
+  )
+  return {
+    stdin,
+    stdout,
+    stderr,
+    get pid() {
+      return child?.pid
+    },
+    exit,
+    kill: (signal = 'SIGTERM') => {
+      if (!child) {
+        killedWith = signal
+        return
+      }
+      if (child.exitCode === null && child.signalCode === null) killChild(child, signal)
     },
   }
 }

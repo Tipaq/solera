@@ -20,26 +20,6 @@ export function realPathOf(path: string): string | null {
 }
 
 /**
- * Les dossiers entre chaque chemin protégé et le dossier inscriptible qui le contient,
- * du plus haut au plus bas : ceux qu'on ne doit pas pouvoir renommer, sinon on écarte
- * le chemin protégé en déplaçant un parent.
- */
-export function anchorDirs(writable: readonly string[], protectedPaths: readonly string[]): string[] {
-  const anchors = new Set<string>()
-  for (const path of protectedPaths) {
-    const roots = writable.filter((root) => isWithin(path, root))
-    const chain: string[] = []
-    let dir = dirname(path)
-    while (roots.some((root) => dir !== root && isWithin(dir, root))) {
-      chain.unshift(dir)
-      dir = dirname(dir)
-    }
-    for (const anchor of chain) anchors.add(anchor)
-  }
-  return [...anchors]
-}
-
-/**
  * `dir` est-il la racine d'un dépôt, ou le `node_modules/.bin` d'un projet ? Rien de
  * plus haut : nvm, pyenv, asdf ou rbenv s'installent par `git clone`, et leurs
  * `versions/*\/bin` sont la chaîne d'outils qu'on veut garder.

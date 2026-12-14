@@ -636,7 +636,7 @@ const FORCED_COLORS = { FORCE_COLOR: '1', CLICOLOR_FORCE: '1' }
  * fins de ligne que xterm attend, Ctrl-C en SIGINT. Le reste de la saisie est ignoré :
  * elle n'a pas de tty pour la lire.
  */
-function pipedProcess(child: Process): TerminalProcess {
+export function pipedProcess(child: Process): TerminalProcess {
   child.stdin.end()
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
@@ -655,7 +655,11 @@ function pipedProcess(child: Process): TerminalProcess {
     return end
   })
   return {
-    pid: child.pid,
+    // Lu à chaque fois : un processus de bac à sable n'a son pid qu'une fois que srt a
+    // composé sa commande.
+    get pid() {
+      return child.pid
+    },
     onData: (listener) => {
       const forward = (chunk: string) => listener(chunk.replace(/\r?\n/g, '\r\n'))
       child.stdout.on('data', forward)

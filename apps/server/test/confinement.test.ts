@@ -3,17 +3,18 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
-import { anchorArgs, bwrapBackend, bwrapProbeFailure, probeBwrap } from '../src/environments/confined/bwrap.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { assertNoRunLaterLink } from '../src/environments/confined/run-later.js'
 import { gitMounts } from '../src/environments/confined/git.js'
-import { hostToolchain, installRootOf } from '../src/environments/confined/paths.js'
+import { hostToolchain, installRootOf, isWithin } from '../src/environments/confined/paths.js'
 import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
-import { seatbeltPolicy } from '../src/environments/confined/seatbelt.js'
+import { bwrapProbeFailure, linuxBackend, probeLinux, srtFilesystem } from '../src/environments/confined/srt.js'
 import { devcontainerConfigOf } from '../src/environments/devcontainer/tools.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
 import { workspaceScope } from './environment-support.js'
@@ -99,8 +100,8 @@ test('exécutés plus tard : protégés, posés vides quand ils manquent, retir�
   const { worktree } = await repoWithWorktree(t)
   await mkdir(join(worktree, '.vscode'))
   await writeFile(join(worktree, '.vscode', 'tasks.json'), '{}')
-  const first = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
-  const second = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
+  const first = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree))
+  const second = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree))
   t.after(() => Promise.all([first.close(), second.close()]))
   const plan = first.planFor('/usr/bin')
   for (const name of RUN_LATER) assert.ok(plan.protected.includes(join(worktree, name)), name)
@@ -131,7 +132,7 @@ test('exécutés plus tard : un lien symbolique refusé, l’emplacement d’un 
   // `.vscode` vide peut être à l'utilisateur.
   await mkdir(join(worktree, '.mcp.json'))
   await mkdir(join(worktree, '.vscode'))
-  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
+  const environment = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree))
   const plan = environment.planFor('/usr/bin')
   assert.ok(plan.placeholders.includes(join(worktree, '.mcp.json')))
   assert.ok(!plan.placeholders.includes(join(worktree, '.vscode')))
@@ -144,8 +145,8 @@ test('exécutés plus tard : un lien symbolique refusé, l’emplacement d’un 
 test('hors dépôt : le `.git` vide est tenu par chaque confinement ouvert', async (t) => {
   const loose = await realpath(await mkdtemp(join(tmpdir(), 'solera-loose-')))
   t.after(() => rm(loose, { recursive: true, force: true }))
-  const first = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
-  const second = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
+  const first = new ConfinedEnvironment(linuxBackend, workspaceScope(loose))
+  const second = new ConfinedEnvironment(linuxBackend, workspaceScope(loose))
   t.after(() => Promise.all([first.close(), second.close()]))
   assert.ok(first.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
   assert.ok(second.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
@@ -157,7 +158,7 @@ test('hors dépôt : le `.git` vide est tenu par chaque confinement ouvert', asy
 
   // Celui d'un serveur mort est repris, et part avec le confinement suivant.
   await writeFile(join(loose, '.git'), '')
-  const third = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
+  const third = new ConfinedEnvironment(linuxBackend, workspaceScope(loose))
   assert.ok(third.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
   await third.close()
   assert.equal(existsSync(join(loose, '.git')), false)
@@ -234,40 +235,72 @@ test('secrets (#403) : vide par défaut, seuls ceux que le projet nomme passent 
   assert.deepEqual(confinedEnv(host, host, agentSecrets([], host)), {})
 })
 
-test('bwrap : chaque dossier entre un fichier protégé et sa racine inscriptible est ancré', () => {
-  assert.deepEqual(anchorArgs(['/r'], ['/r/.git/worktrees/w/commondir', '/r/.git/hooks']), [
-    '--bind', '/r/.git', '/r/.git',
-    '--bind', '/r/.git/worktrees', '/r/.git/worktrees',
-    '--bind', '/r/.git/worktrees/w', '/r/.git/worktrees/w',
-  ])
+const DIRS = { root: '/p', home: '/p/home', tmp: '/p/tmp' }
+const paths = (entries: readonly unknown[] | undefined) => (entries ?? []).map((entry) => (entry as { path: string }).path)
+
+test('srt (#645, #646) : tout refusé en lecture, le home de l’hôte compris, puis la portée rouverte', async (t) => {
+  const { repo, worktree } = await repoWithWorktree(t)
+  const plan = confinementPlan({
+    scope: { ...workspaceScope(worktree), readable: ['/usr/share/doc'], writable: [] },
+    path: '/usr/bin',
+    home: homedir(),
+    coveredRoots: ['/usr'],
+    deniedRoots: ['/mnt'],
+  })
+  const fs = srtFilesystem({ plan, dirs: DIRS, extraReadable: ['/opt/cli', '/mnt/c/x'], systemDirs: ['/usr', '/mnt/wsl/resolv.conf'], deniedRoots: ['/mnt'] })
+  // srt lit tout par défaut : sans ce refus, l'agent lirait `~/.ssh`, les comptes des CLI
+  // et les données de Solera. Le test échoue si le refus ne couvre plus le home.
+  const denyRead = paths(fs.denyRead)
+  assert.ok(denyRead.some((path) => isWithin(homedir(), path)), 'le home de l’hôte est refusé')
+  assert.ok(denyRead.includes('/'), 'les autres dépôts aussi, où qu’ils soient')
+  const allowRead = paths(fs.allowRead)
+  assert.ok(!allowRead.includes(homedir()), 'le home n’est jamais rouvert en entier')
+  for (const path of ['/usr', '/usr/share/doc', '/opt/cli', '/mnt/wsl/resolv.conf', worktree, join(repo, '.git')]) assert.ok(allowRead.includes(path), path)
+  assert.ok(!allowRead.includes('/mnt/c/x'), 'un exécutable sous une racine cachée ne la rouvre pas')
+  // Le tmp que srt garde pour lui est commun à toute la machine : caché et refusé.
+  for (const shared of ['/tmp/claude', '/private/tmp/claude']) {
+    assert.ok(denyRead.includes(shared) && paths(fs.denyWrite).includes(shared), shared)
+  }
+  // Un chemin, jamais un motif.
+  for (const entry of [...fs.denyRead, ...(fs.allowRead ?? []), ...fs.allowWrite, ...fs.denyWrite]) {
+    assert.equal((entry as { literal?: boolean }).literal, true)
+  }
 })
 
-test('bwrap : pas d’espace de noms utilisateur imbriqué, et un bubblewrap sans `--disable-userns` refusé', () => {
-  const plan = { toolchain: { pathEntries: [], readableDirs: [], symlinks: [] }, readable: [], writable: [], protected: [], homeLinks: [], env: {}, placeholders: [] }
-  const { args } = bwrapBackend.wrap(plan, { root: '/p', home: '/p/home', tmp: '/p/tmp' }, { command: 'true', args: [], env: {}, pty: false }, [])
-  const end = args.indexOf('--')
-  assert.ok(args.indexOf('--unshare-user') >= 0 && args.indexOf('--unshare-user') < end)
-  assert.ok(args.indexOf('--disable-userns') >= 0 && args.indexOf('--disable-userns') < end)
+test('srt (#647, #648) : git et ce que l’hôte exécutera plus tard refusés en écriture, home et tmp privés inscriptibles', async (t) => {
+  const { repo, worktree } = await repoWithWorktree(t)
+  const environment = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree))
+  t.after(() => environment.close())
+  const plan = environment.planFor('/usr/bin')
+  const fs = srtFilesystem({ plan, dirs: DIRS, extraReadable: [], systemDirs: [], deniedRoots: [] })
+  const allowWrite = paths(fs.allowWrite)
+  const common = join(repo, '.git')
+  assert.deepEqual(allowWrite, [worktree, ...['objects', 'refs', 'logs', 'worktrees/worktree'].map((name) => join(common, name)), '/p/home', '/p/tmp'])
+  const denyWrite = paths(fs.denyWrite)
+  for (const path of [join(worktree, '.git'), join(common, 'worktrees', 'worktree', 'commondir'), ...RUN_LATER.map((name) => join(worktree, name))]) {
+    assert.ok(denyWrite.includes(path), path)
+  }
+})
 
+test('srt : la commande composée garde le réseau de l’hôte et tient l’arbre dans un espace de PID', { skip: process.platform !== 'linux' && 'Linux seulement' }, async () => {
+  const plan = { toolchain: { pathEntries: [], readableDirs: [], symlinks: [] }, readable: [], writable: [], protected: [], homeLinks: [], env: {}, placeholders: [] }
+  const dirs = { root: tmpdir(), home: tmpdir(), tmp: tmpdir() }
+  const wrapped = await linuxBackend.wrap(plan, dirs, { command: 'echo', args: ['a b', "c'd"], env: {} }, [])
+  linuxBackend.done()
+  assert.equal(wrapped.command, '/bin/sh')
+  const line = wrapped.args[1]!
+  assert.match(line, /^exec (\S*\/)?bwrap /u)
+  // Ce que srt ne doit pas faire tant qu'il n'est pas initialisé : couper le réseau, ou
+  // filtrer les sockets Unix. Une montée de srt qui le changerait casse ici.
+  assert.ok(!line.includes('--unshare-net'), 'le réseau reste celui de l’hôte')
+  assert.ok(!line.includes('apply-seccomp'), 'pas de filtre des sockets Unix')
+  for (const flag of ['--ro-bind / /', '--unshare-pid', '--die-with-parent', '--new-session']) assert.ok(line.includes(flag), flag)
+})
+
+test('bwrap : un bubblewrap sans `--disable-userns` refusé, AppArmor reconnu', () => {
   assert.equal(bwrapProbeFailure('bwrap: Unknown option --disable-userns', false).code, 'confinement_bwrap_too_old')
   assert.equal(bwrapProbeFailure('bwrap: No permissions to create new namespace', true).code, 'confinement_userns_blocked')
   assert.deepEqual(bwrapProbeFailure('bwrap: autre chose', false), { code: 'confinement_failed', detail: 'bwrap: autre chose' })
-})
-
-test('seatbelt : refus par défaut, aucun chemin dans le texte du profil, les fichiers de git protégés en dernier', () => {
-  const policy = seatbeltPolicy({
-    readable: ['/usr'],
-    writable: ['/Users/tim/projet "x"'],
-    protected: ['/Users/tim/projet "x"/.git/hooks'],
-    hostHome: '/Users/tim',
-  })
-  assert.match(policy.profile, /^\(version 1\)\n\(deny default\)/u)
-  assert.ok(!policy.profile.includes('/Users/tim'), 'les chemins passent par -D')
-  assert.ok(policy.params.some(([, value]) => value === '/Users/tim/.docker'))
-  const protectedKey = policy.params.find(([key, value]) => key.startsWith('PROTECTED') && value.endsWith('/hooks'))?.[0]
-  assert.ok(protectedKey)
-  const deny = policy.profile.indexOf(`(deny file-write* (subpath (param "${protectedKey}")))`)
-  assert.ok(deny > policy.profile.indexOf('file-read* file-write* file-map-executable'))
 })
 
 test('portée de session : un compte est exigé, OpenCode refusé, les transcripts de Claude survivent au home privé', async (t) => {
@@ -308,11 +341,11 @@ test('portée de session : un compte est exigé, OpenCode refusé, les transcrip
   assert.ok(!claude.readable.some((path) => path.endsWith('.credentials.json')))
 })
 
-const bwrapUsable = process.platform === 'linux' && (await probeBwrap()) === null
+const bwrapUsable = process.platform === 'linux' && (await probeLinux()) === null
 
-test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre, et tout tuer à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
+test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, le réseau ouvert, et tout tuer à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
-  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
+  const environment = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree))
   t.after(() => environment.close())
   assert.deepEqual(environment.environment, MACHINE_WORKSPACE_ENVIRONMENT)
   const sh = async (script: string) => {
@@ -351,7 +384,9 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
   assert.equal(await readFile(join(common, 'config'), 'utf8').then((text) => text.includes('fsmonitor')), false)
   assert.equal(git(worktree, 'status', '--porcelain'), '', 'git de l’hôte lit toujours le worktree')
 
-  assert.equal((await sh('echo $HOME')).stdout, '/home/agent')
+  const privateRoot = (environment as unknown as { dirs: { root: string } }).dirs.root
+  assert.equal((await sh('echo $HOME')).stdout, join(privateRoot, 'home'))
+  assert.equal((await sh('echo x > "$HOME/f" && echo y > "$TMPDIR/f" && cat "$HOME/f" "$TMPDIR/f"')).stdout, 'x\ny', 'home et tmp privés inscriptibles')
   // Les identifiants de l'hôte et les données de Solera, présents ou non sur cette machine.
   const hidden = ['.ssh', '.claude', '.codex', '.grok', '.config/gh', '.gitconfig', '.local/share/solera/solera.db', '.local/share/solera/secret.key']
   for (const name of hidden) {
@@ -359,6 +394,28 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
   }
   assert.notEqual((await sh(`echo x > ${join(homedir(), '.solera-pwned')}`)).code, 0)
   assert.equal(existsSync(join(homedir(), '.solera-pwned')), false)
+  // Un autre dépôt, hors du home : le tmp de l'hôte, où vivent aussi les dossiers privés
+  // des autres sessions.
+  const other = await realpath(await mkdtemp(join(tmpdir(), 'solera-autre-depot-')))
+  t.after(() => rm(other, { recursive: true, force: true }))
+  await writeFile(join(other, 'secret'), 'x')
+  assert.notEqual((await sh(`cat ${join(other, 'secret')}`)).code, 0, 'un autre dossier de l’hôte est caché')
+  // Le tmp de srt, commun à tous les bacs à sable, n'est pas une voie entre sessions.
+  await mkdir('/tmp/claude', { recursive: true }).catch(() => undefined)
+  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test')).code, 0, '/tmp/claude refusé')
+  assert.equal(existsSync('/tmp/claude/solera-confinement-test'), false)
+
+  // Le réseau de l'hôte, boucle locale comprise : c'est par elle que passe le MCP de
+  // Solera. srt le filtrerait si on l'initialisait ; ce test le fige ouvert.
+  const server = createServer((_request, response) => response.end('pong'))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const port = (server.address() as AddressInfo).port
+  const fetched = await sh(`node -e "fetch('http://127.0.0.1:${port}').then((r) => r.text()).then(console.log)"`)
+  assert.equal(fetched.stdout, 'pong', `réseau ouvert : ${fetched.stderr}`)
+  // Les sockets Unix aussi (l'IPC de `tsx`) : pas de filtre seccomp.
+  const socket = await sh(`node -e "require('net').createServer().listen(process.env.TMPDIR + '/s', function () { this.close() })"`)
+  assert.equal(socket.code, 0, `socket Unix : ${socket.stderr}`)
 
   // Une pièce jointe arrive par une copie dans le tmp privé, pas par son dossier.
   const attachment = join(repo, 'piece.txt')
@@ -366,14 +423,14 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
   const [shared] = await environment.shareAttachments([
     { id: 'a1', filename: '../piece.txt', path: attachment, inlineImage: false },
   ])
-  assert.equal(shared!.path, '/tmp/solera-attachments/a1/piece.txt')
+  assert.equal(shared!.path, join(privateRoot, 'tmp', 'solera-attachments', 'a1', 'piece.txt'))
   assert.equal((await sh(`cat ${shared!.path}`)).stdout, 'contenu')
 
-  environment.spawn({ command: 'sh', args: ['-c', 'sleep 3141 & sleep 3142 & wait'], cwd: worktree })
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  const sleeping = () => execFileSync('sh', ['-c', 'pgrep -a -x sleep | grep -c "sleep 314[12]" || true'], { encoding: 'utf8' }).trim()
-  assert.equal(sleeping(), '2')
-  const privateRoot = (environment as unknown as { dirs: { root: string } }).dirs.root
+  // S8 : un processus sorti de sa session par `setsid` meurt aussi avec le bac à sable.
+  environment.spawn({ command: 'sh', args: ['-c', 'sleep 3141 & sleep 3142 & setsid sleep 3143 & wait'], cwd: worktree })
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  const sleeping = () => execFileSync('sh', ['-c', 'pgrep -a -x sleep | grep -c "sleep 314[123]" || true'], { encoding: 'utf8' }).trim()
+  assert.equal(sleeping(), '3')
   assert.ok(existsSync(privateRoot))
   await environment.close()
   await new Promise((resolve) => setTimeout(resolve, 300))
@@ -381,10 +438,10 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
   assert.equal(existsSync(privateRoot), false, 'le home et le tmp privés sont effacés')
 })
 
-test('bwrap, hors dépôt : pas de `git init` pour l’agent, et le `.git` posé repart à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
+test('srt, hors dépôt : pas de `git init` pour l’agent, et le `.git` posé repart à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const loose = await realpath(await mkdtemp(join(homedir(), '.solera-confinement-test-')))
   t.after(() => rm(loose, { recursive: true, force: true }))
-  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
+  const environment = new ConfinedEnvironment(linuxBackend, workspaceScope(loose))
   t.after(() => environment.close())
   const result = await environment.exec({
     command: 'sh',

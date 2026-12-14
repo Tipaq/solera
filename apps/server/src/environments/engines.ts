@@ -42,7 +42,7 @@ export interface PlatformFacts {
   cluster: boolean
   /** Le projet a un `devcontainer.json`, le sien ou celui que Solera garde, que ce serveur saurait démarrer. */
   devcontainer: boolean
-  /** Le confinement natif (bwrap, seatbelt) démarre-t-il ? Null : oui ; sinon pourquoi. */
+  /** Le confinement natif (srt sur bwrap ou seatbelt) démarre-t-il ? Null : oui ; sinon pourquoi. */
   nativeConfinement(): Unavailable | null
 }
 
@@ -147,8 +147,9 @@ export const ENGINES: readonly Engine[] = [
     refuse: () => null,
   },
   {
+    // srt, qui pilote bwrap (#415) : version 2.
     id: 'bwrap',
-    version: 1,
+    version: 2,
     toolchain: 'machine',
     module: 'native-confinement',
     guarantees: { files: 'worktree', credentials: 'agent', network: 'open', processes: 'session', host: 'filtered' },
@@ -157,9 +158,11 @@ export const ENGINES: readonly Engine[] = [
     refuse: (_request, platform) => nativeRefusal(platform),
   },
   {
-    // Sans espace de noms de processus : un processus détaché survit à la session.
+    // srt, qui pilote seatbelt (#415) : version 2. Sans espace de noms de processus : la
+    // fermeture tue l'arbre et le groupe, mais un processus orphelin sorti par `setsid`
+    // survit à la session (S8).
     id: 'seatbelt',
-    version: 1,
+    version: 2,
     toolchain: 'machine',
     module: 'native-confinement',
     guarantees: { files: 'worktree', credentials: 'agent', network: 'open', processes: 'detached', host: 'filtered' },
