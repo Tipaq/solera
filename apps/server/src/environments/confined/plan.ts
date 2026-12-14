@@ -27,8 +27,9 @@ export interface ConfinementScope {
   env: Record<string, string>
   /**
    * Les jetons de compte que le bac à sable ne voit pas (D12, #423) : srt les remplace
-   * par une sentinelle et une passerelle (`egress/masking.ts`). Les pods du cluster
-   * n'en tiennent pas encore compte (#737).
+   * par une sentinelle et une passerelle (`egress/masking.ts`), le pod de session par
+   * une passerelle du port des agents (`egress/routes.ts`, #737). Le conteneur éphémère
+   * de Docker n'en tient pas encore compte.
    */
   masked?: MaskedCredential[]
 }

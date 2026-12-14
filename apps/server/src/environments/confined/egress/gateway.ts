@@ -108,7 +108,20 @@ function responseHeaders(headers: IncomingHttpHeaders): Record<string, string | 
   return out
 }
 
-export async function startCredentialGateway(options: GatewayOptions): Promise<CredentialGateway> {
+/** Le relais d'une passerelle : ce qui pose le jeton, détaché de l'écoute qui le sert. */
+export interface CredentialRelay {
+  sentinel: string
+  /** Relaie `incoming` vers l'API, au chemin `path` (qui commence par `/`). */
+  relay(incoming: IncomingMessage, outgoing: ServerResponse, path: string): void
+  /** Coupe les connexions gardées vers l'API. */
+  close(): void
+}
+
+/**
+ * Le relais d'un jeton vers `upstream`, sans écoute à lui : `startCredentialGateway` le
+ * sert sur la boucle locale, `CredentialRoutes` sous un chemin du port des agents (#737).
+ */
+export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'credential' | 'sentinelPrefix'>): CredentialRelay {
   const upstream = new URL(options.upstream)
   if (upstream.pathname !== '/' || upstream.search || upstream.username || upstream.password) {
     throw new Error(`The upstream of a credential gateway must be a bare origin, not ${upstream.href}.`)
@@ -117,10 +130,8 @@ export async function startCredentialGateway(options: GatewayOptions): Promise<C
   const send = secure ? httpsRequest : httpRequest
   const agent = secure ? new HttpsAgent({ keepAlive: true }) : undefined
   const sentinel = newSentinel(options.sentinelPrefix)
-  const sockets = new Set<Socket>()
 
-  const relay = (incoming: IncomingMessage, outgoing: ServerResponse) => {
-    const path = incoming.url ?? '/'
+  const relay = (incoming: IncomingMessage, outgoing: ServerResponse, path: string) => {
     // Une URL absolue ferait de la passerelle un proxy vers n'importe quel hôte.
     if (!path.startsWith('/')) {
       outgoing.writeHead(400).end()
@@ -153,7 +164,14 @@ export async function startCredentialGateway(options: GatewayOptions): Promise<C
     incoming.pipe(forward)
   }
 
-  const server = createServer(relay)
+  return { sentinel, relay, close: () => agent?.destroy() }
+}
+
+export async function startCredentialGateway(options: GatewayOptions): Promise<CredentialGateway> {
+  const { sentinel, relay, close: closeRelay } = credentialRelay(options)
+  const sockets = new Set<Socket>()
+
+  const server = createServer((incoming, outgoing) => relay(incoming, outgoing, incoming.url ?? '/'))
   // Pas de WebSocket ni de CONNECT : rien ne doit passer qu'une requête relue.
   server.on('upgrade', (_request, socket: Socket) => socket.destroy())
   server.on('connect', (_request, socket: Socket) => socket.destroy())
@@ -185,7 +203,7 @@ export async function startCredentialGateway(options: GatewayOptions): Promise<C
       closing ??= new Promise<void>((resolve) => {
         server.close(() => resolve())
         for (const socket of sockets) socket.destroy()
-        agent?.destroy()
+        closeRelay()
       })
       return closing
     },
