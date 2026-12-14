@@ -13,7 +13,10 @@ import { promisify } from 'node:util'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Base, projets et serveurs jetables : aucun agent ni service utilisateur n'est arrêté.
+// La page Services (`/services`) et les processus des sessions dans le panneau d'une
+// conversation : base, projets et serveurs jetables, aucun agent ni service utilisateur
+// n'est arrêté. L'app permanente (une unité systemd utilisateur) n'est vérifiée que là où
+// systemd utilisateur répond : pas dans un conteneur.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -25,6 +28,7 @@ const trackedProcesses = []
 const units = []
 const systemd = (args) => promisify(execFile)('systemd-run', ['--user', '--collect', ...args])
 let browser
+const userSystemd = await promisify(execFile)('systemctl', ['--user', 'show-environment']).then(() => true, () => false)
 
 async function port() {
   const socket = createServer().listen(0, '127.0.0.1')
@@ -79,9 +83,11 @@ try {
   await Promise.all([ready(`${base}/api/health`, server), ready(base, vite), ready(`http://127.0.0.1:${oldPort}`, old)])
   // Une app permanente comme un agent la crée : unité solera-app-*, avec le jeton d’origine.
   const appName = `uicheck-${token.slice(0, 8)}`
-  units.push(`solera-app-${appName}.service`)
-  await systemd([`--unit=solera-app-${appName}`, `--setenv=SOLERA_PROCESS_ORIGIN=${token}`, `--working-directory=${project.workspace_path}`, process.execPath, '-e', script(appPort)])
-  await ready(`http://127.0.0.1:${appPort}`, server)
+  if (userSystemd) {
+    units.push(`solera-app-${appName}.service`)
+    await systemd([`--unit=solera-app-${appName}`, `--setenv=SOLERA_PROCESS_ORIGIN=${token}`, `--working-directory=${project.workspace_path}`, process.execPath, '-e', script(appPort)])
+    await ready(`http://127.0.0.1:${appPort}`, server)
+  } else console.log('App permanente non vérifiée : pas de systemd utilisateur')
   browser = await launchBrowser()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', serviceWorkers: 'block' })
   await context.addInitScript(() => localStorage.setItem('solera.locale', 'fr'))
@@ -133,12 +139,14 @@ try {
   await page.goto(`${base}/services`)
   await page.getByRole('heading', { name: 'Services', exact: true }).waitFor()
   const appCard = page.locator('li').filter({ hasText: appName })
-  await appCard.getByText(`:${appPort}`, { exact: true }).waitFor()
-  await appCard.getByText('En marche', { exact: true }).waitFor()
-  await appCard.getByRole('link', { name: conversation.title, exact: true }).waitFor()
-  // Le journal est dans les détails repliés de la ligne.
-  await appCard.getByRole('button', { name: 'Détails', exact: true }).click()
-  await appCard.getByText(`journalctl --user -u solera-app-${appName}.service`, { exact: true }).waitFor()
+  if (userSystemd) {
+    await appCard.getByText(`:${appPort}`, { exact: true }).waitFor()
+    await appCard.getByText('En marche', { exact: true }).waitFor()
+    await appCard.getByRole('link', { name: conversation.title, exact: true }).waitFor()
+    // Le journal est dans les détails repliés de la ligne.
+    await appCard.getByRole('button', { name: 'Détails', exact: true }).click()
+    await appCard.getByText(`journalctl --user -u solera-app-${appName}.service`, { exact: true }).waitFor()
+  }
   // Une ligne se repère par sa ligne de commande : le PID est replié dans ses détails.
   const row = page.locator('li:not(:has(li))').filter({ has: page.locator('code[title*="service-fixture.cjs"]') })
   const oldRow = page.locator('li:not(:has(li))').filter({ has: page.locator(`code[title*="${oldPort}"]`) })
@@ -154,7 +162,7 @@ try {
   await workerRow.getByText(String(worker.pid), { exact: true }).waitFor()
   await row.locator('code').filter({ hasText: 'service-fixture.cjs' }).waitFor()
   await workerRow.locator('code').filter({ hasText: 'worker-fixture.cjs' }).waitFor()
-  await appCard.getByText(/^node -e /).waitFor()
+  if (userSystemd) await appCard.getByText(/^node -e /).waitFor()
   // Un seul projet : pas de pastilles de filtre, il n'y aurait rien à choisir. Sur une
   // machine où d'autres sessions tournent, leurs processus ajoutent « Origine inconnue » :
   // les pastilles paraissent alors, mais aucun autre projet.
@@ -164,12 +172,12 @@ try {
     assert.deepEqual(pills.filter((name) => !['Tous les projets', 'Nimbus', 'Origine inconnue'].includes(name)), [])
   }
   assert.equal(await oldRow.count(), 0)
-  await appCard.getByText(`:${appPort}`, { exact: true }).waitFor()
+  if (userSystemd) await appCard.getByText(`:${appPort}`, { exact: true }).waitFor()
   await page.screenshot({ path: '/tmp/solera-services-desktop.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   // Le tiroir de navigation termine sa transition après le changement de breakpoint.
   await delay(350)
-  await page.locator('[data-navigation-trigger]').click()
+  await page.locator('[data-navigation-trigger]').first().click()
   // Services se range dans le menu du compte, au pied de la colonne.
   await page.getByRole('button', { name: 'Alex', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Services', exact: true }).click()
@@ -214,9 +222,11 @@ try {
   await works.waitFor({ state: 'detached', timeout: 12000 })
   assert.equal(await fetch(`http://127.0.0.1:${servicePort}`).then(() => true, () => false), false, 'Le processus arrêté depuis le panneau ne répond plus')
   await panelPage.close()
-  await appCard.getByRole('button', { name: 'Arrêter', exact: true }).click()
-  await appCard.waitFor({ state: 'detached', timeout: 12000 })
-  assert.equal(await fetch(`http://127.0.0.1:${appPort}`).then(() => true, () => false), false, 'L’app arrêtée ne répond plus')
+  if (userSystemd) {
+    await appCard.getByRole('button', { name: 'Arrêter', exact: true }).click()
+    await appCard.waitFor({ state: 'detached', timeout: 12000 })
+    assert.equal(await fetch(`http://127.0.0.1:${appPort}`).then(() => true, () => false), false, 'L’app arrêtée ne répond plus')
+  }
   // Arrêté depuis le panneau, il a quitté la page de lui-même.
   await row.waitFor({ state: 'detached', timeout: 12000 })
   await workerRow.getByRole('button', { name: 'Arrêter', exact: true }).click()
@@ -281,7 +291,7 @@ try {
   assert.deepEqual(resets, ['POST'])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
   assert.deepEqual(errors, [])
-  console.log(`OK : commandes rangées sous leur terminal, lignes de commande, processus sans port, exclusion des services indépendants, app permanente, mobile, processus des sessions dans le panneau (ligne, détail, en faire une action, arrêt) et arrêt ciblé${sandboxChecked ? ', bac à sable d’un terminal confiné et son arrêt confirmé' : ''}, réinitialisation des données d’un pod confirmée.`)
+  console.log(`OK : commandes rangées sous leur terminal, lignes de commande, processus sans port, exclusion des services indépendants${userSystemd ? ', app permanente' : ''}, mobile, processus des sessions dans le panneau (ligne, détail, en faire une action, arrêt) et arrêt ciblé${sandboxChecked ? ', bac à sable d’un terminal confiné et son arrêt confirmé' : ''}, réinitialisation des données d’un pod confirmée.`)
 } finally {
   await browser?.close()
   for (const unit of units) {

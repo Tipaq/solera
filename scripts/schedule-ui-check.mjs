@@ -11,9 +11,12 @@ import { launchBrowser } from './checks/browser.mjs'
 import { writeFakeClaude } from './checks/fake-clis.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Vrais composants et vraie API, dans une base temporaire : la tâche créée ici tire pour
-// de bon, à la minute. Le CLI Claude est un faux (`checks/fake-clis.mjs`) qui joue un
-// tour court : la suite tourne en CI, sans compte ni quota.
+// Une tâche d'agent planifiée, de bout en bout : créée par l'éditeur dans l'onglet Actions
+// d'un projet, elle tire pour de bon, à la minute ; son passage ouvre un fil que la colonne
+// ne montre pas, et que son détail atteint ; lancée à la main au téléphone, supprimée, ses
+// fils redeviennent des conversations rangées. Vrais composants et vraie API, dans une
+// base temporaire. Le CLI Claude est un faux (`checks/fake-clis.mjs`) qui joue un tour
+// court : la suite tourne en CI, sans compte ni quota.
 // Les captures vont dans SCHEDULE_SHOTS, ou dans un dossier temporaire annoncé à la fin.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
@@ -82,9 +85,9 @@ try {
   await context.addInitScript((origin) => {
     if (window !== window.top || location.origin !== origin) return
     localStorage.setItem('solera.locale', 'fr')
-    // Toutes les sessions d'un projet dans la colonne : « Ajuster à la hauteur » en
-    // couperait, et l'absence d'un tir n'y prouverait plus rien.
-    localStorage.setItem('solera.display.sessionLimit', '50')
+    // Toutes les sessions dans la colonne, à plat : « Remplir la colonne » et les groupes
+    // repliés en cacheraient, et l'absence d'un tir n'y prouverait plus rien.
+    localStorage.setItem('solera.sidebar.sessions', JSON.stringify({ byProject: false, cards: 'none', limit: 'all' }))
   }, new URL(base).origin)
   const login = await context.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })
   assert.ok(login.ok())
@@ -111,8 +114,9 @@ try {
 
   // --- Création par l'éditeur unifié ---------------------------------------------
   // L'ancienne adresse des Planifiées du projet mène à son onglet Actions.
+  const actionsTab = `${base}/cartes/${project.id}?onglet=actions`
   await page.goto(`${base}/p/${project.id}/schedules`)
-  await page.waitForURL(`**/p/${project.id}/actions`)
+  await page.waitForURL((url) => url.href === actionsTab)
   await page.getByRole('heading', { name: 'Agents', exact: true }).waitFor()
   assert.equal(await page.locator('[data-action-tile]').count(), 0)
   await page.getByRole('button', { name: 'Nouvelle action', exact: true }).click()
@@ -175,27 +179,15 @@ try {
   await detail.getByRole('button', { name: 'Fermer', exact: true }).click()
   await detail.waitFor({ state: 'hidden' })
 
-  // La colonne ne montre que les tâches, jamais leurs tirs (carte #35). On est sur
-  // /p/<projet>/schedules : le lieu *Projets* est donc affiché, et le groupe du projet
-  // déplié d'office — s'il portait le fil du tir, il serait ici.
+  // La colonne ne montre jamais les tirs (carte #35), sauf si on le lui demande : la
+  // liste à plat porte bien les sessions ordinaires du projet, et pas le fil du tir.
   const column = page.locator('aside')
-  const places = page.getByRole('navigation', { name: 'Lieux' })
   const threadLink = column.locator(`a[href$="/c/${thread.id}"]`)
-  /* Prouver d'abord que le groupe **liste bien** ses sessions, sinon l'assertion qui
-     suit passerait sur une colonne vide sans rien dire. On l'attestait par le sous-lien
-     *Planification* de la ligne de projet : la carte #31 a retiré les sous-liens de vue
-     de la colonne, et c'est une session ordinaire du projet qui le montre maintenant. */
   const ordinary = (await api('/api/conversations'))
     .filter((entry) => entry.projectId === project.id && !entry.scheduleId && !entry.archivedAt)
   assert.ok(ordinary.length > 0, 'Le jeu d’essai donne au projet des sessions ordinaires')
   await column.locator(`a[href$="/c/${ordinary[0].id}"]`).first().waitFor()
-  assert.equal(await threadLink.count(), 0, 'Un tir ne doit pas apparaître dans la liste des sessions du projet')
-  // Et le lieu *Planifiées* liste les tâches, pas ce qu'elles ont lancé. Un lieu est
-  // une destination : le clic ouvre sa page, d'où l'on revient au projet.
-  await places.getByRole('button', { name: /^Planifiées/ }).click()
-  await column.getByRole('link', { name: /^Veille de test/ }).waitFor()
-  assert.equal(await threadLink.count(), 0, 'Le lieu *Planifiées* ne montre que les tâches')
-  await page.goto(`${base}/p/${project.id}/actions`)
+  assert.equal(await threadLink.count(), 0, 'Un tir ne doit pas apparaître dans la liste des sessions')
 
   const done = await until('le tir se termine', (task) => task.runs.every((entry) => entry.status !== 'running'), 150_000)
   assert.equal(done.runs.find((entry) => entry.id === run1.id).status, 'succeeded', JSON.stringify(done.runs))
@@ -219,7 +211,7 @@ try {
 
   // --- Lancer maintenant, depuis le téléphone ------------------------------------
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(`${base}/p/${project.id}/actions`)
+  await page.goto(actionsTab)
   await card.getByText('(en pause)', { exact: false }).waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   await page.screenshot({ animations: 'disabled', path: join(shots, 'schedule-mobile.png') })
@@ -228,19 +220,18 @@ try {
   assert.equal(manual.enabled, false, 'Lancer ne sort pas la tâche de sa pause')
   await card.getByText(/^En cours/).waitFor({ timeout: 30_000 })
 
-  // Au doigt non plus : le tiroir ouvert sur le lieu *Planifiées* montre les tâches et
-  // rien d'autre. On y vient par l'adresse — cliquer le lieu referme le tiroir, puisque
-  // le clic navigue.
+  // Au doigt non plus : le tiroir de navigation ne porte aucun tir. L'ancienne page
+  // Planifiées mène aux Actions de la Bibliothèque, où la tâche est.
   await page.goto(`${base}/schedules`)
-  await page.getByRole('button', { name: /^Ouvrir la navigation/ }).click()
+  await page.waitForURL(`${base}/bibliotheque/actions`)
+  await page.locator('[data-action-tile]', { hasText: 'Veille de test' }).waitFor()
+  await page.getByRole('button', { name: /^Ouvrir la navigation/ }).first().click()
   const drawer = page.locator('aside')
-  await drawer.getByRole('link', { name: /^Veille de test/ }).waitFor()
-  // L'activité, au-dessus, porte bien des liens de conversation — mais aucun tir : on
-  // vise donc le fil du tir, pas « un lien vers une conversation ».
+  await drawer.locator(`a[href$="/c/${ordinary[0].id}"]`).first().waitFor()
   assert.equal(await drawer.locator(`a[href$="/c/${thread.id}"]`).count(), 0, 'La colonne ne porte aucun tir')
   await page.screenshot({ animations: 'disabled', path: join(shots, 'sidebar-mobile.png') })
   await page.getByRole('button', { name: 'Fermer la navigation', exact: true }).click()
-  await page.goto(`${base}/p/${project.id}/actions`)
+  await page.goto(actionsTab)
 
   await card.getByRole('button', { name: 'Plus pour « Veille de test »', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Modifier', exact: true }).click()
@@ -265,11 +256,11 @@ try {
   const after = (await api('/api/conversations')).filter((entry) => entry.title.startsWith('Veille de test · '))
   assert.equal(after.length, 2)
   assert.ok(after.every((entry) => entry.scheduleId === null && entry.archivedAt !== null))
-  // La tâche quitte le lieu *Planifiées* ; celle que sème la démonstration y reste, et
-  // c'est elle qui prouve qu'on regarde bien une liste vivante et non un lieu vidé.
-  await places.getByRole('button', { name: /^Planifiées/ }).click()
-  await column.getByRole('link', { name: /^CLI release watch/ }).waitFor()
-  assert.equal(await column.getByRole('link', { name: /^Veille de test/ }).count(), 0)
+  // Elle quitte les Actions de la Bibliothèque ; celle que sème la démonstration y reste,
+  // et prouve qu'on regarde bien une liste vivante et non une page vide.
+  await page.goto(`${base}/bibliotheque/actions`)
+  await page.locator('[data-action-tile]', { hasText: 'CLI release watch' }).waitFor()
+  assert.equal(await page.locator('[data-action-tile]', { hasText: 'Veille de test' }).count(), 0)
 
   assert.deepEqual(errors, [])
   console.log(`schedule-ui-check: ok (captures dans ${shots})`)

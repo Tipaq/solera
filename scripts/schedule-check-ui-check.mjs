@@ -50,9 +50,10 @@ async function ready(url, child) {
   throw new Error(`Server did not start: ${child.diagnostics}`)
 }
 
-// Vérification avant le tour, de bout en bout : essai du script dans le formulaire,
-// tir écarté par le script, tir lancé avec sa sortie (faux CLI Claude, un tour court),
-// validation d'un script proposé par un agent, et rendu au téléphone.
+// Vérification avant le tour, de bout en bout, depuis l'onglet Actions d'un projet
+// (`/cartes/:id?onglet=actions`) : essai du script dans l'éditeur, tir écarté par le
+// script, tir lancé avec sa sortie (faux CLI Claude, un tour court), validation d'un
+// script proposé par un agent depuis sa conversation, et rendu au téléphone.
 try {
   const apiPort = await freePort()
   const webPort = await freePort()
@@ -110,7 +111,7 @@ try {
   await mkdir(shots, { recursive: true })
 
   // --- Création, avec un script qui ne trouve rien ---------------------------------
-  await page.goto(`${base}/p/${project.id}/actions?nouvelle=agent`)
+  await page.goto(`${base}/cartes/${project.id}?onglet=actions&nouvelle=agent`)
   const dialog = page.getByRole('dialog', { name: 'Nouvelle action', exact: true })
   await dialog.getByRole('textbox', { name: 'Libellé', exact: true }).fill('Veille avec vérification')
   await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Réponds seulement « OK », sans utiliser aucun outil.')
@@ -257,7 +258,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({ animations: 'disabled', path: join(shots, 'check-inline-approved-desktop.png') })
 
-  await page.goto(`${base}/p/${project.id}/actions`)
+  await page.goto(`${base}/cartes/${project.id}?onglet=actions`)
   await card.getByRole('button', { name: 'Lancer « Veille avec vérification »', exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
 

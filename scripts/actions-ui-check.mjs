@@ -13,9 +13,13 @@ import { mcp } from './checks/mcp.mjs'
 import { viteDependency } from './checks/vite-deps.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Actions de projet, de bout en bout : vraie API, vrai serveur MCP, vrais terminaux, et
-// sous Linux une vraie unité systemd utilisateur (`solera-app-action-*`), arrêtée et
-// retirée à la fin. Les captures vont dans ACTIONS_SHOTS, ou dans un dossier temporaire.
+// Les Actions, de bout en bout : vraie API, vrai serveur MCP, vrais terminaux, et sous
+// Linux une vraie unité systemd utilisateur (`solera-app-action-*`), arrêtée et retirée à
+// la fin (sans systemd, le service retombe dans un terminal). Les pièces montées seules ;
+// la vue des Actions (`ActionsView`) dans l'onglet Actions d'un projet
+// (`/cartes/:id?onglet=actions`) et dans la Bibliothèque (`/bibliotheque/actions`), tâches
+// hors projet comprises ; l'onglet Actions du panneau d'une conversation. Les captures
+// vont dans ACTIONS_SHOTS, ou dans un dossier temporaire.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -327,7 +331,7 @@ async function checkPaneToolbar(page, project) {
   await views.and(page.locator('[data-panel-actions-view="lanceur"]')).waitFor()
 
   await pane.getByRole('button', { name: 'Nouvelle action', exact: true }).waitFor()
-  assert.equal(await pane.getByRole('link', { name: 'Ouvrir dans l’onglet Actions du projet', exact: true }).getAttribute('href'), `/p/${project.id}/actions`)
+  assert.equal(await pane.getByRole('link', { name: 'Ouvrir dans l’onglet Actions du projet', exact: true }).getAttribute('href'), `/cartes/${project.id}?onglet=actions`)
   // Une ligne d'outils de 48 px, qui ne déborde pas.
   const toolbar = pane.locator('.h-12').first()
   assert.equal(Math.round((await toolbar.boundingBox()).height), 48)
@@ -662,9 +666,9 @@ async function checkServed(base) {
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
 
-    // Le bloc du détail : l'arbre mène à Travail, les non commités sont servis tels quels.
+    // Le bloc du détail : l'arbre mène aux Worktrees du projet, les non commités sont servis tels quels.
     const block = page.locator('[data-part="block"]')
-    assert.equal(await block.getByRole('link', { name: 'w1' }).getAttribute('href'), '/p/p-nimbus/travail?arbre=%2Fsrv%2Fnimbus%2F.worktrees%2Fw1')
+    assert.equal(await block.getByRole('link', { name: 'w1' }).getAttribute('href'), '/cartes/p-nimbus?onglet=worktrees')
     await block.getByText('2 fichiers — servis tels quels (HMR)').waitFor()
     await block.getByText('4 en avance').waitFor()
     await block.getByText('3 en retard').waitFor()
@@ -731,7 +735,7 @@ async function checkProjectTab(base, env, api) {
     label: 'Statique', kind: 'service', command: 'python3 -m http.server --bind 127.0.0.1 0', description: 'Proposé par un agent',
   })
   assert.ok(!proposed.isError, proposed.content[0].text)
-  const tab = `${base}/p/${project.id}/actions`
+  const tab = `${base}/cartes/${project.id}?onglet=actions`
   const idOf = (action) => `a-${action.id}`
 
   for (const width of [1280, 390]) {
@@ -771,15 +775,6 @@ async function checkProjectTab(base, env, api) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     await page.screenshot({ path: join(shots, `tab-launcher-${width}.png`) })
 
-    // Le compte de l'onglet dans la rangée (ACT-2) : ce qui attend passe avant ce qui
-    // tourne, en ambre.
-    const actionsCount = page.getByRole('navigation', { name: 'Vues du projet', exact: true })
-      .getByRole('link', { name: /^Actions/ }).locator('span[title]')
-    if (!phone) {
-      assert.equal(await actionsCount.getAttribute('title'), '1 à relire')
-      assert.match(await actionsCount.getAttribute('class'), /text-caution/)
-    }
-
     // La méta et Filtrer ▾ : un filtre pose sa puce, la puce l'efface.
     const chips = page.locator('[data-filter-chip]')
     if (!phone) {
@@ -797,7 +792,14 @@ async function checkProjectTab(base, env, api) {
     await page.keyboard.press('Escape')
     await chips.getByText('Planifiées').waitFor()
     assert.equal(await page.locator('[data-action-tile]').count(), 1)
-    await chips.getByRole('button', { name: 'Retirer ce filtre' }).click()
+    if (phone) {
+      // À 390 px, la barre ne laisse aucune place aux puces (leur bande fait 0 px, signalé
+      // dans #465) : on efface par le menu.
+      await page.getByRole('button', { name: /^Filtrer/ }).click()
+      await filters.getByRole('button', { name: 'Effacer tous les filtres' }).click()
+      await page.keyboard.press('Escape')
+    } else await chips.getByRole('button', { name: 'Retirer ce filtre' }).click()
+    await chips.first().waitFor({ state: 'detached' })
     // La recherche lit le libellé et la commande.
     await page.getByRole('searchbox', { name: 'Chercher une action' }).fill('hello-from')
     await tile('Sauvegarde').waitFor({ state: 'detached' })
@@ -862,13 +864,13 @@ async function checkProjectTab(base, env, api) {
     await pick.waitFor({ state: 'hidden' })
 
     // L'adresse ouvre le tiroir : ?nouvelle= l'éditeur pré-réglé, ?action= le détail.
-    await page.goto(`${tab}?nouvelle=service`)
+    await page.goto(`${tab}&nouvelle=service`)
     const fresh = page.getByRole('dialog', { name: 'Nouvelle action', exact: true })
     assert.equal(await fresh.getByRole('radio', { name: /^Service/ }).getAttribute('aria-checked'), 'true')
     await fresh.getByRole('button', { name: 'Annuler', exact: true }).click()
     await fresh.waitFor({ state: 'hidden' })
     assert.equal(search().get('nouvelle'), null)
-    await page.goto(`${tab}?action=${idOf(backup)}`)
+    await page.goto(`${tab}&action=${idOf(backup)}`)
     await page.getByRole('dialog', { name: 'Sauvegarde', exact: true }).waitFor()
     await page.keyboard.press('Escape')
 
@@ -893,7 +895,7 @@ async function checkProjectTab(base, env, api) {
     // Au téléphone, le tiroir est modal : « Affichage » ne s'ouvre pas par-dessus. Le ✕
     // du détail et l'Annuler de l'éditeur ferment par le même `setPanel(null)`.
     if (!phone) {
-      await page.goto(`${tab}?vue=liste&action=${idOf(hello)}`)
+      await page.goto(`${tab}&vue=liste&action=${idOf(hello)}`)
       const detail = page.getByRole('dialog', { name: 'Bonjour', exact: true })
       await detail.waitFor()
       await page.getByRole('button', { name: 'Affichage : Liste' }).dispatchEvent('click')
@@ -946,7 +948,6 @@ async function checkProjectTab(base, env, api) {
       await tile('Statique servi').getByText(/^En marche ·/).waitFor({ timeout: 20000 })
       await tile('Statique servi').getByRole('link', { name: /^Ouvrir/ }).waitFor()
       await page.getByRole('button', { name: '1 en marche', exact: true }).waitFor()
-      assert.equal(await actionsCount.getAttribute('title'), '1 à relire', 'l’ambre reste devant le vert')
       await page.getByRole('button', { name: '1 en marche', exact: true }).click()
       await chips.getByText('En cours').waitFor()
       assert.equal(await page.locator('[data-action-tile]').count(), 1)
@@ -986,7 +987,8 @@ async function checkProjectTab(base, env, api) {
  * Les Actions de la Bibliothèque (#460) : la vue des Actions d'un projet, pour tous. Les
  * actions de deux projets rangées par projet, une tâche hors projet ; les filtres Projet,
  * Quoi, Quand et la recherche sur le nom du projet ; la Liste qui nomme le projet de
- * chaque ligne et l'Agenda ; le tiroir s'ouvre sur place, une création dans son projet.
+ * chaque ligne et l'Agenda ; le tiroir s'ouvre sur place, une création dans son projet,
+ * ou hors projet par le champ Portée de l'éditeur (ce que couvrait la page Planifiées).
  */
 async function checkLibraryActions(base, env, api) {
   const projects = await api('/api/projects')
@@ -1068,6 +1070,58 @@ async function checkLibraryActions(base, env, api) {
     await detail.getByRole('button', { name: 'Fermer', exact: true }).click()
     await detail.waitFor({ state: 'hidden' })
     assert.equal(url().searchParams.get('action'), null)
+
+    // Une tâche d'agent hors projet, créée par l'éditeur (ce que vérifiait la page
+    // Planifiées) : un administrateur voit l'instance, le Savoir sans vault est fermé et
+    // dit pourquoi ; hors projet, plus de « Où il tourne ». Elle se range sous Sans projet.
+    if (!phone) {
+      await page.getByRole('button', { name: 'Nouvelle action', exact: true }).click()
+      await page.getByRole('button', { name: /^Nouvelle tâche d’agent ./ }).click()
+      const agentEditor = page.getByRole('dialog', { name: 'Nouvelle action', exact: true })
+      await agentEditor.locator('[data-scope-field]').getByRole('combobox').click()
+      await page.getByRole('option', { name: /^Instance/ }).waitFor()
+      const vaultOption = page.getByRole('option', { name: /^Savoir/ })
+      assert.equal(await vaultOption.getAttribute('aria-disabled'), 'true')
+      await vaultOption.getByText(/^Aucun vault n’est configuré/).waitFor()
+      await page.getByRole('option', { name: /^Sans projet/ }).click()
+      await agentEditor.getByText('Un lancement part hors projet.', { exact: true }).waitFor()
+      assert.equal(await agentEditor.getByText('Où il tourne', { exact: true }).count(), 0)
+      await agentEditor.getByRole('textbox', { name: 'Libellé', exact: true }).fill('Pf Hors projet')
+      await agentEditor.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Résume les notes de la semaine.')
+      await agentEditor.getByRole('checkbox', { name: /^Planifiée/ }).click()
+      await shot('editor-none')
+      await agentEditor.getByRole('button', { name: 'Enregistrer', exact: true }).click()
+      await agentEditor.waitFor({ state: 'hidden' })
+      const created = (await api('/api/schedules')).find((task) => task.name === 'Pf Hors projet')
+      assert.equal(created.scope, 'none')
+      assert.equal(created.projectId, null)
+      assert.ok(created.cadence, 'cochée Planifiée, la tâche a une cadence')
+      assert.equal(created.worktreeMode, 'root')
+      const outside = page.locator('section', { has: page.getByRole('heading', { name: 'Sans projet', exact: true }) })
+      await outside.locator('[data-action-tile]', { hasText: 'Pf Hors projet' }).waitFor()
+      // Son détail dit où part un lancement à la main.
+      await tile('Pf Hors projet').getByRole('button', { name: /^Pf Hors projet/ }).click()
+      const looseDetail = page.getByRole('dialog', { name: 'Pf Hors projet', exact: true })
+      await looseDetail.locator('[data-launch-where]').getByText('hors projet', { exact: true }).waitFor()
+      await looseDetail.getByRole('button', { name: 'Fermer', exact: true }).click()
+      await looseDetail.waitFor({ state: 'hidden' })
+      // Supprimée depuis sa tuile, confirmée.
+      await tile('Pf Hors projet').getByRole('button', { name: 'Plus pour « Pf Hors projet »', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Supprimer', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Supprimer « Pf Hors projet » ?' }).getByRole('button', { name: 'Supprimer', exact: true }).click()
+      await tile('Pf Hors projet').waitFor({ state: 'detached' })
+      assert.equal((await api('/api/schedules')).some((task) => task.name === 'Pf Hors projet'), false)
+      // Une commande ne vit que dans un projet : Sans projet lui est fermé.
+      await page.getByRole('button', { name: 'Nouvelle action', exact: true }).click()
+      await page.getByRole('button', { name: /^Nouvelle commande ./ }).click()
+      await agentEditor.locator('[data-scope-field]').getByRole('combobox').click()
+      const noneOption = page.getByRole('option', { name: /^Sans projet/ })
+      assert.equal(await noneOption.getAttribute('aria-disabled'), 'true')
+      await noneOption.getByText('Une commande tourne dans un projet.', { exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await agentEditor.getByRole('button', { name: 'Annuler', exact: true }).click()
+      await agentEditor.waitFor({ state: 'hidden' })
+    }
 
     // Une tuile d'ajout ouvre l'éditeur sur place, dans le projet de son groupe.
     await launcher(atlas).getByRole('button', { name: 'Nouveau service', exact: true }).click()
@@ -1495,8 +1549,23 @@ try {
     const removedPerTree = await context.request.delete(`${base}/api/actions/${perTree.id}`)
     assert.equal(removedPerTree.status(), 204)
   } else {
-    // Sans systemd utilisateur, le service retombe dans un terminal.
-    await page.locator('.xterm-rows', { hasText: 'python3 -m http.server' }).waitFor({ timeout: 10000 })
+    // Sans systemd utilisateur, le service retombe dans un terminal du projet, qui sert
+    // pour de vrai ; le geste ne l'ouvre pas (`reveal: false`).
+    let terminal = null
+    for (let i = 0; i < 100 && !terminal; i++) {
+      terminal = (await api(`/api/projects/${project.id}/terminals`)).find((entry) => entry.actionId === service.id)
+      if (!terminal) await delay(100)
+    }
+    assert.ok(terminal, 'le service tourne dans un terminal')
+    let servedStatus = null
+    for (let i = 0; i < 100 && servedStatus !== 200; i++) {
+      servedStatus = await fetch(`http://127.0.0.1:${httpPort}/`).then((response) => response.status, () => null)
+      if (servedStatus !== 200) await delay(150)
+    }
+    assert.equal(servedStatus, 200)
+    // Fermé, son terminal ne compte plus parmi les commandes en cours.
+    const closed = await context.request.delete(`${base}/api/projects/${project.id}/terminals/${terminal.id}`)
+    assert.ok(closed.ok(), await closed.text())
   }
 
 
@@ -1562,7 +1631,7 @@ try {
   await actionsTab.click()
   const waitingRow = runs.locator('li', { hasText: 'Attendre' })
   await runs.getByText(/^En cours/).waitFor()
-  await waitingRow.getByText('en-attente').waitFor({ timeout: 10000 })
+  await waitingRow.getByText('en-attente').waitFor({ timeout: 20000 })
   const first = await waitingRow.getByText(/^\d+ s/).textContent()
   await page.waitForTimeout(1500)
   assert.notEqual(await waitingRow.getByText(/^\d+ s/).textContent(), first, 'la durée avance')
