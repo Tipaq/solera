@@ -145,7 +145,9 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     if (!home) {
       refuse('confinement_account_required', agent, 'A confined session needs one of your Solera accounts, not the CLI login.')
     }
-    if (input.masking) masked.push(maskedAccount(agent, home, accountEnv))
+    // La clé passée par `accountEnv` se masque même si la bascule s'est éteinte depuis :
+    // elle n'entre jamais en clair dans le bac à sable.
+    if (input.masking || accountEnv[CODEX_API_KEY_VARIABLE]) masked.push(maskedAccount(agent, home, accountEnv))
     writable.push(home)
   }
   return {

@@ -228,6 +228,9 @@ test('portée de session : Claude et Codex masqués par leur passerelle, un comp
   const codex = sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: home, SOLERA_CODEX_API_KEY: 'sk-proj-cle' }, masking: true })
   assert.deepEqual(codex.masked, [codexMaskedCredential(sentinel)])
   assert.ok(codex.writable.includes(home))
+  // La clé passée, la bascule éteinte entre-temps : masquée quand même, jamais en clair.
+  const toggled = sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: home, SOLERA_CODEX_API_KEY: 'sk-proj-cle' } })
+  assert.deepEqual(toggled.masked, [codexMaskedCredential(sentinel)])
 
   const refused = (code: string) => (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === code
   // Sans clé : un compte ChatGPT, dont le jeton se rafraîchit.
