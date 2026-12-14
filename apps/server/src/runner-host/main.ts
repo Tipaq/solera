@@ -1,10 +1,9 @@
-import { mkdirSync } from 'node:fs'
 import { hostEnvironment } from '../environments/host.js'
 import { CURRENT_VERSION } from '../update/version.js'
 import type { RunnerHostBoot } from '../runner-hosts/launcher.js'
 import { RunnerHost } from './host.js'
 import { createRunner } from './runners.js'
-import { MemorySpool } from './spool.js'
+import { openSpool } from './spool.js'
 
 /**
  * Le process d'un hôte de runner (ADR 0006), lancé détaché par le serveur. Il lit sa
@@ -20,17 +19,18 @@ async function readBoot(): Promise<RunnerHostBoot> {
 const log = (line: string) => process.stdout.write(`${new Date().toISOString()} [runner-host ${process.pid}] ${line}\n`)
 
 const boot = await readBoot()
-mkdirSync(boot.spoolDir, { recursive: true })
+const spool = openSpool(boot.spoolDir)
 const host = new RunnerHost({
   url: boot.url,
   token: boot.token,
   version: CURRENT_VERSION,
   environment: hostEnvironment,
   createRunner,
-  spool: new MemorySpool(),
+  spool,
   log,
   onExit: (reason) => {
     log(`fin : ${reason}`)
+    spool.close()
     process.exit(0)
   },
 })
@@ -38,7 +38,10 @@ const host = new RunnerHost({
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     log(`${signal} reçu, arrêt des runners`)
-    void host.close(signal).finally(() => process.exit(0))
+    void host.close(signal).finally(() => {
+      spool.close()
+      process.exit(0)
+    })
   })
 }
 

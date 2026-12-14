@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
+import { eq } from 'drizzle-orm'
+import { runnerHostConversations, runnerHosts, writeTransaction, type Db } from '@solera/db'
 import {
   RUNNER_CLOSE,
   RUNNER_CONNECT_PATH,
@@ -9,6 +11,7 @@ import {
   RUNNER_TOKEN_PREFIX,
   runnerHostMessageSchema,
   type RunnerCall,
+  type RunnerEvent,
   type RunnerHostMessage,
   type RunnerServerMessage,
 } from '@solera/protocol'
@@ -19,6 +22,9 @@ import type { RunnerHostLauncher } from './launcher.js'
 import { RemoteRunner, type RunnerHostChannel } from './remote-runner.js'
 
 export interface RunnerHostsOptions {
+  db: Db
+  /** Le journal, vidé de ses fragments en tampon avant d'acquitter : voir `commit`. */
+  journal: { flush(conversationId?: string): void }
   /** L'adresse de connexion telle que l'hôte la joint, `ws://…/api/v1/runners/connect`. */
   connectUrl: () => string
   launch: RunnerHostLauncher
@@ -28,6 +34,8 @@ export interface RunnerHostsOptions {
   connectTimeoutMs?: number
   /** Le temps laissé à un hôte coupé pour revenir, avant de tenir ses runners pour morts. */
   lostAfterMs?: number
+  /** Le délai pendant lequel les événements reçus s'accumulent avant d'être écrits ensemble. */
+  commitDelayMs?: number
   log?: (line: string) => void
 }
 
@@ -38,7 +46,7 @@ interface Pending {
 }
 
 /** La connexion d'un hôte, le temps qu'elle dure. */
-class HostLink implements RunnerHostChannel {
+class HostLink {
   private readonly pending = new Map<number, Pending>()
   private nextId = 1
 
@@ -83,14 +91,24 @@ function hostLost(): HttpError {
   return new HttpError(503, 'runner_host_lost', 'The runner host of this session disconnected.')
 }
 
+/** Un événement reçu, en attente d'être écrit avec les suivants. */
+interface Inbound {
+  seq: number
+  conversationId: string
+  event: RunnerEvent
+}
+
 /** Un hôte de runner connu du serveur : son jeton, sa connexion, ce qui est au journal. */
 interface HostRecord {
   key: string
   tokenHash: string
   link: HostLink | null
-  /** La dernière séquence de l'hôte écrite au journal. */
+  /** La dernière séquence de l'hôte écrite au journal, gardée aussi en base. */
   ackedSeq: number
-  /** Conversations confiées à l'hôte. */
+  /** Les événements reçus et pas encore écrits. */
+  inbox: Inbound[]
+  commitTimer: NodeJS.Timeout | null
+  /** Conversations confiées à l'hôte, gardées aussi en base. */
   conversations: Set<string>
   /**
    * Conversations arrêtées : un événement tardif de leur runner, écrit pendant son
@@ -115,7 +133,22 @@ export class RunnerHosts {
   private readonly hosts = new Map<string, HostRecord>()
   private readonly remotes = new Map<string, { runner: RemoteRunner; host: HostRecord }>()
 
+  private closed = false
+
   constructor(private readonly options: RunnerHostsOptions) {}
+
+  /**
+   * À l'arrêt du serveur : écrit ce qui a été reçu, puis ne touche plus à rien. Les
+   * hôtes, eux, continuent : ils reviendront vers le serveur suivant.
+   */
+  close(): void {
+    for (const host of this.hosts.values()) {
+      this.commit(host)
+      if (host.lostTimer) clearTimeout(host.lostTimer)
+      host.lostTimer = null
+    }
+    this.closed = true
+  }
 
   /**
    * Un runner qui tournera dans l'hôte `key`, lancé s'il n'est pas déjà connecté. Le
@@ -123,8 +156,14 @@ export class RunnerHosts {
    */
   async createRunner(key: string, ctx: RunnerContext, steersImagesByPath: boolean): Promise<RemoteRunner> {
     const host = await this.connectedHost(key)
-    const channel: RunnerHostChannel = {
-      // La connexion du moment, relue à chaque appel : un hôte reconnecté en a une neuve.
+    const runner = new RemoteRunner(ctx, this.channel(host), steersImagesByPath)
+    this.adopt(host, runner)
+    return runner
+  }
+
+  /** Ce par quoi un runner joint son hôte : la connexion du moment, relue à chaque appel. */
+  private channel(host: HostRecord): RunnerHostChannel {
+    return {
       call: (conversationId, call) => {
         if (!host.link) return Promise.reject(hostLost())
         return host.link.call(conversationId, call).finally(() => {
@@ -132,10 +171,18 @@ export class RunnerHosts {
         })
       },
     }
-    const runner = new RemoteRunner(ctx, channel, steersImagesByPath)
-    host.conversations.add(ctx.conversationId)
-    this.remotes.set(ctx.conversationId, { runner, host })
-    return runner
+  }
+
+  private adopt(host: HostRecord, runner: RemoteRunner): void {
+    const conversationId = runner.conversationId
+    host.conversations.add(conversationId)
+    host.released.delete(conversationId)
+    this.remotes.set(conversationId, { runner, host })
+    this.options.db
+      .insert(runnerHostConversations)
+      .values({ conversationId, hostKey: host.key })
+      .onConflictDoUpdate({ target: runnerHostConversations.conversationId, set: { hostKey: host.key } })
+      .run()
   }
 
   private forget(conversationId: string): void {
@@ -144,6 +191,7 @@ export class RunnerHosts {
     this.remotes.delete(conversationId)
     remote.host.conversations.delete(conversationId)
     remote.host.released.add(conversationId)
+    this.options.db.delete(runnerHostConversations).where(eq(runnerHostConversations.conversationId, conversationId)).run()
   }
 
   private async connectedHost(key: string): Promise<HostRecord> {
@@ -171,26 +219,42 @@ export class RunnerHosts {
     return host
   }
 
-  /** Lance un hôte neuf, avec un jeton à lui. */
-  private launch(key: string): HostRecord {
-    const token = `${RUNNER_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-    const host: HostRecord = {
+  private record(key: string, tokenHash: string, ackedSeq: number): HostRecord {
+    return {
       key,
-      tokenHash: hashToken(token),
+      tokenHash,
       link: null,
-      ackedSeq: 0,
+      ackedSeq,
+      inbox: [],
+      commitTimer: null,
       conversations: new Set(),
       released: new Set(),
       lostTimer: null,
       waiters: [],
     }
+  }
+
+  /**
+   * Lance un hôte neuf, avec un jeton à lui. Il remplace en base le précédent de la même
+   * clé, et avec lui les conversations qu'on lui avait confiées : on n'en lance un que
+   * quand l'ancien n'est plus là.
+   */
+  private launch(key: string): HostRecord {
+    const token = `${RUNNER_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+    const host = this.record(key, hashToken(token), 0)
     this.hosts.set(key, host)
-    this.options.launch(key, {
+    const db = this.options.db
+    writeTransaction(db, (tx) => {
+      tx.delete(runnerHosts).where(eq(runnerHosts.key, key)).run()
+      tx.insert(runnerHosts).values({ key, tokenHash: host.tokenHash, ackedSeq: 0, createdAt: Date.now() }).run()
+    })
+    const pid = this.options.launch(key, {
       url: this.options.connectUrl(),
       token,
       spoolDir: this.options.spoolDir,
       orphanMs: this.options.orphanMs,
     })
+    if (pid !== undefined) db.update(runnerHosts).set({ pid }).where(eq(runnerHosts.key, key)).run()
     return host
   }
 
@@ -206,13 +270,18 @@ export class RunnerHosts {
     })
   }
 
+  /** L'hôte de ce jeton, connu en mémoire ou en base (un serveur redémarré). */
   private authenticate(header: string | undefined): HostRecord | null {
     const match = /^Bearer\s+(\S+)$/i.exec(header ?? '')
     const secret = match?.[1]
     if (!secret?.startsWith(RUNNER_TOKEN_PREFIX)) return null
     const hash = hashToken(secret)
     for (const host of this.hosts.values()) if (host.tokenHash === hash) return host
-    return null
+    const row = this.options.db.select().from(runnerHosts).where(eq(runnerHosts.tokenHash, hash)).get()
+    if (!row) return null
+    const host = this.record(row.key, row.tokenHash, row.ackedSeq)
+    this.hosts.set(row.key, host)
+    return host
   }
 
   private attach(host: HostRecord, socket: WebSocket): void {
@@ -244,8 +313,10 @@ export class RunnerHosts {
         // Un hôte qui revient remplace sa connexion précédente, peut-être morte sans
         // que TCP l'ait encore dit.
         if (host.link && host.link !== link) {
-          host.link.fail()
-          host.link.socket.close(RUNNER_CLOSE.replaced, 'replaced by a new connection')
+          const previous = host.link
+          this.commit(host)
+          previous.fail()
+          previous.socket.close(RUNNER_CLOSE.replaced, 'replaced by a new connection')
         }
         host.link = link
         if (host.lostTimer) clearTimeout(host.lostTimer)
@@ -262,38 +333,91 @@ export class RunnerHosts {
         case 'hello':
           return reject('hello twice')
         case 'result':
+          // Ce que le runner a écrit avant de répondre est au journal avant que
+          // l'appelant reprenne la main : la même promesse qu'un runner dans le serveur.
+          this.commit(host)
           link.settle(message)
           return
         case 'event': {
-          if (message.seq <= host.ackedSeq) {
-            // Déjà au journal : l'acquittement s'était perdu.
-            link.send({ t: 'ack', seq: host.ackedSeq })
+          const last = host.inbox.at(-1)?.seq ?? host.ackedSeq
+          if (message.seq <= last) {
+            // Déjà reçu : l'acquittement s'était perdu.
+            if (message.seq <= host.ackedSeq) link.send({ t: 'ack', seq: host.ackedSeq })
             return
           }
-          const remote = this.remotes.get(message.conversationId)
-          if (!remote && host.released.has(message.conversationId)) {
-            host.ackedSeq = message.seq
-            link.send({ t: 'ack', seq: message.seq })
-            return
-          }
-          if (!remote || remote.host !== host) {
+          const owned = this.remotes.get(message.conversationId)?.host === host
+          if (!owned && !host.released.has(message.conversationId)) {
             return reject(`event for a conversation this host does not hold (${message.conversationId})`)
           }
-          remote.runner.apply(message.event)
-          host.ackedSeq = message.seq
-          link.send({ t: 'ack', seq: message.seq })
+          host.inbox.push({ seq: message.seq, conversationId: message.conversationId, event: message.event })
+          this.scheduleCommit(host)
           return
         }
       }
     })
 
     socket.on('close', () => {
+      if (host.link !== link || this.closed) return
+      // Ce qui a été reçu est bon : écrit avant de rendre la main.
+      this.commit(host)
       link.fail()
-      if (host.link !== link) return
       host.link = null
       host.lostTimer = setTimeout(() => this.lose(host), this.options.lostAfterMs ?? 30_000)
       host.lostTimer.unref()
     })
+  }
+
+  private scheduleCommit(host: HostRecord): void {
+    if (host.inbox.length >= 256) {
+      this.commit(host)
+      return
+    }
+    if (host.commitTimer) return
+    host.commitTimer = setTimeout(() => this.commit(host), this.options.commitDelayMs ?? 20)
+  }
+
+  /**
+   * Écrit les événements reçus et retient la dernière séquence **dans la même
+   * transaction**, puis acquitte : un événement est au journal une seule fois, même si
+   * le serveur tombe entre l'écriture et l'acquittement (l'hôte le renverra, et il sera
+   * reconnu sous la séquence retenue).
+   *
+   * Les fragments de flux que le journal retient en tampon sont vidés dedans : un
+   * acquittement ne doit jamais devancer l'écriture. Les écritures du journal sont
+   * elles-mêmes des transactions, imbriquées ici en points de sauvegarde.
+   *
+   * Ce qui n'est pas en base (la diffusion aux onglets ouverts, les notifications) part
+   * dans la transaction : une transaction qui échoue, et l'hôte coupé renverra tout, le
+   * rejouerait. C'est le prix d'une écriture unique au journal.
+   */
+  private commit(host: HostRecord): void {
+    if (host.commitTimer) clearTimeout(host.commitTimer)
+    host.commitTimer = null
+    if (this.closed) return
+    const batch = host.inbox.splice(0)
+    if (batch.length === 0) return
+    const last = (batch.at(-1) as Inbound).seq
+    try {
+      writeTransaction(this.options.db, (tx) => {
+        const touched = new Set<string>()
+        for (const inbound of batch) {
+          const remote = this.remotes.get(inbound.conversationId)
+          if (remote?.host === host) {
+            remote.runner.apply(inbound.event)
+            touched.add(inbound.conversationId)
+          }
+        }
+        for (const conversationId of touched) this.options.journal.flush(conversationId)
+        tx.update(runnerHosts).set({ ackedSeq: last }).where(eq(runnerHosts.key, host.key)).run()
+      })
+    } catch (err) {
+      // Rien n'est acquitté : coupé, l'hôte renverra le lot à sa reconnexion.
+      this.options.log?.(`écriture des événements de ${host.key} impossible : ${errorMessage(err)}`)
+      host.link?.socket.close(1011, 'journal write failed')
+      return
+    }
+    host.ackedSeq = last
+    host.link?.send({ t: 'ack', seq: last })
   }
 
   /** L'hôte n'est pas revenu : ses runners sont morts, le prochain envoi en lancera un autre. */

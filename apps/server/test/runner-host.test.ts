@@ -14,6 +14,8 @@ import {
   type ConversationStatus,
   type SoleraEvent,
 } from '@solera/protocol'
+import { fileURLToPath } from 'node:url'
+import { conversations, openDatabase, runMigrations, runnerHostConversations, runnerHosts, users, type Db } from '@solera/db'
 import type { AgentRunner, PermissionDecision, RunnerContext } from '../src/agents/types.js'
 import { hostEnvironment } from '../src/environments/host.js'
 import { HttpError } from '../src/http/errors.js'
@@ -132,7 +134,25 @@ function serverContext(conversationId: string) {
   return { ctx, seen }
 }
 
-async function harness(t: TestContext, options: { protocol?: number; lostAfterMs?: number; factory?: RunnerFactory } = {}) {
+/** Une base migrée, avec les conversations que les tests confient à l'hôte. */
+async function database(t: TestContext): Promise<{ db: Db; dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-runner-host-'))
+  const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
+  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+  t.after(async () => {
+    sqlite.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
+  for (const id of ['conv-1', 'conv-2', 'a', 'b']) {
+    db.insert(conversations)
+      .values({ id, projectId: null, userId: 'owner', title: 'Session', agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 })
+      .run()
+  }
+  return { db, dir }
+}
+
+async function harness(t: TestContext, options: { protocol?: number; lostAfterMs?: number; factory?: RunnerFactory; db?: Db } = {}) {
   const app = Fastify()
   await app.register(websocket)
   const runners: FakeRunner[] = []
@@ -146,7 +166,11 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
   const hostsStarted: RunnerHost[] = []
   const exits: string[] = []
   let url = ''
+  const { db } = options.db ? { db: options.db } : await database(t)
+  const flushes: (string | undefined)[] = []
   const hosts = new RunnerHosts({
+    db,
+    journal: { flush: (conversationId) => void flushes.push(conversationId) },
     connectUrl: () => url,
     spoolDir: '/unused',
     orphanMs: 60_000,
@@ -180,10 +204,11 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
   if (!address || typeof address === 'string') throw new Error('no address')
   url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
   t.after(async () => {
+    hosts.close()
     for (const host of hostsStarted) await host.close()
     await app.close()
   })
-  return { app, hosts, runners, hostsStarted, exits, url }
+  return { app, hosts, runners, hostsStarted, exits, url, db, flushes }
 }
 
 async function until(predicate: () => boolean, what: string, timeoutMs = 2_000) {
@@ -344,16 +369,17 @@ test('un hôte qui ne revient pas emporte ses runners, et le suivant est relanc�
 })
 
 test('le vrai process de l’hôte démarre détaché, lit son jeton sur stdin et se connecte', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'solera-runner-host-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { db, dir } = await database(t)
   const app = Fastify()
   await app.register(websocket)
   let url = ''
   let pid: number | undefined
   const launch = detachedLauncher(dir)
   const hosts = new RunnerHosts({
+    db,
+    journal: { flush: () => undefined },
     connectUrl: () => url,
-    spoolDir: dir,
+    spoolDir: join(dir, 'spool'),
     orphanMs: 60_000,
     connectTimeoutMs: 20_000,
     launch: (key, boot) => (pid = launch(key, boot)),
@@ -364,6 +390,7 @@ test('le vrai process de l’hôte démarre détaché, lit son jeton sur stdin e
   if (!address || typeof address === 'string') throw new Error('no address')
   url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
   t.after(async () => {
+    hosts.close()
     if (pid) process.kill(pid, 'SIGTERM')
     await app.close()
   })
@@ -382,4 +409,33 @@ test('le vrai process de l’hôte démarre détaché, lit son jeton sur stdin e
   const log = await readFile(join(dir, 'machine.log'), 'utf8')
   assert.match(log, /démarrage, serveur ws:/)
   assert.doesNotMatch(log, /solera_runner_/, 'le jeton ne doit pas finir dans le log')
+})
+
+test('le journal est vidé avant l’acquittement, et la séquence retenue en base', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  await runner.send('un', [], [], [])
+  await until(() => seen.events.length === 1, 'événement')
+  await until(() => h.flushes.includes('conv-1'), 'journal vidé')
+  const row = h.db.select().from(runnerHosts).get()
+  assert.ok(row && row.ackedSeq >= 4, `séquence retenue : ${row?.ackedSeq}`)
+  assert.deepEqual(h.db.select().from(runnerHostConversations).all(), [{ conversationId: 'conv-1', hostKey: 'machine' }])
+  await runner.stop()
+  assert.deepEqual(h.db.select().from(runnerHostConversations).all(), [])
+})
+
+test('un hôte reconnu par sa séquence en base n’écrit pas deux fois ce qui était acquitté', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  await until(() => (h.db.select().from(runnerHosts).get()?.ackedSeq ?? 0) >= 2, 'acquitté')
+  // L'hôte renvoie un événement déjà acquitté, comme après un acquittement perdu.
+  const host = h.hostsStarted[0] as unknown as { send(message: unknown): void; connected: boolean }
+  host.send({ t: 'event', seq: 1, conversationId: 'conv-1', event: { kind: 'status', status: 'running' } })
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  assert.deepEqual(seen.statuses, ['idle'])
+  assert.equal(host.connected, true)
 })

@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { openDatabase, projects } from '@solera/db'
 import { UNKNOWN_AUTH } from './agents/auth.js'
@@ -113,9 +114,11 @@ async function main(): Promise<void> {
   // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
   if (config.runners.host) {
     sessions.runnerHosts = new RunnerHosts({
+      db,
+      journal: log,
       connectUrl: () => runnerConnectUrl(soleraUrlForAgents(config.server)),
       launch: detachedLauncher(config.paths.runnerHosts),
-      spoolDir: config.paths.runnerHosts,
+      spoolDir: join(config.paths.runnerHosts, 'spool'),
       orphanMs: config.runners.orphanHours * 3_600_000,
       log: (line) => console.info(`[runner-hosts] ${line}`),
     })
