@@ -659,6 +659,13 @@
       "when": 1797269188952,
       "tag": "0097_services_confines_retires",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1797272948448,
+      "tag": "0098_approbation_des_pushs_de_ci",
+      "breakpoints": true
     }
   ]
 }

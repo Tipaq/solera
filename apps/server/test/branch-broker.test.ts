@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cardReviews, cards, conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
+import { eq } from 'drizzle-orm'
+import { agentRequests, cardReviews, cards, pushApprovals, conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
 import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
-import { BranchBroker } from '../src/reviews/branch-broker.js'
+import type { Config } from '../src/config.js'
+import { Decisions } from '../src/decisions/decisions.js'
+import { EventLog } from '../src/events/event-log.js'
+import { BranchBroker, CI_PUSH_OPTIONS } from '../src/reviews/branch-broker.js'
 import { ForgeError, type Forge } from '../src/reviews/forge.js'
 import { Refusal } from '../src/sessions/refusal.js'
 
@@ -94,7 +99,8 @@ async function harness(t: TestContext, { parent = false }: { parent?: boolean } 
       return { number: 42, url: 'https://github.com/t/nimbus/pull/42' }
     },
   }
-  const broker = new BranchBroker(db, forge)
+  const decisions = new Decisions({ db, config: { mcp: { decisions: true } } as unknown as Config }, new EventLog(db), new EventEmitter(), { dispatch: async () => {} })
+  const broker = new BranchBroker(db, forge, undefined, () => decisions)
   const project = db.select().from(projects).get()!
   const session = (id: string) => db.select().from(conversations).all().find((row) => row.id === id)!
   const push = (id = 'author', payload: Record<string, unknown> = {}) => broker.push(session(id), project, payload)
@@ -106,7 +112,7 @@ async function harness(t: TestContext, { parent = false }: { parent?: boolean } 
       return null
     }
   }
-  return { db, dir, repo, origin, tree, commit, push, open, opened, remote }
+  return { db, dir, repo, origin, tree, commit, push, open, opened, remote, decisions }
 }
 
 test('broker : pousse la branche de l’arbre de la session, et le suivi local avec', async (t) => {
@@ -244,4 +250,74 @@ test('broker : la branche par défaut se lit sur la forge, pas dans origin/HEAD'
   git(tree, 'checkout', '-q', '-b', 'develop', '--no-track', 'origin/develop')
   await commit('sur develop\n')
   await assert.rejects(push(), /branche par défaut du dépôt/)
+})
+
+/** Un commit qui touche la CI de l'arbre. */
+async function touchWorkflow(tree: string, text: string): Promise<string> {
+  await mkdir(join(tree, '.github', 'workflows'), { recursive: true })
+  await writeFile(join(tree, '.github', 'workflows', 'ci.yml'), text)
+  git(tree, 'add', '.')
+  git(tree, 'commit', '-qm', 'ci')
+  return git(tree, 'rev-parse', 'HEAD')
+}
+
+test('broker : un push qui touche la CI attend l’accord, lié au commit exact', async (t) => {
+  const { db, tree, commit, push, remote, decisions } = await harness(t)
+  await commit('deux\n')
+  await push()
+  const before = remote(BRANCH)
+  const head = await touchWorkflow(tree, 'on: push\n')
+
+  assert.match(await push(), /Rien n'est poussé.*`\.github\/workflows\/ci\.yml`.*l'accord de l'utilisateur/s)
+  assert.equal(remote(BRANCH), before, 'rien n’est parti')
+  const approval = db.select().from(pushApprovals).get()!
+  assert.equal(approval.headSha, head)
+  const decision = db.select().from(agentRequests).where(eq(agentRequests.id, approval.decisionId)).get()!
+  assert.equal(decision.kind, 'request_decision')
+  assert.match(decision.payload, /on: push/, 'la décision montre le diff de la CI')
+  assert.match(await push(), /attend toujours/)
+  assert.equal(db.select().from(pushApprovals).all().length, 1, 'une seule demande par commit')
+
+  await decisions.answer('owner', approval.decisionId, { option: CI_PUSH_OPTIONS.push, text: '' })
+  assert.match(await push(), /poussée/)
+  assert.equal(remote(BRANCH), head)
+
+  // Un nouveau commit de CI redemande ; un commit sans CI part seul.
+  await touchWorkflow(tree, 'on: pull_request\n')
+  assert.match(await push(), /Rien n'est poussé/)
+  assert.equal(db.select().from(pushApprovals).all().length, 2)
+})
+
+test('broker : un refus tient pour ce commit, et la décision de l’agent ne vaut pas accord', async (t) => {
+  const { db, tree, push, remote, decisions } = await harness(t)
+  await touchWorkflow(tree, 'on: push\n')
+  await push()
+  const approval = db.select().from(pushApprovals).get()!
+  await decisions.answer('owner', approval.decisionId, { option: CI_PUSH_OPTIONS.refuse, text: '' })
+  await assert.rejects(push(), /n'a pas accordé ce push/)
+  assert.equal(remote(BRANCH), null)
+
+  // Une décision « Pousser » que l'agent aurait déposée lui-même n'est liée à aucun commit.
+  db.insert(agentRequests)
+    .values({
+      id: 'forged', projectId: 'project', conversationId: 'author', kind: 'request_decision', createdAt: 1, resolvedAt: 2,
+      payload: JSON.stringify({ question: 'Pousser ?', options: [CI_PUSH_OPTIONS.push] }),
+      answer: JSON.stringify({ by: 'user', option: CI_PUSH_OPTIONS.push }),
+    })
+    .run()
+  await assert.rejects(push(), /n'a pas accordé ce push/)
+})
+
+test('broker : une CI déjà sur la forge ne redemande rien', async (t) => {
+  const { repo, tree, commit, push, remote } = await harness(t)
+  // La CI est sur main ; la branche de la session n'y touche pas.
+  await mkdir(join(repo, '.github', 'workflows'), { recursive: true })
+  await writeFile(join(repo, '.github', 'workflows', 'ci.yml'), 'on: push\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'ci sur main')
+  git(repo, 'push', '-q', 'origin', 'main')
+  git(tree, 'merge', '-q', '--ff-only', 'main')
+  const head = await commit('deux\n')
+  assert.match(await push(), /poussée/)
+  assert.equal(remote(BRANCH), head)
 })

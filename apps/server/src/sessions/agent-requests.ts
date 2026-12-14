@@ -383,7 +383,10 @@ export class AgentRequests {
     },
   ) {
     this.closure = review?.closure
-    this.broker = review ? new BranchBroker(ctx.db, review.forge, review.token) : undefined
+    this.broker = review ? new BranchBroker(ctx.db, review.forge, review.token, () =>
+          // Lu à l'appel : seul un push de CI en a besoin.
+          ctx.config.mcp.decisions ? decisions : undefined,
+        ) : undefined
     this.parentPullRequests = review
       ? new ParentPullRequests(ctx, review.forge, review.token, review.notifications)
       : undefined

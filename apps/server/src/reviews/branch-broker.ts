@@ -1,6 +1,20 @@
+import { randomUUID } from 'node:crypto'
 import { and, eq, isNotNull, isNull } from 'drizzle-orm'
-import { cardReviews, cards, conversations, worktrees, type ConversationRow, type Db, type ProjectRow } from '@solera/db'
+import {
+  agentRequests,
+  cardReviews,
+  cards,
+  conversations,
+  pushApprovals,
+  worktrees,
+  type AgentRequestRow,
+  type ConversationRow,
+  type Db,
+  type ProjectRow,
+} from '@solera/db'
+import { MAX_DECISION_CONTEXT_CHARS } from '@solera/protocol'
 import { parentBranchFor } from '../cards/parent-branch.js'
+import type { Decisions } from '../decisions/decisions.js'
 import { GIT_NETWORK_TIMEOUT_MS, gitLine, gitMessage, gitOk, gitResult } from '../git/exec.js'
 import { Refusal } from '../sessions/refusal.js'
 import { errorMessage } from '../text.js'
@@ -25,9 +39,23 @@ import { reviewOf } from './reviews.js'
  * celle de `.git/config`, que la session confinée ne peut pas écrire, et les hooks sont
  * coupés, pour que rien de ce que l'agent a écrit ne s'exécute avec les identifiants du
  * serveur. Les objets sont communs aux worktrees : le commit de l'arbre y est.
+ *
+ * Un push qui touche la CI du dépôt (`CI_PATHS`) attend l'accord d'une personne (#658) :
+ * un workflow réécrit tournerait sur la forge avec les secrets du dépôt. L'accord est une
+ * décision déposée au nom de la session, liée au commit exact (`push_approvals`) ; un
+ * nouveau commit en redemande une. Les autres pushs partent directement.
  */
 
 type Requester = Pick<ConversationRow, 'id' | 'userId' | 'worktreeId' | 'cardId'>
+
+/** Ce qui définit la CI d'un dépôt GitHub : ses workflows et ses actions locales. */
+export const CI_PATHS = ['.github/workflows/', '.github/actions/']
+
+/** Les deux réponses de la décision ; seule la première fait partir le push. */
+export const CI_PUSH_OPTIONS = { push: 'Pousser', refuse: 'Ne pas pousser' } as const
+
+/** Ce que la décision montre du diff de la CI, sous le plafond de son contexte. */
+const CI_DIFF_CHARS = MAX_DECISION_CONTEXT_CHARS - 1500
 
 /** Ce que l'on passe à git pour que rien du dépôt ne s'exécute : hooks et fsmonitor. */
 const INERT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
@@ -49,17 +77,25 @@ export class BranchBroker {
     private readonly forge: Forge,
     /** Un jeton GitHub enregistré pour ce compte, passé à la forge s'il existe. */
     private readonly token?: (userId: string) => string | undefined,
+    /** Les décisions, où l'accord d'un push de CI se demande ; sans elles, il est refusé. */
+    private readonly decisions: () => Decisions | undefined = () => undefined,
   ) {}
 
   // --- push_branch -----------------------------------------------------------------
 
-  async push(requester: Requester, project: ProjectRow, payload: Record<string, unknown>): Promise<string> {
+  async push(requester: ConversationRow, project: ProjectRow, payload: Record<string, unknown>): Promise<string> {
     this.refuseReviewer(requester)
     const branch = await this.sessionBranch(requester, project, payload.branch)
     const repo = project.workspacePath
     this.refuseMerging(project, branch.name)
     if (!(await gitOk(repo, ['remote', 'get-url', 'origin']))) {
       throw new Refusal("Ce dépôt n'a pas de remote `origin` : il n'y a nulle part où pousser.")
+    }
+
+    const ci = await this.ciChanges(requester, project, branch)
+    if (ci) {
+      const waiting = this.ciApproval(requester, project, branch, ci)
+      if (waiting) return waiting
     }
 
     // Le commit nommé plutôt que la branche : c'est celui qu'on vient de lire dans l'arbre.
@@ -144,6 +180,121 @@ export class BranchBroker {
     ]
       .filter(Boolean)
       .join(' ')
+  }
+
+  // --- l'accord d'un push de CI (#658) ---------------------------------------------
+
+  /**
+   * Les fichiers de CI que ce push changerait sur la forge, avec leur diff ; null s'il
+   * n'en change aucun. La base est lue sur la forge, jamais dans une ref que l'agent
+   * écrit : la branche distante si elle existe, sinon celle que sa PR visera.
+   */
+  private async ciChanges(
+    requester: Requester,
+    project: ProjectRow,
+    branch: SessionBranch,
+  ): Promise<{ files: string[]; diff: string } | null> {
+    const repo = project.workspacePath
+    let target: string | null = branch.name
+    let base = await forgeHead(repo, branch.name)
+    if (!base) {
+      try {
+        target = (await parentBranchFor(this.db, project, requester.cardId)) ?? (await forgeDefaultBranch(repo))
+      } catch {
+        target = await forgeDefaultBranch(repo)
+      }
+      base = target ? await forgeHead(repo, target) : null
+    }
+    if (base && target && !(await gitOk(repo, ['cat-file', '-e', `${base}^{commit}`]))) {
+      // Un commit que le dépôt n'a pas encore : ramené par le serveur. Un sha ne se forge pas.
+      await gitOk(repo, ['fetch', '--quiet', 'origin', `refs/heads/${target}`], { timeout: GIT_NETWORK_TIMEOUT_MS })
+      if (!(await gitOk(repo, ['cat-file', '-e', `${base}^{commit}`]))) base = null
+    }
+
+    // Sans base lisible, toute la CI de l'arbre compte comme nouvelle : mieux vaut
+    // demander pour rien que laisser passer un workflow.
+    const listed = base
+      ? await gitResult(repo, ['diff', '--no-renames', '--name-only', '-z', `${base}...${branch.head}`, '--', ...CI_PATHS])
+      : await gitResult(repo, ['ls-tree', '-r', '-z', '--name-only', branch.head, '--', ...CI_PATHS])
+    if (listed.code !== 0) throw new Refusal(`Solera n'a pas pu lire ce que ce push change : ${gitMessage(listed)}`)
+    const files = listed.stdout.split('\0').filter(Boolean)
+    if (files.length === 0) return null
+    const shown = base
+      ? await gitResult(repo, ['diff', '--no-renames', '--no-color', `${base}...${branch.head}`, '--', ...CI_PATHS])
+      : { stdout: '' }
+    const diff = shown.stdout.length > CI_DIFF_CHARS ? `${shown.stdout.slice(0, CI_DIFF_CHARS)}\n… (tronqué)` : shown.stdout
+    return { files, diff }
+  }
+
+  /**
+   * L'accord pour ce commit : null s'il est donné et que le push peut partir, sinon le
+   * texte rendu à l'agent. La première fois, la décision est déposée.
+   */
+  private ciApproval(
+    requester: ConversationRow,
+    project: ProjectRow,
+    branch: SessionBranch,
+    ci: { files: string[]; diff: string },
+  ): string | null {
+    const asked = this.db
+      .select({ answer: agentRequests.answer, resolvedAt: agentRequests.resolvedAt })
+      .from(pushApprovals)
+      .innerJoin(agentRequests, eq(agentRequests.id, pushApprovals.decisionId))
+      .where(
+        and(
+          eq(pushApprovals.conversationId, requester.id),
+          eq(pushApprovals.branch, branch.name),
+          eq(pushApprovals.headSha, branch.head),
+        ),
+      )
+      .all()
+    const files = ci.files.map((file) => `\`${file}\``).join(', ')
+    for (const row of asked) {
+      if (row.resolvedAt === null) {
+        return `Rien n'est poussé : ce commit modifie la CI (${files}) et attend toujours l'accord de l'utilisateur. Termine ton tour ; sa réponse t'arrivera en message, et tu rappelleras push_branch.`
+      }
+      const answer = row.answer ? (JSON.parse(row.answer) as { option?: string; text?: string; by?: string }) : {}
+      if (answer.option === CI_PUSH_OPTIONS.push && answer.by === 'user') return null
+    }
+    if (asked.length > 0) {
+      throw new Refusal(
+        `L'utilisateur n'a pas accordé ce push, qui modifie la CI (${files}) : Solera ne le poussera pas à ${branch.head.slice(0, 8)}. Retire ces changements de ta branche, ou demande-lui ce qu'il veut.`,
+      )
+    }
+
+    const decisions = this.decisions()
+    if (!decisions) {
+      throw new Refusal(
+        `Ce push modifie la CI (${files}) et demande l'accord d'une personne, que cette instance ne sait pas recueillir : demande à l'utilisateur de pousser lui-même.`,
+      )
+    }
+    const id = randomUUID()
+    const payload = {
+      question: `Pousser \`${branch.name}\` à ${branch.head.slice(0, 8)} ? Ce push modifie la CI du dépôt.`,
+      context: [
+        `La session « ${requester.title} » demande à Solera de pousser \`${branch.name}\` (commit \`${branch.head}\`). Il change ${files} : sur la forge, ces workflows tourneront avec les secrets du dépôt.`,
+        '',
+        ci.diff ? ['```diff', ci.diff.trimEnd(), '```'].join('\n') : '',
+      ].join('\n'),
+      options: [CI_PUSH_OPTIONS.push, CI_PUSH_OPTIONS.refuse],
+    }
+    const now = Date.now()
+    this.db
+      .insert(agentRequests)
+      .values({ id, projectId: project.id, conversationId: requester.id, kind: 'request_decision', payload: JSON.stringify(payload), createdAt: now })
+      .run()
+    const request = this.db.select().from(agentRequests).where(eq(agentRequests.id, id)).get() as AgentRequestRow
+    let deposit
+    try {
+      deposit = decisions.request(request, requester, project, payload)
+    } catch (err) {
+      this.db.delete(agentRequests).where(eq(agentRequests.id, id)).run()
+      throw err
+    }
+    this.db.update(agentRequests).set({ settledAt: Date.now(), result: deposit.text, isError: false }).where(eq(agentRequests.id, id)).run()
+    this.db.insert(pushApprovals).values({ decisionId: id, projectId: project.id, conversationId: requester.id, branch: branch.name, headSha: branch.head, createdAt: now }).run()
+    deposit.announce()
+    return `Rien n'est poussé : ce commit modifie la CI (${files}), et Solera demande l'accord de l'utilisateur avant de le pousser. Termine ton tour ; sa réponse t'arrivera en message, et tu rappelleras push_branch.`
   }
 
   // --- la branche de la session ----------------------------------------------------
@@ -254,6 +405,13 @@ async function forgeDefaultBranch(repo: string): Promise<string | null> {
   const answer = await gitResult(repo, ['ls-remote', '--symref', 'origin', 'HEAD'], { timeout: GIT_NETWORK_TIMEOUT_MS })
   if (answer.code !== 0) return null
   return /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(answer.stdout)?.[1] ?? null
+}
+
+/** Le commit d'une branche sur la forge ; null si elle n'y est pas, ou sans réponse. */
+async function forgeHead(repo: string, branch: string): Promise<string | null> {
+  const answer = await gitResult(repo, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`], { timeout: GIT_NETWORK_TIMEOUT_MS })
+  if (answer.code !== 0) return null
+  return answer.stdout.trim().split(/\s/)[0] || null
 }
 
 function list(branches: Array<{ name: string }>): string {
