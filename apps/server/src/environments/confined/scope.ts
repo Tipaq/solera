@@ -3,7 +3,6 @@ import { dirname, join } from 'node:path'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type AgentKind } from '@solera/protocol'
 import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../../agents/claude/transcript.js'
 import { gitIdentityEnv } from '../../git/exec.js'
-import { containerPathOf } from '../devcontainer/paths.js'
 import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
@@ -98,10 +97,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     const configDir = dirname(dirname(transcripts))
     mkdirSync(transcripts, { recursive: true })
     writable.push(transcripts)
-    // Au nom du cwd que le CLI voit : sous Windows natif, le conteneur dit `/mnt/c/…`
-    // quand le dossier de l'hôte porte `C:\…` (#154). Ailleurs, c'est le même.
-    const seen = transcriptFolderName(containerPathOf(input.cwd) ?? input.cwd)
-    homeLinks.push({ path: join('.claude', 'projects', seen), target: transcripts })
+    homeLinks.push({ path: join('.claude', 'projects', transcriptFolderName(input.cwd)), target: transcripts })
     for (const name of CLAUDE_USER_FILES) {
       const path = join(configDir, name)
       if (!existsSync(path)) continue
