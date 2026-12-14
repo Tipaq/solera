@@ -1502,15 +1502,19 @@ export function applyEvent(
         // étape reprise, ou révélée tard, n'a pas commencé à cette date-là.
         startedAt: event.durationMs !== undefined ? ts - event.durationMs : (known?.startedAt ?? ts),
         ...((event.detail ?? known?.detail) !== undefined ? { detail: event.detail ?? known?.detail } : {}),
-        ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+        // En cours, la durée n'est que le temps passé au moment de l'événement : le rendu
+        // la compte lui-même depuis `startedAt`.
+        ...(event.status !== 'running' && event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         ...(event.status === 'running' && (event.line ?? known?.line) !== undefined ? { line: event.line ?? known?.line } : {}),
         ...(event.output !== undefined ? { output: event.output } : {}),
         ...(event.message !== undefined ? { message: event.message } : {}),
       }
       if (at === -1) steps.push(step)
       else steps[at] = step
-      // Une étape en échec arrête le démarrage ; il dure tant qu'une étape dure.
-      const status: StartupItem['status'] = steps.some((candidate) => candidate.status === 'failed')
+      // Une étape en échec arrête le démarrage, sauf après le lancement de l'agent (les
+      // services du pod, qu'il n'attend pas) : elle seule le dit. Il dure tant qu'une étape dure.
+      const launched = steps.some((candidate) => candidate.step === 'agent' && candidate.status === 'done')
+      const status: StartupItem['status'] = !launched && steps.some((candidate) => candidate.status === 'failed')
         ? 'failed'
         : steps.some((candidate) => candidate.status === 'running') ? 'running' : 'done'
       const item: StartupItem = { kind: 'startup', id: event.startupId, status, steps }

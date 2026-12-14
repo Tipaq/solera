@@ -218,3 +218,55 @@ test('une étape révélée tard compte son temps depuis son vrai début', async
   const state = applyEvent(emptyChatState(), 1, 50_000, events[0]!)
   assert.equal((state.items[0] as StartupItem).steps[0]!.startedAt, 47_000)
 })
+
+test('une étape en cours ne fige pas sa durée : le rendu la compte depuis son début', () => {
+  let state = applyEvent(emptyChatState(), 1, 10_000, {
+    type: 'environment.step', startupId: 's', scope: 'project', step: 'image', status: 'running', durationMs: 0,
+  })
+  state = applyEvent(state, 2, 14_000, {
+    type: 'environment.step', startupId: 's', scope: 'project', step: 'image', status: 'running', durationMs: 4_000, line: 'Pulling',
+  })
+  const running = (state.items[0] as StartupItem).steps[0]!
+  assert.equal(running.durationMs, undefined)
+  assert.equal(running.startedAt, 10_000)
+  state = applyEvent(state, 3, 19_000, {
+    type: 'environment.step', startupId: 's', scope: 'project', step: 'image', status: 'done', durationMs: 9_000,
+  })
+  assert.equal((state.items[0] as StartupItem).steps[0]!.durationMs, 9_000)
+})
+
+test('les services du pod se cochent après le lancement de l’agent, sans le retenir', () => {
+  const events: EnvironmentStepEvent[] = []
+  const time = clock()
+  let reported: unknown = null
+  const steps = new StartupSteps((event) => events.push(event), (timings, status) => (reported = { status, steps: timings.map((timing) => timing.step) }), time.now)
+  const log = steps.log('project')
+  log.step!('pod', 'created')
+  const services = log.background!('services')
+  time.advance(1_000)
+  log.step!('checks')
+  steps.enter('session', 'agent')
+  time.advance(1_000)
+  steps.ready()
+  // Le démarrage est fini, mais ses durées attendent les services.
+  assert.equal(reported, null)
+  time.advance(3_000)
+  services.failed('db exited with code 1')
+  assert.deepEqual(reported, { status: 'done', steps: ['pod', 'checks', 'agent', 'services'] })
+
+  let state = emptyChatState()
+  events.forEach((event, index) => (state = applyEvent(state, index + 1, 10_000 + index, event)))
+  const item = state.items[0] as StartupItem
+  // L'agent tourne : le démarrage a réussi, seule l'étape des services le dit en rouge.
+  assert.equal(item.status, 'done')
+  assert.deepEqual(
+    item.steps.map((step) => [step.step, step.status]),
+    [
+      ['pod', 'done'],
+      ['services', 'failed'],
+      ['checks', 'done'],
+      ['agent', 'done'],
+    ],
+  )
+  assert.equal(item.steps[1]!.durationMs, 5_000)
+})

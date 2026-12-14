@@ -9,6 +9,17 @@ import type { EnvironmentStep } from '@solera/protocol'
 export interface StartupLog {
   (line: string): void
   step?: (step: EnvironmentStep, detail?: string) => void
+  /**
+   * Une étape qui se poursuit à côté des autres, et au-delà du démarrage : les services
+   * du pod du projet, que la session n'attend pas. Elle se clôt par sa poignée.
+   */
+  background?: (step: EnvironmentStep) => BackgroundStep
+}
+
+/** La fin d'une étape qui se poursuit en arrière-plan. */
+export interface BackgroundStep {
+  done(): void
+  failed(message: string): void
 }
 
 /** Entre dans une étape, si le journal les suit. */
@@ -16,14 +27,25 @@ export function enterStep(log: StartupLog, step: EnvironmentStep, detail?: strin
   log.step?.(step, detail)
 }
 
+/** Une étape en arrière-plan, si le journal les suit ; sinon une poignée sans effet. */
+export function backgroundStep(log: StartupLog, step: EnvironmentStep): BackgroundStep {
+  return log.background?.(step) ?? { done: () => undefined, failed: () => undefined }
+}
+
+/** Un journal dont les lignes vont à `write`, et les étapes à `log`. */
+export function wrapLog(log: StartupLog, write: (line: string) => void): StartupLog {
+  const wrapped: StartupLog = (line) => write(line)
+  if (log.step) wrapped.step = log.step
+  if (log.background) wrapped.background = log.background
+  return wrapped
+}
+
 /** Un journal qui recopie chaque ligne par `write` avant de la passer à `log`, étapes comprises. */
 export function teeLog(log: StartupLog, write: (line: string) => void): StartupLog {
-  const tee: StartupLog = (line) => {
+  return wrapLog(log, (line) => {
     write(line)
     log(line)
-  }
-  if (log.step) tee.step = log.step
-  return tee
+  })
 }
 
 /** Un journal sans lecteur. */

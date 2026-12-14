@@ -23,7 +23,7 @@ import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
-import { enterStep, silentLog, type StartupLog } from '../startup-log.js'
+import { backgroundStep, enterStep, silentLog, type StartupLog } from '../startup-log.js'
 import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
@@ -594,10 +594,14 @@ export class PodEnvironments implements ProjectContainers {
     }
     const created = !existing
     const ready = await this.waitImage(name, log, devcontainer.prebuilt)
-    // Ses services démarrent avec lui : seul un pod qui vient d'être créé les attend.
+    // Ses services démarrent avec lui, sans que la session les attende : leur étape se
+    // coche à côté, au besoin après le lancement de l'agent (#743).
     if (created && (ready.spec?.containers ?? []).some((container) => container.name !== POD_CONTAINER)) {
-      enterStep(log, 'services')
-      await this.waitServices(name, log, false)
+      const services = backgroundStep(log, 'services')
+      void this.waitServices(name, log, false).then(
+        (trouble) => (trouble ? services.failed(trouble) : services.done()),
+        (err: unknown) => services.failed(kubeMessage(err)),
+      )
     }
     enterStep(log, 'checks')
     this.homes.set(project.id, mountedHomes(ready))
@@ -872,14 +876,15 @@ export class PodEnvironments implements ProjectContainers {
 
   /**
    * Attend que les services d'un pod tiennent : chaque service tourne depuis quelques
-   * secondes, ou, ponctuel, est sorti sans erreur. Passé le délai, la session démarre et
-   * le journal dit ceux qui démarrent encore.
+   * secondes, ou, ponctuel, est sorti sans erreur. Rend null quand ils tiennent, et
+   * sinon ce qui ne va pas, aussi dit au journal : passé le délai, ceux qui démarrent
+   * encore.
    *
    * `copy` : la copie d'une session confinée, que son pod ne redémarrera pas ; un service
-   * en panne la refuse. Ceux du pod du projet, partagés, ne refusent rien : la panne va
-   * au journal, comme avant qu'on les attende (#743).
+   * en panne la refuse. Ceux du pod du projet, partagés, ne refusent rien : la session ne
+   * les attend pas (#743).
    */
-  private async waitServices(name: string, log: StartupLog, copy: boolean): Promise<void> {
+  private async waitServices(name: string, log: StartupLog, copy: boolean): Promise<string | null> {
     const deadline = Date.now() + SERVICES_TIMEOUT_MS
     let pending: string[] = []
     while (Date.now() < deadline) {
@@ -888,8 +893,9 @@ export class PodEnvironments implements ProjectContainers {
       const trouble = servicesTrouble(pod) ?? stuckService(pod)
       if (trouble && copy) throw new ContainerRefusal('devcontainer_failed', `This session's copy of the docker-compose services cannot start: ${trouble}.`)
       if (trouble) {
-        log(`A docker-compose service of this pod cannot start: ${trouble}.`)
-        return
+        const message = `A docker-compose service of this pod cannot start: ${trouble}.`
+        log(message)
+        return message
       }
       const info = servicesInfoOf(pod)
       const statuses = new Map((pod.status?.containerStatuses ?? []).map((status) => [status.name, status]))
@@ -900,10 +906,12 @@ export class PodEnvironments implements ProjectContainers {
         const settled = (!Number.isNaN(startedAt) && Date.now() - startedAt >= SERVICES_SETTLE_MS) || (info[container.name]?.oneShot && state?.terminated?.exitCode === 0)
         return settled ? [] : [serviceName(pod, container.name)]
       })
-      if (pending.length === 0) return
+      if (pending.length === 0) return null
       await new Promise((resolve) => setTimeout(resolve, 1_000))
     }
-    log(`These docker-compose services are still starting: ${pending.join(', ')}.`)
+    const late = `These docker-compose services are still starting: ${pending.join(', ')}.`
+    log(late)
+    return late
   }
 
   /** Le shell de l'utilisateur, son environnement de connexion, et `remoteEnv` résolu dessus. */

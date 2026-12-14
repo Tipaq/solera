@@ -1,4 +1,4 @@
-import { enterStep, type StartupLog } from '../startup-log.js'
+import { enterStep, wrapLog, type StartupLog } from '../startup-log.js'
 
 /** Ce qu'une ligne de `devcontainer up` dit de l'étape où il est. */
 export type UpPhase =
@@ -49,7 +49,7 @@ export function upSteps(log: StartupLog, options: { image?: boolean } = {}): { l
   const leaveImage = () => {
     if (!image) enterStep(log, 'image', 'present')
   }
-  const watched: StartupLog = (line) => {
+  const watched = wrapLog(log, (line) => {
     const phase = upPhaseOf(line)
     if (phase?.step === 'image' && !started && image !== 'built') {
       image = phase.detail
@@ -64,8 +64,7 @@ export function upSteps(log: StartupLog, options: { image?: boolean } = {}): { l
       enterStep(log, 'lifecycle', lifecycle.join(', '))
     }
     log(line)
-  }
-  if (log.step) watched.step = log.step
+  })
   return {
     log: watched,
     finish: () => {

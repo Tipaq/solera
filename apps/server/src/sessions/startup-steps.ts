@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { EnvironmentStep, SoleraEvent } from '@solera/protocol'
-import type { StartupLog } from '../environments/startup-log.js'
+import type { BackgroundStep, StartupLog } from '../environments/startup-log.js'
 
 export type EnvironmentStepEvent = Extract<SoleraEvent, { type: 'environment.step' }>
 type Scope = EnvironmentStepEvent['scope']
@@ -45,6 +45,9 @@ export class StartupSteps {
   private readonly timings: StepTiming[] = []
   /** Le temps déjà passé dans chaque étape close, par `scope:step` : y revenir la reprend. */
   private readonly spent = new Map<string, number>()
+  /** Les étapes en arrière-plan encore ouvertes ; le compte rendu des durées les attend. */
+  private background = 0
+  private outcome: 'done' | 'failed' | null = null
   private visible = false
   private settled = false
   private lineShown = 0
@@ -66,6 +69,7 @@ export class StartupSteps {
   log(scope: Scope): StartupLog {
     const log: StartupLog = (line) => this.line(line)
     log.step = (step, detail) => this.enter(scope, step, detail)
+    log.background = (step) => this.startBackground(scope, step)
     return log
   }
 
@@ -132,8 +136,38 @@ export class StartupSteps {
   private finish(status: 'done' | 'failed'): void {
     this.settled = true
     this.clearTimer()
-    if (this.visible) this.onSettled(this.timings, status)
     this.pending.length = 0
+    this.outcome = status
+    this.report()
+  }
+
+  /** Les durées au journal du serveur, une fois le démarrage et ses étapes en arrière-plan finis. */
+  private report(): void {
+    if (this.outcome && this.background === 0 && this.visible) this.onSettled(this.timings, this.outcome)
+  }
+
+  /**
+   * Une étape qui ne retient pas le démarrage, et peut finir après lui : les services du
+   * pod du projet. Elle s'affiche à part de l'étape en cours, et ses événements passent
+   * encore une fois le démarrage fini.
+   */
+  private startBackground(scope: Scope, step: EnvironmentStep): BackgroundStep {
+    const startedAt = this.now()
+    const base = { type: 'environment.step', startupId: this.id, scope, step } as const
+    this.background += 1
+    if (!this.settled) this.reveal()
+    if (this.visible) this.append({ ...base, status: 'running', durationMs: 0 })
+    let closed = false
+    const close = (status: 'done' | 'failed', message?: string) => {
+      if (closed) return
+      closed = true
+      this.background -= 1
+      const durationMs = this.now() - startedAt
+      this.timings.push({ scope, step, durationMs, status })
+      if (this.visible) this.append({ ...base, status, durationMs, ...(message ? { message } : {}) })
+      this.report()
+    }
+    return { done: () => close('done'), failed: (message) => close('failed', message) }
   }
 
   private close(status: 'done' | 'failed', message?: string): void {
