@@ -257,6 +257,10 @@ test('srt (#645, #646) : tout refusé en lecture, le home de l’hôte compris, 
   assert.ok(!allowRead.includes(homedir()), 'le home n’est jamais rouvert en entier')
   for (const path of ['/usr', '/usr/share/doc', '/opt/cli', '/mnt/wsl/resolv.conf', worktree, join(repo, '.git')]) assert.ok(allowRead.includes(path), path)
   assert.ok(!allowRead.includes('/mnt/c/x'), 'un exécutable sous une racine cachée ne la rouvre pas')
+  // Le tmp que srt garde pour lui est commun à toute la machine : caché et refusé.
+  for (const shared of ['/tmp/claude', '/private/tmp/claude']) {
+    assert.ok(denyRead.includes(shared) && paths(fs.denyWrite).includes(shared), shared)
+  }
   // Un chemin, jamais un motif.
   for (const entry of [...fs.denyRead, ...(fs.allowRead ?? []), ...fs.allowWrite, ...fs.denyWrite]) {
     assert.equal((entry as { literal?: boolean }).literal, true)
@@ -396,6 +400,10 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
   t.after(() => rm(other, { recursive: true, force: true }))
   await writeFile(join(other, 'secret'), 'x')
   assert.notEqual((await sh(`cat ${join(other, 'secret')}`)).code, 0, 'un autre dossier de l’hôte est caché')
+  // Le tmp de srt, commun à tous les bacs à sable, n'est pas une voie entre sessions.
+  await mkdir('/tmp/claude', { recursive: true }).catch(() => undefined)
+  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test')).code, 0, '/tmp/claude refusé')
+  assert.equal(existsSync('/tmp/claude/solera-confinement-test'), false)
 
   // Le réseau de l'hôte, boucle locale comprise : c'est par elle que passe le MCP de
   // Solera. srt le filtrerait si on l'initialisait ; ce test le fige ouvert.

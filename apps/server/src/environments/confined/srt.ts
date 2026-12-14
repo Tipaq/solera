@@ -57,6 +57,13 @@ export interface SrtFilesystemInput {
   deniedRoots: readonly string[]
 }
 
+/**
+ * Le tmp que srt rend toujours inscriptible pour ses propres usages (son
+ * `SANDBOX_OWN_WRITE_PATHS`), commun à tous les bacs à sable de la machine : une session
+ * y écrirait ce qu'une autre lit. Caché et refusé ; le tmp de la session est `TMPDIR`.
+ */
+const SRT_SHARED_DIRS = ['/tmp/claude', '/private/tmp/claude']
+
 /** Un chemin, jamais un motif : un `[` ou un `*` dans le nom d'un worktree reste un caractère. */
 const literal = (path: string): FilesystemPathEntry => ({ path, literal: true })
 const unique = (paths: readonly string[]) => [...new Set(paths)]
@@ -89,10 +96,10 @@ export function srtFilesystem({ plan, dirs, extraReadable, systemDirs, deniedRoo
   // Les dossiers système passent même sous une racine cachée : le `resolv.conf` de WSL vit dans `/mnt/wsl`.
   const allowRead = unique([...systemDirs, ...fromScope])
   return {
-    denyRead: [literal('/')],
+    denyRead: [literal('/'), ...SRT_SHARED_DIRS.map(literal)],
     allowRead: allowRead.map(literal),
     allowWrite: allowWrite.map(literal),
-    denyWrite: unique(plan.protected).map(literal),
+    denyWrite: unique([...plan.protected, ...SRT_SHARED_DIRS]).map(literal),
   }
 }
 

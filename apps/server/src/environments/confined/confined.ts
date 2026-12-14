@@ -1,4 +1,4 @@
-import { execFile, spawn as spawnProcess, type ChildProcess } from 'node:child_process'
+import { execFile, spawn as spawnProcess, type ChildProcess, type ChildProcessWithoutNullStreams, type StdioOptions } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -46,18 +46,17 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   ) {}
 
   spawn(request: SpawnRequest): Process {
+    let group = false
     return deferredProcess(
       this.wrap(request).then((wrapped) => {
-        const child = spawnProcess(wrapped.command, wrapped.args, {
-          cwd: request.cwd,
-          env: wrapped.env,
-          signal: request.signal,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          detached: wrapped.detached,
-        })
-        this.track(child, wrapped.detached)
-        return child
+        group = wrapped.detached
+        const child = this.start(wrapped, request, ['pipe', 'pipe', 'pipe'])
+        return child as ChildProcessWithoutNullStreams
       }),
+      (child, signal) => {
+        if (group && child.pid !== undefined) killQuietly(-child.pid, signal)
+        child.kill(signal)
+      },
     )
   }
 
@@ -71,28 +70,37 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return new Promise((resolve, reject) => {
       // `spawn` plutôt qu'`execFile`, qui ne sait pas détacher : sous seatbelt, la
       // fermeture tue le groupe entier.
-      const child = spawnProcess(wrapped.command, wrapped.args, {
-        cwd: request.cwd,
-        env: wrapped.env,
-        signal: request.signal,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: wrapped.detached,
-      })
-      this.track(child, wrapped.detached)
+      const child = this.start(wrapped, request, ['ignore', 'pipe', 'pipe'])
+      const stop = () => {
+        if (wrapped.detached && child.pid !== undefined) killQuietly(-child.pid)
+        child.kill('SIGKILL')
+      }
+      // Le plafond d'`execFile` : une commande bavarde ne remplit pas la mémoire du serveur.
+      let overflow: Error | null = null
+      const collect = (stream: NodeJS.ReadableStream, chunks: Buffer[]) => {
+        let size = 0
+        stream.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > EXEC_MAX_BUFFER) {
+            overflow ??= new Error(`${request.command}: output exceeded ${String(EXEC_MAX_BUFFER)} bytes.`)
+            stop()
+            return
+          }
+          chunks.push(chunk)
+        })
+      }
       const stdout: Buffer[] = []
       const stderr: Buffer[] = []
-      child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
-      child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
-      const timer = setTimeout(() => {
-        if (wrapped.detached) killQuietly(-child.pid!)
-        child.kill('SIGKILL')
-      }, request.timeoutMs)
+      collect(child.stdout!, stdout)
+      collect(child.stderr!, stderr)
+      const timer = setTimeout(stop, request.timeoutMs)
       child.once('error', (err) => {
         clearTimeout(timer)
         reject(err)
       })
       child.once('close', (code, signal) => {
         clearTimeout(timer)
+        if (overflow) return reject(overflow)
         if (code === null) return reject(new Error(`${request.command} was killed (${signal ?? 'unknown signal'}).`))
         resolve({ stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(), code })
       })
@@ -223,6 +231,29 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return { ...wrapped, env }
   }
 
+  /** Lance la commande composée et la suit ; srt est relâché même si le lancement lève. */
+  private start(
+    wrapped: { command: string; args: string[]; detached: boolean; env: Record<string, string> },
+    request: SpawnRequest,
+    stdio: StdioOptions,
+  ): ChildProcess {
+    let child: ChildProcess
+    try {
+      child = spawnProcess(wrapped.command, wrapped.args, {
+        cwd: request.cwd,
+        env: wrapped.env,
+        signal: request.signal,
+        stdio,
+        detached: wrapped.detached,
+      })
+    } catch (err) {
+      this.backend.done()
+      throw err
+    }
+    this.track(child, wrapped.detached)
+    return child
+  }
+
   private track(child: ChildProcess, group: boolean): void {
     const pid = child.pid
     if (pid === undefined) {
@@ -290,9 +321,12 @@ function sweepStalePrivateDirs(): void {
   }
 }
 
-function killQuietly(pid: number): void {
+/** Ce qu'`exec` garde de chaque flux, comme le `maxBuffer` d'`execFile`. */
+const EXEC_MAX_BUFFER = 1024 * 1024
+
+function killQuietly(pid: number, signal: NodeJS.Signals = 'SIGKILL'): void {
   try {
-    process.kill(pid, 'SIGKILL')
+    process.kill(pid, signal)
   } catch {
     // Déjà mort.
   }

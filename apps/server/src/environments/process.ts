@@ -86,7 +86,11 @@ export function childProcess(child: ChildProcessWithoutNullStreams): Process {
  * `kill` d'avant le tue dès qu'il démarre. Une préparation qui échoue est un processus
  * qui n'a pas démarré.
  */
-export function deferredProcess(starting: Promise<ChildProcessWithoutNullStreams>): Process {
+export function deferredProcess(
+  starting: Promise<ChildProcessWithoutNullStreams>,
+  /** Comment le tuer : le groupe entier pour un processus détaché. */
+  killChild: (child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals) => void = (child, signal) => child.kill(signal),
+): Process {
   const stdout = new PassThrough()
   const stderr = new PassThrough()
   let child: ChildProcessWithoutNullStreams | null = null
@@ -122,7 +126,7 @@ export function deferredProcess(starting: Promise<ChildProcessWithoutNullStreams
         if (entry.end) started.stdin.end()
       }
       pending = []
-      if (killedWith) started.kill(killedWith)
+      if (killedWith) killChild(started, killedWith)
     },
     (error: unknown) => fail(error instanceof Error ? error : new Error(String(error))),
   )
@@ -139,7 +143,7 @@ export function deferredProcess(starting: Promise<ChildProcessWithoutNullStreams
         killedWith = signal
         return
       }
-      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+      if (child.exitCode === null && child.signalCode === null) killChild(child, signal)
     },
   }
 }

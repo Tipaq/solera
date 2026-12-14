@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { test } from 'node:test'
 import { deferredProcess } from '../src/environments/process.js'
+import { pipedProcess } from '../src/terminals/terminal-manager.js'
 
 const posix = process.platform !== 'win32'
 const later = <T>(value: () => T, ms = 50) => new Promise<T>((resolve) => setTimeout(() => resolve(value()), ms))
@@ -28,4 +29,14 @@ test('processus différé : une préparation qui échoue est un processus qui n�
   assert.equal(exit.code, null)
   assert.equal(exit.error?.message, 'fermé')
   assert.equal(child.pid, undefined)
+})
+
+test('processus différé vu comme un terminal : son pid apparaît quand il démarre', { skip: !posix && 'pas de cat ici' }, async () => {
+  const child = deferredProcess(later(() => spawn('cat', [], { stdio: ['pipe', 'pipe', 'pipe'] })))
+  const terminal = pipedProcess(child)
+  terminal.onData(() => {})
+  assert.equal(terminal.pid, undefined)
+  await later(() => undefined, 150)
+  assert.ok(terminal.pid && terminal.pid > 0, 'le pid du processus lancé, pas celui d’avant')
+  await terminal.exit
 })
