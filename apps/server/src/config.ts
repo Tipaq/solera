@@ -212,8 +212,9 @@ const configSchema = z.object({
        * Fait tourner les sessions de l'hôte non confinées dans un hôte de runner, hors du
        * process du serveur (ADR 0006) : elles survivent alors à ses redémarrages.
        *
-       * Faux tant que la reprise au redémarrage (#640) n'est pas livrée : sans elle,
-       * l'hôte à part coûte un process sans rien rapporter.
+       * Faux par défaut le temps de l'essayer sur de vraies sessions : un hôte de runner
+       * coûte environ 80 Mo et change la façon dont les agents meurent. Sous systemd,
+       * l'unité doit laisser vivre l'hôte (`KillMode=process`, posé par l'installeur).
        */
       host: z.boolean().default(false),
       /**
