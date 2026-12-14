@@ -8,6 +8,7 @@ import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
+import { assertNoRunLaterLink } from './run-later.js'
 
 /**
  * Ce que git reçoit dans le bac à sable : l'identité de l'utilisateur, et pas
@@ -83,6 +84,7 @@ function refuse(code: string, agent: AgentKind, message: string): never {
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
   assertConfinable(input.cwd)
+  for (const dir of [input.cwd, ...input.workTrees]) assertNoRunLaterLink(dir)
   const writable = [...(input.memoryDir ? [input.memoryDir] : []), ...(input.prototypesDir ? [input.prototypesDir] : [])]
   // Pas les pièces jointes : leur dossier mêle tous les projets (voir `shareAttachments`).
   const readable = [...input.skillRoots]
