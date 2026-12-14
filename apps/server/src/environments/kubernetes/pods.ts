@@ -25,7 +25,7 @@ import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
-import { backgroundStep, enterStep, silentLog, type StartupLog } from '../startup-log.js'
+import { backgroundStep, enterStep, silentLog, warnStep, type StartupLog } from '../startup-log.js'
 import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject, type SealedPodNetwork } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { IdleStops, idleMinutesOf } from '../idle.js'
@@ -36,7 +36,6 @@ import {
   lifecycleCommandsOf,
   packageCacheEnv,
   runLifecycleCommand,
-  type LifecycleCommand,
   type LifecycleCommands,
   type LifecycleRunner,
 } from './lifecycle.js'
@@ -261,6 +260,9 @@ export class PodEnvironments implements ProjectContainers {
   private readonly lifecycles = new Map<string, { configuration: unknown; image: string; commands: LifecycleCommands }>()
   /** Les commandes de création en cours, par worktree : deux sessions qui s'y ouvrent ensemble les attendent une fois. */
   private readonly creations = new Map<string, Promise<void>>()
+  /** Les projets dont le pod démarré n'a pas encore vu son `postStartCommand` passer, et celui en cours. */
+  private readonly postStartPending = new Set<string>()
+  private readonly postStarts = new Map<string, Promise<void>>()
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
   /** Les passerelles de jetons des pods de session, servies par le port des agents (D12, #737). */
@@ -397,7 +399,8 @@ export class PodEnvironments implements ProjectContainers {
         'The pod of this project was started before your first session in it, and does not mount your Claude folder: restart it from Services.',
       )
     }
-    await this.create(project.id, pod, need.cwd, need.onLog ?? silentLog)
+    await this.runCreationCommands(project.id, pod, need.cwd, need.onLog ?? silentLog)
+    await this.postStart(project.id, pod, need.onLog ?? silentLog)
     if (need.agent) {
       enterStep(need.onLog ?? silentLog, 'cli')
       const target = await this.target(pod)
@@ -861,7 +864,10 @@ export class PodEnvironments implements ProjectContainers {
     await this.probe(pod, devcontainer, log)
     const commands = lifecycleCommandsOf(configuration)
     this.lifecycles.set(project.id, { configuration, image: devStatus(ready)?.imageID || devcontainer.image, commands })
-    await this.postStart(pod, commands.postStart, log)
+    // `postStartCommand` attend la première session : après ses commandes de création,
+    // dans l'ordre du CLI.
+    if (commands.postStart) this.postStartPending.add(project.id)
+    else this.postStartPending.delete(project.id)
     if (this.previews && uid) {
       // Vite refuse un nom d'hôte qu'il ne connaît pas : celui du tailnet en est un.
       pod.env[VITE_ALLOWED_HOSTS] ??= '.ts.net'
@@ -1162,18 +1168,32 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   /**
-   * Le `postStartCommand` du pod, une fois par conteneur (#742) : un serveur redémarré
-   * qui retrouve le pod ne le rejoue pas. En échec, le démarrage échoue, et le suivant
-   * le retente.
+   * Le `postStartCommand` du pod, une fois par conteneur (#742), à la première session
+   * après son démarrage, ses commandes de création passées : un serveur redémarré qui
+   * retrouve le pod ne le rejoue pas. En échec, l'étape le dit en avertissement et le
+   * pod reste utilisable : un pod qui ne démarrerait jamais ne servirait à rien.
    */
-  private async postStart(pod: RunningPod, command: LifecycleCommand | null, log: StartupLog): Promise<void> {
-    if (!command) return
+  private postStart(projectId: string, pod: RunningPod, log: StartupLog): Promise<void> {
+    const command = this.lifecycles.get(projectId)?.commands.postStart
+    if (!command || !this.postStartPending.has(projectId)) return Promise.resolve()
+    const running = this.postStarts.get(projectId)
+    if (running) return running
     const environment = new PodEnvironment(pod, this.api)
     const marker = (script: string) => environment.exec({ command: '/bin/sh', args: ['-c', script, POST_START_MARKER], cwd: '/', timeoutMs: 30_000 })
-    if ((await marker('test -e "$0"')).code === 0) return
-    enterStep(log, 'lifecycle', 'postStartCommand')
-    await runLifecycleCommand('postStartCommand', command, pod.workspace, this.lifecycleRunner(pod), log)
-    await marker(': >"$0"')
+    const postStart = (async () => {
+      if ((await marker('test -e "$0"')).code !== 0) {
+        enterStep(log, 'lifecycle', 'postStartCommand')
+        try {
+          await runLifecycleCommand('postStartCommand', command, pod.workspace, this.lifecycleRunner(pod), log)
+        } catch (err) {
+          warnStep(log, (err as Error).message)
+        }
+        await marker(': >"$0"')
+      }
+      this.postStartPending.delete(projectId)
+    })().finally(() => this.postStarts.delete(projectId))
+    this.postStarts.set(projectId, postStart)
+    return postStart
   }
 
   /**
@@ -1182,7 +1202,7 @@ export class PodEnvironments implements ProjectContainers {
    * `devcontainer.json`, l'image et les fichiers de verrouillage. Une commande en échec
    * refuse la session, comme `devcontainer up`, et se rejoue à la suivante.
    */
-  private create(projectId: string, pod: RunningPod, cwd: string, log: StartupLog): Promise<void> {
+  private runCreationCommands(projectId: string, pod: RunningPod, cwd: string, log: StartupLog): Promise<void> {
     const lifecycle = this.lifecycles.get(projectId)
     if (projectId === THREADS_POD_PROJECT || !lifecycle || lifecycle.commands.creation.length === 0) return Promise.resolve()
     const running = this.creations.get(cwd)

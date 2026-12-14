@@ -4051,6 +4051,7 @@ export const en = {
   'environment.status.running': "In progress",
   'environment.status.done': "Done",
   'environment.status.failed': "Failed",
+  'environment.status.warning': "Failed, not blocking",
   'error.devcontainer_host_unreachable': "The container cannot reach the Solera server. {detail}",
   'error.devcontainer_arch': "Unsupported dev container architecture. {detail}",
   'error.devcontainer_paths': "These folders cannot be opened in the dev container. {detail}",

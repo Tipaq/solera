@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX } from 'lucide-react'
+import { CircleCheck, CircleX, TriangleAlert } from 'lucide-react'
 import { memo } from 'react'
 import { FoldLine, Spinner, cx } from '@solera/ui'
 import type { StartupItem, StartupStepItem } from '../../lib/chat-fold'
@@ -52,7 +52,7 @@ function StepLine({ step, now, sessionTag, t }: { step: StartupStepItem; now: nu
       title={
         <span className="flex items-center gap-2">
           <StepIcon status={step.status} t={t} />
-          <span className={cx(step.status === 'failed' && 'text-critical')}>
+          <span className={cx(step.status === 'failed' && 'text-critical', step.status === 'warning' && 'text-caution')}>
             {t(`environment.step.${step.step}`)}
             {sessionTag ? <span className="text-ink-faint"> · {t('environment.scope.session')}</span> : null}
           </span>
@@ -62,7 +62,7 @@ function StepLine({ step, now, sessionTag, t }: { step: StartupStepItem; now: nu
     >
       {step.output || step.message ? (
         <pre className="max-h-80 overflow-auto text-xs whitespace-pre-wrap break-words">
-          {[step.output, step.status === 'failed' ? step.message : null].filter(Boolean).join('\n')}
+          {[step.output, step.status === 'failed' || step.status === 'warning' ? step.message : null].filter(Boolean).join('\n')}
         </pre>
       ) : null}
     </FoldLine>
@@ -72,5 +72,6 @@ function StepLine({ step, now, sessionTag, t }: { step: StartupStepItem; now: nu
 function StepIcon({ status, t }: { status: StartupStepItem['status']; t: Translate }) {
   if (status === 'running') return <Spinner tone="accent" label={t('environment.status.running')} />
   if (status === 'failed') return <CircleX size={14} className="shrink-0 text-critical" aria-label={t('environment.status.failed')} />
+  if (status === 'warning') return <TriangleAlert size={14} className="shrink-0 text-caution" aria-label={t('environment.status.warning')} />
   return <CircleCheck size={14} className="shrink-0 text-ink-faint" aria-label={t('environment.status.done')} />
 }

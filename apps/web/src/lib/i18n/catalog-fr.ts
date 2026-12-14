@@ -4047,6 +4047,7 @@ export const fr: Catalog = {
   'environment.status.running': "En cours",
   'environment.status.done': "Terminée",
   'environment.status.failed': "Échouée",
+  'environment.status.warning': "En échec, sans bloquer",
   'error.devcontainer_host_unreachable': "Le conteneur ne peut pas joindre le serveur de Solera. {detail}",
   'error.devcontainer_arch': "Architecture du dev container non prise en charge. {detail}",
   'error.devcontainer_paths': "Ces dossiers ne s'ouvrent pas dans le dev container. {detail}",

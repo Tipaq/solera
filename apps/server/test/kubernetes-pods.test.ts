@@ -708,11 +708,21 @@ test("le pod joue postStartCommand une fois, et les commandes de création une f
     const project = { id: 'p1', workspacePath }
     assert.ok(await pods.trust.trust(project, pods.trust.state(project)!.hash, 'alice'))
     const steps: string[] = []
-    const onLog = Object.assign(() => undefined, { step: (step: string, detail?: string) => void steps.push(`${step}${detail ? `:${detail}` : ''}`) })
+    const warnings: string[] = []
+    const onLog = Object.assign(() => undefined, {
+      step: (step: string, detail?: string) => void steps.push(`${step}${detail ? `:${detail}` : ''}`),
+      warn: (message: string) => void warnings.push(message),
+    })
 
+    // L'ordre du CLI : les commandes de création, puis postStartCommand ; en échec, il
+    // avertit sans refuser la session, et ne se rejoue pas.
+    failing = 'echo started'
     await pods.prepare(project, { cwd: workspacePath, onLog }, false)
-    assert.deepEqual(ran, [`${workspacePath}: /bin/bash -c echo started`, `${workspacePath}: make setup`, `${workspacePath}: /bin/bash -c pnpm install`])
-    assert.ok(steps.includes('lifecycle:postStartCommand') && steps.includes('lifecycle:postCreateCommand'))
+    failing = null
+    assert.deepEqual(ran, [`${workspacePath}: make setup`, `${workspacePath}: /bin/bash -c pnpm install`, `${workspacePath}: /bin/bash -c echo started`])
+    assert.deepEqual(steps.filter((step) => step.startsWith('lifecycle')), ['lifecycle:onCreateCommand', 'lifecycle:postCreateCommand', 'lifecycle:postStartCommand'])
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0]!, /postStartCommand/)
 
     // Une seconde session dans le même worktree ne rejoue rien, et le dit.
     ran.length = 0
@@ -725,6 +735,14 @@ test("le pod joue postStartCommand une fois, et les commandes de création une f
     await pods.prepare(project, { cwd: other }, false)
     assert.deepEqual(ran, [`${other}: make setup`, `${other}: /bin/bash -c pnpm install`])
     ran.length = 0
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Un worktree supprimé puis recréé au même chemin, même lockfile, n'a plus ses dépendances.
+    ran.length = 0
+    rmSync(other, { recursive: true })
+    mkdirSync(other)
     writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
     await pods.prepare(project, { cwd: other }, false)
     assert.equal(ran.length, 2)
@@ -744,16 +762,17 @@ test("le pod joue postStartCommand une fois, et les commandes de création une f
     await pods.prepare(project, { cwd: other }, false)
     assert.equal(ran.length, 2)
 
-    // Reconstruire efface le cache : tout se rejoue, postStartCommand compris sur le pod neuf.
+    // Reconstruire efface le cache : tout se rejoue, postStartCommand compris sur le pod neuf, à la première session.
     const cache = join(data, 'service-data', 'p1', '.devcontainer-cache')
     assert.ok(existsSync(join(cache, 'stamps')))
     assert.equal(pods.hasServiceData('p1'), false, "le cache des commandes n'est pas une donnée des services")
     ran.length = 0
     await pods.restart(project)
     assert.equal(existsSync(join(cache, 'stamps')), false)
-    assert.deepEqual(ran, [`${workspacePath}: /bin/bash -c echo started`])
+    assert.deepEqual(ran, [])
     await pods.prepare(project, { cwd: workspacePath }, false)
     assert.equal(ran.length, 3)
+    assert.equal(ran[2], `${workspacePath}: /bin/bash -c echo started`)
 
     // Le pod monte le cache des paquets et y mène npm, sans toucher à XDG_CACHE_HOME.
     const dev = (created[0] as unknown as { spec: { containers: { env: { name: string; value: string }[]; volumeMounts: { subPath: string }[] }[] } }).spec.containers[0]!

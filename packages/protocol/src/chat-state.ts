@@ -269,7 +269,7 @@ export interface NoticeItem {
 export interface StartupStepItem {
   scope: 'project' | 'session'
   step: EnvironmentStep
-  status: 'running' | 'done' | 'failed'
+  status: 'running' | 'done' | 'warning' | 'failed'
   detail?: string
   /** Date de début, celle du journal : la durée d'une étape en cours se compte de là. */
   startedAt: number

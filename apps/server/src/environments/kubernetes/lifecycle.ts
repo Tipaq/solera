@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 
@@ -119,11 +119,19 @@ export const LOCKFILES = [
 
 /**
  * L'empreinte des entrées des commandes de création dans un worktree : le
- * `devcontainer.json` lu, l'image du pod (son digest quand le kubelet le donne) et les
- * fichiers de verrouillage du worktree.
+ * `devcontainer.json` lu, l'image du pod (son digest quand le kubelet le donne), les
+ * fichiers de verrouillage du worktree, et le dossier lui-même : un worktree supprimé
+ * puis recréé au même chemin (sa branche le donne) n'a plus ses dépendances. L'inode
+ * se réutilise aussitôt ; sa date de naissance, à la nanoseconde, l'en distingue.
  */
 export function creationFingerprint(configuration: unknown, image: string, cwd: string): string {
   const hash = createHash('sha256').update(JSON.stringify(configuration ?? null)).update('\0').update(image)
+  try {
+    const dir = statSync(cwd, { bigint: true })
+    hash.update(`\0${dir.ino}:${dir.birthtimeNs}`)
+  } catch {
+    hash.update('\0-')
+  }
   for (const name of LOCKFILES) {
     let content: Buffer | null = null
     try {
