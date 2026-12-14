@@ -167,7 +167,7 @@ environments:
   # faut l'opérateur dans le cluster, et le tag dans les tagOwners de l'ACL, possédé
   # par le tag de l'opérateur. Vide : pas d'aperçu.
   previewTag: ""
-  # L'image des pods d'un projet sans devcontainer.json, et des fils sans projet
+  # L'image des pods d'un projet sans devcontainer.json, et des sessions hors projet
   # (#408). Vide : l'image `workstation` de la version du serveur (build-essential,
   # python3, pnpm, gh, mise), dans le dépôt de `image.repository`.
   defaultImage: ""

@@ -131,6 +131,8 @@ export class Environments {
 
   /** Le moteur d'un environnement pour ce projet et ce CLI ; lève le refus qui dit pourquoi. */
   resolve(environment: ExecutionEnvironment, projectId: string | null, agent: SessionAgent | null = null): Engine {
+    const outside = this.outsideProjectRefusal(environment, projectId)
+    if (outside) throw refused(environment, outside)
     const resolution = this.resolution(environment, this.platform(projectId, true), agent)
     if ('refusal' in resolution) throw refused(environment, resolution.refusal)
     return resolution.engine
@@ -153,7 +155,28 @@ export class Environments {
    */
   choices(projectId: string | null): ExecutionEnvironment[] {
     const platform = this.platform(projectId, false)
-    return CANDIDATES.filter((environment) => 'engine' in this.resolution(environment, platform))
+    return CANDIDATES.filter(
+      (environment) => !this.outsideProjectRefusal(environment, projectId) && 'engine' in this.resolution(environment, platform),
+    )
+  }
+
+  /**
+   * Ce qui refuse une session sans projet dans un cluster (#408), avant le résolveur : le
+   * pod des sessions hors projet est partagé, il ne confine pas ; et sans image par
+   * défaut, il n'a pas d'image. Null ailleurs, et pour une session de projet.
+   */
+  private outsideProjectRefusal(environment: ExecutionEnvironment, projectId: string | null): Refusal | null {
+    if (!this.pods || projectId !== null || environment.toolchain !== 'devcontainer') return null
+    if (isConfined(environment)) {
+      return { code: 'confined_without_project', message: 'Only a project session can be confined: a session outside a project shares its pod.' }
+    }
+    if (!this.hasDevcontainer(null)) {
+      return {
+        code: 'default_image_missing',
+        message: "A session outside a project runs in a pod on the cluster's default image, and this server has none: set environments.defaultImage in the chart.",
+      }
+    }
+    return null
   }
 
   /**

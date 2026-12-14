@@ -54,8 +54,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{/* Image des pods d'environnement sans devcontainer.json : la valeur donnée, sinon
-     la variante `workstation` de la version du serveur (`0.22.0-workstation`). */}}
+     la variante `workstation` de la version du serveur (`0.22.0-workstation`) ;
+     `latest` et `workstation` mènent au tag `workstation`, que la release publie. */}}
 {{- define "solera.envsDefaultImage" -}}
 {{- $tag := .Values.image.tag | default .Chart.AppVersion | trimSuffix "-workstation" -}}
-{{- .Values.environments.defaultImage | default (printf "%s:%s-workstation" .Values.image.repository $tag) -}}
+{{- $variant := ternary "workstation" (printf "%s-workstation" $tag) (has $tag (list "latest" "workstation")) -}}
+{{- .Values.environments.defaultImage | default (printf "%s:%s" .Values.image.repository $variant) -}}
 {{- end -}}

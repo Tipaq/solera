@@ -79,5 +79,5 @@ flowchart LR
 - **Une seule réplique** sous Kubernetes : la base SQLite ne supporte pas deux pods.
 - **L'image `workstation`** ajoute les outils de développement courants (compilateurs,
   Python, pnpm, `gh`, mise). Sous Kubernetes, c'est l'image par défaut des pods d'un
-  projet sans `devcontainer.json` et des fils sans projet ; le serveur tourne sur
+  projet sans `devcontainer.json` et des sessions hors projet ; le serveur tourne sur
   l'image sobre, aucune session n'y tourne (#408).

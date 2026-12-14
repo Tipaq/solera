@@ -127,6 +127,11 @@ async function main(): Promise<void> {
         `[environments] ${left.projects} projet(s) et ${left.conversations} session(s) passé(s) de la machine au dev container, ${left.transcripts} transcript(s) copié(s)`,
       )
     }
+    if (left.withoutClaudeAccount.length > 0) {
+      console.warn(
+        `[environments] ${left.withoutClaudeAccount.length} session(s) Claude sans compte de Solera, refusée(s) dans leur pod tant qu'on ne leur en choisit pas un : ${left.withoutClaudeAccount.join(', ')}`,
+      )
+    }
   }
   const recovered = sessions.recoverInterrupted()
   const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)

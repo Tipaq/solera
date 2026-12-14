@@ -168,6 +168,15 @@ test("dans le cluster, toute session a un pod : la machine est refusée, une ses
   await environments.prepare(DEVCONTAINER, null, { cwd: dir })
   assert.equal((prepared[0]![0] as { id: string }).id, 'threads')
   assert.equal((environments.provider(DEVCONTAINER, undefined, null) as unknown as { projectId: string }).projectId, 'threads')
+  // Le pod des sessions hors projet est partagé : il ne confine pas, et ne le propose pas.
+  assert.deepEqual(environments.choices(null), [DEVCONTAINER])
+  await assert.rejects(environments.assertAvailable(null, DEVCONTAINER_CONFINED), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
+  assert.throws(() => environments.provider(DEVCONTAINER_CONFINED, scope, null), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
+
+  // Sans image par défaut, une session hors projet le dit, sans renvoyer aux réglages d'un projet.
+  const withoutImage = new Environments(db, null, nativeConfinement, { ...pods, threads, available: (project: { id: string }) => project.id !== 'threads' } as unknown as PodEnvironments)
+  await assert.rejects(withoutImage.assertAvailable(null, DEVCONTAINER), (err: EnvironmentUnavailableError) => err.code === 'default_image_missing')
+  await withoutImage.assertAvailable('project', DEVCONTAINER)
 })
 
 test('hors cluster, un fil sans projet reste sur la machine', async (t) => {

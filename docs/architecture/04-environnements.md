@@ -80,7 +80,7 @@ flowchart LR
 
 - **Dans un cluster, rien ne tourne dans le pod de Solera** (#408) : il tient la base et
   `secret.key`. Un projet sans `devcontainer.json` a son pod sur l'image par défaut
-  (`workstation`), les fils sans projet partagent le pod des fils.
+  (`workstation`), les sessions hors projet partagent un même pod.
 - **Le CLI entier** tourne dans l'environnement, pas seulement ses commandes shell :
   outils de fichiers, hooks et serveurs MCP voient le même monde.
 - **Le CLI est apporté par Solera**, monté en lecture seule. Rien n'est installé dans

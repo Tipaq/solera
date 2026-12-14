@@ -107,12 +107,12 @@ export async function createConversation(
       : input.autonomous
         ? sessions.environments.forAutonomous(input.projectId, input.autonomous.confined)
         : sessions.environments.ofProject(input.projectId))
-  // Le lieu d'une tâche Savoir ou Instance n'est pas monté dans le pod des fils, et le
+  // Le lieu d'une tâche Savoir ou Instance n'est pas monté dans le pod des sessions hors projet, et le
   // dossier de l'instance tient la base et `secret.key` (#408).
   if (input.projectId === null && input.place && sessions.environments.pods) {
     throw new EnvironmentUnavailableError(
       environment,
-      'A Knowledge or Instance task does not run in a Kubernetes cluster yet: its folder is not mounted in the pod of the threads.',
+      'A Knowledge or Instance task does not run in a Kubernetes cluster yet: its folder is not mounted in the pod of sessions outside a project.',
       { code: 'place_in_cluster' },
     )
   }

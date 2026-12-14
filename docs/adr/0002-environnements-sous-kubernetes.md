@@ -27,7 +27,7 @@ On ajoute un **fournisseur d'environnement « pod Kubernetes »**. C'est le mêm
   - les pods d'agents ne reçoivent **aucun jeton de compte de service**.
 - **La mémoire se règle par projet.** Chaque pod d'environnement a sa limite, réglable dans les réglages du projet, à l'intérieur du quota du namespace. Un dépassement ne fait tomber que les sessions de ce projet. Le pod de Solera n'a plus à porter les agents et redescend à 1 ou 2 Gio. Pas de plafond de sessions, ni par projet ni pour l'instance (décision du 2026-12-01, #310) : une session est admise tant que la mémoire du pod où elle tournera, ou celle de Solera, peut la loger ; sinon les sessions au repos s'arrêtent d'abord, puis la nouvelle est refusée avec ce qu'il reste. La limite réglée couvre tout le pod : le dev container reçoit ce que ses services docker-compose lui laissent.
 - **L'aperçu passe par le tailnet, en TCP brut.** Chaque environnement a un Service publié sur le tailnet par l'opérateur Tailscale (`loadBalancerClass: tailscale`), par exemple `syncwave-dev.taildd6425.ts.net`. Solera y ajoute les ports qu'il détecte déjà (`forwardPorts`, détection des ports ouverts). Pas de proxy HTTP : la HMR et ses WebSockets passent telles quelles. L'ACL du tailnet limite ces machines (`tag:solera-dev`) aux appareils de Tim, comme Solera.
-- **Le mode hôte reste**, pour un projet sans dev container : il tourne dans le pod de Solera. On sait que ses agents y voient Solera, comme sur le PC. En attendant les pods d'environnement, l'image de Solera est enrichie des outils de base (compilateurs, `python3`, `pnpm`, `gh`, `mise`) et son HOME devient persistant, pour que les agents installent eux-mêmes ce qui manque sans root.
+- ~~**Le mode hôte reste**~~ (retiré le 2026-12-14, voir l'amendement plus bas), pour un projet sans dev container : il tourne dans le pod de Solera. On sait que ses agents y voient Solera, comme sur le PC. En attendant les pods d'environnement, l'image de Solera est enrichie des outils de base (compilateurs, `python3`, `pnpm`, `gh`, `mise`) et son HOME devient persistant, pour que les agents installent eux-mêmes ce qui manque sans root.
 
 ## Options écartées
 
@@ -45,10 +45,19 @@ Les performances attendues sont celles du natif : même noyau, `local-path` mont
 
 ## Ordre de livraison
 
-1. Image de Solera enrichie et HOME persistant : le mode hôte devient utilisable dans le cluster.
+1. Image de Solera enrichie et HOME persistant : le mode hôte devient utilisable dans le cluster (retiré depuis, voir l'amendement).
 2. Le fournisseur « pod Kubernetes » non confiné, le namespace verrouillé et l'aperçu par le tailnet, pour les dev containers à image toute faite.
 3. Les services docker-compose dans le pod du projet.
 4. Les pods éphémères des sessions confinées.
 5. La préconstruction en CI des dev containers à `Dockerfile` ou à features.
 
 Docker ne quitte le serveur (`server-infra`, runbook 011, étape 11) qu'une fois le point 2 livré, si un projet en dépend d'ici là.
+
+## Amendement du 2026-12-14 : plus de mode hôte dans le cluster (#408)
+
+Le plan de mise en production (#396) retire le mode hôte du cluster : les agents du pod de Solera y voyaient la base, `secret.key` et toutes les connexions. Décision de Tim, sur le modèle de l'environnement « Default » de Claude Code on the web :
+
+- **Le résolveur refuse la chaîne « machine » dans un cluster** (`machine_in_cluster`). Chaque session a le pod de son projet ou le sien, confinée ; le moteur `pod-machine` disparaît.
+- **Une image par défaut** pour les pods d'un projet sans `devcontainer.json` : l'image `workstation` de Solera (compilateurs, `python3`, `pnpm`, `gh`, `mise`), posée par le chart (`environments.defaultImage`). Ce n'est pas l'image qui réunit toutes les piles écartée plus haut : elle porte les outils de base, et un projet qui veut sa pile garde son `devcontainer.json`. Le serveur, lui, revient à l'image sobre.
+- **Les sessions hors projet** partagent un pod de l'instance sur cette image, qui ne monte que leurs dossiers, leur mémoire et les homes de leurs utilisateurs. Elles ne se confinent pas. Les tâches Savoir et Instance y sont refusées tant que leur lieu n'est pas montable : le dossier de l'instance tient la base.
+- **Au démarrage**, projets et sessions restés sur la machine passent au dev container, au même profil ; le transcript des sessions Claude ouvertes est copié dans le dossier de Claude que le pod monte.

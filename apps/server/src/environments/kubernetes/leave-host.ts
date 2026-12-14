@@ -9,6 +9,12 @@ export interface LeftHost {
   projects: number
   conversations: number
   transcripts: number
+  /**
+   * Les sessions Claude non archivées passées au dev container sans compte Claude de
+   * Solera : elles tournaient sur la connexion du HOME de Solera, que le pod n'a pas, et
+   * seront refusées (`devcontainer_claude_account`) tant qu'on ne leur en choisit pas un.
+   */
+  withoutClaudeAccount: string[]
 }
 
 /**
@@ -24,6 +30,9 @@ export interface LeftHost {
  *
  * Les fils d'une tâche Savoir ou Instance restent sur la machine : leur lieu n'est pas
  * monté dans le pod des fils, et le résolveur les refuse en disant pourquoi.
+ *
+ * Une session Claude sans compte de Solera n'en reçoit pas d'office : la migration la
+ * signale, et son refus dira d'en choisir un.
  *
  * Sans effet une fois faite : aucune ligne ne revient sur la machine dans un cluster.
  */
@@ -54,5 +63,18 @@ export async function leaveTheHost(db: Db, paths: Paths, cwdOf: (conversation: C
       .where(inArray(conversations.id, ids.slice(start, start + 500)))
       .run()
   }
-  return { projects: movedProjects, conversations: ids.length, transcripts }
+  const withoutClaudeAccount = moving
+    .filter((conversation) => conversation.agent === 'claude' && conversation.archivedAt === null && !accountOf(conversation.config))
+    .map((conversation) => conversation.id)
+  return { projects: movedProjects, conversations: ids.length, transcripts, withoutClaudeAccount }
+}
+
+/** Le compte Claude que la configuration d'une session désigne ; null sans lui, ou illisible. */
+function accountOf(config: string): string | null {
+  try {
+    const account = (JSON.parse(config) as { account?: unknown }).account
+    return typeof account === 'string' && account !== '' ? account : null
+  } catch {
+    return null
+  }
 }

@@ -94,7 +94,7 @@ with an intact database. The PVCs the chart creates carry
 | `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
 | `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
 | `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
-| `environments.defaultImage` | `""` (= `<image.tag>-workstation`) | the pod image of a project without `devcontainer.json`, and of threads outside a project |
+| `environments.defaultImage` | `""` (= `<image.tag>-workstation`) | the pod image of a project without `devcontainer.json`, and of sessions outside a project |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |

@@ -35,7 +35,7 @@ test("dans le cluster, projets et sessions quittent la machine, et une session C
     db.insert(conversations)
       .values({ id, projectId: 'p1', userId: 'u1', title: id, agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1, ...values })
       .run()
-  session('open', { agentSessionId: 'cli-1' })
+  session('open', { agentSessionId: 'cli-1', config: JSON.stringify({ account: 'acc-1' }) })
   session('confined', { profile: 'workspace', agentSessionId: 'cli-2' })
   session('codex', { agent: 'codex', agentSessionId: 'cli-3' })
   session('task', { projectId: null, place: 'instance' })
@@ -47,7 +47,8 @@ test("dans le cluster, projets et sessions quittent la machine, et une session C
   const paths = { data: dir, containerHomes: join(dir, 'container-homes') } as Paths
 
   const left = await leaveTheHost(db, paths, () => workspace)
-  assert.deepEqual(left, { projects: 1, conversations: 3, transcripts: 1 })
+  // Sans compte de Solera, une session Claude n'atteint plus sa connexion : signalée.
+  assert.deepEqual(left, { projects: 1, conversations: 3, transcripts: 1, withoutClaudeAccount: ['confined'] })
   const toolchainOf = (id: string) => db.select().from(conversations).where(eq(conversations.id, id)).get()!.toolchain
   assert.deepEqual(['open', 'confined', 'codex', 'pod'].map(toolchainOf), ['devcontainer', 'devcontainer', 'devcontainer', 'devcontainer'])
   // Le lieu d'une tâche Instance n'est pas monté : elle reste sur la machine, que le résolveur refuse.
@@ -58,5 +59,5 @@ test("dans le cluster, projets et sessions quittent la machine, et une session C
   assert.ok(existsSync(join(dir, 'container-homes', 'u1', 'claude', 'projects', transcriptFolderName(workspace), 'cli-1.jsonl')))
 
   // Une seconde fois, il n'y a plus rien à faire.
-  assert.deepEqual(await leaveTheHost(db, paths, () => workspace), { projects: 0, conversations: 0, transcripts: 0 })
+  assert.deepEqual(await leaveTheHost(db, paths, () => workspace), { projects: 0, conversations: 0, transcripts: 0, withoutClaudeAccount: [] })
 })
