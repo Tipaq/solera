@@ -21,7 +21,7 @@ import { Refusal } from '../sessions/refusal.js'
  */
 
 const CREATE_CARD_DESCRIPTION =
-  "Ouvre une carte dans la colonne « à faire » du board de ce projet, complète d'un coup : sa parente, son échéance et ses liens « bloque ». Sert à noter un travail qui sort du sujet de cette conversation, pour qu'il ne se perde pas — un bug croisé en route, une dette repérée, une suite que l'utilisateur a évoquée —, et à découper un chantier : une étape de ta carte est une carte enfant (`parent`), qu'une session dédiée prendra si elle le mérite, ou que tu termineras toi-même sinon. C'est le geste par défaut pour ce que tu découvres seul ; ne lance une session (start_session) que si l'utilisateur l'a demandé, ou pour une étape de ta carte qui la mérite. Appelle list_cards avant, pour ne pas doubler une carte qui existe."
+  "Ouvre une carte dans la colonne « à faire » des cartes de ce projet, complète d'un coup : sa parente, son échéance et ses liens « bloque ». Sert à noter un travail qui sort du sujet de cette session, pour qu'il ne se perde pas — un bug croisé en route, une dette repérée, une suite que l'utilisateur a évoquée —, et à découper un chantier : une étape de ta carte est une carte enfant (`parent`), qu'une session dédiée prendra si elle le mérite, ou que tu termineras toi-même sinon. C'est le geste par défaut pour ce que tu découvres seul ; ne lance une session (start_session) que si l'utilisateur l'a demandé, ou pour une étape de ta carte qui la mérite. Appelle list_cards avant, pour ne pas doubler une carte qui existe."
 
 export const createCardTool = defineTool({
   name: 'create_card',
@@ -33,7 +33,7 @@ export const createCardTool = defineTool({
     description: z
       .string()
       .describe(
-        "Description en markdown, compréhensible sans ce fil : symptôme, fichiers et lignes en cause, comment reproduire, piste de correction si tu en as une. `#12` cite une autre carte.",
+        "Description en markdown, compréhensible sans cette session : symptôme, fichiers et lignes en cause, comment reproduire, piste de correction si tu en as une. `#12` cite une autre carte.",
       )
       .optional(),
     parent: z.number().int().describe('Numéro de la carte parente, dont celle-ci est une partie. Une carte ouverte seulement.').optional(),
@@ -56,7 +56,7 @@ export const createCardTool = defineTool({
 export const linkCardTool = defineTool({
   name: 'link_card',
   description:
-    "Rattache cette conversation à une carte du board, quand elle a été lancée sans carte et qu'une carte décrit bien son travail : l'utilisateur te le dit, ou list_cards en montre une dont c'est exactement le sujet. La carte passe en « en cours » si elle était « à faire », et ses notes et update_cards deviennent les tiens. Seulement si la conversation n'a pas de carte : en changer se fait dans l'interface. Dans le doute, demande plutôt que de choisir.",
+    "Rattache cette session à une carte du projet, quand elle a été lancée sans carte et qu'une carte décrit bien son travail : l'utilisateur te le dit, ou list_cards en montre une dont c'est exactement le sujet. La carte passe en « en cours » si elle était « à faire », et ses notes et update_cards deviennent les tiens. Seulement si la session n'a pas de carte : en changer se fait dans l'interface. Dans le doute, demande plutôt que de choisir.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -77,7 +77,7 @@ export const relateCardsTool = defineTool({
     card: z
       .number()
       .int()
-      .describe('Numéro de la carte de départ ; pour `duplicate_of`, la copie. Par défaut, la carte de cette conversation.')
+      .describe('Numéro de la carte de départ ; pour `duplicate_of`, la copie. Par défaut, la carte de cette session.')
       .optional(),
     remove: z.boolean().describe('Vrai pour retirer le lien au lieu de le poser.').optional(),
   }),
@@ -87,7 +87,7 @@ export const relateCardsTool = defineTool({
 export const proposeCardsTool = defineTool({
   name: 'propose_cards',
   description:
-    "Propose un découpage en cartes, **sans rien créer** : un brouillon — une parente et des cartes enfants, avec leurs descriptions et dépendances — s'affiche dans cette conversation comme un bloc que l'utilisateur corrige (renommer, retirer une carte ou un lien) puis valide d'un clic. C'est ce clic qui crée tout, et tu reçois alors un message avec les numéros. Sert quand l'utilisateur te dicte un chantier à découper, ou qu'une carte se révèle trop grosse pour une seule session. Avant : list_cards et read_card sur les cartes proches, pour ne pas doubler ce qui existe (cite-les dans `related` plutôt que de les recréer), et lis le code concerné. Pour une correction demandée dans le fil, redépose un brouillon **entier** : il remplace celui qui attendait. Ne crée pas ces cartes toi-même avec create_card.",
+    "Propose un découpage en cartes, **sans rien créer** : un brouillon — une parente et des cartes enfants, avec leurs descriptions et dépendances — s'affiche dans cette session comme un bloc que l'utilisateur corrige (renommer, retirer une carte ou un lien) puis valide d'un clic. C'est ce clic qui crée tout, et tu reçois alors un message avec les numéros. Sert quand l'utilisateur te dicte un chantier à découper, ou qu'une carte se révèle trop grosse pour une seule session. Avant : list_cards et read_card sur les cartes proches, pour ne pas doubler ce qui existe (cite-les dans `related` plutôt que de les recréer), et lis le code concerné. Pour une correction demandée dans la session, redépose un brouillon **entier** : il remplace celui qui attendait. Ne crée pas ces cartes toi-même avec create_card.",
   family: 'proposeCards',
   offered: projectSession,
   schema: z.object({
@@ -118,7 +118,7 @@ export const proposeCardsTool = defineTool({
           title: z.string().describe("Titre court, à la manière d'un ticket : ce qu'il faut faire."),
           description: z
             .string()
-            .describe("Description en markdown, compréhensible sans ce fil : le besoin, ce qui est décidé, les fichiers concernés. `#12` cite une carte.")
+            .describe("Description en markdown, compréhensible sans cette session : le besoin, ce qui est décidé, les fichiers concernés. `#12` cite une carte.")
             .optional(),
           after: z.array(z.string()).describe('Clés des cartes du brouillon qui doivent être finies avant celle-ci (liens « bloque »).').optional(),
           blocked_by: z.array(z.number().int()).describe('Numéros des cartes existantes qui doivent être finies avant celle-ci.').optional(),
@@ -238,7 +238,7 @@ function stepLookup(ctx: McpToolContext, own: OwnCard | null): IsStep {
 function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): { gestures: OwnGesture[]; filed: FiledChange | null } | string {
   const number = change.card ?? own?.number
   if (number === undefined) {
-    return "Cette conversation n'est rattachée à aucune carte : donne `card`, ou rattache-la avec link_card si une carte décrit ton travail."
+    return "Cette session n'est rattachée à aucune carte : donne `card`, ou rattache-la avec link_card si une carte décrit ton travail."
   }
   const mine = own !== null && number === own.number
   const gestures: OwnGesture[] = []
@@ -293,7 +293,7 @@ function splitUpdate(change: CardUpdate, own: OwnCard | null, isStep: IsStep): {
 export const updateCardsTool = defineTool({
   name: 'update_cards',
   description:
-    "Change une ou plusieurs cartes du board : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou le titre et la description de la tienne. Un seul geste, et Solera décide : ce que tu peux faire seul s'applique tout de suite, le reste devient une demande qui attend le clic du propriétaire du projet, et la réponse dit lequel. **Sur ta carte**, et sans demander : la ranger en à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review), quand ton travail change d'étape — « à préciser » quand elle ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand une personne doit relire (une PR ouverte, par exemple) ; compléter sa description (`append_description`) quand le cahier des charges a bougé en route, en fin, dans une section « Précisions », sans toucher au texte d'origine — pas pour un compte rendu, c'est le rôle de add_card_note. Tant qu'elle est « à préciser », le temps de la préparer avec l'utilisateur, tu peux aussi réécrire son titre (`title`) et sa description entière (`description`) : l'ancien texte reste dans une note sur la carte, et c'est elle qui permet de revenir en arrière. Une session de découpage range ainsi la carte qu'elle prépare, en « à préciser » ou en « à faire ». **Sur une étape de ta carte** (une sous-carte, à n'importe quelle profondeur) qui n'a ni session à elle ni sous-cartes, et sans demander : la ranger en todo, in_progress, review ou **done** — c'est ainsi que tu termines une petite étape que tu as faite toi-même, sans lui ouvrir de session. **Ce qui attend un clic** : terminé et abandonné, qui sont des verdicts, la parente, l'échéance, les blocages, et tout changement sur une autre carte que la tienne ou que ces étapes. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses conversations, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire pour ce qui attend un clic. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble. L'issue d'une demande t'arrive en message à ton prochain tour, sans te relancer.",
+    "Change une ou plusieurs cartes du projet : leur colonne, leur parente, leur échéance, leurs liens « bloque », ou le titre et la description de la tienne. Un seul geste, et Solera décide : ce que tu peux faire seul s'applique tout de suite, le reste devient une demande qui attend le clic du propriétaire du projet, et la réponse dit lequel. **Sur ta carte**, et sans demander : la ranger en à faire (todo), à préciser (to_clarify), en cours (in_progress) ou à vérifier (review), quand ton travail change d'étape — « à préciser » quand elle ne dit pas assez pour écrire du code et que tu poses tes questions (laisse-les aussi en note avec add_card_note), « en cours » quand tu reprends, « à vérifier » quand une personne doit relire (une PR ouverte, par exemple) ; compléter sa description (`append_description`) quand le cahier des charges a bougé en route, en fin, dans une section « Précisions », sans toucher au texte d'origine — pas pour un compte rendu, c'est le rôle de add_card_note. Tant qu'elle est « à préciser », le temps de la préparer avec l'utilisateur, tu peux aussi réécrire son titre (`title`) et sa description entière (`description`) : l'ancien texte reste dans une note sur la carte, et c'est elle qui permet de revenir en arrière. Une session de découpage range ainsi la carte qu'elle prépare, en « à préciser » ou en « à faire ». **Sur une étape de ta carte** (une sous-carte, à n'importe quelle profondeur) qui n'a ni session à elle ni sous-cartes, et sans demander : la ranger en todo, in_progress, review ou **done** — c'est ainsi que tu termines une petite étape que tu as faite toi-même, sans lui ouvrir de session. **Ce qui attend un clic** : terminé et abandonné, qui sont des verdicts, la parente, l'échéance, les blocages, et tout changement sur une autre carte que la tienne ou que ces étapes. Quand le travail d'une carte est fini et opérationnel — sa PR fusionnée et le résultat vérifié —, propose de la **clore** avec `close: true` : le clic la range en terminé, archive toutes ses sessions, la tienne comprise, retire ses worktrees et supprime ses branches fusionnées, sans rien forcer là où du travail n'est pas poussé. Une carte dont la PR n'est pas fusionnée est refusée. Une carte parente se clôt une fois sa PR vers la branche par défaut fusionnée ; si des enfants restent ouvertes, la clôture les abandonne : ne le propose que si l'on t'a dit qu'elles ne se feront pas. Une raison écrite est obligatoire pour ce qui attend un clic. Une seule demande en attente à la fois, et un seul clic accorde la liste entière : groupe ce qui se décide ensemble. L'issue d'une demande t'arrive en message à ton prochain tour, sans te relancer.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -303,7 +303,7 @@ export const updateCardsTool = defineTool({
           card: z
             .number()
             .int()
-            .describe("Numéro de la carte, tel qu'il s'écrit après le `#`. Par défaut, la carte de cette conversation.")
+            .describe("Numéro de la carte, tel qu'il s'écrit après le `#`. Par défaut, la carte de cette session.")
             .optional(),
           // Annoncée fermée, et refusée par `splitUpdate` avec ses propres mots.
           column: listedAs(
@@ -313,7 +313,7 @@ export const updateCardsTool = defineTool({
           close: z
             .boolean()
             .describe(
-              "Proposer de clore la carte : la ranger en terminé si elle n'y est pas, archiver toutes ses conversations, retirer ses worktrees et supprimer ses branches dont la PR est fusionnée.",
+              "Proposer de clore la carte : la ranger en terminé si elle n'y est pas, archiver toutes ses sessions, retirer ses worktrees et supprimer ses branches dont la PR est fusionnée.",
             )
             .optional(),
           parent: z.number().int().describe('Numéro de la nouvelle parente, ou 0 pour la détacher de la sienne.').optional(),
@@ -332,7 +332,7 @@ export const updateCardsTool = defineTool({
             .optional(),
           append_description: z
             .string()
-            .describe(`Ce qu'il faut ajouter à la description de ta carte, en markdown, ${MAX_PRECISION_CHARS} caractères au plus. Écrit pour être lu sans ce fil.`)
+            .describe(`Ce qu'il faut ajouter à la description de ta carte, en markdown, ${MAX_PRECISION_CHARS} caractères au plus. Écrit pour être lu sans cette session.`)
             .optional(),
           reason: z
             .string()
@@ -376,7 +376,7 @@ export const updateCardsTool = defineTool({
     if (filed.length > 0 && !grantedFamilies(ctx.caller, ctx.app).has('cardFiling')) {
       const cardsFiled = filed.map((change) => `#${change.card}`).join(', ')
       return toolText(
-        `Cette session ne peut pas proposer de changement sur ${cardsFiled} (terminé, abandonné, parente, échéance, blocages, ou une autre carte que la sienne) : ce droit est coupé dans ses réglages. Rien n'a été changé.`,
+        `Cette session ne peut pas proposer de changement sur ${cardsFiled} (terminé, abandonné, parente, échéance, blocages, ou une autre carte que la sienne) : ce droit est coupé dans ses paramètres. Rien n'a été changé.`,
         true,
       )
     }

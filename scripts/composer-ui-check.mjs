@@ -193,7 +193,7 @@ try {
     const field = page.getByPlaceholder('Écris ton message...')
     // Tout ce qui a quitté la rangée vit derrière le « + » : joindre, les skills, les
     // serveurs MCP et les réglages. Sa pastille porte ce qui sort du défaut.
-    const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, réglages/ })
+    const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, paramètres/ })
     const model = () => page.getByRole('button', { name: /^Modèle :/ })
     const dialog = page.getByRole('dialog')
     const row = page.locator('[data-composer-row]')
@@ -265,7 +265,7 @@ try {
       await plus.click()
       const entry = (name) => page.getByRole(asMenu ? 'menuitem' : 'button', { name })
       if (!asMenu) await dialog.waitFor()
-      await entry(/^Réglages de la session/).click()
+      await entry(/^Paramètres de la session/).click()
       await entry(new RegExp(`^${label}`)).click()
     }
     /**
@@ -411,13 +411,13 @@ try {
 
     failNext = true
     await pickEffort('Moyen')
-    await page.getByRole('alert').filter({ hasText: 'Les réglages' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'Les paramètres' }).waitFor()
     assert.equal(await field.inputValue(), 'Encore un brouillon')
     await page.getByRole('button', { name: 'Envoyer le message', exact: true }).click()
     await page.waitForFunction(() => document.querySelector('textarea').value === 'Encore un brouillon')
     assert.equal(messages.length, 1, 'An unsaved configuration must not be used to send')
     await page.getByRole('button', { name: 'Réessayer', exact: true }).click()
-    await page.getByRole('alert').filter({ hasText: 'Les réglages' }).waitFor({ state: 'hidden' })
+    await page.getByRole('alert').filter({ hasText: 'Les paramètres' }).waitFor({ state: 'hidden' })
     await page.evaluate(() => window.settings.flush())
     assert.equal(stored.codex.reasoningEffort, 'medium')
 
@@ -425,9 +425,9 @@ try {
     // la rangée : le menu qui a servi à choisir est refermé depuis longtemps.
     failNext = true
     await pick('Effort de réflexion', 'Faible')
-    await page.getByRole('alert').filter({ hasText: 'Les réglages' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'Les paramètres' }).waitFor()
     await page.getByRole('button', { name: 'Réessayer', exact: true }).click()
-    await page.getByRole('alert').filter({ hasText: 'Les réglages' }).waitFor({ state: 'hidden' })
+    await page.getByRole('alert').filter({ hasText: 'Les paramètres' }).waitFor({ state: 'hidden' })
     await page.evaluate(() => window.settings.flush())
 
     // Au clavier : la liste prend le focus dès l'ouverture, et le dernier modèle —
@@ -565,7 +565,7 @@ try {
       await page.keyboard.press('Escape')
       await menuGone()
       await openSetting('Modèle')
-      assertListed(await page.getByRole('menuitemradio').allTextContents(), '« + » → Réglages → Modèle')
+      assertListed(await page.getByRole('menuitemradio').allTextContents(), '« + » → Paramètres → Modèle')
       assert.match(await page.getByRole('menuitemradio', { checked: true }).textContent(), /^Défaut : Modèle Alpha/)
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
@@ -593,7 +593,7 @@ try {
       // Une approbation granulaire, posée hors de Solera, se lit sans être modifiable.
       if (submenus) {
         await plus.click()
-        await page.getByRole('menuitem', { name: /^Réglages de la session/ }).click()
+        await page.getByRole('menuitem', { name: /^Paramètres de la session/ }).click()
         await page.getByRole('menuitem', { name: /^Approbations/ }).click()
         assert.equal(await page.getByRole('menuitemradio', { name: /^Granulaire/ }).isDisabled(), true)
         await page.keyboard.press('Escape')
@@ -602,9 +602,9 @@ try {
         await page.getByRole('menu').first().waitFor({ state: 'hidden' })
         // Un réglage changé dans ce fil porte sa marque, et revient à l'héritage d'un clic.
         await plus.click()
-        await page.getByRole('menuitem', { name: /^Réglages de la session/ }).click()
+        await page.getByRole('menuitem', { name: /^Paramètres de la session/ }).click()
         await page.getByRole('menuitem', { name: /^Approbations/ }).click()
-        await page.getByRole('menuitem', { name: 'Revenir au réglage hérité' }).click()
+        await page.getByRole('menuitem', { name: 'Revenir au paramètre hérité' }).click()
         await page.evaluate(() => window.settings.flush())
         assert.deepEqual(resets, [['askForApproval']])
         await page.getByRole('menu').first().waitFor({ state: 'hidden' })
@@ -704,7 +704,7 @@ try {
       await page.getByRole('menuitem', { name: 'Joindre un fichier', exact: true }).waitFor()
       await page.getByRole('menuitem', { name: /^Serveurs MCP/ }).click()
       await page.getByRole('menuitemcheckbox', { name: /^Mémoire et coordination/ }).waitFor()
-      await page.getByRole('menuitem', { name: /^Réglages de la session/ }).click()
+      await page.getByRole('menuitem', { name: /^Paramètres de la session/ }).click()
       await page.getByRole('menuitem', { name: /^Permissions/ }).click()
       // La valeur en vigueur se lit sur l'entrée qui ouvre le sous-menu, et la coche
       // la confirme dedans : « Tout autoriser » vient d'être choisi plus haut.
@@ -830,7 +830,7 @@ try {
       await dialog.getByText('Nature des jetons de la dernière requête', { exact: true }).waitFor()
       await dialog.getByText('Relus depuis le cache', { exact: true }).waitFor()
       // Le cumul du fil n'est pas une occupation : il dépasse la fenêtre sans y entrer.
-      await dialog.getByText('Cumul du fil', { exact: true }).waitFor()
+      await dialog.getByText('Cumul de la session', { exact: true }).waitFor()
       await dialog.getByText('39 k', { exact: true }).waitFor()
       assert.equal(await dialog.getByText('Dans la fenêtre', { exact: true }).count(), 0)
       await escape()

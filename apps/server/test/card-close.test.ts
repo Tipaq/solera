@@ -221,7 +221,7 @@ test('PR fusionnée : un clic termine la carte, archive ses sessions, retire l�
   assert.deepEqual(resolved.closed, [
     { number: c.number, archived: 3, removed: ['feat/livree'], kept: [], deleted: ['feat/livree'], abandoned: [] },
   ])
-  assert.match(h.notes(c.id).at(-1) ?? '', /close : 3 conversation\(s\) archivée\(s\)/)
+  assert.match(h.notes(c.id).at(-1) ?? '', /close : 3 session\(s\) archivée\(s\)/)
 })
 
 test('rien ne se perd : non commité, commits non poussés ou session au travail laissent l’arbre en place', async (t) => {

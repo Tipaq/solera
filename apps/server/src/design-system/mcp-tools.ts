@@ -564,7 +564,7 @@ async function showPrototype(args: { file: string; story?: string }, ctx: McpToo
 export const showPrototypeTool = defineTool({
   name: 'show_prototype',
   description:
-    "Affiche un prototype dans la vue Web de l'utilisateur : une story que tu as écrite dans le dossier de prototypes de ce projet, compilée par le Storybook du design system lié. Appelle cet outil après avoir écrit ou modifié le fichier : l'aperçu s'ouvre à côté du fil, puis suit tes modifications de lui-même. Rend l'adresse de l'aperçu et les autres stories du fichier, ou l'erreur de Storybook si le fichier ne se lit pas.",
+    "Affiche un prototype dans la vue Web de l'utilisateur : une story que tu as écrite dans le dossier de prototypes de ce projet, compilée par le Storybook du design system lié. Appelle cet outil après avoir écrit ou modifié le fichier : l'aperçu s'ouvre à côté de la session, puis suit tes modifications de lui-même. Rend l'adresse de l'aperçu et les autres stories du fichier, ou l'erreur de Storybook si le fichier ne se lit pas.",
   family: 'soleraMcp',
   offered: withDesignSystem,
   schema: z.object({

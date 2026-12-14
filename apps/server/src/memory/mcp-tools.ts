@@ -24,7 +24,7 @@ const BAD_FILE = "`file` doit être un nom de fichier `.md` à plat : lettres, c
  */
 const forFreeThread = (description: string) => (caller: McpCaller) =>
   caller.kind === 'session' && caller.grant.scope.projectId === null
-    ? { description: description.replaceAll('ce projet', 'tes fils libres') }
+    ? { description: description.replaceAll('ce projet', 'tes sessions libres') }
     : null
 
 /**
@@ -41,7 +41,7 @@ function memoryDir({ caller, app, project }: McpToolContext): string | null {
 
 function memoryLabel({ caller, project }: McpToolContext): string {
   if (caller.kind === 'global') return project ? 'du projet' : 'de ton compte'
-  return caller.grant.scope.projectId ? 'du projet' : 'de tes fils libres'
+  return caller.grant.scope.projectId ? 'du projet' : 'de tes sessions libres'
 }
 
 const UNAVAILABLE = "La mémoire n'est pas disponible dans cette session."
@@ -128,7 +128,7 @@ export const writeMemoryTool = defineTool({
 
 export const MEMORY_TOOLS = [readMemoryTool, writeMemoryTool]
 
-const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partagent tes fils libres.'
+const ACCOUNT_MEMORY = 'Omettre pour la mémoire de ton compte, celle que partagent tes sessions libres.'
 
 export const MEMORY_GLOBAL_TOOLS = [
   globalVariant(readMemoryTool, { project: 'optional', omitted: ACCOUNT_MEMORY }),

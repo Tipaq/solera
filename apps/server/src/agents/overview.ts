@@ -194,16 +194,16 @@ function splitBriefing(db: Db, input: OverviewInput): string | null {
   // Une carte de premier niveau se prépare avec le skill ; une enfant se découpe en sous-cartes.
   if (start && start.parentId === null) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions')
   return [
-    `Cette conversation sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
+    `Cette session sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
       start
         ? ` Le découpage part de la carte #${start.number} « ${start.title} » : lis-la avec \`read_card\`, et les cartes du brouillon seront ses enfants.`
         : ''
     }`,
-    "1. Lis le board (`list_cards`, puis `read_card` sur les cartes proches) pour ne pas doubler ce qui existe, et le code concerné, pour que tes cartes nomment les bons fichiers. Ne modifie aucun fichier.",
-    "2. S'il te manque de quoi découper, pose tes questions dans ta réponse, toutes à la fois, et termine ton tour. Ne demande pas ce que le code ou le board te disent déjà.",
-    `3. Dépose le brouillon avec \`propose_cards\`${start ? '' : " : une parente neuve (`new_parent`) pour un chantier qui en vaut la peine, ou une carte existante (`parent`)"}. Une carte est une étape : une session et une PR si elle le mérite, un petit pas que la session de la parente fera elle-même sinon. Chaque description se comprend sans ce fil. Les dépendances entre cartes du brouillon passent par \`after\`, celles envers des cartes existantes par \`blocked_by\`, et une carte proche qui existe déjà se cite dans \`related\` plutôt que de se recréer.`,
+    "1. Lis les cartes du projet (`list_cards`, puis `read_card` sur les plus proches) pour ne pas doubler ce qui existe, et le code concerné, pour que tes cartes nomment les bons fichiers. Ne modifie aucun fichier.",
+    "2. S'il te manque de quoi découper, pose tes questions dans ta réponse, toutes à la fois, et termine ton tour. Ne demande pas ce que le code ou les cartes te disent déjà.",
+    `3. Dépose le brouillon avec \`propose_cards\`${start ? '' : " : une parente neuve (`new_parent`) pour un chantier qui en vaut la peine, ou une carte existante (`parent`)"}. Une carte est une étape : une session et une PR si elle le mérite, un petit pas que la session de la parente fera elle-même sinon. Chaque description se comprend sans cette session. Les dépendances entre cartes du brouillon passent par \`after\`, celles envers des cartes existantes par \`blocked_by\`, et une carte proche qui existe déjà se cite dans \`related\` plutôt que de se recréer.`,
     "4. Écris comme ce projet écrit ses cartes : lis-en deux ou trois récentes du même genre et reprends leur forme — leurs sections, leur ton, ce qu'elles disent de ce qui est tranché et de ce qui reste ouvert.",
-    "L'utilisateur corrige le brouillon dans le bloc, ou te le dit dans le fil : dans ce cas, redépose-le **entier** avec `propose_cards`, il remplace le précédent. Ne crée pas les cartes toi-même avec `create_card` : c'est son clic « Créer » qui les crée, et tu en recevras les numéros.",
+    "L'utilisateur corrige le brouillon dans le bloc, ou te le dit dans la session : dans ce cas, redépose-le **entier** avec `propose_cards`, il remplace le précédent. Ne crée pas les cartes toi-même avec `create_card` : c'est son clic « Créer » qui les crée, et tu en recevras les numéros.",
   ].join('\n')
 }
 
@@ -282,7 +282,7 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
     : 'Ne fusionne jamais la PR toi-même.'
   // La clôture (#69) passe par la famille `cardFiling` : sans elle, l'agent n'a pas l'outil.
   const close = input.cardFiling
-    ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses conversations, la tienne comprise, et retire ton worktree."
+    ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses sessions, la tienne comprise, et retire ton worktree."
     : ''
   return `Si tu livres du code pour cette carte, livre-le par une PR : commite dans ta branche, pousse-la, ouvre la PR ${target}, puis appelle \`request_review\` avec son numéro. Une session de revue la relit dans ton arbre ; tant qu'elle relit, n'y écris rien. Son verdict t'arrive en message : corrige, pousse et rappelle \`request_review\` jusqu'au vert. ${end}${close}`
 }
@@ -317,7 +317,7 @@ function stepsBriefing(open: number): string {
  * de cadrer le travail.
  */
 const CLARIFY_FIRST =
-  "Avant d'écrire du code, lis la carte puis le code qu'elle concerne, pour juger si elle dit assez pour travailler et pour poser des questions précises plutôt que génériques. Si elle suffit, travaille. Sinon, mets-la « à préciser » avec `update_cards`, pose tes questions dans ta réponse, laisse-les aussi en note avec `add_card_note` pour qu'on les voie depuis le board, et termine ton tour sans écrire de code : la réponse viendra dans ce fil. Avec elle, ramène la carte « en cours », et si le cahier des charges a changé, complète sa description (`append_description`)."
+  "Avant d'écrire du code, lis la carte puis le code qu'elle concerne, pour juger si elle dit assez pour travailler et pour poser des questions précises plutôt que génériques. Si elle suffit, travaille. Sinon, mets-la « à préciser » avec `update_cards`, pose tes questions dans ta réponse, laisse-les aussi en note avec `add_card_note` pour qu'on les voie depuis l'onglet Cartes, et termine ton tour sans écrire de code : la réponse viendra dans cette session. Avec elle, ramène la carte « en cours », et si le cahier des charges a changé, complète sa description (`append_description`)."
 
 /**
  * La reprise d'une carte laissée « à préciser » : une session précédente a posé des

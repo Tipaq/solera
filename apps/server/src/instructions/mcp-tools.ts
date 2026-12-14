@@ -15,7 +15,7 @@ const SCOPE_DESCRIPTION =
   "`project` (par défaut) pour la partie de ce projet, `global` pour celle qui vaut dans tous les projets. Écrire dans la portée globale est réservé aux comptes administrateurs."
 
 const FREE_THREAD_NOTE =
-  " Cette conversation n'appartenant à aucun projet, seule la partie globale de SOLERA.md lui est accessible."
+  " Cette session n'appartenant à aucun projet, seule la partie globale de SOLERA.md lui est accessible."
 
 const freeThread = (caller: McpCaller) => caller.kind === 'session' && caller.grant.scope.projectId === null
 
@@ -43,7 +43,7 @@ function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global'
   if (projectId === null && requested === 'project') {
     return {
       refusal:
-        "Cette conversation n'appartient à aucun projet : il n'y a pas de partie de projet à lire ni à écrire. Ici les outils SOLERA.md ne valent que pour la partie globale (`scope: global`), celle qui entre dans toutes les sessions de l'instance.",
+        "Cette session n'appartient à aucun projet : il n'y a pas de partie de projet à lire ni à écrire. Ici les outils SOLERA.md ne valent que pour la partie globale (`scope: global`), celle qui entre dans toutes les sessions de l'instance.",
     }
   }
   if (projectId === null || requested === 'global') {
@@ -57,7 +57,7 @@ function instructionsTarget(ctx: McpToolContext, requested: 'project' | 'global'
     if (!owner?.admin) {
       return {
         refusal:
-          "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et cette conversation n'appartient pas à l'un d'eux. Écris dans la partie du projet (`scope: project`), ou propose à l'utilisateur de faire la modification lui-même.",
+          "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et cette session n'appartient pas à l'un d'eux. Écris dans la partie du projet (`scope: project`), ou propose à l'utilisateur de faire la modification lui-même.",
       }
     }
     return { scope: 'global', projectId: null, fixMode: false }

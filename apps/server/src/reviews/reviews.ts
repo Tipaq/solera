@@ -94,7 +94,7 @@ export class Reviews {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette conversation n'est rattachée à aucune carte : la revue relit une PR au regard de la carte qu'elle traite. Rattache-la avec link_card, ou demande une relecture à l'utilisateur.",
+        "Cette session n'est rattachée à aucune carte : la revue relit une PR au regard de la carte qu'elle traite. Rattache-la avec link_card, ou demande une relecture à l'utilisateur.",
       )
     }
 

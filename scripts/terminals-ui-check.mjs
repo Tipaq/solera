@@ -145,7 +145,7 @@ try {
   assert.equal(await line().getByText('Terminaux', { exact: true }).count(), 0, 'pas de titre « Terminaux »')
   const empty = panel.locator('[data-terminals-empty]')
   await empty.getByText('Aucun terminal ouvert', { exact: true }).waitFor()
-  await empty.getByText('Il s’ouvre dans le worktree de cette conversation.', { exact: true }).waitFor()
+  await empty.getByText('Il s’ouvre dans le worktree de cette session.', { exact: true }).waitFor()
   const create = empty.getByRole('button', { name: 'Nouveau terminal', exact: true })
   const [panelBox, buttonBox] = [await panel.boundingBox(), await create.boundingBox()]
   const offset = Math.abs(buttonBox.x + buttonBox.width / 2 - (panelBox.x + panelBox.width / 2))

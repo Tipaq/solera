@@ -1026,7 +1026,7 @@ export class SessionManager {
       if (!resolved) {
         return missing(
           'claude_account_missing',
-          "Le compte Claude choisi pour cette conversation n'existe plus : la session repart sur la connexion du CLI.",
+          "Le compte Claude choisi pour cette session n'existe plus : elle repart sur la connexion du CLI.",
         )
       }
       // Les deux passent devant la connexion enregistrée du CLI ; en mode non
@@ -1053,8 +1053,8 @@ export class SessionManager {
     if (!account) throw accountRequired(config.agent)
     if (config.account && account !== chosen) {
       const reason = chosen
-        ? `Le compte ${side.name} choisi pour cette conversation n'est pas connecté`
-        : `Le compte ${side.name} choisi pour cette conversation n'existe plus`
+        ? `Le compte ${side.name} choisi pour cette session n'est pas connecté`
+        : `Le compte ${side.name} choisi pour cette session n'existe plus`
       missing(side.code, `${reason} : la session part sur le compte « ${account.label} ».`)
     }
     const home = side.homes.ensure(account.id)

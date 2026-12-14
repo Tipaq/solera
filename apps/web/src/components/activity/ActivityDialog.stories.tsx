@@ -11,7 +11,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "La modale d'Activité (#121) : quatre filtres qui portent leur compte — **Pour toi**, Non lues, En cours, Tout — et le filtre par projet qui les croise. Elle s'ouvre sur le premier filtre qui n'est pas vide.\n\n« Pour toi » liste ce qui t'attend, une ligne par demande : les fils bloqués, puis les décisions, puis les accords. Une demande se déplie sur place pour y répondre sans ouvrir le fil ; « Ouvrir le fil » ferme la modale. Un clic sur une demande dans la colonne ouvre la modale dépliée sur elle.\n\nGabarit de dialogue du §9 : feuille en bas au doigt, boîte centrée au large.",
+          "La modale d'Activité (#121) : quatre filtres qui portent leur compte — **Pour toi**, Non lues, En cours, Tout — et le filtre par projet qui les croise. Elle s'ouvre sur le premier filtre qui n'est pas vide.\n\n« Pour toi » liste ce qui t'attend, une ligne par demande : les fils bloqués, puis les décisions, puis les accords. Une demande se déplie sur place pour y répondre sans ouvrir le fil ; « Ouvrir la session » ferme la modale. Un clic sur une demande dans la colonne ouvre la modale dépliée sur elle.\n\nGabarit de dialogue du §9 : feuille en bas au doigt, boîte centrée au large.",
       },
     },
   },

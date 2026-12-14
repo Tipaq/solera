@@ -115,7 +115,7 @@ try {
 
   // La session de découpage, puis son brouillon, déposé par le vrai serveur MCP : depuis
   // #365, une ligne écrite à la main dans `agent_requests` n'est plus traitée.
-  // La conversation écrite à la main : la route la créerait en résolvant les défauts du
+  // La session écrite à la main : la route la créerait en résolvant les défauts du
   // CLI, que le faux ne donne pas. La configuration est celle du protocole, pour que le
   // fil se lise comme un vrai.
   const sessionConfig = execFileSync(
@@ -147,7 +147,7 @@ try {
   // « À décider » a laissé sa place à l'Activité de la colonne (#121). À cette hauteur
   // elle se replie en son en-tête (#234), dont le badge signale l'attente sans un clic ;
   // la demande se lit dans la modale qu'il ouvre.
-  const header = page.getByRole('group', { name: 'Suivi des conversations', exact: true }).getByRole('button', { name: /^Activité/ })
+  const header = page.getByRole('group', { name: 'Suivi des sessions', exact: true }).getByRole('button', { name: /^Activité/ })
   await header.getByText(/^\d+ pour toi$/).waitFor({ state: 'attached' })
   await header.click()
   const overview = page.getByRole('dialog', { name: 'Activité globale', exact: true })
@@ -167,7 +167,7 @@ try {
   await block.getByRole('textbox', { name: 'Description', exact: true }).waitFor()
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-edited.png') })
 
-  await block.getByRole('button', { name: 'Créer le jalon et 3 cartes', exact: true }).click()
+  await block.getByRole('button', { name: 'Créer la carte mère et 3 sous-cartes', exact: true }).click()
   await block.getByText('Créé', { exact: true }).waitFor({ timeout: 10000 })
   // Le bloc montre ce qui a été créé, corrections comprises, et non le brouillon d'origine.
   await block.getByText('Brouillon de 3 cartes').waitFor()

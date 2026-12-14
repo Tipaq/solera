@@ -104,7 +104,7 @@ test('session : le CLI reçoit une URL et un jeton, et le jeton ouvre la portée
   const listed = await client.call('list_sessions')
   // Le serveur sait qui il sert : la session s'exclut de la liste de son projet.
   assert.equal(listed.isError, undefined, listed.text)
-  assert.match(listed.text, /Aucune autre conversation de ce projet/)
+  assert.match(listed.text, /Aucune autre session de ce projet/)
 
   // Une portée qui change en reçoit un autre : la mémoire coupée retire ses outils.
   const narrowed = { ...config, agentMemory: false }

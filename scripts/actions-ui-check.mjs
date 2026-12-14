@@ -672,7 +672,7 @@ async function checkServed(base) {
     await block.getByText('2 fichiers — servis tels quels (HMR)').waitFor()
     await block.getByText('4 en avance').waitFor()
     await block.getByText('3 en retard').waitFor()
-    await block.getByText('#905 Vue horizon · Jalon #900').waitFor()
+    await block.getByText('#905 Vue horizon · Carte mère #900').waitFor()
     await block.getByRole('button', { name: 'Servir une autre branche…' }).waitFor()
     await page.screenshot({ path: join(shots, `served-block-${width}.png`), clip: await block.boundingBox() })
     // Fixé à la racine, il ne se bascule pas, et le bloc le dit.
@@ -1327,7 +1327,7 @@ try {
   // La tâche : ▷ la lance dans le worktree de la conversation, sans menu ; son passage
   // s'ouvre en pile, avec la sortie et le code.
   const stack = page.locator('[data-action-stack]')
-  await line(page, 'Dire bonjour').getByRole('button', { name: 'Lancer « Dire bonjour » dans le worktree de cette conversation', exact: true }).click()
+  await line(page, 'Dire bonjour').getByRole('button', { name: 'Lancer « Dire bonjour » dans le worktree de cette session', exact: true }).click()
   await stack.locator('[data-command-run]').getByText('hello-from-action', { exact: false }).first().waitFor({ timeout: 15000 })
   await stack.locator('[data-command-run]').getByText(/Échec \(code 2\)/).first().waitFor({ timeout: 15000 })
   await page.screenshot({ path: join(shots, 'actions-task-run.png') })
@@ -1373,7 +1373,7 @@ try {
   assert.equal(restored.status, 'approved')
 
   const serviceLine = line(page, 'Serveur statique')
-  await serviceLine.getByRole('switch', { name: 'Démarrer « Serveur statique » dans le worktree de cette conversation', exact: true }).click()
+  await serviceLine.getByRole('switch', { name: 'Démarrer « Serveur statique » dans le worktree de cette session', exact: true }).click()
 
   if (linuxServices) {
     await serviceLine.getByText(new RegExp(`^En marche · :${httpPort}`)).waitFor({ timeout: 20000 })
@@ -1466,7 +1466,7 @@ try {
     await actionsTab.or(page.getByRole('button', { name: 'Ouvrir le panneau' }).first()).first().waitFor()
     if (!(await actionsTab.isVisible())) await page.getByRole('button', { name: 'Ouvrir le panneau' }).first().click()
     await actionsTab.click()
-    await serviceLine.getByRole('switch', { name: 'Démarrer « Serveur statique » dans le worktree de cette conversation', exact: true }).click()
+    await serviceLine.getByRole('switch', { name: 'Démarrer « Serveur statique » dans le worktree de cette session', exact: true }).click()
     const refused = page.getByRole('dialog', { name: '« Serveur statique » sert déjà la racine (main)' })
     await refused.getByText(`Il tourne depuis la racine (main) sur :${httpPort}.`, { exact: false }).waitFor()
     await refused.getByRole('link', { name: 'Ouvrir plutôt celui qui tourne' }).waitFor()

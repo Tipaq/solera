@@ -282,7 +282,7 @@ test('la famille refusée refuse la demande, la base restant l’autorité', asy
 
   const refused = await propose([{ card: one.number, column: 'done', reason: 'Finie hier.' }])
   assert.equal(refused.isError, true)
-  assert.match(refused.text, /est interdit à cette conversation/)
+  assert.match(refused.text, /est interdit à cette session/)
 })
 
 /** Le dernier `card_filing.resolved` du fil, tel que l'interface le relira. */

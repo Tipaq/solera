@@ -225,7 +225,7 @@ function describeCardChange(line: Extract<SoleraEvent, { type: 'card_filing.requ
   const day = (ts: number | null) => (ts === null ? 'aucune' : new Date(ts).toLocaleDateString('fr-FR'))
   return [
     line.toColumn ? `vers « ${COLUMN_WORDS[line.toColumn]} »` : null,
-    line.close ? 'clore : archiver ses conversations, retirer ses worktrees, supprimer ses branches fusionnées' : null,
+    line.close ? 'clore : archiver ses sessions, retirer ses worktrees, supprimer ses branches fusionnées' : null,
     line.close?.abandon.length ? `abandonner ${line.close.abandon.map((card) => `#${card.number}`).join(', ')}` : null,
     line.parent ? (line.parent.to ? `sous #${line.parent.to.number}` : 'détachée de sa parente') : null,
     line.dueAt ? `échéance ${day(line.dueAt.to)}` : null,
@@ -757,7 +757,7 @@ export class AgentRequests {
       throw new Refusal(
         projectId
           ? "Le projet n'existe plus."
-          : "Cette conversation n'appartient à aucun projet, et cet outil en demande un. Range-la dans un projet pour t'en servir.",
+          : "Cette session n'appartient à aucun projet, et cet outil en demande un. Range-la dans un projet pour t'en servir.",
       )
     }
     return project
@@ -1324,7 +1324,7 @@ export class AgentRequests {
         ? "Attention : avec les permissions par défaut du projet, un tir s'arrêtera pour demander un accord que personne ne donnera, jusqu'à sa durée maximale. Dis-le à l'utilisateur : il règle les permissions de la tâche dans la vue Planification."
         : null,
       task.checkScript
-        ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la conversation, ou depuis la vue Planification du projet."
+        ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
         : null,
       "L'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
     ]
@@ -1431,7 +1431,7 @@ export class AgentRequests {
     return [
       `Projet « ${row.name} » créé, id ${row.id}, sur ${this.seenBy(requester, row.workspacePath)}.`,
       `Consignes en mode ${row.instructionsMode}.`,
-      `Il est privé et vide : aucune conversation n'y est rangée. Pour y ranger celle-ci ou une autre : move_conversation avec project="${row.id}", que l'utilisateur accorde d'un clic.`,
+      `Il est privé et vide : aucune session n'y est rangée. Pour y ranger celle-ci ou une autre : move_conversation avec project="${row.id}", que l'utilisateur accorde d'un clic.`,
     ].join('\n')
   }
 
@@ -1466,13 +1466,13 @@ export class AgentRequests {
       .get()
     if (!found) {
       throw new Refusal(
-        `Aucune conversation « ${targetId} » que cette session puisse voir. list_sessions et search_history donnent les identifiants.`,
+        `Aucune session « ${targetId} » que celle-ci puisse voir. list_sessions et search_history donnent les identifiants.`,
       )
     }
     const target = found.conversation
 
     if (target.scheduleId) {
-      throw new Refusal("Refusé : cette conversation est un tir planifié, et reste où sa tâche l'a mis.")
+      throw new Refusal("Refusé : cette session est un tir planifié, et reste où sa tâche l'a mis.")
     }
 
     const destinationId =
@@ -1495,10 +1495,10 @@ export class AgentRequests {
       !destination ||
       !canSeeProject(destination, target.userId)
     ) {
-      throw new Refusal(`Aucun projet « ${destinationId} » où ranger cette conversation.`)
+      throw new Refusal(`Aucun projet « ${destinationId} » où ranger cette session.`)
     }
     if (target.projectId === destination.id) {
-      throw new Refusal(`Cette conversation est déjà rangée dans « ${destination.name} ».`)
+      throw new Refusal(`Cette session est déjà rangée dans « ${destination.name} ».`)
     }
 
     // Une seule demande en attente à la fois, et c'est un invariant plutôt qu'un chiffre
@@ -1524,7 +1524,7 @@ export class AgentRequests {
       }
       if (filingTargetId(other) === target.id) {
         throw new Refusal(
-          "Refusé : un rangement de cette conversation attend déjà une réponse de l'utilisateur.",
+          "Refusé : un rangement de cette session attend déjà une réponse de l'utilisateur.",
         )
       }
     }
@@ -1559,8 +1559,8 @@ export class AgentRequests {
       }
       return [
         target.id === requester.id
-          ? `Rangement accordé d'office (réglage « Automatique ») : cette conversation sera rangée dans « ${destination.name} » dès que ce tour sera fini.`
-          : `Rangement accordé d'office (réglage « Automatique ») : « ${target.title} » sera rangée dans « ${destination.name} » dès qu'elle ne travaillera plus.`,
+          ? `Rangement accordé d'office (paramètre « Automatique ») : cette session sera rangée dans « ${destination.name} » dès que ce tour sera fini.`
+          : `Rangement accordé d'office (paramètre « Automatique ») : « ${target.title} » sera rangée dans « ${destination.name} » dès qu'elle ne travaillera plus.`,
         target.id === requester.id
           ? 'La session redémarrera dans le nouveau projet, avec ses outils, et sans la session native du CLI.'
           : null,
@@ -1572,12 +1572,12 @@ export class AgentRequests {
 
     const lines = [
       target.id === requester.id
-        ? `Demande déposée : ranger cette conversation dans « ${destination.name} ».`
+        ? `Demande déposée : ranger cette session dans « ${destination.name} ».`
         : `Demande déposée : ranger « ${target.title} » dans « ${destination.name} ».`,
       "Elle attend un clic dans Solera, et rien n'est déplacé avant. Son propriétaire y voit le prix du déplacement : worktree et carte détachés, reprise du CLI perdue.",
       target.id === requester.id
         ? 'Accordée, le déplacement a lieu dès que ce tour est fini : la session redémarre dans le nouveau projet, avec ses outils, et sans la session native du CLI.'
-        : 'Accordée, le déplacement a lieu dès que cette conversation ne travaille plus.',
+        : 'Accordée, le déplacement a lieu dès que cette session ne travaille plus.',
       "N'en redépose pas : une seule demande de rangement peut attendre à la fois. Son issue, accordée, refusée ou plus applicable, t'arrivera en message à ton prochain tour, sans te relancer.",
     ]
     return lines.join('\n')
@@ -1833,7 +1833,7 @@ export class AgentRequests {
     const policy = parseAgentConfig(requester.config).projectFiling
     if (!allowsRequest(policy)) {
       throw new Refusal(
-        "Refusé : le rangement de projet est interdit à cette conversation. L'utilisateur peut le permettre dans ses réglages de permissions, et relancer la session.",
+        "Refusé : le rangement de projet est interdit à cette session. L'utilisateur peut le permettre dans ses paramètres de permissions, et la relancer.",
       )
     }
     return policy
@@ -1866,7 +1866,7 @@ export class AgentRequests {
     const policy = requester.purpose === 'split' ? 'ask' : parseAgentConfig(requester.config).proposeCards
     if (!allowsRequest(policy)) {
       throw new Refusal(
-        "Refusé : les brouillons de cartes sont interdits à cette conversation. L'utilisateur peut les permettre dans ses réglages de permissions, et relancer la session.",
+        "Refusé : les brouillons de cartes sont interdits à cette session. L'utilisateur peut les permettre dans ses paramètres de permissions, et la relancer.",
       )
     }
     const draft = readAgentDraft(this.ctx.db, project.id, requester.splitCardId, payload)
@@ -1912,7 +1912,7 @@ export class AgentRequests {
         return `Les brouillons de cartes sont réglés sur « Automatique », mais celui-ci n'a pas pu être créé : ${accepted.reason === 'already_decided' ? 'il a déjà été tranché' : describeDraftOutcome('impossible', accepted.reason)}`
       }
       return [
-        "Cartes créées d'office (réglage « Automatique ») :",
+        "Cartes créées d'office (paramètre « Automatique ») :",
         accepted.parent ? `Parente : #${accepted.parent.number} « ${accepted.parent.title} ».` : null,
         ...accepted.created.map((card) => `- #${card.number} « ${card.title} »`),
       ]
@@ -1928,8 +1928,8 @@ export class AgentRequests {
       : ''
     return [
       `Brouillon déposé : ${draft.cards.length} carte(s)${parent}.${waiting.length > 0 ? ' Il remplace le précédent, qui attendait encore.' : ''}`,
-      "Rien n'est créé : le bloc s'affiche dans ce fil, la personne le corrige puis clique « Créer ». Tu recevras alors un message avec les numéros des cartes.",
-      "Termine ton tour maintenant. Si elle demande d'autres corrections dans le fil, redépose un brouillon entier avec propose_cards : il remplacera celui-ci.",
+      "Rien n'est créé : le bloc s'affiche dans cette session, la personne le corrige puis clique « Créer ». Tu recevras alors un message avec les numéros des cartes.",
+      "Termine ton tour maintenant. Si elle demande d'autres corrections dans la session, redépose un brouillon entier avec propose_cards : il remplacera celui-ci.",
     ].join('\n')
   }
 
@@ -2127,7 +2127,7 @@ export class AgentRequests {
       })
       this.notifyLists(requester.id)
       return accepted.ok
-        ? `Changement appliqué d'office (réglage « Automatique ») : ${describeCardFilingOutcome('accepted', null, accepted.applied, proposed.length)}`
+        ? `Changement appliqué d'office (paramètre « Automatique ») : ${describeCardFilingOutcome('accepted', null, accepted.applied, proposed.length)}`
         : `Le rangement de carte est réglé sur « Automatique », mais rien n'a pu être appliqué : ${describeCardFilingOutcome('impossible', accepted.reason)}`
     }
     this.notifyAwaiting([project.ownerId])
@@ -2136,7 +2136,7 @@ export class AgentRequests {
       proposed.length === 1
         ? `Demande déposée pour #${proposed[0]!.number} : ${describeCardChange(proposed[0]!)}.`
         : `Demande déposée pour ${proposed.length} cartes : ${proposed.map((line) => `#${line.number} (${describeCardChange(line)})`).join(', ')}.`,
-      "Elle attend un clic dans cette conversation, et rien n'est changé avant. C'est le propriétaire du projet qui tranche, et le changement sera inscrit à son nom.",
+      "Elle attend un clic dans cette session, et rien n'est changé avant. C'est le propriétaire du projet qui tranche, et le changement sera inscrit à son nom.",
       proposed.length === 1
         ? null
         : 'Un seul clic accorde la liste entière, ou la refuse entière.',
@@ -2161,7 +2161,7 @@ export class AgentRequests {
     const policy = parseAgentConfig(requester.config).cardFiling
     if (!allowsRequest(policy)) {
       throw new Refusal(
-        "Refusé : le rangement de carte est interdit à cette conversation. L'utilisateur peut le permettre dans ses réglages de permissions, et relancer la session.",
+        "Refusé : le rangement de carte est interdit à cette session. L'utilisateur peut le permettre dans ses paramètres de permissions, et la relancer.",
       )
     }
     return policy
@@ -2235,7 +2235,7 @@ export class AgentRequests {
       : undefined
     if (!card) {
       throw new Refusal(
-        "Cette conversation n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
+        "Cette session n'est rattachée à aucune carte : il n'y a rien à déplacer. Rattache-la avec link_card si une carte décrit ton travail ; pour une autre carte, donne son numéro dans `card`.",
       )
     }
     if (!AGENT_CARD_COLUMNS.includes(card.column)) {
@@ -2316,7 +2316,7 @@ export class AgentRequests {
     if (!column) throw new Refusal(`Le paramètre \`column\` vaut ${STEP_TO_COLUMNS.join(', ')}.`)
     if (!Number.isInteger(payload.card)) throw new Refusal('Le paramètre `card` est le numéro de l’étape, sans le `#`.')
     if (!requester.cardId) {
-      throw new Refusal("Cette conversation n'est rattachée à aucune carte : elle n'a pas d'étape à ranger.")
+      throw new Refusal("Cette session n'est rattachée à aucune carte : elle n'a pas d'étape à ranger.")
     }
     const card = cardByNumber(this.ctx.db, project.id, payload.card as number)
     const mother = { id: requester.id, cardId: requester.cardId }
@@ -2378,12 +2378,12 @@ export class AgentRequests {
     const policy = parseAgentConfig(requester.config).decisions
     if (!allowsRequest(policy)) {
       throw new Refusal(
-        "Refusé : les demandes de décision sont interdites à cette conversation. Décide selon tes instructions, ou pose ta question dans ta réponse. L'utilisateur peut les permettre dans ses réglages de permissions, et relancer la session.",
+        "Refusé : les demandes de décision sont interdites à cette session. Décide selon tes instructions, ou pose ta question dans ta réponse. L'utilisateur peut les permettre dans ses paramètres de permissions, et la relancer.",
       )
     }
     if (!requester.projectId) {
       throw new Refusal(
-        "Refusé : une demande de décision exige un projet, et cette conversation n'en a pas — sa réponse revient par la messagerie entre sessions, qui vit dans un projet. Ici, quelqu'un lit le fil : pose ta question dans ta réponse.",
+        "Refusé : une demande de décision exige un projet, et cette session n'en a pas — sa réponse revient par la messagerie entre sessions, qui vit dans un projet. Ici, quelqu'un lit la session : pose ta question dans ta réponse.",
       )
     }
     const project = this.requireProject(requester.projectId)

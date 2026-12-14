@@ -127,7 +127,7 @@ try {
   await page.mouse.move(900, 450)
   const iconColumn = [
     ...await measure(nav.locator(':scope > button > svg:first-child, :scope > div > button:first-child > svg:first-child'), 'center'),
-    ...await measure(column.getByRole('group', { name: 'Suivi des conversations' }).locator(':scope > button > :first-child'), 'center'),
+    ...await measure(column.getByRole('group', { name: 'Suivi des sessions' }).locator(':scope > button > :first-child'), 'center'),
     ...await measure(column.getByRole('button', { name: 'Tous les projets' }).locator(':scope > :first-child'), 'center'),
     ...await measure(column.locator('li:has(> div a[href^="/cartes/"]) > div > div > button[aria-label="Replier"]'), 'center'),
   ]
@@ -148,7 +148,7 @@ try {
     prefs: await measure(column.getByRole('button', { name: 'Régler la liste' }), 'right'),
     newSession: await measure(column.getByRole('button', { name: /^Nouvelle session dans/ }), 'right'),
     cards: await measure(column.getByRole('button', { name: /^Actions sur #/ }), 'right'),
-    sessions: await measure(rows.getByRole('button', { name: 'Actions de la conversation' }), 'right'),
+    sessions: await measure(rows.getByRole('button', { name: 'Actions de la session' }), 'right'),
   }
   assert.equal(distinct(Object.values(rightColumn).flat()).length, 1, `une colonne au bord droit : ${JSON.stringify(rightColumn)}`)
   assert.deepEqual(distinct(await rows.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))), [32], 'lignes de 32 px')
@@ -233,7 +233,7 @@ try {
 
   // Déplacer… : « Sortir du projet » la range dans « Sans projet », en tête de liste.
   await row('Notes de version 0.9').hover()
-  await row('Notes de version 0.9').getByRole('button', { name: 'Actions de la conversation' }).click()
+  await row('Notes de version 0.9').getByRole('button', { name: 'Actions de la session' }).click()
   await page.getByRole('menuitem', { name: 'Déplacer…' }).click()
   const move = page.getByRole('dialog', { name: 'Déplacer la session' })
   await move.getByText('Sortir du projet').click()
@@ -247,13 +247,13 @@ try {
 
   // Archiver : la ligne quitte les actives, et revient par le statut « Archivées ».
   await row('Migrate icons to Lucide').hover()
-  await row('Migrate icons to Lucide').getByRole('button', { name: 'Actions de la conversation' }).click()
+  await row('Migrate icons to Lucide').getByRole('button', { name: 'Actions de la session' }).click()
   await page.getByRole('menuitem', { name: 'Archiver' }).click()
   await row('Migrate icons to Lucide').waitFor({ state: 'detached' })
   assert.ok((await conversationNamed('Migrate icons to Lucide')).archivedAt)
   await prefs('Statut', 'Archivées')
   await row('Migrate icons to Lucide').hover()
-  await row('Migrate icons to Lucide').getByRole('button', { name: 'Actions de la conversation' }).click()
+  await row('Migrate icons to Lucide').getByRole('button', { name: 'Actions de la session' }).click()
   await page.getByRole('menuitem', { name: 'Désarchiver' }).click()
   await row('Migrate icons to Lucide').waitFor({ state: 'detached' })
   assert.equal((await conversationNamed('Migrate icons to Lucide')).archivedAt, null)
@@ -262,7 +262,7 @@ try {
   // Supprimer passe par une confirmation du navigateur.
   page.once('dialog', (dialog) => dialog.accept())
   await row('Playwright smoke tests').hover()
-  await row('Playwright smoke tests').getByRole('button', { name: 'Actions de la conversation' }).click()
+  await row('Playwright smoke tests').getByRole('button', { name: 'Actions de la session' }).click()
   await page.getByRole('menuitem', { name: 'Supprimer' }).click()
   await row('Playwright smoke tests').waitFor({ state: 'detached' })
   assert.equal(await conversationNamed('Playwright smoke tests'), undefined)
@@ -405,7 +405,7 @@ try {
     ne referme pas le menu), À propos, Se déconnecter.
   */
   await column.getByRole('button', { name: 'Alex' }).click()
-  for (const name of ['Consommation', 'Réglages', 'À propos', 'Se déconnecter']) await page.getByRole('menuitem', { name }).waitFor()
+  for (const name of ['Consommation', 'Paramètres', 'À propos', 'Se déconnecter']) await page.getByRole('menuitem', { name }).waitFor()
   const theme = page.getByRole('radiogroup', { name: 'Thème' })
   const initial = await page.evaluate(() => document.documentElement.dataset.theme)
   await theme.getByRole('radio', { name: initial === 'dark' ? 'Clair' : 'Sombre' }).click()
@@ -413,8 +413,8 @@ try {
   assert.equal(await page.getByRole('menu').isVisible(), true, 'le menu reste ouvert')
   await page.screenshot({ path: join(shots, 'menu-compte.png') })
   await theme.getByRole('radio', { name: initial === 'dark' ? 'Sombre' : 'Clair' }).click()
-  await page.getByRole('menuitem', { name: 'Réglages' }).click()
-  const settings = page.getByRole('dialog', { name: /Réglages/ })
+  await page.getByRole('menuitem', { name: 'Paramètres' }).click()
+  const settings = page.getByRole('dialog', { name: /Paramètres/ })
   await settings.waitFor()
   await page.keyboard.press('Escape')
   await settings.waitFor({ state: 'detached' })
@@ -485,7 +485,7 @@ try {
     ...await phoneRows.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height)),
   ])
   assert.deepEqual(heights, [44], `lignes de 44 px au doigt : ${heights}`)
-  const dots = phoneRows.getByRole('button', { name: 'Actions de la conversation' })
+  const dots = phoneRows.getByRole('button', { name: 'Actions de la session' })
   assert.deepEqual(distinct(await dots.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).opacity))), ['1'], 'le ⋯ visible au doigt')
   await drawer.screenshot({ path: join(shots, 'telephone-tiroir.png') })
   await dots.first().tap()

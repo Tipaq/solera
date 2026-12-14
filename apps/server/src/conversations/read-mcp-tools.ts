@@ -87,22 +87,22 @@ function searchHistory(db: Db, scope: { projectId: string; conversationId: strin
 }
 
 function renderSearch(query: string, results: SearchRow[]): string {
-  if (results.length === 0) return `Aucune conversation de ce projet ne contient « ${query} ».`
+  if (results.length === 0) return `Aucune session de ce projet ne contient « ${query} ».`
   const lines = results.map(
     (row) => `- ${row.id} | ${sessionReference(row.id)} | ${row.agent} | échange du ${asDate(row.ts)} | ${row.title}\n  ${row.excerpt}`,
   )
-  return `${results.length} conversation(s) pour « ${query} » :\n${lines.join('\n')}`
+  return `${results.length} session(s) pour « ${query} » :\n${lines.join('\n')}`
 }
 
 export const searchHistoryTool = defineTool({
   name: 'search_history',
   description:
-    "Cherche dans les conversations passées de ce projet sur Solera, celles menées avec ce CLI comme avec les autres. Rend une liste de conversations avec un extrait, pas leur contenu : utiliser read_conversation ensuite pour en lire une. Appelle cet outil avant de conclure qu'un sujet est neuf, quand une décision semble avoir déjà été prise, quand un bug ressemble à du déjà-vu, ou quand l'utilisateur fait référence à un travail antérieur.",
+    "Cherche dans les sessions passées de ce projet sur Solera, celles menées avec ce CLI comme avec les autres. Rend une liste de sessions avec un extrait, pas leur contenu : utiliser read_conversation ensuite pour en lire une. Appelle cet outil avant de conclure qu'un sujet est neuf, quand une décision semble avoir déjà été prise, quand un bug ressemble à du déjà-vu, ou quand l'utilisateur fait référence à un travail antérieur.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     query: z.string().describe('Mots à chercher. Recherche plein texte sur le corps des messages.'),
-    limit: integer('Nombre maximum de conversations rendues. 10 par défaut, 50 au plus.'),
+    limit: integer('Nombre maximum de sessions rendues. 10 par défaut, 50 au plus.'),
   }),
   handler: (args, ctx) => {
     if (!args.query.trim()) return toolText('Le paramètre `query` est requis.', true)
@@ -188,7 +188,7 @@ export function renderThread(db: Db, conversation: ThreadConversation, before: n
   const { first, recent, total } = threadSlice(db, conversation.id, before)
   if (total === 0) {
     const empty = before === null || messages(db, conversation.id, null, 'DESC', 1).length === 0
-    return empty ? `${header}\n\nAucun message dans ce fil.` : `${header}\n\nAucun message avant ${before} dans ce fil.`
+    return empty ? `${header}\n\nAucun message dans cette session.` : `${header}\n\nAucun message avant ${before} dans cette session.`
   }
 
   // La demande n'est reprise qu'à la première lecture : en remontant le fil, l'appelant l'a déjà.
@@ -210,13 +210,13 @@ export function renderThread(db: Db, conversation: ThreadConversation, before: n
 export const readConversationTool = defineTool({
   name: 'read_conversation',
   description:
-    "Lit le fil d'une conversation passée de ce projet, identifiée par le `id` rendu par search_history. Rend les messages de l'utilisateur et de l'agent, sans les appels d'outils. D'un fil trop long pour tenir d'un coup, rend la demande initiale et la fin, en annonçant combien de messages ont été élidés et comment les lire.",
+    "Lit une session passée de ce projet, identifiée par le `id` rendu par search_history. Rend les messages de l'utilisateur et de l'agent, sans les appels d'outils. D'une session trop longue pour tenir d'un coup, rend la demande initiale et la fin, en annonçant combien de messages ont été élidés et comment les lire.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     id: z.string().describe('Identifiant rendu par search_history ou list_sessions, nu ou sous sa forme session:<id>.'),
     before: integer(
-      "Remonte dans le fil : rend la tranche qui précède ce numéro de message, tel qu'annoncé par un appel précédent. Omettre pour lire la demande et la fin.",
+      "Remonte dans la session : rend la tranche qui précède ce numéro de message, tel qu'annoncé par un appel précédent. Omettre pour lire la demande et la fin.",
     ),
   }),
   handler: (args, ctx) => {
@@ -228,7 +228,7 @@ export const readConversationTool = defineTool({
           SELECT id, title, agent, created_at AS createdAt FROM conversations
           WHERE id = ${id} AND project_id IS ${projectId}`)
       : undefined
-    if (!conversation) return toolText(`Aucune conversation « ${id} » dans ce projet.`, true)
+    if (!conversation) return toolText(`Aucune session « ${id} » dans ce projet.`, true)
     return toolText(renderThread(ctx.app.db, conversation, Number.isInteger(args.before) ? args.before! : null))
   },
 })

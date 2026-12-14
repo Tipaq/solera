@@ -166,9 +166,9 @@ try {
   // Un arbre vivant : la session se ramène à la racine depuis les détails, et l'arbre
   // reste. La démo laisse ce fil au travail : le geste attend, et dit pourquoi.
   const openDetails = async () => {
-    await page.getByRole('button', { name: 'Joindre, skills, serveurs, réglages', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Détails de la conversation', exact: true }).click()
-    const details = page.getByRole('dialog', { name: 'Détails de la conversation' })
+    await page.getByRole('button', { name: 'Joindre, skills, serveurs, paramètres', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Détails de la session', exact: true }).click()
+    const details = page.getByRole('dialog', { name: 'Détails de la session' })
     await details.waitFor()
     return details
   }

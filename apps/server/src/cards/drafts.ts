@@ -217,7 +217,7 @@ export function createDraftCards(
         { title: draft.parent.title.trim(), description: draft.parent.description.trim(), column: 'todo' },
         { dueAt: draft.parent.dueAt, conversationId },
       )
-      note(parent.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
+      note(parent.id, 'Carte ouverte par le découpage validé dans cette session.')
     }
 
     const byKey = new Map<string, CardRow>()
@@ -232,7 +232,7 @@ export function createDraftCards(
       )
       byKey.set(card.key, row)
       created.push({ key: card.key, cardId: row.id, number: row.number, title: row.title })
-      note(row.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
+      note(row.id, 'Carte ouverte par le découpage validé dans cette session.')
     }
 
     for (const card of draft.cards) {

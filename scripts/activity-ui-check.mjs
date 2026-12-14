@@ -110,7 +110,7 @@ try {
   const pushStatus = (id, status, background = 0) => socket.send(JSON.stringify({ t: 'status', conversationId: id, status, background, warm: true, loops: 0, lastNotableSeq: 5, metrics: hero.metrics }))
   // Une page neutre, qui a sa propre bande : la colonne seule nous intéresse ici.
   await page.goto(`${base}/services`)
-  const activity = page.getByRole('group', { name: 'Suivi des conversations', exact: true })
+  const activity = page.getByRole('group', { name: 'Suivi des sessions', exact: true })
   const header = activity.getByRole('button', { name: /^Activité/ })
   await header.waitFor()
   // L'en-tête porte les deux compteurs : ambre ce qui t'attend, accent ce qui tourne.
@@ -152,7 +152,7 @@ try {
   // Un clic déplie la demande sur place ; sans demande lisible dans le journal, elle
   // renvoie au fil.
   await requests.first().click()
-  await overview.getByText('Cette demande se lit dans le fil.').waitFor()
+  await overview.getByText('Cette demande se lit dans la session.').waitFor()
   await requests.first().click()
   await all.click()
   assert.equal(await overview.getByRole('link').count(), 7)
@@ -283,7 +283,7 @@ try {
     liveSocket.send(JSON.stringify({ t: 'activity', conversationId: hero.id, activity }))
   }
   await live.goto(`${base}/cartes/${project.id}/${heroCard.number}`)
-  const heroSession = live.getByTitle('Ouvrir la conversation', { exact: true }).filter({ hasText: hero.title })
+  const heroSession = live.getByTitle('Ouvrir la session', { exact: true }).filter({ hasText: hero.title })
   await heroSession.waitFor()
   await delay(300)
   pushActivity({ tool: 'Edit', target: 'forecast-cache.ts', agentType: null, file: 'src/lib/forecast-cache.ts', subagents: 0, at: Date.now() })

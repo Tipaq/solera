@@ -104,7 +104,7 @@ test('search_history et read_conversation : mêmes réponses, fil long compris',
   for (const id of ['other', 'archived', 'author', 'foreign', 'long']) indexConversation(h.db, id)
 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-  assert.match((await sameCall(author, 'search_history', { query: 'jetons' })).text, /^1 conversation\(s\) pour « jetons »/)
+  assert.match((await sameCall(author, 'search_history', { query: 'jetons' })).text, /^1 session\(s\) pour « jetons »/)
   await sameCall(author, 'search_history', { query: 'jetons "argon2' })
   await sameCall(author, 'search_history', { query: 'message', limit: 0 })
   await sameCall(author, 'search_history', { query: 'message', limit: 2.5 })

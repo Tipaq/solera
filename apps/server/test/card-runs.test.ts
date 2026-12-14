@@ -491,7 +491,7 @@ test('jalon : le confinement se change en cours de route, revérifié, pour les 
   // null rend le réglage du projet.
   const reset = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: null })
   assert.equal(reset.confined, null)
-  assert.ok(notes().some((note) => /réglage du projet/.test(note)))
+  assert.ok(notes().some((note) => /paramètre du projet/.test(note)))
   environments.assertAvailable = available
 
   // Omis, le confinement ne bouge pas.
