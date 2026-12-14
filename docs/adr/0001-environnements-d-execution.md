@@ -14,6 +14,8 @@ On décide d'une seule notion, l'**environnement d'exécution** d'une session, a
 
 On n'a pas fait de « mode dev container » et de « mode sandbox » séparés, parce que les combinaisons (dev container confiné pour une session autonome au boulot, par exemple) se seraient construites deux fois.
 
+> **Précisé le 2026-12-11 (#406, décisions D1 à D3 du plan de mise en production).** Les deux axes s'appellent désormais **chaîne d'outils** (`machine` ou `devcontainer`) et **profil d'isolation** (`open`, `workspace`, et `sealed` pour un réseau filtré par proxy, #412). Les quatre environnements d'avant sont `machine.open` (l'hôte), `machine.workspace` (l'hôte confiné), `devcontainer.open` et `devcontainer.workspace`. Le **moteur** qui tient la promesse (un processus nu, bwrap, seatbelt, un conteneur Docker, un pod) n'est jamais choisi par l'utilisateur : un seul résolveur (`apps/server/src/environments/resolver.ts`) le retient parmi ceux du manifeste (`engines.ts`), où chaque moteur déclare ses garanties (fichiers, identifiants, réseau, durée de vie des processus, accès à l'hôte). Faute de moteur qui tienne le profil ici, la session est refusée, jamais lancée moins isolée. La conversation garde le demandé (chaîne d'outils et profil) et le résolu (id, version et garanties du moteur), récrit à chaque démarrage.
+
 ## Les décisions
 
 - **Le CLI entier tourne dans l'environnement**, pas seulement ses commandes shell. Sinon, les outils de fichiers, les hooks et les serveurs MCP du projet verraient un autre monde que le shell. Le serveur et l'interface de Solera restent sur l'hôte. Un terminal ouvert depuis une session suit l'environnement de cette session, et un terminal ouvert hors session prend celui du projet par défaut.

@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
 import { claudeTranscripts } from '../src/agents/claude/transcript-home.js'
 import { terminalScope } from '../src/environments/confined/scope.js'
@@ -120,8 +120,8 @@ test("l'hôte confiné ne passe par un pod que si Solera connaît son image, et 
   assert.equal(podSettingsOf(cluster, { port: 7517 })?.hostImage, null)
   assert.equal(podSettingsOf({ ...cluster, SOLERA_ENVS_HOST_IMAGE: 'ghcr.io/tipaq/solera:1' }, { port: 7517 })?.hostImage, 'ghcr.io/tipaq/solera:1')
   const paths = { data: '/data', containerHomes: '/data/container-homes' } as Paths
-  const confinedHost = { environmentWhere: 'host', environmentConfined: true, userId: 'u1' } as const
-  const confinedContainer = { environmentWhere: 'devcontainer', environmentConfined: true, userId: 'u1' } as const
+  const confinedHost = { toolchain: 'machine', profile: 'workspace', userId: 'u1' } as const
+  const confinedContainer = { toolchain: 'devcontainer', profile: 'workspace', userId: 'u1' } as const
   assert.equal(claudeTranscripts(paths, confinedHost, cluster).configDir.startsWith('/data/'), false)
   assert.equal(claudeTranscripts(paths, confinedHost, { ...cluster, SOLERA_ENVS_HOST_IMAGE: 'x' }).configDir, '/data/container-homes/u1/claude')
   assert.equal(claudeTranscripts(paths, confinedContainer, cluster).configDir, '/data/container-homes/u1/claude')
@@ -163,8 +163,8 @@ function fakeExec(answer: (command: string[], stdin: string) => { stdout?: strin
 test("une variable qui mène à l'hôte ne passe pas dans un pod confiné, même posée par Solera", async () => {
   const { exec, calls } = fakeExec(() => ({ code: 0 }))
   const pod: RunningPod = { name: 'p', namespace: 'solera-envs', workspace: '/w', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: 'http://solera.solera.svc:7517' }
-  const environment = new PodEnvironment(pod, { exec } as unknown as KubeApi, {}, DEVCONTAINER_CONFINED_ENVIRONMENT)
-  assert.deepEqual(environment.environment, DEVCONTAINER_CONFINED_ENVIRONMENT)
+  const environment = new PodEnvironment(pod, { exec } as unknown as KubeApi, {}, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
+  assert.deepEqual(environment.environment, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   await environment.exec({ command: 'true', args: [], env: { CLAUDE_CONFIG_DIR: '/home/node/.claude', SSH_AUTH_SOCK: '/s', TOKEN: 't' }, timeoutMs: 5_000 })
   assert.match(calls[0]!.stdin, /TOKEN='t'/)
   assert.doesNotMatch(calls[0]!.stdin, /CLAUDE_CONFIG_DIR|SSH_AUTH_SOCK/)
@@ -217,7 +217,7 @@ test("le pod d'un terminal confiné démarre, voit ses montages, et disparaît �
   assert.equal(manifest!.spec.containers[0]!.image, 'solera:1')
   assert.ok(manifest!.metadata.labels['solera.dev/confined'])
   assert.equal(provider.podName, manifest!.metadata.name)
-  assert.deepEqual(provider.environment, HOST_CONFINED_ENVIRONMENT)
+  assert.deepEqual(provider.environment, MACHINE_WORKSPACE_ENVIRONMENT)
   // Un terminal n'apporte aucun CLI : rien à sonder ni à télécharger.
   assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('uname -m')))
   await provider.close()

@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   DEVCONTAINER_ENVIRONMENT,
-  HOST_CONFINED_ENVIRONMENT,
+  MACHINE_WORKSPACE_ENVIRONMENT,
   nearMemoryLimit,
   type ServiceAppAction,
   type ServiceAppDto,
@@ -611,7 +611,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
           <Row
             linkPorts={false}
             dot={state.dot}
-            icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : HOST_CONFINED_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
+            icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : MACHINE_WORKSPACE_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
             name={<span className="font-sans font-medium">{kind}{environment.name ? <span className="font-mono font-normal text-ink-soft"> · {environment.name}</span> : null}</span>}
             fullName={environment.name ?? kind}
             ports={environment.ports.filter((port) =>

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { HOST_CONFINED_ENVIRONMENT, type AgentKind } from '@solera/protocol'
+import { MACHINE_WORKSPACE_ENVIRONMENT, type AgentKind } from '@solera/protocol'
 import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../../agents/claude/transcript.js'
 import { gitIdentityEnv } from '../../git/exec.js'
 import { containerPathOf } from '../devcontainer/paths.js'
@@ -33,7 +33,7 @@ function gitEnv(cwd: string): Record<string, string> {
 function assertConfinable(cwd: string): void {
   if (existsSync(join(cwd, '.git')) || !enclosingRepo(cwd)) return
   throw new EnvironmentUnavailableError(
-    HOST_CONFINED_ENVIRONMENT,
+    MACHINE_WORKSPACE_ENVIRONMENT,
     'A confined session cannot run in a subfolder of a git repository.',
     { code: 'confinement_subfolder' },
   )
@@ -65,7 +65,7 @@ const CLAUDE_USER_FILES = ['CLAUDE.md', 'skills', 'agents', 'commands', 'output-
 const AGENT_NAMES: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok', opencode: 'OpenCode' }
 
 function refuse(code: string, agent: AgentKind, message: string): never {
-  throw new EnvironmentUnavailableError(HOST_CONFINED_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
+  throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
 }
 
 /**

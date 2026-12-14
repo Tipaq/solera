@@ -1,7 +1,7 @@
 import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { cp } from 'node:fs/promises'
 import { spawn as spawnPty, type IPty } from 'node-pty'
-import { HOST_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { MACHINE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../agents/cli-binary.js'
 import { launchOf } from '../agents/launch.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from './provider.js'
@@ -14,7 +14,7 @@ import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnReq
  * `launchOf` déplie : c'est ici, et nulle part ailleurs, qu'un CLI de l'hôte se lance.
  */
 export class HostEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = HOST_ENVIRONMENT
+  readonly environment: ExecutionEnvironment = MACHINE_ENVIRONMENT
 
   spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
     const launch = launchOf(request.command)

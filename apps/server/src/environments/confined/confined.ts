@@ -4,7 +4,7 @@ import { copyFile, cp, lstat, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, posix } from 'node:path'
 import { spawn as spawnPty, type IPty } from 'node-pty'
-import { HOST_CONFINED_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs } from './backend.js'
@@ -30,7 +30,7 @@ interface Tracked {
  * c'est la fin de la session.
  */
 export class ConfinedEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = HOST_CONFINED_ENVIRONMENT
+  readonly environment: ExecutionEnvironment = MACHINE_WORKSPACE_ENVIRONMENT
   private dirs: PrivateDirs | null = null
   private readonly plans = new Map<string, ConfinementPlan>()
   private readonly live = new Set<Tracked>()
