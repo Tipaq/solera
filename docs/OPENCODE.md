@@ -55,8 +55,8 @@ uid (#708). `OpencodeServer` les envoie en parallèle par `POST /mcp` une fois l
 en écoute, en mémoire seulement. `POST /instance/dispose` les oublie : ils sont renvoyés
 après chaque rechargement. Un serveur injoignable passe en `failed` dans l'inventaire,
 avec la raison, sans emporter les autres ni la session : opencode accepte l'envoi et
-rend l'échec dans `GET /mcp` (sondé sur la 1.19.3). Un envoi qu'il refuse en HTTP est
-joint à l'inventaire de la même façon. Changer de serveurs relance toujours
+rend l'échec dans `GET /mcp` (sondé sur la 1.19.3). Un envoi qu'il refuserait en HTTP
+(configuration invalide, cas non sondé) est joint à l'inventaire de la même façon. Changer de serveurs relance toujours
 le serveur de la conversation.
 
 Modèle (`fournisseur/modèle`), variante et agent primaire partent avec chaque message et
@@ -143,9 +143,10 @@ La sonde manuelle `pnpm --filter @solera/server opencode:mcp-probe` vérifie les
 serveurs MCP envoyés par `POST /mcp` (#722) : l'outil d'un serveur HTTP à jeton est
 appelé au premier tour d'une session neuve, après un rechargement de l'instance et au
 premier tour d'une session reprise ; un serveur injoignable est en `failed` ; aucun
-process `opencode serve` ne porte de `solera_mcp_` dans `/proc/<pid>/environ`. Elle
-supprime sa session à la fin. `OPENCODE_BIN` désigne un autre binaire que
-`~/.opencode/bin/opencode`.
+process de la session (`opencode serve` et ses descendants) ne porte le jeton dans
+`/proc/<pid>/environ`. Linux seulement. Elle supprime sa session à la fin.
+`OPENCODE_BIN` désigne un autre binaire que `~/.opencode/bin/opencode`, `OPENCODE_MODEL`
+un autre modèle que `opencode/big-pickle`.
 
 Pour mettre à jour l'API : lancer `pnpm opencode:types`, relire le diff, corriger
 `packages/opencode-bindings/src/index.ts` si un schéma a bougé, puis relancer la sonde.

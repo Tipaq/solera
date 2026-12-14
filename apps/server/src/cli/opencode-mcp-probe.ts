@@ -18,17 +18,21 @@ import { hostEnvironment } from '../environments/host.js'
  * Sonde manuelle des serveurs MCP envoyés par `POST /mcp` (#708, #722), sur l'opencode
  * installé, jamais exécutée en CI.
  *
- * Un serveur MCP HTTP local exige un jeton `solera_mcp_…` en en-tête, comme le serveur
- * intégré ; un second pointe sur un port fermé. La sonde vérifie que l'outil du premier
- * est appelé au premier tour d'une session neuve, après une relecture de la bibliothèque
- * de skills (`reloadInstance`) et au premier tour d'une session reprise, que le second
- * est inventorié en `failed`, et que le jeton n'est dans l'environnement d'aucun process
- * opencode. Modèle gratuit `opencode/big-pickle` par défaut ; la session créée est
- * supprimée à la fin.
+ * Un serveur MCP HTTP local exige un jeton `solera_mcp_…` en en-tête ; un second pointe
+ * sur un port fermé. Ce n'est pas le serveur intégré (`solera_*`), mais il prend le même
+ * chemin : une entrée `remote` à en-têtes de `config.mcp`. La sonde vérifie que l'outil
+ * du premier est appelé au premier tour d'une session neuve, après une relecture de la
+ * bibliothèque de skills (`reloadInstance`, avec une nouvelle connexion MCP) et au premier
+ * tour d'une session reprise, que le second est inventorié en `failed`, et que le jeton
+ * n'est pas dans l'environnement du process de la session ni de ses descendants. Linux
+ * seulement (`/proc`). `OPENCODE_MODEL` change le modèle, gratuit `opencode/big-pickle`
+ * par défaut ; la session créée est supprimée à la fin.
  */
 const binary = process.env.OPENCODE_BIN ?? join(homedir(), '.opencode/bin/opencode')
 const token = `solera_mcp_${randomBytes(16).toString('hex')}`
 const words: string[] = []
+/** Connexions MCP ouvertes par opencode : une par instance qui a reçu le serveur. */
+let initializes = 0
 
 // Serveur MCP « streamable HTTP » réduit au strict nécessaire : réponses JSON, un outil.
 const mcp = createServer(async (req, res) => {
@@ -42,6 +46,7 @@ const mcp = createServer(async (req, res) => {
   }
   switch (message.method) {
     case 'initialize':
+      initializes++
       return reply({ protocolVersion: message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '1.0.0' } })
     case 'tools/list':
       return reply({ tools: [{ name: 'ping', description: 'Returns the secret word.', inputSchema: { type: 'object', properties: {} } }] })
@@ -109,24 +114,41 @@ async function turnCallsTool(agent: OpencodeRunner, label: string): Promise<void
   console.log(`OK ${label} : probe_ping appelé, réponse « ${reply.trim()} »`)
 }
 
-/** Les process `opencode … serve` vivants : le lanceur npm et le binaire qu'il exécute. */
-async function opencodeEnvirons(): Promise<string[]> {
-  const found: string[] = []
-  for (const pid of await readdir('/proc')) {
-    if (!/^\d+$/.test(pid)) continue
+/** L'environnement d'un process et de tous ses descendants (le lanceur npm, le binaire). */
+async function environsOfTree(root: number): Promise<Map<number, string>> {
+  const parents = new Map<number, number>()
+  for (const entry of await readdir('/proc')) {
+    if (!/^\d+$/.test(entry)) continue
     try {
-      const cmdline = (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0')
-      if (!cmdline.some((arg) => arg.includes('opencode')) || !cmdline.includes('serve')) continue
-      found.push(await readFile(`/proc/${pid}/environ`, 'utf8'))
+      // `pid (comm) state ppid …` : comm peut contenir des espaces, on repart de la parenthèse.
+      const stat = await readFile(`/proc/${entry}/stat`, 'utf8')
+      parents.set(Number(entry), Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]))
     } catch {
-      // Process disparu entre-temps, ou d'un autre uid.
+      // Process disparu entre-temps.
     }
   }
-  return found
+  const tree = [root]
+  for (let i = 0; i < tree.length; i++) {
+    for (const [pid, parent] of parents) if (parent === tree[i] && !tree.includes(pid)) tree.push(pid)
+  }
+  const environs = new Map<number, string>()
+  for (const pid of tree) {
+    try {
+      environs.set(pid, await readFile(`/proc/${pid}/environ`, 'utf8'))
+    } catch {
+      // Process disparu entre-temps.
+    }
+  }
+  return environs
 }
 
+/** Attend que les deux serveurs aient un état terminal dans l'inventaire publié. */
 async function waitInventory(): Promise<void> {
-  for (let i = 0; i < 50 && !inventory.some((server) => server.name === 'probe'); i++) {
+  const settled = (name: string) => {
+    const state = inventory.find((server) => server.name === name)?.state
+    return state !== undefined && state !== 'pending'
+  }
+  for (let i = 0; i < 100 && !(settled('probe') && settled('closed')); i++) {
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
 }
@@ -144,15 +166,24 @@ try {
   await waitInventory()
   checkInventory('session neuve')
 
-  const environs = await opencodeEnvirons()
-  assert.ok(environs.length > 0, 'Aucun process opencode serve trouvé dans /proc.')
-  assert.ok(environs.some((environ) => environ.includes('OPENCODE_CONFIG_CONTENT=')), 'Le process sondé doit être celui de la session.')
-  assert.ok(environs.every((environ) => !environ.includes('solera_mcp_')), 'Un jeton solera_mcp_ est dans /proc/<pid>/environ.')
-  console.log(`OK environnement : ${environs.length} process opencode serve, aucun solera_mcp_`)
+  const pid = (first as unknown as { server: { child: { pid?: number } } }).server.child.pid
+  assert.ok(pid !== undefined, 'Le process opencode de la session doit avoir un pid local.')
+  const environs = await environsOfTree(pid)
+  assert.ok(environs.has(pid), `Environnement du process ${pid} illisible.`)
+  assert.ok(environs.get(pid)!.includes('OPENCODE_CONFIG_CONTENT='), 'Le process lu doit être celui lancé par la sonde.')
+  for (const [each, environ] of environs) {
+    assert.ok(!environ.includes(token) && !environ.includes('solera_mcp_'), `Un jeton est dans /proc/${each}/environ.`)
+  }
+  console.log(`OK environnement : process ${[...environs.keys()].join(', ')}, ni le jeton ni solera_mcp_`)
 
   await turnCallsTool(first, 'premier tour, session neuve')
 
+  const connections = initializes
   await first.reloadSkillLibrary()
+  // `reloadSkillLibrary` avale ses erreurs : sans nouvelle connexion, l'ancienne instance
+  // aurait pu garder le serveur et le tour suivant passer quand même.
+  assert.ok(initializes > connections, 'Le rechargement doit jeter l\'instance et renvoyer le serveur MCP (nouvel initialize).')
+  console.log(`OK rechargement : ${initializes - connections} nouvelle(s) connexion(s) MCP`)
   // L'inventaire publié est le même qu'avant, que le runner n'émet pas deux fois :
   // c'est opencode qu'on interroge.
   const reloaded = (first as unknown as { server: OpencodeServer }).server
