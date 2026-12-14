@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import {
@@ -259,6 +260,34 @@ export class Decisions {
         void this.notify(request.id, requester, project, question)
       },
     }
+  }
+
+  /**
+   * Une décision que le serveur rédige et dépose au nom d'une session : le plafond d'une
+   * revue, l'accord d'un push de CI. La ligne est écrite, déposée comme si l'agent l'avait
+   * demandée, close côté daemon puis annoncée ; son id. Un refus du dépôt ne laisse rien.
+   */
+  file(requester: ConversationRow, project: ProjectRow, payload: { question: string; context: string; options: string[] }): string {
+    const id = randomUUID()
+    this.ctx.db
+      .insert(agentRequests)
+      .values({ id, projectId: project.id, conversationId: requester.id, kind: 'request_decision', payload: JSON.stringify(payload), createdAt: Date.now() })
+      .run()
+    const request = this.ctx.db.select().from(agentRequests).where(eq(agentRequests.id, id)).get() as AgentRequestRow
+    let deposit: DecisionDeposit
+    try {
+      deposit = this.request(request, requester, project, payload)
+    } catch (err) {
+      this.ctx.db.delete(agentRequests).where(eq(agentRequests.id, id)).run()
+      throw err
+    }
+    this.ctx.db
+      .update(agentRequests)
+      .set({ settledAt: Date.now(), result: deposit.text, isError: false })
+      .where(eq(agentRequests.id, id))
+      .run()
+    deposit.announce()
+    return id
   }
 
   /**
