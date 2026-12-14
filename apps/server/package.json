@@ -24,6 +24,7 @@
     "opencode:probe": "tsx src/cli/opencode-probe.ts",
     "opencode:mcp-probe": "tsx src/cli/opencode-mcp-probe.ts",
     "secrets:check": "tsx src/cli/secret-check.ts",
+    "docs:threat-model": "tsx src/cli/threat-model-doc.ts",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
     "test": "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null tsx --test test/*.test.ts",
     "claude:probe": "tsx src/cli/claude-settings-probe.ts"

@@ -1,0 +1,148 @@
+# Modèle de menace : ce que garantit chaque profil, moteur par moteur
+
+Une session demande un **profil d'isolation** sur une **chaîne d'outils**. Le serveur
+choisit le **moteur** qui tient cette promesse ici. S'il n'en trouve aucun, il refuse la
+session : il ne la lance jamais moins isolée qu'on ne l'a demandé
+([ADR 0001](adr/0001-environnements-d-execution.md), décisions D1 à D3).
+
+- **`open`** : l'agent agit au nom de l'utilisateur du serveur. Il écrit là où celui-ci
+  peut écrire et voit ses identifiants (`gh`, clés SSH, `~/.aws`…). On ne le protège de
+  rien, on le relit.
+- **`workspace`** : l'agent n'écrit que dans son worktree, avec un `tmp` et un `home`
+  privés. Il ne voit ni les identifiants de l'utilisateur, ni les autres dépôts, ni la
+  base de Solera. Le serveur pousse à sa place (`push_branch`, `open_pr`).
+- **`sealed`** : `workspace`, plus un réseau qui passe par un proxy filtrant (#412).
+  **Aucun moteur ne le tient encore** : une session `sealed` est refusée partout.
+
+Ce qu'est un profil, c'est `satisfies()` dans `apps/server/src/environments/engines.ts`.
+Un moteur tient `workspace` s'il borne l'écriture au worktree et ne donne que le compte
+du CLI. Il tient `sealed` si, en plus, son réseau passe par le proxy.
+
+## Garanties de chaque moteur
+
+Les deux tableaux qui suivent sont générés depuis le manifeste des moteurs (`ENGINES`)
+et le résolveur (`resolve`). Un test (`apps/server/test/threat-model-doc.test.ts`)
+échoue dès que la page et le code divergent. Pour les réécrire après un changement de
+moteur :
+
+```sh
+pnpm --filter @solera/server docs:threat-model
+```
+
+La version d'un moteur change quand ce qu'il fait change. Une conversation garde l'id,
+la version et les garanties du moteur qui l'a lancée (D3).
+
+<!-- généré: garanties (pnpm --filter @solera/server docs:threat-model) -->
+
+| Moteur | Chaîne d'outils | Tourne sur | Écrit dans | Identifiants | Réseau | Processus | Vue sur l'hôte | `open` | `workspace` | `sealed` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `process` v1 | `machine` | Linux, WSL, macOS, Windows natif | tout ce que l'utilisateur peut écrire | ceux de l'utilisateur | ouvert | peuvent survivre à la session | entière | oui | — | — |
+| `bwrap` v2 | `machine` | Linux, WSL | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | filtrée | oui | oui | — |
+| `seatbelt` v2 | `machine` | macOS | son seul worktree | le seul compte du CLI | ouvert | peuvent survivre à la session | filtrée | oui | oui | — |
+| `docker-project` v1 | `devcontainer` | Linux, WSL, macOS | le dossier du projet | ceux de l'utilisateur | ouvert | vivent avec le conteneur du projet | aucune | oui | — | — |
+| `docker-session` v1 | `devcontainer` | Linux, WSL, macOS | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
+| `pod-project` v1 | `devcontainer` | Kubernetes | le dossier du projet | ceux de l'utilisateur | ouvert | vivent avec le conteneur du projet | aucune | oui | — | — |
+| `pod-session` v1 | `devcontainer` | Kubernetes | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
+
+<!-- fin: garanties -->
+
+- **Vue filtrée** : le bac à sable natif par srt, qui pilote bwrap (espaces de noms) sous
+  Linux et WSL, seatbelt sous macOS. La lecture y est entièrement refusée, puis rouverte
+  pour la seule portée de la session : dossiers système, chaîne d'outils, worktree. Le
+  home de l'hôte, les autres dépôts et le tmp de l'hôte restent cachés.
+- **Aucune vue** : un conteneur ou un pod, qui ne monte que ce que Solera lui donne.
+  Dans un cluster, rien ne tourne dans le pod de Solera, qui tient la base et
+  `secret.key` (#408).
+
+## Le moteur retenu, plateforme par plateforme
+
+Ce tableau vaut pour une session Claude, dans un projet qui a un `devcontainer.json` de
+confiance, sur une machine où le confinement natif démarre. Le premier moteur du
+manifeste qui convient l'emporte.
+
+<!-- généré: resolution (pnpm --filter @solera/server docs:threat-model) -->
+
+| Environnement | Linux | WSL | macOS | Windows natif | Kubernetes |
+| --- | --- | --- | --- | --- | --- |
+| `machine.open` | `process` | `process` | `process` | `process` | refus `machine_in_cluster` |
+| `devcontainer.open` | `docker-project` | `docker-project` | `docker-project` | refus `devcontainer_windows` | `pod-project` |
+| `machine.workspace` | `bwrap` | `bwrap` | `seatbelt` | refus `confinement_platform` | refus `machine_in_cluster` |
+| `devcontainer.workspace` | `docker-session` | `docker-session` | `docker-session` | refus `devcontainer_windows` | `pod-session` |
+| `machine.sealed` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` |
+| `devcontainer.sealed` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` |
+
+<!-- fin: resolution -->
+
+Les autres refus se décident au lancement :
+
+- `devcontainer_missing` : le projet n'a pas de `devcontainer.json`.
+- La porte de confiance : le `devcontainer.json` du dépôt n'a pas encore reçu la
+  confiance du propriétaire (#402).
+- `pod_agent_unsupported` : dans un pod, Codex, Grok ou OpenCode, parce que les pods ne
+  portent encore que les comptes de Claude.
+- Le code de la sonde : le confinement natif ne démarre pas (bwrap absent ou trop
+  ancien, userns interdit…). Le refus donne la commande qui y remédie.
+
+## Ce que le confinement protège
+
+Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
+
+- **git** : un worktree n'écrit que `objects`, `refs`, `logs` et son propre dossier
+  d'administration. `config`, `hooks`, `commondir`, `gitdir` et `config.worktree` sont
+  en lecture seule. Le `.git` d'un dépôt simple est en lecture seule en entier.
+- **Ce que l'hôte exécutera plus tard**, à la racine de chaque dossier de travail, est
+  en lecture seule (S10) : `.vscode/`, `.idea/`, `.claude/`, `.devcontainer/`,
+  `.devcontainer.json`, `.mcp.json`, `.gitmodules`. Si l'un d'eux est un lien
+  symbolique, le lancement est refusé.
+- **Pas d'espace de noms imbriqué** (S9, `--disable-userns`) : l'agent ne peut pas se
+  faire root dans un espace de noms à lui pour démonter ce qui est en lecture seule.
+- **Pas de sortie par Solera** : une session confinée ne lance que des sessions
+  confinées et ne planifie pas de tâche. Ce que son agent lance par `run_action` tourne
+  dans son propre bac à sable.
+- **Les identifiants** passent par une variable d'environnement, ou par un dossier
+  propre au compte qui ne contient que les siens. `~/.codex` et `~/.claude` ne sont
+  jamais montés.
+- **Le MCP de Solera** se joint par HTTP, avec un jeton limité au projet, à la
+  conversation et aux droits de la session, qui meurt avec elle.
+- **Dans un cluster**, une NetworkPolicy limite la sortie des pods d'environnement au
+  DNS, au MCP de Solera et à internet hors des plages privées. L'API Kubernetes, les
+  autres pods et l'interface de Solera leur sont fermés (`envs-networkpolicy.yaml`).
+
+## Limites connues
+
+- **S8 : sous macOS, un processus orphelin survit à la session.** seatbelt n'a pas
+  d'espace de PID. À la fermeture, le runner tue l'arbre de ses lancements puis leurs
+  groupes, ce qui atteint un processus sorti par `setsid` tant que son parent vit. Un
+  démon orphelin (double fork, rattaché à `launchd`) survit pourtant, toujours dans son
+  bac à sable. C'est la garantie `processes: peuvent survivre à la session` du moteur
+  `seatbelt`. Sous Linux, bwrap tient le bac à sable dans son espace de PID, et tout
+  meurt avec lui.
+- **macOS n'a pas été essayé pour de vrai** depuis le passage à srt (#415) : seule la
+  configuration générée est testée, faute de Mac et de CI macOS.
+- **Le réseau est ouvert** en `workspace`, sur tous les moteurs. Un agent confiné peut
+  donc envoyer ce qu'il lit (son worktree, le jeton de son compte) où il veut. Seul
+  `sealed` (#412) fermera cette voie. Sous srt, ce réseau ouvert passe par une voie que
+  srt ne documente pas (`wrapWithSandbox` sans `initialize()`). Un test et un essai réel
+  en CI le figent.
+- **Seule la racine du dossier de travail est protégée.** Un `.vscode/` ou un
+  `.mcp.json` écrit dans un sous-dossier ne sert que si quelqu'un ouvre plus tard ce
+  sous-dossier dans un éditeur, ou y lance un CLI.
+- **Restent écrits par l'agent et exécutés plus tard**, connus et non couverts : un
+  `*.code-workspace` à la racine, les hooks d'un `core.hooksPath` déjà réglé vers un
+  dossier du dépôt (husky), les scripts du projet (`package.json`, `Makefile`) et les
+  consignes (`AGENTS.md`, `CLAUDE.md`). Tout cela se relit dans la PR, avant qu'une
+  session non confinée ou un humain ne l'exécute.
+- **Les sandbox que l'agent lancerait lui-même ne démarrent pas** (conséquence de S9).
+  Codex confiné tourne toujours en `danger-full-access`, `/sandbox` de Claude Code est
+  sans objet, et un Chromium doit être lancé avec `--no-sandbox`.
+- **Le dev container du projet (`open`) est partagé** par toutes ses sessions non
+  confinées et par ses services docker-compose. Une session y voit ce que les autres y
+  font.
+- **Les terminaux ne sont jamais confinés** (D11, #410). Le terminal qu'ouvre
+  l'utilisateur, et la commande qu'il lance d'un clic, tournent en son nom, même depuis
+  une session confinée. Un bandeau le dit.
+- **Une session `open` garde les identifiants de l'hôte**, donc `gh` et le force push.
+  Le broker de push ne la borne que si elle passe par lui (#417).
+- **Le `home` privé d'une session confinée s'efface à sa fin**, mais ses transcripts
+  Claude survivent. Une session non confinée du même dossier peut reprendre un
+  historique que l'agent confiné a réécrit.
