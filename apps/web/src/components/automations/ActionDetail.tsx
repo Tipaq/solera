@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
-import type { ProjectActionDto } from '@solera/protocol'
+import type { ProjectActionDto, ScheduledTaskDto } from '@solera/protocol'
 import { Banner, Button, EmptyLine, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
 import { useActionRuns, useRunAction } from '../../lib/actions'
@@ -42,13 +42,14 @@ import { conversationPath } from '../../lib/conversation-route'
 import { useEscapeLayer } from '../../lib/escape-layers'
 import { locale, useTranslate, pluralOf } from '../../lib/i18n'
 import { upcoming } from '../../lib/schedule-rule'
-import { useServerTimeZone } from '../../lib/schedules'
+import { useRevokeTaskGrant, useServerTimeZone } from '../../lib/schedules'
 import { actionInTree, servedInstances, switchTargets, unlessElsewhere, type TreeRef } from '../../lib/served'
 import { useServedIndex } from '../../lib/served-query'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
 import { WebLink } from '../WebLink'
 import { LaunchButton, type LaunchHere } from './ActionGestures'
 import { STATE_DOT } from './ActionMarks'
+import { TaskGrantList } from './TaskGrants'
 import { ActionBlock, ActionBody, ActionFooter, ActionHeader, Chip } from './ActionSheet'
 import { ServedBlock } from './served/ServedBlock'
 import { ServiceInstances } from './served/ServiceInstances'
@@ -309,6 +310,13 @@ export function ActionDetail({
         >
           <Runs item={item} projectId={projectId} timeZone={timeZone} />
         </ActionBlock>
+
+        {/* Les « Toujours pour cette tâche » de ses tirs, révocables ici (#689). */}
+        {item.source.kind === 'task' ? (
+          <ActionBlock title={t('actionDetail.block.grants')}>
+            <TaskGrants task={item.source.task} timeZone={timeZone} act={act} />
+          </ActionBlock>
+        ) : null}
 
         <ActionBlock title={t('actionDetail.block.origin')}>
           <OriginLine item={item} projectId={projectId} timeZone={timeZone} />
@@ -725,5 +733,18 @@ function OriginLine({ item, projectId, timeZone }: { item: Automation; projectId
       {t('actionDetail.origin.you')}
       {date}
     </p>
+  )
+}
+
+/** Les accords de la tâche et leur révocation, qui passe par `act` : l'erreur s'affiche en tête. */
+function TaskGrants({ task, timeZone, act }: { task: ScheduledTaskDto; timeZone: string; act: (gesture: () => Promise<unknown>) => void }) {
+  const revoke = useRevokeTaskGrant()
+  return (
+    <TaskGrantList
+      grants={task.grants}
+      timeZone={timeZone}
+      revoking={revoke.isPending ? (revoke.variables?.grantId ?? null) : null}
+      onRevoke={(grant) => act(() => revoke.mutateAsync({ taskId: task.id, grantId: grant.id }))}
+    />
   )
 }

@@ -1414,6 +1414,30 @@ export const scheduledRuns = sqliteTable(
 )
 
 /**
+ * Les accords durables d'une tâche planifiée (D15, #689) : un « toujours autoriser »
+ * donné pendant un tir, rejoué aux tirs suivants. Leur forme, étroite à dessein, est
+ * celle de `TaskGrantRule` (`@solera/protocol`) : l'outil et sa cible exacte, jamais un
+ * mode. Le doublon se refuse dans le code : SQLite tient deux `match` nuls pour distincts.
+ */
+export const scheduledTaskGrants = sqliteTable(
+  'scheduled_task_grants',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => scheduledTasks.id, { onDelete: 'cascade' }),
+    toolName: text('tool_name').notNull(),
+    /** La commande, le chemin ou l'URL exacte ; NULL : l'outil entier. */
+    match: text('match'),
+    grantedBy: text('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    /** Sans clé étrangère, comme `scheduled_runs` : le fil peut être supprimé, l'accord reste. */
+    conversationId: text('conversation_id'),
+    grantedAt: timestamp('granted_at').notNull(),
+  },
+  (t) => [index('idx_scheduled_task_grants_task').on(t.taskId)],
+)
+
+/**
  * Jusqu'où chaque lecteur est allé dans chaque conversation.
  *
  * Le journal avance tout seul : un agent qui travaille pendant qu'on regarde ailleurs
@@ -2215,6 +2239,7 @@ export type InstructionsRow = typeof instructions.$inferSelect
 export type ConversationRow = typeof conversations.$inferSelect
 export type ScheduledTaskRow = typeof scheduledTasks.$inferSelect
 export type ScheduledRunRow = typeof scheduledRuns.$inferSelect
+export type ScheduledTaskGrantRow = typeof scheduledTaskGrants.$inferSelect
 export type ProjectActionRow = typeof projectActions.$inferSelect
 export type ActionRunRow = typeof actionRuns.$inferSelect
 export type ConversationReadRow = typeof conversationReads.$inferSelect

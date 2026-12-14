@@ -126,6 +126,16 @@ export function useRunSchedule() {
   })
 }
 
+/** Révoque un accord durable de la tâche (#689) : la demande suivante est de nouveau posée. */
+export function useRevokeTaskGrant() {
+  const invalidate = useInvalidate()
+  return useMutation({
+    mutationFn: ({ taskId, grantId }: { taskId: string; grantId: string }) =>
+      api.delete<void>(`/api/schedules/${taskId}/grants/${grantId}`),
+    onSuccess: invalidate,
+  })
+}
+
 /** Joue un script de vérification sans rien lancer ; rien n'est mis en cache. */
 export function useTestScheduleCheck(projectId: string) {
   return useMutation({
