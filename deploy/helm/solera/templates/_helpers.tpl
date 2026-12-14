@@ -61,3 +61,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $variant := ternary "workstation" (printf "%s-workstation" $tag) (has $tag (list "latest" "workstation")) -}}
 {{- .Values.environments.defaultImage | default (printf "%s:%s" .Values.image.repository $variant) -}}
 {{- end -}}
+
+{{/* Le compte de service du pod de Solera : celui que crée le chart (`<fullname>` sans
+     nom donné), sinon celui qu'on nomme, sinon `default`. */}}
+{{- define "solera.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- .Values.serviceAccount.name | default (include "solera.fullname" .) -}}
+{{- else -}}
+{{- .Values.serviceAccount.name | default "default" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* L'identité de Solera auprès de l'API, telle que l'admission la voit. */}}
+{{- define "solera.serviceAccountUser" -}}
+{{- printf "system:serviceaccount:%s:%s" .Release.Namespace (include "solera.serviceAccountName" .) -}}
+{{- end -}}
+
+{{/* Nom des objets sans namespace (ClusterRole, ValidatingAdmissionPolicy) : deux
+     releases de Solera dans un même cluster ne se marchent pas dessus. */}}
+{{- define "solera.clusterName" -}}
+{{- printf "%s-%s" .Release.Namespace (include "solera.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}

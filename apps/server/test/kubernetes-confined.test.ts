@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -11,7 +11,7 @@ import { AGENTS_MOUNT } from '../src/environments/devcontainer/agents.js'
 import { ephemeralPlan } from '../src/environments/devcontainer/ephemeral.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import type { ExecOptions, ExecStream, KubeApi } from '../src/environments/kubernetes/api.js'
-import { confinedMounts } from '../src/environments/kubernetes/confined.js'
+import { confinedMounts, DATA_SUBPATH_ROOTS } from '../src/environments/kubernetes/confined.js'
 import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { isConfinedPod, PodEnvironments, podSettingsOf, type ContainerStatus, type PodObject } from '../src/environments/kubernetes/pods.js'
 import { podManifest } from '../src/environments/kubernetes/spec.js'
@@ -188,6 +188,7 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
   const api = {
     exec,
     async request(method: string, path: string, body?: unknown) {
+      if (path === '/api/v1/namespaces/solera-envs') return { metadata: { labels: { 'pod-security.kubernetes.io/enforce': 'restricted' } } }
       if (method === 'POST') {
         created.push(body as Record<string, unknown>)
         return body
@@ -332,4 +333,12 @@ test("un service de la copie qui sort au démarrage refuse la session et supprim
   )
   assert.equal(cluster.deleted.length, 1)
   assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('getent passwd')), 'rien ne doit tourner dans un pod refusé')
+})
+
+test("l'admission du chart permet sous solera-data les dossiers que Solera monte, et eux seuls (#418)", () => {
+  const template = readFileSync(new URL('../../../deploy/helm/solera/templates/envs-admission.yaml', import.meta.url), 'utf8')
+  const list = /m\.subPath\.split\('\/'\)\[0\] in \[([^\]]+)\]/.exec(template)
+  assert.ok(list, 'la liste blanche des subPath doit se trouver dans le template')
+  const roots = [...list[1]!.matchAll(/'([^']+)'/g)].map((match) => match[1]!)
+  assert.deepEqual(roots.sort(), [...DATA_SUBPATH_ROOTS].sort())
 })

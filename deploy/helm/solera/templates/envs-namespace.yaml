@@ -1,0 +1,64 @@
+{{- if .Values.environments.enabled }}
+{{- $ns := .Values.environments.namespace }}
+{{- if eq $ns .Release.Namespace }}
+{{- fail "environments.namespace : un namespace à part, pas celui de Solera, que ses pods d'agents ne doivent pas voir" }}
+{{- end }}
+{{- if .Values.environments.createNamespace }}
+# Le namespace des pods d'environnement, en Pod Security « restricted » : l'API refuse
+# tout pod qui s'en écarte (privilégié, dossier de l'hôte, hostNetwork, root, capacités,
+# seccomp absent). warn et audit au même niveau, pour que kubectl et l'audit le disent.
+# Solera relit ce label avant chaque pod et n'en crée aucun sans lui (#418).
+# Gardé au `helm uninstall` : il porte les PVC des volumes de Solera.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+  annotations:
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+# Un garde-fou contre un emballement, pas un plafond de sessions : la mémoire libre du
+# nœud en décide. Solera pose toujours une réservation avec la limite ; sans elle, l'API
+# recopierait la limite et deux pods épuiseraient `requests.memory`.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "solera.fullname" . }}-envs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.environments.quota | nindent 4 }}
+---
+# Les défauts des conteneurs qui ne disent rien (le quota exige une réservation et une
+# limite mémoire de chacun), et le plafond par conteneur : `environments.memoryMax`, le
+# plus qu'un projet peut régler. Pas de limite CPU : le throttling ralentit les builds.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ include "solera.fullname" . }}-envs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        {{- toYaml .Values.environments.limitRange.defaultRequest | nindent 8 }}
+      default:
+        {{- toYaml .Values.environments.limitRange.default | nindent 8 }}
+      max:
+        memory: {{ .Values.environments.memoryMax | quote }}
+        {{- with .Values.environments.limitRange.maxEphemeralStorage }}
+        ephemeral-storage: {{ . | quote }}
+        {{- end }}
+{{- end }}
