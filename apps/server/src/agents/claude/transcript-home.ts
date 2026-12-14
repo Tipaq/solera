@@ -3,7 +3,7 @@ import type { ConversationRow } from '@solera/db'
 import { isConfined } from '@solera/protocol'
 import type { Paths } from '../../config.js'
 import { environmentOf } from '../../environments/environments.js'
-import { confinesInPods } from '../../environments/kubernetes/spec.js'
+import { runsInPods } from '../../environments/kubernetes/spec.js'
 import { hostTranscripts, type TranscriptHome } from './transcript.js'
 
 /** Le `CLAUDE_CONFIG_DIR` des sessions Claude d'un utilisateur dans un dev container, en chemin de l'hôte. */
@@ -29,7 +29,7 @@ export function claudeTranscripts(
   env: NodeJS.ProcessEnv = process.env,
 ): TranscriptHome {
   const confined = isConfined(environmentOf(conversation))
-  const inPod = confined && confinesInPods(env)[conversation.toolchain === 'devcontainer' ? 'devcontainer' : 'host']
+  const inPod = confined && conversation.toolchain === 'devcontainer' && runsInPods(env)
   if (!inPod && (conversation.toolchain !== 'devcontainer' || confined)) return hostTranscripts()
   return {
     configDir: containerClaudeHome(paths, conversation.userId),

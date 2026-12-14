@@ -63,7 +63,9 @@ compiler node-pty, un git récent, `gh` et le Chromium des suites. Dans le clust
 session choisie en « Dev container » tourne dans le pod du projet, avec sa propre limite
 de mémoire : un débordement n'y coupe que les sessions de Solera. L'image se reconstruit
 en CI (`.github/workflows/devcontainer.yml`) quand le dev container, le lockfile ou
-`package.json` changent sur main. Le mode hôte reste le défaut.
+`package.json` changent sur main. Dans le cluster, il n'y a plus de mode hôte (#408) :
+toute session tourne dans un pod, et un projet sans `devcontainer.json` prend l'image
+par défaut du chart.
 
 ## L'interface a une référence, et une seule
 

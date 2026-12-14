@@ -191,6 +191,25 @@ test('D11: what the agent of a confined session launches runs in its sandbox thr
   assert.equal((await finished(task.id))?.exitCode, 0)
 })
 
+test('D11: an agent command whose sandbox fails to launch it says why and fails, rather than pass for a success', async (t) => {
+  const sandbox = recordingEnvironment()
+  const spawn = sandbox.spawn
+  sandbox.spawn = (request) => spawn({ ...request, command: join(tmpdir(), 'solera-missing-shell') })
+  const { db, dir, terminals, runner } = await harness(t, sandbox)
+  db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()
+  const row = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'true' }, 'agent')
+  const { terminal } = await runner.run(row, dir, 'agent', { trigger: 'agent' })
+  const deadline = Date.now() + 10000
+  while (terminals.latestForAction('project', row.id)?.alive && Date.now() < deadline) {
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  assert.equal(terminals.latestForAction('project', row.id)?.exitCode, 127)
+  const screen = terminals.attach('project', terminal!.id, { onOutput: () => undefined, onExit: () => undefined })
+  screen.detach()
+  assert.match(screen.replay, /ENOENT/)
+  assert.match(screen.replay, /\[exit 127\]/)
+})
+
 test('D11: an agent command is refused when its sandbox is not running, rather than run elsewhere', async (t) => {
   const { db, dir, runner } = await harness(t)
   db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()

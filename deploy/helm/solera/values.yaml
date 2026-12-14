@@ -5,16 +5,11 @@
 
 image:
   repository: ghcr.io/tipaq/solera
-  # Vide = le appVersion du Chart, suivi de la variante. Préfère un tag précis à
-  # `latest` : avec `latest` et pullPolicy IfNotPresent, un pod recréé peut
-  # repartir sur l'image déjà en cache du nœud, donc sur une version plus ancienne.
-  # Un tag donné ici est pris tel quel, variante comprise (`0.22.0-workstation`).
+  # Vide = le appVersion du Chart. Préfère un tag précis à `latest` : avec
+  # `latest` et pullPolicy IfNotPresent, un pod recréé peut repartir sur l'image
+  # déjà en cache du nœud, donc sur une version plus ancienne. Aucune session ne
+  # tourne dans ce conteneur (#408) : l'image sobre suffit.
   tag: ""
-  # `workstation` : l'image prolongée d'outils de développement (build-essential,
-  # python3, pnpm, gh, mise), pour que les agents du mode hôte compilent et
-  # installent eux-mêmes une pile dans leur HOME, sans root. Vide : l'image sobre,
-  # qui n'a que Node, npm et git.
-  variant: workstation
   pullPolicy: IfNotPresent
 # Pour une image privée : [{ name: ghcr-creds }]
 imagePullSecrets: []
@@ -228,6 +223,10 @@ environments:
   # faut l'opérateur dans le cluster, et le tag dans les tagOwners de l'ACL, possédé
   # par le tag de l'opérateur. Vide : pas d'aperçu.
   previewTag: ""
+  # L'image des pods d'un projet sans devcontainer.json, et des sessions hors projet
+  # (#408). Vide : l'image `workstation` de la version du serveur (build-essential,
+  # python3, pnpm, gh, mise), dans le dépôt de `image.repository`.
+  defaultImage: ""
 
 # L'image tourne en tant qu'utilisateur `node` (uid 1000), déjà pourvu d'un HOME
 # inscriptible. fsGroup aligne la propriété des volumes montés sur ce compte.

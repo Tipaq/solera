@@ -19,6 +19,7 @@ import { readProcessHost } from '../../services/ownership.js'
 import { processOrigins } from '../../services/origins.js'
 import { serviceProcessScanner, stopServiceProcess, type ServiceProcess } from '../../services/processes.js'
 import { readSystemLoad } from '../../services/system.js'
+import { devcontainerTrust } from '../../environments/devcontainer/trust.js'
 import { errorMessage } from '../../text.js'
 import type { AppContext } from '../context.js'
 import { HttpError } from '../errors.js'
@@ -33,6 +34,7 @@ export function registerServiceRoutes(
   const origins = processOrigins(ctx.config.paths.processOrigins)
   const devcontainers = sessions.environments.devcontainers
   const pods = sessions.environments.pods
+  const trust = devcontainerTrust(ctx.config.paths)
   const inventory = new EnvironmentInventory({
     sessions,
     terminals,
@@ -262,6 +264,17 @@ export function registerServiceRoutes(
         : inventory.dockerAvailable() ? null : 'Docker is not on the PATH of the Solera server.'
       if (refusal) throw new HttpError(409, 'service_environment_failed', refusal, { message: refusal })
     }
+    // Recréer relit le `devcontainer.json` et l'exécute : sans la confiance du propriétaire, rien ne tombe (#402).
+    const recreates = scanned.engine === 'kubernetes' ? action !== 'stop' : action === 'rebuild'
+    if (scanned.kind === 'devcontainer' && recreates && scanned.projectId) {
+      const workspacePath = workspaceOf(scanned.projectId)
+      try {
+        if (workspacePath) trust.assertTrusted({ id: scanned.projectId, workspacePath })
+      } catch (err) {
+        const message = errorMessage(err)
+        throw new HttpError(409, 'service_environment_failed', message, { message })
+      }
+    }
     await stopUsers(scanned)
     try {
       await controlEnvironment(scanned, action as ServiceEnvironmentAction)
@@ -274,6 +287,9 @@ export function registerServiceRoutes(
     return reply.status(202).send({ accepted: true })
   })
 
+  const workspaceOf = (projectId: string) =>
+    ctx.db.select({ workspacePath: projects.workspacePath }).from(projects).where(eq(projects.id, projectId)).get()?.workspacePath
+
   const controlEnvironment = async (entry: ScannedEnvironment, action: ServiceEnvironmentAction) => {
     // Un bac à sable est celui de sa session ou de son terminal : les arrêter l'a arrêté.
     if (entry.kind === 'sandbox') return
@@ -282,8 +298,7 @@ export function registerServiceRoutes(
       if (!pods) throw new Error('This server does not run in Kubernetes.')
       if (action === 'stop') return pods.stop(projectId)
       // Redémarrer recrée le pod, `devcontainer.json` relu : c'est aussi le reconstruire.
-      const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
-        .where(eq(projects.id, projectId)).get()?.workspacePath
+      const workspacePath = workspaceOf(projectId)
       if (!workspacePath) throw new Error('This project is gone.')
       const project = { id: projectId, workspacePath, memoryLimit: sessions.environments.podMemoryOf(projectId) }
       // Réinitialiser recrée aussi le pod, ses volumes effacés entre les deux.
@@ -291,8 +306,7 @@ export function registerServiceRoutes(
       return
     }
     if (action === 'rebuild') {
-      const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
-        .where(eq(projects.id, projectId)).get()?.workspacePath
+      const workspacePath = workspaceOf(projectId)
       if (!devcontainers || !workspacePath) throw new Error('This project has no dev container to rebuild.')
       // Long : la reconstruction se suit dans la liste (« démarrage ») et dans son journal.
       void devcontainers.rebuild({ id: projectId, workspacePath }).catch(() => undefined)

@@ -4,14 +4,13 @@ import { agentKindSchema, isolationProfileSchema, toolchainSchema, type AgentKin
 import { ALL_ENGINE_MODULES, currentOs, ENGINES, satisfies, type PlatformFacts, type ResolveRequest } from '../src/environments/engines.js'
 import { resolve } from '../src/environments/resolver.js'
 
-/** Les plateformes de la matrice : les quatre systèmes, et le cluster avec ou sans l'image de Solera. */
+/** Les plateformes de la matrice : les quatre systèmes, et le cluster. */
 const PLATFORMS: Record<string, Omit<PlatformFacts, 'nativeConfinement' | 'devcontainer'>> = {
-  linux: { os: 'linux', cluster: null },
-  wsl: { os: 'wsl', cluster: null },
-  macos: { os: 'macos', cluster: null },
-  windows: { os: 'windows', cluster: null },
-  'k8s+image': { os: 'linux', cluster: { confinesHost: true } },
-  k8s: { os: 'linux', cluster: { confinesHost: false } },
+  linux: { os: 'linux', cluster: false },
+  wsl: { os: 'wsl', cluster: false },
+  macos: { os: 'macos', cluster: false },
+  windows: { os: 'windows', cluster: false },
+  k8s: { os: 'linux', cluster: true },
 }
 
 /**
@@ -29,8 +28,13 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'devcontainer.open': '!devcontainer_windows',
     'devcontainer.workspace': '!devcontainer_windows',
   },
-  'k8s+image': { 'machine.open': 'process', 'machine.workspace': 'pod:pod-machine', 'devcontainer.open': 'pod:pod-project', 'devcontainer.workspace': 'pod:pod-session' },
-  k8s: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'pod:pod-project', 'devcontainer.workspace': 'pod:pod-session' },
+  // Rien ne tourne dans le pod de Solera (#408).
+  k8s: {
+    'machine.open': '!machine_in_cluster',
+    'machine.workspace': '!machine_in_cluster',
+    'devcontainer.open': 'pod:pod-project',
+    'devcontainer.workspace': 'pod:pod-session',
+  },
 }
 
 function facts(name: string, over: Partial<PlatformFacts> = {}): PlatformFacts {
@@ -100,13 +104,21 @@ test('resolve: sans dev container, la chaîne dev container est refusée partout
   }
 })
 
+test('resolve: dans le cluster, la machine est refusée même sans confinement à sonder (#408)', () => {
+  let probed = 0
+  const platform = facts('k8s', { nativeConfinement: () => (probed++, null) })
+  assert.equal(outcome('machine.open', platform, null), '!machine_in_cluster')
+  assert.equal(outcome('machine.workspace', platform, null), '!machine_in_cluster')
+  assert.equal(probed, 0)
+})
+
 test('resolve: un terminal (sans CLI) passe dans un pod', () => {
   assert.equal(outcome('devcontainer.workspace', facts('k8s'), null), 'pod-session')
 })
 
 test('resolve: un pod refuse un autre CLI que Claude par son propre code, en le nommant', () => {
-  for (const key of ['machine.workspace', 'devcontainer.open']) {
-    const resolution = resolve(request(key, 'codex'), facts('k8s+image'))
+  for (const key of ['devcontainer.open', 'devcontainer.workspace']) {
+    const resolution = resolve(request(key, 'codex'), facts('k8s'))
     assert.ok('refusal' in resolution, key)
     assert.equal(resolution.refusal.code, 'pod_agent_unsupported')
     assert.deepEqual(resolution.refusal.params, { agent: 'Codex' })

@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { resolveBinary } from '../../agents/cli-binary.js'
 import { launchOf } from '../../agents/launch.js'
@@ -23,6 +23,13 @@ export function devcontainerConfigOf(workspace: string): string | null {
     if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate
   }
   return null
+}
+
+/** Les fichiers docker-compose d'une configuration, en chemins absolus. */
+export function composeFilesOf(configuration: unknown, configPath: string): string[] {
+  const value = (configuration as { dockerComposeFile?: unknown } | null)?.dockerComposeFile
+  const files = typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((file) => typeof file === 'string') : []
+  return files.map((file) => (isAbsolute(file) ? file : resolve(dirname(configPath), file)))
 }
 
 /** Un montage tel que `devcontainer up --mount` l'accepte : ni lecture seule ni options. */

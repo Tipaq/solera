@@ -16,7 +16,6 @@ export type EngineId =
   | 'process'
   | 'bwrap'
   | 'seatbelt'
-  | 'pod-machine'
   | 'docker-project'
   | 'docker-session'
   | 'pod-project'
@@ -36,8 +35,11 @@ export type ResolverOs = 'linux' | 'wsl' | 'macos' | 'windows'
 /** Ce que le résolveur sait du serveur et du projet ; une sonde coûteuse n'est jouée qu'au besoin. */
 export interface PlatformFacts {
   os: ResolverOs
-  /** Dans un cluster Kubernetes : `confinesHost`, Solera connaît sa propre image et isole la machine dans un pod. Null ailleurs. */
-  cluster: { confinesHost: boolean } | null
+  /**
+   * Dans un cluster Kubernetes : chaque session tourne dans un pod, celui du projet ou le
+   * sien, jamais dans le pod de Solera, où elle verrait la base et `secret.key` (#408).
+   */
+  cluster: boolean
   /** Le projet a un `devcontainer.json`, le sien ou celui que Solera garde, que ce serveur saurait démarrer. */
   devcontainer: boolean
   /** Le confinement natif (bwrap, seatbelt) démarre-t-il ? Null : oui ; sinon pourquoi. */
@@ -130,7 +132,7 @@ export function confinementRefusal(unavailable: Unavailable): Refusal {
  * montent pas tels quels dans un conteneur Linux. Le serveur y tourne dans WSL2 (#407).
  */
 function dockerRunsOn(platform: PlatformFacts): boolean {
-  return platform.cluster === null && platform.os !== 'windows'
+  return !platform.cluster && platform.os !== 'windows'
 }
 
 export const ENGINES: readonly Engine[] = [
@@ -141,19 +143,8 @@ export const ENGINES: readonly Engine[] = [
     module: 'core',
     guarantees: OPEN_ON_HOST,
     prepares: false,
-    runsOn: () => true,
+    runsOn: (platform) => !platform.cluster,
     refuse: () => null,
-  },
-  {
-    // Avant bwrap : dans le cluster, bwrap n'a pas d'espaces de noms utilisateur.
-    id: 'pod-machine',
-    version: 1,
-    toolchain: 'machine',
-    module: 'kubernetes',
-    guarantees: SESSION_CONTAINER,
-    prepares: true,
-    runsOn: (platform) => platform.cluster?.confinesHost === true,
-    refuse: onlyClaudeInPods,
   },
   {
     id: 'bwrap',
@@ -162,7 +153,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'native-confinement',
     guarantees: { files: 'worktree', credentials: 'agent', network: 'open', processes: 'session', host: 'filtered' },
     prepares: false,
-    runsOn: (platform) => (platform.os === 'linux' || platform.os === 'wsl') && platform.cluster?.confinesHost !== true,
+    runsOn: (platform) => (platform.os === 'linux' || platform.os === 'wsl') && !platform.cluster,
     refuse: (_request, platform) => nativeRefusal(platform),
   },
   {
@@ -173,7 +164,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'native-confinement',
     guarantees: { files: 'worktree', credentials: 'agent', network: 'open', processes: 'detached', host: 'filtered' },
     prepares: false,
-    runsOn: (platform) => platform.os === 'macos',
+    runsOn: (platform) => platform.os === 'macos' && !platform.cluster,
     refuse: (_request, platform) => nativeRefusal(platform),
   },
   {
@@ -203,7 +194,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'kubernetes',
     guarantees: PROJECT_CONTAINER,
     prepares: true,
-    runsOn: (platform) => platform.cluster !== null,
+    runsOn: (platform) => platform.cluster,
     refuse: (request, platform) => needsDevcontainer(platform) ?? onlyClaudeInPods(request),
   },
   {
@@ -213,7 +204,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'kubernetes',
     guarantees: SESSION_CONTAINER,
     prepares: true,
-    runsOn: (platform) => platform.cluster !== null,
+    runsOn: (platform) => platform.cluster,
     refuse: (request, platform) => needsDevcontainer(platform) ?? onlyClaudeInPods(request),
   },
 ]

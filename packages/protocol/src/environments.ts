@@ -76,14 +76,6 @@ export function isConfined(environment: ExecutionEnvironment): boolean {
   return environment.profile !== 'open'
 }
 
-/**
- * Les services docker-compose du dev container (une base de données…), pour le
- * conteneur d'une session confinée : ceux du projet, partagés, ou une copie à elle,
- * supprimée avec elle (#145). Un réglage du projet.
- */
-export const confinedServicesSchema = z.enum(['shared', 'copy'])
-export type ConfinedServices = z.infer<typeof confinedServicesSchema>
-
 export function sameEnvironment(a: ExecutionEnvironment, b: ExecutionEnvironment): boolean {
   return a.toolchain === b.toolchain && a.profile === b.profile
 }
@@ -150,11 +142,34 @@ export interface ProjectDevcontainerDto {
   managed: string | null
   /** Le modèle de départ : l'image de base avec git, et les features de la stack détectée. */
   template: string
-  /** Le dev container passe par docker-compose : le réglage des services a un objet. */
-  compose: boolean
-  /** Les services docker-compose que voit le conteneur d'une session confinée (#145). */
-  confinedServices: ConfinedServices
+  /** La confiance donnée au `devcontainer.json` du dépôt ; null sans lui (#402). */
+  trust: DevcontainerTrustDto | null
 }
+
+/**
+ * La confiance donnée au `devcontainer.json` du dépôt (#402) : le démarrer exécute ce
+ * qu'il dit, `initializeCommand` sur l'hôte même. Elle porte sur l'empreinte de ses
+ * fichiers, et se redemande dès qu'elle change.
+ */
+export interface DevcontainerTrustDto {
+  /** L'empreinte actuelle : celle à renvoyer pour faire confiance. */
+  hash: string
+  /** Les fichiers qu'elle couvre, le `devcontainer.json` d'abord, relatifs au projet. */
+  files: string[]
+  /** Ce qui s'exécute sur l'hôte ou l'ouvre au conteneur, tel qu'écrit (JSON). */
+  hostEntries: { key: string; value: string }[]
+  /** L'empreinte actuelle est celle à qui le propriétaire a fait confiance. */
+  trusted: boolean
+  /** L'empreinte de la dernière confiance donnée ; null si jamais. */
+  trustedHash: string | null
+  trustedBy: string | null
+  trustedAt: string | null
+}
+
+/** Faire confiance au `devcontainer.json` du dépôt, tel que son empreinte le désigne. */
+export const trustProjectDevcontainerBodySchema = z.object({
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+})
 
 /** Écrire le `devcontainer.json` que Solera garde : du JSON avec commentaires (JSONC). */
 export const putProjectDevcontainerBodySchema = z.object({

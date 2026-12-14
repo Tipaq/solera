@@ -3,9 +3,7 @@ import {
   AGENT_SECRETS_MAX,
   PROJECT_CAP_MAX,
   environmentKey,
-  type ConfinedServices,
   type ExecutionEnvironment,
-  type ProjectDevcontainerDto,
   type ProjectDto,
   type ProjectEnvironmentsDto,
   type ProjectVisibility,
@@ -36,7 +34,6 @@ export interface ProjectSettingsFields {
    * de variables séparés par des espaces ou des virgules. Le serveur garde la liste.
    */
   agentSecrets: string
-  confinedServices: ConfinedServices
   /** La mémoire du pod dans Kubernetes, en octets (#310) ; null : le défaut. Absente hors cluster. */
   podMemoryLimit: number | null
 }
@@ -45,8 +42,7 @@ export type SettingsField = keyof ProjectSettingsFields
 
 /**
  * L'enregistré. Les champs qui viennent d'une requête à part (environnements, dev
- * container) n'y sont qu'une fois arrivés ; les services des sessions confinées, que
- * pour un dev container docker-compose, le seul où ils ont un objet.
+ * container) n'y sont qu'une fois arrivés.
  */
 export type SettingsBase = Partial<ProjectSettingsFields>
 export type SettingsEdits = Partial<ProjectSettingsFields>
@@ -54,7 +50,6 @@ export type SettingsEdits = Partial<ProjectSettingsFields>
 export function settingsBaseOf(
   project: Pick<ProjectDto, 'name' | 'workspacePath' | 'visibility' | 'color' | 'cap' | 'turnCheckpoints'>,
   environments?: ProjectEnvironmentsDto,
-  devcontainer?: ProjectDevcontainerDto,
 ): SettingsBase {
   return {
     name: project.name,
@@ -71,7 +66,6 @@ export function settingsBaseOf(
         }
       : {}),
     ...(environments?.podMemory ? { podMemoryLimit: environments.podMemory.limit } : {}),
-    ...(devcontainer?.compose ? { confinedServices: devcontainer.confinedServices } : {}),
   }
 }
 

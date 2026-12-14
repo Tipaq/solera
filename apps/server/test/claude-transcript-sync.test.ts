@@ -271,7 +271,7 @@ test('import : le titre vient du premier message, et un import raté ne laisse p
   for (const id of [native, failed]) await writeFile(transcriptPath(f.dir, id), jsonl(entries))
   const app = Fastify()
   app.addHook('onRequest', async (request) => { request.user = f.db.select().from(users).get() })
-  registerClaudeSessionRoutes(app, { db: f.db, config: { paths: { threads: join(f.dir, 'threads') } } as Config }, f.log, {} as SessionManager, { adapter: () => ({ resolveDefaults: async (config: unknown) => config }) } as unknown as AgentRegistry)
+  registerClaudeSessionRoutes(app, { db: f.db, config: { paths: { threads: join(f.dir, 'threads') } } as Config }, f.log, { environments: { pods: null } } as unknown as SessionManager, { adapter: () => ({ resolveDefaults: async (config: unknown) => config }) } as unknown as AgentRegistry)
   t.after(() => app.close())
   const created = await app.inject({ method: 'POST', url: `/api/projects/p/claude-sessions/${native}/import` })
   assert.equal(created.statusCode, 201, created.body)

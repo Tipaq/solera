@@ -339,6 +339,8 @@ export interface Paths {
   containerAgents: string
   /** Les dev containers que Solera génère pour un projet qui n'en a pas. */
   devcontainers: string
+  /** La confiance donnée au `devcontainer.json` du dépôt de chaque projet (#402). */
+  devcontainerTrust: string
   /** Les homes des agents dans les conteneurs, un par compte. */
   containerHomes: string
   /** Les dossiers d'un conteneur éphémère, le temps de sa vie. */
@@ -399,6 +401,7 @@ export function dataPaths(data: string): Omit<Paths, 'skillSourcesCache' | 'webR
     scheduleState: join(data, 'schedule-state'),
     containerAgents: join(data, 'container-agents'),
     devcontainers: join(data, 'devcontainers'),
+    devcontainerTrust: join(data, 'devcontainer-trust'),
     containerHomes: join(data, 'container-homes'),
     ephemeral: join(data, 'ephemeral'),
     bin: join(data, 'bin'),
