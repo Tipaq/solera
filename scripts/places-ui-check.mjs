@@ -456,10 +456,24 @@ try {
     ['/artifacts', '/bibliotheque/artefacts'],
   ]
   for (const [from, to] of redirects) {
+    const trail = []
+    const onNav = (frame) => { if (frame === page.mainFrame()) trail.push(frame.url().replace(base, '')) }
+    const onConsole = (message) => trail.push(`console.${message.type()}: ${message.text().slice(0, 300)}`)
+    const onFailed = (request) => trail.push(`requête en échec : ${request.url().replace(base, '')} ${request.failure()?.errorText}`)
+    const onResponse = (response) => { if (response.status() >= 400) trail.push(`réponse ${response.status()} : ${response.url().replace(base, '')}`) }
+    page.on('framenavigated', onNav)
+    page.on('console', onConsole)
+    page.on('requestfailed', onFailed)
+    page.on('response', onResponse)
     await page.goto(`${base}${from}`)
     await page.waitForURL((url) => `${url.pathname}${url.search}` === to, { timeout: 5000 }).catch(() => {})
+    page.off('framenavigated', onNav)
+    page.off('console', onConsole)
+    page.off('requestfailed', onFailed)
+    page.off('response', onResponse)
     const url = new URL(page.url())
-    assert.equal(`${url.pathname}${url.search}`, to, `${from} mène à ${to}`)
+    const shown = `${url.pathname}${url.search}` === to ? '' : (await page.locator('body').innerText().catch(() => '')).slice(0, 400)
+    assert.equal(`${url.pathname}${url.search}`, to, `${from} mène à ${to}\n${trail.join('\n')}\nerreurs : ${errors.join(' | ')}\npage : ${shown}`)
   }
   await page.goto(`${base}/projects/new`)
   await delay(300)
