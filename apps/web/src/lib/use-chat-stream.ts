@@ -252,7 +252,9 @@ export function useChatStream(
             more &&
             (event.type === 'message.completed' || event.type === 'message.delta' || event.type === 'thinking.delta'
               ? !hasItem(currentState.items, 'message', event.messageId)
-              : event.type === 'agent.notice' && event.id && !hasItem(currentState.items, 'notice', event.id))
+              : event.type === 'agent.notice'
+                ? !!event.id && !hasItem(currentState.items, 'notice', event.id)
+                : event.type === 'environment.step' && event.status !== 'running' && !hasItem(currentState.items, 'startup', event.startupId))
           ) {
             void loadFromRest('refresh')
             return

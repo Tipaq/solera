@@ -24,6 +24,7 @@ import { hostEnvironment } from './host.js'
 import { THREADS_POD_PROJECT, type PodEnvironments } from './kubernetes/pods.js'
 import type { ContainerProject, ProjectContainers } from './project-containers.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
+import type { StartupLog } from './startup-log.js'
 import { resolve, type Resolution } from './resolver.js'
 
 /** Les deux colonnes d'une ligne de `projects` ou de `conversations`. */
@@ -367,7 +368,7 @@ export class Environments {
    * Démarre le fournisseur d'une session, s'il a quelque chose à démarrer : un refus de
    * son conteneur remonte avec son code, comme celui de `prepare`.
    */
-  async open(provider: EnvironmentProvider, onLog?: (line: string) => void): Promise<void> {
+  async open(provider: EnvironmentProvider, onLog?: StartupLog): Promise<void> {
     try {
       await provider.open?.(onLog)
     } catch (err) {
