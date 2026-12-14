@@ -642,16 +642,29 @@ function pipedProcess(child: Process): TerminalProcess {
   child.stderr.setEncoding('utf8')
   // Sa fin attend aussi celle de ses flux : la dernière sortie arrive à l'écran avant.
   const drained = (stream: NodeJS.ReadableStream) => finished(stream).catch(() => undefined)
-  const exit = Promise.all([child.exit, drained(child.stdout), drained(child.stderr)]).then(([end]) => end)
+  const listeners = new Set<(data: string) => void>()
+  const exit = Promise.all([child.exit, drained(child.stdout), drained(child.stderr)]).then(([end]) => {
+    // Sans code ni signal, ou en code négatif (l'errno de Node), elle n'a pas démarré
+    // (introuvable, pod jamais lancé) : l'erreur à l'écran, et 127 comme un shell pour
+    // une commande introuvable, plutôt qu'un 1 muet.
+    if ((end.code === null && !end.signal) || (end.code !== null && end.code < 0)) {
+      const message = end.error?.message ?? 'the command did not start'
+      for (const listener of listeners) listener(`\x1b[31m${message}\x1b[0m\r\n`)
+      return { ...end, code: 127 }
+    }
+    return end
+  })
   return {
     pid: child.pid,
     onData: (listener) => {
       const forward = (chunk: string) => listener(chunk.replace(/\r?\n/g, '\r\n'))
       child.stdout.on('data', forward)
       child.stderr.on('data', forward)
+      listeners.add(listener)
       return () => {
         child.stdout.off('data', forward)
         child.stderr.off('data', forward)
+        listeners.delete(listener)
       }
     },
     exit,

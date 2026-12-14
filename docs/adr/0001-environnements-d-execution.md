@@ -51,7 +51,7 @@ On n'a pas fait de « mode dev container » et de « mode sandbox » séparés, 
   - **Ce qu'elle écrit hors de son dossier** : la mémoire du projet, le dossier des prototypes, le home du compte Codex ou Grok, et les transcripts Claude de son dossier de travail. Ces derniers le sont pour que la reprise survive au home privé ; une session non confinée du même dossier peut donc reprendre un historique que l'agent confiné a réécrit.
   - **La fin de la session** est l'arrêt de son runner, y compris par inactivité : le home privé s'efface alors, et la reprise repart des transcripts et du home du compte.
   - **Les pièces jointes** ne sont pas montées, leur dossier mêle tous les projets : chaque fichier envoyé est copié dans le tmp privé de la session.
-  - **Pas de sortie par Solera** : une session confinée ne lance que des sessions confinées, ne planifie pas de tâche, et une action de type service qu'elle lance passe par un terminal confiné, pas par systemd. Précisé par D11 (#410) : ce que son agent lance (`run_action`) tourne dans son propre bac à sable, par des pipes, couleurs forcées, et meurt avec lui.
+  - **Pas de sortie par Solera** : une session confinée ne lance que des sessions confinées, ne planifie pas de tâche, et ce que son agent lance (`run_action`), service compris, tourne dans son propre bac à sable, par des pipes, jamais sous systemd, et meurt avec lui (D11, #410).
   - **Refus** : sans compte Solera (la connexion du CLI vit dans le home de l'hôte), et pour OpenCode, qui n'a pas encore de compte isolé.
 
   Précisé par #399 et #710, ce que le durcissement retire aux sessions confinées :
