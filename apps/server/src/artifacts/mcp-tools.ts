@@ -1,10 +1,9 @@
 import { readFile, stat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod4'
 import { conversations } from '@solera/db'
 import { MAX_ATTACHMENT_BYTES } from '@solera/protocol'
-import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, listedAs, toolText } from '../mcp/tools.js'
 import { errorMessage } from '../text.js'
 
@@ -36,15 +35,14 @@ export const shareArtifactTool = defineTool({
     const store = ctx.services.artifacts
     if (!store) return toolText("Cette session ne peut pas livrer de fichier : Solera n'a pas de quoi le recevoir.", true)
 
-    const paths = sessionPaths(caller)
-    const file = paths.onHost(path)
+    const file = resolve(path)
     let content: Buffer
     try {
       // La taille avant la lecture : un chemin qui désigne par erreur un énorme fichier ne
       // doit pas passer par la mémoire pour être refusé.
       const info = await stat(file)
-      if (!info.isFile()) return toolText(`${paths.seen(file)} n'est pas un fichier.`, true)
-      if (info.size === 0) return toolText(`${paths.seen(file)} est vide.`, true)
+      if (!info.isFile()) return toolText(`${file} n'est pas un fichier.`, true)
+      if (info.size === 0) return toolText(`${file} est vide.`, true)
       if (info.size > MAX_ATTACHMENT_BYTES) {
         return toolText(
           `Fichier trop lourd (${Math.round(info.size / 1024 / 1024)} Mo, ${MAX_ATTACHMENT_BYTES / 1024 / 1024} Mo au plus). Compresse-le ou réduis-le, puis recommence.`,
@@ -53,7 +51,7 @@ export const shareArtifactTool = defineTool({
       }
       content = await readFile(file)
     } catch (err) {
-      return toolText(`Lecture de ${paths.seen(file)} impossible : ${errorMessage(err)}`, true)
+      return toolText(`Lecture de ${file} impossible : ${errorMessage(err)}`, true)
     }
 
     const conversation = ctx.app.db

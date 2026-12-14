@@ -210,8 +210,7 @@ export class CodexRunner implements AgentRunner {
   private readonly turn: TurnGuard
   private readonly interactions: PendingInteractions
   /**
-   * Un chemin de l'hôte tel que le CLI le voit, et l'inverse : dans un dev container
-   * sous Windows natif, `C:\…` y est `/mnt/c/…` (#151, #152).
+   * Un chemin de l'hôte tel que le CLI le voit, et l'inverse (#151, #152).
    */
   private readonly inside = (path: string) => this.ctx.environment.pathInside(path)
   private readonly outside = (path: string) => this.ctx.environment.pathOutside(path)

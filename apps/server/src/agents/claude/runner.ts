@@ -243,9 +243,8 @@ export class ClaudeRunner implements AgentRunner {
     // défaut de Claude Code et n'y ajoute que cet appendice.
     const overview = this.ctx.projectOverview(config)
     this.skillRoots = this.ctx.skillRoots(config)
-    // Tout chemin passé au CLI l'est tel que son environnement le voit : dans un dev
-    // container sous Windows natif, `C:\…` y est `/mnt/c/…` (#151). Le `cwd` est traduit
-    // par l'environnement lui-même.
+    // Tout chemin passé au CLI l'est tel que son environnement le voit (#151). Le `cwd`
+    // est traduit par l'environnement lui-même.
     const inside = (path: string) => this.ctx.environment.pathInside(path)
     const library = skillLibraryLaunchOptions(this.skillRoots.map(inside))
     const memoryDir = this.ctx.memoryDir(config)

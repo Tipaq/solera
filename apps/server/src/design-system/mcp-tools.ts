@@ -3,7 +3,6 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod4'
 import { clipped, MAX_THREAD_CHARS } from '../conversations/read-mcp-tools.js'
-import { sessionPaths, type SessionPaths } from '../mcp/paths.js'
 import { defineTool, projectScope, projectSession, toolText, type McpCaller, type McpToolContext, type McpToolResult } from '../mcp/tools.js'
 import { errorMessage } from '../text.js'
 import { DESIGN_SYSTEM_LINE, type StorybookState } from './storybooks.js'
@@ -54,7 +53,7 @@ interface Manifest {
 const fetchSignal = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
 
 /** L'état du Storybook une fois prêt, en attendant qu'il le soit. */
-async function designSystemReady(ctx: McpToolContext, paths: SessionPaths): Promise<{ state: StorybookState } | Failure> {
+async function designSystemReady(ctx: McpToolContext): Promise<{ state: StorybookState } | Failure> {
   const deadline = Date.now() + DESIGN_SYSTEM_WAIT_MS
   let state: StorybookState | null = null
   for (;;) {
@@ -69,19 +68,19 @@ async function designSystemReady(ctx: McpToolContext, paths: SessionPaths): Prom
     return { error: "Le Storybook du design system n'est pas lancé : Solera le démarre au début de chaque tour. Réessaie au prochain message." }
   }
   if (state.status === 'starting') {
-    return { error: `Le Storybook du design system (${paths.seen(state.path)}) démarre encore. Réessaie dans un moment.` }
+    return { error: `Le Storybook du design system (${state.path}) démarre encore. Réessaie dans un moment.` }
   }
   if (state.status === 'failed') {
     return {
-      error: `Le Storybook du design system (${paths.seen(state.path)}) n'a pas pu démarrer. Son journal est ${paths.seen(state.log)}.\n\n${state.error ?? ''}`,
+      error: `Le Storybook du design system (${state.path}) n'a pas pu démarrer. Son journal est ${state.log}.\n\n${state.error ?? ''}`,
     }
   }
   return { state }
 }
 
 /** Un manifeste du design system, `components` ou `docs`, lu au Storybook lancé. */
-async function designSystemManifest(ctx: McpToolContext, paths: SessionPaths, kind: 'components' | 'docs'): Promise<Manifest | Failure> {
-  const ready = await designSystemReady(ctx, paths)
+async function designSystemManifest(ctx: McpToolContext, kind: 'components' | 'docs'): Promise<Manifest | Failure> {
+  const ready = await designSystemReady(ctx)
   if ('error' in ready) return ready
   const { state } = ready
   let response: Response
@@ -92,7 +91,7 @@ async function designSystemManifest(ctx: McpToolContext, paths: SessionPaths, ki
   }
   if (response.status === 404) {
     return {
-      error: `Le Storybook du design system (${paths.seen(state.path)}) ne publie pas de manifeste de ${kind === 'docs' ? 'pages' : 'composants'}. Il faut Storybook 10.3 ou plus et \`features: { componentsManifest: true }\` dans son \`.storybook/main.ts\`.`,
+      error: `Le Storybook du design system (${state.path}) ne publie pas de manifeste de ${kind === 'docs' ? 'pages' : 'composants'}. Il faut Storybook 10.3 ou plus et \`features: { componentsManifest: true }\` dans son \`.storybook/main.ts\`.`,
     }
   }
   if (!response.ok) return { error: `Le Storybook du design system a répondu ${response.status}.` }
@@ -453,8 +452,7 @@ export const listComponentsTool = defineTool({
   offered: withDesignSystem,
   schema: z.object({}),
   handler: async (_args, ctx) => {
-    const paths = sessionPaths(ctx.caller)
-    const [components, docs] = await Promise.all([designSystemManifest(ctx, paths, 'components'), designSystemManifest(ctx, paths, 'docs')])
+    const [components, docs] = await Promise.all([designSystemManifest(ctx, 'components'), designSystemManifest(ctx, 'docs')])
     if ('error' in components) return toolText(components.error, true)
     const { ds, candidates } = await splitComponents(components, projectScope(ctx).projectId, ctx.signal)
     return toolText(renderComponentList(ds, candidates, docs))
@@ -475,8 +473,7 @@ export const readComponentTool = defineTool({
   handler: async (args, ctx) => {
     const id = args.id.trim()
     if (!id) return toolText('Le paramètre `id` est requis.', true)
-    const paths = sessionPaths(ctx.caller)
-    const [components, docs] = await Promise.all([designSystemManifest(ctx, paths, 'components'), designSystemManifest(ctx, paths, 'docs')])
+    const [components, docs] = await Promise.all([designSystemManifest(ctx, 'components'), designSystemManifest(ctx, 'docs')])
     // Chaque manifeste répond pour lui : une page se lit sans manifeste de composants, et
     // inversement.
     if (!('error' in components)) {
@@ -502,8 +499,7 @@ export const readComponentTool = defineTool({
  * cette adresse dans le résultat de l'outil.
  */
 async function showPrototype(args: { file: string; story?: string }, ctx: McpToolContext): Promise<McpToolResult> {
-  const paths = sessionPaths(ctx.caller)
-  const ready = await designSystemReady(ctx, paths)
+  const ready = await designSystemReady(ctx)
   if ('error' in ready) return toolText(ready.error, true)
   const { state } = ready
   const scope = prototypeScope(state, projectScope(ctx).projectId)
@@ -512,18 +508,18 @@ async function showPrototype(args: { file: string; story?: string }, ctx: McpToo
   }
   if (state.hooked === false) {
     return toolText(
-      `Le Storybook du design system (${paths.seen(state.path)}) ne charge pas les prototypes : son \`.storybook/main.ts\` doit finir par cette ligne, à la place de son \`export default config\` :\n\n\`\`\`ts\n${DESIGN_SYSTEM_LINE}\n\`\`\`\n\nC'est une modification du DS, pas du projet : demande-la à l'utilisateur plutôt que de la faire.`,
+      `Le Storybook du design system (${state.path}) ne charge pas les prototypes : son \`.storybook/main.ts\` doit finir par cette ligne, à la place de son \`export default config\` :\n\n\`\`\`ts\n${DESIGN_SYSTEM_LINE}\n\`\`\`\n\nC'est une modification du DS, pas du projet : demande-la à l'utilisateur plutôt que de la faire.`,
       true,
     )
   }
   const requested = args.file.trim()
   if (!requested) return toolText('Le paramètre `file` est requis.', true)
   // Un chemin à lettre de lecteur vu du conteneur se lit sur l'hôte ; relatif, il part du dossier de prototypes.
-  const file = resolve(scope.own, requested.startsWith('/mnt/') ? paths.onHost(requested) : requested)
+  const file = resolve(scope.own, requested)
   if (!scope.isOwn(file)) {
-    return toolText(`Un prototype de ce projet vit dans \`${paths.seen(scope.own)}\`, et \`${paths.seen(file)}\` n'y est pas.`, true)
+    return toolText(`Un prototype de ce projet vit dans \`${scope.own}\`, et \`${file}\` n'y est pas.`, true)
   }
-  if (!(await stat(file).catch(() => null))) return toolText(`Aucun fichier \`${paths.seen(file)}\`.`, true)
+  if (!(await stat(file).catch(() => null))) return toolText(`Aucun fichier \`${file}\`.`, true)
 
   const deadline = Date.now() + PROTOTYPE_INDEX_WAIT_MS
   let stories: StoryEntry[] = []
@@ -534,7 +530,7 @@ async function showPrototype(args: { file: string; story?: string }, ctx: McpToo
   }
   if (stories.length === 0) {
     // Un fichier que Storybook n'a pas su lire figure au manifeste avec son erreur.
-    const components = await designSystemManifest(ctx, paths, 'components')
+    const components = await designSystemManifest(ctx, 'components')
     const broken =
       'error' in components
         ? null
@@ -542,7 +538,7 @@ async function showPrototype(args: { file: string; story?: string }, ctx: McpToo
     const reason = broken
       ? `Storybook n'a pas su le lire :\n\n${broken.error?.message ?? broken.error?.name ?? ''}`
       : "Storybook ne l'a pas indexé : son nom doit finir par `.stories.tsx` (ou `.ts`, `.jsx`, `.js`), et il doit exporter par défaut un `meta` et au moins une story."
-    return toolText(`Aucune story dans \`${paths.seen(file)}\`. ${reason}\n\nLe journal du Storybook est ${paths.seen(state.log)}.`, true)
+    return toolText(`Aucune story dans \`${file}\`. ${reason}\n\nLe journal du Storybook est ${state.log}.`, true)
   }
 
   const wanted = args.story?.trim() ?? ''
