@@ -10,6 +10,8 @@ export interface MaskedCredential {
   baseUrlVariable: string
   upstream: string
   sentinelPrefix: string
+  /** Une sentinelle imposée, que le CLI lit dans un fichier de son compte (Codex, #678). */
+  sentinel?: string
 }
 
 const ANTHROPIC_API = 'https://api.anthropic.com'
@@ -73,7 +75,7 @@ export class MaskedCredentials {
     // Le même jeton d'un lancement à l'autre ; un autre (un compte changé) a sa passerelle.
     if (known && known.credential === credential) return known.gateway
     if (known) void known.gateway.then((gateway) => gateway.close(), () => undefined)
-    const gateway = this.start({ upstream: entry.upstream, credential, sentinelPrefix: entry.sentinelPrefix })
+    const gateway = this.start({ upstream: entry.upstream, credential, sentinelPrefix: entry.sentinelPrefix, sentinel: entry.sentinel })
     this.gateways.set(entry.variable, { credential, gateway })
     try {
       return await gateway

@@ -120,6 +120,31 @@ test('passerelle : relaie vers l’API avec le vrai jeton, en flux, et rien d’
   await gateway.closed
 })
 
+test('passerelle : une sentinelle imposée remplace celle qu’elle tirerait', async (t) => {
+  const upstream = await echoUpstream(t)
+  const sentinel = 'sk-proj-solera-sentinel-fixe'
+  const gateway = await startCredentialGateway({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-proj-', sentinel })
+  t.after(() => gateway.close())
+  assert.equal(gateway.sentinel, sentinel)
+  await raw(gateway.url, '/v1/responses', { authorization: `Bearer ${sentinel}` }, '{}')
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, `Bearer ${REAL}`)
+})
+
+test('passerelle : un WebSocket reçoit 426, et le CLI repasse aussitôt en HTTPS (Codex, sondé sur 0.163.0)', async (t) => {
+  const upstream = await echoUpstream(t)
+  const gateway = await startCredentialGateway({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-proj-' })
+  t.after(() => gateway.close())
+  const answer = await raw(gateway.url, '/v1/responses', {
+    authorization: `Bearer ${gateway.sentinel}`,
+    connection: 'Upgrade',
+    upgrade: 'websocket',
+    'sec-websocket-version': '13',
+    'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+  })
+  assert.equal(answer.status, 426)
+  assert.equal(upstream.seen.length, 0)
+})
+
 test('passerelle : une API injoignable rend 502, sans rien d’autre', async (t) => {
   const gateway = await startCredentialGateway({ upstream: 'http://127.0.0.1:1', credential: REAL, sentinelPrefix: 'x-' })
   t.after(() => gateway.close())

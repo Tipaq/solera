@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { ExecutionEnvironment } from '@solera/protocol'
 import { EnvironmentUnavailableError } from '../../provider.js'
-import { credentialRelay, injected, type CredentialRelay } from './gateway.js'
+import { credentialRelay, injected, refuseUpgradeSocket, type CredentialRelay } from './gateway.js'
 import type { MaskedCredential } from './masking.js'
 
 /** Le chemin des passerelles sur le port des agents : `<préfixe>/<id>/v1/messages`. */
@@ -54,6 +55,19 @@ export class CredentialRoutes {
       if (this.handle(incoming, outgoing)) return
       for (const router of routers) router.call(server, incoming, outgoing)
     })
+    // Les WebSockets du serveur ont leurs écouteurs, qui fermeraient celui d'une
+    // passerelle : il reçoit le refus de la passerelle (426), les autres passent.
+    const upgrades = server.listeners('upgrade') as Array<(incoming: IncomingMessage, socket: Duplex, head: Buffer) => void>
+    if (upgrades.length > 0) {
+      server.removeAllListeners('upgrade')
+      server.on('upgrade', (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
+        if (isGatewayPath(incoming.url)) {
+          refuseUpgradeSocket(socket)
+          return
+        }
+        for (const upgrade of upgrades) upgrade.call(server, incoming, socket, head)
+      })
+    }
     this.markServed()
   }
 
@@ -61,7 +75,7 @@ export class CredentialRoutes {
    * Ouvre une passerelle vers `upstream` pour `credential`. Lève quand rien ne la sert :
    * la session est alors refusée, pas lancée avec son jeton.
    */
-  open(options: { upstream: string; credential: string; sentinelPrefix: string }): { url: string; sentinel: string; close(): void } {
+  open(options: { upstream: string; credential: string; sentinelPrefix: string; sentinel?: string }): { url: string; sentinel: string; close(): void } {
     if (!this.served) throw new Error(this.unserved)
     const relay = credentialRelay(options)
     const id = randomBytes(24).toString('base64url')
@@ -80,7 +94,7 @@ export class CredentialRoutes {
   /** Sert `incoming` s'il vise une passerelle ; false s'il n'est pas sous son chemin. */
   handle(incoming: IncomingMessage, outgoing: ServerResponse): boolean {
     const url = incoming.url ?? '/'
-    if (!url.startsWith(`${CREDENTIAL_GATEWAY_PATH}/`)) return false
+    if (!isGatewayPath(url)) return false
     const rest = url.slice(CREDENTIAL_GATEWAY_PATH.length + 1)
     const slash = rest.indexOf('/')
     const id = slash < 0 ? rest : rest.slice(0, slash)
@@ -96,6 +110,10 @@ export class CredentialRoutes {
     relay.relay(incoming, outgoing, rest.slice(slash))
     return true
   }
+}
+
+function isGatewayPath(url: string | undefined): boolean {
+  return (url ?? '/').startsWith(`${CREDENTIAL_GATEWAY_PATH}/`)
 }
 
 function carriesSentinel(incoming: IncomingMessage, sentinel: string): boolean {
@@ -164,7 +182,7 @@ export class RoutedCredentials {
       known.gateway.close()
       this.gateways.delete(entry.variable)
     }
-    const gateway = this.routes.open({ upstream: entry.upstream, credential, sentinelPrefix: entry.sentinelPrefix })
+    const gateway = this.routes.open({ upstream: entry.upstream, credential, sentinelPrefix: entry.sentinelPrefix, sentinel: entry.sentinel })
     this.gateways.set(entry.variable, { credential, gateway })
     return gateway
   }
