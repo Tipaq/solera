@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cardReviews, cards, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
+import { cardReviews, cards, conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
 import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import { BranchBroker } from '../src/reviews/branch-broker.js'
 import { ForgeError, type Forge } from '../src/reviews/forge.js'
@@ -151,7 +151,7 @@ test('broker : ni la racine du projet, ni une branche de carte parente, ni une P
   await commit('deux\n')
 
   await assert.rejects(push('root'), /pas de worktree Solera/)
-  await assert.rejects(push('author', { branch: 'main' }), /n'est extraite dans aucun de tes arbres/)
+  await assert.rejects(push('author', { branch: 'main' }), /n'est la branche d'aucun de tes arbres/)
 
   db.insert(cardReviews)
     .values({
@@ -164,6 +164,7 @@ test('broker : ni la racine du projet, ni une branche de carte parente, ni une P
 
   // L'arbre extrait la branche d'une carte parente : elle est au serveur seul.
   db.update(cards).set({ branch: 'parent/6-jalon-vite' }).run()
+  db.update(worktrees).set({ name: 'parent/6-jalon-vite' }).run()
   git(tree, 'checkout', '-qb', 'parent/6-jalon-vite')
   await assert.rejects(push(), /branche de la carte #/)
 })
@@ -199,10 +200,48 @@ test('broker : la PR s’ouvre une fois poussée, vers la branche de la parente'
   assert.deepEqual(opened, [{ head: BRANCH, base: 'parent/6-jalon-vite', title: 'Monter vite', body: 'Corps' }])
 })
 
-test('broker : sans parente, la PR vise la branche par défaut', async (t) => {
+test('broker : sans parente, la PR vise la branche par défaut de la forge', async (t) => {
   const { commit, push, open, opened } = await harness(t)
   await commit('deux\n')
   await push()
   await open({ title: 'Monter vite' })
   assert.equal(opened[0]!.base, 'main')
+})
+
+test('broker : la branche vient de la base, pas du HEAD que l’agent écrit', async (t) => {
+  const { db, dir, repo, tree, commit, push, open, remote } = await harness(t)
+  // L'arbre d'une autre session, sur sa propre branche.
+  const theirs = join(dir, 'theirs')
+  git(repo, 'worktree', 'add', '-q', '-b', 'feat/8-autre', theirs, 'main')
+  db.insert(worktrees)
+    .values({ id: 'theirs', projectId: 'project', name: 'feat/8-autre', path: theirs, baseRef: 'main', createdBy: 'owner', createdAt: 1 })
+    .run()
+  db.insert(conversations)
+    .values({
+      id: 'other', projectId: 'project', userId: 'owner', title: 'other', agent: 'claude', worktreeId: 'theirs',
+      config: JSON.stringify(DEFAULT_CLAUDE_CONFIG), status: 'idle', createdAt: 1, updatedAt: 1,
+    })
+    .run()
+  // L'agent a écrit dans cet arbre : il ne devient pas le sien pour autant.
+  db.insert(conversationPaths).values({ conversationId: 'author', path: join(theirs, 'a.txt'), lastTs: 1 }).run()
+  await assert.rejects(push('author', { branch: 'feat/8-autre' }), /n'est la branche d'aucun de tes arbres/)
+
+  // Il pointe le HEAD de son arbre sur la branche de l'autre, et y commite.
+  git(tree, 'symbolic-ref', 'HEAD', 'refs/heads/feat/8-autre')
+  await commit('détourné\n')
+  await assert.rejects(push(), /n'y pousse que `feat\/7-monter-vite`/)
+  await assert.rejects(open({ title: 'x' }), /n'y pousse que `feat\/7-monter-vite`/)
+  assert.equal(remote('feat/8-autre'), null)
+})
+
+test('broker : la branche par défaut se lit sur la forge, pas dans origin/HEAD', async (t) => {
+  const { db, repo, origin, tree, commit, push } = await harness(t)
+  // La forge tient `develop` pour sa branche par défaut ; l'agent fait croire `main` en local.
+  git(repo, 'push', '-q', 'origin', 'main:refs/heads/develop')
+  git(origin, 'symbolic-ref', 'HEAD', 'refs/heads/develop')
+  git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  db.update(worktrees).set({ name: 'develop' }).run()
+  git(tree, 'checkout', '-q', '-b', 'develop', '--no-track', 'origin/develop')
+  await commit('sur develop\n')
+  await assert.rejects(push(), /branche par défaut du dépôt/)
 })

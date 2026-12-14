@@ -558,7 +558,7 @@ export class AgentRequests {
             : this.reviews.submit(requester, project, payload),
       }
     }
-    if (request.kind === 'push_branch' || request.kind === 'open_pull_request') {
+    if (request.kind === 'push_branch' || request.kind === 'open_pr') {
       if (!this.broker) throw new Refusal("Le push par Solera n'est pas branché sur cette instance.")
       return {
         text:

@@ -876,7 +876,7 @@ export const agentRequests = sqliteTable(
         // Le broker de push (#417) : le serveur pousse la branche de la session, jamais en
         // force, et ouvre sa PR, avec ses identifiants à lui.
         'push_branch',
-        'open_pull_request',
+        'open_pr',
         // Worktrees : git et l'avancement des arbres ne vivent que dans le daemon.
         'create_worktree',
         'list_worktrees',

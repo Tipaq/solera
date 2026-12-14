@@ -96,7 +96,7 @@ export const openPullRequestTool = defineTool({
       .describe('La branche proposée, quand tu as plusieurs arbres. Omettre sinon.')
       .optional(),
   }),
-  handler: (args, ctx) => performRequest(ctx, 'open_pull_request', args),
+  handler: (args, ctx) => performRequest(ctx, 'open_pr', args),
 })
 
 export const REVIEW_TOOLS = [requestReviewTool, submitReviewTool, pushBranchTool, openPullRequestTool]

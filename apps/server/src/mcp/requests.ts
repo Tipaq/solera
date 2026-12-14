@@ -14,7 +14,7 @@ const WAIT_MS: Partial<Record<AgentRequestRow['kind'], number>> = {
   request_review: 90000,
   // Un push et une PR parlent à la forge : une ligne lente met une minute.
   push_branch: 150000,
-  open_pull_request: 150000,
+  open_pr: 150000,
   list_models: 30000,
   // Une clôture (#69) juge les worktrees de la carte et lit sa PR sur la forge avant de
   // déposer : quelques secondes de git et un appel à `gh`.

@@ -1,10 +1,9 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm'
-import { cardReviews, cards, worktrees, type ConversationRow, type Db, type ProjectRow } from '@solera/db'
+import { cardReviews, cards, conversations, worktrees, type ConversationRow, type Db, type ProjectRow } from '@solera/db'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { GIT_NETWORK_TIMEOUT_MS, gitLine, gitMessage, gitOk, gitResult } from '../git/exec.js'
 import { Refusal } from '../sessions/refusal.js'
 import { errorMessage } from '../text.js'
-import { defaultBase } from '../worktrees/assess.js'
 import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
 import { reviewOf } from './reviews.js'
@@ -117,7 +116,7 @@ export class BranchBroker {
     if (expected && asked && asked !== expected) {
       throw new Refusal(`Ta carte appartient à une carte parente : sa PR vise \`${expected}\`, pas \`${asked}\`. Omets \`base\`.`)
     }
-    const base = expected ?? asked ?? (await defaultBase(repo))?.replace(/^origin\//, '') ?? null
+    const base = expected ?? asked ?? (await forgeDefaultBranch(repo))
     if (!base) throw new Refusal('Solera ne trouve pas la branche par défaut de ce dépôt : donne `base`.')
     if (base === branch.name) throw new Refusal(`La PR ne peut pas viser sa propre branche \`${base}\`.`)
 
@@ -150,55 +149,70 @@ export class BranchBroker {
   // --- la branche de la session ----------------------------------------------------
 
   /**
-   * La branche que cette session peut pousser : celle d'un worktree Solera qui est le
-   * sien, son cwd d'abord, puis ceux qu'elle a créés ou écrits. La racine du projet n'en
-   * fait pas partie : sa branche est celle de l'utilisateur.
+   * La branche que cette session peut pousser : le nom, gardé en base, d'un worktree
+   * Solera qui est le sien, son cwd d'abord, puis ceux qu'elle a créés ou écrits et qui ne
+   * sont le cwd d'aucune autre session. La racine du projet n'en fait pas partie : sa
+   * branche est celle de l'utilisateur.
+   *
+   * Le nom vient de la base, jamais de l'arbre : une session confinée écrit le HEAD de son
+   * worktree et les refs du dépôt commun, et pourrait sinon désigner la branche d'une autre
+   * session. Le HEAD doit seulement y être encore.
    */
   private async sessionBranch(requester: Requester, project: ProjectRow, wanted: unknown): Promise<SessionBranch> {
-    const own = requester.worktreeId
-      ? this.db
-          .select({ path: worktrees.path })
-          .from(worktrees)
-          .where(and(eq(worktrees.id, requester.worktreeId), eq(worktrees.projectId, project.id), isNull(worktrees.removedAt)))
-          .get()
-      : undefined
-    const paths = [...new Set([...(own ? [own.path] : []), ...linkedWorktrees(this.db, requester.id, project.id).map((tree) => tree.path)])]
-    if (paths.length === 0) {
+    const live = this.db
+      .select({ id: worktrees.id, name: worktrees.name, path: worktrees.path })
+      .from(worktrees)
+      .where(and(eq(worktrees.projectId, project.id), isNull(worktrees.removedAt)))
+      .all()
+    const own = live.find((tree) => tree.id === requester.worktreeId)
+    const linked = linkedWorktrees(this.db, requester.id, project.id)
+      .filter((tree) => tree.id !== requester.worktreeId && !this.otherSessionLivesIn(tree.id, requester.id))
+      .map((tree) => live.find((row) => row.id === tree.id))
+      .filter((tree) => tree !== undefined)
+    const trees = [...(own ? [own] : []), ...linked]
+    if (trees.length === 0) {
       throw new Refusal(
-        "Cette session n'a pas de worktree Solera : Solera ne pousse que la branche d'un arbre de la session, jamais celle de la racine du projet. Crée ton arbre avec create_worktree.",
+        "Cette session n'a pas de worktree Solera à elle : Solera ne pousse que la branche d'un arbre de la session, jamais celle de la racine du projet ni celle de l'arbre d'une autre session. Crée ton arbre avec create_worktree.",
       )
     }
 
-    const found: SessionBranch[] = []
-    for (const path of paths) {
-      const name = await gitLine(path, ['symbolic-ref', '--short', '-q', 'HEAD'])
-      const head = name ? await gitLine(path, ['rev-parse', 'HEAD']) : null
-      if (name && head && !found.some((branch) => branch.name === name)) found.push({ name, path, head })
-    }
-    if (found.length === 0) {
-      throw new Refusal("Aucun de tes arbres n'est sur une branche (HEAD détachée) : extrais ta branche, puis rappelle l'outil.")
-    }
-
     const name = typeof wanted === 'string' ? wanted.trim() : ''
-    let branch: SessionBranch | undefined
+    let tree: (typeof trees)[number] | undefined
     if (name) {
-      branch = found.find((candidate) => candidate.name === name)
-      if (!branch) {
-        throw new Refusal(`\`${name}\` n'est extraite dans aucun de tes arbres : tu ne peux pousser que ${list(found)}.`)
-      }
-    } else if (found.length === 1) {
-      branch = found[0]!
+      tree = trees.find((candidate) => candidate.name === name)
+      if (!tree) throw new Refusal(`\`${name}\` n'est la branche d'aucun de tes arbres : tu ne peux pousser que ${list(trees)}.`)
+    } else if (trees.length === 1) {
+      tree = trees[0]!
     } else {
-      throw new Refusal(`Tu as plusieurs arbres (${list(found)}) : dis laquelle avec \`branch\`.`)
+      throw new Refusal(`Tu as plusieurs arbres (${list(trees)}) : dis laquelle avec \`branch\`.`)
     }
 
-    await this.refuseProtected(project, branch.name)
-    return branch
+    const checkedOut = await gitLine(tree.path, ['symbolic-ref', '--short', '-q', 'HEAD'])
+    if (checkedOut !== tree.name) {
+      throw new Refusal(
+        `Ton arbre ${tree.path} est sur ${checkedOut ? `\`${checkedOut}\`` : 'une HEAD détachée'}, et Solera n'y pousse que \`${tree.name}\`, sa branche à la création : reviens-y (\`git switch ${tree.name}\`), puis rappelle l'outil.`,
+      )
+    }
+    const head = await gitLine(tree.path, ['rev-parse', '--verify', '-q', `refs/heads/${tree.name}^{commit}`])
+    if (!head) throw new Refusal(`Solera ne lit pas le dernier commit de \`${tree.name}\`.`)
+
+    await this.refuseProtected(project, tree.name)
+    return { name: tree.name, path: tree.path, head }
+  }
+
+  /** L'arbre est-il le cwd d'une autre session ? Sa branche est alors la sienne. */
+  private otherSessionLivesIn(worktreeId: string, conversationId: string): boolean {
+    return this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.worktreeId, worktreeId))
+      .all()
+      .some((row) => row.id !== conversationId)
   }
 
   /** La branche par défaut et celles des cartes parentes : le serveur seul y fusionne. */
   private async refuseProtected(project: ProjectRow, name: string): Promise<void> {
-    const main = (await defaultBase(project.workspacePath))?.replace(/^origin\//, '')
+    const main = await forgeDefaultBranch(project.workspacePath)
     if (name === main || name === 'main' || name === 'master') {
       throw new Refusal(`\`${name}\` est la branche par défaut du dépôt : Solera n'y pousse pas pour une session. Travaille dans ta branche.`)
     }
@@ -232,6 +246,16 @@ export class BranchBroker {
   }
 }
 
-function list(branches: SessionBranch[]): string {
+/**
+ * La branche par défaut telle que la forge la dit, pas `refs/remotes/origin/HEAD` : une
+ * session confinée écrit les refs du dépôt commun. Null sans réponse de la forge.
+ */
+async function forgeDefaultBranch(repo: string): Promise<string | null> {
+  const answer = await gitResult(repo, ['ls-remote', '--symref', 'origin', 'HEAD'], { timeout: GIT_NETWORK_TIMEOUT_MS })
+  if (answer.code !== 0) return null
+  return /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(answer.stdout)?.[1] ?? null
+}
+
+function list(branches: Array<{ name: string }>): string {
   return branches.map((branch) => `\`${branch.name}\``).join(', ')
 }
