@@ -45,7 +45,7 @@ flowchart LR
 
   subgraph confine["Confiné · n'écrit que dans son worktree"]
     direction TB
-    sandbox("Bac à sable natif\nbwrap (Linux, WSL) · seatbelt (macOS)")
+    sandbox("Bac à sable natif, par srt\nbwrap (Linux, WSL) · seatbelt (macOS)")
     dce("Conteneur éphémère\nmême image que le dev container\nDocker · k8s : pod éphémère")
   end
 
@@ -53,7 +53,7 @@ flowchart LR
 
   server -->|"lance le CLI\n[processus]"| host
   server -->|"démarre, exécute\n[devcontainer CLI, API exec]"| dc
-  server -->|"lance le CLI\n[bwrap, sandbox-exec]"| sandbox
+  server -->|"lance le CLI\n[srt : bwrap, sandbox-exec]"| sandbox
   server -->|"crée, exécute\n[devcontainer CLI, API exec]"| dce
   dc -->|"joint\n[réseau du projet]"| compose
   dce -.->|"joint les partagés\nou sa propre copie"| compose

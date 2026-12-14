@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { release } from 'node:os'
 import { SandboxManager, type FilesystemPathEntry, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
 import { shellQuote } from '../../platform/shells.js'
@@ -133,9 +134,27 @@ let configured = false
 function configureOnce(): void {
   if (configured) return
   configured = true
+  // srt lance `bwrap` par son nom, que le shell chercherait dans le `PATH` filtré de la
+  // session : par le chemin que la sonde a trouvé, celui du serveur.
+  const bwrapPath = process.platform === 'linux' ? onServerPath('bwrap') : null
   // Le schéma exige `allowedDomains` ; `updateConfig` ne le vérifie pas, et c'est son
   // absence qui laisse le réseau ouvert.
-  SandboxManager.updateConfig(GLOBAL_CONFIG as unknown as SandboxRuntimeConfig)
+  SandboxManager.updateConfig({ ...GLOBAL_CONFIG, ...(bwrapPath ? { bwrapPath } : {}) } as unknown as SandboxRuntimeConfig)
+}
+
+/** Un exécutable dans le `PATH` du serveur, par son chemin absolu. */
+function onServerPath(name: string): string | null {
+  for (const dir of (process.env.PATH ?? '').split(':')) {
+    if (!dir.startsWith('/')) continue
+    const path = join(dir, name)
+    try {
+      accessSync(path, constants.X_OK)
+      return path
+    } catch {
+      // Le suivant.
+    }
+  }
+  return null
 }
 
 /** La commande qui lance `launch` : `exec`, pour que rien ne reste entre le shell et le CLI. */

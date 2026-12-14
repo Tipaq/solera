@@ -285,7 +285,7 @@ test('srt : la commande composée garde le réseau de l’hôte et tient l’arb
   linuxBackend.done()
   assert.equal(wrapped.command, '/bin/sh')
   const line = wrapped.args[1]!
-  assert.match(line, /^exec bwrap /u)
+  assert.match(line, /^exec (\S*\/)?bwrap /u)
   // Ce que srt ne doit pas faire tant qu'il n'est pas initialisé : couper le réseau, ou
   // filtrer les sockets Unix. Une montée de srt qui le changerait casse ici.
   assert.ok(!line.includes('--unshare-net'), 'le réseau reste celui de l’hôte')
