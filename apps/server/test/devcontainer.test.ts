@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,6 +22,7 @@ import {
   accountDirs,
   Devcontainers,
   parseEnv,
+  privateDir,
   targetArch,
   unmounted,
   unreachableAdvice,
@@ -455,6 +456,22 @@ test("un dev container ne monte ni le home ni les comptes Codex et Grok d'un aut
     '/data/container-homes/alice',
     ...homes.alice!,
   ])
+})
+
+test("un dossier de comptes est créé en 0700, et resserré s'il date d'avant #714 en 0755 (#725)", async () => {
+  const root = await mkdtemp(join(tmpdir(), 'solera-private-dir-'))
+  try {
+    const fresh = join(root, 'container-homes', 'alice')
+    await privateDir(fresh)
+    assert.equal((await stat(fresh)).mode & 0o777, 0o700)
+    const old = join(root, 'container-homes', 'bob')
+    await mkdir(old)
+    await chmod(old, 0o755)
+    await privateDir(old)
+    assert.equal((await stat(old)).mode & 0o777, 0o700)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test("une session refuse un dev container qui ne monte pas son home ou celui de son compte : il date d'avant elle", () => {
