@@ -2144,7 +2144,7 @@
     "isError": false
    },
    {
-    "text": "Session lancée : « Titre tronqué », id <id>.\nCLI claude, modèle default, effort medium.\nElle travaille à la racine du projet.\nSes permissions sont en mode manuel, comme les défauts du projet : elle s'arrêtera pour demander à l'utilisateur avant d'agir.\nL'utilisateur la voit dans Solera. Pour être prévenu de sa fin : notify_when_done avec ce même id, puis termine ton tour si tu n'as rien d'autre à faire.",
+    "text": "Session lancée : « Titre tronqué », id <id>.\nCLI claude, modèle default, effort medium.\nElle travaille à la racine du projet.\nL'utilisateur la voit dans Solera. Pour être prévenu de sa fin : notify_when_done avec ce même id, puis termine ton tour si tu n'as rien d'autre à faire.",
     "isError": false
    },
    {
@@ -2292,7 +2292,7 @@
     "isError": true
    },
    {
-    "text": "Tâche planifiée « Veille » créée, id <id>.\nCadence : motif cron `0 9 * * 1`, et à la demande. Prochain tir : <date> <heure> (heure du serveur).\nChaque tir ouvre une session neuve : CLI claude, modèle default, effort medium, 30 min au plus, à la racine du projet.\nAttention : avec les permissions par défaut du projet, un tir s'arrêtera pour demander un accord que personne ne donnera, jusqu'à sa durée maximale. Dis-le à l'utilisateur : il règle les permissions de la tâche dans la vue Planification.\nL'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
+    "text": "Tâche planifiée « Veille » créée, id <id>.\nCadence : motif cron `0 9 * * 1`, et à la demande. Prochain tir : <date> <heure> (heure du serveur).\nChaque tir ouvre une session neuve : CLI claude, modèle default, effort medium, 30 min au plus, à la racine du projet.\nSes tirs sont confinés, en auto mode : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.\nL'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
     "isError": false
    },
    {

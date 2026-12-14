@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { conversations, projects, type Db } from '@solera/db'
 import {
   autonomousEnvironment,
+  type AutonomousLaunch,
   DEVCONTAINER_ENVIRONMENT,
   DEVCONTAINER_WORKSPACE_ENVIRONMENT,
   isConfined,
@@ -333,16 +334,11 @@ export class Environments {
   }
 
   /**
-   * L'environnement d'une session autonome du projet (#146) : celui du projet, confiné
-   * si son lancement le demande (`confined`), ou à défaut si le projet le règle.
+   * L'environnement d'une session autonome du projet (D15) : celui du projet, confiné si
+   * son lancement le demande (`confined`), ou à défaut pour une tâche planifiée.
    */
-  forAutonomous(projectId: string, confined: boolean | null): ExecutionEnvironment {
-    const row = this.db
-      .select({ autonomousConfined: projects.autonomousConfined })
-      .from(projects)
-      .where(eq(projects.id, projectId))
-      .get()
-    return autonomousEnvironment(this.ofProject(projectId), row?.autonomousConfined ?? false, confined)
+  forAutonomous(projectId: string, confined: boolean | null, launch: AutonomousLaunch): ExecutionEnvironment {
+    return autonomousEnvironment(this.ofProject(projectId), confined, launch)
   }
 
   /** L'environnement figé d'une session ; la machine, `open`, pour une session disparue. */

@@ -153,6 +153,11 @@ try {
   assert.equal(created.maxDurationMinutes, 3)
   assert.equal(created.onDemand, true)
   assert.equal(created.worktreeMode, 'root')
+  // Confinée par défaut (D15) ; ce banc regarde la planification, et le faux CLI tourne
+  // dans l'environnement du projet.
+  assert.equal(created.confined, null)
+  const unconfined = await context.request.patch(`${base}/api/schedules/${created.id}`, { data: { confined: false } })
+  assert.equal(unconfined.status(), 200, await unconfined.text())
 
   // Son nom ouvre son détail dans le tiroir commun : ce que l'agent reçoit, quand il passe.
   await card.getByRole('button', { name: /^Veille de test/ }).click()

@@ -108,7 +108,8 @@ for (const [agent, config, label] of AGENTS) {
     const task = createScheduledTask(
       h.db,
       { projectId: 'project', userId: 'owner' },
-      { name: 'Veille', agent, config, prompt: 'Sonde.', cadence: { kind: 'interval', minutes: 10 }, overlapPolicy: 'skip', maxDurationMinutes: 30, enabled: true },
+      // Hors confinement : opencode n'y tourne pas seul (D15), et c'est le CLI qu'on regarde ici.
+      { name: 'Veille', agent, config, prompt: 'Sonde.', cadence: { kind: 'interval', minutes: 10 }, overlapPolicy: 'skip', confined: false, maxDurationMinutes: 30, enabled: true },
     )
     await h.scheduler.tick(task.nextRunAt!)
     const [run] = h.db.select().from(scheduledRuns).all()

@@ -1492,9 +1492,9 @@ export class SessionManager {
         ...(conversation.scheduleId && conversation.agent === 'claude'
           ? { CLAUDE_CODE_HOST_SCHEDULED_RUN: '1' }
           : {}),
-        // Confinée, elle tourne sans demandes d'autorisation (#146) : Claude Code refuse
-        // `bypassPermissions` à root, l'utilisateur de bien des dev containers, sauf à
-        // se savoir dans un bac à sable.
+        // Confinée, une session ouverte par une personne peut encore choisir
+        // `bypassPermissions` (une session seule, jamais : D15), que Claude Code refuse à
+        // root, l'utilisateur de bien des dev containers, sauf à se savoir dans un bac à sable.
         ...(isConfined(environmentOf(conversation)) && conversation.agent === 'claude' ? { IS_SANDBOX: '1' } : {}),
         ...accountEnvInside(accountEnv, launcher.environment),
         // Confinée, la session a son propre conteneur : la portée lui donne l'identité git
@@ -1618,6 +1618,7 @@ export class SessionManager {
         return paths
       },
       resumeSessionId: conversation.agentSessionId,
+      autonomous: conversation.autonomous,
 
       emit: (incoming: SoleraEvent, raw?: unknown) => {
         // Un refus d'authentification nomme le compte refusé : sans lui, rien ne dit

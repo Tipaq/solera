@@ -666,6 +666,13 @@
       "when": 1797272948448,
       "tag": "0098_approbation_des_pushs_de_ci",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1797276327871,
+      "tag": "0099_sessions_autonomes_d15",
+      "breakpoints": true
     }
   ]
 }

@@ -28,7 +28,6 @@ export interface ProjectSettingsFields {
   color: string | null
   turnCheckpoints: boolean
   environment: ExecutionEnvironment
-  autonomousConfined: boolean
   /**
    * Les secrets que voient ses sessions confinées (#403), tels qu'on les tape : des noms
    * de variables séparés par des espaces ou des virgules. Le serveur garde la liste.
@@ -61,7 +60,6 @@ export function settingsBaseOf(
     ...(environments
       ? {
           environment: environments.default,
-          autonomousConfined: environments.autonomousConfined,
           agentSecrets: environments.agentSecrets.join(' '),
         }
       : {}),

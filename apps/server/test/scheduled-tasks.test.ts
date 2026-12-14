@@ -22,6 +22,7 @@ import {
 import {
   CHECK_SKIP_EXIT_CODE,
   DEFAULT_CLAUDE_CONFIG,
+  DEFAULT_OPENCODE_CONFIG,
   checkScriptSchema,
   createScheduledTaskBodySchema,
   createScopedScheduledTaskBodySchema,
@@ -46,6 +47,7 @@ import { agentCwd } from '../src/workspace.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { Environments } from '../src/environments/environments.js'
+import type { Backend } from '../src/environments/confined/backend.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { WorktreeCleanup } from '../src/worktrees/cleanup.js'
 import { WorktreeStatusService } from '../src/worktrees/status-service.js'
@@ -96,8 +98,9 @@ async function harness(t: TestContext) {
     async dropCheckpoints() {},
     // La création d'un fil résout les défauts du CLI (#120) : rien à résoudre ici.
     resolveDefaults: async (config: AgentConfig) => config,
-    // La session prend l'environnement du projet, l'hôte ici.
-    environments: new Environments(db),
+    // Un tir est confiné (D15) : la sonde du confinement est remplacée, le résultat ne
+    // dépend pas de la machine du test, et les sessions sont fausses.
+    environments: new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux'),
   } as unknown as SessionManager
   const registry = {
     adapter: () => ({
@@ -355,9 +358,10 @@ test('schedule_task creates a task from a session, within the agent guard rails'
   const created = await mcp('parent', { name: 'Veille des CLI', prompt: 'Sonde les binaires.', cron: '0 9 * * 1' })
   assert.equal(created.isError, undefined, created.content[0]?.text)
   assert.match(created.content[0]!.text, /Tâche planifiée « Veille des CLI » créée/)
-  // Les défauts sont en permissions manuelles : la réponse doit le signaler.
-  assert.match(created.content[0]!.text, /personne ne donnera/)
+  // Ses tirs sont confinés, en auto mode (D15) : la réponse le dit.
+  assert.match(created.content[0]!.text, /confinés, en auto mode/)
   const row = db.select().from(scheduledTasks).get()!
+  assert.equal(row.confined, null)
   assert.equal(row.createdByConversationId, 'parent')
   assert.deepEqual(JSON.parse(row.cadence), { kind: 'cron', expression: '0 9 * * 1' })
   assert.equal(new Date(row.nextRunAt!).getDay(), 1)
@@ -995,6 +999,29 @@ test('POST /api/schedules creates a task in a project, in the vault, on the inst
   )
   const others = await call('GET', '/api/schedules', undefined, 'other')
   assert.deepEqual(others.body, [])
+})
+
+test('D15 : une tâche hors confinement ne tourne jamais en bypass, et opencode ne tourne pas confiné', async (t) => {
+  const { call, body } = await scopedHarness(t)
+  const bypass = { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'bypassPermissions' }
+
+  // Confinée (le défaut), le bypass demandé est remplacé par l'auto mode au tir : accepté.
+  const confined = await call('POST', '/api/schedules', body({ scope: 'project', projectId: 'project', config: bypass }))
+  assert.equal(confined.status, 201)
+  // Hors confinement ou hors projet, refusé plutôt que corrigé sans le dire.
+  for (const target of [{ scope: 'project', projectId: 'project', confined: false }, { scope: 'none' }]) {
+    const refused = await call('POST', '/api/schedules', body({ ...target, config: bypass }))
+    assert.equal(refused.status, 400)
+    assert.equal(refused.body.error?.code, 'schedule_bypass_forbidden')
+  }
+  // Ni en la sortant du confinement après coup.
+  const out = await call('PATCH', `/api/schedules/${confined.body.id}`, { confined: false })
+  assert.equal(out.body.error?.code, 'schedule_bypass_forbidden')
+
+  const opencode = { scope: 'project', projectId: 'project', agent: 'opencode', config: DEFAULT_OPENCODE_CONFIG }
+  const refused = await call('POST', '/api/schedules', body(opencode))
+  assert.equal(refused.body.error?.code, 'schedule_opencode_confined')
+  assert.equal((await call('POST', '/api/schedules', body({ ...opencode, confined: false }))).status, 201)
 })
 
 test('a run opens its session where its scope lives: the vault, the data folder, a folder of its own', async (t) => {

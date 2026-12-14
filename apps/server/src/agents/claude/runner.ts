@@ -202,6 +202,8 @@ export class ClaudeRunner implements AgentRunner {
    * chaud, or c'est le lancement qui décide, pas le réglage courant.
    */
   private readonly launchedWithBypass: boolean
+  /** L'auto mode demandé n'a pas été accordé à une session seule : plus rien ne s'exécute. */
+  private modeRefused = false
   /**
    * Ce que la session a réellement reçu, pour ne renvoyer `setMcpServers` que sur un
    * vrai changement. Le SDK relance chaque serveur à l'appel, donc un appel inutile
@@ -600,6 +602,11 @@ export class ClaudeRunner implements AgentRunner {
               `[claude ${this.conversationId}] mode de permission divergent : demandé=${requested} obtenu=${message.permissionMode} version=${message.claude_code_version}\n`,
             )
           }
+          // Seule, une session en auto mode qui ne l'obtient pas s'arrête (D15) : le mode
+          // de repli demanderait à quelqu'un qui n'est pas là, ou laisserait faire plus.
+          if (message.permissionMode !== requested && requested === 'auto' && this.ctx.autonomous && !this.modeRefused) {
+            this.refuseMode(message.permissionMode)
+          }
           const first = this.sessionId === null
           this.sessionId = message.session_id
           this.ctx.setAgentSessionId(message.session_id)
@@ -927,6 +934,7 @@ export class ClaudeRunner implements AgentRunner {
    * la relier à l'instance.
    */
   private readonly handleToolRequest: CanUseTool = (toolName, input, options) => {
+    if (this.modeRefused) return Promise.resolve({ behavior: 'deny', message: 'Auto mode unavailable: this unattended session stopped.' })
     if (toolName === ASK_USER_QUESTION) return this.requestQuestion(input)
     if (toolName === EXIT_PLAN_MODE) return this.requestPlanReview(input)
     return this.requestPermission(toolName, input, options)
@@ -1400,6 +1408,22 @@ export class ClaudeRunner implements AgentRunner {
       // Un titre absent n'est pas une panne : la conversation garde le sien.
       return null
     }
+  }
+
+  /**
+   * Arrête une session seule à qui le CLI n'accorde pas l'auto mode (D15) : refus,
+   * jamais de repli. L'erreur dit pourquoi dans le fil, le tour en cours s'interrompt et
+   * tout appel d'outil qui suivrait est refusé.
+   */
+  private refuseMode(obtained: string): void {
+    this.modeRefused = true
+    this.ctx.emit({
+      type: 'error',
+      code: 'auto_mode_unavailable',
+      message: `Auto mode is not available to this session (Claude Code started in ${obtained}): an unattended session never falls back to another mode. Check the account and the model.`,
+      recoverable: false,
+    })
+    void this.interrupt()
   }
 
   async interrupt(): Promise<void> {

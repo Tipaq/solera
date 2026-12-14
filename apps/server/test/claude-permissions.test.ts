@@ -66,3 +66,57 @@ for (const mode of ['manual', 'bypassPermissions'] as const) {
     })
   }
 }
+
+// Un CLI qui démarre dans un autre mode que l'auto mode demandé, comme le ferait Claude
+// Code pour un compte ou un modèle qui n'y a pas droit.
+const fallbackCli = `
+import { createInterface } from 'node:readline';
+for await (const line of createInterface({ input: process.stdin })) {
+  const message = JSON.parse(line);
+  if (message.type === 'control_request') {
+    process.stdout.write(JSON.stringify({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: message.request_id,
+        response: { commands: [], models: [], agents: [], mcpServers: [] } }
+    }) + '\\n');
+  } else if (message.type === 'user') {
+    process.stdout.write(JSON.stringify({
+      type: 'system', subtype: 'init', session_id: '00000000-0000-4000-8000-000000000002',
+      permissionMode: 'default', model: 'claude-test', claude_code_version: '0.0.0',
+      cwd: process.cwd(), tools: [], mcp_servers: [], slash_commands: [], apiKeySource: 'none',
+      output_style: 'default', skills: [], plugins: [], uuid: '00000000-0000-4000-8000-000000000003'
+    }) + '\\n');
+  }
+}
+`
+
+for (const autonomous of [true, false]) {
+  test(`Claude : auto mode refusé par le CLI, session ${autonomous ? 'seule arrêtée' : 'ouverte par une personne laissée'} (D15)`, async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'solera-claude-auto-'))
+    const binary = join(cwd, 'claude.mjs')
+    await writeFile(binary, fallbackCli)
+    const errors: string[] = []
+    const ctx: RunnerContext = {
+      conversationId: 'test', cwd, binary, environment: hostEnvironment,
+      config: { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' }, resumeSessionId: null, autonomous,
+      attachmentsRoot: cwd, prototypesDir: null,
+      projectOverview: () => null, maskedInstructionRoots: () => [], memoryDir: () => null,
+      resolveMcpServers: () => ({ servers: [], failures: [] }), skillRoots: () => [],
+      emit: (event) => {
+        if (event.type === 'error') errors.push(event.code)
+      },
+      setStatus: () => {}, setAgentSessionId: () => {},
+      updateConfig: () => {}, openPermissionRequest: () => 'permission', closePermissionRequest: () => {},
+    }
+    const runner = new ClaudeRunner(ctx)
+    t.after(async () => {
+      await runner.stop()
+      await rm(cwd, { recursive: true, force: true })
+    })
+    await runner.start()
+    await runner.send('Bonjour', [], [], [])
+    const deadline = Date.now() + 3000
+    while (errors.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(errors, autonomous ? ['auto_mode_unavailable'] : [])
+  })
+}

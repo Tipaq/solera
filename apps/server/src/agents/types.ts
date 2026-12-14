@@ -146,6 +146,11 @@ export interface RunnerContext {
   workTrees?(): string[]
   /** Identifiant de session natif à reprendre, null pour une nouvelle session. */
   resumeSessionId: string | null
+  /**
+   * Une session sans personne devant l'écran (D15, #425) : un mode que le CLI n'accorde
+   * pas y arrête la session, au lieu de la laisser attendre une réponse. Absent : non.
+   */
+  autonomous?: boolean
   /** Écrit dans le journal puis diffuse. `raw` conserve le message natif du CLI. */
   emit(event: SoleraEvent, raw?: unknown): void
   setStatus(status: ConversationStatus): void
