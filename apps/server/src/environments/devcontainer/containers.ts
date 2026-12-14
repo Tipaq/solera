@@ -10,6 +10,8 @@ import { soleraUrlForAgents } from '../../instance/agent-url.js'
 import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
 import { alive } from '../confined/confined.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
+import { enterStep, silentLog, type StartupLog } from '../startup-log.js'
+import { upSteps } from './up-steps.js'
 import type { ConfinementScope } from '../confined/plan.js'
 import { BridgeListeners } from './bridge.js'
 import {
@@ -44,8 +46,8 @@ export interface ContainerNeed {
   agent?: { kind: AgentKind; binary: string; version: string }
   /** Le dossier où le lancement travaille, sur l'hôte. */
   cwd: string
-  /** Chaque ligne du journal de `devcontainer up`, pendant qu'il démarre. */
-  onLog?: (line: string) => void
+  /** Chaque ligne du journal de démarrage, et chaque étape (#743), pendant qu'il démarre. */
+  onLog?: StartupLog
   /** L'utilisateur de la session : un pod d'environnement monte son home de CLI (ADR 0002). */
   userId?: string
   /** Le `CODEX_HOME` ou `GROK_HOME` de la session, sur l'hôte : le dev container doit le monter. */
@@ -196,7 +198,7 @@ export class Devcontainers implements ProjectContainers {
     // Avant et après le démarrage : une session qui arrive n'est pas de l'inactivité, même
     // tant que son agent n'est pas encore lancé.
     this.idle.touch(project.id)
-    const container = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
+    const container = await this.ensureRunning(project, need.onLog ?? silentLog, need.userId)
     this.idle.touch(project.id)
     // Une session confinée ne prend que l'image du conteneur du projet : peu importe qui l'a démarré.
     if (!confined && (need.agent || need.cwd !== project.workspacePath)) {
@@ -215,6 +217,7 @@ export class Devcontainers implements ProjectContainers {
       }
     }
     if (need.agent) {
+      enterStep(need.onLog ?? silentLog, 'cli')
       const target = await this.target(container)
       try {
         const inside = await this.agents.ensure(need.agent.kind, need.agent.version, target)
@@ -380,7 +383,7 @@ export class Devcontainers implements ProjectContainers {
     return new DevcontainerEnvironment(container, this.tools.docker())
   }
 
-  private async ensureRunning(project: Project, onLog: (line: string) => void, userId?: string): Promise<RunningContainer> {
+  private async ensureRunning(project: Project, onLog: StartupLog, userId?: string): Promise<RunningContainer> {
     // Un arrêt pour inactivité en cours : `up` relance le conteneur une fois arrêté.
     await this.idleStopping.get(project.id)?.catch(() => undefined)
     return this.startups.ensure(
@@ -390,16 +393,18 @@ export class Devcontainers implements ProjectContainers {
     )
   }
 
-  private start(project: Project, onLog: (line: string) => void, rebuild = false, userId?: string): Promise<RunningContainer> {
+  private start(project: Project, onLog: StartupLog, rebuild = false, userId?: string): Promise<RunningContainer> {
     return this.startups.journaled(project.id, onLog, (log) => this.startContainer(project, log, rebuild, userId))
   }
 
   private async startContainer(
     project: Project,
-    onLog: (line: string) => void,
+    onLog: StartupLog,
     rebuild: boolean,
     userId: string | undefined,
   ): Promise<RunningContainer> {
+    // La première étape avant tout refus : un échec dit laquelle (#743).
+    enterStep(onLog, 'image')
     // `up` exécute `initializeCommand` sur l'hôte : la reconstruction depuis Services y passe aussi.
     this.trust.assertTrusted(project)
     try {
@@ -421,7 +426,10 @@ export class Devcontainers implements ProjectContainers {
       const { workspaceFolder, configuration } = await this.tools.readConfiguration(project.workspacePath, configPath)
       this.configurations.set(project.id, { configuration, path: config?.path ?? null })
       const mounts = await this.mounts(project, workspaceFolder, userId)
-      const up = await this.tools.up(project.workspacePath, mounts, onLog, rebuild, configPath)
+      const steps = upSteps(onLog)
+      const up = await this.tools.up(project.workspacePath, mounts, steps.log, rebuild, configPath)
+      steps.finish()
+      enterStep(onLog, 'checks')
       const info = await this.tools.inspect(up.containerId)
       // Ceux du conteneur, pas ceux demandés : `up` réutilise tel quel un conteneur déjà créé.
       this.mountTargets.set(project.id, new Set(info?.mountTargets ?? []))
@@ -564,7 +572,9 @@ export class Devcontainers implements ProjectContainers {
    * montre quand même un dossier de l'hôte (une feature qui monte le socket de Docker)
    * ou tourne en mode privilégié.
    */
-  private async startEphemeral(spec: EphemeralSpec, onLog: (line: string) => void): Promise<StartedEphemeral> {
+  private async startEphemeral(spec: EphemeralSpec, onLog: StartupLog): Promise<StartedEphemeral> {
+    // La première étape avant tout refus ; `up` la reprend après la copie des services.
+    enterStep(onLog, 'container', 'created')
     const base = this.startups.get(spec.projectId)
     const config = this.configurations.get(spec.projectId)
     if (!base || !config) {
@@ -582,6 +592,7 @@ export class Devcontainers implements ProjectContainers {
     try {
       const runArgs = ['--label', `${INSTANCE_LABEL}=${this.instance}`, '--label', `${PID_LABEL}=${process.pid}`]
       if (composeProject && config.path) {
+        enterStep(onLog, 'services')
         const copy = await this.copyServices(config.configuration, config.path, copyName, dir, onLog)
         if (copy) {
           composeCopy = copyName
@@ -601,7 +612,10 @@ export class Devcontainers implements ProjectContainers {
       await mkdir(dir, { recursive: true })
       const overridePath = join(dir, 'devcontainer.json')
       await writeFile(overridePath, JSON.stringify(override, null, 2))
-      const up = await this.tools.upEphemeral(spec.cwd, overridePath, `${EPHEMERAL_LABEL}=${id}`, onLog)
+      const steps = upSteps(onLog, { image: false })
+      const up = await this.tools.upEphemeral(spec.cwd, overridePath, `${EPHEMERAL_LABEL}=${id}`, steps.log)
+      steps.finish()
+      enterStep(onLog, 'checks')
       const started = await this.tools.describe(up.containerId)
       const issues = started ? unconfinedParts(started, mounts.sources) : ['the container is gone']
       if (issues.length > 0) {
@@ -651,7 +665,7 @@ export class Devcontainers implements ProjectContainers {
     configPath: string,
     copyName: string,
     dir: string,
-    onLog: (line: string) => void,
+    onLog: StartupLog,
   ): Promise<{ networks: string[] } | null> {
     const files = composeFilesOf(configuration, configPath)
     if (files.length === 0) return null

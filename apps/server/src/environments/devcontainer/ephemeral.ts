@@ -7,6 +7,7 @@ import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
 import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
+import { silentLog, type StartupLog } from '../startup-log.js'
 import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
 
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
@@ -33,7 +34,7 @@ export interface StartedEphemeral {
 /** Qui sait démarrer et supprimer un conteneur éphémère : les dev containers du serveur. */
 export interface EphemeralLauncher {
   docker(): string
-  start(spec: EphemeralSpec, onLog: (line: string) => void): Promise<StartedEphemeral>
+  start(spec: EphemeralSpec, onLog: StartupLog): Promise<StartedEphemeral>
   remove(started: StartedEphemeral): Promise<void>
 }
 
@@ -70,7 +71,7 @@ export class EphemeralContainer implements EnvironmentProvider {
     this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => this.urlOfHost(url))
   }
 
-  open(onLog: (line: string) => void = () => undefined): Promise<void> {
+  open(onLog: StartupLog = silentLog): Promise<void> {
     this.opening ??= this.launcher.start(this.spec, onLog).then(async (started) => {
       // Fermé pendant son démarrage : il ne doit pas survivre à son propriétaire.
       if (this.closed) {

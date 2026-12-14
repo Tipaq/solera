@@ -30,6 +30,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # Lire l'événement `Pulled` d'un pod qui démarre : l'image tirée ou déjà là (#743).
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
   {{- if .Values.environments.previewTag }}
   - apiGroups: [""]
     resources: ["services"]
