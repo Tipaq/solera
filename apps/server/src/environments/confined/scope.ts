@@ -5,6 +5,7 @@ import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../..
 import { gitIdentityEnv } from '../../git/exec.js'
 import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
+import { claudeMaskedCredential } from './egress/masking.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
 import { assertNoRunLaterLink } from './run-later.js'
@@ -54,6 +55,8 @@ export interface SessionScopeInput {
   transcripts?: TranscriptHome
   /** Les secrets que le projet laisse voir à ses agents (#403), déjà lus de l'hôte par `agentSecrets`. */
   secrets?: Record<string, string>
+  /** Le masquage du jeton de compte est-il actif pour ce CLI (D12, #423) ? */
+  masking?: boolean
 }
 
 function withoutKeys(env: Record<string, string>, taken: Record<string, string>): Record<string, string> {
@@ -79,6 +82,9 @@ function refuse(code: string, agent: AgentKind, message: string): never {
  * - Codex et Grok : le home du compte, monté en écriture (le CLI y rafraîchit sa
  *   connexion et y écrit ses fils), et lui seul (#139).
  * - OpenCode : pas encore de compte isolé, donc pas de confinement.
+ *
+ * Masquage actif (D12, #423) : le jeton de Claude passe par une passerelle, et un CLI
+ * dont le compte ne se masque pas encore est refusé, jamais lancé avec son jeton.
  */
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
@@ -88,6 +94,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
   // Pas les pièces jointes : leur dossier mêle tous les projets (voir `shareAttachments`).
   const readable = [...input.skillRoots]
   const homeLinks: ConfinementScope['homeLinks'] = []
+  const masked: NonNullable<ConfinementScope['masked']> = []
   if (agent === 'opencode') {
     refuse('confinement_agent_unsupported', agent, 'OpenCode has no isolated account yet: it cannot run confined.')
   }
@@ -95,6 +102,8 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     if (!accountEnv.CLAUDE_CODE_OAUTH_TOKEN && !accountEnv.ANTHROPIC_API_KEY) {
       refuse('confinement_account_required', agent, 'A confined session needs one of your Solera accounts, not the CLI login.')
     }
+    const credential = input.masking ? claudeMaskedCredential(accountEnv) : null
+    if (credential) masked.push(credential)
     const transcripts = dirname(transcriptPath(input.cwd, 'session', input.transcripts))
     const configDir = dirname(dirname(transcripts))
     mkdirSync(transcripts, { recursive: true })
@@ -112,6 +121,11 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     if (!home) {
       refuse('confinement_account_required', agent, 'A confined session needs one of your Solera accounts, not the CLI login.')
     }
+    // Le home du compte tient un `auth.json` que le CLI rafraîchit : rien encore pour
+    // le remplacer par une sentinelle (#678, #679).
+    if (input.masking) {
+      refuse('credential_masking_unsupported', agent, 'Credential masking is on for {agent}, and its accounts cannot be masked yet: the session is refused rather than run with its token in the clear.')
+    }
     writable.push(home)
   }
   return {
@@ -121,5 +135,6 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     homeLinks,
     // Sous ce que Solera pose : le compte de la session et l'identité git priment.
     env: { ...withoutKeys(input.secrets ?? {}, accountEnv), ...gitEnv(input.cwd) },
+    ...(masked.length > 0 ? { masked } : {}),
   }
 }

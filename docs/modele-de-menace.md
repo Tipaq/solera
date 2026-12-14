@@ -102,6 +102,13 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
 - **Les identifiants** passent par une variable d'environnement, ou par un dossier
   propre au compte qui ne contient que les siens. `~/.codex` et `~/.claude` ne sont
   jamais montés.
+- **Jeton masqué** (D12, #423), une bascule par CLI dans Réglages › Agents. Une fois
+  allumée, une session confinée sous srt ne voit qu'une sentinelle aléatoire, propre à
+  la session. Une passerelle du serveur (`confined/egress/gateway.ts`), que le CLI vise
+  comme son URL d'API, pose le vrai jeton vers le seul hôte d'API. Un compte que le
+  masquage ne couvre pas, ou une passerelle qui ne démarre pas, refuse la session.
+  Couvert aujourd'hui : les comptes Claude de Solera. Codex et Grok sont refusés tant
+  que la bascule est allumée (#678, #679), et OpenCode ne tourne pas confiné.
 - **Le MCP de Solera** se joint par HTTP, avec un jeton limité au projet, à la
   conversation et aux droits de la session, qui meurt avec elle.
 - **Dans un cluster**, une NetworkPolicy limite la sortie des pods d'environnement au
@@ -120,7 +127,9 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
 - **macOS n'a pas été essayé pour de vrai** depuis le passage à srt (#415) : seule la
   configuration générée est testée, faute de Mac et de CI macOS.
 - **Le réseau est ouvert** en `workspace`, sur tous les moteurs. Un agent confiné peut
-  donc envoyer ce qu'il lit (son worktree, le jeton de son compte) où il veut. Seul
+  donc envoyer ce qu'il lit (son worktree, le jeton de son compte s'il n'est pas
+  masqué) où il veut. Jeton masqué, il n'emporte que la sentinelle, mais il peut encore
+  se servir du compte à travers la passerelle tant que la session vit. Seul
   `sealed` (#412) fermera cette voie. Sous srt, ce réseau ouvert passe par une voie que
   srt ne documente pas (`wrapWithSandbox` sans `initialize()`). Un test et un essai réel
   en CI le figent.
@@ -143,6 +152,8 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   une session confinée. Un bandeau le dit.
 - **Une session `open` garde les identifiants de l'hôte**, donc `gh` et le force push.
   Le broker de push ne la borne que si elle passe par lui (#417).
+- **Le masquage du jeton ne vaut que sous srt.** Les pods du cluster et les dev
+  containers reçoivent encore le jeton en clair, même bascule allumée (#737).
 - **Le `home` privé d'une session confinée s'efface à sa fin**, mais ses transcripts
   Claude survivent. Une session non confinée du même dossier peut reprendre un
   historique que l'agent confiné a réécrit.

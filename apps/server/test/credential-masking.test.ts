@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { createServer, request, type IncomingHttpHeaders } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test, type TestContext } from 'node:test'
+import { openDatabase, runMigrations } from '@solera/db'
+import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
+import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
+import { claudeMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { sessionScope } from '../src/environments/confined/scope.js'
+import { linuxBackend, probeLinux } from '../src/environments/confined/srt.js'
+import { EnvironmentUnavailableError } from '../src/environments/provider.js'
+import { CREDENTIAL_MASKING_DEFAULTS, readCredentialMasking, writeAppSettings } from '../src/settings/app-settings.js'
+import { workspaceScope } from './environment-support.js'
+
+const REAL = 'sk-ant-oat01-le-vrai-jeton'
+
+/** Une API d'écho : rend la méthode, le chemin et les en-têtes reçus. */
+async function echoUpstream(t: TestContext) {
+  const seen: Array<{ method: string; url: string; headers: IncomingHttpHeaders; body: string }> = []
+  const server = createServer((incoming, outgoing) => {
+    let body = ''
+    incoming.on('data', (chunk: Buffer) => (body += chunk.toString()))
+    incoming.on('end', () => {
+      seen.push({ method: incoming.method ?? '', url: incoming.url ?? '', headers: incoming.headers, body })
+      if (incoming.url === '/stream') {
+        outgoing.writeHead(200, { 'content-type': 'text/event-stream' })
+        outgoing.write('data: 1\n\n')
+        setTimeout(() => outgoing.end('data: 2\n\n'), 20)
+        return
+      }
+      outgoing.writeHead(201, { 'content-type': 'application/json', 'x-from': 'upstream' })
+      outgoing.end(JSON.stringify({ authorization: incoming.headers.authorization ?? null }))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  return { origin: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, seen }
+}
+
+/** Une requête brute vers la passerelle, pour poser des en-têtes que `fetch` refuse. */
+function raw(url: string, path: string, headers: Record<string, string>, body = ''): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url)
+    const sent = request({ host: target.hostname, port: target.port, path, method: body ? 'POST' : 'GET', headers }, (answer) => {
+      let text = ''
+      answer.on('data', (chunk: Buffer) => (text += chunk.toString()))
+      answer.on('end', () => resolve({ status: answer.statusCode ?? 0, headers: answer.headers, body: text }))
+    })
+    sent.once('error', reject)
+    sent.end(body)
+  })
+}
+
+test('passerelle : le jeton n’est posé qu’à la place de la sentinelle, tout autre identifiant est retiré', () => {
+  assert.equal(injected('s', 's', 'r'), 'r')
+  assert.equal(injected('Bearer s', 's', 'r'), 'Bearer r')
+  assert.equal(injected('Bearer autre', 's', 'r'), null)
+  assert.equal(injected('Bearer s-et-plus', 's', 'r'), null)
+  const headers = upstreamHeaders(
+    {
+      authorization: 'Bearer s',
+      'x-api-key': 'une-autre-cle',
+      cookie: 'session=1',
+      'proxy-authorization': 'Basic x',
+      connection: 'keep-alive, x-saut',
+      'x-saut': '1',
+      host: '127.0.0.1:1',
+      'anthropic-beta': 'oauth',
+    },
+    's',
+    'r',
+  )
+  assert.deepEqual(headers, { authorization: 'Bearer r', 'anthropic-beta': 'oauth' })
+})
+
+test('passerelle : relaie vers l’API avec le vrai jeton, en flux, et rien d’autre', async (t) => {
+  const upstream = await echoUpstream(t)
+  const gateway = await startCredentialGateway({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-ant-oat01-' })
+  t.after(() => gateway.close())
+  assert.match(gateway.sentinel, /^sk-ant-oat01-solera-sentinel-[\w-]{43}$/u)
+  assert.equal(gateway.host, '127.0.0.1')
+  assert.equal(gateway.url, `http://127.0.0.1:${String(gateway.port)}`)
+
+  const answer = await raw(gateway.url, '/v1/messages?beta=true', { authorization: `Bearer ${gateway.sentinel}`, cookie: 'a=b' }, '{"x":1}')
+  assert.equal(answer.status, 201)
+  assert.equal(answer.headers['x-from'], 'upstream')
+  assert.deepEqual(JSON.parse(answer.body), { authorization: `Bearer ${REAL}` })
+  const forwarded = upstream.seen.at(-1)!
+  assert.equal(forwarded.method, 'POST')
+  assert.equal(forwarded.url, '/v1/messages?beta=true')
+  assert.equal(forwarded.body, '{"x":1}')
+  assert.equal(forwarded.headers.cookie, undefined)
+  assert.equal(forwarded.headers.host, new URL(upstream.origin).host)
+
+  // Sans la sentinelle, ou avec un autre jeton : relayé, mais sans aucun identifiant.
+  await raw(gateway.url, '/v1/models', { authorization: 'Bearer sk-ant-oat01-un-autre' })
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, undefined)
+  await raw(gateway.url, '/v1/models', {})
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, undefined)
+
+  // Un flux SSE passe tel quel.
+  const stream = await raw(gateway.url, '/stream', { 'x-api-key': gateway.sentinel })
+  assert.equal(stream.body, 'data: 1\n\ndata: 2\n\n')
+  assert.equal(upstream.seen.at(-1)!.headers['x-api-key'], REAL)
+
+  // Pas de proxy vers un autre hôte : une URL absolue est refusée.
+  const count = upstream.seen.length
+  const absolute = await raw(gateway.url, 'http://ailleurs.example/', { authorization: `Bearer ${gateway.sentinel}` })
+  assert.equal(absolute.status, 400)
+  assert.equal(upstream.seen.length, count)
+
+  await gateway.close()
+  await gateway.close()
+  await gateway.closed
+})
+
+test('passerelle : une API injoignable rend 502, sans rien d’autre', async (t) => {
+  const gateway = await startCredentialGateway({ upstream: 'http://127.0.0.1:1', credential: REAL, sentinelPrefix: 'x-' })
+  t.after(() => gateway.close())
+  assert.equal((await raw(gateway.url, '/v1/messages', { authorization: `Bearer ${gateway.sentinel}` })).status, 502)
+  await assert.rejects(startCredentialGateway({ upstream: 'https://api.anthropic.com/v1', credential: REAL, sentinelPrefix: 'x-' }), /bare origin/u)
+})
+
+test('masquage : la variable reçoit la sentinelle et l’URL celle de la passerelle, la même pour chaque lancement', async (t) => {
+  const upstream = await echoUpstream(t)
+  const entry: MaskedCredential = { variable: 'CLAUDE_CODE_OAUTH_TOKEN', baseUrlVariable: 'ANTHROPIC_BASE_URL', upstream: upstream.origin, sentinelPrefix: 'sk-ant-oat01-' }
+  const masked = new MaskedCredentials([entry])
+  t.after(() => masked.close())
+  const first: Record<string, string> = { CLAUDE_CODE_OAUTH_TOKEN: REAL, AUTRE: '1' }
+  await masked.apply(first)
+  assert.notEqual(first.CLAUDE_CODE_OAUTH_TOKEN, REAL)
+  assert.match(first.CLAUDE_CODE_OAUTH_TOKEN!, /^sk-ant-oat01-solera-sentinel-/u)
+  assert.match(first.ANTHROPIC_BASE_URL!, /^http:\/\/127\.0\.0\.1:\d+$/u)
+  assert.equal(first.AUTRE, '1')
+  const second: Record<string, string> = { CLAUDE_CODE_OAUTH_TOKEN: REAL }
+  await masked.apply(second)
+  assert.deepEqual(second, { CLAUDE_CODE_OAUTH_TOKEN: first.CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_BASE_URL: first.ANTHROPIC_BASE_URL })
+  // Un lancement sans le jeton n'est pas touché.
+  const command: Record<string, string> = { PATH: '/usr/bin' }
+  await masked.apply(command)
+  assert.deepEqual(command, { PATH: '/usr/bin' })
+  await masked.close()
+  await assert.rejects(masked.apply({ CLAUDE_CODE_OAUTH_TOKEN: REAL }), /closed/u)
+})
+
+test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeton reste hors de l’environnement', async () => {
+  const masked = new MaskedCredentials([{ variable: 'V', baseUrlVariable: 'U', upstream: 'https://x.example', sentinelPrefix: '' }], () =>
+    Promise.reject(new Error('EADDRINUSE')),
+  )
+  const env: Record<string, string> = { V: REAL }
+  await assert.rejects(masked.apply(env), /did not start: EADDRINUSE/u)
+  assert.equal(env.U, undefined)
+})
+
+test('portée de session : Claude masqué par sa passerelle, Codex et Grok refusés tant que leurs comptes ne se masquent pas', async (t) => {
+  const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-test-')))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', base])
+  const input = { cwd: base, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }
+
+  assert.deepEqual(claudeMaskedCredential({ ANTHROPIC_API_KEY: 'k' })?.sentinelPrefix, 'sk-ant-api03-')
+  assert.equal(claudeMaskedCredential({ CLAUDE_CONFIG_DIR: '/x' }), null)
+  const claude = sessionScope({ ...input, agent: 'claude', accountEnv: { CLAUDE_CODE_OAUTH_TOKEN: REAL }, masking: true })
+  assert.deepEqual(claude.masked, [
+    { variable: 'CLAUDE_CODE_OAUTH_TOKEN', baseUrlVariable: 'ANTHROPIC_BASE_URL', upstream: 'https://api.anthropic.com', sentinelPrefix: 'sk-ant-oat01-' },
+  ])
+  assert.equal(sessionScope({ ...input, agent: 'claude', accountEnv: { CLAUDE_CODE_OAUTH_TOKEN: REAL } }).masked, undefined)
+
+  const refused = (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === 'credential_masking_unsupported'
+  assert.throws(() => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' }, masking: true }), refused)
+  assert.throws(() => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }), refused)
+  assert.ok(sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' } }).writable.includes('/data/c'))
+})
+
+test('réglage : une bascule jamais posée suit son défaut, une bascule absente du patch garde sa valeur', async (t) => {
+  const data = await mkdtemp(join(tmpdir(), 'solera-masking-settings-'))
+  t.after(() => rm(data, { recursive: true, force: true }))
+  const { db, sqlite } = openDatabase(join(data, 'test.sqlite'))
+  t.after(() => sqlite.close())
+  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+
+  assert.deepEqual(readCredentialMasking(db), CREDENTIAL_MASKING_DEFAULTS)
+  writeAppSettings(db, { credentialMasking: { claude: true } })
+  writeAppSettings(db, { credentialMasking: { grok: true } })
+  assert.deepEqual(readCredentialMasking(db), { ...CREDENTIAL_MASKING_DEFAULTS, claude: true, grok: true })
+  writeAppSettings(db, { credentialMasking: { claude: false } })
+  assert.equal(readCredentialMasking(db).claude, false)
+  assert.equal(readCredentialMasking(db).grok, true)
+})
+
+const bwrapUsable = process.platform === 'linux' && (await probeLinux()) === null
+
+test('srt, pour de vrai : le bac à sable ne voit que la sentinelle, et la passerelle pose le jeton', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
+  const upstream = await echoUpstream(t)
+  const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-srt-')))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', base])
+  const masked: MaskedCredential[] = [
+    { variable: 'CLAUDE_CODE_OAUTH_TOKEN', baseUrlVariable: 'ANTHROPIC_BASE_URL', upstream: upstream.origin, sentinelPrefix: 'sk-ant-oat01-' },
+  ]
+  const environment = new ConfinedEnvironment(linuxBackend, { ...workspaceScope(base), masked })
+  t.after(() => environment.close())
+  const result = await environment.exec({
+    command: 'sh',
+    args: [
+      '-c',
+      `env | grep -c "${REAL}" ; node -e "fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', { headers: { authorization: 'Bearer ' + process.env.CLAUDE_CODE_OAUTH_TOKEN } }).then((r) => r.text()).then(console.log)"`,
+    ],
+    cwd: base,
+    env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: REAL } as Record<string, string>,
+    timeoutMs: 20_000,
+  })
+  const [count, body] = result.stdout.trim().split('\n')
+  assert.equal(count, '0', 'le vrai jeton n’est nulle part dans l’environnement du bac à sable')
+  assert.deepEqual(JSON.parse(body ?? 'null'), { authorization: `Bearer ${REAL}` }, result.stderr)
+})

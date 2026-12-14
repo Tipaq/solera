@@ -88,6 +88,7 @@ import {
 } from '../checkpoints.js'
 import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
+import { readCredentialMasking } from '../settings/app-settings.js'
 import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
@@ -1305,6 +1306,8 @@ export class SessionManager {
       agent: conversation.agent,
       transcripts: claudeTranscripts(this.config.paths, conversation),
       secrets: agentSecrets(secrets ?? [], process.env),
+      // Relu à chaque lancement, comme le compte : basculer vaut pour la relance suivante.
+      masking: readCredentialMasking(this.db)[conversation.agent],
       ...input,
     })
   }

@@ -1,5 +1,6 @@
 import { Cron } from 'croner'
 import { z } from 'zod'
+import { agentKindSchema, type AgentKind } from './events.js'
 
 /**
  * Motif cron à cinq champs, validé par la bibliothèque qui l'exécutera.
@@ -49,6 +50,13 @@ export interface AppSettingsDto {
    * qu'un agent peut y écrire se posent dossier par dossier, pas ici.
    */
   vaultPath: string
+  /**
+   * Masquage du jeton de compte dans les sessions confinées (D12, #423), une bascule par
+   * CLI. Actif : le CLI ne voit qu'une sentinelle, et le proxy de Solera pose le vrai
+   * jeton vers son seul hôte d'API ; un compte que le masquage ne sait pas couvrir (un
+   * compte qui se rafraîchit) refuse la session, il ne repasse jamais au jeton en clair.
+   */
+  credentialMasking: Record<AgentKind, boolean>
 }
 
 /** Résultat d'un passage d'archivage lancé à la main. */
@@ -88,6 +96,11 @@ export const updateAppSettingsBodySchema = z.object({
     .refine((value) => value === '' || value.startsWith('/'), {
       message: 'The vault path must be absolute.',
     })
+    .optional(),
+  // Partiel : une bascule absente garde sa valeur.
+  credentialMasking: z
+    .object(Object.fromEntries(agentKindSchema.options.map((agent) => [agent, z.boolean().optional()])) as Record<AgentKind, z.ZodOptional<z.ZodBoolean>>)
+    .strict()
     .optional(),
 })
 
