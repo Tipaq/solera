@@ -755,6 +755,14 @@ export function autonomousConfig(config: AgentConfig, confined: boolean, launch:
 }
 
 /**
+ * Un CLI peut-il tourner seul dans ce profil (D15) : opencode, qui n'a ni auto mode ni
+ * compte isolé, ne tourne seul qu'hors confinement, en demandant.
+ */
+export function runsUnattended(agent: AgentConfig['agent'], confined: boolean): boolean {
+  return !(confined && agent === 'opencode')
+}
+
+/**
  * Ce qu'une session autonome dans l'environnement du projet ne peut pas recevoir (D15) :
  * le bypass de Claude ou de Grok, ou Codex sans bac à sable ni demande. Sert à refuser une
  * tâche qui le demande, plutôt que de le corriger sans le dire.

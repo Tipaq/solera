@@ -27,6 +27,7 @@ import {
   isConfined,
   resolveActionUrl,
   type ActionSuggestion,
+  type AgentConfig,
   type ScheduleCadence,
 } from '@solera/protocol'
 import {
@@ -385,7 +386,7 @@ export function ActionEditor({
                   />
                   {environments ? (
                     <div className="mt-2">
-                      <AutonomousConfinementSelect value={state.confined} fallback onChange={(confined) => set({ confined })} />
+                      <AutonomousConfinementSelect value={state.confined} onChange={(confined) => set({ confined })} />
                     </div>
                   ) : null}
                 </FieldRow>
@@ -397,6 +398,7 @@ export function ActionEditor({
                   groups={taskPermissionGroups(
                     groups.filter((group) => group.key !== 'model' && group.key !== 'effort'),
                     confinedTask,
+                    config,
                   )}
                   confined={confinedTask}
                   durationError={shown('duration')}
@@ -934,15 +936,24 @@ function TryCommand({
 const PERMISSION_GROUPS = new Set(['permission', 'approval', 'sandbox'])
 
 /**
- * Les réglages de permission d'une tâche (D15, #425) : confinée, elle tourne en auto
- * mode quoi qu'on choisisse, et ils se cachent ; dans l'environnement du projet, le
- * bypass n'est pas proposé, le serveur le refuserait.
+ * Les réglages de permission d'une tâche (D15, #425) : confinée, elle tourne sans
+ * demander quoi qu'on choisisse, et ils se cachent ; dans l'environnement du projet, ce
+ * que le serveur refuserait n'est pas proposé : le bypass, et Codex sans bac à sable ni
+ * demande.
  */
-function taskPermissionGroups(groups: SettingGroup[], confined: boolean): SettingGroup[] {
+function taskPermissionGroups(groups: SettingGroup[], confined: boolean, config: AgentConfig): SettingGroup[] {
   if (confined) return groups.filter((group) => !PERMISSION_GROUPS.has(group.key))
-  return groups.map((group) =>
-    group.key === 'permission' ? { ...group, options: group.options.filter((option) => option.value !== 'bypassPermissions') } : group,
-  )
+  const codex = config.agent === 'codex' ? config : null
+  const hidden = (key: string): string | null => {
+    if (key === 'permission') return 'bypassPermissions'
+    if (key === 'sandbox' && codex?.askForApproval === 'never') return 'danger-full-access'
+    if (key === 'approval' && codex?.sandbox === 'danger-full-access') return 'never'
+    return null
+  }
+  return groups.map((group) => {
+    const value = hidden(group.key)
+    return value ? { ...group, options: group.options.filter((option) => option.value !== value) } : group
+  })
 }
 
 /**

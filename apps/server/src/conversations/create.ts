@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { conversationHandoffs, conversations, type ConversationRow, type Db } from '@solera/db'
-import { isConfined, MACHINE_WORKSPACE_ENVIRONMENT, resolveAgentConfig, autonomousConfig, type AutonomousLaunch, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
+import { isConfined, MACHINE_WORKSPACE_ENVIRONMENT, resolveAgentConfig, autonomousConfig, runsUnattended, type AutonomousLaunch, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
 import { engineColumns, environmentColumns } from '../environments/environments.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { OutgoingAttachment } from '../agents/types.js'
@@ -118,7 +118,7 @@ export async function createConversation(
   }
   // opencode n'a ni auto mode ni compte isolé : seul, il ne tourne que dans
   // l'environnement du projet, en demandant (D15).
-  if (input.autonomous && input.agent === 'opencode' && isConfined(environment)) {
+  if (input.autonomous && !runsUnattended(input.agent, isConfined(environment))) {
     throw new EnvironmentUnavailableError(environment, 'OpenCode only runs unattended unconfined, with permission prompts.')
   }
   const wanted = input.autonomous ? autonomousConfig(input.config, isConfined(environment), input.autonomous.launch) : input.config

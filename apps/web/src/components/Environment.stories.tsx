@@ -74,7 +74,7 @@ function Autonomous() {
   const [value, setValue] = useState<boolean | null>(null)
   return (
     <div className="w-80">
-      <AutonomousConfinementSelect value={value} fallback onChange={setValue} />
+      <AutonomousConfinementSelect value={value} onChange={setValue} />
     </div>
   )
 }

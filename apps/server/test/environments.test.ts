@@ -13,6 +13,7 @@ import {
   isBypassConfig,
   DEFAULT_CLAUDE_CONFIG,
   DEFAULT_CODEX_CONFIG,
+  EMPTY_CONFIG_LAYER,
   DEFAULT_GROK_CONFIG,
   DEFAULT_OPENCODE_CONFIG,
   DEVCONTAINER_ENVIRONMENT,
@@ -35,6 +36,7 @@ import type { RunnerContext } from '../src/agents/types.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
 import { dataPaths, type Config } from '../src/config.js'
+import { resolveConversationConfig } from '../src/conversations/config-inheritance.js'
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
@@ -293,6 +295,17 @@ test("D15 : une tâche est confinée par défaut, une session déléguée tourne
   assert.deepEqual([freeTask.profile, permissionOf(freeTask)], ['open', 'manual'])
   const freeBypass = await createConversation(db, sessions, { ...input, config: bypass, autonomous: { confined: false, launch: 'task' } })
   assert.equal(permissionOf(freeBypass), 'auto')
+  // Le projet passé ensuite en bypass ne la remet pas en bypass : la garde vaut à chaque
+  // recalcul, même quand l'auto mode hérité n'a pas été retenu sur la conversation.
+  const layer = (claude: object) => JSON.stringify({ ...EMPTY_CONFIG_LAYER, claude })
+  db.update(projects).set({ defaultConfig: layer({ permissionMode: 'auto' }) }).run()
+  const inherits = await createConversation(db, sessions, { ...input, config: { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' }, autonomous: { confined: null, launch: 'delegated' } })
+  assert.equal(JSON.parse(inherits.configOverrides!).permissionMode, undefined, 'auto mode hérité, non retenu')
+  const person = await createConversation(db, sessions, { ...input, config: { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' } })
+  db.update(projects).set({ defaultConfig: layer({ permissionMode: 'bypassPermissions' }) }).run()
+  assert.equal((resolveConversationConfig(db, inherits) as ClaudeConfig).permissionMode, 'auto')
+  assert.equal((resolveConversationConfig(db, person) as ClaudeConfig).permissionMode, 'bypassPermissions', 'une session ouverte par une personne suit son projet')
+  db.update(projects).set({ defaultConfig: null }).run()
   // Une session que l'utilisateur ouvre lui-même garde l'environnement du projet, et n'est pas autonome.
   const opened = await createConversation(db, sessions, input)
   assert.deepEqual([opened.profile, opened.autonomous], ['open', false])

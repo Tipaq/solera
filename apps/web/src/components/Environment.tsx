@@ -131,20 +131,16 @@ export function EnvironmentPill({
 }
 
 /**
- * Le confinement des sessions d'une tâche planifiée ou d'un pilotage (D15, #425) :
- * confinées, en auto mode, ou dans l'environnement du projet, avec demandes ou auto
- * mode. `fallback` est ce que vaut l'absence de choix : confinées pour une tâche,
- * l'environnement du projet pour un pilotage.
+ * Le confinement des tirs d'une tâche planifiée (D15, #425) : confinés, sans demandes,
+ * ou dans l'environnement du projet, avec demandes ou auto mode. Sans choix, confinés.
  */
 export function AutonomousConfinementSelect({
   value,
-  fallback,
   onChange,
   disabled,
   className,
 }: {
   value: boolean | null
-  fallback: boolean
   onChange: (confined: boolean) => void
   disabled?: boolean
   className?: string
@@ -154,7 +150,7 @@ export function AutonomousConfinementSelect({
     <Select
       label={t('environment.autonomous.label')}
       placeholder={t('environment.autonomous.label')}
-      value={(value ?? fallback) ? 'confined' : 'free'}
+      value={(value ?? true) ? 'confined' : 'free'}
       onChange={(choice) => onChange(choice === 'confined')}
       disabled={disabled}
       className={className}

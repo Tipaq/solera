@@ -2,7 +2,9 @@ import { and, asc, eq, isNotNull, isNull, type SQL } from 'drizzle-orm'
 import { claudeAccounts, codexAccounts, conversations, grokAccounts, projects, type ConversationRow, type Db } from '@solera/db'
 import { claudeAccountOrder } from '../claude-accounts/store.js'
 import {
+  autonomousConfig,
   EMPTY_CONFIG_LAYER,
+  isConfined,
   diffAgentConfig,
   parseAgentConfig,
   readProjectLayer,
@@ -154,16 +156,25 @@ export function readOverrides(row: Pick<ConversationRow, 'agent' | 'config' | 'c
   }
 }
 
-/** La configuration d'un fil, recalculée des niveaux, sentinelles comprises. */
+/**
+ * La configuration d'un fil, recalculée des niveaux, sentinelles comprises.
+ *
+ * Une session seule y repasse par la garde de D15 (#425) à chaque calcul, pas seulement à
+ * sa création : un champ égal à l'héritage n'est pas retenu, et un projet ou un compte
+ * passé ensuite en bypass la remettrait sinon en bypass au lancement suivant. Un tir de
+ * tâche se reconnaît à sa tâche ; le reste est délégué (pilotage, `start_session`, relecture).
+ */
 export function resolveConversationConfig(
   db: Db,
-  row: Pick<ConversationRow, 'userId' | 'projectId' | 'agent' | 'config' | 'configOverrides'>,
+  row: Pick<ConversationRow, 'userId' | 'projectId' | 'agent' | 'config' | 'configOverrides' | 'autonomous' | 'scheduleId' | 'toolchain' | 'profile'>,
 ): AgentConfig {
-  return resolveAgentConfig(
+  const config = resolveAgentConfig(
     row.agent,
     inheritedLayers(db, row).map((named) => named.layer),
     readOverrides(row),
   )
+  if (!row.autonomous) return config
+  return autonomousConfig(config, isConfined({ toolchain: row.toolchain, profile: row.profile }), row.scheduleId === null ? 'delegated' : 'task')
 }
 
 /**

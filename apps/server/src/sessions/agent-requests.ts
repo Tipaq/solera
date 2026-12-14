@@ -56,6 +56,7 @@ import {
   allowsRequest,
   type AgentRequestPolicy,
   isConfined,
+  runsUnattended,
 } from '@solera/protocol'
 import type { ZodError } from 'zod'
 import {
@@ -1314,7 +1315,7 @@ export class AgentRequests {
     const config = await this.launchConfig(agent, project, requester.userId, payload)
     // Une tâche est confinée (D15) : opencode, qui n'a ni auto mode ni compte isolé, n'y
     // tourne pas, et une machine qui ne sait pas confiner refuse la tâche dès sa création.
-    if (agent === 'opencode') {
+    if (!runsUnattended(agent, true)) {
       throw new Refusal("OpenCode ne tourne seul qu'hors confinement, en demandant : une tâche planifiée est confinée. Choisis un autre CLI, ou dis à l'utilisateur de la créer depuis la vue Planification en la sortant du confinement.")
     }
     const environment = this.sessions.environments.forAutonomous(project.id, null, 'task')
@@ -1349,7 +1350,7 @@ export class AgentRequests {
         ? `Cadence : ${describeCadence(cadence)}${onDemand ? ', et à la demande' : ''}. Prochain tir : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur).`
         : "Sans cadence : elle ne part qu'à la demande, d'un clic dans l'interface.",
       `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
-      "Ses tirs sont confinés, en auto mode : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.",
+      `Ses tirs sont confinés, ${agent === 'codex' ? 'Codex sans demande, sous le confinement de Solera' : 'en auto mode'} : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.`,
       task.checkScript
         ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
         : null,

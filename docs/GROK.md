@@ -51,6 +51,15 @@ sous-commande.
 Les permissions à chaud passent par la notification `_x.ai/yolo_mode_changed`
 (`yolo_mode`, `auto_mode`), qui vise toutes les sessions du process : il n'y en a qu'une.
 
+**Auto mode non accordé, indétectable (D15, #425).** Grok n'accuse pas réception du mode :
+`autoMode` part dans le `_meta` de `session/new` ou par la notification
+`_x.ai/yolo_mode_changed`, et ni la réponse de `session/new` ni aucune mise à jour ne dit
+le mode retenu (seul le mode de session, `plan` ou `default`, revient par
+`current_mode_update`). Là où Claude arrête une session seule dont l'init n'est pas en
+`auto`, une session Grok seule ne peut donc pas refuser d'avance un auto mode que Grok
+n'accorderait pas. Si Grok retombait sur ses demandes, la demande resterait sans réponse,
+et c'est le délai de refus des demandes sans réponse (#687) qui arrêterait le tir.
+
 ## Comportements relevés
 
 - **Champ `systemPrompt` de l'ACP et option `--rules`** : ignorés par `grok agent`. Seul

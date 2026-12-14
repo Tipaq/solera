@@ -19,6 +19,7 @@ import {
   isConfined,
   MACHINE_ENVIRONMENT,
   parseAgentConfig,
+  runsUnattended,
 } from '@solera/protocol'
 import { listsChanged } from '../../events/server-bus.js'
 import type { AgentRegistry } from '../../agents/registry.js'
@@ -81,11 +82,10 @@ export function registerScheduleRoutes(
    */
   const assertRunnable = async (projectId: string | null, confined: boolean | null, config: AgentConfig) => {
     const environment = projectId === null ? MACHINE_ENVIRONMENT : sessions.environments.forAutonomous(projectId, confined, 'task')
-    if (isConfined(environment)) {
-      if (config.agent === 'opencode') {
-        throw new HttpError(400, 'schedule_opencode_confined', 'OpenCode only runs unattended unconfined, with permission prompts.')
-      }
-    } else if (isBypassConfig(config)) {
+    if (!runsUnattended(config.agent, isConfined(environment))) {
+      throw new HttpError(400, 'schedule_opencode_confined', 'OpenCode only runs unattended unconfined, with permission prompts.')
+    }
+    if (!isConfined(environment) && isBypassConfig(config)) {
       throw new HttpError(400, 'schedule_bypass_forbidden', 'An unconfined task cannot skip permissions: choose auto mode or prompts.')
     }
     if (projectId !== null) await sessions.environments.assertAvailable(projectId, environment)
