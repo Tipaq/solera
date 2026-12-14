@@ -1,5 +1,5 @@
 import { basename, posix } from 'node:path'
-import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type AgentKind, type ExecutionEnvironment } from '@solera/protocol'
 import { releasePlaceholders } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
@@ -88,10 +88,7 @@ export type PodProject = ContainerProject
 
 /** Ce qu'il faut pour créer le pod d'une session confinée. */
 export interface EphemeralPodSpec {
-  /** Le confinement demandé : l'hôte confiné (au lieu de bwrap) ou le dev container confiné. */
-  environment: ExecutionEnvironment
-  /** Null pour un fil hors projet, confiné sur l'hôte. */
-  project: PodProject | null
+  project: PodProject
   /** Ce que la session voit de Solera : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, au même chemin que dans Solera. */
@@ -108,8 +105,7 @@ export interface EphemeralPodLauncher {
 
 /**
  * Le pod d'une session confinée dans le cluster (ADR 0002, #312) : à elle seule, sur
- * l'image du dev container du projet (ou celle de Solera pour l'hôte confiné, où bwrap
- * n'a pas d'espaces de noms utilisateur), dans le namespace verrouillé `solera-envs`.
+ * l'image du dev container du projet, dans le namespace verrouillé `solera-envs`.
  *
  * Seul son worktree y est monté, git en liste blanche ; son home et son tmp sont ceux
  * du conteneur, donc privés et perdus à sa fin ; il ne reçoit que les identifiants de
@@ -130,7 +126,7 @@ export class EphemeralPod implements EnvironmentProvider {
   ) {}
 
   get environment(): ExecutionEnvironment {
-    return this.spec.environment
+    return DEVCONTAINER_WORKSPACE_ENVIRONMENT
   }
 
   open(onLog: (line: string) => void = () => undefined): Promise<void> {
@@ -214,8 +210,8 @@ export class EphemeralPod implements EnvironmentProvider {
     return this.inner?.podName ?? null
   }
 
-  get projectId(): string | null {
-    return this.spec.project?.id ?? null
+  get projectId(): string {
+    return this.spec.project.id
   }
 
   private ready(): PodEnvironment {

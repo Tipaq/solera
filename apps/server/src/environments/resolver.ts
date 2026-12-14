@@ -30,6 +30,12 @@ export function resolve(request: ResolveRequest, platform: PlatformFacts, engine
 }
 
 function platformRefusal(request: ResolveRequest, platform: PlatformFacts): Refusal {
+  if (request.toolchain === 'machine' && platform.cluster) {
+    return {
+      code: 'machine_in_cluster',
+      message: "In a Kubernetes cluster, a session runs in its project's pod or in its own: Solera's pod holds its database and its keys.",
+    }
+  }
   if (request.toolchain === 'machine' && request.profile !== 'open') {
     return confinementRefusal({ code: 'confinement_platform' })
   }

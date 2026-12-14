@@ -19,8 +19,12 @@ schedules and agent accounts would commit, push and answer in each other's place
 why the old service is disabled, not just stopped: it would otherwise come back with the
 next reboot.
 
-Paths are POSIX paths. An instance of the Windows desktop app, whose paths start with a
-drive letter, cannot be repointed this way.
+Paths are POSIX paths on the new side. The old side may be a Windows path
+(`--map 'C:\Users\me\AppData\Local\Solera=/home/me/.local/share/solera-desktop'`,
+`--map C:=/mnt/c`): drive letter and names match regardless of case, and the rest of the
+path gets forward slashes. The Windows desktop app does this itself when it moves its
+data into WSL2, with `--solera-only`, which leaves the CLIs of your home and the git
+repositories alone.
 
 ## To another machine
 
@@ -246,8 +250,9 @@ kubectl -n solera exec solera-move -- node /app/server/cli/repoint.js "${MAPS[@]
 kubectl -n solera exec solera-move -- node /app/server/cli/repoint.js "${MAPS[@]}"
 ```
 
-A credential helper named by its path in `~/.gitconfig` points nowhere in the pod. With
-the `workstation` image, its `gh` sets it right:
+A credential helper named by its path in `~/.gitconfig` points nowhere in the pod. The
+`workstation` image has `gh`, which sets it right; the plain image does not, so for this
+step give the move pod `$IMAGE-workstation`:
 
 ```bash
 kubectl -n solera exec solera-move -- gh auth setup-git

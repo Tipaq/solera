@@ -69,8 +69,10 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
-// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
-const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
+// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`), et ceux nés après
+// le portage n'ont pas d'ancien serveur à qui ressembler : le broker de push (#417),
+// testé par `branch-broker.test.ts`.
+const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
 
 /**
  * Les outils fondus dans un autre (#366) : l'ancien nom ne s'annonce plus, l'outil qui le

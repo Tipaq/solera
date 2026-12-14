@@ -58,12 +58,11 @@ login, `~/.ssh/known_hosts`, and whatever the agents install without root. An in
 container copies what the image prepares in the HOME into the volume, without
 overwriting anything already there.
 
-**The default image is the `workstation` variant** (`<version>-workstation`). In
-host mode the agents run inside Solera's container, so it adds what they need to
-work on a project: `build-essential`, `python3`, `pnpm` and `yarn` through
-corepack, `gh`, and [mise](https://mise.jdx.dev) to install a language runtime
-into the HOME (`mise use -g python@3.12`). `npm install -g` goes to `~/.local`.
-Set `image.variant=""` for the plain image, which only has Node, npm and git.
+**No session runs in Solera's container**: its pod holds the database and
+`secret.key`. With `environments.enabled`, every session runs in its project's pod or
+in a pod of its own (see [Dev containers as pods](#dev-containers-as-pods)), so the
+server runs the plain image, which only has Node, npm and git. Without it, sessions
+run in Solera's container: keep that for a trial, not for production.
 
 **The pod needs egress** to the npm registry (installing the CLIs), the GitHub
 API (update check), the agent APIs and the browsers' Web Push endpoints. A strict
@@ -114,8 +113,7 @@ with an intact database. The PVCs the chart creates carry
 
 | Key | Default | Notes |
 |---|---|---|
-| `image.tag` | `""` (= `appVersion` + variant) | prefer a pinned tag over `latest` |
-| `image.variant` | `workstation` | `""` for the plain image |
+| `image.tag` | `""` (= `appVersion`) | prefer a pinned tag over `latest` |
 | `storage.data.storageClass` | `""` | **set this**, block storage |
 | `storage.data.size` | `20Gi` | the database grows with history |
 | `storage.home.enabled` | `true` | the whole HOME |
@@ -128,6 +126,7 @@ with an intact database. The PVCs the chart creates carry
 | `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
 | `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
 | `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
+| `environments.defaultImage` | `""` (= `<image.tag>-workstation`) | the pod image of a project without `devcontainer.json`, and of sessions outside a project |
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
@@ -143,7 +142,10 @@ Every other value is commented in `values.yaml`.
 Docker is not in the cluster: with `environments.enabled`, a project's dev container
 runs as a pod of its own in `environments.namespace`, on the image its
 `devcontainer.json` names (ADR 0002). Agents, terminals and dev servers run there
-through the `exec` API. The chart does not create that namespace; it needs:
+through the `exec` API. A project without `devcontainer.json` runs on
+`environments.defaultImage`, the `workstation` variant of Solera's image by default:
+`build-essential`, `python3`, `pnpm` and `yarn` through corepack, `gh`, and
+[mise](https://mise.jdx.dev) to install a language runtime into the HOME. The chart does not create that namespace; it needs:
 
 - the namespace, with Pod Security `restricted`: pods run as uid 1000, the owner of
   Solera's files;
@@ -209,8 +211,17 @@ To bring sessions, cards, memory and repositories over from another machine, see
 ## Upgrade
 
 ```bash
-helm upgrade solera ./deploy/helm/solera --reset-then-reuse-values --set image.tag=0.22.0-workstation
+helm upgrade solera ./deploy/helm/solera --reset-then-reuse-values --set image.tag=0.22.0
 ```
+
+### From chart 0.10
+
+With `environments.enabled`, sessions no longer run in Solera's container (#408). On
+the first start, projects and sessions on the machine toolchain move to the dev
+container one, with the same isolation profile: a project without `devcontainer.json`
+gets a pod on `environments.defaultImage`. Its first session after the upgrade waits
+for that pod to start. `image.variant` is gone: a pinned `image.tag` ending in
+`-workstation` still works, but the plain tag is enough.
 
 ### From chart 0.3
 

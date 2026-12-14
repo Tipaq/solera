@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -61,7 +60,7 @@ import { assertDesignSystemDir } from '../../design-system/path.js'
 import { Environments, environmentColumns, environmentOf } from '../../environments/environments.js'
 import { isReservedVariable } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
-import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
+import { defaultDevcontainerJson, InvalidDevcontainerError } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
 import { devcontainerTrust } from '../../environments/devcontainer/trust.js'
 import { listCandidates, prototypesOfDesignSystem } from '../../design-system/storybooks.js'
@@ -320,7 +319,6 @@ export function registerProjectRoutes(
       Object.assign(patch, environmentColumns(body.environment))
     }
 
-    if (body.confinedServices !== undefined) patch.confinedServices = body.confinedServices
     if (body.cap !== undefined) patch.cap = body.cap
     if (body.autonomousConfined !== undefined) {
       // Comme l'environnement du projet : un réglage que ce serveur ne sait pas tenir
@@ -421,8 +419,6 @@ export function registerProjectRoutes(
       repository: own ? relative(project.workspacePath, own) : null,
       managed: kept,
       template: defaultDevcontainerJson(project.name, project.workspacePath, environments.pods !== null),
-      compose: usesCompose(own ? readFileSync(own, 'utf8') : kept),
-      confinedServices: project.confinedServices,
       trust: trustOf(project),
     }
   })
@@ -467,6 +463,7 @@ export function registerProjectRoutes(
    * `devcontainer.json` à lui, revient à l'hôte : un défaut qu'on ne sait plus lancer
    * ferait échouer chaque session ouverte ensuite. Confiné, il le reste là où la
    * plateforme sait confiner : le retrait ne relâche pas le confinement en silence.
+   * Dans un cluster, il reste au dev container, sur l'image par défaut des pods (#408).
    */
   app.delete('/api/projects/:id/devcontainer', async (request) => {
     const user = requireUser(request)
@@ -476,7 +473,7 @@ export function registerProjectRoutes(
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
     }
     await managed.remove(id)
-    if (project.toolchain === 'devcontainer' && !devcontainerConfigOf(project.workspacePath)) {
+    if (project.toolchain === 'devcontainer' && !devcontainerConfigOf(project.workspacePath) && !environments.pods) {
       // Le réglage du projet revient à la machine, confinée s'il l'était et si ce serveur sait la confiner.
       const confinable = environments.choices(id).some((choice) => sameEnvironment(choice, MACHINE_WORKSPACE_ENVIRONMENT))
       const host = isConfined(environmentOf(project)) && confinable ? MACHINE_WORKSPACE_ENVIRONMENT : MACHINE_ENVIRONMENT

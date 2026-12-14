@@ -1,7 +1,8 @@
-import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { appendFileSync, closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Readable } from 'node:stream'
+import { KILL_SCRIPT, launchArgs, scriptArgs } from './wsl'
 
 export interface ServerOptions {
   /** Le Node embarqué, celui sous lequel l'arbre d'exécution a été installé et vérifié. */
@@ -47,10 +48,9 @@ const STOP_TIMEOUT_MS = 15_000
  * Le serveur annonce son port et la session de l'utilisateur sur le descripteur 3, un
  * tube réservé à cet échange (`apps/server/src/instance/desktop.ts`) : la session ne
  * passe ni par le réseau ni par le journal, où vont stdout et stderr. Son entrée standard
- * est un tube que l'app ferme pour demander l'arrêt, sous Windows comme ailleurs.
+ * est un tube que l'app ferme pour demander l'arrêt.
  *
- * `windowsHide` donne au serveur une console cachée plutôt qu'une fenêtre : les git et les
- * CLI qu'il lance en héritent, au lieu d'ouvrir chacun la sienne.
+ * macOS et Linux seulement : sous Windows, le serveur tourne dans WSL2 (`startWslServer`).
  */
 export function startServer(options: ServerOptions): RunningServer {
   mkdirSync(dirname(options.logFile), { recursive: true })
@@ -73,25 +73,82 @@ export function startServer(options: ServerOptions): RunningServer {
       SOLERA_PORT: String(options.port),
     },
     stdio: ['pipe', log, log, 'pipe'],
-    windowsHide: true,
-    // Hors de Windows, son propre groupe de processus : le dernier recours (`killTree`)
-    // emporte alors avec lui les CLI qu'il a lancés. Sous Windows, `detached` ouvrirait
-    // une console, et `taskkill /T` suit déjà l'arbre.
-    detached: process.platform !== 'win32',
+    // Son propre groupe de processus : le dernier recours (`killTree`) emporte alors avec
+    // lui les CLI qu'il a lancés.
+    detached: true,
   })
   // Le serveur a sa propre copie du descripteur ; la nôtre ne servirait qu'à fuir.
   closeSync(log)
 
+  return supervise(child, child.stdio[3] as Readable, () => killTree(child.pid))
+}
+
+export interface WslServerOptions {
+  distribution: string
+  /** Le lanceur que `install.sh` a écrit dans la distribution. */
+  launcher: string
+  version: string
+  port: number
+  /** La locale POSIX, quand le shell de connexion n'en pose pas. */
+  lang: string
+  logFile: string
+}
+
+/**
+ * Lance dans WSL2 le serveur que `installServer` (`wsl.ts`) y a posé, par son lanceur.
+ * wsl.exe ne transmet que les trois flux standard : le lanceur branche le descripteur 3
+ * du serveur sur la sortie standard, dont la seule ligne qui compte est l'échange, et
+ * envoie la sortie du serveur avec ses erreurs, dans le journal. Ce que le shell de
+ * connexion écrirait sur la sortie avant de lancer le serveur y va aussi. Fermer l'entrée
+ * standard de wsl.exe ferme celle du serveur, et lui demande de s'arrêter.
+ */
+export function startWslServer(options: WslServerOptions): RunningServer {
+  mkdirSync(dirname(options.logFile), { recursive: true })
+  rotate(options.logFile)
+  const log = openSync(options.logFile, 'a')
+  const child = spawn(
+    'wsl.exe',
+    launchArgs(options.distribution, options.launcher, options.version, options.port, options.lang),
+    // Une console cachée plutôt qu'une fenêtre.
+    { stdio: ['pipe', 'pipe', log], windowsHide: true },
+  )
+  closeSync(log)
+  const toLog = (line: string) => {
+    try {
+      appendFileSync(options.logFile, `${line}\n`)
+    } catch {
+      // Un journal qu'on ne peut pas écrire n'arrête pas le serveur.
+    }
+  }
+  // Le groupe du serveur, dans la distribution, puis wsl.exe lui-même.
+  const kill = () => {
+    spawnSync('wsl.exe', scriptArgs(options.distribution, []), {
+      input: KILL_SCRIPT,
+      stdio: ['pipe', 'ignore', 'ignore'],
+      timeout: 10_000,
+      windowsHide: true,
+    })
+    killTree(child.pid)
+  }
+  return supervise(child, child.stdout as Readable, kill, toLog)
+}
+
+/**
+ * Attend l'échange du serveur sur `channel`, et rend de quoi suivre et arrêter le
+ * processus. L'échange est la première ligne JSON qui porte un port, une session et un
+ * cookie ; les autres lignes du canal vont à `other`, jamais celle-là, qui porte la session.
+ */
+function supervise(child: ChildProcess, channel: Readable, kill: () => void, other: (line: string) => void = () => {}): RunningServer {
   let exited = false
   child.once('exit', () => {
     exited = true
   })
 
   const ready = new Promise<Handshake>((resolve, reject) => {
-    const channel = child.stdio[3] as Readable
     let buffer = ''
+    let settled = false
     const timer = setTimeout(() => {
-      killTree(child.pid)
+      kill()
       reject(new Error(`le serveur n'a pas répondu en ${READY_TIMEOUT_MS / 1000} s`))
     }, READY_TIMEOUT_MS)
     const fail = (err: Error) => {
@@ -101,18 +158,18 @@ export function startServer(options: ServerOptions): RunningServer {
     channel.setEncoding('utf8')
     channel.on('data', (chunk: string) => {
       buffer += chunk
-      const end = buffer.indexOf('\n')
-      if (end === -1) return
-      clearTimeout(timer)
-      try {
-        const { port, session, cookie } = JSON.parse(buffer.slice(0, end)) as {
-          port: number
-          session: string
-          cookie: string
+      let end: number
+      while ((end = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, end).replace(/\r$/, '')
+        buffer = buffer.slice(end + 1)
+        const handshake = settled ? null : parseHandshake(line)
+        if (!handshake) {
+          if (line) other(line)
+          continue
         }
-        resolve({ origin: `http://127.0.0.1:${port}`, session, cookie })
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error(String(err)))
+        settled = true
+        clearTimeout(timer)
+        resolve(handshake)
       }
     })
     child.once('error', fail)
@@ -129,7 +186,7 @@ export function startServer(options: ServerOptions): RunningServer {
     stop() {
       if (exited) return Promise.resolve()
       return new Promise((resolve) => {
-        const timer = setTimeout(() => killTree(child.pid), STOP_TIMEOUT_MS)
+        const timer = setTimeout(kill, STOP_TIMEOUT_MS)
         child.once('exit', () => {
           clearTimeout(timer)
           resolve()
@@ -140,10 +197,22 @@ export function startServer(options: ServerOptions): RunningServer {
   }
 }
 
+/** L'échange du serveur (`announceToLauncher`), ou null pour toute autre ligne. */
+export function parseHandshake(line: string): Handshake | null {
+  if (!line.startsWith('{')) return null
+  try {
+    const { port, session, cookie } = JSON.parse(line) as { port?: unknown; session?: unknown; cookie?: unknown }
+    if (typeof port !== 'number' || typeof session !== 'string' || typeof cookie !== 'string') return null
+    return { origin: `http://127.0.0.1:${port}`, session, cookie }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Le dernier recours, quand le serveur n'a pas su s'arrêter : il emporte aussi les CLI
  * qu'il a lancés, que rien d'autre n'arrêterait. Sous Windows, `taskkill /T` suit
- * l'arbre ; ailleurs, le signal va au groupe du serveur (`-pid`), qu'il dirige depuis
+ * l'arbre de wsl.exe ; ailleurs, le signal va au groupe du serveur (`-pid`), qu'il dirige depuis
  * son lancement en `detached`. Les terminaux, que node-pty place chacun dans sa propre
  * session, n'en font pas partie : ils se ferment quand le serveur, leur maître, disparaît.
  */

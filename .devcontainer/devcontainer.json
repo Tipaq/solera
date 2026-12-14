@@ -1,6 +1,6 @@
 // Le dev container de Solera (#388). Dans le cluster, ses sessions tournent dans le pod
-// du projet, avec sa propre limite de mémoire, au lieu du pod du serveur. Ailleurs,
-// Docker construit le Dockerfile ; le mode hôte reste le choix par défaut partout.
+// du projet, avec sa propre limite de mémoire, jamais dans le pod du serveur (#408).
+// Ailleurs, Docker construit le Dockerfile.
 {
   "name": "Solera",
   "build": {
@@ -11,7 +11,7 @@
   "remoteUser": "node",
   "containerEnv": {
     // Le pod voit KUBERNETES_SERVICE_HOST : sans ceci, une instance de dev lancée ici, et
-    // les tests serveur, se croiraient dans le cluster (`confinesInPods`, kubernetes/spec.ts).
+    // les tests serveur, se croiraient dans le cluster (`runsInPods`, kubernetes/spec.ts).
     "SOLERA_ENVS": "off",
     // Vite écoute sur toutes les interfaces : l'aperçu du tailnet (#309) ne publie pas
     // un port lié à la seule boucle locale.

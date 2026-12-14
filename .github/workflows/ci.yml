@@ -179,10 +179,10 @@ jobs:
           tail -n 100 ~/.local/share/solera/logs/solera.log || true
 
   desktop:
-    # L'application de bureau de Linux et de Windows, empaquetée comme en release puis
-    # lancée pour de vrai : ce qu'un tag publierait ne se découvre pas cassé le jour de la
-    # release. Windows y est parce que ses chemins de code (lanceurs npm, shells) ne
-    # s'éprouvent nulle part ailleurs. Les paquets restent en artefacts du run. La mise à
+    # L'application de bureau de Linux et de Windows, empaquetée comme en release puis,
+    # sous Linux, lancée pour de vrai : ce qu'un tag publierait ne se découvre pas cassé le
+    # jour de la release. Sous Windows, seulement empaquetée : son serveur tourne dans
+    # WSL2, absent des runners (desktop.yml). Les paquets restent en artefacts du run. La mise à
     # jour de l'app y est éprouvée aussi ; celle de macOS, par un lancement à la main
     # (Actions > Desktop > Run workflow, cible darwin-arm64, update-check coché).
     # Sur main seulement : l'empaquetage complet est trop lourd pour chaque PR. Une

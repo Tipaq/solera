@@ -11,6 +11,9 @@ import { defineTool, listedAs, projectSession, toolText, type McpCaller } from '
  * Solera lance pour la relire. Une session est l'une ou l'autre, jamais les deux, et
  * c'est la ligne de la revue qui le dit : elle est écrite avant le premier message de la
  * relectrice.
+ *
+ * Avant eux, `push_branch` et `open_pr` (#417) : l'auteure pousse et ouvre sa PR par le
+ * serveur, qui garde les identifiants (`branch-broker.ts`).
  */
 
 function isReviewer(caller: McpCaller, app: AppContext): boolean {
@@ -60,4 +63,40 @@ export const submitReviewTool = defineTool({
   handler: (args, ctx) => performRequest(ctx, 'submit_review', { verdict: args.verdict, summary: args.summary }),
 })
 
-export const REVIEW_TOOLS = [requestReviewTool, submitReviewTool]
+export const pushBranchTool = defineTool({
+  name: 'push_branch',
+  description:
+    "Pousse ta branche sur la forge, par Solera et avec ses identifiants : tu n'en as pas besoin. Seulement la branche extraite dans ton worktree (jamais la branche par défaut ni celle d'une carte parente), jamais en force : si la forge a des commits que ton arbre n'a pas, le push est refusé et leur version est ramenée en `origin/<branche>`, à intégrer avant de rappeler l'outil. Commite d'abord : c'est ton dernier commit qui part, pas ce qui n'est pas commité.",
+  family: 'soleraMcp',
+  offered: (caller, app) => projectSession(caller) && !isReviewer(caller, app),
+  schema: z.object({
+    branch: z
+      .string()
+      .describe('La branche à pousser, quand tu as plusieurs arbres. Omettre sinon : c’est celle de ton arbre.')
+      .optional(),
+  }),
+  handler: (args, ctx) => performRequest(ctx, 'push_branch', args),
+})
+
+export const openPullRequestTool = defineTool({
+  name: 'open_pr',
+  description:
+    "Ouvre la PR de ta branche, par Solera et avec ses identifiants. La branche doit être poussée jusqu'à ton dernier commit (push_branch). Une carte enfant vise d'office la branche de sa carte parente. Rend le numéro de la PR, à passer ensuite à request_review.",
+  family: 'soleraMcp',
+  offered: (caller, app) => projectSession(caller) && !isReviewer(caller, app),
+  schema: z.object({
+    title: z.string().describe('Le titre de la PR.'),
+    body: z.string().describe('Sa description, en markdown.').optional(),
+    base: z
+      .string()
+      .describe('La branche visée. Omettre pour celle de ta carte parente, sinon la branche par défaut du dépôt.')
+      .optional(),
+    branch: z
+      .string()
+      .describe('La branche proposée, quand tu as plusieurs arbres. Omettre sinon.')
+      .optional(),
+  }),
+  handler: (args, ctx) => performRequest(ctx, 'open_pr', args),
+})
+
+export const REVIEW_TOOLS = [requestReviewTool, submitReviewTool, pushBranchTool, openPullRequestTool]
