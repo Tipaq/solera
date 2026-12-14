@@ -270,10 +270,11 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
     return "Tu es la revue d'une PR de cette carte, pas son auteure : tu relis dans son arbre sans y écrire, et tu rends ton verdict avec `submit_review`. N'ouvre pas de PR et ne fusionne rien."
   }
   // La branche d'une parente est poussée par Solera avant que la PR n'en ait besoin
-  // (`cards/parent-branch.ts`) : son nom suffit ici.
+  // (`cards/parent-branch.ts`) : son nom suffit ici. Push et PR passent par le serveur
+  // (#417), qui garde les identifiants : une session confinée n'en a aucun.
   const target = parent
-    ? `vers \`${parentBranchOf(parent)}\`, la branche de la carte parente #${parent.number}, avec \`gh pr create --base ${parentBranchOf(parent)}\``
-    : 'vers la branche par défaut du dépôt avec `gh pr create`'
+    ? `vers \`${parentBranchOf(parent)}\`, la branche de la carte parente #${parent.number}, avec \`open_pr\`, qui la vise d'office`
+    : 'vers la branche par défaut du dépôt avec `open_pr`'
   const end = parent
     ? 'Au vert, Solera la fusionne lui-même dans la branche de la parente et termine la carte : ne fusionne jamais la PR toi-même.'
     : 'Ne fusionne jamais la PR toi-même.'
@@ -281,7 +282,7 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
   const close = input.cardFiling
     ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses sessions, la tienne comprise, et retire ton worktree."
     : ''
-  return `Si tu livres du code pour cette carte, livre-le par une PR : commite dans ta branche, pousse-la, ouvre la PR ${target}, puis appelle \`request_review\` avec son numéro. Une session de revue la relit dans ton arbre ; tant qu'elle relit, n'y écris rien. Son verdict t'arrive en message : corrige, pousse et rappelle \`request_review\` jusqu'au vert. ${end}${close}`
+  return `Si tu livres du code pour cette carte, livre-le par une PR : commite dans ta branche, pousse-la avec \`push_branch\`, ouvre la PR ${target}, puis appelle \`request_review\` avec son numéro. Solera pousse et ouvre la PR avec ses identifiants, seulement ta branche et jamais en force. Une session de revue la relit dans ton arbre ; tant qu'elle relit, n'y écris rien. Son verdict t'arrive en message : corrige, pousse avec \`push_branch\` et rappelle \`request_review\` jusqu'au vert. ${end}${close}`
 }
 
 /** Ce qu'un agent fait seul sur sa carte (#66), dit dans les deux cas du briefing. */

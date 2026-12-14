@@ -94,6 +94,7 @@ import { Refusal } from './refusal.js'
 import type { Forge } from '../reviews/forge.js'
 import { ParentPullRequests, type ParentNotifier } from '../reviews/parent-pr.js'
 import { Reviews } from '../reviews/reviews.js'
+import { BranchBroker } from '../reviews/branch-broker.js'
 import {
   appendOwnDescription,
   rewriteOwnCard,
@@ -382,6 +383,7 @@ export class AgentRequests {
     },
   ) {
     this.closure = review?.closure
+    this.broker = review ? new BranchBroker(ctx.db, review.forge, review.token) : undefined
     this.parentPullRequests = review
       ? new ParentPullRequests(ctx, review.forge, review.token, review.notifications)
       : undefined
@@ -398,6 +400,7 @@ export class AgentRequests {
   }
 
   private readonly reviews: Reviews | undefined
+  private readonly broker: BranchBroker | undefined
   private readonly closure: CardClosure | undefined
   private readonly parentPullRequests: ParentPullRequests | undefined
 
@@ -553,6 +556,15 @@ export class AgentRequests {
           request.kind === 'request_review'
             ? await this.reviews.request(requester, project, payload)
             : this.reviews.submit(requester, project, payload),
+      }
+    }
+    if (request.kind === 'push_branch' || request.kind === 'open_pull_request') {
+      if (!this.broker) throw new Refusal("Le push par Solera n'est pas branché sur cette instance.")
+      return {
+        text:
+          request.kind === 'push_branch'
+            ? await this.broker.push(requester, project, payload)
+            : await this.broker.openPullRequest(requester, project, payload),
       }
     }
     if (request.kind === 'move_card') {
