@@ -51,6 +51,19 @@ test('un retrait forcé que git ne mène pas au bout est fini sur place', async 
   assert.equal((await listWorktrees(repo)).some((entry) => entry.path === tree), false, 'git ne le connaît plus')
 })
 
+test('un git déclaré tué au délai alors qu’il a fini ne fait pas échouer le retrait', async (t) => {
+  // Le délai tombe parfois après que git a retiré l'entrée (#719) : rare, d'où la boucle,
+  // et des délais de quelques millisecondes pour balayer cette fenêtre.
+  const { repo } = await repoWithTree(t)
+  for (let i = 0; i < 60; i++) {
+    const tree = join(repo, '..', 'worktrees', `boucle-${i}`)
+    git(repo, 'worktree', 'add', '-q', '-b', `boucle/${i}`, tree)
+    await removeWorktree(repo, tree, true, { timeout: 1 + (i % 6) })
+    assert.equal(await exists(tree), false)
+  }
+  assert.equal((await listWorktrees(repo)).some((entry) => entry.path.includes('boucle-')), false)
+})
+
 test('un retrait interrompu par un daemon arrêté est fini au passage suivant', async (t) => {
   const { repo, tree } = await repoWithTree(t)
   const admin = await worktreeAdminDir(repo, tree)
