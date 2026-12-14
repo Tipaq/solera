@@ -3,7 +3,7 @@ import { chmod, copyFile, cp, readFile, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
-import Database from 'better-sqlite3'
+import { openForeignDatabase } from '@solera/db'
 import { backupStamp, type BackupManifest, type BackupPaths } from './backup.js'
 
 export interface RestoreResult {
@@ -76,7 +76,7 @@ export async function restoreBackup(
 }
 
 function checkDatabase(file: string): void {
-  const db = new Database(file, { readonly: true, fileMustExist: true })
+  const db = openForeignDatabase(file)
   try {
     const verdict = db.pragma('quick_check', { simple: true })
     if (verdict !== 'ok') throw new Error(`La base de la sauvegarde est abîmée (quick_check : ${String(verdict)}).`)
