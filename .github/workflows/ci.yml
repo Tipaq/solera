@@ -13,10 +13,10 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # pnpm doit être en place avant setup-node : la clé de cache du store en dépend.
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -44,13 +44,53 @@ jobs:
       # qu'au prochain `dev` de quelqu'un.
       - run: pnpm build:catalog
 
+  runner-skew:
+    # Le serveur accepte les hôtes de runner d'une version en arrière (ADR 0006) : un
+    # hôte qui a survécu à une mise à jour parle au serveur neuf. Ce job fait tourner
+    # l'hôte de la dernière release contre le serveur de la PR.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Hôte de runner de la dernière release
+        id: previous
+        run: |
+          tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # Les releases d'avant l'hôte de runner n'en ont pas : rien à comparer.
+          if [ -z "$tag" ] || ! git cat-file -e "$tag:apps/server/tsup.runner-host.config.ts" 2>/dev/null; then
+            echo "::notice::$tag n'a pas d'hôte de runner, pas de test de version croisée"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git worktree add ../previous "$tag"
+          cd ../previous
+          pnpm install --frozen-lockfile
+          cd apps/server && pnpm exec tsup --config tsup.runner-host.config.ts
+      - name: Hôte N-1 contre le serveur N
+        if: steps.previous.outputs.skip != 'true'
+        working-directory: apps/server
+        run: pnpm exec tsx src/cli/runner-skew.ts ../../../previous/apps/server/dist/runner-host/main.js
+      - name: Hôte N contre le serveur N
+        working-directory: apps/server
+        run: |
+          pnpm exec tsup --config tsup.runner-host.config.ts
+          pnpm exec tsx src/cli/runner-skew.ts dist/runner-host/main.js
+
   chart:
     # Le chart n'est rendu qu'au déploiement, par Flux ou helm : sans ce job, un
     # template cassé ne se verrait qu'une fois la version publiée. helm est déjà
     # sur les runners Ubuntu.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: helm lint deploy/helm/solera
       - run: helm template solera deploy/helm/solera > /dev/null
       - run: helm template solera deploy/helm/solera --set image.variant= --set storage.home.enabled=false --set ingress.enabled=true > /dev/null
@@ -74,9 +114,9 @@ jobs:
       matrix:
         batch: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -105,9 +145,9 @@ jobs:
     if: false
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -126,7 +166,7 @@ jobs:
           version: ${{ steps.build.outputs.version }}
           platform: darwin
           arch: arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: solera-darwin-arm64
           path: ${{ steps.archive.outputs.archive }}
@@ -139,10 +179,10 @@ jobs:
           tail -n 100 ~/.local/share/solera/logs/solera.log || true
 
   desktop:
-    # L'application de bureau de Linux et de Windows, empaquetée comme en release puis
-    # lancée pour de vrai : ce qu'un tag publierait ne se découvre pas cassé le jour de la
-    # release. Windows y est parce que ses chemins de code (lanceurs npm, shells) ne
-    # s'éprouvent nulle part ailleurs. Les paquets restent en artefacts du run. La mise à
+    # L'application de bureau de Linux et de Windows, empaquetée comme en release puis,
+    # sous Linux, lancée pour de vrai : ce qu'un tag publierait ne se découvre pas cassé le
+    # jour de la release. Sous Windows, seulement empaquetée : son serveur tourne dans
+    # WSL2, absent des runners (desktop.yml). Les paquets restent en artefacts du run. La mise à
     # jour de l'app y est éprouvée aussi ; celle de macOS, par un lancement à la main
     # (Actions > Desktop > Run workflow, cible darwin-arm64, update-check coché).
     # Sur main seulement : l'empaquetage complet est trop lourd pour chaque PR. Une

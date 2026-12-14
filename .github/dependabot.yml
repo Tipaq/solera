@@ -1,0 +1,34 @@
+# Mises à jour des dépendances : actions, npm (l'espace de travail pnpm entier, depuis la
+# racine) et images de base des deux Dockerfile. Chaque semaine, et regroupées par
+# écosystème pour les versions mineures et correctives : une PR à relire par semaine et
+# par écosystème plutôt qu'une par paquet. Les versions majeures arrivent une par une,
+# elles demandent une lecture à part.
+#
+# Les actions sont épinglées par SHA de commit, la version en commentaire : Dependabot
+# met à jour les deux ensemble.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories: [/, /.devcontainer]
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        update-types: [minor, patch]

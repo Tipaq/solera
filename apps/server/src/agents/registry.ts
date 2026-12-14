@@ -86,6 +86,11 @@ export interface AgentAdapter {
   readonly rawFormat: string
   createRunner(ctx: RunnerContext): AgentRunner
   /**
+   * Ce que dit `AgentRunner.steersImagesByPath`, connu sans runner : un runner qui tourne
+   * dans un hôte de runner (ADR 0006) ne se lit pas d'ici.
+   */
+  readonly steersImagesByPath?: boolean
+  /**
    * Point de coupe natif d'un fork, lu depuis le journal. Opaque hors de
    * l'adaptateur : Claude coupe à une entrée de transcript, Codex retire des tours
    * entiers, et un prochain CLI aura sa propre représentation.

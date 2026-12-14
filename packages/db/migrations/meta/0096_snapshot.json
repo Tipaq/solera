@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c03d94f6-bd1f-46e2-b5dc-2ee143bd8069",
+  "id": "9782cb91-abda-437f-a04e-939c718d587d",
   "prevId": "9f8db8c5-08bc-4768-8206-3b7ac288dea1",
   "tables": {
     "action_runs": {
@@ -3706,6 +3706,81 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "mcp_session_tokens": {
+      "name": "mcp_session_tokens",
+      "columns": {
+        "secret_hash": {
+          "name": "secret_hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "attached": {
+          "name": "attached",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_mcp_session_tokens_conversation": {
+          "name": "idx_mcp_session_tokens_conversation",
+          "columns": [
+            "conversation_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "mcp_session_tokens_conversation_id_conversations_id_fk": {
+          "name": "mcp_session_tokens_conversation_id_conversations_id_fk",
+          "tableFrom": "mcp_session_tokens",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "permission_requests": {
       "name": "permission_requests",
       "columns": {
@@ -4234,6 +4309,14 @@
           "autoincrement": false,
           "default": "'open'"
         },
+        "confined_services": {
+          "name": "confined_services",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'shared'"
+        },
         "autonomous_confined": {
           "name": "autonomous_confined",
           "type": "integer",
@@ -4384,6 +4467,119 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "runner_host_conversations": {
+      "name": "runner_host_conversations",
+      "columns": {
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "host_key": {
+          "name": "host_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_runner_host_conversations_host": {
+          "name": "idx_runner_host_conversations_host",
+          "columns": [
+            "host_key"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "runner_host_conversations_conversation_id_conversations_id_fk": {
+          "name": "runner_host_conversations_conversation_id_conversations_id_fk",
+          "tableFrom": "runner_host_conversations",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_host_conversations_host_key_runner_hosts_key_fk": {
+          "name": "runner_host_conversations_host_key_runner_hosts_key_fk",
+          "tableFrom": "runner_host_conversations",
+          "tableTo": "runner_hosts",
+          "columnsFrom": [
+            "host_key"
+          ],
+          "columnsTo": [
+            "key"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "runner_hosts": {
+      "name": "runner_hosts",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "acked_seq": {
+          "name": "acked_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "pid": {
+          "name": "pid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "runner_hosts_token_hash_unique": {
+          "name": "runner_hosts_token_hash_unique",
+          "columns": [
+            "token_hash"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

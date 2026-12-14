@@ -10,7 +10,8 @@ import type { FastifyBaseLogger } from 'fastify'
 import { errorMessage } from '../text.js'
 import { detectChannel, installDir } from './channel.js'
 import { CURRENT_VERSION, compareVersions } from './version.js'
-import type { ReleaseChecker } from './release-checker.js'
+import { verifyArchive } from './checksum.js'
+import type { ReleaseAsset, ReleaseChecker } from './release-checker.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -22,8 +23,8 @@ const execFileAsync = promisify(execFile)
  *   └── current -> releases/vX.Y.Z
  *
  * Rien n'est jamais modifié dans une release existante : on télécharge, on
- * extrait dans un dossier de transit, puis on bascule le lien `current` d'un
- * `rename` atomique. Tant que la bascule n'a pas eu lieu, un échec laisse
+ * vérifie la somme de contrôle, on extrait dans un dossier de transit, puis on
+ * bascule le lien `current` d'un `rename` atomique. Tant que la bascule n'a pas eu lieu, un échec laisse
  * l'installation intacte. Le redémarrage est délégué à systemd, ou à launchd sur macOS.
  */
 export class UpdateExecutor {
@@ -63,8 +64,8 @@ export class UpdateExecutor {
     if (compareVersions(target, CURRENT_VERSION) <= 0) {
       throw new UpdateError('not_newer', `Version ${target} is not newer than ${CURRENT_VERSION}.`)
     }
-    const assetUrl = this.checker.findAsset(target)
-    if (!assetUrl) {
+    const asset = this.checker.findAsset(target)
+    if (!asset) {
       throw new UpdateError('asset_not_found', `No archive for this platform in release v${target}.`)
     }
 
@@ -75,7 +76,7 @@ export class UpdateExecutor {
       log: [],
       error: null,
     }
-    void this.run(target, assetUrl).catch((err: unknown) => {
+    void this.run(target, asset).catch((err: unknown) => {
       const message = errorMessage(err)
       this.logger.error({ err }, 'mise à jour échouée')
       this.append(`Échec : ${message}`)
@@ -83,7 +84,7 @@ export class UpdateExecutor {
     })
   }
 
-  private async run(target: string, assetUrl: string): Promise<void> {
+  private async run(target: string, asset: ReleaseAsset): Promise<void> {
     const root = installDir()
     const tmpDir = join(root, 'tmp')
     const stagingDir = join(root, 'releases', `.staging-v${target}`)
@@ -94,12 +95,13 @@ export class UpdateExecutor {
       const archive = join(tmpDir, `solera-v${target}.tar.gz`)
 
       this.append(`Téléchargement de la version ${target}…`)
-      const res = await fetch(assetUrl, { redirect: 'follow' })
+      const res = await fetch(asset.url, { redirect: 'follow' })
       if (!res.ok || !res.body) {
         throw new Error(`téléchargement refusé (HTTP ${res.status})`)
       }
       await pipeline(Readable.fromWeb(res.body), createWriteStream(archive))
       this.append('Archive téléchargée.')
+      await this.verify(archive, asset)
 
       this.status = { ...this.status, phase: 'extracting' }
       this.append('Extraction…')
@@ -132,6 +134,28 @@ export class UpdateExecutor {
       await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined)
       throw err
     }
+  }
+
+  /**
+   * Compare l'archive au SHA256SUMS de sa release avant tout déballage, comme install.sh.
+   * Une release antérieure aux sommes n'en publie pas : un avertissement, pas un échec,
+   * pour qu'on puisse encore y monter. Un SHA256SUMS publié mais illisible, ou une somme
+   * qui diffère, arrête la mise à jour et jette l'archive.
+   */
+  private async verify(archive: string, asset: ReleaseAsset): Promise<void> {
+    if (!asset.checksumsUrl) {
+      this.append('Avertissement : cette release ne publie pas de SHA256SUMS, archive non vérifiée.')
+      return
+    }
+    try {
+      const res = await fetch(asset.checksumsUrl, { redirect: 'follow' })
+      if (!res.ok) throw new Error(`SHA256SUMS refusé (HTTP ${res.status})`)
+      await verifyArchive(archive, asset.name, await res.text())
+    } catch (err) {
+      await rm(archive, { force: true }).catch(() => undefined)
+      throw err
+    }
+    this.append('Somme de contrôle vérifiée.')
   }
 
   /**

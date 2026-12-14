@@ -1,7 +1,10 @@
 name: Desktop
 
 # L'application de bureau : l'arbre d'exécution de la release, le Node qui l'a construit et
-# Electron, empaquetés pour chaque plateforme, puis lancés pour de vrai. Appelé par
+# Electron, empaquetés pour chaque plateforme, puis lancés pour de vrai. Sous Windows,
+# l'app n'embarque pas le serveur : elle le télécharge dans WSL2 au premier lancement
+# (apps/desktop/src/wsl.ts), et les runners hébergés n'ont pas WSL2 ; elle y est
+# seulement empaquetée, ses chemins WSL éprouvés en tests unitaires. Appelé par
 # release.yml à chaque tag (toutes les cibles) et par la CI (Linux x64 et Windows x64). Une fois ce
 # fichier sur main, on peut aussi le lancer à la main pour une branche (Actions > Desktop
 # > Run workflow) : les paquets restent alors en artefacts du run, rien n'est publié.
@@ -92,11 +95,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       # Ce Node installe l'arbre d'exécution et voyage avec l'app, à la version près
       # (scripts/desktop-stage.mjs) : l'app livre le couple que ce job a vérifié.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -113,11 +116,13 @@ jobs:
         env:
           SOLERA_VERSION: ${{ inputs.version }}
       - uses: ./.github/actions/runtime-archive
+        if: env.PLATFORM != 'win32'
         with:
           version: ${{ inputs.version }}
           platform: ${{ env.PLATFORM }}
           arch: ${{ env.ARCH }}
       - run: node scripts/desktop-stage.mjs out/solera
+        if: env.PLATFORM != 'win32'
       - name: Package
         working-directory: apps/desktop
         run: |
@@ -129,14 +134,14 @@ jobs:
         run: codesign --verify --deep --strict --verbose=2 apps/desktop/release/mac-arm64/Solera.app
       # L'app empaquetée, lancée pour de vrai : serveur, session, écrans du profil de
       # bureau, garde d'origine, arrêt. Sous Linux, linux-unpacked est l'étape que
-      # l'AppImage et le .deb emballent, et l'écran vient de Xvfb.
+      # l'AppImage et le .deb emballent, et l'écran vient de Xvfb. Pas sous Windows : le
+      # serveur y tourne dans WSL2, absent des runners.
       - name: Launch check
+        if: env.PLATFORM != 'win32'
         env:
-          # Sous Windows, le contrôle installe au moins Codex par le npm embarqué : c'est là
-          # que les lanceurs npm (`.cmd`) demandent d'être lus plutôt que lancés.
-          SOLERA_CHECK_INSTALL: ${{ inputs.install-check || (runner.os == 'Windows' && 'codex' || '') }}
+          SOLERA_CHECK_INSTALL: ${{ inputs.install-check }}
         run: |
-          if [ "$PLATFORM" = darwin ] || [ "$PLATFORM" = win32 ]; then
+          if [ "$PLATFORM" = darwin ]; then
             node scripts/desktop-ui-check.mjs
           elif command -v xvfb-run >/dev/null; then
             xvfb-run -a node scripts/desktop-ui-check.mjs
@@ -147,9 +152,10 @@ jobs:
       # la première installée comme le ferait un utilisateur, qui trouve la seconde dans un
       # dossier servi en HTTP, la télécharge, se remplace et se relance
       # (scripts/desktop-update-check.mjs). Le .deb n'y est pas : son installation demande
-      # le mot de passe de l'administrateur.
+      # le mot de passe de l'administrateur. Windows non plus : l'app y attend le serveur de
+      # WSL2, absent des runners.
       - name: Update check
-        if: inputs.update-check
+        if: inputs.update-check && env.PLATFORM != 'win32'
         env:
           # FUSE n'est pas garanti sur le runner : l'AppImage s'extrait au lieu de se monter.
           APPIMAGE_EXTRACT_AND_RUN: '1'
@@ -184,7 +190,7 @@ jobs:
               xvfb-run -a node scripts/desktop-update-check.mjs --app "$app" --feed "$check/0.0.2"
               ;;
           esac
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ matrix.target }}
           path: |

@@ -171,6 +171,14 @@ simultanées acceptable.
 en état `running` comme `interrupted` et appende un événement `error` explicite dans leur
 journal. Aucune conversation ne reste bloquée dans un état « en cours » mensonger.
 
+**Hôte de runner** (`runners.host`, ADR 0006). Les sessions non confinées de la machine
+peuvent tourner dans un process à part, l'hôte de runner, que le serveur lance détaché et
+qui l'appelle par WebSocket (`/api/v1/runners/connect`). L'hôte porte les runners entiers
+(adaptateur, SDK, CLI) et survit au serveur : ses événements attendent dans un spool, le
+serveur les écrit au journal une seule fois, et un serveur redémarré reprend les runners
+que l'hôte annonce à son retour, au lieu de les marquer `interrupted`. Ce qu'aucun hôte
+n'a réclamé au bout d'une minute est marqué `interrupted` comme ci-dessus.
+
 ---
 
 ## 4. Modèle de données
@@ -2196,6 +2204,14 @@ Deux points à retenir :
   l'ingress. Croire tout `X-Forwarded-For` laissait un client choisir l'adresse que compte la
   limite de tentatives de connexion, et en changer à chaque essai. Cette table de
   tentatives est bornée (10 000 adresses, fenêtres échues balayées d'abord).
+- **Les pods d'agents ont leur port** (`server.agent_port`, `SOLERA_AGENT_PORT` ; 7518
+  dans le chart). Les pods de projet et de session partagent la plage de l'ingress,
+  que `trustedProxies` croit : sur le port de l'interface, ils écriraient leur propre
+  `X-Forwarded-For`. Une NetworkPolicy ne filtre pas par chemin, d'où un second port
+  qui ne sert que le MCP et retire les en-têtes de proxy ; la NetworkPolicy du chart
+  le réserve aux pods de `environments.namespace` et l'autre à l'ingress. Restreindre
+  `trustedProxies` aux pods de Traefik ne tenait pas : leurs adresses changent à
+  chaque redémarrage (#716).
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
   (`solera_session_<8 hex>`). Un cookie ne distingue pas les ports : deux instances sur
   la même machine — le daemon et un serveur d'essai — se voient sous le même nom d'hôte,

@@ -99,6 +99,10 @@ spec:
               value: "0.0.0.0"
             - name: SOLERA_PORT
               value: "7517"
+            # Le port des agents : le MCP seul, sans en-têtes de proxy. Les pods de
+            # projet et de session y viennent, jamais sur celui de l'interface (#716).
+            - name: SOLERA_AGENT_PORT
+              value: "7518"
             # Les proxys dont X-Forwarded-For est cru : l'ingress du cluster, pas un client.
             - name: SOLERA_TRUSTED_PROXIES
               value: {{ .Values.trustedProxies | quote }}
@@ -115,11 +119,11 @@ spec:
               value: /etc/solera/config.toml
             {{- end }}
             {{- if .Values.environments.enabled }}
-            # Les pods d'environnement joignent le MCP de Solera par son Service.
+            # Les pods d'environnement joignent le MCP de Solera par son Service, au port des agents.
             - name: SOLERA_ENVS_NAMESPACE
               value: {{ .Values.environments.namespace | quote }}
             - name: SOLERA_ENVS_SOLERA_URL
-              value: "http://{{ include "solera.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}"
+              value: "http://{{ include "solera.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.agentPort }}"
             - name: SOLERA_ENVS_WORKSPACE_DIR
               value: /home/node/workspace
             - name: SOLERA_ENVS_MEMORY_REQUEST
@@ -146,6 +150,9 @@ spec:
           ports:
             - name: http
               containerPort: 7517
+              protocol: TCP
+            - name: agents
+              containerPort: 7518
               protocol: TCP
           # /api/health et non /health : toute route inconnue retombe sur le
           # SPA, qui répond 200 avec du HTML. Une sonde sur /health passerait
