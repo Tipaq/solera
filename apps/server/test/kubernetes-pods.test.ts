@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeF
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { execStatus, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
+import { execStatus, KubeError, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { envScript, PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { mountedHomes, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
@@ -316,12 +316,17 @@ const POD_SETTINGS: PodSettings = {
   defaultImage: null,
 }
 
+/** Le namespace de `POD_SETTINGS`, tel que l'API le décrit quand il est verrouillé. */
+const NAMESPACE_PATH = '/api/v1/namespaces/solera-envs'
+const RESTRICTED_NAMESPACE = { metadata: { name: 'solera-envs', labels: { 'pod-security.kubernetes.io/enforce': 'restricted' } } }
+
 /** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
 function servicePods(data: string, pod: () => PodObject | null = () => null) {
   const calls: string[] = []
   const api = {
     request: async (method: string, path: string) => {
       calls.push(`${method} ${path}`)
+      if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
       return method === 'GET' ? pod() : null
     },
   } as unknown as KubeApi
@@ -404,7 +409,8 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
     }
     let created: PodObject | null = null
     const api = {
-      request: async (method: string, _path: string, body?: unknown) => {
+      request: async (method: string, path: string, body?: unknown) => {
+        if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
         if (method === 'POST') created = body as PodObject
         // Le pod créé « disparaît » aussitôt : le démarrage s'arrête, son manifeste est lu.
         return null
@@ -445,10 +451,11 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
 })
 
 /** Un `PodEnvironments` dont le pod créé « disparaît » aussitôt : son manifeste se lit. */
-function manifestPods(data: string, settings: Partial<PodSettings>) {
+function manifestPods(data: string, settings: Partial<PodSettings>, namespace: () => unknown = () => RESTRICTED_NAMESPACE) {
   const created: PodObject[] = []
   const api = {
-    request: async (method: string, _path: string, body?: unknown) => {
+    request: async (method: string, path: string, body?: unknown) => {
+      if (path === NAMESPACE_PATH) return namespace()
       if (method === 'POST') created.push(body as PodObject)
       return null
     },
@@ -490,6 +497,36 @@ test("un projet sans devcontainer.json a son pod sur l'image par défaut, et san
     assert.equal(pods.available(project), true)
     await assert.rejects(pods.prepare(project, { cwd: workspacePath }, false), /disappeared/)
     assert.equal((created[0] as unknown as Manifest).spec.containers[0]!.image, 'ghcr.io/tipaq/solera:1-workstation')
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("aucun pod ne démarre dans un namespace qui n'applique pas Pod Security restricted (#418)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-restricted-'))
+  try {
+    const workspaceDir = join(data, 'workspace')
+    const workspacePath = join(workspaceDir, 'shop')
+    mkdirSync(workspacePath, { recursive: true })
+    const project = { id: 'p1', workspacePath }
+    const settings = { workspaceDir, defaultImage: 'solera:1-workstation' }
+    const cases: [string, () => unknown, RegExp][] = [
+      ['baseline', () => ({ metadata: { labels: { 'pod-security.kubernetes.io/enforce': 'baseline' } } }), /enforces Pod Security "baseline", not "restricted"/],
+      ['sans label', () => ({ metadata: { labels: { 'pod-security.kubernetes.io/warn': 'restricted' } } }), /enforces Pod Security no level/],
+      ['absent', () => null, /does not exist/],
+      [
+        'illisible',
+        () => {
+          throw new KubeError(403, 'Forbidden', 'namespaces "solera-envs" is forbidden')
+        },
+        /cannot read the namespace solera-envs/,
+      ],
+    ]
+    for (const [label, namespace, message] of cases) {
+      const { pods, created } = manifestPods(data, settings, namespace)
+      await assert.rejects(pods.prepare(project, { cwd: workspacePath }, false), (err: unknown) => err instanceof ContainerRefusal && err.code === 'devcontainer_failed' && message.test(err.message), label)
+      assert.equal(created.length, 0, label)
+    }
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

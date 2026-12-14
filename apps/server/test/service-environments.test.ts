@@ -7,6 +7,7 @@ import type { Backend } from '../src/environments/confined/backend.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import type { Devcontainers } from '../src/environments/devcontainer/containers.js'
 import { hostEnvironment } from '../src/environments/host.js'
+import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import {
   containerState,
   directoryBytes,
@@ -150,4 +151,31 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   assert.equal(session.projectId, 'p1')
   assert.deepEqual(session.owner, { conversationId: 'c1' })
   assert.deepEqual(session.terminals, [{ id: 't1', title: 'shell', pid: 42 }])
+})
+
+test('le pod des sessions hors projet a sa ligne, comme celui d’un projet (#731)', async () => {
+  const pending = (name: string, project: string) => ({
+    metadata: { name, labels: { 'solera.dev/project': project } },
+    status: { phase: 'Pending' },
+  })
+  const pods = {
+    list: async () => [pending('solera-threads', 'threads'), pending('solera-p1', 'p1')],
+    status: () => ({ starting: false, podName: null, failure: null }),
+    podName: (projectId: string) => `solera-${projectId}`,
+    forwardedPorts: () => [],
+    threads: { id: 'threads', workspacePath: '/nulle/part/threads' },
+  } as unknown as PodEnvironments
+  const inventory = new EnvironmentInventory({
+    sessions: { liveEnvironments: () => [] },
+    terminals: { live: () => [] },
+    devcontainers: null,
+    pods,
+    projects: () => [{ id: 'p1', workspacePath: '/nulle/part/p1' }],
+    projectOf: () => null,
+  })
+  const entries = await inventory.scan()
+  const threads = entries.find((entry) => entry.id === 'devcontainer:threads')
+  assert.deepEqual([...entries.map((entry) => entry.id)].sort(), ['devcontainer:p1', 'devcontainer:threads'])
+  assert.equal(threads?.engine, 'kubernetes')
+  assert.equal(threads?.name, 'solera-threads')
 })

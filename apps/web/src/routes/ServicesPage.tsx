@@ -23,7 +23,10 @@ import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad
 import { useTranslate, type MessageKey } from '../lib/i18n'
 import { projectPageHref } from '../lib/hrefs'
 
-type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId' | 'conversationTitle' | 'origin'>
+type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId' | 'conversationTitle' | 'origin'> & {
+  /** Le pod partagé des sessions hors projet (#731) : à personne, il a sa propre pastille. */
+  sharedPod?: boolean
+}
 
 export function ServicesPage() {
   const t = useTranslate()
@@ -59,15 +62,16 @@ export function ServicesPage() {
     ...services.filter((entry) => entry.kind !== 'helper'),
     ...environments.map(environmentAttribution),
   ]
-  const bucketOf = (entry: Attributed) => entry.projectId ?? (entry.conversationId ? 'none' : 'unknown')
+  const bucketOf = (entry: Attributed) => entry.sharedPod ? 'shared' : entry.projectId ?? (entry.conversationId ? 'none' : 'unknown')
   const buckets = new Map<string, { label: string; count: number }>()
   for (const entry of owners) {
     const key = bucketOf(entry)
-    const label = entry.projectName ?? t(key === 'none' ? 'services.noProject' : 'services.unknownOrigin')
+    const label = entry.projectName
+      ?? t(key === 'shared' ? 'services.sharedPod' : key === 'none' ? 'services.noProject' : 'services.unknownOrigin')
     buckets.set(key, { label, count: (buckets.get(key)?.count ?? 0) + ('kind' in entry && entry.kind === 'launcher' ? 0 : 1) })
   }
-  const chips = [...buckets.entries()].sort((a, b) =>
-    (a[0] === 'unknown' ? 2 : a[0] === 'none' ? 1 : 0) - (b[0] === 'unknown' ? 2 : b[0] === 'none' ? 1 : 0) || a[1].label.localeCompare(b[1].label))
+  const rank = (key: string) => key === 'unknown' ? 2 : key === 'none' || key === 'shared' ? 1 : 0
+  const chips = [...buckets.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[1].label.localeCompare(b[1].label))
   // Un projet dont le dernier service vient de s'arrêter n'a plus de pastille : la vue
   // retombe sur tout, plutôt que sur un filtre qu'on ne pourrait plus voir ni défaire.
   const project = buckets.has(chosen) ? chosen : 'all'
@@ -552,8 +556,10 @@ function AppRow({ app, scannedAt, busy, onAction }: {
 
 /** Un environnement range son projet comme une app : sans projet, sous sa session. */
 function environmentAttribution(environment: ServiceEnvironmentDto): Attributed {
-  const session = environment.projectId ? null : environment.sessions[0] ?? null
+  // Le pod partagé fait tourner les sessions de tous : il ne se range sous aucune.
+  const session = environment.projectId || environment.sharedPod ? null : environment.sessions[0] ?? null
   return {
+    sharedPod: environment.sharedPod,
     projectId: environment.projectId,
     projectName: environment.projectName,
     conversationId: session?.conversationId ?? null,
@@ -621,7 +627,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
               environment.projectId
                 ? <Link to={projectPageHref(environment.projectId)} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
-                : null,
+                : environment.sharedPod ? <span className="font-medium text-ink-soft">{t('services.sharedPod')}</span> : null,
               environment.startedAt !== null && environment.state === 'running'
                 ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,
               cpuText(environment.cpu, cores),

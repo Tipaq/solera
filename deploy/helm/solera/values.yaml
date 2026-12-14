@@ -196,20 +196,78 @@ resources:
 # jeton de compte de service monté. `environments.enabled` le monte quand même.
 automountServiceAccountToken: false
 
-# Le compte de service du pod de Solera. Vide : celui du namespace (`default`).
-# Le chart ne le crée pas : ses droits sur le namespace des environnements
-# (pods, pods/exec, pods/log, services) se donnent à part, avec ce namespace.
+# Le compte de service du pod de Solera. `create` : le chart le crée, au nom donné ou,
+# vide, au nom de la release. Sans `create`, le compte nommé, à créer à part, ou
+# `default` si rien n'est nommé, ce que `environments.enabled` refuse. Ses droits sur le
+# namespace des environnements viennent du chart (envs-rbac.yaml).
 serviceAccount:
+  create: true
   name: ""
 
 # Les environnements « pod » (ADR 0002) : le dev container d'un projet tourne dans
 # un pod à lui, dans un namespace verrouillé, au lieu de Docker, absent du
-# cluster. Il faut le namespace, ses deux PVC `solera-workspace` et `solera-data`
-# sur les mêmes dossiers que ceux de Solera, et le compte de service ci-dessus
-# avec ses droits. Désactivé : le dev container n'est pas proposé dans le cluster.
+# cluster. Le chart pose ses garde-fous (#418) : le namespace en Pod Security
+# `restricted`, son quota et sa LimitRange, sa NetworkPolicy, les droits du compte
+# de service ci-dessus, et l'admission qui borne les pods et les Services de Solera
+# (Kubernetes 1.30 ou plus). Solera ne démarre aucun pod dans un namespace qui n'est
+# pas en `restricted`. Restent à fournir : les deux PVC `solera-workspace` et
+# `solera-data` du namespace, sur les mêmes dossiers que ceux de Solera.
+# Désactivé : le dev container n'est pas proposé dans le cluster.
 environments:
   enabled: false
   namespace: solera-envs
+  # false : le namespace existe déjà, créé à part ; il lui faut alors le label
+  # pod-security.kubernetes.io/enforce: restricted. Le chart y pose le reste.
+  createNamespace: true
+  # Le quota du namespace : contre un emballement, pas un plafond de sessions. La
+  # moitié de la mémoire d'un nœud de 16 Gio en réservations ; la somme des limites
+  # dépasse volontairement la RAM, les pods ne touchent pas tous leur plafond ensemble.
+  quota:
+    requests.memory: 8Gi
+    limits.memory: 24Gi
+    pods: "30"
+    # L'aperçu : chaque LoadBalancer Tailscale coûte un proxy dans son namespace.
+    services: "20"
+    services.loadbalancers: "10"
+    # Un LoadBalancer porte allocateLoadBalancerNodePorts: false (admission).
+    services.nodeports: "0"
+    # solera-workspace et solera-data ; Solera n'a pas le droit d'en créer.
+    persistentvolumeclaims: "2"
+  # Les défauts d'un conteneur qui ne dit rien ; le plafond mémoire par conteneur est
+  # `memoryMax`. ephemeral-storage borne la couche du conteneur (HOME, caches, /tmp) :
+  # au-delà, le pod est expulsé plutôt que de remplir le disque du nœud.
+  limitRange:
+    defaultRequest:
+      cpu: 100m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    default:
+      memory: 2Gi
+      ephemeral-storage: 10Gi
+    maxEphemeralStorage: 20Gi
+  networkPolicy:
+    # Le DNS du cluster, en destinations de NetworkPolicy (`to`). Le défaut : CoreDNS
+    # de k3s et de la plupart des distributions.
+    dnsTo:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    # Les sorties refusées dans internet : les plages privées (pods, Services, API du
+    # cluster, LAN), le CGNAT de Tailscale et les métadonnées des clouds.
+    egressExcept:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    # Les proxys de l'aperçu, admis vers les pods avec `previewTag`.
+    previewFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tailscale
   # Réservation et limite de chaque pod de projet. La réservation se pose
   # toujours : sans elle, l'API reprend la limite et le quota s'épuise vite.
   # La limite est celle d'un projet qui n'a rien réglé ; ses réglages la changent,

@@ -21,6 +21,8 @@ export interface Room {
   available: number
   /** La limite du pod d'un projet ; null pour la machine ou le conteneur du serveur. */
   podLimit: number | null
+  /** Le pod partagé des sessions hors projet (#731) : ni projet, ni réglage de limite à lui. */
+  sharedPod?: boolean
 }
 
 export function hasRoom(room: Room): boolean {
@@ -38,6 +40,14 @@ export function memoryRefusal(room: Room): HttpError {
       'session_memory_full',
       'Not enough memory for one more session: {available} MB free, and it needs about {needed} MB. Stop a session or a service, or wait for a conversation to finish.',
       params,
+    )
+  }
+  if (room.sharedPod) {
+    return new HttpError(
+      503,
+      'session_memory_full_shared_pod',
+      'The pod of sessions outside a project is out of memory for one more session: {available} MB free out of {limit} MB, and it needs about {needed} MB. Stop one of these sessions, or wait for one to finish.',
+      { ...params, limit: Math.floor(room.podLimit / MB) },
     )
   }
   return new HttpError(
