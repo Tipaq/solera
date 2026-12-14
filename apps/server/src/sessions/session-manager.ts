@@ -84,7 +84,7 @@ import {
 } from '../checkpoints.js'
 import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
-import type { ConfinementScope } from '../environments/confined/plan.js'
+import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
@@ -1123,9 +1123,16 @@ export class SessionManager {
     conversation: ConversationRow,
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
-    return isConfined(environmentOf(conversation))
-      ? sessionScope({ agent: conversation.agent, transcripts: claudeTranscripts(this.config.paths, conversation), ...input })
+    if (!isConfined(environmentOf(conversation))) return undefined
+    const secrets = conversation.projectId
+      ? this.db.select({ names: projects.agentSecrets }).from(projects).where(eq(projects.id, conversation.projectId)).get()?.names
       : undefined
+    return sessionScope({
+      agent: conversation.agent,
+      transcripts: claudeTranscripts(this.config.paths, conversation),
+      secrets: agentSecrets(secrets ?? [], process.env),
+      ...input,
+    })
   }
 
   /**

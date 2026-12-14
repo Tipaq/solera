@@ -1,4 +1,6 @@
 import {
+  AGENT_SECRET_NAME,
+  AGENT_SECRETS_MAX,
   PROJECT_CAP_MAX,
   environmentKey,
   type ExecutionEnvironment,
@@ -27,6 +29,11 @@ export interface ProjectSettingsFields {
   turnCheckpoints: boolean
   environment: ExecutionEnvironment
   autonomousConfined: boolean
+  /**
+   * Les secrets que voient ses sessions confinées (#403), tels qu'on les tape : des noms
+   * de variables séparés par des espaces ou des virgules. Le serveur garde la liste.
+   */
+  agentSecrets: string
   /** La mémoire du pod dans Kubernetes, en octets (#310) ; null : le défaut. Absente hors cluster. */
   podMemoryLimit: number | null
 }
@@ -51,14 +58,26 @@ export function settingsBaseOf(
     color: project.color,
     cap: project.cap ?? '',
     turnCheckpoints: project.turnCheckpoints,
-    ...(environments ? { environment: environments.default, autonomousConfined: environments.autonomousConfined } : {}),
+    ...(environments
+      ? {
+          environment: environments.default,
+          autonomousConfined: environments.autonomousConfined,
+          agentSecrets: environments.agentSecrets.join(' '),
+        }
+      : {}),
     ...(environments?.podMemory ? { podMemoryLimit: environments.podMemory.limit } : {}),
   }
+}
+
+/** Les noms d'une liste de secrets tapée : sans doublon, triés, comme le serveur les garde. */
+export function secretNames(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter(Boolean))].sort()
 }
 
 /** La forme qu'une valeur prend une fois enregistrée : c'est elle qu'on compare. */
 function stored<K extends SettingsField>(field: K, value: ProjectSettingsFields[K]): unknown {
   if (field === 'environment') return environmentKey(value as ExecutionEnvironment)
+  if (field === 'agentSecrets') return secretNames(value as string).join(' ')
   if (field === 'name' || field === 'cap') return (value as string).trim()
   return value
 }
@@ -83,6 +102,7 @@ export function settingsPatchOf(base: SettingsBase, edits: SettingsEdits): Recor
     const value = edits[field]!
     if (field === 'name') patch.name = (value as string).trim()
     else if (field === 'cap') patch.cap = (value as string).trim() || null
+    else if (field === 'agentSecrets') patch.agentSecrets = secretNames(value as string)
     else patch[field] = value
   }
   return patch
@@ -101,13 +121,18 @@ export function unsentEdits(current: SettingsEdits, base: SettingsBase, sent: Se
   return rest
 }
 
-export type DraftProblem = 'nameEmpty' | 'pathEmpty' | 'capTooLong'
+export type DraftProblem = 'nameEmpty' | 'pathEmpty' | 'capTooLong' | 'secretInvalid' | 'secretsTooMany'
 
 /** Ce qui empêche d'enregistrer le brouillon tel qu'il est, avant que le serveur le dise. */
 export function draftProblem(draft: SettingsBase): DraftProblem | null {
   if (draft.name !== undefined && !draft.name.trim()) return 'nameEmpty'
   if (draft.workspacePath !== undefined && !draft.workspacePath.trim()) return 'pathEmpty'
   if (draft.cap !== undefined && draft.cap.trim().length > PROJECT_CAP_MAX) return 'capTooLong'
+  if (draft.agentSecrets !== undefined) {
+    const names = secretNames(draft.agentSecrets)
+    if (names.some((name) => !AGENT_SECRET_NAME.test(name))) return 'secretInvalid'
+    if (names.length > AGENT_SECRETS_MAX) return 'secretsTooMany'
+  }
   return null
 }
 

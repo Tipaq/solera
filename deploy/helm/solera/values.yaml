@@ -121,6 +121,16 @@ config: ""
   #   [retention]
   #   archived_events_days = 90
 
+# Proxys dont les en-têtes X-Forwarded-* sont crus : adresses, plages CIDR, noms
+# (loopback, linklocal, uniquelocal) séparés par des virgules, ou un nombre de sauts.
+# Le défaut croit l'ingress de k3s, dont les pods sont en 10.42.0.0/16 : sans lui,
+# la limite de tentatives de connexion compterait tous les clients comme un seul.
+# Mets ici le CIDR des pods de ton cluster s'il diffère. Un client qui joint le
+# Service depuis ce CIDR, un pod de session par exemple, peut encore écrire son
+# X-Forwarded-For : seule une NetworkPolicy qui réserve le Service à l'ingress
+# ferme ce trou.
+trustedProxies: "loopback,10.42.0.0/16"
+
 # debug | info | warn | error
 logLevel: info
 

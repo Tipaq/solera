@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9b2ad4b4-378b-4fca-a083-78328c917938",
+  "id": "9f8db8c5-08bc-4768-8206-3b7ac288dea1",
   "prevId": "0514478f-c2cf-467f-a23f-379328d2b212",
   "tables": {
     "action_runs": {
@@ -4234,6 +4234,14 @@
           "autoincrement": false,
           "default": "'open'"
         },
+        "confined_services": {
+          "name": "confined_services",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'shared'"
+        },
         "autonomous_confined": {
           "name": "autonomous_confined",
           "type": "integer",
@@ -4241,6 +4249,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
+        },
+        "agent_secrets": {
+          "name": "agent_secrets",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
         },
         "pod_memory_limit": {
           "name": "pod_memory_limit",

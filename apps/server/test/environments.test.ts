@@ -28,6 +28,7 @@ import { dataPaths, type Config } from '../src/config.js'
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
+import { terminalScope } from '../src/environments/confined/scope.js'
 import { Environments, podUsersOf } from '../src/environments/environments.js'
 import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import { hostEnvironment } from '../src/environments/host.js'
@@ -134,6 +135,17 @@ test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a u
   await assert.rejects(environments.assertAvailable('project', { toolchain: 'devcontainer', profile: 'workspace' }), EnvironmentUnavailableError)
   assert.deepEqual(environments.ofProject('project'), MACHINE_ENVIRONMENT)
   assert.deepEqual(environments.ofProject('disparu'), MACHINE_ENVIRONMENT)
+})
+
+test("prepare ne lit pas la sonde : un terminal d'action confiné se prépare avant que forTerminal la joue", async (t) => {
+  const { db, dir } = await database(t)
+  // Un confinement natif qui démarre, sur une machine Linux hors cluster : bwrap.
+  const environments = new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux')
+  await environments.prepare(MACHINE_WORKSPACE_ENVIRONMENT, 'project', { cwd: dir })
+  // Sans sonde jouée, provider refuse plutôt que de lancer à l'aveugle ; après elle, il lance.
+  assert.throws(() => environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, terminalScope(dir), 'project'), { code: 'confinement_failed' })
+  await environments.assertNativeConfinement(MACHINE_WORKSPACE_ENVIRONMENT, 'project')
+  assert.ok(environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, terminalScope(dir), 'project'))
 })
 
 test("dans le cluster, une session confinée a son pod : dev container comme hôte, bwrap absent ou non (#312)", async (t) => {
@@ -273,12 +285,33 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     choices: new Environments(db).choices('project'),
     suggested: null,
     autonomousConfined: false,
+    agentSecrets: [],
     // Hors d'un cluster, pas de pod : le réglage de sa mémoire se cache, et se refuse.
     podMemory: null,
   })
   const podMemory = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { podMemoryLimit: 2 * 1024 ** 3 } })
   assert.equal(podMemory.statusCode, 409)
   assert.equal(podMemory.json<{ error: { code: string } }>().error.code, 'pod_memory_outside_cluster')
+
+  // La liste des secrets (#403) : les variables du serveur sont celles de l'instance, un
+  // propriétaire qui n'est pas admin ne la règle pas.
+  const notAdmin = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: ['GH_TOKEN'] } })
+  assert.equal(notAdmin.statusCode, 403)
+  assert.equal(notAdmin.json<{ error: { code: string } }>().error.code, 'agent_secrets_admin_only')
+  db.update(users).set({ isAdmin: true }).where(eq(users.id, 'owner')).run()
+  // Gardée sans doublon et triée ; une variable réservée, ou un nom qui n'en est pas un, est refusé.
+  const secrets = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: ['NPM_TOKEN', 'GH_TOKEN', 'NPM_TOKEN'] } })
+  assert.equal(secrets.statusCode, 200, secrets.body)
+  assert.deepEqual(db.select().from(projects).get()?.agentSecrets, ['GH_TOKEN', 'NPM_TOKEN'])
+  for (const name of ['SSH_AUTH_SOCK', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SOLERA_SECRET', 'HOME', 'LD_PRELOAD']) {
+    const reserved = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: [name] } })
+    assert.equal(reserved.statusCode, 400, name)
+    assert.equal(reserved.json<{ error: { code: string } }>().error.code, 'agent_secret_reserved')
+  }
+  const badName = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: ['1A=b'] } })
+  assert.equal(badName.statusCode, 400)
+  assert.deepEqual(db.select().from(projects).get()?.agentSecrets, ['GH_TOKEN', 'NPM_TOKEN'])
+  db.update(users).set({ isAdmin: false }).where(eq(users.id, 'owner')).run()
 
   const host = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: MACHINE_ENVIRONMENT } })
   assert.equal(host.statusCode, 200, host.body)

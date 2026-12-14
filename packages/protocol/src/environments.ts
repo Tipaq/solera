@@ -109,12 +109,23 @@ export interface ProjectEnvironmentsDto {
    */
   autonomousConfined: boolean
   /**
+   * Les variables d'environnement du serveur que ses sessions confinées voient (#403),
+   * par leur nom. Vide par défaut : le reste est retiré par le nettoyage d'environnement.
+   */
+  agentSecrets: string[]
+  /**
    * La mémoire du pod du projet, quand Solera tourne dans Kubernetes (#310) : celle que
    * le projet a réglée (null : le défaut), le défaut et le plafond, en octets. Null hors
    * d'un cluster : le réglage n'y a pas d'objet, et se cache.
    */
   podMemory: { limit: number | null; default: number; max: number } | null
 }
+
+/** Le nom d'une variable d'environnement qu'un projet peut laisser voir à ses agents. */
+export const AGENT_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** Au plus autant de secrets par projet. */
+export const AGENT_SECRETS_MAX = 50
 
 /** La plus petite mémoire qu'un projet peut donner à son pod : de quoi loger une session. */
 export const POD_MEMORY_MIN = 512 * 1024 ** 2
