@@ -18,11 +18,8 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "create", "delete"]
-  # create : l'exec en SPDY comme en WebSocket depuis Kubernetes 1.35. get : les
-  # clients plus anciens qui ouvrent le WebSocket par un GET ; rien de plus que create.
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create", "get"]
+  # Pas de pods/exec : tout ce qui tourne dans un pod passe par son hôte de runner, qui
+  # joint lui-même Solera (#652, #654).
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]

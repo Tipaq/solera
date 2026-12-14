@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { RunningContainer } from '../src/environments/devcontainer/environment.js'
 import {
+  CONTAINER_BUNDLE_DIR,
   CONTAINER_HOST_DIR,
   ContainerRunnerHosts,
   containerBoot,
@@ -16,7 +17,6 @@ import {
   hostCommand,
   HostedDevcontainer,
 } from '../src/environments/devcontainer/hosted.js'
-import { DevcontainerEnvironment } from '../src/environments/devcontainer/environment.js'
 import type { HostProcessRelay, HostProcessSpec } from '../src/runner-hosts/registry.js'
 import { InsideEnvironment } from '../src/runner-host/inside.js'
 import type { RunnerHostBoot } from '../src/runner-hosts/launcher.js'
@@ -73,6 +73,7 @@ function hosts(overrides: Partial<ConstructorParameters<typeof ContainerRunnerHo
   const runnerHosts = new ContainerRunnerHosts({
     docker: () => '/usr/bin/docker',
     bundle: {
+      root: '/data/container-agents',
       ensure: async (target) => {
         ensured.push(target)
         return { node: '/opt/solera/agents/node/v22-linux-x64/bin/node', entry: '/opt/solera/agents/runner-host/1.0-abc/main.js' }
@@ -146,9 +147,38 @@ test('un conteneur inconnu ou sans bundle ne lance rien', async () => {
   assert.equal(h.runnerHosts.launch('container:inconnu', BOOT), undefined)
   assert.equal(h.spawned.calls.length, 0)
   assert.match(h.logs[0] ?? '', /inconnu/)
-  const missing = hosts({ bundle: { ensure: async () => Promise.reject(new Error('The runner host bundle is not built')) } })
+  const missing = hosts({ bundle: { root: '/data/container-agents', ensure: async () => Promise.reject(new Error('The runner host bundle is not built')) } })
   await assert.rejects(missing.runnerHosts.register(container(), { arch: 'x64', musl: false }, DEVCONTAINER_ENVIRONMENT), /not built/)
-  assert.equal(missing.runnerHosts.has('container:c0ffee'), false, 'le conteneur garde docker exec')
+  assert.equal(missing.runnerHosts.has('container:c0ffee'), false, 'pas d’hôte : le conteneur refusera de démarrer')
+})
+
+test('un conteneur démarré hors de Solera reçoit Node et le bundle par docker cp, une fois', async () => {
+  const seen: string[][] = []
+  let present = false
+  const execImpl = ((_docker: string, args: string[], _options: unknown, callback: (err: Error | null) => void) => {
+    seen.push(args)
+    callback(args.includes('[ -x "$0" ] && [ -f "$1" ]') && !present ? new Error('exit 1') : null)
+  }) as unknown as typeof execFile
+  const h = hosts({ execFile: execImpl })
+  const key = await h.runnerHosts.register(container({ solerasMounts: false }), { arch: 'x64', musl: false }, DEVCONTAINER_ENVIRONMENT)
+  const node = `${CONTAINER_BUNDLE_DIR}/node/v22-linux-x64/bin/node`
+  const entry = `${CONTAINER_BUNDLE_DIR}/runner-host/1.0-abc/main.js`
+  const copies = seen.filter((args) => args[0] === 'cp')
+  assert.deepEqual(copies, [
+    ['cp', '/data/container-agents/node/v22-linux-x64/.', `c0ffee:${CONTAINER_BUNDLE_DIR}/node/v22-linux-x64`],
+    ['cp', '/data/container-agents/runner-host/1.0-abc/.', `c0ffee:${CONTAINER_BUNDLE_DIR}/runner-host/1.0-abc`],
+  ])
+  assert.ok(seen.some((args) => args.includes('chmod -R a+rX "$0"')), 'lisible par l’utilisateur du conteneur')
+  h.runnerHosts.launch(key, BOOT)
+  await until(() => h.spawned.calls.length === 1, 'docker exec')
+  const call = h.spawned.calls[0]!
+  assert.deepEqual(call.args.slice(call.args.indexOf('c0ffee') + 1), hostCommand(node, entry), 'lancé de la copie')
+
+  // Déjà là, d'un serveur précédent : rien n'est recopié.
+  present = true
+  seen.length = 0
+  await hosts({ execFile: execImpl }).runnerHosts.register(container({ solerasMounts: false }), { arch: 'x64', musl: false }, DEVCONTAINER_ENVIRONMENT)
+  assert.equal(seen.filter((args) => args[0] === 'cp').length, 0)
 })
 
 test('l’adresse de connexion est celle du MCP vue du conteneur', async () => {
@@ -246,7 +276,6 @@ test('un processus du conteneur part à son hôte dans les termes du conteneur',
   assert.equal(environment.resolveBinary('codex'), null)
   assert.equal(environment.urlOfHost('http://127.0.0.1:5417/mcp'), 'http://host.docker.internal:5417/mcp')
   assert.equal(devcontainerIdOf(environment), 'c0ffee')
-  assert.equal(devcontainerIdOf(new DevcontainerEnvironment(container({ id: 'exec' }), 'docker')), 'exec')
 })
 
 test('sans les montages de Solera, les chemins se traduisent vers le dossier monté', () => {

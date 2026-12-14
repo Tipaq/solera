@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { join, posix } from 'node:path'
 import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import type { RunnerHostBoot } from '../../runner-hosts/launcher.js'
 import { runnerConnectUrl } from '../../runner-hosts/launcher.js'
@@ -6,7 +7,7 @@ import type { HostProcessRelay, HostProcessSpec } from '../../runner-hosts/regis
 import { errorMessage } from '../../text.js'
 import type { EnvironmentProvider, SpawnRequest } from '../provider.js'
 import { RelayedEnvironment } from '../relayed.js'
-import type { LinuxTarget } from './agents.js'
+import { AGENTS_MOUNT, type LinuxTarget } from './agents.js'
 import {
   binaryName,
   containerCommandLine,
@@ -14,7 +15,6 @@ import {
   containerPathOutside,
   containerUrlFromHost,
   containerUrlOfHost,
-  DevcontainerEnvironment,
   type RunningContainer,
 } from './environment.js'
 import type { RunnerBundlePaths } from './runner-bundle.js'
@@ -25,6 +25,12 @@ import type { RunnerBundlePaths } from './runner-bundle.js'
  */
 export const CONTAINER_HOST_DIR = '/tmp/solera-runner-host'
 
+/**
+ * Où Node et le bundle sont copiés dans un conteneur qui ne monte pas le cache des CLI
+ * (démarré par VS Code) : la même arborescence que sous `/opt/solera/agents`.
+ */
+export const CONTAINER_BUNDLE_DIR = '/tmp/solera-runner-bundle'
+
 /** Le préfixe des clés des hôtes de conteneur, suivi de l'id du conteneur. */
 export const CONTAINER_HOST_PREFIX = 'container:'
 
@@ -34,7 +40,7 @@ export const CONTAINER_HOST_PREFIX = 'container:'
  * agents y sont lancés par l'hôte, qui en est le parent et les tue avec leur groupe. Plus
  * de `docker exec` par processus, ni de fichier pid à relire pour les tuer.
  *
- * Les chemins et l'adresse du serveur se traduisent comme pour `DevcontainerEnvironment` ;
+ * Les chemins et l'adresse du serveur se traduisent par les fonctions de `environment.ts` ;
  * l'utilisateur, le dossier et l'environnement de connexion du `devcontainer.json` sont
  * ceux de l'hôte lui-même, qui les transmet à ce qu'il lance.
  */
@@ -102,15 +108,19 @@ function dockerCp(docker: string, args: string[]): Promise<void> {
 /** Un conteneur dont l'hôte de runner peut être lancé. */
 interface Registered {
   container: RunningContainer
-  target: LinuxTarget
+  /** Node et le bundle, vus du conteneur : montés, ou copiés quand il ne monte pas le cache. */
+  paths: RunnerBundlePaths
   environment: ExecutionEnvironment
 }
 
 export interface ContainerRunnerHostsOptions {
   /** Le binaire `docker`, résolu au premier usage. */
   docker: () => string
-  /** Le Node et le bundle d'une cible, vus du conteneur (`RunnerBundle`). */
-  bundle: { ensure(target: LinuxTarget): Promise<RunnerBundlePaths> }
+  /**
+   * Le Node et le bundle d'une cible, vus du conteneur (`RunnerBundle`), et le cache de
+   * la machine qui les porte, à copier dans un conteneur qui ne le monte pas.
+   */
+  bundle: { readonly root: string; ensure(target: LinuxTarget): Promise<RunnerBundlePaths> }
   /** L'adresse de Solera pour les agents, vue de la machine (`soleraUrlForAgents`). */
   agentUrl: () => string
   /** Un test passe le sien. */
@@ -132,6 +142,10 @@ export interface ContainerRunnerHostsOptions {
  * détaché du serveur : sa fin, ou celle du serveur, ne tue pas l'hôte, Docker ne tuant
  * pas ce qu'un `exec` sans terminal a lancé. C'est ce qui le fait survivre à un
  * redémarrage du serveur.
+ *
+ * Un conteneur sans les montages de Solera (démarré par VS Code) reçoit Node et le bundle
+ * par `docker cp`, sous `CONTAINER_BUNDLE_DIR` : il a lui aussi son hôte, et plus rien n'y
+ * est lancé par `docker exec` processus par processus (#654).
  *
  * Restent par `docker exec` avant le lancement, faute d'hôte pour les faire : la cible
  * (architecture, libc) qui choisit le Node, le shell et l'environnement de connexion
@@ -157,10 +171,44 @@ export class ContainerRunnerHosts {
    * le délai de connexion. Rejette si le bundle manque (un serveur lancé sous tsx).
    */
   async register(container: RunningContainer, target: LinuxTarget, environment: ExecutionEnvironment): Promise<string> {
-    await this.options.bundle.ensure(target)
+    const mounted = await this.options.bundle.ensure(target)
+    const paths = container.solerasMounts ? mounted : await this.copyBundle(container.id, mounted)
     const key = ContainerRunnerHosts.key(container.id)
-    this.containers.set(key, { container, target, environment })
+    this.containers.set(key, { container, paths, environment })
     return key
+  }
+
+  /**
+   * Copie Node et le bundle dans un conteneur qui ne monte pas le cache, une fois : un
+   * conteneur qui les a déjà, d'un serveur précédent, les garde. `docker cp` les dépose à
+   * root : ils sont rendus lisibles et exécutables par l'utilisateur du conteneur.
+   */
+  private async copyBundle(containerId: string, mounted: RunnerBundlePaths): Promise<RunnerBundlePaths> {
+    const inside = (path: string) => posix.join(CONTAINER_BUNDLE_DIR, posix.relative(AGENTS_MOUNT, path))
+    const paths = { node: inside(mounted.node), entry: inside(mounted.entry) }
+    const asRoot = (script: string, ...args: string[]) => this.docker(['exec', '-u', 'root', containerId, '/bin/sh', '-c', script, ...args])
+    const present = await asRoot('[ -x "$0" ] && [ -f "$1" ]', paths.node, paths.entry).then(
+      () => true,
+      () => false,
+    )
+    if (present) return paths
+    // Le dossier de Node (`…/bin/node`) et celui du bundle (`…/main.js`), tels quels.
+    const dirs = [posix.dirname(posix.dirname(mounted.node)), posix.dirname(mounted.entry)]
+    await asRoot('for dir in "$@"; do mkdir -p "$dir"; done', 'mkdir', ...dirs.map(inside))
+    for (const dir of dirs) {
+      const source = join(this.options.bundle.root, ...posix.relative(AGENTS_MOUNT, dir).split('/'))
+      await this.docker(['cp', `${source}/.`, `${containerId}:${inside(dir)}`])
+    }
+    await asRoot('chmod -R a+rX "$0"', CONTAINER_BUNDLE_DIR)
+    return paths
+  }
+
+  private docker(args: string[]): Promise<void> {
+    return new Promise((resolve, reject) => {
+      ;(this.options.execFile ?? execFile)(this.options.docker(), args, { timeout: 300_000, windowsHide: true }, (err, _stdout, stderr) =>
+        err ? reject(new Error(String(stderr ?? '').trim() || err.message)) : resolve(),
+      )
+    })
   }
 
   /** Vrai si ce conteneur, tel quel, est celui enregistré sous sa clé. */
@@ -200,8 +248,8 @@ export class ContainerRunnerHosts {
   }
 
   private async start(key: string, registered: Registered, boot: RunnerHostBoot): Promise<void> {
-    const { container, target, environment } = registered
-    const { node, entry } = await this.options.bundle.ensure(target)
+    const { container, paths, environment } = registered
+    const { node, entry } = paths
     const args = [
       'exec',
       '-i',
@@ -265,7 +313,7 @@ export function containerBoot(boot: RunnerHostBoot, environment: ExecutionEnviro
   return { ...boot, spoolDir: `${CONTAINER_HOST_DIR}/spool`, bundledPty: true, environment }
 }
 
-/** Le conteneur d'un fournisseur de dev container de projet, par son hôte ou par `docker exec` ; null pour un autre. */
+/** Le conteneur d'un fournisseur de dev container de projet ; null pour un autre. */
 export function devcontainerIdOf(environment: EnvironmentProvider): string | null {
-  return environment instanceof HostedDevcontainer || environment instanceof DevcontainerEnvironment ? environment.containerId : null
+  return environment instanceof HostedDevcontainer ? environment.containerId : null
 }

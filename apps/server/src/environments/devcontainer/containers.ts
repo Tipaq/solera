@@ -30,7 +30,7 @@ import {
   type EphemeralSpec,
   type StartedEphemeral,
 } from './ephemeral.js'
-import { binaryName, containerUrlOfHost, DevcontainerEnvironment, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
+import { binaryName, containerUrlOfHost, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
 import { ContainerRunnerHosts, HostedDevcontainer } from './hosted.js'
 import { RunnerBundle } from './runner-bundle.js'
 import { ContainerRefusal } from './refusal.js'
@@ -135,7 +135,7 @@ export class Devcontainers implements ProjectContainers {
    */
   readonly runnerHosts: ContainerRunnerHosts
 
-  /** Le registre des hôtes de runner, une fois construit ; sans lui, `docker exec` par processus. */
+  /** Le registre des hôtes de runner, une fois construit ; sans lui, rien ne se lance dans un conteneur. */
   private hosts: ContainerHostRegistry | null = null
 
   useRunnerHosts(hosts: ContainerHostRegistry): void {
@@ -297,31 +297,36 @@ export class Devcontainers implements ProjectContainers {
   }
 
   /**
-   * Le fournisseur d'un conteneur démarré : par son hôte de runner quand il en a un
-   * (#653), sinon par `docker exec` (un conteneur démarré sans les montages de Solera,
-   * un serveur sous tsx sans bundle).
+   * Le fournisseur d'un conteneur démarré, par son hôte de runner (#653) : plus rien n'y
+   * est lancé par `docker exec` processus par processus (#654).
    */
   private containerProvider(container: RunningContainer, environment: ExecutionEnvironment): EnvironmentProvider & ContainerProvider {
     const key = ContainerRunnerHosts.key(container.id)
-    if (this.hosts && this.runnerHosts.has(key)) {
-      return new HostedDevcontainer(container, this.tools.docker(), this.hosts.processRelay(key), key, environment)
+    if (!this.hosts || !this.runnerHosts.has(key)) {
+      throw new ContainerRefusal('devcontainer_failed', `The runner host of the dev container ${container.id.slice(0, 12)} is not set up.`)
     }
-    return new DevcontainerEnvironment(container, this.tools.docker())
+    return new HostedDevcontainer(container, this.tools.docker(), this.hosts.processRelay(key), key, environment)
   }
 
   /**
    * Prépare l'hôte de runner d'un conteneur démarré, une fois : sa cible, son Node et le
-   * bundle. Il n'est lancé qu'au premier processus. Un conteneur sans les montages de
-   * Solera n'a pas le bundle ; un échec garde `docker exec`, en le disant au journal.
+   * bundle, montés ou copiés dans le conteneur. Il n'est lancé qu'au premier processus.
+   * Sans lui, rien ne tourne dans le conteneur : un échec (un serveur sous tsx, sans
+   * bundle) refuse le démarrage en disant pourquoi.
    */
   private async hostRunner(container: RunningContainer, environment: ExecutionEnvironment): Promise<void> {
     // Le même objet : déjà fait. Un conteneur redémarré depuis Services garde son id mais
     // relit son environnement : l'hôte suivant doit le recevoir.
-    if (!this.hosts || !container.solerasMounts || this.runnerHosts.holds(container)) return
+    if (this.runnerHosts.holds(container)) return
+    if (!this.hosts) throw new ContainerRefusal('devcontainer_failed', 'The runner hosts of this server are not set up.')
     try {
       await this.runnerHosts.register(container, await this.target(container), environment)
     } catch (err) {
-      console.warn(`[devcontainers] pas d'hôte de runner dans ${container.id.slice(0, 12)}, docker exec par processus : ${errorMessage(err)}`)
+      if (err instanceof ContainerRefusal) throw err
+      throw new ContainerRefusal(
+        'devcontainer_failed',
+        `The runner host could not be set up in the dev container ${container.id.slice(0, 12)}: ${errorMessage(err)}`,
+      )
     }
   }
 

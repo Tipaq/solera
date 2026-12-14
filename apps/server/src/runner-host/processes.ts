@@ -12,7 +12,7 @@ type ProcessReport = Extract<RunnerHostMessage, { t: `process.${string}` }>
 export interface HostProcessesOptions {
   /** Envoie au serveur ; faux si la connexion n'est pas ouverte. */
   send(message: ProcessReport): boolean
-  /** Le délai entre SIGTERM et SIGKILL au groupe ; 3 s comme `reap.ts`. */
+  /** Le délai entre SIGTERM et SIGKILL au groupe  : 3 s. */
   killAfterMs?: number
   /** Ce qu'un processus garde de sa sortie pendant une coupure ; au-delà, elle est perdue. */
   bufferBytes?: number
@@ -43,7 +43,7 @@ const DRAIN_MS = 250
  * Les processus de l'environnement que l'hôte possède (protocole v2, #637) : terminaux,
  * services, actions, sondes, lancés à la demande du serveur. Chacun est en tête de son
  * groupe, et c'est le groupe que l'hôte tue : SIGHUP et SIGTERM, puis SIGKILL s'il vit
- * encore. Ce que faisait `reap.ts` par un fichier pid, l'hôte le fait parce qu'il est
+ * encore. Ce qu'un script faisait autrefois par un fichier pid (#654), l'hôte le fait parce qu'il est
  * leur parent.
  *
  * Pendant une coupure, leur sortie et leur fin attendent dans une file bornée, rendue au

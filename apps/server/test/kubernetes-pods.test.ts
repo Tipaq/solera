@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { execStatus, KubeError, type ExecOptions, type ExecStream, type KubeApi } from '../src/environments/kubernetes/api.js'
-import { envScript, PodEnvironment, PodExecEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
+import { KubeError, type KubeApi } from '../src/environments/kubernetes/api.js'
+import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { mountedHomes, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
 import {
@@ -165,62 +164,6 @@ test("un sous-chemin reste dans son volume et n'en est jamais la racine", () => 
   assert.equal(subPathOf('/data', '/data/../etc'), null)
   assert.equal(subPathOf('/home/node/workspace', '/srv/shop'), null)
 })
-
-test("le statut d'un exec rend le code de sortie, et une commande qui n'a pas tourné est une erreur", () => {
-  assert.deepEqual(execStatus('{"metadata":{},"status":"Success"}'), { code: 0, error: null })
-  assert.deepEqual(
-    execStatus(
-      '{"status":"Failure","message":"command terminated with non-zero exit code","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"3"}]}}',
-    ),
-    { code: 3, error: null },
-  )
-  const failed = execStatus('{"status":"Failure","message":"container not found (\\"dev\\")"}')
-  assert.equal(failed.code, null)
-  assert.match(failed.error!.message, /container not found/)
-})
-
-test("l'environnement d'un lancement se relit tel quel par un shell, apostrophes et retours à la ligne compris", () => {
-  const env = { A: "l'eau", B: 'deux\nlignes', C: '$HOME `id`', 'NOT-VALID': 'x' }
-  const out = execFileSync('/bin/sh', ['-c', `${envScript(env)}printf '%s|%s|%s' "$A" "$B" "$C"`], { encoding: 'utf8' })
-  assert.equal(out, "l'eau|deux\nlignes|$HOME `id`")
-  assert.doesNotMatch(envScript(env), /NOT-VALID/)
-})
-
-/** Un `exec` joué d'avance : ce qu'il reçoit est noté, il sort avec le code donné. */
-function fakeApi(answer: (options: ExecOptions, stdin: string) => { stdout?: string; code: number }) {
-  const calls: { options: ExecOptions; stdin: string; sizes: [number, number][] }[] = []
-  const api = {
-    exec(options: ExecOptions): ExecStream {
-      const call = { options, stdin: '', sizes: [] as [number, number][] }
-      calls.push(call)
-      const outs: ((data: Buffer) => void)[] = []
-      const exits: ((code: number | null, error: Error | null) => void)[] = []
-      let ended = false
-      const finish = () => {
-        if (ended) return
-        ended = true
-        setImmediate(() => {
-          const result = answer(options, call.stdin)
-          if (result.stdout) for (const listener of outs) listener(Buffer.from(result.stdout))
-          for (const listener of exits) listener(result.code, null)
-        })
-      }
-      return {
-        onStdout: (listener) => outs.push(listener),
-        onStderr: () => undefined,
-        onExit: (listener) => exits.push(listener),
-        write: (data) => {
-          call.stdin += String(data)
-        },
-        end: finish,
-        resize: (cols: number, rows: number) => void call.sizes.push([cols, rows]),
-        close: () => undefined,
-      }
-    },
-  } as unknown as KubeApi
-  return { api, calls }
-}
-
 const POD: RunningPod = {
   name: 'solera-env-0123456789ab',
   namespace: 'solera-envs',
@@ -230,29 +173,6 @@ const POD: RunningPod = {
   agents: new Map([['claude', '/opt/solera/agents/claude/2.1.0-linux-x64/package/claude']]),
   soleraUrl: 'http://solera.solera.svc:7517',
 }
-
-test("un lancement dépose son environnement dans le pod, puis lance la commande dans son dossier, sans jeton sur la ligne", async () => {
-  const { api, calls } = fakeApi((options) => (options.command[2]?.startsWith('umask') ? { code: 0 } : { stdout: 'ok\n', code: 4 }))
-  const environment = new PodExecEnvironment(POD, api, { PATH: '/srv/bin', KEEP: 'same' })
-  const result = await environment.exec({
-    command: 'git',
-    args: ['status'],
-    cwd: `${WORKSPACE}/sub`,
-    env: { PATH: '/srv/bin', KEEP: 'same', CLAUDE_CODE_OAUTH_TOKEN: 'secret' },
-    timeoutMs: 5_000,
-  })
-  assert.deepEqual(result, { stdout: 'ok\n', stderr: '', code: 4 })
-  const [writer, launch] = calls
-  assert.equal(writer!.options.tty, false)
-  // L'environnement du pod, plus ce que Solera ajoute ; ni le PATH du serveur ni ce qu'il a déjà.
-  assert.match(writer!.stdin, /export CLAUDE_CODE_OAUTH_TOKEN='secret'/)
-  assert.match(writer!.stdin, /export PATH='\/usr\/local\/bin:\/usr\/bin'/)
-  assert.doesNotMatch(writer!.stdin, /KEEP/)
-  const envFile = writer!.options.command[3]!
-  assert.match(envFile, /^\/tmp\/solera-.*\.env$/)
-  assert.deepEqual(launch!.options.command.slice(3), [envFile, launch!.options.command[4], `${WORKSPACE}/sub`, 'git', 'status'])
-  assert.ok(calls.every((call) => !call.options.command.join(' ').includes('secret')))
-})
 
 test("un lancement passe par l'hôte du pod : son environnement de connexion, ce que Solera ajoute, son dossier, sans jeton sur la ligne (#652)", async () => {
   const runners = fakePodRunners(() => ({ stdout: 'ok\n', code: 4 }))
@@ -308,38 +228,6 @@ test("l'état d'un pod suit l'API, et ses homes montés se lisent dans ses monta
   assert.deepEqual(podState(pulling, { starting: false, failure: null }), { state: 'failed', error: 'not found' })
   const creating: PodObject = { metadata: { name: 'x' }, status: { phase: 'Pending', containerStatuses: [{ state: { waiting: { reason: 'ContainerCreating' } } }] } }
   assert.equal(podState(creating, { starting: false, failure: null }).state, 'starting')
-})
-
-/** Laisse passer les `exec` du faux pod, qui répondent à `setImmediate`. */
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
-
-test("fermer un terminal tue le shell qui tourne vraiment dans le pod, pas celui que l'hôte demandait", async () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  const pty = new PodExecEnvironment(POD, api).spawnPty({ command: '/bin/zsh', args: [], name: 'xterm', cols: 80, rows: 24 })
-  await settle()
-  pty.kill()
-  const reap = calls.at(-1)!.options.command
-  // Le pid se vérifie contre `bash`, le shell de connexion du pod.
-  assert.equal(reap.at(-1), 'bash')
-  assert.match(reap[2]!, /kill -TERM/)
-})
-
-test("arrêté avant de partir, un lancement n'a pas lieu et son fichier d'environnement est effacé", async () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  const child = new PodExecEnvironment(POD, api).spawn({ command: 'sleep', args: ['300'], env: { TOKEN: 'secret' } })
-  child.kill()
-  assert.deepEqual(await child.exit, { code: null, signal: 'SIGTERM' })
-  await settle()
-  const scripts = calls.map((call) => call.options.command[2])
-  assert.ok(!scripts.some((script) => script?.includes('exec "$@"')), 'le lanceur ne doit pas partir')
-  const removal = calls.find((call) => call.options.command[2] === 'rm -f "$0"')
-  assert.equal(removal?.options.command[3], calls[0]!.options.command[3])
-})
-
-test('un exec dont le signal est déjà annulé ne lance rien', async () => {
-  const { api, calls } = fakeApi(() => ({ code: 0 }))
-  await assert.rejects(new PodExecEnvironment(POD, api).exec({ command: 'true', args: [], timeoutMs: 1_000, signal: AbortSignal.abort() }))
-  assert.equal(calls.length, 0)
 })
 
 /** Les réglages des pods d'un serveur de test, ceux que `podSettingsOf` donnerait. */
