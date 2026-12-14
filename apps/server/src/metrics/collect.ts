@@ -12,6 +12,8 @@ export interface MetricSources {
     hosts: RunnerHostSnapshot[]
   }
   pendingFragments(): number
+  /** Lignes de log des hôtes de runner perdues en route depuis le démarrage (#668). */
+  hostLogLinesDropped(): number
   /** La mémoire de la machine ou du conteneur du serveur. */
   serverMemory(): Promise<MemoryBudget>
   /** Celle du pod d'un projet, dans le cluster ; absent hors cluster. */
@@ -105,6 +107,13 @@ export function registerServerMetrics(sources: MetricSources, registry: MetricRe
     "Événements reçus de l'hôte de runner et pas encore écrits au journal : le retard de son journal.",
     (host) => host.inbox,
   )
+
+  collected(registry, {
+    name: 'solera_runner_host_log_lines_dropped_total',
+    help: "Lignes de log des hôtes de runner perdues avant d'atteindre le journal du serveur : tampon plein ou débit dépassé.",
+    type: 'counter',
+    collect: () => [{ value: sources.hostLogLinesDropped() }],
+  })
 
   // Chaque mesure de pod coûte un `exec` : une par scrape, et jamais deux en même temps
   // sur le même pod. Le délai du scrape n'annule pas l'exec (qui a le sien, 10 s) : sur

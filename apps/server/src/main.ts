@@ -15,6 +15,7 @@ import { EventLog } from './events/event-log.js'
 import { buildApp } from './http/app.js'
 import { listenForAgents } from './http/agent-listener.js'
 import { registerServerMetrics } from './metrics/collect.js'
+import { runnerHostLogLinesDropped } from './runner-hosts/log-intake.js'
 import { listenForMetrics } from './metrics/listener.js'
 import { readMemoryBudget } from './platform/memory.js'
 import { announceToLauncher, openDesktopSession, scrubLauncherEnv } from './instance/desktop.js'
@@ -310,6 +311,7 @@ async function main(): Promise<void> {
     registerServerMetrics({
       runners: () => sessions.metricsSnapshot(),
       pendingFragments: () => log.pendingFragments(),
+      hostLogLinesDropped: runnerHostLogLinesDropped,
       serverMemory: () => readMemoryBudget(),
       podMemory: pods ? (pod) => pods.usage(pod) : undefined,
       ready: () => app.readiness.check().ready,

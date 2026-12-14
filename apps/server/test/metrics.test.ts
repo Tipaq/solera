@@ -26,6 +26,7 @@ function sources(overrides: Partial<MetricSources> = {}): MetricSources {
       hosts: [{ key: 'machine', connected: true, conversations: 2, inbox: 5 }],
     }),
     pendingFragments: () => 3,
+    hostLogLinesDropped: () => 7,
     serverMemory: async () => ({ total: 8 * GIB, available: 3 * GIB, limited: true }),
     podMemory: async () => ({ memoryBytes: GIB, memoryLimitBytes: 4 * GIB }),
     ready: () => true,
@@ -82,6 +83,8 @@ test('les métriques du serveur : runners, hôtes, tampon du journal, mémoire p
   assert.match(text, /^solera_runners\{status="idle",toolchain="devcontainer",profile="open"\} 1$/m)
   assert.match(text, /^solera_runner_host_connected\{host="machine"\} 1$/m)
   assert.match(text, /^solera_runner_host_inbox_events\{host="machine"\} 5$/m)
+  assert.match(text, /^# TYPE solera_runner_host_log_lines_dropped_total counter$/m)
+  assert.match(text, /^solera_runner_host_log_lines_dropped_total 7$/m)
   assert.match(text, new RegExp(`^solera_memory_available_bytes\\{environment="server",pod=""\\} ${3 * GIB}$`, 'm'))
   assert.match(text, new RegExp(`^solera_memory_used_bytes\\{environment="server",pod=""\\} ${5 * GIB}$`, 'm'))
   assert.match(text, new RegExp(`^solera_memory_available_bytes\\{environment="pod",pod="solera-dev-abc"\\} ${3 * GIB}$`, 'm'))

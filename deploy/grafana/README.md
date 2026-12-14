@@ -28,6 +28,7 @@ celle de Solera.
 | `solera_runner_host_connected{host}` | hôte de runner connecté (1) ou perdu (0) |
 | `solera_runner_host_conversations{host}` | conversations confiées à l'hôte |
 | `solera_runner_host_inbox_events{host}` | événements reçus de l'hôte, pas encore au journal |
+| `solera_runner_host_log_lines_dropped_total` | compteur : lignes de log des hôtes perdues en route (tampon plein, débit dépassé) |
 | `solera_event_log_flush_delay_seconds` | histogramme : âge du plus ancien fragment de flux à son écriture |
 | `solera_event_log_write_seconds{kind}` | histogramme : durée d'une transaction du journal (`event`, `fragments`) |
 | `solera_event_log_pending_fragments` | fragments en tampon, pas encore écrits |
