@@ -167,6 +167,8 @@ export interface ServiceEnvironmentDto {
   error: string | null
   projectId: string | null
   projectName: string | null
+  /** Le pod partagé des sessions hors projet dans un cluster (#731) : à personne, rangé à part. */
+  sharedPod: boolean
   sessions: ServiceEnvironmentSession[]
   terminals: ServiceEnvironmentTerminal[]
   /** VS Code y est attaché : son serveur tourne dans le conteneur. */

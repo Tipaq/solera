@@ -10,6 +10,7 @@ import type {
 } from '@solera/protocol'
 import { eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
+import { THREADS_POD_PROJECT } from '../../environments/kubernetes/pods.js'
 import { canSeeProject } from '../../projects/scope.js'
 import type { SessionManager } from '../../sessions/session-manager.js'
 import type { TerminalManager } from '../../terminals/terminal-manager.js'
@@ -156,25 +157,35 @@ export function registerServiceRoutes(
   ): ServiceEnvironmentDto[] => {
     const attribute = attribution(userId, isAdmin)
     const ids = [...new Set(entries.flatMap((entry) => entry.conversationIds))]
-    const titles = new Map(
+    const rows = new Map(
       ids.length
-        ? ctx.db.select({ id: conversations.id, title: conversations.title }).from(conversations)
-          .where(inArray(conversations.id, ids)).all().map((row) => [row.id, row.title])
+        ? ctx.db.select({ id: conversations.id, title: conversations.title, userId: conversations.userId }).from(conversations)
+          .where(inArray(conversations.id, ids)).all().map((row) => [row.id, row])
         : [],
     )
     return entries.flatMap((entry): ServiceEnvironmentDto[] => {
+      // Le pod des sessions hors projet est à tous (#731) : chacun le voit quand une de ses
+      // sessions y tourne, l'admin toujours ; seul l'admin l'arrête ou le recrée, ce qui
+      // arrête les sessions des autres.
+      const threads = entry.projectId === THREADS_POD_PROJECT
+      const shown = (conversationId: string) => isAdmin || rows.get(conversationId)?.userId === userId
       const owner = entry.owner && 'conversationId' in entry.owner ? entry.owner.conversationId : null
-      const seen = attribute({ projectId: entry.projectId, conversationId: owner })
+      const seen = threads
+        ? isAdmin || entry.conversationIds.some(shown) ? { project: null, conversation: null } : null
+        : attribute({ projectId: entry.projectId, conversationId: owner })
       if (!seen) return []
-      const manageable = !!seen.project || seen.conversation?.userId === userId
+      const manageable = threads ? isAdmin : !!seen.project || seen.conversation?.userId === userId
       // Un conteneur de session confinée se mesure par Docker, pas par ses processus.
       const usage = entry.kind === 'sandbox' && entry.engine !== 'docker' ? sandboxUsage(entry.pids, processes, (id) => cpuNow.get(id) ?? null) : null
       const devcontainer = entry.kind === 'devcontainer'
       const pod = entry.engine === 'kubernetes'
       return [{
         id: entry.id, kind: entry.kind, engine: entry.engine, name: entry.name, state: entry.state, error: entry.error,
-        projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null,
-        sessions: entry.conversationIds.map((conversationId) => ({ conversationId, title: titles.get(conversationId) ?? null })),
+        projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null, sharedPod: threads,
+        // Les sessions des autres, dans le pod partagé, ne se montrent qu'à l'admin.
+        sessions: entry.conversationIds
+          .filter((conversationId) => !threads || shown(conversationId))
+          .map((conversationId) => ({ conversationId, title: rows.get(conversationId)?.title ?? null })),
         terminals: entry.terminals, vscodeAttached: entry.vscodeAttached,
         cpu: usage?.cpu ?? entry.cpu, memoryBytes: usage?.memoryBytes ?? entry.memoryBytes,
         memoryLimitBytes: entry.memoryLimitBytes,
@@ -189,9 +200,10 @@ export function registerServiceRoutes(
         // Le redémarrage d'un pod relit déjà son `devcontainer.json` : c'est sa reconstruction.
         canRebuild: manageable && devcontainer && !pod && entry.state !== 'starting' && !!entry.projectId
           && sessions.environments.hasDevcontainer(entry.projectId),
-        canResetData: manageable && devcontainer && pod && entry.state !== 'starting' && !!entry.projectId
+        canResetData: manageable && devcontainer && pod && !threads && entry.state !== 'starting' && !!entry.projectId
           && !pods?.status(entry.projectId).starting && !!pods?.hasServiceData(entry.projectId),
-        hasLog: devcontainer,
+        // Le journal du pod partagé mêle l'activité de tous : l'admin seul le lit.
+        hasLog: threads ? isAdmin : devcontainer,
       }]
     })
   }
@@ -297,6 +309,10 @@ export function registerServiceRoutes(
     if (entry.engine === 'kubernetes') {
       if (!pods) throw new Error('This server does not run in Kubernetes.')
       if (action === 'stop') return pods.stop(projectId)
+      if (projectId === THREADS_POD_PROJECT) {
+        void pods.restart(pods.threads).catch(() => undefined)
+        return
+      }
       // Redémarrer recrée le pod, `devcontainer.json` relu : c'est aussi le reconstruire.
       const workspacePath = workspaceOf(projectId)
       if (!workspacePath) throw new Error('This project is gone.')

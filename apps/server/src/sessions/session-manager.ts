@@ -95,7 +95,7 @@ import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { PodEnvironments } from '../environments/kubernetes/pods.js'
+import { PodEnvironments, THREADS_POD_PROJECT } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
 import { admit, type Room } from './admission.js'
 import { LiveActivity } from './live-activity.js'
@@ -1733,7 +1733,10 @@ export class SessionManager {
   private async makeRoom(conversation: ConversationRow): Promise<void> {
     const pod = this.podOf(conversation)
     await admit({
-      measure: () => this.roomFor(pod),
+      measure: async () => {
+        const room = await this.roomFor(pod)
+        return room && pod !== null && conversation.projectId === null ? { ...room, sharedPod: true } : room
+      },
       idle: () =>
         [...this.runners.entries()]
           .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
@@ -1744,11 +1747,14 @@ export class SessionManager {
     })
   }
 
-  /** Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Null sur l'hôte ou sous Docker. */
+  /**
+   * Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Pour une
+   * session hors projet, le pod partagé de ces sessions (#731). Null sur l'hôte ou sous Docker.
+   */
   private podOf(conversation: ConversationRow): string | null {
     const pods = this.environments.pods
-    if (!pods || conversation.projectId === null || conversation.toolchain !== 'devcontainer') return null
-    return pods.status(conversation.projectId).podName
+    if (!pods || conversation.toolchain !== 'devcontainer') return null
+    return pods.status(conversation.projectId ?? THREADS_POD_PROJECT).podName
   }
 
   /**
