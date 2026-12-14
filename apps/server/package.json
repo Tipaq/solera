@@ -19,6 +19,7 @@
     "steer:probe": "tsx src/cli/steer-probe.ts",
     "codex:probe": "tsx src/cli/codex-probe.ts",
     "cli:live": "tsx src/cli/live-check.ts",
+    "runner:skew": "tsx src/cli/runner-skew.ts",
     "codex:steer-probe": "tsx src/cli/codex-steer-probe.ts",
     "opencode:probe": "tsx src/cli/opencode-probe.ts",
     "secrets:check": "tsx src/cli/secret-check.ts",
