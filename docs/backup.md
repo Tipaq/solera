@@ -18,7 +18,13 @@ One dated folder per backup, `2026-12-14T03-30-00Z`:
 | `manifest.json` | when, by which Solera version, the database's uncompressed size, the contents |
 
 A folder only gets its final name once complete: it is written as `<name>.partial`, and
-the next run removes a leftover `.partial`.
+the next run removes a leftover `.partial`. A run holds the `.lock` file of the backups
+folder from start to end: a second run started meanwhile (`backup.js` during the nightly
+one) stops with `Une sauvegarde est déjà en cours` instead of removing the first one's
+`.partial`. A lock left by a killed run is taken over once its process is gone on the
+same machine, or once it is more than six hours old. In Kubernetes the pod's name, hence
+its hostname, changes when it is recreated: a lock left by a killed pod waits the six
+hours, or remove `.lock` by hand once sure no backup runs.
 
 Not in it, on purpose:
 
@@ -83,7 +89,10 @@ while Solera answers on its port: the server holds the database open and would w
 over the restore. It removes nothing: what it replaces is renamed
 `<name>.avant-restauration-<date>` next to it, database with its WAL included. The
 database is unzipped and checked before anything is touched, so a damaged backup leaves
-the instance as it was.
+the instance as it was. If a later step fails, what was already put in place is removed
+and what was set aside is put back: the instance is as before, and the error says so. If
+even that fails, the error lists each `.avant-restauration-<date>` path and where it goes
+back.
 
 Run it with the same environment as the server (`SOLERA_DATA_DIR`, `SOLERA_CONFIG`), so
 that it finds the same folders.
@@ -137,6 +146,9 @@ adding the `backups` volume if `storage.backups` is on:
     - { name: backups, persistentVolumeClaim: { claimName: solera-backups } }
 ```
 
+The claim is named `<fullname>-backups`, `solera-backups` for a release named `solera`,
+or `storage.backups.existingClaim` when set: `kubectl -n solera get pvc` lists them.
+
 Then restore, remove the utility pod, and bring the server back:
 
 ```bash
@@ -157,5 +169,6 @@ and start it again. Once the restored instance is confirmed, remove them.
 
 `apps/server/test/backup.test.ts` takes a backup of a database open for writing, with a
 write still in its WAL, damages the instance, restores, and checks the database, the
-memory, the skills and the key; it also checks that a damaged backup leaves the instance
-untouched, and the pruning.
+memory, the skills and the key; it also checks that a damaged backup or a truncated
+`manifest.json` leaves the instance untouched, that a restore failing halfway puts
+everything back, that two runs don't overlap, and the pruning.

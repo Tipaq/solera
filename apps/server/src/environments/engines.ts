@@ -87,11 +87,22 @@ const PROJECT_CONTAINER: EngineGuarantees = { files: 'project', credentials: 'us
 /** Un conteneur ou un pod à la session, son seul worktree monté. */
 const SESSION_CONTAINER: EngineGuarantees = { files: 'worktree', credentials: 'agent', network: 'open', processes: 'session', host: 'none' }
 
-/** Les pods ne portent encore que les comptes de Claude (#312). */
+/** Le nom d'un CLI, tel qu'un message de refus le donne. */
+export const AGENT_NAMES: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok', opencode: 'OpenCode' }
+
+/**
+ * Les pods ne portent encore que les comptes de Claude (#312) : Codex et Grok gardent les
+ * leurs dans un dossier qu'un pod ne monte pas, OpenCode n'a pas de compte isolé. Null
+ * pour un CLI qu'ils portent, ou sans CLI.
+ */
+export function podAgentRefusal(agent: AgentKind | null): Refusal | null {
+  if (agent === null || agent === 'claude') return null
+  const message = `Only Claude sessions run in a Kubernetes pod for now: the ${agent} CLI keeps its accounts in a folder the pod does not mount yet.`
+  return { code: 'pod_agent_unsupported', message, params: { agent: AGENT_NAMES[agent] } }
+}
+
 function onlyClaudeInPods(request: ResolveRequest): Refusal | null {
-  if (request.agent === null || request.agent === 'claude') return null
-  const message = `Only Claude sessions run in a Kubernetes pod for now: the ${request.agent} CLI keeps its accounts in a folder the pod does not mount yet.`
-  return { code: 'devcontainer_failed', message, params: { detail: message } }
+  return podAgentRefusal(request.agent)
 }
 
 function needsDevcontainer(platform: PlatformFacts): Refusal | null {

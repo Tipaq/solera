@@ -54,7 +54,7 @@ test('resolve: toute la matrice plateforme × CLI × chaîne d\'outils × profil
         for (const profile of isolationProfileSchema.options) {
           const key = `${toolchain}.${profile}`
           let expected = profile === 'sealed' ? '!profile_unavailable' : EXPECTED[platform]![key]!
-          if (expected.startsWith('pod:')) expected = agent === 'claude' ? expected.slice(4) : '!devcontainer_failed'
+          if (expected.startsWith('pod:')) expected = agent === 'claude' ? expected.slice(4) : '!pod_agent_unsupported'
           assert.equal(outcome(key, facts(platform), agent), expected, `${platform} × ${agent} × ${key}`)
         }
       }
@@ -101,6 +101,15 @@ test('resolve: sans dev container, la chaîne dev container est refusée partout
 
 test('resolve: un terminal (sans CLI) passe dans un pod', () => {
   assert.equal(outcome('devcontainer.workspace', facts('k8s'), null), 'pod-session')
+})
+
+test('resolve: un pod refuse un autre CLI que Claude par son propre code, en le nommant', () => {
+  for (const key of ['machine.workspace', 'devcontainer.open']) {
+    const resolution = resolve(request(key, 'codex'), facts('k8s+image'))
+    assert.ok('refusal' in resolution, key)
+    assert.equal(resolution.refusal.code, 'pod_agent_unsupported')
+    assert.deepEqual(resolution.refusal.params, { agent: 'Codex' })
+  }
 })
 
 test('resolve: un module absent retire ses moteurs, sans repli', () => {

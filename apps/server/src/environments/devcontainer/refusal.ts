@@ -12,8 +12,12 @@ export class ContainerRefusal extends Error {
       | 'devcontainer_unconfined'
       | 'devcontainer_paths'
       /** Fournisseur « pod » : une image à construire, que le cluster ne construit pas (ADR 0002). */
-      | 'devcontainer_prebuild',
+      | 'devcontainer_prebuild'
+      /** Un CLI que les pods ne portent pas encore (#312). */
+      | 'pod_agent_unsupported',
     message: string,
+    /** Ce que la traduction du code demande en plus du message, qui fait `detail`. */
+    readonly params: Record<string, string> = {},
   ) {
     super(message)
     this.name = 'ContainerRefusal'

@@ -8,6 +8,7 @@ import {
   MACHINE_ENVIRONMENT,
   MACHINE_WORKSPACE_ENVIRONMENT,
   type EngineGuarantees,
+  type EngineResolutionDto,
   type ExecutionEnvironment,
   type IsolationProfile,
   type Toolchain,
@@ -41,6 +42,16 @@ export function environmentColumns(environment: ExecutionEnvironment): Environme
 /** Ce qu'une conversation garde du moteur qui l'a lancée (D3). */
 export function engineColumns(engine: Engine): { engineId: EngineId; engineVersion: number; engineGuarantees: EngineGuarantees } {
   return { engineId: engine.id, engineVersion: engine.version, engineGuarantees: engine.guarantees }
+}
+
+/** Le moteur qu'une conversation garde, tel que l'API le rend ; null avant le premier passage par le résolveur. */
+export function engineOf(row: {
+  engineId: string | null
+  engineVersion: number | null
+  engineGuarantees: EngineGuarantees | null
+}): EngineResolutionDto | null {
+  if (row.engineId === null || row.engineVersion === null || row.engineGuarantees === null) return null
+  return { id: row.engineId, version: row.engineVersion, guarantees: row.engineGuarantees }
 }
 
 /** Une conversation pas encore passée par le résolveur. */
@@ -373,7 +384,7 @@ export class Environments {
 /** Le refus d'un conteneur, dit avec son code ; une autre erreur passe telle quelle. */
 function unavailable(environment: ExecutionEnvironment, err: unknown): unknown {
   if (!(err instanceof ContainerRefusal)) return err
-  return new EnvironmentUnavailableError(environment, err.message, { code: err.code, params: { detail: err.message } })
+  return new EnvironmentUnavailableError(environment, err.message, { code: err.code, params: { detail: err.message, ...err.params } })
 }
 
 /** Un refus du résolveur, dit avec son code. */

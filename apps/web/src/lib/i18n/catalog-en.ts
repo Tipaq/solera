@@ -4029,6 +4029,7 @@ export const en = {
   'error.devcontainer_arch': "Unsupported dev container architecture. {detail}",
   'error.devcontainer_paths': "These folders cannot be opened in the dev container. {detail}",
   'error.devcontainer_prebuild': "This dev container must be built before it can run in the cluster. {detail}",
+  'error.pod_agent_unsupported': "{agent} cannot run in a Kubernetes pod yet: the pod does not mount the folder that holds its accounts. Start this session with Claude.",
   'error.devcontainer_invalid': "This devcontainer.json cannot be read: {detail}",
   'project.devcontainer.title': "Dev container",
   'project.devcontainer.repository': "This project has its own dev container ({path}): Solera reads it and keeps no other.",

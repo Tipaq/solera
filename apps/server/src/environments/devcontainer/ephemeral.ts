@@ -1,10 +1,9 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
-import type { IPty } from 'node-pty'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { removeEmptyFile } from '../confined/confined.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
+import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import { ContainerRefusal } from './refusal.js'
 import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
@@ -73,11 +72,11 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.opening
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     return this.ready().spawn(request)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     return this.ready().spawnPty(request)
   }
 

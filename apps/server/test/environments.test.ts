@@ -32,6 +32,7 @@ import type { Backend } from '../src/environments/confined/backend.js'
 import { Environments, podUsersOf } from '../src/environments/environments.js'
 import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import { hostEnvironment } from '../src/environments/host.js'
+import { spawnedProcess } from '../src/agents/claude/spawn.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
@@ -116,13 +117,34 @@ test('hôte : exec rend le code de sortie, spawn et pty lancent, les chemins ne 
   child.stdin.write('ping')
   assert.equal(await echoed, 'ping')
   child.kill()
+  assert.equal((await child.exit).signal, 'SIGTERM')
+
+  // Un CLI introuvable ne rejette pas et ne fait pas tomber le serveur : sa fin le dit.
+  const absent = await hostEnvironment.spawn({ command: join(dir, 'absent'), args: [] }).exit
+  assert.equal(absent.code, null)
+  assert.match(String(absent.error), /ENOENT/)
 
   const pty = hostEnvironment.spawnPty({ command: process.execPath, args: ['-e', 'console.log("pty")'], cwd: dir, name: 'xterm', cols: 80, rows: 24 })
-  const exit = await new Promise<number>((resolve) => pty.onExit(({ exitCode }) => resolve(exitCode)))
-  assert.equal(exit, 0)
+  assert.deepEqual(await pty.exit, { code: 0, signal: null })
 
   assert.equal(hostEnvironment.pathInside(dir), dir)
   assert.deepEqual(hostEnvironment.environment, MACHINE_ENVIRONMENT)
+})
+
+test("le SIGKILL que le SDK envoie après un SIGTERM resté sans effet tue le CLI", async () => {
+  const child = hostEnvironment.spawn({
+    command: process.execPath,
+    args: ['-e', "process.on('SIGTERM', () => undefined); process.stdout.write('ready'); setInterval(() => undefined, 1000)"],
+  })
+  await new Promise((resolve) => child.stdout.once('data', resolve))
+  const sdk = spawnedProcess(child)
+  const exited = new Promise<unknown[]>((resolve) => sdk.once('exit', (...args) => resolve(args)))
+  sdk.kill('SIGTERM')
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(sdk.exitCode, null)
+  assert.equal(sdk.signalCode, null)
+  sdk.kill('SIGKILL')
+  assert.deepEqual(await exited, [null, 'SIGKILL'])
 })
 
 test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a un ; un autre est refusé avec son code", async (t) => {

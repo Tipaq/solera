@@ -1,11 +1,11 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { copyFile, cp, lstat, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, posix } from 'node:path'
-import type { IPty } from 'node-pty'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
+import { childProcess, type Process, type PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs } from './backend.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
@@ -43,7 +43,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     private readonly host: { env: NodeJS.ProcessEnv; home: string } = { env: process.env, home: homedir() },
   ) {}
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     const wrapped = this.wrap(request)
     const child = spawnProcess(wrapped.command, wrapped.args, {
       cwd: request.cwd,
@@ -53,11 +53,11 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       detached: wrapped.detached,
     })
     this.track(child.pid, wrapped.detached, () => child.kill('SIGKILL'), (done) => child.once('exit', done))
-    return child
+    return childProcess(child)
   }
 
   /** Les terminaux ne sont jamais confinés (D11), et une commande d'agent passe par `spawn`. */
-  spawnPty(_request: PtyRequest): IPty {
+  spawnPty(_request: PtyRequest): PtyProcess {
     throw new Error('A confined environment never runs a pseudo-terminal.')
   }
 

@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { IPty } from 'node-pty'
 import { existsSync } from 'node:fs'
 import { claudeSecretKind, type ClaudeAccount, type ClaudeLoginPurpose, type ClaudeLoginStatusDto } from '@solera/protocol'
 import type { AgentAuth } from '../agents/auth.js'
 import type { CliLauncher } from '../agents/cli-binary.js'
 import { agentProcessEnv } from '../agents/process-env.js'
+import { shellExitCode, type PtyProcess } from '../environments/process.js'
 import { errorMessage } from '../text.js'
 import type { ClaudeAccountGauges } from './gauges.js'
 import { addressesDiffer, type ClaudeIdentify } from './identity.js'
@@ -93,7 +93,7 @@ interface Login {
   alias: string | null
   /** Le compte reconnecté (`token`) ou qui reçoit sa jauge (`gauge`) ; null pour un nouveau. */
   accountId: string | null
-  pty: IPty
+  pty: PtyProcess
   configDir: string
   /** Sortie cumulée, débarrassée des séquences de terminal, pour y lire invite et jeton. */
   output: string
@@ -327,7 +327,7 @@ export class ClaudeLoginService {
    * Un CLI neuf, dans son propre dossier jetable. Non `isolated`, le dossier n'est que
    * son cwd : le CLI garde la configuration des sessions et y écrit sa connexion.
    */
-  private async spawnCli(args: string[], isolated: boolean): Promise<{ pty: IPty; configDir: string }> {
+  private async spawnCli(args: string[], isolated: boolean): Promise<{ pty: PtyProcess; configDir: string }> {
     const configDir = await mkdtemp(join(tmpdir(), 'solera-claude-login-'))
     const pty = this.cli.environment.spawnPty({
       command: await this.cli.executable(),
@@ -344,14 +344,14 @@ export class ClaudeLoginService {
   }
 
   /** Branche la sortie et la fin d'un CLI ; celles d'un CLI déjà remplacé sont ignorées. */
-  private attach(loginId: string, pty: IPty): void {
+  private attach(loginId: string, pty: PtyProcess): void {
     pty.onData((data) => {
       if (this.logins.get(loginId)?.pty === pty) this.consume(loginId, data)
     })
-    pty.onExit(({ exitCode }) => {
+    void pty.exit.then((exit) => {
       const current = this.logins.get(loginId)
       if (!current || current.pty !== pty || current.closing || current.status.state === 'done') return
-      void this.exited(loginId, exitCode)
+      void this.exited(loginId, shellExitCode(exit))
     })
   }
 
@@ -635,16 +635,12 @@ export class ClaudeLoginService {
     // et un dossier supprimé sous lui renaissait à moitié.
     const exited = new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000)
-      login.pty.onExit(() => {
+      void login.pty.exit.then(() => {
         clearTimeout(timer)
         resolve()
       })
     })
-    try {
-      login.pty.kill()
-    } catch {
-      // Déjà mort : c'est ce qu'on voulait.
-    }
+    login.pty.kill()
     await exited
     await rm(login.configDir, { recursive: true, force: true })
     // L'état reste lisible le temps que l'écran le relise, puis s'oublie.
