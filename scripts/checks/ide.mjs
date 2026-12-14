@@ -17,8 +17,8 @@ export async function checkIde({ page, context, base, project }) {
     for (let i = 0; i < 3 && (await panel.getAttribute('data-fullscreen')) === null; i++) await page.keyboard.press('Enter')
   }
   // L'ouverture rapide n'a plus de bouton : le panneau n'a plus d'en-tête où le
-  // poser, et la vue *Recherche* fait le même travail à la vue de tous. Reste le
-  // raccourci, que le panneau n'écoute que s'il vient de chez lui.
+  // poser, et la palette Ctrl K cherche aussi dans le contenu des fichiers (#462).
+  // Reste le raccourci, que le panneau n'écoute que s'il vient de chez lui.
   const openPicker = async () => {
     await panel.focus()
     await page.keyboard.press('Control+p')
