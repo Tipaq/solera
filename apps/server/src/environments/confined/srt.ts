@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { release } from 'node:os'
 import { SandboxManager, type FilesystemPathEntry, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
@@ -94,13 +94,38 @@ export function srtFilesystem({ plan, dirs, extraReadable, systemDirs, deniedRoo
     ...allowWrite,
   ].filter((path) => !deniedRoots.some((root) => isWithin(path, root)))
   // Les dossiers système passent même sous une racine cachée : le `resolv.conf` de WSL vit dans `/mnt/wsl`.
-  const allowRead = unique([...systemDirs, ...fromScope])
+  const allowRead = unique(withoutWritableInside([...systemDirs, ...fromScope], allowWrite))
   return {
     denyRead: [literal('/'), ...SRT_SHARED_DIRS.map(literal)],
     allowRead: allowRead.map(literal),
     allowWrite: allowWrite.map(literal),
     denyWrite: unique([...plan.protected, ...SRT_SHARED_DIRS]).map(literal),
   }
+}
+
+/**
+ * Les dossiers à rouvrir en lecture, aucun ne contenant un dossier inscriptible.
+ *
+ * srt rouvre la lecture après l'écriture : le dossier commun git d'un worktree, rouvert
+ * en lecture seule, recouvrirait ses `objects`, `refs` et `logs` inscriptibles, et plus
+ * aucun commit ne passerait. Un tel dossier est donc remplacé par ses entrées, sauf
+ * celles qui sont inscriptibles (déjà lisibles par leur écriture), et ainsi de suite
+ * vers le bas. Lu à chaque lancement : une entrée créée ensuite par l'hôte (un
+ * `packed-refs` qui n'existait pas) n'est vue qu'au lancement suivant.
+ */
+export function withoutWritableInside(readable: readonly string[], writable: readonly string[]): string[] {
+  const holdsWritable = (dir: string) => writable.some((path) => path !== dir && isWithin(path, dir))
+  return readable.flatMap((dir) => {
+    if (!holdsWritable(dir)) return [dir]
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      return []
+    }
+    const entries = names.map((name) => join(dir, name)).filter((path) => !writable.some((root) => isWithin(path, root)))
+    return withoutWritableInside(entries, writable)
+  })
 }
 
 /** Les dossiers système de Linux, et `/etc/resolv.conf` quand il pointe ailleurs (WSL le lie dans `/mnt/wsl`). */

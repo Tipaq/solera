@@ -255,7 +255,17 @@ test('srt (#645, #646) : tout refusé en lecture, le home de l’hôte compris, 
   assert.ok(denyRead.includes('/'), 'les autres dépôts aussi, où qu’ils soient')
   const allowRead = paths(fs.allowRead)
   assert.ok(!allowRead.includes(homedir()), 'le home n’est jamais rouvert en entier')
-  for (const path of ['/usr', '/usr/share/doc', '/opt/cli', '/mnt/wsl/resolv.conf', worktree, join(repo, '.git')]) assert.ok(allowRead.includes(path), path)
+  for (const path of ['/usr', '/usr/share/doc', '/opt/cli', '/mnt/wsl/resolv.conf', worktree]) assert.ok(allowRead.includes(path), path)
+  // srt rouvre la lecture après l'écriture : un dossier lisible qui contient un dossier
+  // inscriptible le recouvrirait en lecture seule, et le commit échouerait. Le dossier
+  // commun git est donc rouvert par ses entrées.
+  const allowWrite = paths(fs.allowWrite)
+  for (const read of allowRead) {
+    assert.ok(!allowWrite.some((write) => write !== read && isWithin(write, read)), `${read} recouvrirait un dossier inscriptible`)
+  }
+  const common = join(repo, '.git')
+  for (const name of ['HEAD', 'config', 'hooks']) assert.ok(allowRead.includes(join(common, name)), name)
+  assert.ok(!allowRead.includes(common))
   assert.ok(!allowRead.includes('/mnt/c/x'), 'un exécutable sous une racine cachée ne la rouvre pas')
   // Le tmp que srt garde pour lui est commun à toute la machine : caché et refusé.
   for (const shared of ['/tmp/claude', '/private/tmp/claude']) {
@@ -353,7 +363,8 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     return { ...result, stdout: result.stdout.trim() }
   }
 
-  assert.equal((await sh('echo b > b && git add b && git commit -qm b && git log --format=%an -1')).stdout, 'Tim')
+  const commit = await sh('echo b > b && git add b && git commit -qm b && git log --format=%an -1')
+  assert.equal(commit.stdout, 'Tim', `commit : ${commit.stderr}`)
   assert.equal(git(worktree, 'log', '--format=%s', '-1'), 'b\n', 'le commit est sur l’hôte')
   // Tout ce qui ferait exécuter du code à git sur l'hôte, ou le redirigerait vers une
   // config que l'agent écrirait.
