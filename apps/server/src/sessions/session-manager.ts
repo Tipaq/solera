@@ -86,7 +86,7 @@ import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
 import type { ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
-import { Environments, environmentOf } from '../environments/environments.js'
+import { Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
@@ -271,7 +271,7 @@ export class SessionManager {
     private readonly codexAccounts: { store: CodexAccountStore; homes: CodexAccountHomes },
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
-    const pods = PodEnvironments.inCluster(config.paths, config.server)
+    const pods = PodEnvironments.inCluster(config.paths, config.server, (projectId) => podUsersOf(db, projectId))
     this.environments = new Environments(db, new Devcontainers(config.paths, config.server), nativeConfinement, pods)
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
