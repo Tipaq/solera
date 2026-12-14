@@ -155,7 +155,9 @@ try {
   assert.equal(await oldRow.count(), 0, 'Un service indépendant est exclu même avec le même dossier et le même marqueur')
   const workerRow = page.locator('li:not(:has(li))').filter({ has: page.locator('code[title*="worker-fixture.cjs"]') })
   // Les deux commandes sont rangées sous le terminal qui les a lancées, avec leur ligne de commande.
-  const terminalGroup = page.locator('section').filter({ has: page.getByText('Terminal', { exact: true }) })
+  // Le groupe se prend par son nom : la section des lanceurs qui l'englobe dit aussi
+  // « Terminal », et peut tenir d'autres groupes (un `gh` d'origine inconnue en CI).
+  const terminalGroup = page.getByRole('region', { name: 'Terminal Nimbus', exact: true })
   await terminalGroup.getByRole('link', { name: 'Nimbus', exact: true }).first().waitFor()
   assert.equal(await terminalGroup.locator('li:not(:has(li))').filter({ has: page.locator('code[title*="worker-fixture.cjs"]') }).count(), 1)
   await workerRow.getByRole('button', { name: 'Détails', exact: true }).click()

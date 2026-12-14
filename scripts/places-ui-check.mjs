@@ -456,10 +456,20 @@ try {
     ['/artifacts', '/bibliotheque/artefacts'],
   ]
   for (const [from, to] of redirects) {
+    // Ce qui a mal tourné pendant le chargement, rendu si la redirection n'a pas lieu.
+    const trail = []
+    const onFailed = (request) => trail.push(`${request.url().replace(base, '')} : ${request.failure()?.errorText}`)
+    page.on('requestfailed', onFailed)
     await page.goto(`${base}${from}`)
     await page.waitForURL((url) => `${url.pathname}${url.search}` === to, { timeout: 5000 }).catch(() => {})
+    // La page d'arrivée charge son code avant l'adresse suivante : une rafale de modules
+    // de Vite coupée à chaque `goto` s'accumule dans le même processus de Chromium, qui
+    // finit par refuser les suivants (`net::ERR_INSUFFICIENT_RESOURCES`) sur un runner
+    // lent, et React ne monte plus (#738).
+    await page.waitForLoadState('networkidle').catch(() => {})
+    page.off('requestfailed', onFailed)
     const url = new URL(page.url())
-    assert.equal(`${url.pathname}${url.search}`, to, `${from} mène à ${to}`)
+    assert.equal(`${url.pathname}${url.search}`, to, `${from} mène à ${to}${trail.length ? `\nRequêtes en échec :\n${trail.slice(0, 10).join('\n')}` : ''}${errors.length ? `\nErreurs : ${errors.join(' | ')}` : ''}`)
   }
   await page.goto(`${base}/projects/new`)
   await delay(300)
