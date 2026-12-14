@@ -35,13 +35,17 @@ export function upPhaseOf(line: string): UpPhase | null {
  * Les étapes d'un `devcontainer up`, lues de son journal : l'image, le conteneur ou
  * les services docker-compose, puis les commandes de cycle de vie. `finish`, une fois
  * `up` revenu, clôt une image restée sans détail (déjà là) et un conteneur que `up`
- * a repris tel quel.
+ * a repris tel quel. Des services docker-compose tirent leurs images eux-mêmes : l'image
+ * reste alors sans détail plutôt que de se dire déjà là.
+ *
+ * `image: false` : l'image est déjà là, et `up` crée le conteneur (une session
+ * confinée, sur l'image du conteneur du projet).
  */
-export function upSteps(log: StartupLog): { log: StartupLog; finish(): void } {
+export function upSteps(log: StartupLog, options: { image?: boolean } = {}): { log: StartupLog; finish(): void } {
   let image: 'built' | 'pulled' | null = null
-  let started = false
+  let started = options.image === false
   const lifecycle: string[] = []
-  enterStep(log, 'image')
+  enterStep(log, started ? 'container' : 'image', started ? 'created' : undefined)
   const leaveImage = () => {
     if (!image) enterStep(log, 'image', 'present')
   }
@@ -51,7 +55,7 @@ export function upSteps(log: StartupLog): { log: StartupLog; finish(): void } {
       image = phase.detail
       enterStep(log, 'image', phase.detail)
     } else if ((phase?.step === 'container' || phase?.step === 'services') && !started && lifecycle.length === 0) {
-      leaveImage()
+      if (phase.step === 'container') leaveImage()
       started = true
       enterStep(log, phase.step, phase.step === 'container' ? phase.detail : undefined)
     } else if (phase?.step === 'lifecycle') {

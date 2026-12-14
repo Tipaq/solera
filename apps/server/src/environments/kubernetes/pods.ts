@@ -541,10 +541,11 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   private async startPod(project: Project, log: StartupLog, userId: string | undefined): Promise<RunningPod> {
+    // La première étape avant tout refus : un échec dit laquelle (#743).
+    enterStep(log, 'pod')
     const { configuration, compose, devcontainer } = await this.devcontainerOf(project)
     const name = this.podName(project.id)
     let existing = await this.get(name)
-    enterStep(log, 'pod')
     if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
       log(`Removing the previous pod ${name}`)
       await this.delete(name)
@@ -591,7 +592,13 @@ export class PodEnvironments implements ProjectContainers {
         log(`This pod runs with ${running} of memory, and the project now asks for ${wanted}: restart it from Services to apply it.`)
       }
     }
+    const created = !existing
     const ready = await this.waitImage(name, log, devcontainer.prebuilt)
+    // Ses services démarrent avec lui : seul un pod qui vient d'être créé les attend.
+    if (created && (ready.spec?.containers ?? []).some((container) => container.name !== POD_CONTAINER)) {
+      enterStep(log, 'services')
+      await this.waitServices(name, log, false)
+    }
     enterStep(log, 'checks')
     this.homes.set(project.id, mountedHomes(ready))
     const uid = ready.metadata.uid
@@ -626,6 +633,8 @@ export class PodEnvironments implements ProjectContainers {
    * agent entre la vérification et la création ouvrirait un autre dossier du volume.
    */
   private async startEphemeral(spec: EphemeralPodSpec, log: StartupLog): Promise<PodEnvironment> {
+    // La première étape avant tout refus : un échec dit laquelle (#743).
+    enterStep(log, 'pod', 'created')
     const project = spec.project
     const read = await this.devcontainerOf(project)
     const devcontainer = read.devcontainer
@@ -665,7 +674,6 @@ export class PodEnvironments implements ProjectContainers {
       services,
     })
     await this.assertRestricted()
-    enterStep(log, 'pod', 'created')
     log(`Creating the confined pod ${name} from ${devcontainer.image} in ${this.namespace}`)
     if (services && services.names.length > 0) log(`With its own copy of the docker-compose services: ${services.names.join(', ')}`)
     try {
@@ -677,7 +685,7 @@ export class PodEnvironments implements ProjectContainers {
       await this.waitImage(name, log, devcontainer.prebuilt)
       if (services && services.containers.length > 0) {
         enterStep(log, 'services')
-        await this.waitServices(name, log)
+        await this.waitServices(name, log, true)
       }
       enterStep(log, 'checks')
       const pod: RunningPod = {
@@ -808,17 +816,18 @@ export class PodEnvironments implements ProjectContainers {
     if (current && podReady(current)) return current
     enterStep(log, 'image')
     const ready = await this.waitReady(name, log, prebuilt)
-    const origin = await this.imageOrigin(name)
+    const origin = ready.metadata.uid ? await this.imageOrigin(name, ready.metadata.uid) : null
     if (origin) enterStep(log, 'image', origin)
     return ready
   }
 
   /**
    * L'image du dev container tirée ou déjà là, d'après l'événement `Pulled` du kubelet ;
-   * null quand il ne se lit pas (droit `events` absent d'un chart plus ancien).
+   * null quand il ne se lit pas (droit `events` absent d'un chart plus ancien). Par
+   * l'uid : un pod recréé sous le même nom ne lit pas l'événement de l'ancien.
    */
-  private async imageOrigin(name: string): Promise<'pulled' | 'present' | null> {
-    const selector = encodeURIComponent(`involvedObject.kind=Pod,involvedObject.name=${name},reason=Pulled`)
+  private async imageOrigin(name: string, uid: string): Promise<'pulled' | 'present' | null> {
+    const selector = encodeURIComponent(`involvedObject.kind=Pod,involvedObject.name=${name},involvedObject.uid=${uid},reason=Pulled`)
     const events = await this.api
       .request<{ items?: { message?: string; involvedObject?: { fieldPath?: string } }[] }>('GET', `/api/v1/namespaces/${this.namespace}/events?fieldSelector=${selector}`)
       .catch(() => null)
@@ -862,19 +871,26 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   /**
-   * Attend que la copie des services d'un pod confiné tienne : chaque service tourne
-   * depuis quelques secondes, ou, ponctuel, est sorti sans erreur. Lève dès qu'un service
-   * est en panne : le pod ne le redémarrera pas. Passé le délai, la session démarre et
+   * Attend que les services d'un pod tiennent : chaque service tourne depuis quelques
+   * secondes, ou, ponctuel, est sorti sans erreur. Passé le délai, la session démarre et
    * le journal dit ceux qui démarrent encore.
+   *
+   * `copy` : la copie d'une session confinée, que son pod ne redémarrera pas ; un service
+   * en panne la refuse. Ceux du pod du projet, partagés, ne refusent rien : la panne va
+   * au journal, comme avant qu'on les attende (#743).
    */
-  private async waitServices(name: string, log: StartupLog): Promise<void> {
+  private async waitServices(name: string, log: StartupLog, copy: boolean): Promise<void> {
     const deadline = Date.now() + SERVICES_TIMEOUT_MS
     let pending: string[] = []
     while (Date.now() < deadline) {
       const pod = await this.get(name)
       if (!pod) throw new ContainerRefusal('devcontainer_failed', `The pod ${name} disappeared while starting.`)
       const trouble = servicesTrouble(pod) ?? stuckService(pod)
-      if (trouble) throw new ContainerRefusal('devcontainer_failed', `This session's copy of the docker-compose services cannot start: ${trouble}.`)
+      if (trouble && copy) throw new ContainerRefusal('devcontainer_failed', `This session's copy of the docker-compose services cannot start: ${trouble}.`)
+      if (trouble) {
+        log(`A docker-compose service of this pod cannot start: ${trouble}.`)
+        return
+      }
       const info = servicesInfoOf(pod)
       const statuses = new Map((pod.status?.containerStatuses ?? []).map((status) => [status.name, status]))
       pending = (pod.spec?.containers ?? []).flatMap((container) => {

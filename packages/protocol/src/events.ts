@@ -971,8 +971,9 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
    * en fait une seule liste qui se coche.
    *
    * `scope` dit quel environnement démarre : celui du projet, partagé, ou celui de la
-   * session seule (confinée). `durationMs` est posée à la fin de l'étape ; elle sert
-   * aussi aux mesures de démarrage (#314).
+   * session seule (confinée). `durationMs` est le temps passé dans l'étape : jusqu'ici
+   * pendant qu'elle dure, en tout à sa fin, ce qui sert aussi aux mesures de démarrage
+   * (#314). Une étape reprise après une autre garde sa place et cumule sa durée.
    */
   z.object({
     type: z.literal('environment.step'),

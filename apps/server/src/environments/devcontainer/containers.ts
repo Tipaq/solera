@@ -290,6 +290,8 @@ export class Devcontainers implements ProjectContainers {
     rebuild: boolean,
     userId: string | undefined,
   ): Promise<RunningContainer> {
+    // La première étape avant tout refus : un échec dit laquelle (#743).
+    enterStep(onLog, 'image')
     // `up` exécute `initializeCommand` sur l'hôte : la reconstruction depuis Services y passe aussi.
     this.trust.assertTrusted(project)
     try {
@@ -458,6 +460,8 @@ export class Devcontainers implements ProjectContainers {
    * ou tourne en mode privilégié.
    */
   private async startEphemeral(spec: EphemeralSpec, onLog: StartupLog): Promise<StartedEphemeral> {
+    // La première étape avant tout refus ; `up` la reprend après la copie des services.
+    enterStep(onLog, 'container', 'created')
     const base = this.startups.get(spec.projectId)
     const config = this.configurations.get(spec.projectId)
     if (!base || !config) {
@@ -495,7 +499,7 @@ export class Devcontainers implements ProjectContainers {
       await mkdir(dir, { recursive: true })
       const overridePath = join(dir, 'devcontainer.json')
       await writeFile(overridePath, JSON.stringify(override, null, 2))
-      const steps = upSteps(onLog)
+      const steps = upSteps(onLog, { image: false })
       const up = await this.tools.upEphemeral(spec.cwd, overridePath, `${EPHEMERAL_LABEL}=${id}`, steps.log)
       steps.finish()
       enterStep(onLog, 'checks')

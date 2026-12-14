@@ -158,3 +158,63 @@ test('un échec entre deux étapes revient au lancement de l’agent', () => {
     ],
   )
 })
+
+test('un up de session confinée part du conteneur, sur l’image du projet', () => {
+  const { log, seen } = recorder()
+  const steps = upSteps(log, { image: false })
+  steps.log('Running the postCreateCommand from devcontainer.json...')
+  steps.finish()
+  assert.deepEqual(seen, ['> container created', '> lifecycle postCreateCommand', 'Running the postCreateCommand from devcontainer.json...'])
+})
+
+test('des services docker-compose ne disent pas leur image déjà là', () => {
+  const { log, seen } = recorder()
+  const steps = upSteps(log)
+  steps.log('Start: Run: docker compose -f a.yml up -d')
+  steps.finish()
+  assert.deepEqual(seen, ['> image', '> services', 'Start: Run: docker compose -f a.yml up -d'])
+})
+
+test('une étape reprise garde sa place dans le fil et cumule sa durée', () => {
+  const events: EnvironmentStepEvent[] = []
+  const time = clock()
+  let timings: unknown = null
+  const steps = new StartupSteps((event) => events.push(event), (seen) => (timings = seen), time.now)
+  const log = steps.log('session')
+  log.step!('container', 'created')
+  time.advance(1_000)
+  log.step!('services')
+  time.advance(5_000)
+  log.step!('container', 'created')
+  time.advance(2_000)
+  steps.ready()
+
+  assert.deepEqual(timings, [
+    { scope: 'session', step: 'container', detail: 'created', durationMs: 3_000, status: 'done' },
+    { scope: 'session', step: 'services', durationMs: 5_000, status: 'done' },
+  ])
+  let state = emptyChatState()
+  // Le journal date chaque événement de l'horloge du test, rejouée ici.
+  const dates = [1_000, 2_000, 2_000, 7_000, 7_000, 9_000]
+  events.forEach((event, index) => (state = applyEvent(state, index + 1, dates[index]!, event)))
+  const item = state.items[0] as StartupItem
+  assert.deepEqual(
+    item.steps.map((step) => [step.step, step.durationMs]),
+    [
+      ['container', 3_000],
+      ['services', 5_000],
+    ],
+  )
+})
+
+test('une étape révélée tard compte son temps depuis son vrai début', async () => {
+  const events: EnvironmentStepEvent[] = []
+  const time = clock()
+  const steps = new StartupSteps((event) => events.push(event), undefined, time.now, 5)
+  steps.log('project').step!('cli')
+  time.advance(3_000)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(events[0]?.durationMs, 3_000)
+  const state = applyEvent(emptyChatState(), 1, 50_000, events[0]!)
+  assert.equal((state.items[0] as StartupItem).steps[0]!.startedAt, 47_000)
+})

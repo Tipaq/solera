@@ -1498,7 +1498,9 @@ export function applyEvent(
         scope: event.scope,
         step: event.step,
         status: event.status,
-        startedAt: known?.startedAt ?? ts - (event.durationMs ?? 0),
+        // Le temps qu'elle a déjà pris le dit mieux que la date du premier événement : une
+        // étape reprise, ou révélée tard, n'a pas commencé à cette date-là.
+        startedAt: event.durationMs !== undefined ? ts - event.durationMs : (known?.startedAt ?? ts),
         ...((event.detail ?? known?.detail) !== undefined ? { detail: event.detail ?? known?.detail } : {}),
         ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         ...(event.status === 'running' && (event.line ?? known?.line) !== undefined ? { line: event.line ?? known?.line } : {}),

@@ -43,6 +43,8 @@ export class StartupSteps {
   private current: Running | null = null
   private readonly pending: EnvironmentStepEvent[] = []
   private readonly timings: StepTiming[] = []
+  /** Le temps déjà passé dans chaque étape close, par `scope:step` : y revenir la reprend. */
+  private readonly spent = new Map<string, number>()
   private visible = false
   private settled = false
   private lineShown = 0
@@ -67,23 +69,28 @@ export class StartupSteps {
     return log
   }
 
-  /** Entre dans une étape et clôt la précédente ; sur l'étape en cours, n'en change que le détail. */
+  /**
+   * Entre dans une étape et clôt la précédente ; sur l'étape en cours, n'en change que le
+   * détail. Une étape déjà close reprend où elle en était : une seule ligne, à sa place,
+   * et une durée qui s'ajoute.
+   */
   enter(scope: Scope, step: EnvironmentStep, detail?: string): void {
     if (this.settled) return
     const current = this.current
     if (current && current.scope === scope && current.step === step) {
       if (detail !== undefined && detail !== current.detail) {
         current.detail = detail
-        this.emit({ ...this.base(current), status: 'running' })
+        this.emit(this.running(current))
       }
       return
     }
     this.close('done')
-    this.current = { scope, step, ...(detail !== undefined ? { detail } : {}), startedAt: this.now(), output: [] }
+    const spent = this.spent.get(`${scope}:${step}`) ?? 0
+    this.current = { scope, step, ...(detail !== undefined ? { detail } : {}), startedAt: this.now() - spent, output: [] }
     // L'agent seul ne s'affiche jamais ; le CLI, s'il tarde (un téléchargement).
     if (step === 'cli') this.revealLater()
     else if (step !== 'agent') this.reveal()
-    this.emit({ ...this.base(this.current), status: 'running' })
+    this.emit(this.running(this.current))
   }
 
   /** Clôt l'étape en cours : ce qui suit, jusqu'à la prochaine, n'est plus elle. */
@@ -98,10 +105,14 @@ export class StartupSteps {
     this.finish('done')
   }
 
-  /** Le démarrage a échoué : l'étape en cours le dit, avec la raison. */
+  /**
+   * Le démarrage a échoué : l'étape en cours le dit, avec la raison. Les moteurs entrent
+   * dans leur première étape avant tout refus ; entre deux étapes, ce qui peut échouer
+   * prépare le lancement de l'agent (la place d'un runner, son contexte, son CLI) et
+   * l'échec lui revient.
+   */
   failed(message: string): void {
     if (this.settled) return
-    // Entre deux étapes, l'échec revient au lancement de l'agent, qui n'a pas eu lieu.
     if (!this.current && this.started) this.current = { scope: 'session', step: 'agent', startedAt: this.now(), output: [] }
     this.reveal()
     this.close('failed', message)
@@ -115,7 +126,7 @@ export class StartupSteps {
     if (current.output.length > OUTPUT_LINES) current.output.shift()
     if (!this.visible || this.now() - this.lineShown < LINE_INTERVAL_MS) return
     this.lineShown = this.now()
-    this.emit({ ...this.base(current), status: 'running', line: line.slice(0, 200) })
+    this.emit({ ...this.running(current), line: line.slice(0, 200) })
   }
 
   private finish(status: 'done' | 'failed'): void {
@@ -131,7 +142,12 @@ export class StartupSteps {
     this.current = null
     this.clearTimer()
     const durationMs = this.now() - current.startedAt
-    this.timings.push({ scope: current.scope, step: current.step, ...(current.detail !== undefined ? { detail: current.detail } : {}), durationMs, status })
+    const key = `${current.scope}:${current.step}`
+    const timing: StepTiming = { scope: current.scope, step: current.step, ...(current.detail !== undefined ? { detail: current.detail } : {}), durationMs, status }
+    const known = this.timings.findIndex((candidate) => `${candidate.scope}:${candidate.step}` === key)
+    if (known === -1) this.timings.push(timing)
+    else this.timings[known] = timing
+    this.spent.set(key, durationMs)
     this.emit({
       ...this.base(current),
       status,
@@ -149,6 +165,11 @@ export class StartupSteps {
       step: running.step,
       ...(running.detail !== undefined ? { detail: running.detail } : {}),
     }
+  }
+
+  /** L'étape en cours, avec le temps qu'elle a déjà pris : le fil en déduit son début. */
+  private running(current: Running): EnvironmentStepEvent {
+    return { ...this.base(current), status: 'running', durationMs: this.now() - current.startedAt }
   }
 
   private emit(event: EnvironmentStepEvent): void {
@@ -170,6 +191,11 @@ export class StartupSteps {
   private reveal(): void {
     if (this.visible || this.settled) return
     this.visible = true
-    for (const event of this.pending.splice(0)) this.append(event)
+    const current = this.current
+    for (const event of this.pending.splice(0)) {
+      // Écrit maintenant, l'événement de l'étape en cours dit le temps qu'elle a pris jusqu'ici.
+      const late = current && event.status === 'running' && event.scope === current.scope && event.step === current.step
+      this.append(late ? { ...event, durationMs: this.now() - current.startedAt } : event)
+    }
   }
 }
