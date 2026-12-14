@@ -27,6 +27,12 @@ interface GithubRelease {
   assets: Array<{ name: string; browser_download_url: string }>
 }
 
+export interface ReleaseAsset {
+  name: string
+  url: string
+  checksumsUrl: string | null
+}
+
 /**
  * Interroge l'API GitHub pour connaître la dernière version publiée.
  *
@@ -68,8 +74,11 @@ export class ReleaseChecker {
     }
   }
 
-  /** URL du tarball de la release `tag` pour la plateforme courante, si connue. */
-  findAsset(tag: string): string | null {
+  /**
+   * Tarball de la release `tag` pour la plateforme courante, si connue, avec l'URL du
+   * SHA256SUMS publié à côté — null pour les releases antérieures aux sommes (#404).
+   */
+  findAsset(tag: string): ReleaseAsset | null {
     const release = (this.releases ?? []).find(
       (r) => r.tag_name.replace(/^v/, '') === tag.replace(/^v/, ''),
     )
@@ -77,7 +86,13 @@ export class ReleaseChecker {
     const platform = process.platform === 'darwin' ? 'darwin' : 'linux'
     const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
     const asset = release.assets.find((a) => a.name.endsWith(`${platform}-${arch}.tar.gz`))
-    return asset?.browser_download_url ?? null
+    if (!asset) return null
+    const sums = release.assets.find((a) => a.name === 'SHA256SUMS')
+    return {
+      name: asset.name,
+      url: asset.browser_download_url,
+      checksumsUrl: sums?.browser_download_url ?? null,
+    }
   }
 
   private refresh(): Promise<void> {
