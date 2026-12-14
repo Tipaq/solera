@@ -1,12 +1,11 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
-import type { IPty } from 'node-pty'
 import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
-import { removeEmptyFile } from '../confined/confined.js'
+import { releasePlaceholders } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import type { ContainerProject } from '../project-containers.js'
+import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
@@ -146,11 +145,11 @@ export class EphemeralPod implements EnvironmentProvider {
     return this.opening
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     return this.ready().spawn(request)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     return this.ready().spawnPty(request)
   }
 
@@ -207,7 +206,7 @@ export class EphemeralPod implements EnvironmentProvider {
     const inner = this.inner
     this.inner = null
     if (inner) await this.launcher.remove(inner.podName)
-    for (const placeholder of this.spec.plan.placeholders) await removeEmptyFile(placeholder)
+    await releasePlaceholders(this.spec.plan.placeholders)
   }
 
   /** Le nom du pod, une fois démarré : Services y lit sa mémoire. */

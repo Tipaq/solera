@@ -1,12 +1,12 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer, type AddressInfo } from 'node:net'
-import { posix, win32 } from 'node:path'
-import { spawn as spawnPty, type IPty } from 'node-pty'
+import { posix } from 'node:path'
+import { spawn as spawnPty } from 'node-pty'
 import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { childProcess, ptyProcess, type Process, type PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import { reapScript } from '../reap.js'
-import { containerPathOf, hostPathOf } from './paths.js'
 import { findRelay, relaySocket } from './ports.js'
 
 /** Le dev container d'un projet, une fois démarré : ce qu'il faut pour y lancer un processus. */
@@ -64,7 +64,7 @@ const HOST_ONLY = new Set([
 const KILL_AFTER_S = 3
 
 /** Les shells de l'hôte qu'un terminal ou une action demande : remplacés par celui du conteneur. */
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'pwsh', 'powershell'])
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh'])
 
 /**
  * Le dev container d'un projet, non confiné (ADR 0001, #140) : le CLI entier et les
@@ -86,15 +86,13 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
     private readonly container: RunningContainer,
     private readonly docker: string,
     private readonly host: NodeJS.ProcessEnv = process.env,
-    /** Le système de l'hôte : sous Windows, ses chemins se traduisent (#151). */
-    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   get containerId(): string {
     return this.container.id
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     const { args, env, pidFile } = this.dockerExec(request, false)
     const child = spawnProcess(this.docker, args, {
       env,
@@ -104,10 +102,10 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
     })
     // Tuer le client `docker exec` ne tue pas ce qu'il a lancé dans le conteneur.
     child.once('exit', () => this.reap(pidFile, this.command(request.command)))
-    return child
+    return childProcess(child)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     const { args, env, pidFile } = this.dockerExec(request, true)
     const pty = spawnPty(this.docker, args, {
       name: request.name,
@@ -116,13 +114,7 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
       env: env as Record<string, string>,
     })
     pty.onExit(() => this.reap(pidFile, this.command(request.command)))
-    const signal = request.signal
-    if (signal) {
-      const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
-    }
-    return pty
+    return ptyProcess(pty, request.signal)
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
@@ -148,26 +140,18 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
   }
 
   /**
-   * Avec les montages de Solera, les dossiers de travail sont au chemin que
-   * `containerPathOf` leur donne : le même que sur l'hôte, sauf sous Windows natif
-   * (`/mnt/c/…`). Sans eux, seul le dossier du projet existe, là où le
-   * `devcontainer.json` le monte.
+   * Avec les montages de Solera, les dossiers de travail sont au même chemin que sur
+   * l'hôte. Sans eux, seul le dossier du projet existe, là où le `devcontainer.json` le
+   * monte.
    */
   pathInside(hostPath: string): string {
-    if (this.container.solerasMounts) return containerPathOf(hostPath, this.platform) ?? hostPath
-    const path = this.platform === 'win32' ? win32 : posix
-    const relative = path.relative(this.container.workspace, hostPath)
-    if (relative.startsWith('..') || path.isAbsolute(relative)) return hostPath
-    return posix.join(this.container.remoteWorkspaceFolder, ...relative.split(path.sep))
+    if (this.container.solerasMounts) return hostPath
+    return moved(hostPath, this.container.workspace, this.container.remoteWorkspaceFolder)
   }
 
   pathOutside(insidePath: string): string {
-    if (!posix.isAbsolute(insidePath)) return insidePath
-    if (this.container.solerasMounts) return hostPathOf(insidePath, this.platform) ?? insidePath
-    const relative = posix.relative(this.container.remoteWorkspaceFolder, insidePath)
-    if (relative.startsWith('..') || posix.isAbsolute(relative)) return insidePath
-    const path = this.platform === 'win32' ? win32 : posix
-    return path.join(this.container.workspace, ...relative.split('/'))
+    if (!posix.isAbsolute(insidePath) || this.container.solerasMounts) return insidePath
+    return moved(insidePath, this.container.remoteWorkspaceFolder, this.container.workspace)
   }
 
   /** La boucle locale de l'hôte devient l'hôte vu du conteneur. */
@@ -321,21 +305,16 @@ export function containerCommandLine(
   container: Pick<RunningContainer, 'loginShell' | 'agents'>,
 ): string[] {
   const command = containerCommand(request.command, container)
-  const args = command === request.command ? request.args : shellArgs(request.command, request.args)
   // Un terminal vide : le shell de connexion, qui charge le profil du conteneur.
-  if (command === container.loginShell && args.length === 0 && tty) return [command, '-l']
-  return [command, ...args]
+  if (command === container.loginShell && request.args.length === 0 && tty) return [command, '-l']
+  return [command, ...request.args]
 }
 
-/**
- * Les arguments d'un shell de l'hôte, pour le shell POSIX du conteneur qui le remplace.
- * Seuls ceux de PowerShell, le shell d'un terminal sous Windows natif, sont à traduire :
- * `-NoLogo` n'a pas d'équivalent, `-Command` devient `-lc` (#151).
- */
-export function shellArgs(hostShell: string, args: string[]): string[] {
-  const name = binaryName(hostShell).toLowerCase()
-  if (name !== 'pwsh' && name !== 'powershell') return args
-  return args.filter((arg) => arg.toLowerCase() !== '-nologo').map((arg) => (arg.toLowerCase() === '-command' ? '-lc' : arg))
+/** Un chemin sous `from`, rendu sous `to` ; tel quel hors de `from`. */
+function moved(path: string, from: string, to: string): string {
+  const relative = posix.relative(from, path)
+  if (relative.startsWith('..') || posix.isAbsolute(relative)) return path
+  return posix.join(to, relative)
 }
 
 /** `claude`, `/usr/bin/zsh`, `C:\…\codex.cmd` → `claude`, `zsh`, `codex`. */

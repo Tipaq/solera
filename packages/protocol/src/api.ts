@@ -11,7 +11,7 @@ import { mcpServerNameSchema, mcpTransportSchema, type McpServer } from './mcp.j
 import { projectInstructionsModeSchema, type InstructionsMode } from './instructions.js'
 import { configLayerPatchSchema, type ConfigLayer, type ConfigOverrides } from './config-layers.js'
 import { MAX_SKILLS_PER_MESSAGE } from './skills.js'
-import { confinedServicesSchema, executionEnvironmentSchema, POD_MEMORY_MIN, AGENT_SECRET_NAME, AGENT_SECRETS_MAX, type ExecutionEnvironment } from './environments.js'
+import { confinedServicesSchema, executionEnvironmentSchema, POD_MEMORY_MIN, AGENT_SECRET_NAME, AGENT_SECRETS_MAX, type EngineResolutionDto, type ExecutionEnvironment } from './environments.js'
 
 export const conversationStatusSchema = z.enum([
   'idle',
@@ -644,6 +644,11 @@ export interface ConversationDto {
   agent: AgentKind
   /** Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). */
   environment: ExecutionEnvironment
+  /**
+   * Le moteur qui l'a lancée la dernière fois, et ce qu'il garantit (D3) ; null pour un
+   * fil d'avant le résolveur, tant qu'il n'a pas redémarré.
+   */
+  engine: EngineResolutionDto | null
   /** Conversation d'origine si celle-ci est une branche. Null sinon. */
   forkedFromId: string | null
   /** Conversation que celle-ci continue dans un autre CLI. Null sinon. */

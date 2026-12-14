@@ -185,29 +185,6 @@ test("share_artifact : mêmes refus, et le fichier livré sans passer par une ro
   assert.equal(await readFile(h.artifacts.pathOf(row!.sha256), 'utf8'), '%PDF-1.4 rapport')
 })
 
-test("chemins montés (#153) : le serveur lit sur l'hôte le fichier que la session nomme", async (t) => {
-  const h = await harness(t)
-  h.conversation('author')
-  const mounted = h.session(sessionScope({ projectId: 'project', conversationId: 'author', mountedDrives: true }))
-  const plain = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-
-  // Sous Linux, `C:\Users\me\logo.png` résolu depuis le dossier courant est ce nom de
-  // fichier-là : le lire, c'est avoir lu le chemin de l'hôte et non celui du conteneur.
-  const cwd = process.cwd()
-  process.chdir(h.dir)
-  t.after(() => process.chdir(cwd))
-  await writeFile(join(h.dir, 'C:\\Users\\me\\logo.png'), PNG)
-
-  assert.match((await mounted.served.call('set_project_image', { path: '/mnt/c/Users/me/logo.png' })).text, /Image du projet mise à jour/)
-  assert.equal(h.db.select().from(projectImages).get()?.mimeType, 'image/png')
-  // Sans le drapeau, `/mnt/c/…` est lu tel quel, et n'existe pas.
-  assert.match((await plain.served.call('set_project_image', { path: '/mnt/c/Users/me/logo.png' })).text, /Lecture de \/mnt\/c\/Users\/me\/logo\.png impossible/)
-
-  await writeFile(join(h.dir, 'C:\\Users\\me\\rapport.pdf'), '%PDF')
-  const shared = await mounted.served.call('share_artifact', { path: '/mnt/c/Users/me/rapport.pdf' })
-  assert.equal(shared.isError, false, shared.text)
-})
-
 test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) => {
   const h = await harness(t)
   h.conversation('author')

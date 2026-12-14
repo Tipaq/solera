@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { z } from 'zod4'
 import { MAX_MEMORY_FILE_CHARS, MEMORY_INDEX_FILE, memoryFileSchema } from '@solera/protocol'
 import { globalVariant } from '../mcp/global.js'
-import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, toolText, type McpCaller, type McpToolContext } from '../mcp/tools.js'
 import { deleteMemoryFile, indexMemoryNote, projectMemoryDir, writeMemoryFile } from './store.js'
 
@@ -74,13 +73,12 @@ export const readMemoryTool = defineTool({
       if (content === null) return toolText(`Aucune note « ${file} ». read_memory sans \`file\` les liste.`, true)
       return toolText(content)
     }
-    const seen = sessionPaths(ctx.caller).seen(dir)
     const files = await memoryFiles(dir)
-    if (files.length === 0) return toolText(`Mémoire vide (${seen}).`)
+    if (files.length === 0) return toolText(`Mémoire vide (${dir}).`)
     const index = await readNote(dir, MEMORY_INDEX_FILE)
     return toolText(
       [
-        `Mémoire ${memoryLabel(ctx)}, dans ${seen} :`,
+        `Mémoire ${memoryLabel(ctx)}, dans ${dir} :`,
         index ? `${MEMORY_INDEX_FILE} :\n\n${index.trim()}` : `Pas de ${MEMORY_INDEX_FILE}.`,
         `Notes : ${files.filter((candidate) => candidate !== MEMORY_INDEX_FILE).join(', ') || 'aucune'}.`,
       ].join('\n\n'),

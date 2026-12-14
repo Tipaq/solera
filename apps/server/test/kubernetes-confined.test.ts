@@ -46,7 +46,13 @@ test("le pod confiné monte son worktree, et git en liste blanche, chaque dossie
     ['container-agents', AGENTS_MOUNT, 'ro'],
     ['worktrees/p1/tree', v.tree, 'rw'],
     ['worktrees/p1/tree/.git', join(v.tree, '.git'), 'ro'],
-  ])
+    // Ce que l'hôte exécutera plus tard, posé vide pour être monté.
+    ...['.claude', '.devcontainer', '.devcontainer.json', '.gitmodules', '.idea', '.mcp.json', '.vscode'].map((name) => [
+      `worktrees/p1/tree/${name}`,
+      join(v.tree, name),
+      'ro',
+    ]),
+  ].sort())
   assert.deepEqual(mounts.workspace.map(at).sort(), [
     ['shop/.git', join(v.repo, '.git'), 'ro'],
     ['shop/.git/logs', join(v.repo, '.git', 'logs'), 'rw'],

@@ -227,22 +227,12 @@ export async function addWorktree(
 }
 
 /**
- * La raison du verrou que Solera pose sur un worktree dont il a réécrit les liens pour un
- * dev container (#155) : elle le distingue de celui d'une personne.
+ * La raison du verrou que Solera posait sur un worktree dont il avait réécrit les liens
+ * pour un dev container sous Windows natif (#155, retiré par #407) : elle le distingue de
+ * celui d'une personne. Plus rien ne le pose, mais des données venues d'une telle
+ * installation le portent encore, et le retrait d'un worktree le lève toujours.
  */
 export const SOLERA_WORKTREE_LOCK = 'Solera: git links rewritten for a dev container, where git may take this worktree for stale'
-
-/**
- * Verrouille un worktree pour Solera, s'il ne l'est pas déjà : le fichier `locked` de son
- * dossier d'administration, qu'écrirait `git worktree lock`. Un verrou existant reste.
- */
-export async function lockWorktreeForSolera(adminDir: string): Promise<void> {
-  try {
-    await writeFile(join(adminDir, 'locked'), `${SOLERA_WORKTREE_LOCK}\n`, { flag: 'wx' })
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-  }
-}
 
 /**
  * Effacer un arbre, c'est effacer ses `node_modules` : des dizaines de milliers de
@@ -318,6 +308,9 @@ export async function finishInterruptedRemovals(repo: string): Promise<string[]>
 
 async function finishRemoval(repo: string, path: string): Promise<void> {
   await rm(path, { recursive: true, force: true })
+  // Un git déclaré tué au délai a pu aller au bout, entrée comprise : la sortie arrive
+  // après le délai, ou le signal après l'effacement (#719). Rien à retirer alors.
+  if (!(await worktreeAdminDir(repo, path))) return
   // Le dossier parti, git retire l'entrée sans rien avoir à effacer. Deux `--force` :
   // le verrou de Solera, reposé par un dev container, ne doit pas la retenir.
   await git(repo, ['worktree', 'remove', '--force', '--force', path])
@@ -336,8 +329,8 @@ export async function worktreeAdminDir(repo: string, path: string): Promise<stri
 
 /**
  * Les arbres du dépôt et leur dossier d'administration, lus par le fichier `gitdir` de
- * chacun : il se lit encore quand l'arbre a perdu son `.git`. Relatif dans un dev
- * container (#155), d'où le `resolve` depuis le dossier d'administration.
+ * chacun : il se lit encore quand l'arbre a perdu son `.git`. Il peut être relatif
+ * (`git worktree add --relative-paths`), d'où le `resolve` depuis le dossier d'administration.
  */
 async function worktreeAdminDirs(repo: string): Promise<{ path: string; admin: string }[]> {
   const common = resolve(repo, (await git(repo, ['rev-parse', '--git-common-dir'])).trim())

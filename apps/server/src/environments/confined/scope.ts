@@ -3,10 +3,11 @@ import { dirname, join } from 'node:path'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type AgentKind } from '@solera/protocol'
 import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../../agents/claude/transcript.js'
 import { gitIdentityEnv } from '../../git/exec.js'
-import { containerPathOf } from '../devcontainer/paths.js'
+import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
+import { assertNoRunLaterLink } from './run-later.js'
 
 /**
  * Ce que git reçoit dans le bac à sable : l'identité de l'utilisateur, et pas
@@ -62,7 +63,6 @@ function withoutKeys(env: Record<string, string>, taken: Record<string, string>)
 /** Ce que Claude lit de l'utilisateur dans `~/.claude`, sans connexion ni secret. */
 const CLAUDE_USER_FILES = ['CLAUDE.md', 'skills', 'agents', 'commands', 'output-styles']
 
-const AGENT_NAMES: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok', opencode: 'OpenCode' }
 
 function refuse(code: string, agent: AgentKind, message: string): never {
   throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
@@ -83,6 +83,7 @@ function refuse(code: string, agent: AgentKind, message: string): never {
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
   assertConfinable(input.cwd)
+  for (const dir of [input.cwd, ...input.workTrees]) assertNoRunLaterLink(dir)
   const writable = [...(input.memoryDir ? [input.memoryDir] : []), ...(input.prototypesDir ? [input.prototypesDir] : [])]
   // Pas les pièces jointes : leur dossier mêle tous les projets (voir `shareAttachments`).
   const readable = [...input.skillRoots]
@@ -98,10 +99,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     const configDir = dirname(dirname(transcripts))
     mkdirSync(transcripts, { recursive: true })
     writable.push(transcripts)
-    // Au nom du cwd que le CLI voit : sous Windows natif, le conteneur dit `/mnt/c/…`
-    // quand le dossier de l'hôte porte `C:\…` (#154). Ailleurs, c'est le même.
-    const seen = transcriptFolderName(containerPathOf(input.cwd) ?? input.cwd)
-    homeLinks.push({ path: join('.claude', 'projects', seen), target: transcripts })
+    homeLinks.push({ path: join('.claude', 'projects', transcriptFolderName(input.cwd)), target: transcripts })
     for (const name of CLAUDE_USER_FILES) {
       const path = join(configDir, name)
       if (!existsSync(path)) continue

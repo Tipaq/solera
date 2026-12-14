@@ -1,9 +1,9 @@
 import { readFile, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod4'
 import { MAX_PROJECT_IMAGE_BYTES } from '@solera/protocol'
 import { globalCaller, visibleProjects } from '../mcp/global.js'
-import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, projectSession, toolText } from '../mcp/tools.js'
 import { WORKING_SQL } from '../sessions/activity-text.js'
 import { ago, errorMessage } from '../text.js'
@@ -38,14 +38,13 @@ export const setProjectImageTool = defineTool({
     const path = args.path.trim()
     if (!path) return toolText('Le paramètre `path` est requis.', true)
 
-    const paths = sessionPaths(caller)
-    const file = paths.onHost(path)
+    const file = resolve(path)
     let data: Buffer
     try {
       // La taille avant la lecture : un chemin qui désigne par erreur une vidéo ou une
       // archive ne doit pas passer par la mémoire pour être refusé.
       const info = await stat(file)
-      if (!info.isFile()) return toolText(`${paths.seen(file)} n'est pas un fichier.`, true)
+      if (!info.isFile()) return toolText(`${file} n'est pas un fichier.`, true)
       if (info.size > MAX_PROJECT_IMAGE_BYTES) {
         return toolText(
           `Image trop lourde (${Math.round(info.size / 1024)} Ko, ${MAX_PROJECT_IMAGE_BYTES / 1024} Ko au plus). Elle s'affiche en quelques dizaines de pixels : réduis-la à 256 pixels de côté et recommence.`,
@@ -54,12 +53,12 @@ export const setProjectImageTool = defineTool({
       }
       data = await readFile(file)
     } catch (err) {
-      return toolText(`Lecture de ${paths.seen(file)} impossible : ${errorMessage(err)}`, true)
+      return toolText(`Lecture de ${file} impossible : ${errorMessage(err)}`, true)
     }
 
     const mimeType = sniffProjectImage(data)
     if (!mimeType) {
-      return toolText(`${paths.seen(file)} n'est pas une image reconnue. Formats acceptés : PNG, JPEG, GIF, WebP, SVG.`, true)
+      return toolText(`${file} n'est pas une image reconnue. Formats acceptés : PNG, JPEG, GIF, WebP, SVG.`, true)
     }
 
     const provisional = args.provisional === true

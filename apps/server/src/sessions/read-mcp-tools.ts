@@ -5,7 +5,6 @@ import { sessionReference } from '@solera/protocol'
 import { gitResult } from '../git/exec.js'
 import { allowedProjectIds } from '../http/v1/access.js'
 import { globalCaller, globalVariant, visibleProjects } from '../mcp/global.js'
-import { sessionPaths } from '../mcp/paths.js'
 import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
 import { ago } from '../text.js'
 import { describeActivity, isWorking, WORKING_SQL, type Activity } from './activity-text.js'
@@ -247,9 +246,9 @@ const ACTION_LABELS: Record<string, string> = { created: 'créé', modified: 'mo
  * passer. Sur un chemin, une ligne par session qui y a touché ; sans chemin, une par
  * session, avec ses fichiers.
  */
-function renderFileEdits(rows: EditRow[], path: string | null, withinMinutes: number, older: number | null, seen: (path: string) => string) {
+function renderFileEdits(rows: EditRow[], path: string | null, withinMinutes: number, older: number | null) {
   if (rows.length === 0) {
-    const scope = path ? `n'a touché à « ${seen(path)} »` : `n'a modifié de fichier`
+    const scope = path ? `n'a touché à « ${path} »` : `n'a modifié de fichier`
     const head = `Aucune autre session de cet arbre de travail ${scope} dans les ${withinMinutes} dernières minutes.`
     return older === null
       ? `${head} Rien de plus ancien non plus.`
@@ -260,21 +259,21 @@ function renderFileEdits(rows: EditRow[], path: string | null, withinMinutes: nu
     busy.length > 0
       ? `Attention, ${busy.length} de ces sessions travaillent encore : attendre peut valoir mieux qu'annuler leurs modifications.`
       : 'Aucune de ces sessions ne travaille plus : leurs modifications sont figées.'
-  const lines = path ? renderByFile(rows, seen) : renderBySession(rows, seen)
+  const lines = path ? renderByFile(rows) : renderBySession(rows)
   const capped = rows.length >= EDIT_ROW_LIMIT ? `\n\n[Liste plafonnée à ${EDIT_ROW_LIMIT} couples session-fichier : il peut en manquer.]` : ''
   return `${lead}\n\n${lines.join('\n')}${capped}`
 }
 
 const whereOf = (row: { worktree: string | null }) => (row.worktree ? `worktree ${row.worktree}` : 'racine du projet')
 
-function renderByFile(rows: EditRow[], seen: (path: string) => string) {
+function renderByFile(rows: EditRow[]) {
   return rows.map((row) => {
     const times = row.edits > 1 ? ` (${row.edits} fois)` : ''
-    return `- ${seen(row.path)} | ${ACTION_LABELS[row.action] ?? row.action}${times} | ${ago(row.ts)}\n  par ${row.id} (${row.agent}, ${describeActivity(row)}, ${whereOf(row)})\n  ${row.title}`
+    return `- ${row.path} | ${ACTION_LABELS[row.action] ?? row.action}${times} | ${ago(row.ts)}\n  par ${row.id} (${row.agent}, ${describeActivity(row)}, ${whereOf(row)})\n  ${row.title}`
   })
 }
 
-function renderBySession(rows: EditRow[], seen: (path: string) => string) {
+function renderBySession(rows: EditRow[]) {
   const sessions = new Map<string, { head: EditRow; files: EditRow[] }>()
   for (const row of rows) {
     const found = sessions.get(row.id)
@@ -284,7 +283,7 @@ function renderBySession(rows: EditRow[], seen: (path: string) => string) {
   return [...sessions.values()].map(({ head, files }) => {
     // Par nombre d'éditions : le fichier le plus remué est celui où une collision est la plus probable.
     const sorted = [...files].sort((a, b) => b.edits - a.edits)
-    const shown = sorted.slice(0, FILES_PER_SESSION).map((file) => `${seen(file.path)}${file.edits > 1 ? ` (${file.edits}×)` : ''}`)
+    const shown = sorted.slice(0, FILES_PER_SESSION).map((file) => `${file.path}${file.edits > 1 ? ` (${file.edits}×)` : ''}`)
     const rest = sorted.length - shown.length
     const tail = rest > 0 ? `, et ${rest} autre(s)` : ''
     return `- ${head.id} (${head.agent}, ${describeActivity(head)}, ${whereOf(head)}), ${ago(head.ts)}\n  ${head.title}\n  ${files.length} fichier(s) : ${shown.join(', ')}${tail}`
@@ -311,18 +310,14 @@ export const findFileEditsTool = defineTool({
   handler: (args, ctx) => {
     const scope = projectScope(ctx)
     const { db } = ctx.app
-    // Le journal garde les chemins tels que l'hôte les lit ; un chemin relatif ne se traduit pas.
-    const mounted = ctx.caller.kind === 'session' && ctx.caller.grant.scope.mountedDrives
-    const paths = sessionPaths(ctx.caller)
-    const asked = args.path?.trim() ? args.path.trim() : null
-    const path = asked && mounted && asked.startsWith('/mnt/') ? paths.onHost(asked) : asked
+    const path = args.path?.trim() ? args.path.trim() : null
     const withinMinutes = window(args.within_minutes, EDIT_MINUTES)
     const exact = path ? path.replace(/^\.\//, '') : null
     let rows = queryEdits(db, scope, { path: exact, byName: false, withinMinutes })
     // Repli et non cumul : tant qu'un chemin exact répond, un homonyme ailleurs n'est que du bruit.
     if (rows.length === 0 && exact) rows = queryEdits(db, scope, { path: exact.split('/').pop()!, byName: true, withinMinutes })
     const older = rows.length === 0 ? oldestOutsideWindow(db, scope, { path: exact, byName: false, withinMinutes }) : null
-    return toolText(renderFileEdits(rows, path, withinMinutes, older, paths.seen))
+    return toolText(renderFileEdits(rows, path, withinMinutes, older))
   },
 })
 
