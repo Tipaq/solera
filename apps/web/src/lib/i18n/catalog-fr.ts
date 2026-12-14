@@ -4042,6 +4042,7 @@ export const fr: Catalog = {
   'environment.detail.present': "déjà là",
   'environment.detail.created': "créé",
   'environment.detail.reused': "repris",
+  'environment.detail.cached': "en cache",
   'environment.scope.session': "de la session",
   'environment.status.running': "En cours",
   'environment.status.done': "Terminée",

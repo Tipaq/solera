@@ -13,6 +13,7 @@ const DETAILS: Record<string, MessageKey> = {
   present: 'environment.detail.present',
   created: 'environment.detail.created',
   reused: 'environment.detail.reused',
+  cached: 'environment.detail.cached',
 }
 
 /**

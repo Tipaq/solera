@@ -4046,6 +4046,7 @@ export const en = {
   'environment.detail.present': "already there",
   'environment.detail.created': "created",
   'environment.detail.reused': "reused",
+  'environment.detail.cached': "cached",
   'environment.scope.session': "this session's",
   'environment.status.running': "In progress",
   'environment.status.done': "Done",

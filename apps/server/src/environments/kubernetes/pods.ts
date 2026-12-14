@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
@@ -28,6 +30,16 @@ import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type Ephemeral
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { IdleStops, idleMinutesOf } from '../idle.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
+import {
+  creationFingerprint,
+  CreationStamps,
+  lifecycleCommandsOf,
+  packageCacheEnv,
+  runLifecycleCommand,
+  type LifecycleCommand,
+  type LifecycleCommands,
+  type LifecycleRunner,
+} from './lifecycle.js'
 import {
   bytesOfQuantity,
   CONFINED_LABEL,
@@ -178,6 +190,8 @@ export interface PodObject {
 export interface ContainerStatus {
   name?: string
   ready?: boolean
+  /** L'image que le conteneur fait tourner, par son digest : `registre/nom@sha256:…`. */
+  imageID?: string
   state?: {
     waiting?: { reason?: string; message?: string }
     running?: { startedAt?: string }
@@ -196,6 +210,20 @@ const USAGE_SCRIPT = [
 
 /** Le délai laissé au premier démarrage, tirage de l'image compris. */
 const START_TIMEOUT_MS = 10 * 60 * 1000
+
+/** Ce qu'une commande de cycle de vie du `devcontainer.json` peut durer (#742) : une installation des dépendances à froid. */
+const LIFECYCLE_TIMEOUT_MS = 30 * 60 * 1000
+
+/**
+ * Le cache des commandes de cycle de vie d'un projet (#742), dans le dossier de ses
+ * services (`service-data/<projet>`), que l'admission du cluster laisse monter : son
+ * point initial l'écarte des volumes nommés de compose, qui commencent par une lettre ou
+ * un chiffre. `packages` est monté dans le pod ; `stamps` reste à Solera.
+ */
+const LIFECYCLE_CACHE = '.devcontainer-cache'
+
+/** Le fichier du pod qui dit que son `postStartCommand` a tourné : il disparaît avec le conteneur. */
+const POST_START_MARKER = '/tmp/solera-post-start'
 
 /**
  * La copie des services d'une session confinée (#380) : le temps qu'un service doit
@@ -229,6 +257,10 @@ export class PodEnvironments implements ProjectContainers {
   private readonly startups = new ProjectStartups<RunningPod>()
   /** Les homes de CLI que le pod d'un projet monte, par utilisateur. */
   private readonly homes = new Map<string, Set<string>>()
+  /** Ce que les commandes de création d'un worktree lisent du pod démarré de chaque projet (#742). */
+  private readonly lifecycles = new Map<string, { configuration: unknown; image: string; commands: LifecycleCommands }>()
+  /** Les commandes de création en cours, par worktree : deux sessions qui s'y ouvrent ensemble les attendent une fois. */
+  private readonly creations = new Map<string, Promise<void>>()
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
   /** Les passerelles de jetons des pods de session, servies par le port des agents (D12, #737). */
@@ -365,6 +397,7 @@ export class PodEnvironments implements ProjectContainers {
         'The pod of this project was started before your first session in it, and does not mount your Claude folder: restart it from Services.',
       )
     }
+    await this.create(project.id, pod, need.cwd, need.onLog ?? silentLog)
     if (need.agent) {
       enterStep(need.onLog ?? silentLog, 'cli')
       const target = await this.target(pod)
@@ -597,6 +630,8 @@ export class PodEnvironments implements ProjectContainers {
       this.forget(project.id)
       this.idle.touch(project.id)
       await this.delete(this.podName(project.id))
+      // Reconstruire repart sans cache : les commandes de création se rejouent partout.
+      if (project.id !== THREADS_POD_PROJECT) await rm(this.lifecycleCacheDir(project.id), { recursive: true, force: true })
       return this.start(project, silentLog, undefined)
     })
   }
@@ -610,11 +645,17 @@ export class PodEnvironments implements ProjectContainers {
     return join(this.paths.data, SERVICE_DATA_ROOT, projectId)
   }
 
-  /** Les services du pod du projet ont-ils écrit dans leurs volumes ? Des dossiers vides n'en sont pas. */
+  /** Le cache des commandes de cycle de vie du projet (#742) : il part avec les données de ses services. */
+  private lifecycleCacheDir(projectId: string): string {
+    return join(this.serviceDataDir(projectId), LIFECYCLE_CACHE)
+  }
+
+  /** Les services du pod du projet ont-ils écrit dans leurs volumes ? Des dossiers vides n'en sont pas, ni le cache des commandes. */
   hasServiceData(projectId: string): boolean {
     try {
       const root = this.serviceDataDir(projectId)
       return readdirSync(root).some((volume) => {
+        if (volume === LIFECYCLE_CACHE) return false
         try {
           return readdirSync(join(root, volume)).length > 0
         } catch {
@@ -656,6 +697,7 @@ export class PodEnvironments implements ProjectContainers {
   forget(projectId: string): void {
     this.previews?.unwatch(projectId)
     this.startups.forget(projectId)
+    this.lifecycles.delete(projectId)
   }
 
   /** La fin de la sortie du conteneur. */
@@ -756,7 +798,12 @@ export class PodEnvironments implements ProjectContainers {
         namespace: this.namespace,
         projectId: project.id,
         instance: this.instance,
-        devcontainer,
+        // Les caches des gestionnaires de paquets vont au cache du projet ; ce que le
+        // `devcontainer.json` pose prévaut.
+        devcontainer:
+          project.id === THREADS_POD_PROJECT
+            ? devcontainer
+            : { ...devcontainer, containerEnv: { ...packageCacheEnv(join(this.lifecycleCacheDir(project.id), 'packages')), ...devcontainer.containerEnv } },
         workspace: { claim: this.settings.workspaceClaim, mounts: project.id === THREADS_POD_PROJECT ? [] : [this.workspaceMount(project)] },
         data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
         memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
@@ -812,6 +859,9 @@ export class PodEnvironments implements ProjectContainers {
       soleraUrl: this.settings.soleraUrl,
     }
     await this.probe(pod, devcontainer, log)
+    const commands = lifecycleCommandsOf(configuration)
+    this.lifecycles.set(project.id, { configuration, image: devStatus(ready)?.imageID || devcontainer.image, commands })
+    await this.postStart(pod, commands.postStart, log)
     if (this.previews && uid) {
       // Vite refuse un nom d'hôte qu'il ne connaît pas : celui du tailnet en est un.
       pod.env[VITE_ALLOWED_HOSTS] ??= '.ts.net'
@@ -1111,6 +1161,69 @@ export class PodEnvironments implements ProjectContainers {
     return late
   }
 
+  /**
+   * Le `postStartCommand` du pod, une fois par conteneur (#742) : un serveur redémarré
+   * qui retrouve le pod ne le rejoue pas. En échec, le démarrage échoue, et le suivant
+   * le retente.
+   */
+  private async postStart(pod: RunningPod, command: LifecycleCommand | null, log: StartupLog): Promise<void> {
+    if (!command) return
+    const environment = new PodEnvironment(pod, this.api)
+    const marker = (script: string) => environment.exec({ command: '/bin/sh', args: ['-c', script, POST_START_MARKER], cwd: '/', timeoutMs: 30_000 })
+    if ((await marker('test -e "$0"')).code === 0) return
+    enterStep(log, 'lifecycle', 'postStartCommand')
+    await runLifecycleCommand('postStartCommand', command, pod.workspace, this.lifecycleRunner(pod), log)
+    await marker(': >"$0"')
+  }
+
+  /**
+   * Les commandes de création du `devcontainer.json` dans le worktree d'une session
+   * (#742), si leurs entrées ont changé depuis leur dernier passage réussi : le
+   * `devcontainer.json`, l'image et les fichiers de verrouillage. Une commande en échec
+   * refuse la session, comme `devcontainer up`, et se rejoue à la suivante.
+   */
+  private create(projectId: string, pod: RunningPod, cwd: string, log: StartupLog): Promise<void> {
+    const lifecycle = this.lifecycles.get(projectId)
+    if (projectId === THREADS_POD_PROJECT || !lifecycle || lifecycle.commands.creation.length === 0) return Promise.resolve()
+    const running = this.creations.get(cwd)
+    if (running) {
+      enterStep(log, 'lifecycle')
+      return running
+    }
+    const creation = (async () => {
+      const fingerprint = creationFingerprint(lifecycle.configuration, lifecycle.image, cwd)
+      const stamps = new CreationStamps(join(this.lifecycleCacheDir(projectId), 'stamps'))
+      if (stamps.done(cwd, fingerprint)) {
+        enterStep(log, 'lifecycle', 'cached')
+        return
+      }
+      const run = this.lifecycleRunner(pod)
+      for (const { name, command } of lifecycle.commands.creation) {
+        enterStep(log, 'lifecycle', name)
+        await runLifecycleCommand(name, command, cwd, run, log)
+      }
+      stamps.record(cwd, fingerprint)
+    })().finally(() => this.creations.delete(cwd))
+    this.creations.set(cwd, creation)
+    return creation
+  }
+
+  /** Lance une commande de cycle de vie dans le pod, avec l'environnement de l'utilisateur, sa sortie ligne à ligne. */
+  private lifecycleRunner(pod: RunningPod): LifecycleRunner {
+    const environment = new PodEnvironment(pod, this.api)
+    return async (argv, cwd, onLine) => {
+      const child = environment.spawn({ command: argv[0]!, args: argv.slice(1), cwd, signal: AbortSignal.timeout(LIFECYCLE_TIMEOUT_MS) })
+      child.stdin.end()
+      const read = (stream: NodeJS.ReadableStream) => {
+        const lines = createInterface({ input: stream, crlfDelay: Infinity })
+        lines.on('line', onLine)
+        return once(lines, 'close')
+      }
+      const [exit] = await Promise.all([child.exit, read(child.stdout), read(child.stderr)])
+      return exit.code
+    }
+  }
+
   /** Le shell de l'utilisateur, son environnement de connexion, et `remoteEnv` résolu dessus. */
   private async probe(pod: RunningPod, devcontainer: PodDevcontainer, log: StartupLog): Promise<void> {
     const bare = new PodEnvironment(pod, this.api)
@@ -1169,7 +1282,7 @@ export class PodEnvironments implements ProjectContainers {
     const writable =
       project.id === THREADS_POD_PROJECT
         ? [this.paths.threads, join(this.paths.memory, 'threads')]
-        : [join(this.paths.worktrees, project.id), join(this.paths.memory, 'projects', project.id)]
+        : [join(this.paths.worktrees, project.id), join(this.paths.memory, 'projects', project.id), join(this.lifecycleCacheDir(project.id), 'packages')]
     const accounts = homes.map((userId) => join(this.paths.containerHomes, userId))
     const readOnly = [this.paths.attachments, this.paths.skillLibrary]
     for (const dir of [...writable, ...readOnly, this.agents.root]) await mkdir(dir, { recursive: true })
