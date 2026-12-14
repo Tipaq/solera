@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import { max } from 'drizzle-orm'
 import { projects, type ProjectRow } from '@solera/db'
-import { HOST_ENVIRONMENT, type CreateProjectBody, type ProjectInstructionsMode } from '@solera/protocol'
+import { MACHINE_ENVIRONMENT, type CreateProjectBody, type ProjectInstructionsMode } from '@solera/protocol'
 import { environmentColumns } from '../environments/environments.js'
 import { badRequest, conflict } from '../http/errors.js'
 import type { AppContext } from '../http/context.js'
@@ -118,7 +118,7 @@ export async function insertProject(
     autonomousConfined: false,
     podMemoryLimit: null,
     // L'hôte non confiné, comme avant la notion : changer d'environnement est un choix.
-    ...environmentColumns(HOST_ENVIRONMENT),
+    ...environmentColumns(MACHINE_ENVIRONMENT),
     position: (highest?.max ?? 0) + 1,
     archivedAt: null,
     createdAt: Date.now(),

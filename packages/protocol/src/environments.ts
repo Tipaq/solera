@@ -1,39 +1,80 @@
 import { z } from 'zod'
 
 /**
- * L'environnement d'exécution d'une session : où tournent son CLI et ses terminaux, et
- * s'ils y sont confinés (ADR 0001, `docs/adr/0001-environnements-d-execution.md`).
+ * L'environnement d'exécution d'une session : sa chaîne d'outils, et le profil
+ * d'isolation qu'elle exige (D1 du plan de mise en production, ADR 0001).
  *
- * Deux axes indépendants plutôt qu'une liste de modes : un dev container confiné se
- * compose des deux, il ne se construit pas une seconde fois.
+ * Deux questions séparées plutôt qu'une liste de modes : un dev container confiné se
+ * compose des deux, il ne se construit pas une seconde fois. Le moteur qui tient la
+ * promesse (un processus, bwrap, un conteneur, un pod), c'est le serveur qui le choisit
+ * (`resolve`), jamais l'utilisateur.
  *
  * Le projet en a un par défaut ; une session en choisit un à sa création et le garde.
  */
 
-/** Où tourne la chaîne d'outils : l'hôte de Solera, ou le dev container du projet. */
-export const environmentWhereSchema = z.enum(['host', 'devcontainer'])
-export type EnvironmentWhere = z.infer<typeof environmentWhereSchema>
+/** La chaîne d'outils : la machine de Solera, ou le dev container du projet. */
+export const toolchainSchema = z.enum(['machine', 'devcontainer'])
+export type Toolchain = z.infer<typeof toolchainSchema>
+
+/**
+ * Le profil d'isolation : `open`, l'agent agit au nom de l'utilisateur ; `workspace`, il
+ * n'écrit que dans son worktree et ne voit pas les identifiants de l'utilisateur ;
+ * `sealed`, en plus, son réseau passe par un proxy (#412). Un profil est une promesse :
+ * un serveur qui ne sait pas la tenir refuse la session.
+ */
+export const isolationProfileSchema = z.enum(['open', 'workspace', 'sealed'])
+export type IsolationProfile = z.infer<typeof isolationProfileSchema>
 
 export const executionEnvironmentSchema = z.object({
-  where: environmentWhereSchema,
-  confined: z.boolean(),
+  toolchain: toolchainSchema,
+  profile: isolationProfileSchema,
 })
 export type ExecutionEnvironment = z.infer<typeof executionEnvironmentSchema>
 
-/** L'hôte, non confiné : ce qu'un projet qui n'a rien réglé garde, comme avant. */
-export const HOST_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ where: 'host', confined: false })
+/** La machine, sans isolation : ce qu'un projet qui n'a rien réglé garde, comme avant. */
+export const MACHINE_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ toolchain: 'machine', profile: 'open' })
 
-/** L'hôte, confiné par bwrap (Linux, WSL) ou seatbelt (macOS) : #144. */
-export const HOST_CONFINED_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ where: 'host', confined: true })
+/** La machine, isolée au worktree : bwrap (Linux, WSL), seatbelt (macOS) ou un pod (#144, #312). */
+export const MACHINE_WORKSPACE_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ toolchain: 'machine', profile: 'workspace' })
 
-/** Le dev container du projet, partagé par ses sessions non confinées : #140. */
-export const DEVCONTAINER_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ where: 'devcontainer', confined: false })
+/** Le dev container du projet, partagé par ses sessions non isolées : #140. */
+export const DEVCONTAINER_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ toolchain: 'devcontainer', profile: 'open' })
 
 /**
  * Un conteneur à la session, éphémère, sur l'image du dev container du projet, son seul
- * worktree monté : #145. Le seul confinement de Windows natif.
+ * worktree monté : #145.
  */
-export const DEVCONTAINER_CONFINED_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ where: 'devcontainer', confined: true })
+export const DEVCONTAINER_WORKSPACE_ENVIRONMENT: ExecutionEnvironment = Object.freeze({ toolchain: 'devcontainer', profile: 'workspace' })
+
+/**
+ * Ce qu'un moteur garantit d'une session qu'il lance (D2) : la base du modèle de menace,
+ * et ce qu'une conversation garde du moteur qui l'a lancée (D3).
+ */
+export const engineGuaranteesSchema = z.object({
+  /** Où l'agent peut écrire : partout où l'utilisateur du serveur le peut, le dossier du projet, ou son seul worktree. */
+  files: z.enum(['host', 'project', 'worktree']),
+  /** Les identifiants qu'il voit : ceux de l'utilisateur du serveur, ou le seul compte de son CLI. */
+  credentials: z.enum(['user', 'agent']),
+  /** Son réseau : ouvert, ou par un proxy qui filtre les destinations. */
+  network: z.enum(['open', 'proxied']),
+  /** Ses processus : peuvent survivre à la session, vivent avec le conteneur du projet, ou meurent avec la session. */
+  processes: z.enum(['detached', 'project', 'session']),
+  /** Ce qu'il voit de la machine : tout, une vue filtrée (espaces de noms, profil seatbelt), ou rien (conteneur, pod). */
+  host: z.enum(['full', 'filtered', 'none']),
+})
+export type EngineGuarantees = z.infer<typeof engineGuaranteesSchema>
+
+/** Le moteur qu'un serveur a choisi pour une session (D3) : son id, sa version, ses garanties. */
+export interface EngineResolutionDto {
+  id: string
+  version: number
+  guarantees: EngineGuarantees
+}
+
+/** Un profil autre qu'`open` : la session est confinée, ses terminaux aussi. */
+export function isConfined(environment: ExecutionEnvironment): boolean {
+  return environment.profile !== 'open'
+}
 
 /**
  * Les services docker-compose du dev container (une base de données…), pour le
@@ -44,15 +85,15 @@ export const confinedServicesSchema = z.enum(['shared', 'copy'])
 export type ConfinedServices = z.infer<typeof confinedServicesSchema>
 
 export function sameEnvironment(a: ExecutionEnvironment, b: ExecutionEnvironment): boolean {
-  return a.where === b.where && a.confined === b.confined
+  return a.toolchain === b.toolchain && a.profile === b.profile
 }
 
 /**
- * Une clé stable pour un sélecteur ou une clé de traduction : `host`,
- * `devcontainer.confined`…
+ * Une clé stable pour un sélecteur ou une clé de traduction : `machine.open`,
+ * `devcontainer.workspace`…
  */
-export function environmentKey(environment: ExecutionEnvironment): `${EnvironmentWhere}${'' | '.confined'}` {
-  return environment.confined ? `${environment.where}.confined` : environment.where
+export function environmentKey(environment: ExecutionEnvironment): `${Toolchain}.${IsolationProfile}` {
+  return `${environment.toolchain}.${environment.profile}`
 }
 
 /**
@@ -148,12 +189,13 @@ export interface ForwardedPortDto {
  * session lancée par un agent) : celui du projet, ou sa version confinée (#146).
  * `confined` est le choix du lancement ; null, c'est le réglage du projet qui tranche.
  * `false` rend celui du projet tel quel, confiné s'il l'est : on ne déconfine pas. On ne
- * fait que confiner : « où ça tourne » reste celui du projet.
+ * fait que confiner, au profil `workspace` au moins : la chaîne d'outils reste celle du
+ * projet, et un profil plus strict reste le sien.
  */
 export function autonomousEnvironment(
   project: ExecutionEnvironment,
   projectConfined: boolean,
   confined: boolean | null,
 ): ExecutionEnvironment {
-  return (confined ?? projectConfined) ? { where: project.where, confined: true } : project
+  return (confined ?? projectConfined) && !isConfined(project) ? { toolchain: project.toolchain, profile: 'workspace' } : project
 }

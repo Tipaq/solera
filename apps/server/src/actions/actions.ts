@@ -23,6 +23,7 @@ import {
   type ServiceActionControl,
   type TerminalDto,
   type UpdateProjectActionBody,
+  isConfined,
 } from '@solera/protocol'
 import type { Config } from '../config.js'
 import { HttpError, badRequest, conflict, notFound } from '../http/errors.js'
@@ -717,7 +718,7 @@ export class ActionRunner {
 
     // Un service tourne sous systemd, sur l'hôte : lancé depuis un environnement confiné,
     // il en sortirait. Il passe alors par un terminal, que l'environnement confine.
-    const confined = (conversationId ? this.environments.ofConversation(conversationId) : this.environments.ofProject(row.projectId)).confined
+    const confined = isConfined(conversationId ? this.environments.ofConversation(conversationId) : this.environments.ofProject(row.projectId))
     if (row.kind === 'service' && !confined && (await this.units.available())) {
       return this.startUnit(row, base, cwd, origin, switching)
     }

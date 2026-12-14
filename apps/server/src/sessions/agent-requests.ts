@@ -55,6 +55,7 @@ import {
   type ProjectActionRunResult,
   allowsRequest,
   type AgentRequestPolicy,
+  isConfined,
 } from '@solera/protocol'
 import type { ZodError } from 'zod'
 import {
@@ -76,6 +77,7 @@ import { recordCardMove } from '../cards/moves.js'
 import { STEP_TO_COLUMNS, stepRefusal } from '../cards/steps.js'
 import { resolveParent, setToClarify } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
+import { environmentOf } from '../environments/environments.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import { inheritedConfig } from '../conversations/config-inheritance.js'
 import { canSeeProject } from '../projects/scope.js'
@@ -876,7 +878,7 @@ export class AgentRequests {
       `CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}.`,
       tree ? `Elle travaille dans le worktree « ${tree} ».` : 'Elle travaille à la racine du projet.',
       card ? `Rattachée à la carte #${card.number} « ${card.title} ».` : null,
-      row.environmentConfined ? 'Elle est confinée : elle tourne sans demandes d\'autorisation.' : null,
+      isConfined(environmentOf(row)) ? 'Elle est confinée : elle tourne sans demandes d\'autorisation.' : null,
       // Celle qu'elle a reçue : confinée, elle a quitté les demandes d'autorisation.
       describePermissions(parseAgentConfig(row.config)),
       requester.id
@@ -1202,7 +1204,7 @@ export class AgentRequests {
 
   /** La session qui demande est-elle confinée ? Un compte sans session ne l'est pas. */
   private confined(requester: Requester): boolean {
-    return requester.id !== null && this.sessions.environments.ofConversation(requester.id).confined
+    return requester.id !== null && isConfined(this.sessions.environments.ofConversation(requester.id))
   }
 
   // --- schedule_task -------------------------------------------------------------

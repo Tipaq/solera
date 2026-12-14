@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type AddressInfo } from 'node:net'
 import { posix, win32 } from 'node:path'
 import { spawn as spawnPty, type IPty } from 'node-pty'
-import type { ExecutionEnvironment } from '@solera/protocol'
+import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import { reapScript } from '../reap.js'
 import { containerPathOf, hostPathOf } from './paths.js'
@@ -80,7 +80,7 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'pwsh', 'pow
  * n'arrête jamais le conteneur de lui-même.
  */
 export class DevcontainerEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = { where: 'devcontainer', confined: false }
+  readonly environment: ExecutionEnvironment = DEVCONTAINER_ENVIRONMENT
 
   constructor(
     private readonly container: RunningContainer,

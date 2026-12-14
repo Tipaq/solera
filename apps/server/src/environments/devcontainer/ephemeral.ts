@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { removeEmptyFile } from '../confined/confined.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
@@ -50,7 +50,7 @@ export interface EphemeralLauncher {
  * un terminal. `open` le démarre ; rien ne s'y lance avant.
  */
 export class EphemeralContainer implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = DEVCONTAINER_CONFINED_ENVIRONMENT
+  readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT
   private started: StartedEphemeral | null = null
   private inner: DevcontainerEnvironment | null = null
   private opening: Promise<void> | null = null

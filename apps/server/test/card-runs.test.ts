@@ -31,8 +31,10 @@ import {
   type CardColumn,
   type ConversationStatus,
   type CardRunDto,
+  isConfined,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
+import { ENGINES, type EngineId } from '../src/environments/engines.js'
 import type { Config } from '../src/config.js'
 import { conflict, HttpError, registerErrorHandler } from '../src/http/errors.js'
 import { registerCardRunRoutes } from '../src/http/routes/card-runs.js'
@@ -470,23 +472,24 @@ test('jalon : le confinement se change en cours de route, revérifié, pour les 
   const { launch, cardRuns, parentId, environments, notes, sessionOf, setColumn } = await harness(t)
   await launch({ concurrency: 1 })
   await cardRuns.sweep()
-  assert.equal(sessionOf(11)!.environmentConfined, false)
+  assert.equal(sessionOf(11)!.profile, 'open')
 
   // Un confinement que ce serveur ne sait pas donner est refusé, et rien ne change.
   const available = environments.assertAvailable.bind(environments)
   environments.assertAvailable = async (_projectId, environment) => {
-    if (environment.confined) throw conflict('confinement_platform', 'No confinement here.')
+    if (isConfined(environment)) throw conflict('confinement_platform', 'No confinement here.')
+    return engine('process')
   }
   await assert.rejects(cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true }), refused('confinement_platform'))
   assert.equal(cardRuns.latestRun(parentId)!.confined, null)
 
-  environments.assertAvailable = async () => {}
+  environments.assertAvailable = async () => engine('bwrap')
   const confined = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true })
   assert.equal(confined.confined, true)
   assert.ok(notes().some((note) => /^Les prochaines sessions du pilotage seront confinées/.test(note)))
   setColumn(11, 'done')
   await cardRuns.sweep()
-  assert.equal(sessionOf(13)!.environmentConfined, true, 'la carte suivante part confinée')
+  assert.equal(sessionOf(13)!.profile, 'workspace', 'la carte suivante part confinée')
 
   // null rend le réglage du projet.
   const reset = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: null })
@@ -541,8 +544,9 @@ test('lancer une carte à la main : le confinement demandé vaut pour le pilotag
   const { byHand, environments, cardRuns, parentId } = await harness(t)
   const seen: boolean[] = []
   environments.assertAvailable = async (_projectId, environment) => {
-    seen.push(environment.confined)
-    if (environment.confined) throw conflict('confinement_platform', 'No confinement here.')
+    seen.push(isConfined(environment))
+    if (isConfined(environment)) throw conflict('confinement_platform', 'No confinement here.')
+    return engine('process')
   }
   await assert.rejects(byHand(11, { confined: true }), refused('confinement_platform'))
   assert.equal(cardRuns.latestRun(parentId), null, 'refusé, aucun pilotage n’est créé')
@@ -599,7 +603,7 @@ test('routes : lancer une carte à la main, basculer le mode et le confinement',
   assert.equal(notReady.statusCode, 409)
   assert.equal(notReady.json<{ error: { code: string } }>().error.code, 'card_run_card_not_ready')
 
-  environments.assertAvailable = async () => {}
+  environments.assertAvailable = async () => engine('bwrap')
   const patched = await app.inject({ method: 'PATCH', url: `/api/cards/${parentId}/run`, payload: { mode: 'auto', confined: false } })
   assert.equal(patched.statusCode, 200, patched.body)
   assert.equal(patched.json<CardRunDto>().mode, 'auto')
@@ -657,3 +661,8 @@ test('jalon : passer en autonome pendant une pause ne lance rien avant la repris
   await cardRuns.sweep()
   assert.equal(sent.length, 3)
 })
+
+/** Un moteur du manifeste, pour un `assertAvailable` remplacé. */
+function engine(id: EngineId) {
+  return ENGINES.find((candidate) => candidate.id === id)!
+}

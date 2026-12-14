@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   DEVCONTAINER_ENVIRONMENT,
-  HOST_ENVIRONMENT,
+  MACHINE_ENVIRONMENT,
   type ProjectDevcontainerDto,
   type ProjectDto,
   type ProjectEnvironmentsDto,
@@ -21,8 +21,8 @@ const project = {
 } as ProjectDto
 
 const environments: ProjectEnvironmentsDto = {
-  default: HOST_ENVIRONMENT,
-  choices: [HOST_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT],
+  default: MACHINE_ENVIRONMENT,
+  choices: [MACHINE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT],
   suggested: null,
   autonomousConfined: false,
 }
@@ -33,7 +33,7 @@ test('base : les champs du projet, et ceux des requêtes à mesure qu’elles ar
   const alone = settingsBaseOf(project)
   assert.deepEqual(alone, { name: 'Nimbus', workspacePath: '/w/nimbus', visibility: 'private', color: null, cap: '', turnCheckpoints: true })
   const full = settingsBaseOf(project, environments, devcontainer)
-  assert.deepEqual(full.environment, HOST_ENVIRONMENT)
+  assert.deepEqual(full.environment, MACHINE_ENVIRONMENT)
   assert.equal(full.autonomousConfined, false)
   assert.equal(full.confinedServices, 'shared')
   // Sans docker-compose, les services des sessions confinées ne se règlent pas.
@@ -47,7 +47,7 @@ test('modifications : seules celles qui diffèrent de l’enregistré comptent',
   assert.deepEqual(changedFields(base, { name: 'Nimbus', color: null }), [])
   assert.deepEqual(changedFields(base, { name: 'Nimbus 2', color: '#e11d48' }), ['name', 'color'])
   // L'environnement se compare par sa clé, pas par l'identité de l'objet.
-  assert.deepEqual(changedFields(base, { environment: { ...HOST_ENVIRONMENT } }), [])
+  assert.deepEqual(changedFields(base, { environment: { ...MACHINE_ENVIRONMENT } }), [])
   assert.deepEqual(changedFields(base, { environment: DEVCONTAINER_ENVIRONMENT }), ['environment'])
   // Des espaces autour du nom ou du cap ne sont pas une modification : le serveur les retire.
   assert.deepEqual(changedFields(base, { name: ' Nimbus ', cap: '  ' }), [])

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { HOST_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import { anchorArgs, bwrapBackend, probeBwrap } from '../src/environments/confined/bwrap.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { gitMounts } from '../src/environments/confined/git.js'
@@ -174,7 +174,7 @@ test('portée de session : un compte est exigé, OpenCode refusé, les transcrip
   const { worktree } = await repoWithWorktree(t)
   const base = { cwd: worktree, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }
   const refusal = (code: string) => (err: unknown) =>
-    err instanceof EnvironmentUnavailableError && err.code === code && err.params?.environment === 'host.confined'
+    err instanceof EnvironmentUnavailableError && err.code === code && err.params?.environment === 'machine.workspace'
   assert.throws(() => sessionScope({ ...base, agent: 'opencode', accountEnv: {} }), refusal('confinement_agent_unsupported'))
   assert.throws(() => sessionScope({ ...base, agent: 'claude', accountEnv: {} }), refusal('confinement_account_required'))
   assert.throws(() => sessionScope({ ...base, agent: 'codex', accountEnv: {} }), refusal('confinement_account_required'))
@@ -206,7 +206,7 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
   const { repo, worktree } = await repoWithWorktree(t)
   const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
   t.after(() => environment.close())
-  assert.deepEqual(environment.environment, HOST_CONFINED_ENVIRONMENT)
+  assert.deepEqual(environment.environment, MACHINE_WORKSPACE_ENVIRONMENT)
   const sh = async (script: string) => {
     const result = await environment.exec({ command: 'sh', args: ['-c', script], cwd: worktree, timeoutMs: 20_000 })
     return { ...result, stdout: result.stdout.trim() }

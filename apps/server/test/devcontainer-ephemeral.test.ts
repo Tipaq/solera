@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
 import { terminalScope } from '../src/environments/confined/scope.js'
 import { composeFilesOf, Devcontainers } from '../src/environments/devcontainer/containers.js'
@@ -210,7 +210,7 @@ test('une session confinée dans le dev container reçoit un conteneur à elle, 
     .run()
   const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths))
   git(workspace, 'init', '-q')
-  const provider = environments.provider(DEVCONTAINER_CONFINED_ENVIRONMENT, terminalScope(workspace), 'p')
+  const provider = environments.provider(DEVCONTAINER_WORKSPACE_ENVIRONMENT, terminalScope(workspace), 'p')
   assert.ok(provider instanceof EphemeralContainer)
   assert.equal(provider.projectId, 'p')
   await provider.close()

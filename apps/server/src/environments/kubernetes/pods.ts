@@ -5,7 +5,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -294,12 +294,12 @@ export class PodEnvironments implements ProjectContainers {
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
   ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return this.confinedPod(DEVCONTAINER_CONFINED_ENVIRONMENT, project, scope, agent)
+    return this.confinedPod(DEVCONTAINER_WORKSPACE_ENVIRONMENT, project, scope, agent)
   }
 
   /** Le pod d'une session ou d'un terminal confiné sur l'hôte (#312), sur l'image de Solera. */
   hostConfined(project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return this.confinedPod(HOST_CONFINED_ENVIRONMENT, project, scope, agent)
+    return this.confinedPod(MACHINE_WORKSPACE_ENVIRONMENT, project, scope, agent)
   }
 
   private confinedPod(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
@@ -582,7 +582,7 @@ export class PodEnvironments implements ProjectContainers {
     const project = spec.project
     let devcontainer: PodDevcontainer
     let services: PodServices | null = null
-    if (spec.environment.where === 'devcontainer') {
+    if (spec.environment.toolchain === 'devcontainer') {
       if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
       const read = await this.devcontainerOf(project)
       devcontainer = read.devcontainer

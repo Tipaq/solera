@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { agentKindSchema, isolationProfileSchema, toolchainSchema, type AgentKind } from '@solera/protocol'
+import { ALL_ENGINE_MODULES, currentOs, ENGINES, satisfies, type PlatformFacts, type ResolveRequest } from '../src/environments/engines.js'
+import { resolve } from '../src/environments/resolver.js'
+
+/** Les plateformes de la matrice : les quatre systèmes, et le cluster avec ou sans l'image de Solera. */
+const PLATFORMS: Record<string, Omit<PlatformFacts, 'nativeConfinement' | 'devcontainer'>> = {
+  linux: { os: 'linux', cluster: null },
+  wsl: { os: 'wsl', cluster: null },
+  macos: { os: 'macos', cluster: null },
+  windows: { os: 'windows', cluster: null },
+  'k8s+image': { os: 'linux', cluster: { confinesHost: true } },
+  k8s: { os: 'linux', cluster: { confinesHost: false } },
+}
+
+/**
+ * Ce que chaque plateforme fait de chaque demande, pour un projet qui a un dev container
+ * et une machine où le confinement natif démarre. `pod:` : un moteur de pod, qui ne
+ * porte que Claude. `sealed` n'a aucun moteur tant que #412 n'est pas livrée.
+ */
+const EXPECTED: Record<string, Record<string, string>> = {
+  linux: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'docker-project', 'devcontainer.workspace': 'docker-session' },
+  wsl: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'docker-project', 'devcontainer.workspace': 'docker-session' },
+  macos: { 'machine.open': 'process', 'machine.workspace': 'seatbelt', 'devcontainer.open': 'docker-project', 'devcontainer.workspace': 'docker-session' },
+  windows: {
+    'machine.open': 'process',
+    'machine.workspace': '!confinement_platform',
+    'devcontainer.open': 'docker-project',
+    'devcontainer.workspace': 'docker-session',
+  },
+  'k8s+image': { 'machine.open': 'process', 'machine.workspace': 'pod:pod-machine', 'devcontainer.open': 'pod:pod-project', 'devcontainer.workspace': 'pod:pod-session' },
+  k8s: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'pod:pod-project', 'devcontainer.workspace': 'pod:pod-session' },
+}
+
+function facts(name: string, over: Partial<PlatformFacts> = {}): PlatformFacts {
+  return { ...PLATFORMS[name]!, devcontainer: true, nativeConfinement: () => null, ...over }
+}
+
+function request(key: string, agent: AgentKind | null = 'claude', modules = ALL_ENGINE_MODULES): ResolveRequest {
+  const [toolchain, profile] = key.split('.') as [ResolveRequest['toolchain'], ResolveRequest['profile']]
+  return { toolchain, profile, agent, modules }
+}
+
+function outcome(key: string, platform: PlatformFacts, agent: AgentKind | null = 'claude'): string {
+  const resolution = resolve(request(key, agent), platform)
+  return 'engine' in resolution ? resolution.engine.id : `!${resolution.refusal.code}`
+}
+
+test('resolve: toute la matrice plateforme × CLI × chaîne d\'outils × profil', () => {
+  for (const platform of Object.keys(PLATFORMS)) {
+    for (const agent of agentKindSchema.options) {
+      for (const toolchain of toolchainSchema.options) {
+        for (const profile of isolationProfileSchema.options) {
+          const key = `${toolchain}.${profile}`
+          let expected = profile === 'sealed' ? '!profile_unavailable' : EXPECTED[platform]![key]!
+          if (expected.startsWith('pod:')) expected = agent === 'claude' ? expected.slice(4) : '!devcontainer_failed'
+          assert.equal(outcome(key, facts(platform), agent), expected, `${platform} × ${agent} × ${key}`)
+        }
+      }
+    }
+  }
+})
+
+test('resolve: un moteur retenu tient toujours le profil demandé', () => {
+  for (const platform of Object.keys(PLATFORMS)) {
+    for (const toolchain of toolchainSchema.options) {
+      for (const profile of isolationProfileSchema.options) {
+        const resolution = resolve(request(`${toolchain}.${profile}`), facts(platform))
+        if ('engine' in resolution) {
+          assert.equal(resolution.engine.toolchain, toolchain)
+          assert.ok(satisfies(resolution.engine.guarantees, profile), `${platform} ${toolchain}.${profile} → ${resolution.engine.id}`)
+        }
+      }
+    }
+  }
+})
+
+test('resolve: une session open ne passe jamais par un moteur confinant, et ne sonde pas le confinement', () => {
+  let probed = 0
+  const platform = facts('linux', { nativeConfinement: () => (probed++, { code: 'confinement_bwrap_missing' }) })
+  assert.equal(outcome('machine.open', platform), 'process')
+  assert.equal(probed, 0)
+})
+
+test('resolve: un confinement natif qui ne démarre pas refuse avec sa raison, sans retomber sur un processus nu', () => {
+  const platform = facts('wsl', { nativeConfinement: () => ({ code: 'confinement_userns_blocked', fix: 'sudo …', detail: 'AppArmor' }) })
+  const resolution = resolve(request('machine.workspace'), platform)
+  assert.ok('refusal' in resolution)
+  assert.equal(resolution.refusal.code, 'confinement_userns_blocked')
+  assert.deepEqual(resolution.refusal.params, { fix: 'sudo …', detail: 'AppArmor' })
+})
+
+test('resolve: sans dev container, la chaîne dev container est refusée partout', () => {
+  for (const platform of Object.keys(PLATFORMS)) {
+    for (const profile of ['open', 'workspace']) {
+      assert.equal(outcome(`devcontainer.${profile}`, facts(platform, { devcontainer: false })), '!devcontainer_missing', platform)
+    }
+  }
+})
+
+test('resolve: un terminal (sans CLI) passe dans un pod', () => {
+  assert.equal(outcome('devcontainer.workspace', facts('k8s'), null), 'pod-session')
+})
+
+test('resolve: un module absent retire ses moteurs, sans repli', () => {
+  const modules = new Set(['core', 'kubernetes'] as const)
+  const resolution = resolve(request('machine.workspace', 'claude', modules), facts('linux'))
+  assert.ok('refusal' in resolution)
+  assert.equal(resolution.refusal.code, 'confinement_platform')
+})
+
+test('ENGINES: des id uniques, et des versions entières', () => {
+  assert.equal(new Set(ENGINES.map((engine) => engine.id)).size, ENGINES.length)
+  for (const engine of ENGINES) assert.ok(Number.isInteger(engine.version) && engine.version >= 1)
+})
+
+test('currentOs: WSL se reconnaît à son noyau', () => {
+  assert.equal(currentOs('linux', '5.15.153.1-microsoft-standard-WSL2'), 'wsl')
+  assert.equal(currentOs('linux', '6.8.0-155-generic'), 'linux')
+  assert.equal(currentOs('darwin', '24.0.0'), 'macos')
+  assert.equal(currentOs('win32', '10.0.22631'), 'windows')
+})

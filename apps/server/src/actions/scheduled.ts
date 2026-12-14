@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { and, desc, eq, isNotNull, isNull, lte, ne } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import { actionRuns, projectActions, projects, type Db, type ProjectActionRow } from '@solera/db'
-import { actionRunStatusOf, nextScheduleRun } from '@solera/protocol'
+import { actionRunStatusOf, MACHINE_ENVIRONMENT, nextScheduleRun, sameEnvironment } from '@solera/protocol'
 import type { Config } from '../config.js'
 import type { Environments } from '../environments/environments.js'
 import { HttpError, describeHttpError } from '../http/errors.js'
@@ -233,7 +233,7 @@ export class CommandScheduler {
    */
   private offHost(action: ProjectActionRow): DetachedResult | null {
     const environment = this.environments.forAutonomous(action.projectId, null)
-    if (environment.where === 'host' && !environment.confined) return null
+    if (sameEnvironment(environment, MACHINE_ENVIRONMENT)) return null
     return {
       exitCode: null,
       timedOut: false,

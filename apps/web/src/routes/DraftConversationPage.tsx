@@ -11,6 +11,7 @@ import {
   type AgentConfig,
   type AgentKind,
   type ConversationDto,
+  isConfined,
 } from '@solera/protocol'
 import type { AgentSkillDto, ExecutionEnvironment, McpServerStatus, SlashCommandDto } from '@solera/protocol'
 import { AGENT_LABELS, AgentIcon } from '../components/AgentIcon'
@@ -232,7 +233,8 @@ export function DraftConversationPage() {
   const lastAccount = useMemo(() => lastUsedAccount(conversations, agent), [conversations, agent])
   // Confinée, la session part sans demandes d'autorisation (#146) : le confinement est
   // son garde-fou. C'est proposé, et le composer le montre et le laisse changer.
-  const confinedNow = (chosenEnvironment ?? environments?.default)?.confined ?? false
+  const current = chosenEnvironment ?? environments?.default
+  const confinedNow = current ? isConfined(current) : false
   const defaultsFor = useCallback(
     (confined: boolean) => {
       const inherited = withSoleraAccount(inheritedConfigFor(agent, userSettings, project), agentAccounts, lastAccount)
@@ -384,8 +386,8 @@ export function DraftConversationPage() {
                 onChange={(environment) => {
                   // Les garde-fous suivent le confinement : on ne garde pas hors du
                   // confinement le mode sans autorisation qu'il proposait.
-                  if (config && environment.confined !== confinedNow) {
-                    setConfig(withPermissionsOf(config, defaultsFor(environment.confined)))
+                  if (config && isConfined(environment) !== confinedNow) {
+                    setConfig(withPermissionsOf(config, defaultsFor(isConfined(environment))))
                   }
                   setPickedEnvironment({ projectId, environment })
                 }}

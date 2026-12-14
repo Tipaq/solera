@@ -163,7 +163,7 @@ test('a task runs in its own terminal, keeps its exit code, and is not doubled w
 
 test('a service launched from a confined session runs in its confined terminal, never under systemd on the host', { skip: !(process.platform === 'linux' && (await probeBwrap()) === null) && 'bwrap unavailable here' }, async (t) => {
   const { db, dir, terminals, runner } = await harness(t)
-  db.update(conversations).set({ environmentConfined: true }).where(eq(conversations.id, 'agent')).run()
+  db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()
   const previousShell = process.env.SHELL
   process.env.SHELL = '/bin/sh'
   t.after(() => { process.env.SHELL = previousShell })

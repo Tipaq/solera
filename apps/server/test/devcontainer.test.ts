@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT, HOST_ENVIRONMENT, type ProjectDevcontainerDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT, MACHINE_ENVIRONMENT, type ProjectDevcontainerDto } from '@solera/protocol'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
 import { dataPaths, type Config, type Paths } from '../src/config.js'
@@ -298,19 +298,19 @@ test("le dev container n'est proposé qu'à un projet qui a un devcontainer.json
 
   assert.equal(environments.hasDevcontainer('p'), false)
   assert.equal(environments.choices('p').some((choice) => choice.where === 'devcontainer'), false)
-  await assert.rejects(environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT), { code: 'environment_unavailable' })
+  await assert.rejects(environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT), { code: 'devcontainer_missing' })
 
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   assert.equal(environments.hasDevcontainer('p'), true)
   // Le dev container, et sa version confinée : un conteneur à la session (#145).
-  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT])
+  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT])
   await environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT)
-  await environments.assertAvailable('p', DEVCONTAINER_CONFINED_ENVIRONMENT)
+  await environments.assertAvailable('p', DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   // L'hôte ne se prépare pas, il n'a rien à démarrer.
-  await environments.prepare(HOST_ENVIRONMENT, 'p', { cwd: workspace })
+  await environments.prepare(MACHINE_ENVIRONMENT, 'p', { cwd: workspace })
   // Un fil libre n'a pas de dev container.
-  await assert.rejects(environments.prepare(DEVCONTAINER_ENVIRONMENT, null, { cwd: dir }), { code: 'environment_unavailable' })
+  await assert.rejects(environments.prepare(DEVCONTAINER_ENVIRONMENT, null, { cwd: dir }), { code: 'devcontainer_missing' })
 })
 
 async function projectDatabase(t: TestContext) {
@@ -334,7 +334,7 @@ test('un projet sans .devcontainer a le dev container que Solera lui garde, et c
   assert.equal(environments.hasDevcontainer('p'), false)
   await devcontainers.managed.write('p', defaultDevcontainerJson('Mon projet', workspace))
   assert.equal(environments.hasDevcontainer('p'), true)
-  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT])
+  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT])
   const managed = devcontainers.configOf(project)
   assert.equal(managed?.managed, true)
   assert.ok(managed.path.startsWith(join(dir, 'devcontainers', 'p')), 'hors du dépôt, dans les données de Solera')
@@ -407,11 +407,11 @@ test('les réglages du projet créent, lisent et retirent le devcontainer.json g
   assert.equal((await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>().managed, empty.template)
   assert.deepEqual(await readdir(workspace), ['go.mod'], 'rien dans le projet')
 
-  db.update(projects).set({ environmentWhere: 'devcontainer' }).run()
+  db.update(projects).set({ toolchain: 'devcontainer' }).run()
   const removed = await app.inject({ method: 'DELETE', url: '/api/projects/p/devcontainer' })
   assert.equal(removed.statusCode, 200, removed.body)
   assert.equal((await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>().managed, null)
-  assert.equal(db.select().from(projects).get()?.environmentWhere, 'host')
+  assert.equal(db.select().from(projects).get()?.toolchain, 'machine')
 
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')

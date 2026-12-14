@@ -7,10 +7,10 @@ import { conversations, type ConversationRow } from '@solera/db'
 import {
   type ClaudeSessionsDto,
   type ClaudeSyncDto,
-  HOST_ENVIRONMENT,
+  MACHINE_ENVIRONMENT,
 } from '@solera/protocol'
 import { listsChanged } from '../../events/server-bus.js'
-import { environmentColumns } from '../../environments/environments.js'
+import { environmentColumns, NO_ENGINE } from '../../environments/environments.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import type { TranslatedEvent } from '../../agents/claude/transcript.js'
 import { claudeTranscripts } from '../../agents/claude/transcript-home.js'
@@ -168,7 +168,8 @@ export function registerClaudeSessionRoutes(
       titleSetByAgent: false,
       agent: 'claude',
       // Une session du CLI natif est née sur l'hôte, et son historique y est resté.
-      ...environmentColumns(HOST_ENVIRONMENT),
+      ...environmentColumns(MACHINE_ENVIRONMENT),
+      ...NO_ENGINE,
       agentSessionId: sessionId,
       forkedFromId: null,
       handoffFromId: null,

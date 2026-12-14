@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { conversationHandoffs, conversations, type ConversationRow, type Db } from '@solera/db'
-import { HOST_CONFINED_ENVIRONMENT, HOST_ENVIRONMENT, resolveAgentConfig, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
-import { environmentColumns } from '../environments/environments.js'
+import { isConfined, MACHINE_WORKSPACE_ENVIRONMENT, MACHINE_ENVIRONMENT, resolveAgentConfig, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
+import { engineColumns, environmentColumns } from '../environments/environments.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { OutgoingAttachment } from '../agents/types.js'
 import type { SessionManager } from '../sessions/session-manager.js'
@@ -98,16 +98,16 @@ export async function createConversation(
   // Un fil libre n'a pas de projet à confiner : il ne tourne pas, plutôt que de tourner
   // libre sans que personne l'ait voulu.
   if (input.projectId === null && input.autonomous?.confined) {
-    throw new EnvironmentUnavailableError(HOST_CONFINED_ENVIRONMENT, 'Only a project session can be confined.')
+    throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, 'Only a project session can be confined.')
   }
   const environment =
     input.environment ??
     (input.projectId === null
-      ? HOST_ENVIRONMENT
+      ? MACHINE_ENVIRONMENT
       : input.autonomous
         ? sessions.environments.forAutonomous(input.projectId, input.autonomous.confined)
         : sessions.environments.ofProject(input.projectId))
-  const wanted = input.autonomous && environment.confined ? unattendedConfig(input.config) : input.config
+  const wanted = input.autonomous && isConfined(environment) ? unattendedConfig(input.config) : input.config
   const owner = { userId: input.userId, projectId: input.projectId, agent: input.agent }
   const overrides = await overridesFor(db, (config) => sessions.resolveDefaults(config), owner, wanted)
   const config = await sessions.resolveDefaults(
@@ -116,7 +116,7 @@ export async function createConversation(
   // Refusé à la création plutôt qu'au premier lancement : un fil qui ne pourra jamais
   // démarrer ne doit pas apparaître dans la liste, que l'environnement soit choisi ou
   // hérité du projet.
-  await sessions.environments.assertAvailable(input.projectId, environment)
+  const engine = await sessions.environments.assertAvailable(input.projectId, environment, { kind: input.agent })
   const row: ConversationRow = {
     id: randomUUID(),
     projectId: input.projectId,
@@ -132,6 +132,7 @@ export async function createConversation(
     titleSetByAgent: false,
     agent: input.agent,
     ...environmentColumns(environment),
+    ...engineColumns(engine),
     agentSessionId: null,
     forkedFromId: null,
     handoffFromId: input.handoff?.fromConversationId ?? null,

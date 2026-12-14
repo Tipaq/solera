@@ -10,8 +10,8 @@ import { conversations, openDatabase, projects, runMigrations, users } from '@so
 import {
   autonomousEnvironment,
   DEFAULT_CLAUDE_CONFIG,
-  HOST_CONFINED_ENVIRONMENT,
-  HOST_ENVIRONMENT,
+  MACHINE_WORKSPACE_ENVIRONMENT,
+  MACHINE_ENVIRONMENT,
   type AgentConfig,
   type ProjectEnvironmentsDto,
 } from '@solera/protocol'
@@ -40,8 +40,8 @@ import { fixture as codexFixture } from './codex-support.js'
 import { recordingEnvironment } from './environment-support.js'
 import { fixture as opencodeFixture } from './opencode-support.js'
 
-const DEVCONTAINER = { where: 'devcontainer', confined: false } as const
-const DEVCONTAINER_CONFINED = { where: 'devcontainer', confined: true } as const
+const DEVCONTAINER = { toolchain: 'devcontainer', profile: 'open' } as const
+const DEVCONTAINER_CONFINED = { toolchain: 'devcontainer', profile: 'workspace' } as const
 const SRC = fileURLToPath(new URL('../src/', import.meta.url))
 
 async function database(t: TestContext) {
@@ -121,19 +121,19 @@ test('hôte : exec rend le code de sortie, spawn et pty lancent, les chemins ne 
   assert.equal(exit, 0)
 
   assert.equal(hostEnvironment.pathInside(dir), dir)
-  assert.deepEqual(hostEnvironment.environment, HOST_ENVIRONMENT)
+  assert.deepEqual(hostEnvironment.environment, MACHINE_ENVIRONMENT)
 })
 
 test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a un ; un autre est refusé avec son code", async (t) => {
   const { db } = await database(t)
   const environments = new Environments(db)
-  assert.deepEqual(environments.choices('project'), hasNativeConfinement() ? [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT] : [HOST_ENVIRONMENT])
-  assert.equal(environments.provider(HOST_ENVIRONMENT), hostEnvironment)
+  assert.deepEqual(environments.choices('project'), hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT] : [MACHINE_ENVIRONMENT])
+  assert.equal(environments.provider(MACHINE_ENVIRONMENT), hostEnvironment)
   assert.throws(() => environments.provider(DEVCONTAINER), (err: EnvironmentUnavailableError) =>
-    err.code === 'environment_unavailable' && err.statusCode === 409 && err.params?.environment === 'devcontainer')
-  await assert.rejects(environments.assertAvailable('project', { where: 'devcontainer', confined: true }), EnvironmentUnavailableError)
-  assert.deepEqual(environments.ofProject('project'), HOST_ENVIRONMENT)
-  assert.deepEqual(environments.ofProject('disparu'), HOST_ENVIRONMENT)
+    err.code === 'devcontainer_missing' && err.statusCode === 409 && err.params?.environment === 'devcontainer.open')
+  await assert.rejects(environments.assertAvailable('project', { toolchain: 'devcontainer', profile: 'workspace' }), EnvironmentUnavailableError)
+  assert.deepEqual(environments.ofProject('project'), MACHINE_ENVIRONMENT)
+  assert.deepEqual(environments.ofProject('disparu'), MACHINE_ENVIRONMENT)
 })
 
 test("dans le cluster, une session confinée a son pod : dev container comme hôte, bwrap absent ou non (#312)", async (t) => {
@@ -149,8 +149,8 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
         return { environment: DEVCONTAINER_CONFINED }
       },
       hostConfined: (...args: unknown[]) => {
-        made.push([HOST_CONFINED_ENVIRONMENT, ...args])
-        return { environment: HOST_CONFINED_ENVIRONMENT }
+        made.push([MACHINE_WORKSPACE_ENVIRONMENT, ...args])
+        return { environment: MACHINE_WORKSPACE_ENVIRONMENT }
       },
       prepareHostConfined: (need: unknown) => noted.push(need),
     }) as unknown as PodEnvironments
@@ -158,31 +158,31 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
   const scope = { workspaces: [dir], writable: [], readable: [], homeLinks: [], env: {} }
 
   const environments = new Environments(db, null, noBwrap, pods(true))
-  assert.deepEqual(environments.choices('project'), [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT, DEVCONTAINER, DEVCONTAINER_CONFINED])
-  await environments.assertAvailable('project', HOST_CONFINED_ENVIRONMENT)
-  assert.equal(environments.needsPreparation(HOST_CONFINED_ENVIRONMENT), true)
-  await environments.prepare(HOST_CONFINED_ENVIRONMENT, 'project', { cwd: dir })
+  assert.deepEqual(environments.choices('project'), [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, DEVCONTAINER, DEVCONTAINER_CONFINED])
+  await environments.assertAvailable('project', MACHINE_WORKSPACE_ENVIRONMENT)
+  assert.equal(environments.needsPreparation(MACHINE_WORKSPACE_ENVIRONMENT), true)
+  await environments.prepare(MACHINE_WORKSPACE_ENVIRONMENT, 'project', { cwd: dir })
   assert.equal(noted.length, 1)
   const agent = { kind: 'claude', binary: 'claude', version: '2.1.0' } as const
-  environments.provider(HOST_CONFINED_ENVIRONMENT, scope, 'project', agent)
+  environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, scope, 'project', agent)
   environments.provider(DEVCONTAINER_CONFINED, scope, 'project')
   // Le CLI passe au pod de la session qui l'a préparé, et à lui seul : rien pour un terminal.
   assert.deepEqual(made.map(([environment, project, , passed]) => [environment, (project as { id: string } | null)?.id, passed]), [
-    [HOST_CONFINED_ENVIRONMENT, 'project', agent],
+    [MACHINE_WORKSPACE_ENVIRONMENT, 'project', agent],
     [DEVCONTAINER_CONFINED, 'project', undefined],
   ])
 
   // Sans l'image de Solera, l'hôte confiné reste à bwrap, qui dit pourquoi il manque.
   const withoutImage = new Environments(db, null, noBwrap, pods(false))
-  assert.equal(withoutImage.needsPreparation(HOST_CONFINED_ENVIRONMENT), false)
-  await assert.rejects(withoutImage.assertAvailable('project', HOST_CONFINED_ENVIRONMENT), EnvironmentUnavailableError)
+  assert.equal(withoutImage.needsPreparation(MACHINE_WORKSPACE_ENVIRONMENT), false)
+  await assert.rejects(withoutImage.assertAvailable('project', MACHINE_WORKSPACE_ENVIRONMENT), EnvironmentUnavailableError)
 })
 
 test('un terminal suit la session qui l’ouvre, et hors session le projet', async (t) => {
   const { db } = await database(t)
   db.insert(conversations).values({
     id: 'session', projectId: 'project', userId: 'owner', title: 's', agent: 'claude', config: '{}', status: 'idle',
-    environmentWhere: 'devcontainer', environmentConfined: false, createdAt: 1, updatedAt: 1,
+    toolchain: 'devcontainer', profile: 'open', createdAt: 1, updatedAt: 1,
   }).run()
   const environments = new Environments(db)
   assert.equal(await environments.forTerminal('project', null, '/tmp'), hostEnvironment)
@@ -202,7 +202,9 @@ test("créer une session fige l'environnement du projet, et refuse celui qu'on n
     worktreeId: null, cardId: null, origin: null,
   }
   const row = await createConversation(db, sessions, input)
-  assert.deepEqual([row.environmentWhere, row.environmentConfined], ['host', false])
+  assert.deepEqual([row.toolchain, row.profile], ['machine', 'open'])
+  // D3 : la conversation garde le moteur retenu, sa version et ses garanties.
+  assert.deepEqual([row.engineId, row.engineVersion, row.engineGuarantees?.files], ['process', 1, 'host'])
 
   await assert.rejects(createConversation(db, sessions, { ...input, environment: DEVCONTAINER }), EnvironmentUnavailableError)
   assert.equal(db.select().from(conversations).all().length, 1, 'aucun fil condamné ne reste')
@@ -222,20 +224,20 @@ test("une session autonome prend l'environnement du projet, confiné si son lanc
 
   // Un projet qui n'a rien réglé ne change pas : l'hôte, non confiné, ses autorisations.
   const plain = await createConversation(db, sessions, { ...input, autonomous: { confined: null } })
-  assert.deepEqual([plain.environmentWhere, plain.environmentConfined, permissionOf(plain)], ['host', false, 'manual'])
+  assert.deepEqual([plain.toolchain, plain.profile, permissionOf(plain)], ['machine', 'open', 'manual'])
 
   db.update(projects).set({ autonomousConfined: true }).run()
   // Le lancement passe outre le réglage du projet, dans un sens comme dans l'autre.
   const free = await createConversation(db, sessions, { ...input, autonomous: { confined: false } })
-  assert.deepEqual([free.environmentWhere, free.environmentConfined, permissionOf(free)], ['host', false, 'manual'])
+  assert.deepEqual([free.toolchain, free.profile, permissionOf(free)], ['machine', 'open', 'manual'])
   // Une session que l'utilisateur ouvre lui-même garde l'environnement du projet.
   const opened = await createConversation(db, sessions, input)
-  assert.equal(opened.environmentConfined, false)
+  assert.equal(opened.profile, 'open')
 
   const before = db.select().from(conversations).all().length
   if ('backend' in (await nativeConfinement())) {
     const confined = await createConversation(db, sessions, { ...input, autonomous: { confined: null } })
-    assert.deepEqual([confined.environmentWhere, confined.environmentConfined, permissionOf(confined)], ['host', true, 'bypassPermissions'])
+    assert.deepEqual([confined.toolchain, confined.profile, permissionOf(confined)], ['machine', 'workspace', 'bypassPermissions'])
   } else {
     // Sans confinement sur cette plateforme, elle refuse de démarrer, et ne tourne pas libre.
     await assert.rejects(createConversation(db, sessions, { ...input, autonomous: { confined: null } }), EnvironmentUnavailableError)
@@ -267,7 +269,7 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
   const read = await app.inject({ method: 'GET', url: '/api/projects/project/environments' })
   assert.equal(read.statusCode, 200, read.body)
   assert.deepEqual(read.json<ProjectEnvironmentsDto>(), {
-    default: HOST_ENVIRONMENT,
+    default: MACHINE_ENVIRONMENT,
     choices: new Environments(db).choices('project'),
     suggested: null,
     autonomousConfined: false,
@@ -278,13 +280,13 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
   assert.equal(podMemory.statusCode, 409)
   assert.equal(podMemory.json<{ error: { code: string } }>().error.code, 'pod_memory_outside_cluster')
 
-  const host = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: HOST_ENVIRONMENT } })
+  const host = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: MACHINE_ENVIRONMENT } })
   assert.equal(host.statusCode, 200, host.body)
 
   const refused = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: DEVCONTAINER } })
   assert.equal(refused.statusCode, 409)
-  assert.equal(refused.json<{ error: { code: string } }>().error.code, 'environment_unavailable')
-  assert.equal(db.select().from(projects).get()?.environmentWhere, 'host')
+  assert.equal(refused.json<{ error: { code: string } }>().error.code, 'devcontainer_missing')
+  assert.equal(db.select().from(projects).get()?.toolchain, 'machine')
 
   // Le brouillon des réglages envoie l'environnement et le confinement des autonomes dans
   // le même PATCH : le confinement se juge sur l'environnement que porte la requête, pas
@@ -298,13 +300,13 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     registerErrorHandler(scoped)
     registerProjectRoutes(scoped, { db, config: { paths: dataPaths(dir) } as Config }, {} as AttachmentStore, {} as CloneJobs, { aliveCount: () => 0 } as unknown as TerminalManager, undefined, new Environments(db, null, confinement))
     t.after(() => scoped.close())
-    db.update(projects).set({ environmentWhere: 'devcontainer', autonomousConfined: false }).run()
-    return scoped.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: HOST_ENVIRONMENT, autonomousConfined: true } })
+    db.update(projects).set({ toolchain: 'devcontainer', autonomousConfined: false }).run()
+    return scoped.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: MACHINE_ENVIRONMENT, autonomousConfined: true } })
   }
   if (hasNativeConfinement()) {
     const confined = await draft(() => ({ backend: {} as Backend }))
     assert.equal(confined.statusCode, 200, confined.body)
-    assert.deepEqual([db.select().from(projects).get()?.environmentWhere, db.select().from(projects).get()?.autonomousConfined], ['host', true])
+    assert.deepEqual([db.select().from(projects).get()?.toolchain, db.select().from(projects).get()?.autonomousConfined], ['machine', true])
 
     const missing = await draft(() => ({ unavailable: { code: 'confinement_bwrap_missing', fix: 'bubblewrap' } }))
     assert.equal(missing.statusCode, 409, missing.body)
@@ -450,13 +452,13 @@ test('le pod d’un projet ne connaît que les utilisateurs de ses sessions dans
   const session = (id: string, userId: string, values: Partial<typeof conversations.$inferInsert> = {}) =>
     db.insert(conversations).values({
       id, projectId: 'project', userId, title: id, agent: 'claude', config: '{}', status: 'idle',
-      environmentWhere: 'devcontainer', environmentConfined: false, createdAt: 1, updatedAt: 1, ...values,
+      toolchain: 'devcontainer', profile: 'open', createdAt: 1, updatedAt: 1, ...values,
     }).run()
   session('a1', 'alice')
   session('a2', 'alice')
   // Sur l'hôte, dans un pod confiné à elle, archivée ou dans un autre projet : pas dans ce pod.
-  session('b1', 'bob', { environmentWhere: 'host' })
-  session('c1', 'carol', { environmentConfined: true })
+  session('b1', 'bob', { toolchain: 'machine' })
+  session('c1', 'carol', { profile: 'workspace' })
   session('d1', 'dave', { archivedAt: 2 })
   session('o1', 'owner', { projectId: 'other' })
   assert.deepEqual(podUsersOf(db, 'project'), ['alice'])
