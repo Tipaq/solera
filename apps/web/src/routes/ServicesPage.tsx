@@ -16,7 +16,7 @@ import { EnvironmentIcon } from '../components/Environment'
 import { PortLink } from '../components/automations/session-works/parts'
 import { HeaderBand } from '../components/HeaderBand'
 import { Badge, Banner, Button, ConfirmDialog, EmptyLine, EmptyState, IconButton, InlineLoading, cx } from '@solera/ui'
-import { formatAge, formatBytes, formatTimestamp } from '../lib/format'
+import { formatAge, formatBytes, formatIn, formatTimestamp } from '../lib/format'
 import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, useServices, useStopService } from '../lib/services'
 import { conversationPath } from '../lib/conversation-route'
 import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad'
@@ -624,7 +624,12 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
               !environment.forwardedPorts.some((forwarded) => forwarded.host === null && forwarded.containerPort === port))}
             badges={environment.forwardedPorts.map((forwarded) => <ForwardedPort key={`${forwarded.host ?? ''}:${forwarded.containerPort}`} port={forwarded} />)}
             meta={[
-              <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
+              environment.idleStoppedAt !== null && environment.state === 'stopped'
+                ? <span title={t('services.environment.idleStoppedHint')}>{t('services.environment.idleStopped', { duration: formatAge(environment.idleStoppedAt, scannedAt) })}</span>
+                : <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
+              environment.idleStopsAt !== null
+                ? <span title={t('services.environment.idleStopsHint')}>{t('services.environment.idleStops', { when: formatIn(environment.idleStopsAt - scannedAt) })}</span>
+                : null,
               environment.projectId
                 ? <Link to={projectPageHref(environment.projectId)} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
                 : environment.sharedPod ? <span className="font-medium text-ink-soft">{t('services.sharedPod')}</span> : null,
@@ -647,7 +652,8 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
                   ? action('reset-data', <Eraser size={13} />, 'services.environment.resetData', t('services.environment.resetDataHint'))
                   : null}
                 {environment.canRestart
-                  ? action('restart', environment.state === 'running' ? <RotateCw size={13} /> : <Play size={13} />, 'services.environment.restart')
+                  ? action('restart', environment.state === 'running' ? <RotateCw size={13} /> : <Play size={13} />,
+                    environment.state === 'stopped' ? 'services.environment.start' : 'services.environment.restart')
                   : null}
                 {environment.canStop
                   ? action('stop', <Square size={13} />, 'services.environment.stop', devcontainer ? undefined : t('services.environment.sandboxStopHint'))

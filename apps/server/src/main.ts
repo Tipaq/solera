@@ -62,6 +62,7 @@ import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.j
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
 import { leaveTheHost } from './environments/kubernetes/leave-host.js'
+import { PodEnvironment } from './environments/kubernetes/environment.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
 import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
@@ -136,6 +137,12 @@ async function main(): Promise<void> {
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
   const actions = new ActionRunner(db, config, terminals, sessions.environments, undefined, (id) => sessions.runnerEnvironment(id))
+  // Un pod de projet sans session ni terminal s'arrête au bout de son délai (#741). Les
+  // actions et les services lancés par l'utilisateur y tournent dans un terminal.
+  sessions.environments.pods?.stopWhenIdle((podName) => {
+    const inPod = (environment: unknown) => environment instanceof PodEnvironment && environment.podName === podName
+    return sessions.liveEnvironments().some((session) => inPod(session.environment)) || terminals.live().some((terminal) => inPod(terminal.environment))
+  })
   // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
   if (sessions.environments.pods) {
     const left = await leaveTheHost(db, config.paths, (conversation) => {

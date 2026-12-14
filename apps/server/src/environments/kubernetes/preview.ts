@@ -2,6 +2,7 @@ import { posix } from 'node:path'
 import type { ForwardedPortDto } from '@solera/protocol'
 import { attributesFor, boundSockets, type PortsConfig } from '../devcontainer/ports.js'
 import { KubeError, type KubeApi } from './api.js'
+import { externalConnections } from './idle.js'
 import { INSTANCE_LABEL, MANAGED_BY_LABEL, PROJECT_LABEL } from './spec.js'
 
 /** Le rythme de la détection, comme pour le dev container Docker : un `pnpm dev` doit apparaître sans attendre. */
@@ -134,6 +135,8 @@ interface Watch {
   detected: Set<number>
   host: string | null
   failure: string | null
+  /** Le dernier relevé où quelqu'un, hors du pod, était branché sur un port publié (#741). */
+  usedAt: number | null
 }
 
 /**
@@ -158,7 +161,7 @@ export class PodPreviews {
     const known = this.watches.get(target.projectId)
     if (known?.target.pod.uid === target.pod.uid) return
     this.unwatch(target.projectId)
-    const watch: Watch = { target, timer: null, stopped: false, applied: [], loopbackOnly: [], detected: new Set(), host: null, failure: null }
+    const watch: Watch = { target, timer: null, stopped: false, applied: [], loopbackOnly: [], detected: new Set(), host: null, failure: null, usedAt: null }
     this.watches.set(target.projectId, watch)
     void this.tick(watch)
   }
@@ -201,6 +204,11 @@ export class PodPreviews {
     )
   }
 
+  /** Le dernier moment où l'aperçu du pod d'un projet servait quelqu'un ; null s'il n'a servi personne. */
+  usedAt(projectId: string): number | null {
+    return this.watches.get(projectId)?.usedAt ?? null
+  }
+
   private async tick(watch: Watch): Promise<void> {
     try {
       await this.sync(watch)
@@ -215,8 +223,10 @@ export class PodPreviews {
 
   private async sync(watch: Watch): Promise<void> {
     const { target } = watch
-    const { published, loopbackOnly, detected } = previewPorts(target.ports, await target.readSockets())
+    const sockets = await target.readSockets()
+    const { published, loopbackOnly, detected } = previewPorts(target.ports, sockets)
     if (watch.stopped) return
+    if (externalConnections(sockets, watch.applied) > 0) watch.usedAt = Date.now()
     watch.loopbackOnly = loopbackOnly
     watch.detected = detected
     const name = target.pod.name

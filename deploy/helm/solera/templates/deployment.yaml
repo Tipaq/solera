@@ -151,6 +151,8 @@ spec:
               value: {{ .Values.environments.memoryLimit | quote }}
             - name: SOLERA_ENVS_MEMORY_MAX
               value: {{ .Values.environments.memoryMax | quote }}
+            - name: SOLERA_ENVS_IDLE_MINUTES
+              value: {{ .Values.environments.idleMinutes | quote }}
             # Un projet sans devcontainer.json et les sessions hors projet tournent
             # dans un pod sur cette image, jamais dans ce conteneur (#408).
             - name: SOLERA_ENVS_DEFAULT_IMAGE

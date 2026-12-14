@@ -314,6 +314,7 @@ const POD_SETTINGS: PodSettings = {
   memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
   previewTag: null,
   defaultImage: null,
+  idleMinutes: 30,
 }
 
 /** Le namespace de `POD_SETTINGS`, tel que l'API le décrit quand il est verrouillé. */
@@ -549,6 +550,68 @@ test("le pod des fils sans projet monte leurs dossiers et leur mémoire depuis s
     assert.ok(writable.includes('memory/threads'))
     assert.ok(writable.includes('container-homes/alice'))
     assert.ok(!writable.some((path) => path.startsWith('worktrees')))
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+/** Un `PodEnvironments` dont le namespace porte les pods `listed`, et qui note ses suppressions. */
+function idlePods(data: string, listed: () => PodObject[], idleMinutes: number) {
+  const deleted: string[] = []
+  const api = {
+    request: async (method: string, path: string) => {
+      if (method === 'DELETE') deleted.push(path.split('/').pop()!)
+      // Un pod supprimé n'est plus listé.
+      if (method === 'GET' && path.includes('/pods?')) return { items: listed().filter((pod) => !deleted.includes(pod.metadata.name)) }
+      return null
+    },
+  } as unknown as KubeApi
+  const pods = new PodEnvironments(api, { ...POD_SETTINGS, idleMinutes }, { data, containerAgents: join(data, 'container-agents') } as Paths, () => [])
+  return { pods, deleted }
+}
+
+test("un pod de projet dont rien ne se sert s'arrête au bout du délai, et Services le dit (#741)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
+  try {
+    let busy = true
+    let pods!: PodEnvironments
+    const podOf = (projectId: string, extra: Record<string, string> = {}): PodObject => ({
+      metadata: { name: pods.podName(projectId), labels: { 'solera.dev/project': projectId, ...extra } },
+    })
+    const fixture = idlePods(data, () => [podOf('p1'), podOf(THREADS_POD_PROJECT), { metadata: { name: 'solera-confined-x', labels: { 'solera.dev/project': 'p1', 'solera.dev/confined': 'x' } } }], 0.0005)
+    pods = fixture.pods
+    const inUse = (name: string) => busy && name === pods.podName('p1')
+    // Premier relevé : le délai part de là, même pour un pod que le serveur retrouve.
+    assert.deepEqual(await pods.sweepIdle(inUse), [])
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    // Le pod des fils ne sert à personne, celui du projet a une session.
+    assert.deepEqual(await pods.sweepIdle(inUse), [THREADS_POD_PROJECT])
+    assert.deepEqual(fixture.deleted, [pods.podName(THREADS_POD_PROJECT)])
+    assert.equal(typeof pods.idleStatus(THREADS_POD_PROJECT).stoppedAt, 'number')
+    assert.equal(pods.idleStatus('p1').stoppedAt, null)
+    assert.ok(pods.idleStatus('p1').stopsAt! > Date.now() - 1)
+    // La session finie, le pod du projet suit ; le pod confiné reste à sa session.
+    busy = false
+    assert.deepEqual(await pods.sweepIdle(inUse), [])
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(await pods.sweepIdle(inUse), ['p1'])
+    assert.ok(!fixture.deleted.includes('solera-confined-x'))
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("sans délai réglé, aucun pod ne s'arrête de lui-même (#741)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
+  try {
+    let pods!: PodEnvironments
+    const fixture = idlePods(data, () => [{ metadata: { name: pods.podName('p1'), labels: { 'solera.dev/project': 'p1' } } }], 0)
+    pods = fixture.pods
+    await pods.sweepIdle(() => false)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(await pods.sweepIdle(() => false), [])
+    assert.deepEqual(fixture.deleted, [])
+    assert.deepEqual(pods.idleStatus('p1'), { stopsAt: null, stoppedAt: null })
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

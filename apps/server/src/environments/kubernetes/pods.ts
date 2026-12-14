@@ -25,6 +25,7 @@ import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
 import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
+import { IdleStops, idleMinutesOf } from './idle.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
@@ -91,6 +92,11 @@ export interface PodSettings {
    * projet est refusé, et dit de créer son `devcontainer.json`.
    */
   defaultImage: string | null
+  /**
+   * Les minutes sans session, terminal ni aperçu après lesquelles le pod d'un projet
+   * s'arrête (#741) ; 0 : jamais.
+   */
+  idleMinutes: number
 }
 
 /**
@@ -109,6 +115,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     memory: podMemorySettingsOf(env),
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
     defaultImage: env.SOLERA_ENVS_DEFAULT_IMAGE || null,
+    idleMinutes: idleMinutesOf(env.SOLERA_ENVS_IDLE_MINUTES),
   }
 }
 
@@ -178,7 +185,9 @@ const PULL_HINT = 'Check that the CI workflow has pushed it, and that its ghcr p
  * moteur : le `devcontainer.json` reste la source de vérité.
  *
  * Solera démarre le pod à la première session ou au premier terminal qui en a besoin,
- * et ne l'arrête jamais de lui-même. Un serveur redémarré retrouve le sien par son nom.
+ * et l'arrête quand plus rien ne s'en sert depuis `idleMinutes` (#741) : la session
+ * suivante le recrée, les volumes de ses services gardés. Un serveur redémarré retrouve
+ * le sien par son nom.
  */
 export class PodEnvironments implements ProjectContainers {
   private readonly startups = new ProjectStartups<RunningPod>()
@@ -192,6 +201,11 @@ export class PodEnvironments implements ProjectContainers {
   private managedStore: ManagedDevcontainers | null = null
   /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
   deleteTimeoutMs = 60_000
+  /** L'inactivité des pods de projet (#741). */
+  private readonly idle: IdleStops
+  /** Les arrêts pour inactivité en cours : un démarrage du même projet les attend. */
+  private readonly idleStopping = new Map<string, Promise<unknown>>()
+  private idleSweeping = false
 
   constructor(
     private readonly api: KubeApi,
@@ -206,6 +220,7 @@ export class PodEnvironments implements ProjectContainers {
     this.agents = new ContainerAgents(paths.containerAgents)
     this.credentials = new CredentialRoutes(settings.soleraUrl)
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
+    this.idle = new IdleStops(settings.idleMinutes * 60_000)
   }
 
   /** Les pods d'environnement de ce cluster, si ce serveur tourne dans un pod qui en a le droit. */
@@ -300,7 +315,11 @@ export class PodEnvironments implements ProjectContainers {
         `${project.workspacePath} has no .devcontainer/devcontainer.json, Solera keeps none for it, and this cluster has no default image: create one from the project settings to run it in a pod.`,
       )
     }
+    // Avant et après le démarrage : une session qui arrive n'est pas de l'inactivité, même
+    // tant que son runner n'est pas encore lancé.
+    this.idle.touch(project.id)
     const pod = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
+    this.idle.touch(project.id)
     if (need.userId && !this.homes.get(project.id)?.has(need.userId)) {
       throw new ContainerRefusal(
         'devcontainer_failed',
@@ -387,7 +406,66 @@ export class PodEnvironments implements ProjectContainers {
   async stop(projectId: string): Promise<void> {
     if (this.startups.isStarting(projectId)) throw new ContainerRefusal('devcontainer_failed', 'This pod is starting: stop it once it has started.')
     this.forget(projectId)
+    this.idle.forget(projectId)
     await this.delete(this.podName(projectId))
+  }
+
+  /**
+   * Arrête les pods de projet dont plus rien ne se sert (#741), relevé toutes les
+   * `everyMs` : ni session vivante ni terminal (`inUse`, qui sait les compter), ni
+   * démarrage en cours, ni quelqu'un branché sur leur aperçu tailnet. Les pods des
+   * sessions confinées partent déjà avec leur session. Sans délai réglé, rien.
+   */
+  stopWhenIdle(inUse: (podName: string) => boolean, everyMs = 30_000): () => void {
+    if (!this.idle.enabled) return () => undefined
+    const timer = setInterval(() => {
+      void this.sweepIdle(inUse).catch((err: unknown) => console.warn('[environments] relevé de l\'inactivité des pods impossible :', err))
+    }, everyMs)
+    timer.unref()
+    return () => clearInterval(timer)
+  }
+
+  /** Un relevé de l'inactivité : arrête les pods dont le délai est écoulé, et rend leurs projets. */
+  async sweepIdle(inUse: (podName: string) => boolean): Promise<string[]> {
+    if (this.idleSweeping) return []
+    this.idleSweeping = true
+    try {
+      const listed = (await this.list()).filter((pod) => !isConfinedPod(pod) && !pod.metadata.deletionTimestamp)
+      const seen = new Set<string>()
+      const due: { projectId: string; name: string }[] = []
+      for (const pod of listed) {
+        const projectId = projectOfPod(pod)
+        if (!projectId || pod.metadata.name !== this.podName(projectId)) continue
+        seen.add(projectId)
+        const usedAt = this.previews?.usedAt(projectId)
+        if (usedAt) this.idle.touch(projectId, usedAt)
+        const busy = this.startups.isStarting(projectId) || this.idleStopping.has(projectId) || inUse(pod.metadata.name)
+        if (this.idle.observe(projectId, busy)) due.push({ projectId, name: pod.metadata.name })
+      }
+      this.idle.keepOnly(seen)
+      // Sans `await` entre la décision et l'oubli : un démarrage qui arrive après trouve
+      // le pod oublié, et attend sa suppression avant d'en recréer un.
+      const stops = due.map(({ projectId, name }) => {
+        this.forget(projectId)
+        this.idle.markStopped(projectId)
+        const stopping = this.delete(name).finally(() => this.idleStopping.delete(projectId))
+        this.idleStopping.set(projectId, stopping)
+        console.info(`[environments] pod ${name} arrêté après ${this.settings.idleMinutes} min sans usage`)
+        return stopping
+      })
+      await Promise.all(stops)
+      return due.map(({ projectId }) => projectId)
+    } finally {
+      this.idleSweeping = false
+    }
+  }
+
+  /**
+   * Où en est l'inactivité du pod d'un projet, pour Services : quand il s'arrêtera si
+   * rien ne s'en sert d'ici là, et quand il s'est arrêté faute d'usage.
+   */
+  idleStatus(projectId: string): { stopsAt: number | null; stoppedAt: number | null } {
+    return { stopsAt: this.idle.stopsAt(projectId), stoppedAt: this.idle.stoppedAt(projectId) }
   }
 
   /**
@@ -399,6 +477,7 @@ export class PodEnvironments implements ProjectContainers {
     this.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is already starting.', async () => {
       this.forget(project.id)
+      this.idle.touch(project.id)
       await this.delete(this.podName(project.id))
       return this.start(project, () => undefined, undefined)
     })
@@ -437,6 +516,7 @@ export class PodEnvironments implements ProjectContainers {
     this.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is starting: reset its data once it has started.', async () => {
       this.forget(project.id)
+      this.idle.touch(project.id)
       await this.eraseServiceData(project.id)
       return this.start(project, () => undefined, undefined)
     })
@@ -446,6 +526,7 @@ export class PodEnvironments implements ProjectContainers {
   async removeProject(projectId: string): Promise<void> {
     await this.startups.settled(projectId)
     this.forget(projectId)
+    this.idle.forget(projectId)
     await this.eraseServiceData(projectId)
   }
 
@@ -486,7 +567,9 @@ export class PodEnvironments implements ProjectContainers {
     return { memoryBytes: memory?.workingSet ?? null, memoryLimitBytes: memory?.limit ?? null, tcp }
   }
 
-  private ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+  private async ensureRunning(project: Project, onLog: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
+    // Un arrêt pour inactivité en cours : le pod se recrée une fois l'ancien parti.
+    await this.idleStopping.get(project.id)?.catch(() => undefined)
     return this.startups.ensure(
       project.id,
       async (known) => podReady(await this.get(known.name)),

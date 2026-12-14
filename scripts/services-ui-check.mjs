@@ -268,6 +268,16 @@ try {
       projectId: project.id, projectName: 'Nimbus', sessions: [], terminals: [], vscodeAttached: false,
       cpu: null, memoryBytes: null, memoryLimitBytes: null, diskBytes: null, imageBytes: null, ports: [], forwardedPorts: [],
       startedAt: Date.now(), companions: [], canStop: true, canRestart: true, canRebuild: false, canResetData: true, hasLog: true,
+      // Rien ne s'en sert : il s'arrêtera faute d'usage (#741).
+      idleStopsAt: body.scannedAt + 20 * 60_000, idleStoppedAt: null,
+    })
+    // Le pod partagé, arrêté faute d'usage il y a 5 minutes : la ligne le dit, et le redémarre.
+    body.environments.push({
+      id: 'devcontainer:threads', kind: 'devcontainer', engine: 'kubernetes', name: 'solera-env-threads', state: 'stopped', error: null,
+      projectId: null, projectName: null, sharedPod: true, sessions: [], terminals: [], vscodeAttached: false,
+      cpu: null, memoryBytes: null, memoryLimitBytes: null, diskBytes: null, imageBytes: null, ports: [], forwardedPorts: [],
+      startedAt: null, companions: [], canStop: false, canRestart: true, canRebuild: false, canResetData: false, hasLog: true,
+      idleStopsAt: null, idleStoppedAt: body.scannedAt - 5 * 60_000,
     })
     await route.fulfill({ response, json: body })
   })
@@ -280,6 +290,10 @@ try {
   await page.reload()
   const pod = page.locator(`li[id="environment-devcontainer-${project.id}"]`)
   await pod.getByText('solera-env-uicheck').waitFor()
+  await pod.getByText('S’arrête dans 20 min', { exact: true }).waitFor()
+  const idlePod = page.locator('li[id="environment-devcontainer-threads"]')
+  await idlePod.getByText('Arrêté faute d’usage, il y a 5 min', { exact: true }).waitFor()
+  await idlePod.getByRole('button', { name: 'Démarrer', exact: true }).waitFor()
   await pod.getByRole('button', { name: 'Réinitialiser les données', exact: true }).click()
   const resetDialog = page.getByRole('dialog')
   await resetDialog.getByText('Réinitialiser les données de ses services ?', { exact: true }).waitFor()
@@ -291,7 +305,7 @@ try {
   assert.deepEqual(resets, ['POST'])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
   assert.deepEqual(errors, [])
-  console.log(`OK : commandes rangées sous leur terminal, lignes de commande, processus sans port, exclusion des services indépendants${userSystemd ? ', app permanente' : ''}, mobile, processus des sessions dans le panneau (ligne, détail, en faire une action, arrêt) et arrêt ciblé${sandboxChecked ? ', bac à sable d’un terminal confiné et son arrêt confirmé' : ''}, réinitialisation des données d’un pod confirmée.`)
+  console.log(`OK : commandes rangées sous leur terminal, lignes de commande, processus sans port, exclusion des services indépendants${userSystemd ? ', app permanente' : ''}, mobile, processus des sessions dans le panneau (ligne, détail, en faire une action, arrêt) et arrêt ciblé${sandboxChecked ? ', bac à sable d’un terminal confiné et son arrêt confirmé' : ''}, réinitialisation des données d’un pod confirmée, arrêt pour inactivité annoncé et dit.`)
 } finally {
   await browser?.close()
   for (const unit of units) {
