@@ -49,7 +49,13 @@ import {
  */
 const SAVE_AFTER_MS = 1200
 
-export function VaultPage() {
+export function VaultPage({ embedded = false }: {
+  /**
+   * Dans l'onglet Savoir de la Bibliothèque, sous la bande de celle-ci : la page n'en
+   * ajoute pas une seconde (#473), la ligne de la note devient une simple rangée.
+   */
+  embedded?: boolean
+} = {}) {
   const t = useTranslate()
   const navigate = useNavigate()
   const params = useParams()
@@ -109,7 +115,7 @@ export function VaultPage() {
 
   if (state?.configured !== true) {
     return (
-      <Frame>
+      <Frame embedded={embedded}>
         <EmptyState
           icon={<BookOpen size={22} />}
           title={t('vault.page.unconfigured.title')}
@@ -128,7 +134,7 @@ export function VaultPage() {
 
   if (!state.exists) {
     return (
-      <Frame>
+      <Frame embedded={embedded}>
         <EmptyState
           icon={<BookOpen size={22} />}
           title={t('vault.page.missing.title')}
@@ -147,7 +153,7 @@ export function VaultPage() {
 
   if (note === null) {
     return (
-      <Frame>
+      <Frame embedded={embedded}>
         <EmptyState
           icon={<FileText size={22} />}
           title={t('vault.page.empty.title')}
@@ -169,9 +175,9 @@ export function VaultPage() {
   return (
     <div ref={panelLayout.containerRef} className="relative flex h-full overflow-clip">
       <div className="flex h-full min-w-0 flex-1 flex-col">
-        <HeaderBand>
+        <NoteBar embedded={embedded}>
           <FileText size={16} className="shrink-0 text-ink-faint" />
-          <h1 className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate text-sm font-medium">
+          <NoteHeading embedded={embedded}>
             {/* Le dossier avant le titre : c'est lui qui portera le droit, et une note
                 sans dossier est une ébauche — l'absence se lit donc aussi. */}
             {facts && facts.note.folder.length > 0 ? (
@@ -180,7 +186,7 @@ export function VaultPage() {
               <span className="shrink-0 text-ink-faint">{t('vault.page.draft')}</span>
             )}
             <span className="min-w-0 truncate">{content?.title ?? facts?.note.title ?? note}</span>
-          </h1>
+          </NoteHeading>
 
           {/* Le nombre de liens entrants, en pastille : un fait du texte, immédiat, et
               la porte vers la vue qui les liste. */}
@@ -210,7 +216,7 @@ export function VaultPage() {
           >
             <PanelRight size={16} />
           </IconButton>
-        </HeaderBand>
+        </NoteBar>
 
         {contentError instanceof ApiRequestError ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -345,9 +351,24 @@ function SaveState({ pending, error }: { pending: boolean; error: unknown }) {
   )
 }
 
-/** Les états vides gardent la bande : sans elle, la page n'a plus de titre ni de retour. */
-function Frame({ children }: { children: React.ReactNode }) {
+/** La ligne de la note : la bande de la page, ou une rangée sous celle de la Bibliothèque. */
+function NoteBar({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
+  if (!embedded) return <HeaderBand>{children}</HeaderBand>
+  return <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4 md:px-6">{children}</div>
+}
+
+function NoteHeading({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
+  const Heading = embedded ? 'h2' : 'h1'
+  return <Heading className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate text-sm font-medium">{children}</Heading>
+}
+
+/**
+ * Les états vides gardent la bande : sans elle, la page n'a plus de titre ni de retour.
+ * Dans la Bibliothèque, c'est la sienne qui en tient lieu.
+ */
+function Frame({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
   const t = useTranslate()
+  if (embedded) return <div className="flex h-full min-h-0 flex-col">{children}</div>
   return (
     <div className="flex h-full min-h-0 flex-col">
       <HeaderBand>

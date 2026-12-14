@@ -2031,7 +2031,6 @@ export const en = {
   'artifact.saveFailed': 'Could not save the file.',
   'settings.section.artifacts': 'Artifacts',
   'settings.section.artifacts.description': 'Space used by files the agents deliver, and cleanup',
-  'artifacts.title': 'Artifacts',
   'artifacts.filter.label': 'Project',
   'artifacts.filter.all': 'All projects',
   'artifacts.project.none': 'No project',

@@ -3,8 +3,7 @@ import { useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { IconButton } from '@solera/ui'
 import { ActionsView } from '../../components/automations/ActionsView'
-import { HeaderBand } from '../../components/HeaderBand'
-import { HeaderTabs, PageTitle } from '../../components/page/PageHeader'
+import { PageHeader } from '../../components/page/PageHeader'
 import { ProjectAvatar } from '../../components/ProjectAvatar'
 import { PanelHost } from '../../components/shell/PanelHost'
 import { SessionsBrowser } from '../../components/sessions/SessionsBrowser'
@@ -66,16 +65,16 @@ export function ProjectPage() {
     <div className="relative h-full">
       <div className="h-full overflow-auto">
         <div className="flex flex-col pb-24">
-          <HeaderBand gutter="place">
-            <PageTitle icon={<ProjectAvatar project={project} className="size-4 shrink-0" />}>{project.name}</PageTitle>
-            <HeaderTabs label={t('projectPage.tabs')} tabs={TABS.map((entry) => ({ key: entry.key, label: t(entry.label) }))} current={tab} onChange={setTab} />
-            <span className="flex-1" />
-            <span className="flex shrink-0 items-center gap-1">
+          <PageHeader
+            icon={<ProjectAvatar project={project} className="size-4 shrink-0" />}
+            title={project.name}
+            tabs={{ label: t('projectPage.tabs'), tabs: TABS.map((entry) => ({ key: entry.key, label: t(entry.label) })), current: tab, onChange: setTab }}
+            actions={
               <IconButton label={t('projectPage.settings')} size="sm" onClick={() => navigate(`/cartes/${project.id}/reglages`)}>
                 <Settings size={15} />
               </IconButton>
-            </span>
-          </HeaderBand>
+            }
+          />
           {/* Une remise à zéro par projet : recherche et filtres ne passent pas d'un projet à l'autre. */}
           {tab === 'actions' ? (
             <ActionsView scope={{ projectId: project.id }} />

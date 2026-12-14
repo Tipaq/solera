@@ -2,9 +2,8 @@ import { ChevronRight, FolderKanban } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { cx } from '@solera/ui'
-import { HeaderBand } from '../components/HeaderBand'
 import { CreateButton, ListBar, ListSearch } from '../components/page/ListBar'
-import { PageTitle } from '../components/page/PageHeader'
+import { PageHeader } from '../components/page/PageHeader'
 import { ProjectPip } from '../components/places/ProjectPip'
 import { ProjectSummaryCard } from '../components/portfolio/ProjectSummaryCard'
 import { flattenTree } from '../lib/card-tree'
@@ -50,9 +49,7 @@ export function ProjectsHomePage() {
   return (
     <div className="h-full overflow-auto">
       <div className="flex flex-col pb-24">
-        <HeaderBand gutter="place">
-          <PageTitle icon={<FolderKanban size={16} className="shrink-0 text-ink-soft" />}>{t('projectsHome.title')}</PageTitle>
-        </HeaderBand>
+        <PageHeader icon={<FolderKanban size={16} className="shrink-0 text-ink-soft" />} title={t('projectsHome.title')} />
         <ListBar>
           <ListSearch value={query} onChange={setQuery} placeholder={t('projectsHome.search')} />
           <CreateButton onClick={() => navigate('/projects/new')}>{t('projectsHome.new')}</CreateButton>
