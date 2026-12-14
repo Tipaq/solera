@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import websocket from '@fastify/websocket'
+import Fastify from 'fastify'
+import {
+  RUNNER_CLOSE,
+  RUNNER_CONNECT_PATH,
+  RUNNER_PROTOCOL_VERSION,
+  defaultConfigFor,
+  type AgentConfig,
+  type ConversationStatus,
+  type SoleraEvent,
+} from '@solera/protocol'
+import type { AgentRunner, PermissionDecision, RunnerContext } from '../src/agents/types.js'
+import { hostEnvironment } from '../src/environments/host.js'
+import { HttpError } from '../src/http/errors.js'
+import { RunnerHost, type RunnerFactory } from '../src/runner-host/host.js'
+import { MemorySpool } from '../src/runner-host/spool.js'
+import type { RunnerHostBoot } from '../src/runner-hosts/launcher.js'
+import { RunnerHosts } from '../src/runner-hosts/registry.js'
+import type { RemoteRunner } from '../src/runner-hosts/remote-runner.js'
+
+/**
+ * L'hôte de runner et le serveur, par une vraie connexion WebSocket (ADR 0006) : l'hôte
+ * tourne dans le process du test, avec des runners factices, mais tout ce qu'ils
+ * échangent passe par le protocole et sa validation.
+ */
+
+/** Un runner qui fait ce que le test lui dit, dans l'hôte. */
+class FakeRunner implements AgentRunner {
+  readonly conversationId: string
+  appliedConfig: AgentConfig
+  sent: string[] = []
+  references: (string | null)[] = []
+
+  constructor(readonly ctx: RunnerContext) {
+    this.conversationId = ctx.conversationId
+    this.appliedConfig = ctx.config
+  }
+
+  async start() {
+    this.ctx.setStatus('idle')
+    this.ctx.setAgentSessionId('native-1')
+  }
+  async send(text: string) {
+    if (text === 'boom') throw new HttpError(409, 'fake_refusal', 'Refused {what}.', { what: 'it' })
+    this.sent.push(text)
+    this.references.push(this.ctx.sessionReferenceContext?.(text, this.appliedConfig) ?? null)
+    this.ctx.setStatus('running')
+    this.ctx.emit({ type: 'session.ended', reason: 'interrupted' }, { native: text })
+  }
+  async applyConfig(config: AgentConfig) {
+    this.appliedConfig = config
+    return this.ctx.skillRoots(config).length > 0
+  }
+  async reloadSkillLibrary() {}
+  async suggestedTitle() {
+    return 'Titre'
+  }
+  async interrupt() {}
+  resolvePermission(requestId: string, decision: PermissionDecision) {
+    this.ctx.closePermissionRequest(requestId, decision)
+    return requestId === this.permission
+  }
+  answerQuestion() {
+    return false
+  }
+  resolveElicitation() {
+    return false
+  }
+  async steer() {
+    return false
+  }
+  async compact() {
+    return true
+  }
+  reviewPlan() {
+    return false
+  }
+  async stopBackgroundTask() {
+    return false
+  }
+  stopped = false
+  async stop() {
+    this.stopped = true
+  }
+
+  permission: string | null = null
+  askPermission() {
+    this.permission = this.ctx.openPermissionRequest('Bash', { command: 'ls' })
+  }
+}
+
+/** Ce que le contexte du serveur a reçu. */
+function serverContext(conversationId: string) {
+  const seen = {
+    events: [] as { event: SoleraEvent; raw: unknown }[],
+    statuses: [] as ConversationStatus[],
+    sessionIds: [] as string[],
+    permissions: [] as { toolName: string; requestId: string | undefined }[],
+    closed: [] as string[],
+  }
+  const config = defaultConfigFor('claude')
+  const ctx: RunnerContext = {
+    conversationId,
+    cwd: '/work',
+    config,
+    binary: '/bin/claude',
+    environment: hostEnvironment,
+    attachmentsRoot: '/data/attachments',
+    prototypesDir: null,
+    resumeSessionId: null,
+    resolveMcpServers: () => ({ servers: [], failures: [] }),
+    projectOverview: () => 'aperçu',
+    sessionReferenceContext: (text) => (text.includes('session:') ? 'contexte cité' : null),
+    maskedInstructionRoots: () => [],
+    memoryDir: () => null,
+    skillRoots: (current) => (current.agent === 'claude' && current.model === 'opus' ? ['/skills'] : []),
+    emit: (event, raw) => seen.events.push({ event, raw }),
+    setStatus: (status) => seen.statuses.push(status),
+    setAgentSessionId: (id) => seen.sessionIds.push(id),
+    updateConfig: () => undefined,
+    openPermissionRequest: (toolName, _input, requestId) => {
+      seen.permissions.push({ toolName, requestId })
+      return requestId ?? 'server-id'
+    },
+    closePermissionRequest: (requestId) => seen.closed.push(requestId),
+  }
+  return { ctx, seen }
+}
+
+async function harness(t: TestContext, options: { protocol?: number; lostAfterMs?: number; factory?: RunnerFactory } = {}) {
+  const app = Fastify()
+  await app.register(websocket)
+  const runners: FakeRunner[] = []
+  const factory: RunnerFactory =
+    options.factory ??
+    ((_kind, ctx) => {
+      const runner = new FakeRunner(ctx)
+      runners.push(runner)
+      return runner
+    })
+  const hostsStarted: RunnerHost[] = []
+  const exits: string[] = []
+  let url = ''
+  const hosts = new RunnerHosts({
+    connectUrl: () => url,
+    spoolDir: '/unused',
+    orphanMs: 60_000,
+    connectTimeoutMs: 2_000,
+    lostAfterMs: options.lostAfterMs ?? 30_000,
+    launch: (_key, boot: RunnerHostBoot) => {
+      const host = new RunnerHost({
+        url: boot.url,
+        token: boot.token,
+        version: 'test',
+        environment: hostEnvironment,
+        createRunner: factory,
+        spool: new MemorySpool(),
+        retry: { initialMs: 20, maxMs: 50 },
+        onExit: (reason) => exits.push(reason),
+      })
+      if (options.protocol !== undefined) {
+        // Un hôte d'une autre version : seul son `hello` change.
+        const send = (host as unknown as { send(message: { t: string; protocol?: number }): void }).send.bind(host)
+        ;(host as unknown as { send(message: { t: string; protocol?: number }): void }).send = (message) =>
+          send(message.t === 'hello' ? { ...message, protocol: options.protocol } : message)
+      }
+      hostsStarted.push(host)
+      host.connect()
+    },
+  })
+  hosts.register(app)
+  await app.listen({ port: 0, host: '127.0.0.1' })
+  const address = app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no address')
+  url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
+  t.after(async () => {
+    for (const host of hostsStarted) await host.close()
+    await app.close()
+  })
+  return { app, hosts, runners, hostsStarted, exits, url }
+}
+
+async function until(predicate: () => boolean, what: string, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`timeout: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+test('un runner lancé dans l’hôte écrit dans le contexte du serveur, dans l’ordre', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  assert.deepEqual(seen.statuses, ['idle'])
+  assert.deepEqual(seen.sessionIds, ['native-1'])
+
+  await runner.send('bonjour', [], [], [])
+  await until(() => seen.events.length === 1, 'événement relayé')
+  assert.deepEqual(seen.statuses, ['idle', 'running'])
+  assert.deepEqual(seen.events[0], { event: { type: 'session.ended', reason: 'interrupted' }, raw: { native: 'bonjour' } })
+  assert.deepEqual(h.runners[0]?.sent, ['bonjour'])
+  assert.equal(await runner.suggestedTitle(), 'Titre')
+})
+
+test('le contexte des sessions citées est calculé par le serveur et arrive avec le message', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  await runner.send('voir session:abc', [], [], [])
+  await runner.send('sans citation', [], [], [])
+  assert.deepEqual(h.runners[0]?.references, ['contexte cité', null])
+})
+
+test('applyConfig envoie l’instantané de la nouvelle configuration et suit appliedConfig', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = (await h.hosts.createRunner('machine', ctx, false)) as RemoteRunner
+  await runner.start()
+  const opus = { ...ctx.config, model: 'opus' } as AgentConfig
+  // Le runner factice répond par les racines de skills que le serveur a calculées.
+  assert.equal(await runner.applyConfig(opus), true)
+  await until(() => JSON.stringify(runner.appliedConfig) === JSON.stringify(opus), 'appliedConfig suivi')
+})
+
+test('une demande de permission garde l’identifiant choisi par l’hôte', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  h.runners[0]?.askPermission()
+  await until(() => seen.permissions.length === 1, 'permission relayée')
+  const requestId = seen.permissions[0]?.requestId
+  assert.ok(requestId)
+  assert.equal(requestId, h.runners[0]?.permission)
+  assert.equal(await runner.resolvePermission(requestId, { decision: 'allowed', scope: 'once', decidedBy: null }), true)
+  assert.equal(await runner.resolvePermission('autre', { decision: 'allowed', scope: 'once', decidedBy: null }), false)
+  await until(() => seen.closed.length === 2, 'fermetures relayées')
+})
+
+test('une HttpError du runner revient avec son code et ses paramètres', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  await assert.rejects(runner.send('boom', [], [], []), (err: unknown) => {
+    assert.ok(err instanceof HttpError)
+    assert.equal(err.code, 'fake_refusal')
+    assert.equal(err.statusCode, 409)
+    assert.deepEqual(err.params, { what: 'it' })
+    return true
+  })
+})
+
+test('un seul hôte pour plusieurs sessions de la machine', async (t) => {
+  const h = await harness(t)
+  const a = await h.hosts.createRunner('machine', serverContext('a').ctx, false)
+  const b = await h.hosts.createRunner('machine', serverContext('b').ctx, false)
+  await a.start()
+  await b.start()
+  assert.equal(h.hostsStarted.length, 1)
+  assert.deepEqual(h.hostsStarted[0]?.conversations().sort(), ['a', 'b'])
+  await a.stop()
+  assert.equal(h.runners[0]?.stopped, true)
+  assert.deepEqual(h.hostsStarted[0]?.conversations(), ['b'])
+})
+
+test('coupé du serveur, l’hôte garde ses événements et les renvoie une seule fois', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as RunnerHost
+  // Coupe la connexion côté serveur, puis fait écrire le runner pendant la coupure.
+  for (const client of h.app.websocketServer.clients) client.terminate()
+  await until(() => !host.connected, 'coupure vue par l’hôte')
+  h.runners[0]?.ctx.emit({ type: 'session.ended', reason: 'interrupted' }, { during: 'cut' })
+  await until(() => host.connected, 'reconnexion')
+  await until(() => seen.events.length === 1, 'événement renvoyé')
+  // La connexion revenue sert aussi aux appels.
+  await runner.send('après', [], [], [])
+  await until(() => seen.events.length === 2, 'événement suivant')
+  assert.deepEqual(
+    seen.events.map((entry) => entry.raw),
+    [{ during: 'cut' }, { native: 'après' }],
+  )
+})
+
+test('un hôte d’une version trop ancienne est refusé et s’arrête', async (t) => {
+  const h = await harness(t, { protocol: RUNNER_PROTOCOL_VERSION - 2 })
+  await assert.rejects(h.hosts.createRunner('machine', serverContext('conv-1').ctx, false), /did not connect/)
+  await until(() => h.exits.length === 1, 'arrêt de l’hôte')
+  assert.match(h.exits[0] ?? '', /not supported/)
+})
+
+test('un jeton inconnu est refusé', async (t) => {
+  const h = await harness(t)
+  const socket = new WebSocket(h.url, { headers: { authorization: 'Bearer solera_runner_faux' } } as unknown as string[])
+  const code = await new Promise<number>((resolve) => socket.addEventListener('close', (event) => resolve(event.code)))
+  assert.equal(code, RUNNER_CLOSE.unauthorized)
+})
+
+test('un événement pour une conversation que l’hôte ne porte pas coupe sa connexion', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as unknown as { send(message: unknown): void; connected: boolean }
+  host.send({ t: 'event', seq: 99, conversationId: 'autre', event: { kind: 'status', status: 'running' } })
+  await until(() => !host.connected, 'connexion coupée')
+  assert.deepEqual(seen.statuses, ['idle'])
+})
+
+test('un message invalide coupe la connexion sans rien écrire', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as unknown as { send(message: unknown): void; connected: boolean }
+  host.send({ t: 'event', seq: 99, conversationId: 'conv-1', event: { kind: 'emit', event: { type: 'pas-un-type' } } })
+  await until(() => !host.connected, 'connexion coupée')
+  assert.equal(seen.events.length, 0)
+})
+
+test('un hôte qui ne revient pas emporte ses runners, et le suivant est relancé', async (t) => {
+  const h = await harness(t, { lostAfterMs: 50 })
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  // L'hôte meurt sans rien dire : il ne se reconnecte pas.
+  await (h.hostsStarted[0] as RunnerHost).close()
+  await until(() => seen.statuses.includes('error'), 'session libérée')
+  assert.equal(seen.events.at(-1)?.event.type, 'session.ended')
+  await h.hosts.createRunner('machine', serverContext('conv-2').ctx, false)
+  assert.equal(h.hostsStarted.length, 2)
+})

@@ -292,6 +292,7 @@ export class RunnerHosts {
       if (host.link !== link) return
       host.link = null
       host.lostTimer = setTimeout(() => this.lose(host), this.options.lostAfterMs ?? 30_000)
+      host.lostTimer.unref()
     })
   }
 
