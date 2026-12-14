@@ -1,4 +1,4 @@
-import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, ConfinedServices, EngineGuarantees, GitForge, InstructionsMode, IssueProvider, IssuePush, IsolationProfile, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode, Toolchain } from '@solera/protocol'
+import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, EngineGuarantees, GitForge, InstructionsMode, IssueProvider, IssuePush, IsolationProfile, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode, Toolchain } from '@solera/protocol'
 import { sql } from 'drizzle-orm'
 import {
   blob,
@@ -101,7 +101,6 @@ export const projects = sqliteTable(
      * Les services docker-compose du dev container pour le conteneur d'une session
      * confinée (#145) : ceux du projet, partagés, ou une copie par session.
      */
-    confinedServices: text('confined_services').$type<ConfinedServices>().notNull().default('shared'),
     /**
      * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
      * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas

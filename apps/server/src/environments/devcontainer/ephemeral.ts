@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
 import type { IPty } from 'node-pty'
-import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { removeEmptyFile } from '../confined/confined.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
@@ -17,7 +17,6 @@ export interface EphemeralSpec {
   plan: ConfinementPlan
   /** Le dossier de travail, à son chemin de l'hôte : le `workspaceFolder` du conteneur. */
   cwd: string
-  services: ConfinedServices
 }
 
 /** Un conteneur éphémère démarré, et ce qui en dépend. */
@@ -25,7 +24,7 @@ export interface StartedEphemeral {
   /** Le label qui le désigne, lui et ses volumes anonymes. */
   label: string
   container: RunningContainer
-  /** Le projet docker-compose de la copie de ses services ; null s'il partage ceux du projet. */
+  /** Le projet docker-compose de la copie de ses services ; null s'il n'y a rien à copier. */
   composeCopy: string | null
   ports: { list(): ForwardedPortDto[]; close(): Promise<void> } | null
 }
@@ -313,11 +312,16 @@ export function unconfinedParts(inspected: { mounts: InspectedMount[]; privilege
 }
 
 /**
- * Le réseau d'un conteneur docker-compose dans sa copie : `projet_default` devient
- * `copie_default`. Un réseau externe, qui ne porte pas le nom du projet, reste le même.
+ * Le réseau du conteneur d'une session confinée, parmi ceux de sa copie des services
+ * (`copied`) : celui du conteneur du projet transposé, `projet_default` devenant
+ * `copie_default`. Un réseau qui n'est pas au projet (externe, celui de l'hôte, aucun)
+ * n'est jamais repris (#409) : la copie a alors son réseau par défaut, ou le premier des
+ * siens.
  */
-export function copiedNetwork(network: string, project: string, copy: string): string {
-  return network.startsWith(`${project}_`) ? `${copy}_${network.slice(project.length + 1)}` : network
+export function copiedNetwork(network: string | undefined, project: string, copy: string, copied: string[]): string {
+  const own = copied.filter((name) => name.startsWith(`${copy}_`))
+  const wanted = network?.startsWith(`${project}_`) ? `${copy}_${network.slice(project.length + 1)}` : `${copy}_default`
+  return own.includes(wanted) || own.length === 0 ? wanted : own.includes(`${copy}_default`) ? `${copy}_default` : own[0]!
 }
 
 /**
@@ -330,7 +334,9 @@ export function copiedNetwork(network: string, project: string, copy: string): s
  * - ni `ports` ni `container_name` : le service du projet tient déjà les mêmes ;
  * - un dossier de l'hôte monté (`./data:/var/lib/postgresql/data`) devient un volume
  *   anonyme, vide : deux bases sur le même dossier se corrompraient ;
- * - ni `network_mode` (l'hôte, ou le conteneur d'un service absent), ni privilèges.
+ * - ni `network_mode` (l'hôte, ou le conteneur d'un service absent), ni privilèges ;
+ * - ni réseau externe, qui mènerait aux conteneurs du projet (#409) : un service qui n'a
+ *   plus de réseau rejoint celui par défaut de la copie.
  */
 export function copiedCompose(
   resolved: unknown,
@@ -343,6 +349,12 @@ export function copiedCompose(
   >
   const names = Object.keys(all).filter(
     (name) => name !== options.exclude && (options.only === null || options.only.includes(name)),
+  )
+  const declaredNetworks = (source.networks && typeof source.networks === 'object' ? source.networks : {}) as Record<string, unknown>
+  const external = new Set(
+    Object.entries(declaredNetworks)
+      .filter(([, network]) => (network as { external?: unknown } | null)?.external)
+      .map(([network]) => network),
   )
   const services: Record<string, unknown> = {}
   for (const name of names) {
@@ -358,8 +370,16 @@ export function copiedCompose(
         Object.entries(service.depends_on as Record<string, unknown>).filter(([dependency]) => names.includes(dependency)),
       )
     }
+    if (service.networks) {
+      const kept = Array.isArray(service.networks)
+        ? (service.networks as string[]).filter((network) => !external.has(network))
+        : Object.fromEntries(Object.entries(service.networks as Record<string, unknown>).filter(([network]) => !external.has(network)))
+      if (Object.keys(kept).length > 0) service.networks = kept
+      else delete service.networks
+    }
     services[name] = service
   }
-  const { services: _all, name: _project, ...rest } = source
-  return { config: { ...rest, services }, services: names }
+  const { services: _all, name: _project, networks: allNetworks, ...rest } = source
+  const networks = Object.fromEntries(Object.entries(declaredNetworks).filter(([network]) => !external.has(network)))
+  return { config: { ...rest, ...(allNetworks !== undefined ? { networks } : {}), services }, services: names }
 }

@@ -128,8 +128,13 @@ test('docker-compose : les fichiers de la configuration, le réseau de la copie'
     '/abs/extra.yml',
   ])
   assert.deepEqual(composeFilesOf({ image: 'x' }, '/p/.devcontainer/devcontainer.json'), [])
-  assert.equal(copiedNetwork('app_devcontainer_default', 'app_devcontainer', 'solera-1'), 'solera-1_default')
-  assert.equal(copiedNetwork('shared-external', 'app_devcontainer', 'solera-1'), 'shared-external')
+  const copied = ['solera-1_default', 'solera-1_back']
+  assert.equal(copiedNetwork('app_devcontainer_back', 'app_devcontainer', 'solera-1', copied), 'solera-1_back')
+  // Jamais le réseau du projet ni celui de l'hôte (#409) : celui de la copie.
+  assert.equal(copiedNetwork('shared-external', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
+  assert.equal(copiedNetwork('host', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
+  assert.equal(copiedNetwork(undefined, 'app_devcontainer', 'solera-1', ['solera-1_back', 'shared-external']), 'solera-1_back')
+  assert.equal(copiedNetwork('app_devcontainer_front', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
   assert.equal(usesCompose('{ // jsonc\n "dockerComposeFile": "c.yml" }'), true)
   assert.equal(usesCompose('{ "image": "debian" }'), false)
   assert.equal(usesCompose(null), false)
@@ -208,7 +213,7 @@ test('une session confinée dans le dev container reçoit un conteneur à elle, 
   await mkdir(join(workspace, '.devcontainer'), { recursive: true })
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   db.insert(projects)
-    .values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1, confinedServices: 'copy' })
+    .values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1 })
     .run()
   const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS))
   git(workspace, 'init', '-q')
@@ -235,10 +240,11 @@ test('la copie des services : ni port publié, ni nom fixe, ni dossier de l’h�
           depends_on: { app: { condition: 'service_started' }, redis: { condition: 'service_started' } },
           privileged: true,
         },
-        redis: { image: 'redis', network_mode: 'host' },
+        redis: { image: 'redis', network_mode: 'host', networks: { shared: null } },
         docs: { image: 'nginx' },
       },
       volumes: { cache: { name: 'solera-x_cache' } },
+      networks: { default: { name: 'solera-x_default' }, shared: { name: 'shared', external: true } },
     },
     { exclude: 'app', only: ['app', 'db', 'redis'] },
   )
@@ -247,7 +253,10 @@ test('la copie des services : ni port publié, ni nom fixe, ni dossier de l’h�
   assert.equal('ports' in db || 'container_name' in db || 'privileged' in db, false)
   assert.deepEqual(db.volumes, [{ type: 'volume', target: '/var/lib/postgresql/data' }, { type: 'volume', source: 'cache', target: '/cache' }])
   assert.deepEqual(db.depends_on, { redis: { condition: 'service_started' } })
-  assert.equal('network_mode' in (config.services as Record<string, Record<string, unknown>>).redis!, false)
+  const redis = (config.services as Record<string, Record<string, unknown>>).redis!
+  assert.equal('network_mode' in redis || 'networks' in redis, false)
+  // Un réseau externe mènerait aux conteneurs du projet (#409).
+  assert.deepEqual(config.networks, { default: { name: 'solera-x_default' } })
   assert.deepEqual(config.volumes, { cache: { name: 'solera-x_cache' } })
   assert.equal('name' in config, false)
 })

@@ -256,7 +256,7 @@ type ConfinedManifest = {
   }
 }
 
-test("une session confinée en copie a ses propres services dans son pod : des volumes vides, rien du projet ni de solera-data", async (t) => {
+test("une session confinée a toujours ses propres services dans son pod : des volumes vides, rien du projet ni de solera-data", async (t) => {
   const v = volumes()
   t.after(v.cleanup)
   composeProject(v)
@@ -265,7 +265,7 @@ test("une session confinée en copie a ses propres services dans son pod : des v
     // Ponctuel : sorti sans erreur, il a fait son travail.
     { name: 'svc-cache', state: { terminated: { exitCode: 0, reason: 'Completed' } } },
   ])
-  const project = { id: 'p1', workspacePath: v.repo, confinedServices: 'copy' as const }
+  const project = { id: 'p1', workspacePath: v.repo }
   await cluster.pods.prepare(project, { cwd: v.tree }, true)
   const lines: string[] = []
   const provider = cluster.pods.ephemeral(project, terminalScope(v.tree))
@@ -285,39 +285,12 @@ test("une session confinée en copie a ses propres services dans son pod : des v
   assert.ok(serviceVolumes.every((volume) => volume.emptyDir && !volume.persistentVolumeClaim))
   assert.ok(lines.some((line) => line.includes('init.sql') && line.includes('starts empty')))
   assert.ok(lines.some((line) => line.includes('own copy of the docker-compose services: db, cache')))
-  assert.ok(!lines.some((line) => line.includes('cannot be reached')))
   // Le pod d'une copie ne redémarre rien : un service ponctuel n'y tourne qu'une fois.
   assert.ok(!lines.some((line) => line.includes('runs once')))
   await provider.close()
 })
 
-test("une session confinée sur les services partagés du projet prend sa copie dans le cluster, et le journal le dit", async (t) => {
-  const v = volumes()
-  t.after(v.cleanup)
-  composeProject(v)
-  const running = { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } }
-  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino), [
-    { name: 'svc-db', state: running },
-    { name: 'svc-cache', state: running },
-  ])
-  // Le défaut d'un projet, puis le réglage écrit : les services partagés.
-  for (const project of [{ id: 'p1', workspacePath: v.repo }, { id: 'p1', workspacePath: v.repo, confinedServices: 'shared' as const }]) {
-    await cluster.pods.prepare(project, { cwd: v.tree }, true)
-    const lines: string[] = []
-    const provider = cluster.pods.ephemeral(project, terminalScope(v.tree))
-    await provider.open((line) => lines.push(line))
-    assert.ok(lines.some((line) => line.includes('shared docker-compose services cannot be reached from a confined pod')))
-    await provider.close()
-  }
-  const manifests = cluster.created as ConfinedManifest[]
-  assert.equal(manifests.length, 2)
-  for (const { spec } of manifests) {
-    assert.deepEqual(spec.containers.map((container) => container.name), ['dev', 'svc-db', 'svc-cache'])
-    assert.ok(spec.containers.slice(1).flatMap((container) => container.volumeMounts).every((mount) => mount.name.startsWith('svc-vol-')))
-  }
-})
-
-test("sans docker-compose, le réglage des services ne change rien au pod confiné", async (t) => {
+test("sans docker-compose, le pod confiné n'a que son dev container", async (t) => {
   const v = volumes()
   t.after(v.cleanup)
   mkdirSync(join(v.repo, '.devcontainer'))
@@ -340,7 +313,7 @@ test("un service de la copie qui sort au démarrage refuse la session et supprim
     { name: 'svc-db', state: { terminated: { exitCode: 1, reason: 'Error' } } },
     { name: 'svc-cache', state: { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } } },
   ])
-  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo, confinedServices: 'copy' }, terminalScope(v.tree))
+  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, terminalScope(v.tree))
   await assert.rejects(
     provider.open(),
     (err: unknown) => err instanceof ContainerRefusal && err.message.includes('the docker-compose service db: exited with code 1 (Error)'),

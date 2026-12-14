@@ -586,13 +586,10 @@ export class PodEnvironments implements ProjectContainers {
       if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
       const read = await this.devcontainerOf(project)
       devcontainer = read.devcontainer
-      // Une copie des services à la session (#380) : des volumes vides, rien du projet ni
-      // de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun port. Ceux du
-      // pod du projet lui sont injoignables (la NetworkPolicy de `solera-envs` n'ouvre pas
-      // un pod à l'autre) : le réglage « partagés » prend aussi la copie, et le dit.
-      if (read.compose && (project.confinedServices ?? 'shared') === 'shared') {
-        log("The project's shared docker-compose services cannot be reached from a confined pod: this session gets its own copy of them.")
-      }
+      // Toujours une copie des services à la session (#380, #409) : des volumes vides, rien
+      // du projet ni de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun
+      // port, et ceux du pod du projet lui sont injoignables (la NetworkPolicy de
+      // `solera-envs` n'ouvre pas un pod à l'autre).
       services = this.servicesOf(read.compose, 'copy', project, { ...devcontainer, forwardPorts: [] }, log)
     } else {
       if (!this.settings.hostImage) throw new ContainerRefusal('devcontainer_failed', "Solera does not know its own image: it cannot confine on the host in this cluster.")

@@ -1,4 +1,4 @@
-import type { ConfinedServices, ForwardedPortDto } from '@solera/protocol'
+import type { ForwardedPortDto } from '@solera/protocol'
 import type { ConfinementScope } from './confined/plan.js'
 import type { ContainerNeed } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
@@ -9,8 +9,6 @@ export interface ContainerProject {
   workspacePath: string
   /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. Docker l'ignore. */
   memoryLimit?: number | null
-  /** Les services docker-compose d'une session confinée (ADR 0001, #380) ; absent : partagés, le défaut d'un projet. */
-  confinedServices?: ConfinedServices
 }
 
 /**

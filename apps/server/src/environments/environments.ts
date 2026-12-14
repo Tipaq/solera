@@ -7,7 +7,6 @@ import {
   isConfined,
   MACHINE_ENVIRONMENT,
   MACHINE_WORKSPACE_ENVIRONMENT,
-  type ConfinedServices,
   type EngineGuarantees,
   type ExecutionEnvironment,
   type IsolationProfile,
@@ -346,17 +345,9 @@ export class Environments {
     }
   }
 
-  /** Ce que le moteur lit d'un projet : sa mémoire (#310, les pods seuls), ses services en confiné (#380). */
+  /** Ce que le moteur lit d'un projet : sa mémoire (#310, les pods seuls). */
   private containerProjectOf(projectId: string, workspacePath: string): ContainerProject {
-    return { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId), confinedServices: this.confinedServicesOf(projectId) }
-  }
-
-  /** Les services docker-compose que voit le conteneur d'une session confinée du projet. */
-  private confinedServicesOf(projectId: string): ConfinedServices {
-    return (
-      this.db.select({ confinedServices: projects.confinedServices }).from(projects).where(eq(projects.id, projectId)).get()
-        ?.confinedServices ?? 'shared'
-    )
+    return { id: projectId, workspacePath, memoryLimit: this.podMemoryOf(projectId) }
   }
 
   /** L'environnement d'un terminal, à préparer avant `forTerminal`. */

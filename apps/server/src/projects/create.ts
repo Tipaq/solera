@@ -114,7 +114,6 @@ export async function insertProject(
     designSystemPath: null,
     cap: null,
     turnCheckpoints: true,
-    confinedServices: 'shared',
     autonomousConfined: false,
     podMemoryLimit: null,
     // L'hôte non confiné, comme avant la notion : changer d'environnement est un choix.
