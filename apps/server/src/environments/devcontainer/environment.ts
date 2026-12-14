@@ -139,62 +139,20 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
     return this.container.agents.get(binaryName(binary)) ?? null
   }
 
-  /**
-   * Avec les montages de Solera, les dossiers de travail sont au même chemin que sur
-   * l'hôte. Sans eux, seul le dossier du projet existe, là où le `devcontainer.json` le
-   * monte.
-   */
   pathInside(hostPath: string): string {
-    if (this.container.solerasMounts) return hostPath
-    return moved(hostPath, this.container.workspace, this.container.remoteWorkspaceFolder)
+    return containerPathInside(this.container, hostPath)
   }
 
   pathOutside(insidePath: string): string {
-    if (!posix.isAbsolute(insidePath) || this.container.solerasMounts) return insidePath
-    return moved(insidePath, this.container.remoteWorkspaceFolder, this.container.workspace)
+    return containerPathOutside(this.container, insidePath)
   }
 
-  /** La boucle locale de l'hôte devient l'hôte vu du conteneur. */
   urlOfHost(url: string): string {
-    const parsed = new URL(url)
-    const address = this.container.hostAddress
-    // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
-    if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(address)) return url
-    parsed.hostname = address.includes(':') ? `[${address}]` : address
-    return parsed.toString().replace(/\/$/, '')
+    return containerUrlOfHost(this.container, url)
   }
 
-  /**
-   * Un serveur de la boucle locale du conteneur, relayé sur celle de l'hôte : sous
-   * Docker Desktop, l'adresse du conteneur n'est pas joignable de l'hôte, et le CLI
-   * n'écoute de toute façon que sur sa boucle locale (#152). Chaque connexion passe par
-   * un `docker exec`, comme les ports du projet (`PortForwarder`).
-   */
-  async urlFromHost(url: string): Promise<{ url: string; close(): void }> {
-    const parsed = new URL(url)
-    const identity = { url, close: () => undefined }
-    // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
-    if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(this.container.hostAddress)) return identity
-    const relay = await findRelay(this.docker, this.container.id)
-    if (!relay) {
-      throw new Error(`The dev container has no tool to relay ${url} to the host: install one of socat, python3, node, bash or nc in its image.`)
-    }
-    const address = parsed.hostname.replace(/^\[|\]$/g, '')
-    const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
-    const server = createServer((socket) => {
-      socket.pause()
-      relaySocket(socket, this.docker, this.container.id, relay, address === 'localhost' ? '127.0.0.1' : address, port)
-    })
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        server.off('error', reject)
-        resolve()
-      })
-    })
-    parsed.hostname = '127.0.0.1'
-    parsed.port = String((server.address() as AddressInfo).port)
-    return { url: parsed.toString().replace(/\/$/, ''), close: () => server.close() }
+  urlFromHost(url: string): Promise<{ url: string; close(): void }> {
+    return containerUrlFromHost(this.docker, this.container, url)
   }
 
   async copyIn(hostPath: string, insidePath: string): Promise<void> {
@@ -291,6 +249,68 @@ export function passedEnv(env: NodeJS.ProcessEnv | undefined, host: NodeJS.Proce
     passed[key] = value
   }
   return passed
+}
+
+/**
+ * Avec les montages de Solera, les dossiers de travail sont au même chemin que sur
+ * l'hôte. Sans eux, seul le dossier du projet existe, là où le `devcontainer.json` le
+ * monte.
+ */
+export function containerPathInside(container: RunningContainer, hostPath: string): string {
+  if (container.solerasMounts) return hostPath
+  return moved(hostPath, container.workspace, container.remoteWorkspaceFolder)
+}
+
+export function containerPathOutside(container: RunningContainer, insidePath: string): string {
+  if (!posix.isAbsolute(insidePath) || container.solerasMounts) return insidePath
+  return moved(insidePath, container.remoteWorkspaceFolder, container.workspace)
+}
+
+/** La boucle locale de l'hôte devient l'hôte vu du conteneur. */
+export function containerUrlOfHost(container: Pick<RunningContainer, 'hostAddress'>, url: string): string {
+  const parsed = new URL(url)
+  const address = container.hostAddress
+  // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
+  if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(address)) return url
+  parsed.hostname = address.includes(':') ? `[${address}]` : address
+  return parsed.toString().replace(/\/$/, '')
+}
+
+/**
+ * Un serveur de la boucle locale du conteneur, relayé sur celle de l'hôte : sous
+ * Docker Desktop, l'adresse du conteneur n'est pas joignable de l'hôte, et le CLI
+ * n'écoute de toute façon que sur sa boucle locale (#152). Chaque connexion passe par
+ * un `docker exec`, comme les ports du projet (`PortForwarder`).
+ */
+export async function containerUrlFromHost(
+  docker: string,
+  container: Pick<RunningContainer, 'id' | 'hostAddress'>,
+  url: string,
+): Promise<{ url: string; close(): void }> {
+  const parsed = new URL(url)
+  const identity = { url, close: () => undefined }
+  // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
+  if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(container.hostAddress)) return identity
+  const relay = await findRelay(docker, container.id)
+  if (!relay) {
+    throw new Error(`The dev container has no tool to relay ${url} to the host: install one of socat, python3, node, bash or nc in its image.`)
+  }
+  const address = parsed.hostname.replace(/^\[|\]$/g, '')
+  const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
+  const server = createServer((socket) => {
+    socket.pause()
+    relaySocket(socket, docker, container.id, relay, address === 'localhost' ? '127.0.0.1' : address, port)
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  parsed.hostname = '127.0.0.1'
+  parsed.port = String((server.address() as AddressInfo).port)
+  return { url: parsed.toString().replace(/\/$/, ''), close: () => server.close() }
 }
 
 /** Un shell de l'hôte devient le shell de connexion du conteneur ; un CLI apporté par Solera reste lui-même. */

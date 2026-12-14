@@ -43,6 +43,11 @@ export interface RunnerHostsOptions {
    * #652). Le registre ne fait que les attendre, et ne change jamais leur jeton.
    */
   external?: (key: string) => boolean
+  /**
+   * Vrai si l'hôte `key` lancé hors de cette machine (un conteneur, #653) vit encore : un
+   * serveur redémarré l'attend plutôt que d'en lancer un autre. Absent : jamais.
+   */
+  alive?: (key: string) => Promise<boolean>
   spoolDir: string
   orphanMs: number
   /** Le temps laissé à un hôte lancé pour se connecter. */
@@ -450,13 +455,16 @@ export class RunnerHosts {
     // revenu. En lancer un autre remplacerait son jeton : refusé à son retour, il
     // arrêterait les runners qu'il a gardés. On l'attend d'abord, s'il vit encore.
     const row = known ? undefined : this.options.db.select().from(runnerHosts).where(eq(runnerHosts.key, key)).get()
-    if (row && row.pid !== null && alive(row.pid)) {
+    const living = row !== undefined && (row.pid !== null ? alive(row.pid) : ((await this.options.alive?.(key)) ?? false))
+    // Pendant la sonde d'un hôte hors machine, un autre appel a pu le retrouver ou en lancer un.
+    if (!known && this.hosts.has(key)) return this.connectedHost(key)
+    if (row && living) {
       const previous = this.record(row.key, row.tokenHash, row.ackedSeq)
       this.hosts.set(key, previous)
       try {
         return await this.waitFor(previous)
       } catch {
-        this.options.log?.(`hôte de runner ${key} (pid ${row.pid}) jamais revenu, un autre est lancé`)
+        this.options.log?.(`hôte de runner ${key} (pid ${row.pid ?? 'hors machine'}) jamais revenu, un autre est lancé`)
       }
     }
     return this.waitFor(this.launch(key))

@@ -15,6 +15,7 @@ import {
   type SoleraEvent,
 } from '@solera/protocol'
 import { fileURLToPath } from 'node:url'
+import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, runMigrations, runnerHostConversations, runnerHosts, users, type Db } from '@solera/db'
 import type { AgentRunner, PermissionDecision, RunnerContext } from '../src/agents/types.js'
 import { hostEnvironment } from '../src/environments/host.js'
@@ -269,6 +270,15 @@ test('un runner lancé dans l’hôte écrit dans le contexte du serveur, dans l
   assert.deepEqual(seen.events[0], { event: { type: 'session.ended', reason: 'interrupted' }, raw: { native: 'bonjour' } })
   assert.deepEqual(h.runners[0]?.sent, ['bonjour'])
   assert.equal(await runner.suggestedTitle(), 'Titre')
+})
+
+test('les transcripts du serveur arrivent au runner de l’hôte, vus de son environnement', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', { ...ctx, transcripts: { configDir: '/data/claude-home', searchById: true } }, false)
+  await runner.start()
+  // Et non le `~/.claude` du process de l'hôte : dans un conteneur, ce n'est pas celui de la session (#653).
+  assert.deepEqual(h.runners[0]?.ctx.transcripts, { configDir: '/data/claude-home', searchById: true })
 })
 
 test('le contexte des sessions citées est calculé par le serveur et arrive avec le message', async (t) => {
@@ -558,6 +568,97 @@ test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoi
   assert.equal(runners.length, 2, 'le runner n’a pas été relancé, seul conv-2 s’est ajouté')
 })
 
+test('un hôte de conteneur, sans pid sur la machine, est attendu après un redémarrage s’il vit encore (#653)', async (t) => {
+  const { db, close } = await database()
+  const hostsStarted: RunnerHost[] = []
+  let url = ''
+  const launch = (_key: string, boot: RunnerHostBoot) => {
+    const host = new RunnerHost({
+      url: boot.url,
+      token: boot.token,
+      version: 'test',
+      environment: hostEnvironment,
+      createRunner: (_kind, ctx) => new FakeRunner(ctx),
+      spool: new MemorySpool(),
+      retry: { initialMs: 20, maxMs: 50 },
+    })
+    hostsStarted.push(host)
+    host.connect()
+    // Lancé dans un conteneur : son pid n'est pas sur cette machine.
+    return undefined
+  }
+  const probed: string[] = []
+  const serve = async (port: number) => {
+    const app = Fastify()
+    await app.register(websocket)
+    const hosts = new RunnerHosts({
+      db,
+      journal: { flush: () => undefined },
+      connectUrl: () => url,
+      launch,
+      alive: async (key) => {
+        probed.push(key)
+        return true
+      },
+      spoolDir: '/unused',
+      orphanMs: 60_000,
+      connectTimeoutMs: 2_000,
+    })
+    hosts.register(app)
+    await app.listen({ port, host: '127.0.0.1' })
+    return { app, hosts }
+  }
+  t.after(async () => {
+    for (const host of hostsStarted) await host.close()
+    await close()
+  })
+
+  const first = await serve(0)
+  const address = first.app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no address')
+  url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
+  await (await first.hosts.createRunner('container:c1', serverContext('conv-1').ctx, false)).start()
+  assert.deepEqual(probed, [], 'rien à sonder au premier lancement')
+  first.hosts.close()
+  await first.app.close()
+  const host = hostsStarted[0] as RunnerHost
+  await until(() => !host.connected, 'serveur parti')
+
+  const second = await serve(address.port)
+  t.after(async () => {
+    second.hosts.close()
+    await second.app.close()
+  })
+  second.hosts.reclaim = (_conversationId, build) => {
+    build(serverContext('conv-1').ctx, false)
+    return true
+  }
+  // Deux demandes ensemble pendant la sonde : un seul hôte attendu, aucun relancé.
+  const [a, b] = await Promise.all([
+    second.hosts.createRunner('container:c1', serverContext('a').ctx, false),
+    second.hosts.createRunner('container:c1', serverContext('b').ctx, false),
+  ])
+  await a.start()
+  await b.start()
+  assert.equal(hostsStarted.length, 1, 'l’hôte du conteneur est repris, pas remplacé')
+  assert.ok(probed.includes('container:c1'))
+})
+
+test('un hôte retiré (son conteneur supprimé) emporte ses runners, sa ligne en base, et son jeton ne vaut plus', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  await (await h.hosts.createRunner('container:eph', ctx, false)).start()
+  const host = h.hostsStarted[0] as RunnerHost
+  h.hosts.retire('container:eph')
+  assert.equal(h.db.select().from(runnerHosts).where(eq(runnerHosts.key, 'container:eph')).get(), undefined)
+  assert.deepEqual(h.db.select().from(runnerHostConversations).all(), [], 'plus rien à reprendre')
+  assert.ok(seen.statuses.includes('error'), 'le runner est perdu tout de suite, sans attendre lostAfterMs')
+  assert.deepEqual(h.hosts.snapshot(), [])
+  // Revenu quand même, il est refusé : son jeton a disparu avec sa ligne.
+  await until(() => h.exits.length > 0, 'hôte refusé')
+  assert.equal(host.connected, false)
+})
+
 test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', async (t) => {
   const h = await harness(t)
   const { ctx } = serverContext('conv-1')
@@ -729,4 +830,28 @@ test("le partage des hôtes par clé : la machine est lancée et joint le port p
   // Hors d'un cluster, pas de pod : tout est la machine.
   const outside = runnerHostRouting({ machineUrl: 'ws://m', launchMachine: () => undefined, podUrl: null })
   assert.equal(outside.external('pod:x'), false)
+})
+
+test("le partage des hôtes passe les clés d'un dev container Docker à son lanceur, qui seul sait s'il vit (#653)", async () => {
+  const launched: string[] = []
+  const routing = runnerHostRouting({
+    machineUrl: 'ws://m',
+    launchMachine: (key) => (launched.push(`machine ${key}`), undefined),
+    podUrl: null,
+    containers: {
+      handles: (key) => key.startsWith('container:'),
+      connectUrl: (key) => `ws://host.docker.internal/${key}`,
+      launch: (key) => (launched.push(`docker ${key}`), undefined),
+      alive: async (key) => key === 'container:alive',
+    },
+  })
+  const boot = { url: '', token: 't', spoolDir: '/s', orphanMs: 1 }
+  assert.equal(routing.connectUrl('container:abc'), 'ws://host.docker.internal/container:abc')
+  assert.equal(routing.connectUrl('machine'), 'ws://m')
+  routing.launch('container:abc', boot)
+  routing.launch('machine', boot)
+  assert.deepEqual(launched, ['docker container:abc', 'machine machine'])
+  assert.equal(await routing.alive('container:alive'), true)
+  assert.equal(await routing.alive('machine'), false)
+  assert.equal(routing.external('container:abc'), false)
 })

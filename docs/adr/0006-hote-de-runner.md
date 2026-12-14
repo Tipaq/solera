@@ -84,6 +84,16 @@ Dans un pod ou un conteneur, l'hôte porte **tous** les processus de l'environne
 - **Le spool** de l'hôte d'un pod est dans son `/tmp` : il meurt avec le pod, comme ses runners.
 - **Le bundle d'un pod** est celui de son démarrage. Le serveur accepte encore un hôte N-1 ; un pod qui fait tourner le bundle d'un Solera plus ancien le dit dans le journal du démarrage, et se met à jour en redémarrant depuis Services.
 
+## Dans un dev container Docker (#653)
+
+- **Un hôte par conteneur**, sous la clé `container:<id>` : le conteneur d'un projet, partagé par ses sessions non confinées et ses terminaux, et celui d'une session confinée. Il tourne dès qu'un conteneur sert, quel que soit `runners.host`, et porte les runners des sessions du conteneur comme tous ses processus (`HostedDevcontainer`, un `RelayedEnvironment`).
+- **Le lancement** : `docker exec -i`, sous l'utilisateur du `devcontainer.json` et avec son environnement de connexion, du Node et du bundle montés en lecture seule. Le boot, jeton compris, passe par stdin. L'hôte garde son pid, son spool et son log dans `/tmp/solera-runner-host` du conteneur. Le client `docker exec` reste attaché, détaché du serveur. Docker ne tue pas ce qu'un `exec` sans terminal a lancé : la fin du client ou celle du serveur laisse l'hôte vivre.
+- **La connexion** passe par l'adresse où les agents du conteneur joignent le MCP (`host.docker.internal`, la passerelle du réseau Docker ou `server.agentUrl`) : ce que la sonde du MCP a déjà vérifié au démarrage du conteneur.
+- **Au redémarrage du serveur** : un hôte lancé hors de la machine n'a pas de pid que le serveur puisse sonder. Le registre demande alors à son lanceur s'il vit encore (`alive`) : un `docker exec` relit le pid laissé dans le conteneur. Avant d'écouter, le serveur prépare de nouveau les conteneurs des sessions à reprendre, pour que leur reprise au `hello` trouve son fournisseur. Le conteneur d'une session confinée est supprimé avec le serveur qui l'a créé : son hôte meurt avec lui, et sa clé est retirée du registre.
+- **Les chemins** : le conteneur monte les dossiers des sessions au chemin de l'hôte, l'adresse du MCP est calculée par le serveur pour l'environnement de la session, et le serveur envoie les transcripts vus du conteneur (`RunnerSpec.transcripts`). Dans l'hôte, ses runners lisent l'environnement du conteneur (`boot.environment`, où Codex lit le confinement), et leurs CLI reçoivent l'environnement de l'hôte, lancé avec l'environnement de connexion du conteneur, plus le `processEnv` du serveur, qui ne porte rien de sa machine.
+- **Ce qui reste en `docker exec`**, faute d'hôte pour le faire : ce qui précède son lancement (la cible qui choisit le Node, le shell et l'environnement de connexion qu'il reçoit, la sonde du MCP, les liens du home d'une session confinée), le lancement et la sonde de vie de l'hôte, et les relais de ports (`PortForwarder`, `urlFromHost`). La copie passe par `docker cp`, qui ne lance rien dans le conteneur.
+- **Sans hôte**, un conteneur garde `docker exec` par processus : un conteneur démarré hors de Solera (par VS Code) n'a pas le bundle monté, et un serveur sous tsx n'a pas de bundle.
+
 Écartés :
 
 - **Couper sous l'adaptateur** (le serveur garde l'adaptateur, l'hôte ne porte que le process du CLI) : le SDK de Claude ne se rattache pas à un CLI vivant.

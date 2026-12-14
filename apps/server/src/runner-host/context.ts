@@ -57,9 +57,8 @@ export class HostedContext {
       environment: this.environment,
       attachmentsRoot: spec.attachmentsRoot,
       prototypesDir: spec.prototypesDir,
-      // Seul l'hôte non confiné passe par ici pour l'instant (#414) : ses transcripts
-      // sont ceux du poste.
-      transcripts: hostTranscripts(),
+      // Ceux que le serveur a désignés, vus d'ici ; ceux du poste pour un serveur d'avant #653.
+      transcripts: spec.transcripts ?? hostTranscripts(),
       processEnv: spec.processEnv,
       resumeSessionId: spec.resumeSessionId,
       resolveMcpServers: (config) => this.snapshotFor(config).mcp,

@@ -84,6 +84,12 @@ export const runnerSpecSchema = z.object({
   prototypesDir: z.string().nullable(),
   processEnv: z.record(z.string(), z.string()).optional(),
   resumeSessionId: z.string().nullable(),
+  /**
+   * Où le CLI range ses transcripts, vu de l'environnement de l'hôte : dans un conteneur,
+   * le `CLAUDE_CONFIG_DIR` que Solera y monte, et non celui de l'hôte (#653). Absent (un
+   * serveur d'avant) : celui du process de l'hôte.
+   */
+  transcripts: z.object({ configDir: z.string(), searchById: z.boolean().optional() }).optional(),
 })
 export type RunnerSpec = z.infer<typeof runnerSpecSchema>
 

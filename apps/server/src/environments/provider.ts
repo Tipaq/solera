@@ -21,6 +21,12 @@ import type { Process, PtyProcess } from './process.js'
  */
 export interface EnvironmentProvider {
   readonly environment: ExecutionEnvironment
+  /**
+   * La clé de l'hôte de runner qui porte ses processus (#637) : les runners de ses
+   * sessions y tournent aussi. Absent : ils tournent dans le serveur, ou dans l'hôte de
+   * la machine.
+   */
+  readonly runnerHost?: string
   /** Un processus aux trois flux branchés : le CLI d'un agent, une commande de connexion. */
   spawn(request: SpawnRequest): Process
   /** Un processus dans un pseudo-terminal : un shell, une action de projet, une connexion interactive. */
@@ -76,12 +82,6 @@ export interface EnvironmentProvider {
    * l'aperçu web d'une session confinée dans un dev container (#145). Absent : aucun.
    */
   forwardedPorts?(): ForwardedPortDto[]
-  /**
-   * La clé de l'hôte de runner qui possède les processus de l'environnement (`pod:<nom>`,
-   * #652) : les runners de ses sessions y tournent aussi, et survivent au serveur.
-   * Absent : rien n'y porte un hôte.
-   */
-  readonly runnerHost?: string
   /**
    * Ce qu'un runner porté par `runnerHost` ajoute à l'environnement de l'hôte pour ses
    * CLI : l'environnement de connexion d'un pod, `remoteEnv` compris, que l'hôte, lancé

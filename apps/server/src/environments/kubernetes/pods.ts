@@ -5,7 +5,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, posix } from 'node:path'
 import { promisify } from 'node:util'
-import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import type { RunnerHosts } from '../../runner-hosts/registry.js'
@@ -833,7 +833,13 @@ export class PodEnvironments implements ProjectContainers {
    * Un Secret du même nom, laissé par un pod disparu, est remplacé.
    */
   private async createRunnerSecret(plan: { name: string; namespace: string; instance: string; projectId: string | null; confined?: string }): Promise<void> {
-    const boot = { ...this.requireRunners().hosts.provision(podRunnerKey(plan.name)), spoolDir: POD_SPOOL_DIR, bundledPty: true }
+    const boot = {
+      ...this.requireRunners().hosts.provision(podRunnerKey(plan.name)),
+      spoolDir: POD_SPOOL_DIR,
+      bundledPty: true,
+      // Ce que ses runners lisent de leur environnement, comme dans un conteneur (#653).
+      environment: plan.confined ? DEVCONTAINER_WORKSPACE_ENVIRONMENT : DEVCONTAINER_ENVIRONMENT,
+    }
     await this.deleteRunnerSecret(plan.name)
     await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/secrets`, runnerSecretManifest(plan, boot))
   }

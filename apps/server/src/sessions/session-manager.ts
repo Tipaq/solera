@@ -395,6 +395,28 @@ export class SessionManager {
     return [...stale, ...awaiting].map((row) => row.id)
   }
 
+  /**
+   * Après `recoverInterrupted`, avant que le serveur n'écoute : les conteneurs des
+   * conversations qu'un hôte de runner porte peut-être encore, retrouvés et préparés,
+   * pour que leur reprise au `hello` de l'hôte trouve son fournisseur (#653). Une session
+   * confinée n'a rien à retrouver : le conteneur à elle est supprimé avec le serveur qui
+   * l'a créé. Un conteneur qui ne repart pas laisse sa conversation être relâchée.
+   */
+  async prepareReclaimed(): Promise<void> {
+    await Promise.all(
+      [...this.reclaiming].map(async (conversationId) => {
+        try {
+          const conversation = this.loadConversation(conversationId)
+          const environment = environmentOf(conversation)
+          if (isConfined(environment) || !this.environments.needsPreparation(environment, conversation.projectId)) return
+          await this.prepareEnvironment(conversation)
+        } catch (err) {
+          serverLog().warn({ err, conversationId }, 'sessions : environnement d’un runner à reprendre introuvable')
+        }
+      }),
+    )
+  }
+
   /** Le délai laissé aux hôtes de runner pour revenir après un redémarrage (#640). */
   reclaimGraceMs = 60_000
 
@@ -843,19 +865,17 @@ export class SessionManager {
   }
 
   /**
-   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner :
-   * celui qui possède les processus de son environnement (un pod, #652), ou celui de la
-   * machine pour une session non confinée de l'hôte, si `runners.host` le demande. Le
-   * confinement natif (#415) garde ses runners dans le serveur.
+   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner : celui
+   * qui porte déjà les processus de son environnement (un conteneur, un pod), sinon celui
+   * de la machine pour une session non confinée, si la configuration le demande.
    */
   private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
     const adapter = this.registry.adapter(conversation.agent)
-    const steers = adapter.steersImagesByPath ?? false
-    if (this.runnerHosts && context.environment.runnerHost) {
-      return this.runnerHosts.createRunner(context.environment.runnerHost, context, steers)
-    }
-    if (this.runnerHosts && this.config.runners.host && context.environment === hostEnvironment) {
-      return this.runnerHosts.createRunner('machine', context, steers)
+    const key =
+      context.environment.runnerHost ??
+      (this.config.runners.host && context.environment === hostEnvironment ? 'machine' : null)
+    if (this.runnerHosts && key) {
+      return this.runnerHosts.createRunner(key, context, adapter.steersImagesByPath ?? false)
     }
     return adapter.createRunner(context)
   }
