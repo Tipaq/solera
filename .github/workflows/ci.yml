@@ -21,11 +21,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Même version que les bindings relus ; une mise à jour se traite explicitement.
-      - run: npm install --global @openai/codex@0.163.0
+      # Même version que les bindings relus, celle de PREFERRED_CLI_RELEASES ; une mise à
+      # jour se traite explicitement.
+      - run: npm install --global "$(pnpm exec tsx src/cli/live-check.ts --pin codex)"
+        working-directory: apps/server
       - run: pnpm codex:types:check
       # Idem pour OpenCode : le script lance un `opencode serve` jetable pour lire son OpenAPI.
-      - run: npm install --global opencode-ai@1.19.3
+      - run: npm install --global "$(pnpm exec tsx src/cli/live-check.ts --pin opencode)"
+        working-directory: apps/server
       - run: pnpm opencode:types:check
       # Turborepo directement : `pnpm typecheck` se limite à une tâche à la fois pour la
       # mémoire des machines partagées (#387), un runner a la sienne.

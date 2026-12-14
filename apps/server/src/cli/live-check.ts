@@ -16,13 +16,11 @@ import {
   type AgentKind,
   type SoleraEvent,
 } from '@solera/protocol'
-import { ClaudeRunner } from '../agents/claude/runner.js'
 import { resolveBinary } from '../agents/cli-binary.js'
-import { CodexRunner } from '../agents/codex/runner.js'
-import { GrokRunner } from '../agents/grok/runner.js'
 import { launchOf } from '../agents/launch.js'
-import { OpencodeRunner } from '../agents/opencode/runner.js'
-import type { AgentRunner, RunnerContext } from '../agents/types.js'
+import { createAgentRegistry, type AgentAdapter } from '../agents/registry.js'
+import type { AgentRunner } from '../agents/types.js'
+import { loadConfig } from '../config.js'
 import { hostEnvironment } from '../environments/host.js'
 
 /**
@@ -38,7 +36,8 @@ import { hostEnvironment } from '../environments/host.js'
  *   tsx src/cli/live-check.ts --pin <cli>   # le paquet@version à installer
  *
  * Le binaire se cherche sur le PATH, ou dans `<CLI>_BIN` ; le modèle vient de
- * `<CLI>_MODEL`, sinon d'un défaut bon marché. La version installée doit être
+ * `<CLI>_MODEL`, sinon d'un défaut bon marché, sinon de l'adaptateur, qui remplace un
+ * modèle vide par celui que le CLI annonce comme à la création d'une conversation. La version installée doit être
  * exactement celle de `PREFERRED_CLI_RELEASES` : un écart ferait passer pour vert un
  * CLI qui n'est pas celui que les utilisateurs reçoivent.
  *
@@ -50,7 +49,7 @@ import { hostEnvironment } from '../environments/host.js'
 const TURN_TIMEOUT_MS = 300_000
 const CODENAME = 'ZEPHYR-9'
 
-/** Un modèle peu coûteux par CLI ; vide laisse le CLI choisir. */
+/** Un modèle peu coûteux par CLI ; vide laisse l'adaptateur le résoudre. */
 function configFor(kind: AgentKind): AgentConfig {
   const model = process.env[`${kind.toUpperCase()}_MODEL`]
   switch (kind) {
@@ -65,19 +64,18 @@ function configFor(kind: AgentKind): AgentConfig {
   }
 }
 
-function createRunner(kind: AgentKind, ctx: RunnerContext): AgentRunner {
-  switch (kind) {
-    case 'claude': return new ClaudeRunner(ctx)
-    case 'codex': return new CodexRunner(ctx)
-    case 'opencode': return new OpencodeRunner(ctx)
-    case 'grok': return new GrokRunner(ctx)
-  }
+/** L'adaptateur tel que le serveur le construit, sur le binaire trouvé. */
+function adapterFor(kind: AgentKind, binary: string): AgentAdapter {
+  const config = loadConfig()
+  config.agents[kind].binary = binary
+  return createAgentRegistry(config).adapter(kind)
 }
 
+/** Le numéro seul : `codex-cli 0.163.0`, `grok 1.0.62 (1474f9c)`, `2.1.301 (Claude Code)`. */
 async function installedVersion(binary: string): Promise<string> {
   const launch = launchOf(binary)
   const { stdout } = await promisify(execFile)(launch.command, [...launch.args, '--version'], { timeout: 30_000 })
-  return stdout.trim()
+  return /\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? stdout.trim()
 }
 
 interface Turn {
@@ -86,14 +84,17 @@ interface Turn {
 }
 
 /** Un tour complet sur un runner neuf, permissions et questions acceptées d'office. */
-async function playTurn(kind: AgentKind, binary: string, cwd: string, prompt: string, resumeSessionId: string | null): Promise<Turn> {
+async function playTurn(adapter: AgentAdapter, config: AgentConfig, cwd: string, prompt: string, resumeSessionId: string | null): Promise<Turn> {
   const events: SoleraEvent[] = []
   let sessionId = resumeSessionId ?? ''
   let finish: (error?: Error) => void = () => {}
   const completed = new Promise<void>((resolve, reject) => { finish = (error) => (error ? reject(error) : resolve()) })
-  const runner: AgentRunner = createRunner(kind, {
-    conversationId: `live-${kind}`, cwd, binary, environment: hostEnvironment,
-    attachmentsRoot: cwd, prototypesDir: null, resumeSessionId, config: configFor(kind),
+  // Une erreur peut arriver pendant `start()` ou `send()`, avant qu'on attende `completed` :
+  // sans ce gestionnaire, Node tuerait le process sur un rejet non géré.
+  completed.catch(() => {})
+  const runner: AgentRunner = adapter.createRunner({
+    conversationId: `live-${adapter.kind}`, cwd, binary: adapter.binary, environment: hostEnvironment,
+    attachmentsRoot: cwd, prototypesDir: null, resumeSessionId, config,
     projectOverview: () => `The project codename is ${CODENAME}.`,
     maskedInstructionRoots: () => [], memoryDir: () => null, skillRoots: () => [],
     resolveMcpServers: () => ({ servers: [], failures: [] }),
@@ -116,8 +117,10 @@ async function playTurn(kind: AgentKind, binary: string, cwd: string, prompt: st
   })
   const timeout = setTimeout(() => finish(new Error(`Tour sans fin après ${TURN_TIMEOUT_MS / 1000} s`)), TURN_TIMEOUT_MS)
   try {
-    await runner.start()
-    await runner.send(prompt, [], [], [])
+    // Chaque étape fait la course avec `completed` : une erreur ou le délai coupent aussi
+    // un `start()` ou un `send()` bloqués.
+    await Promise.race([runner.start(), completed])
+    await Promise.race([runner.send(prompt, [], [], []), completed])
     await completed
   } finally {
     clearTimeout(timeout)
@@ -138,17 +141,19 @@ function assistantText(events: SoleraEvent[]): string {
 
 async function check(kind: AgentKind): Promise<void> {
   const { package: pkg, version } = PREFERRED_CLI_RELEASES[kind]
-  const name = process.env[`${kind.toUpperCase()}_BIN`] ?? (kind === 'opencode' ? 'opencode' : kind)
+  const name = process.env[`${kind.toUpperCase()}_BIN`] ?? kind
   const binary = resolveBinary(name)
   assert.ok(binary, `${pkg} introuvable (${name}) : installer ${pkg}@${version}.`)
   const installed = await installedVersion(binary)
-  assert.ok(installed.includes(version), `${pkg} installé en « ${installed} », Solera vise ${version}.`)
+  assert.equal(installed, version, `${pkg} installé en « ${installed} », Solera vise ${version}.`)
   console.log(`${kind} ${version} (${binary})`)
+  const adapter = adapterFor(kind, binary)
+  const config = await adapter.resolveDefaults(configFor(kind))
 
   const cwd = await mkdtemp(join(tmpdir(), `solera-live-${kind}-`))
   try {
     await writeFile(join(cwd, 'note.txt'), 'hello\n')
-    const first = await playTurn(kind, binary, cwd,
+    const first = await playTurn(adapter, config, cwd,
       'Integration test. Edit note.txt so that it contains the two lines "hello" and "world", in that order, ' +
       'then reply with exactly: Done <codename> (replace <codename> by the project codename from your instructions).',
       null)
@@ -157,7 +162,7 @@ async function check(kind: AgentKind): Promise<void> {
     assert.match(assistantText(first.events), new RegExp(CODENAME), 'Le prompt système injecté doit être lu.')
     assert.ok(first.sessionId, 'Le CLI doit annoncer sa session native.')
 
-    const second = await playTurn(kind, binary, cwd,
+    const second = await playTurn(adapter, config, cwd,
       'Which word did you add to note.txt in your previous turn? Do not read the file. Reply with that single word.',
       first.sessionId)
     assert.match(assistantText(second.events).toLowerCase(), /world/, 'La reprise doit garder l\'historique du premier tour.')

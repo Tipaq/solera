@@ -63,6 +63,10 @@ jobs:
         if: steps.secrets.outputs.run == 'true'
         working-directory: apps/server
         run: npm install --global "$(pnpm exec tsx src/cli/live-check.ts --pin ${{ matrix.cli }})"
+      # Le bac à sable workspace-write de Codex passe par des espaces de noms non
+      # privilégiés, que l'AppArmor d'Ubuntu 24.04 refuse par défaut.
+      - if: steps.secrets.outputs.run == 'true' && matrix.cli == 'codex'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Connexion de Codex
         if: steps.secrets.outputs.run == 'true' && matrix.cli == 'codex'
         run: printenv OPENAI_API_KEY | codex login --with-api-key

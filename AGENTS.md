@@ -29,8 +29,9 @@ chose à relire quand un CLI change de version, et à tenir à jour après la r�
 
 Chaque nuit, `.github/workflows/cli-nightly.yml` joue les quatre vrais CLI, à la version
 de `PREFERRED_CLI_RELEASES`, par leurs runners (`pnpm --filter @solera/server cli:live
-<cli>`). Monter une version, c'est la changer là, puis lancer ce workflow à la main avant
-de fusionner.
+<cli>`). Monter une version, c'est la changer là, seul endroit où elle s'écrit (la CI des
+PR la lit aussi, par `cli:live --pin`), régénérer les types (`pnpm codex:types`,
+`pnpm opencode:types`), puis lancer ce workflow à la main avant de fusionner.
 
 ## Le nom
 
