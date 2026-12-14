@@ -176,6 +176,10 @@ export function registerTaskRoutes(
         cardId: null,
         title: body.title,
         origin: { tokenId: token.id, label: token.label },
+        // Personne n'est au clavier : l'appelant répond par l'API. Une session autonome
+        // (D15, #687), dans l'environnement du projet tel quel, lancée comme une tâche :
+        // elle garde son mode de permission, jamais le bypass, à chaque recalcul.
+        autonomous: { confined: false, launch: 'task' },
         firstMessage: {
           clientMessageId,
           text: body.prompt,

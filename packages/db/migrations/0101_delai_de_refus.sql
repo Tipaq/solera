@@ -1,0 +1,1 @@
+ALTER TABLE `scheduled_tasks` ADD `reply_timeout_minutes` integer DEFAULT 15 NOT NULL;

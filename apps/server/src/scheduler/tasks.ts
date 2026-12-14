@@ -13,6 +13,7 @@ import {
   nextScheduleRun,
   parseAgentConfig,
   scheduleCadenceSchema,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
   type AgentConfig,
   type AgentKind,
   type ScheduleCadence,
@@ -106,6 +107,7 @@ export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[]
       overlapPolicy: row.overlapPolicy,
       confined: row.confined,
       maxDurationMinutes: row.maxDurationMinutes,
+      replyTimeoutMinutes: row.replyTimeoutMinutes,
       enabled: row.enabled,
       lastRunAt: row.lastRunAt,
       nextRunAt: row.nextRunAt,
@@ -143,6 +145,8 @@ export interface ScheduledTaskInput {
   /** Tirs confinés ou non ; null ou absent : confinés, le défaut d'une tâche (D15). */
   confined?: boolean | null
   maxDurationMinutes: number
+  /** Absent : le défaut, 15 min (D15, #687). */
+  replyTimeoutMinutes?: number
   enabled: boolean
   /** Null : pas de vérification avant le tour. */
   checkScript?: string | null
@@ -223,6 +227,7 @@ export function createScheduledTask(
     overlapPolicy: input.overlapPolicy,
     confined: input.confined ?? null,
     maxDurationMinutes: input.maxDurationMinutes,
+    replyTimeoutMinutes: input.replyTimeoutMinutes ?? DEFAULT_REPLY_TIMEOUT_MINUTES,
     enabled: input.enabled,
     createdByConversationId: owner.conversationId ?? null,
     checkScript: input.checkScript ?? null,
@@ -277,6 +282,7 @@ export function updateScheduledTask(
     overlapPolicy: patch.overlapPolicy ?? current.overlapPolicy,
     confined,
     maxDurationMinutes: patch.maxDurationMinutes ?? current.maxDurationMinutes,
+    replyTimeoutMinutes: patch.replyTimeoutMinutes ?? current.replyTimeoutMinutes,
     enabled,
     nextRunAt: rearm ? armedAt(cadence, enabled, current.lastRunAt) : current.nextRunAt,
     checkTimeoutSeconds: patch.checkTimeoutSeconds ?? current.checkTimeoutSeconds,

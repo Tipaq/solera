@@ -1326,6 +1326,11 @@ export const scheduledTasks = sqliteTable(
     confined: integer('confined', { mode: 'boolean' }),
     /** Au-delà, le tir est interrompu : rien d'autre n'arrêterait un agent qui s'égare. */
     maxDurationMinutes: integer('max_duration_minutes').notNull(),
+    /**
+     * Au-delà, une demande restée sans réponse est refusée et le tir s'arrête (D15, #687).
+     * Plafonné par `max_duration_minutes` au tir, pas ici : les deux se règlent à part.
+     */
+    replyTimeoutMinutes: integer('reply_timeout_minutes').notNull().default(15),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
     /** Conversation qui a créé la tâche par `schedule_task` ; NULL depuis l'interface. */
     createdByConversationId: text('created_by_conversation_id'),
