@@ -104,9 +104,9 @@ export function anchorArgs(writable: readonly string[], protectedPaths: readonly
  * propre chemin, puis les fichiers de contrôle de git remontés en lecture seule par-dessus.
  *
  * `--die-with-parent` : tuer le bwrap extérieur, ou le serveur, tue tout l'espace de PID,
- * y compris ce que l'agent a détaché. Le réseau reste partagé. Un pseudo-terminal garde
- * sa session : `--new-session` lui retirerait son terminal de contrôle, et il n'a
- * personne d'autre à qui injecter des frappes.
+ * y compris ce que l'agent a détaché. Le réseau reste partagé. `--new-session` : rien du
+ * bac à sable n'injecte de frappes dans un terminal de l'hôte ; il n'en a jamais besoin
+ * d'un (D11).
  */
 function bwrapArgs(plan: ConfinementPlan, dirs: PrivateDirs, launch: Launch, extraReadable: readonly string[]): string[] {
   const writable = plan.writable
@@ -142,7 +142,7 @@ function bwrapArgs(plan: ConfinementPlan, dirs: PrivateDirs, launch: Launch, ext
     '--unshare-all',
     '--share-net',
     '--die-with-parent',
-    ...(launch.pty ? [] : ['--new-session']),
+    '--new-session',
     ...(launch.cwd ? ['--chdir', launch.cwd] : []),
     '--',
     launch.command,

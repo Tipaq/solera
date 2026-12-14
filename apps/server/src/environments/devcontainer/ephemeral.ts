@@ -13,7 +13,7 @@ import { containerPathOf, hostPathOf } from './paths.js'
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
 export interface EphemeralSpec {
   projectId: string
-  /** Ce que la session ou le terminal voit de l'hôte : ses seuls dossiers. */
+  /** Ce que la session voit de l'hôte : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, à son chemin de l'hôte : le `workspaceFolder` du conteneur. */
   cwd: string
@@ -46,8 +46,8 @@ export interface EphemeralLauncher {
  * identifiants de la session. `close` le supprime, avec la copie de ses services
  * docker-compose s'il en a une.
  *
- * Une instance par propriétaire, comme le bac à sable natif : le runner d'une session,
- * un terminal. `open` le démarre ; rien ne s'y lance avant.
+ * Une instance par session, comme le bac à sable natif : son runner, et les commandes
+ * que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
  */
 export class EphemeralContainer implements EnvironmentProvider {
   readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT

@@ -219,7 +219,7 @@ export const seatbeltBackend: Backend = {
       ],
       // Son propre groupe : la fermeture tue le groupe entier. Un processus qui en sort
       // par `setsid` y échappe, la limite que Sandcastle documente aussi.
-      detached: !launch.pty,
+      detached: true,
     }
   },
 }

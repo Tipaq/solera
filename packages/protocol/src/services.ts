@@ -156,7 +156,7 @@ export interface ServiceEnvironmentTerminal {
  * consommation. On l'affiche sans le plafonner.
  */
 export interface ServiceEnvironmentDto {
-  /** `devcontainer:<projet>`, `sandbox:session:<conversation>`, `sandbox:terminal:<terminal>`. */
+  /** `devcontainer:<projet>`, `sandbox:session:<conversation>`. */
   id: string
   kind: ServiceEnvironmentKind
   engine: ServiceEnvironmentEngine
@@ -200,13 +200,14 @@ export interface ServiceEnvironmentDto {
 
 /**
  * L'id d'un environnement dans Services : le dev container d'un projet, le bac à sable
- * d'une session ou d'un terminal. La pastille d'une session s'en sert pour désigner sa ligne.
+ * d'une session (un terminal n'en a jamais, D11). La pastille d'une session s'en sert pour
+ * désigner sa ligne.
  */
 export function environmentServiceId(
-  target: { kind: 'devcontainer'; projectId: string } | { kind: 'sandbox'; conversationId: string } | { kind: 'sandbox'; terminalId: string },
+  target: { kind: 'devcontainer'; projectId: string } | { kind: 'sandbox'; conversationId: string },
 ): string {
   if (target.kind === 'devcontainer') return `devcontainer:${target.projectId}`
-  return 'conversationId' in target ? `sandbox:session:${target.conversationId}` : `sandbox:terminal:${target.terminalId}`
+  return `sandbox:session:${target.conversationId}`
 }
 
 /**

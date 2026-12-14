@@ -13,8 +13,6 @@ export interface Launch {
   args: string[]
   cwd?: string
   env: Record<string, string>
-  /** Dans un pseudo-terminal : il garde sa session et son terminal de contrôle. */
-  pty: boolean
 }
 
 /** Pourquoi le confinement natif ne peut pas démarrer ici, et quoi lancer pour y remédier. */

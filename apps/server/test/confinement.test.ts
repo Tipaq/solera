@@ -11,9 +11,10 @@ import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { gitMounts } from '../src/environments/confined/git.js'
 import { hostToolchain, installRootOf } from '../src/environments/confined/paths.js'
 import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
-import { sessionScope, terminalScope } from '../src/environments/confined/scope.js'
+import { sessionScope } from '../src/environments/confined/scope.js'
 import { seatbeltPolicy } from '../src/environments/confined/seatbelt.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
+import { workspaceScope } from './environment-support.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 
@@ -58,7 +59,10 @@ test('git : un worktree n’écrit que ses objets, ses refs, ses journaux et son
   // Un sous-dossier de dépôt n'en reçoit pas : la portée le refuse.
   await mkdir(join(repo, 'sous'))
   assert.deepEqual(gitMounts(join(repo, 'sous')), { readable: [], writable: [], protected: [] })
-  assert.throws(() => terminalScope(join(repo, 'sous')), (err: unknown) =>
+  const codexHome = await mkdtemp(join(tmpdir(), 'solera-codex-'))
+  t.after(() => rm(codexHome, { recursive: true, force: true }))
+  const scope = { agent: 'codex' as const, workTrees: [], accountEnv: { CODEX_HOME: codexHome }, memoryDir: null, skillRoots: [], prototypesDir: null }
+  assert.throws(() => sessionScope({ ...scope, cwd: join(repo, 'sous') }), (err: unknown) =>
     err instanceof EnvironmentUnavailableError && err.code === 'confinement_subfolder')
 })
 
@@ -73,7 +77,7 @@ test('git : `config.worktree` est créé vide, pour qu’un agent ne puisse pas 
 test('plan : le dossier de travail inscriptible, le dossier commun lisible, ce qui redirige git protégé', async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
   const plan = confinementPlan({
-    scope: { ...terminalScope(worktree), readable: [join(worktree, 'a-l-interieur'), '/absent'] },
+    scope: { ...workspaceScope(worktree), readable: [join(worktree, 'a-l-interieur'), '/absent'] },
     path: '/usr/bin',
     home: homedir(),
     coveredRoots: ['/usr'],
@@ -224,7 +228,7 @@ const bwrapUsable = process.platform === 'linux' && (await probeBwrap()) === nul
 
 test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre, et tout tuer à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
-  const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
+  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
   t.after(() => environment.close())
   assert.deepEqual(environment.environment, MACHINE_WORKSPACE_ENVIRONMENT)
   const sh = async (script: string) => {
@@ -288,7 +292,7 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
 test('bwrap, hors dépôt : pas de `git init` pour l’agent, et le `.git` posé repart à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const loose = await realpath(await mkdtemp(join(homedir(), '.solera-confinement-test-')))
   t.after(() => rm(loose, { recursive: true, force: true }))
-  const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(loose))
+  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
   t.after(() => environment.close())
   const result = await environment.exec({
     command: 'sh',
