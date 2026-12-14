@@ -681,8 +681,8 @@ async function main(): Promise<void> {
       n'auraient rien à montrer, et les suites qui les couvrent ne vérifieraient qu'un
       état vide.
     */
-    { number: 11, title: 'v1.2 — offline et radar', column: 'in_progress', position: 1, description: 'Ce que la version 1.2 recouvre : le cache hors ligne et les performances du radar.' },
-    { number: 12, title: 'v1.1 — la mise en route', column: 'done', position: 2, description: 'Premier jet livré : accueil, choix de ville, unités.' },
+    { number: 11, title: 'v1.2 — offline and radar', column: 'in_progress', position: 1, description: 'What release 1.2 covers: the offline cache and radar performance.' },
+    { number: 12, title: 'v1.1 — getting started', column: 'done', position: 2, description: 'First pass shipped: home screen, city picker, units.' },
     // Une issue entrée de l'extérieur, que personne n'a encore triée (`incoming`).
     { number: 13, title: 'Forecast shows yesterday after midnight', column: 'todo', position: 5, description: 'Reported on the issue tracker: between midnight and 1am the forecast still shows the previous day.' },
   ] as const
@@ -775,7 +775,7 @@ async function main(): Promise<void> {
     { number: 3, title: 'Rate limiting', column: 'done', position: 0, description: '60 requests per minute per API key, 429 with Retry-After beyond.' },
     // Un jalon **sans date** : le portefeuille doit savoir dire « pas de date » plutôt
     // que de laisser la ligne muette, et c'est le seul endroit qui le montre.
-    { number: 4, title: 'v2 — le client généré', column: 'todo', position: 2, description: 'Ce que la version 2 recouvre, quand la spec sera publiée.' },
+    { number: 4, title: 'v2 — the generated client', column: 'todo', position: 2, description: 'What version 2 covers, once the spec is published.' },
   ] as const
   const atlasIds = new Map<number, string>()
   for (const row of atlasCardRows) {
