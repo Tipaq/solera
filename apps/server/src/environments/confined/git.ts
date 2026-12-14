@@ -32,7 +32,8 @@ const GITDIR_LINE = /^gitdir: (?<path>.+)$/u
  *   `objects`, `refs` et `logs` (un commit, une branche, leur journal) et le dossier
  *   d'administration de ce worktree (son index, son `HEAD`), où `commondir`, `gitdir`
  *   et `config.worktree` restent en lecture seule. Le fichier `.git` du worktree aussi.
- *   Ce qui réécrit `packed-refs` (supprimer une branche empaquetée, `gc`) échoue.
+ *   Ce qui réécrit `packed-refs` (supprimer une branche empaquetée, `gc`) échoue : il est créé vide
+ *   s'il manque, pour rester un fichier en lecture seule.
  * - **Dépôt simple** : son `.git` est en lecture seule en entier. Un commit y prend un
  *   verrou à la racine du `.git`, qu'aucune liste blanche n'ouvre sans ouvrir le reste :
  *   une session confinée qui doit commiter travaille dans un worktree.
@@ -90,6 +91,11 @@ export function gitMounts(dir: string): GitMounts {
   // l'activer plus tard : absent, l'agent l'aurait créé. Vide, il ne change rien.
   const worktreeConfig = join(adminDir, 'config.worktree')
   if (!existsSync(worktreeConfig)) writeFileSync(worktreeConfig, '')
+  // Absent (un dépôt jamais compacté), le confinement le cacherait sous un tmpfs
+  // inscriptible : `git pack-refs` ou `gc` l'y écriraient, puis supprimeraient les refs
+  // libres de `refs/`, qui vit sur l'hôte, et les branches disparaîtraient. Vide, git le
+  // lit comme aucune ref, et son remplacement échoue sur le fichier en lecture seule.
+  writeFileSync(join(commonDir, 'packed-refs'), '', { flag: 'a' })
   return {
     readable: [commonDir],
     writable: [...writable, adminDir],

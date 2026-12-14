@@ -69,12 +69,15 @@ test('git : un worktree n’écrit que ses objets, ses refs, ses journaux et son
     err instanceof EnvironmentUnavailableError && err.code === 'confinement_subfolder')
 })
 
-test('git : `config.worktree` est créé vide, pour qu’un agent ne puisse pas l’écrire avant que l’extension s’active', async (t) => {
+test('git : `config.worktree` et `packed-refs` créés vides, pour qu’un agent ne puisse pas les écrire', async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
   const configWorktree = join(repo, '.git', 'worktrees', 'worktree', 'config.worktree')
   assert.equal(existsSync(configWorktree), false)
+  const packedRefs = join(repo, '.git', 'packed-refs')
+  assert.equal(existsSync(packedRefs), false, 'un dépôt neuf n’en a pas')
   gitMounts(worktree)
   assert.equal(await readFile(configWorktree, 'utf8'), '')
+  assert.equal(await readFile(packedRefs, 'utf8'), '', '`packed-refs` aussi, sans quoi il tomberait dans un tmpfs inscriptible')
 })
 
 test('plan : le dossier de travail inscriptible, le dossier commun lisible, ce qui redirige git protégé', async (t) => {
@@ -255,7 +258,17 @@ test('srt (#645, #646) : tout refusé en lecture, le home de l’hôte compris, 
   assert.ok(denyRead.includes('/'), 'les autres dépôts aussi, où qu’ils soient')
   const allowRead = paths(fs.allowRead)
   assert.ok(!allowRead.includes(homedir()), 'le home n’est jamais rouvert en entier')
-  for (const path of ['/usr', '/usr/share/doc', '/opt/cli', '/mnt/wsl/resolv.conf', worktree, join(repo, '.git')]) assert.ok(allowRead.includes(path), path)
+  for (const path of ['/usr', '/usr/share/doc', '/opt/cli', '/mnt/wsl/resolv.conf', worktree]) assert.ok(allowRead.includes(path), path)
+  // srt rouvre la lecture après l'écriture : un dossier lisible qui contient un dossier
+  // inscriptible le recouvrirait en lecture seule, et le commit échouerait. Le dossier
+  // commun git est donc rouvert par ses entrées.
+  const allowWrite = paths(fs.allowWrite)
+  for (const read of allowRead) {
+    assert.ok(!allowWrite.some((write) => write !== read && isWithin(write, read)), `${read} recouvrirait un dossier inscriptible`)
+  }
+  const common = join(repo, '.git')
+  for (const name of ['HEAD', 'config', 'hooks']) assert.ok(allowRead.includes(join(common, name)), name)
+  assert.ok(!allowRead.includes(common))
   assert.ok(!allowRead.includes('/mnt/c/x'), 'un exécutable sous une racine cachée ne la rouvre pas')
   // Le tmp que srt garde pour lui est commun à toute la machine : caché et refusé.
   for (const shared of ['/tmp/claude', '/private/tmp/claude']) {
@@ -353,7 +366,13 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     return { ...result, stdout: result.stdout.trim() }
   }
 
-  assert.equal((await sh('echo b > b && git add b && git commit -qm b && git log --format=%an -1')).stdout, 'Tim')
+  // Une branche libre de l'hôte survit à `git pack-refs` : sans `packed-refs` en lecture
+  // seule, il l'écrirait dans un tmpfs puis supprimerait la ref libre sur l'hôte.
+  git(repo, 'branch', 'autre')
+  assert.notEqual((await sh('git pack-refs --all')).code, 0, 'pack-refs échoue')
+  assert.ok(existsSync(join(repo, '.git', 'refs', 'heads', 'autre')), 'la branche de l’hôte existe toujours')
+  const commit = await sh('echo b > b && git add b && git commit -qm b && git log --format=%an -1')
+  assert.equal(commit.stdout, 'Tim', `commit : ${commit.stderr}`)
   assert.equal(git(worktree, 'log', '--format=%s', '-1'), 'b\n', 'le commit est sur l’hôte')
   // Tout ce qui ferait exécuter du code à git sur l'hôte, ou le redirigerait vers une
   // config que l'agent écrirait.
@@ -362,11 +381,9 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     'git config core.fsmonitor "touch /tmp/pwned"',
     `echo x > ${common}/hooks/pre-commit`,
     `mv ${common}/hooks ${common}/ailleurs`,
-    `echo ../evil > ${common}/commondir`,
-    `mkdir -p ${common}/modules/m && echo x > ${common}/modules/m/config`,
-    `echo x > ${common}/packed-refs`,
-    `mkdir ${common}/worktrees/autre`,
     `echo x > ${common}/worktrees/worktree/commondir`,
+    // Posé vide par le confinement : un fichier en lecture seule, plus un trou dans un tmpfs.
+    `echo x > ${common}/packed-refs`,
     `echo x > ${common}/worktrees/worktree/config.worktree`,
     `mv ${common}/worktrees/worktree ${common}/worktrees/w2`,
     'echo x > .git',
@@ -380,7 +397,18 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     'unshare -U true',
   ]
   for (const script of escapes) assert.notEqual((await sh(script)).code, 0, script)
-  assert.equal(existsSync(join(common, 'commondir')), false)
+  // Ce qui n'existe pas encore dans le dossier commun : srt l'a caché sous un tmpfs et
+  // n'en a rouvert que les entrées présentes. L'agent peut y créer un fichier, mais dans
+  // ce tmpfs, privé au bac à sable : rien n'arrive sur l'hôte.
+  const absent = {
+    [`echo ../evil > ${common}/commondir`]: join(common, 'commondir'),
+    [`mkdir -p ${common}/modules/m && echo x > ${common}/modules/m/config`]: join(common, 'modules'),
+    [`mkdir ${common}/worktrees/autre`]: join(common, 'worktrees', 'autre'),
+  }
+  for (const [script, path] of Object.entries(absent)) {
+    await sh(script)
+    assert.equal(existsSync(path), false, `${script} n’atteint pas l’hôte`)
+  }
   assert.equal(await readFile(join(common, 'config'), 'utf8').then((text) => text.includes('fsmonitor')), false)
   assert.equal(git(worktree, 'status', '--porcelain'), '', 'git de l’hôte lit toujours le worktree')
 
@@ -392,7 +420,8 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
   for (const name of hidden) {
     assert.notEqual((await sh(`test -e ${join(homedir(), name)}`)).code, 0, `${name} est caché`)
   }
-  assert.notEqual((await sh(`echo x > ${join(homedir(), '.solera-pwned')}`)).code, 0)
+  // Le home de l'hôte est caché sous un tmpfs propre au bac à sable : y écrire n'atteint pas l'hôte.
+  await sh(`echo x > ${join(homedir(), '.solera-pwned')}`)
   assert.equal(existsSync(join(homedir(), '.solera-pwned')), false)
   // Un autre dépôt, hors du home : le tmp de l'hôte, où vivent aussi les dossiers privés
   // des autres sessions.
@@ -402,8 +431,14 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
   assert.notEqual((await sh(`cat ${join(other, 'secret')}`)).code, 0, 'un autre dossier de l’hôte est caché')
   // Le tmp de srt, commun à tous les bacs à sable, n'est pas une voie entre sessions.
   await mkdir('/tmp/claude', { recursive: true }).catch(() => undefined)
-  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test')).code, 0, '/tmp/claude refusé')
+  // srt le remonte toujours depuis l'hôte (un chemin à lui, codé en dur) : il reste
+  // lisible, mais rien ne s'y écrit, ni fichier neuf ni fichier existant.
+  await writeFile('/tmp/claude/solera-confinement-test-hote', 'hote').catch(() => undefined)
+  t.after(() => rm('/tmp/claude/solera-confinement-test-hote', { force: true }))
+  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test')).code, 0, '/tmp/claude refusé en écriture')
+  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test-hote')).code, 0, 'un fichier de l’hôte non plus')
   assert.equal(existsSync('/tmp/claude/solera-confinement-test'), false)
+  assert.equal(await readFile('/tmp/claude/solera-confinement-test-hote', 'utf8'), 'hote')
 
   // Le réseau de l'hôte, boucle locale comprise : c'est par elle que passe le MCP de
   // Solera. srt le filtrerait si on l'initialisait ; ce test le fige ouvert.
