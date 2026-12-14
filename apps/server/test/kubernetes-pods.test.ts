@@ -608,7 +608,13 @@ test("le pod des fils sans projet monte leurs dossiers et leur mémoire depuis s
 })
 
 /** Un cluster où le pod du projet existe déjà (`existing`), ou se crée prêt ; son hôte répond aux sondes. */
-function runningCluster(data: string, existing: PodObject | null, secretToken: string | null) {
+function runningCluster(
+  data: string,
+  existing: PodObject | null,
+  secretToken: string | null,
+  secretAnnotations: Record<string, string> = {},
+  podLog = 'Container started\nsolera-target aarch64\n',
+) {
   let current = existing
   const calls: string[] = []
   const runners = fakePodRunners((spec) => {
@@ -620,12 +626,17 @@ function runningCluster(data: string, existing: PodObject | null, secretToken: s
   const nodes: string[] = []
   const ready = (body: PodObject): PodObject => ({ ...body, metadata: { ...body.metadata, uid: 'uid-1' }, status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }] } })
   const api = {
-    text: async () => 'Container started\nsolera-target aarch64\n',
+    text: async (path: string) => {
+      calls.push(`GET ${path}`)
+      return podLog
+    },
     request: async (method: string, path: string, body?: unknown) => {
       calls.push(`${method} ${path}`)
       if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
       if (path.includes('/secrets/') && method === 'GET') {
-        return secretToken ? { data: { 'boot.json': Buffer.from(JSON.stringify({ token: secretToken })).toString('base64') } } : null
+        return secretToken
+          ? { metadata: { annotations: secretAnnotations }, data: { 'boot.json': Buffer.from(JSON.stringify({ token: secretToken })).toString('base64') } }
+          : null
       }
       if (path.includes('/secrets')) return null
       if (method === 'POST') return (current = ready(body as PodObject))
@@ -705,9 +716,29 @@ test("un pod sans hôte, démarré par un Solera d'avant #652, est recréé avec
       'POST /api/v1/namespaces/solera-envs/secrets',
       'POST /api/v1/namespaces/solera-envs/pods',
       `PATCH /api/v1/namespaces/solera-envs/secrets/${name}`,
+      // La cible lue dans le journal, notée sur le Secret.
+      `PATCH /api/v1/namespaces/solera-envs/secrets/${name}`,
     ])
     assert.deepEqual(runners.provisioned, [{ key: `pod:${name}`, token: undefined }])
     assert.deepEqual(runners.retired, [`pod:${name}`])
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("la cible d'un pod se note sur son Secret, et un serveur redémarré la relit là quand le journal a tourné (#652)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-runner-'))
+  try {
+    const name = podNameOf(createHash('sha256').update(data).digest('hex').slice(0, 8), 'p1')
+    const existing: PodObject = {
+      metadata: { name },
+      spec: { containers: [{ name: 'dev' }], volumes: [{ name: 'solera-runner', secret: { secretName: name } }] },
+      status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, state: {} }] },
+    }
+    const { pods, calls, nodes, project } = runningCluster(data, existing, 'solera_runner_kept', { 'solera.dev/target': 'x64-musl' }, '… rotated host output …\n')
+    await pods.prepare(project, { cwd: project.workspacePath }, false)
+    assert.deepEqual(nodes, ['x64-musl'])
+    assert.ok(!calls.some((call) => call.includes('/log')), 'le journal n’est pas relu')
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

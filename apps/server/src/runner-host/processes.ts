@@ -229,7 +229,9 @@ export class HostProcesses {
       signal = 'SIGTERM'
     }
     // Chef sorti : seul son groupe, s'il en reste, et jamais son pid, qui a pu être repris.
+    // Seulement s'il est encore en attente : sinon son numéro a pu être repris.
     if (hosted.exited) {
+      if (!this.lingering.has(pid)) return
       if (signal === 'SIGTERM' || signal === 'SIGHUP') this.terminateGroup(pid)
       else signalGroupOnly(pid, signal)
       return

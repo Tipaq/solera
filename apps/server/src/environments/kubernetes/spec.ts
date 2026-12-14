@@ -204,7 +204,8 @@ export const TARGET_LINE = 'solera-target'
  * depuis le Secret monté : ni l'argv ni l'environnement du pod ne le portent.
  *
  * SIGTERM (l'arrêt du pod) passe à l'hôte, qui arrête ses runners et ses processus, puis
- * le shell sort. `$0` est le dossier de Node sans sa cible (`…/node/v22.24.0`), `$1` le
+ * le shell sort. Un hôte qui sort est relancé avec un délai croissant, plafonné à une
+ * minute. `$0` est le dossier de Node sans sa cible (`…/node/v22.24.0`), `$1` le
  * point d'entrée du bundle.
  */
 export const RUNNER_LAUNCHER = [
@@ -214,16 +215,23 @@ export const RUNNER_LAUNCHER = [
   'case $m in x86_64|amd64) a=x64;; aarch64|arm64) a=arm64;; *) a=$m;; esac',
   '[ -n "$l" ] && a="$a-musl"',
   `node="$0-linux-$a/bin/node"; entry="$1"; boot=${RUNNER_BOOT_DIR}/${RUNNER_BOOT_FILE}`,
-  'stop=; child=',
+  'stop=; child=; d=1',
   `trap 'stop=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT`,
   'while [ -z "$stop" ]; do',
   '  if [ -x "$node" ] && [ -r "$entry" ]; then',
-  '    "$node" "$entry" <"$boot" & child=$!',
+  '    s=$(date +%s); "$node" "$entry" <"$boot" & child=$!',
   '    wait "$child"; wait "$child" 2>/dev/null; child=',
   '    [ -n "$stop" ] && break',
-  '    echo "The runner host exited; it restarts."',
+  // Un hôte qui sort aussitôt (jeton refusé, protocole trop ancien) ne remplit pas le
+  // journal : son délai double jusqu'à une minute, et repart d'une seconde après une
+  // minute de marche.
+  '    [ $(($(date +%s) - s)) -ge 60 ] && d=1',
+  '    echo "The runner host exited; it restarts in $d s."',
+  '    sleep $d & wait $!',
+  '    d=$((d * 2)); [ $d -gt 60 ] && d=60',
+  '  else',
+  '    sleep 1 & wait $!',
   '  fi',
-  '  sleep 1 & wait $!',
   'done',
   'exit 0',
 ].join('\n')
