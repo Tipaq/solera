@@ -1653,7 +1653,7 @@ export class SessionManager {
   private async prepareEnvironment(conversation: ConversationRow): Promise<void> {
     const environment = environmentOf(conversation)
     // Sondé ici, sans bloquer le serveur, pour que `sessionCli` n'ait plus qu'à le lire.
-    await this.environments.assertConfinable(environment, conversation.projectId)
+    await this.environments.assertNativeConfinement(environment, conversation.projectId)
     // Le dev container, et dans le cluster l'hôte confiné, qui tourne dans un pod (#312).
     if (!this.environments.needsPreparation(environment, conversation.projectId)) return
     const config = parseAgentConfig(conversation.config)

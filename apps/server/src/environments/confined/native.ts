@@ -19,7 +19,8 @@ export const REFUSAL_TTL_MS = 10_000
  * l'utilisateur installe bwrap ou pose le profil AppArmor, et un essai quelques secondes
  * plus tard doit le voir sans redémarrer Solera ; mais une rafale de demandes (une
  * page de réglages, un pilotage qui lance ses cartes) ne relance pas un essai chacune.
- * Des appels simultanés partagent le même essai.
+ * Des appels simultanés partagent le même essai. Une sonde qui rejette compte comme
+ * un refus `confinement_failed`, gardé de même (#709).
  */
 export function createNativeConfinement({
   platform = process.platform,
@@ -42,6 +43,10 @@ export function createNativeConfinement({
     if (!hasNativeConfinement(platform)) return { unavailable: { code: 'confinement_platform' } }
     if (refused && now() < refused.until) return { unavailable: refused.unavailable }
     pending ??= probe()
+      .catch((err: unknown): Unavailable => ({
+        code: 'confinement_failed',
+        detail: err instanceof Error ? err.message : String(err),
+      }))
       .then((unavailable): NativeConfinement => {
         if (unavailable) {
           refused = { unavailable, until: now() + refusalTtlMs }
