@@ -659,7 +659,8 @@ function pipedProcess(child: ChildProcessWithoutNullStreams): TerminalProcess {
   child.stdin.end()
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
-  // Lancée sans pid (introuvable) : `close` suit l'erreur, qu'on ne laisse pas lever.
+  // Lancée sans pid (introuvable, pod jamais démarré) : `close` suit l'erreur, qu'on ne
+  // laisse pas lever, et que l'écran affiche.
   child.on('error', () => undefined)
   return {
     pid: child.pid ?? 0,
@@ -667,10 +668,16 @@ function pipedProcess(child: ChildProcessWithoutNullStreams): TerminalProcess {
       const forward = (chunk: string) => listener(chunk.replace(/\r?\n/g, '\r\n'))
       child.stdout.on('data', forward)
       child.stderr.on('data', forward)
+      child.on('error', (err) => listener(`\x1b[31m${err.message}\x1b[0m\r\n`))
     },
     onExit: (listener) =>
       void child.once('close', (code, signal) =>
-        listener({ exitCode: code ?? 0, ...(signal ? { signal: constants.signals[signal] } : {}) }),
+        listener({
+          // Sans code ni signal, ou en code négatif (l'errno de Node), elle n'a pas démarré :
+          // 127, comme un shell pour une commande introuvable, plutôt qu'une réussite.
+          exitCode: code !== null && code >= 0 ? code : signal ? 0 : 127,
+          ...(signal ? { signal: constants.signals[signal] } : {}),
+        }),
       ),
     write: (data) => {
       if (data.includes('\x03')) child.kill('SIGINT')
