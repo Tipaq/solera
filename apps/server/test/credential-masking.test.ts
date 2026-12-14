@@ -10,7 +10,7 @@ import { test, type TestContext } from 'node:test'
 import { openDatabase, runMigrations } from '@solera/db'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
-import { claudeMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { claudeMaskedCredential, codexMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
 import { linuxBackend, probeLinux, serverSocat } from '../src/environments/confined/srt.js'
 import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
@@ -172,6 +172,30 @@ test('masquage : la variable reçoit la sentinelle et l’URL celle de la passer
   assert.deepEqual(command, { PATH: '/usr/bin' })
   await masked.close()
   await assert.rejects(masked.apply({ CLAUDE_CODE_OAUTH_TOKEN: REAL }), /closed/u)
+})
+
+test('masquage : Codex lit l’URL de sa passerelle dans un argument, et sa sentinelle dans le home masqué', async (t) => {
+  const upstream = await echoUpstream(t)
+  const entry = { ...codexMaskedCredential('sk-proj-solera-sentinel-fixe'), upstream: upstream.origin }
+  assert.deepEqual(codexMaskedCredential('s'), {
+    variable: 'SOLERA_CODEX_API_KEY',
+    baseUrlVariable: 'SOLERA_CODEX_BASE_URL',
+    upstream: 'https://api.openai.com',
+    sentinelPrefix: 'sk-proj-',
+    sentinel: 's',
+    baseUrlArgs: ['-c', 'openai_base_url="{url}/v1"'],
+  })
+  const masked = new MaskedCredentials([entry])
+  t.after(() => masked.close())
+  const env: Record<string, string> = { SOLERA_CODEX_API_KEY: 'sk-proj-la-vraie-cle' }
+  const args = await masked.apply(env)
+  assert.equal(env.SOLERA_CODEX_API_KEY, 'sk-proj-solera-sentinel-fixe')
+  assert.match(env.SOLERA_CODEX_BASE_URL!, /^http:\/\/127\.0\.0\.1:\d+$/u)
+  assert.deepEqual(args, ['-c', `openai_base_url="${env.SOLERA_CODEX_BASE_URL!}/v1"`])
+  await raw(env.SOLERA_CODEX_BASE_URL!, '/v1/responses', { authorization: 'Bearer sk-proj-solera-sentinel-fixe' }, '{}')
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, 'Bearer sk-proj-la-vraie-cle')
+  // Une commande sans la clé ne reçoit pas l'argument.
+  assert.deepEqual(await masked.apply({ PATH: '/usr/bin' }), [])
 })
 
 test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeton reste hors de l’environnement', async () => {

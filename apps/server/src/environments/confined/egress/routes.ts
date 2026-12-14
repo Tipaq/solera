@@ -4,7 +4,7 @@ import type { Duplex } from 'node:stream'
 import type { ExecutionEnvironment } from '@solera/protocol'
 import { EnvironmentUnavailableError } from '../../provider.js'
 import { credentialRelay, injected, refuseUpgradeSocket, type CredentialRelay } from './gateway.js'
-import type { MaskedCredential } from './masking.js'
+import { baseUrlArguments, type MaskedCredential } from './masking.js'
 
 /** Le chemin des passerelles sur le port des agents : `<préfixe>/<id>/v1/messages`. */
 export const CREDENTIAL_GATEWAY_PATH = '/api/v1/credential-gateway'
@@ -143,27 +143,35 @@ export class RoutedCredentials {
    * La requête, ses jetons masqués remplacés par leur sentinelle. Une passerelle qu'on
    * ne peut pas ouvrir refuse le lancement, jamais fait avec le jeton en clair.
    */
-  request<T extends { env?: NodeJS.ProcessEnv }>(request: T, environment: ExecutionEnvironment): T {
+  request<T extends { env?: NodeJS.ProcessEnv; args: string[] }>(request: T, environment: ExecutionEnvironment): T {
     if (!request.env) return request
     const env = { ...request.env }
+    let args: string[]
     try {
-      this.apply(env)
+      args = this.apply(env)
     } catch (err) {
       const detail = (err as Error).message
       throw new EnvironmentUnavailableError(environment, detail, { code: 'credential_masking_failed', params: { detail } })
     }
-    return { ...request, env }
+    return { ...request, env, args: [...request.args, ...args] }
   }
 
-  /** Remplace dans `env` chaque jeton masqué par sa sentinelle, et pose l'URL de sa passerelle. Lève sinon. */
-  apply(env: NodeJS.ProcessEnv): void {
+  /**
+   * Remplace dans `env` chaque jeton masqué par sa sentinelle, et pose l'URL de sa
+   * passerelle. Rend les arguments à ajouter au lancement (`baseUrlArgs`). Lève sinon.
+   */
+  apply(env: NodeJS.ProcessEnv): string[] {
+    const args: string[] = []
     for (const entry of this.masked) {
       const credential = env[entry.variable]
       if (!credential) continue
       const gateway = this.gatewayFor(entry, credential)
+      const url = this.reach(gateway.url)
       env[entry.variable] = gateway.sentinel
-      env[entry.baseUrlVariable] = this.reach(gateway.url)
+      env[entry.baseUrlVariable] = url
+      args.push(...baseUrlArguments(entry, url))
     }
+    return args
   }
 
   close(): void {

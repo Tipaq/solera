@@ -188,7 +188,16 @@ export class EphemeralPod implements EnvironmentProvider {
     private readonly spec: EphemeralPodSpec,
     routes: CredentialRoutes | null = null,
   ) {
-    this.masked = new RoutedCredentials(spec.masked ?? [], routes)
+    // Scellé, la passerelle se joint comme le MCP : par le proxy, sur la boucle locale du
+    // pod de Solera, au port des agents, et non par le nom de son Service.
+    const sealed = spec.sealed
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => {
+      if (!sealed) return url
+      const parsed = new URL(url)
+      parsed.hostname = sealed.mcp.host
+      parsed.port = String(sealed.mcp.port)
+      return parsed.toString()
+    })
     if (spec.sealed) this.seal = () => this.sealPod()
   }
 
@@ -357,22 +366,8 @@ export class EphemeralPod implements EnvironmentProvider {
   }
 
   /** La requête, ses jetons masqués remplacés par leur sentinelle. */
-  private masking<T extends { env?: NodeJS.ProcessEnv }>(request: T): T {
-    const masked = this.masked.request(request, this.environment)
-    // Scellé, la passerelle se joint comme le MCP : par le proxy, sur la boucle locale du
-    // pod de Solera, au port des agents, et non par le nom de son Service.
-    const sealed = this.spec.sealed
-    if (!sealed || !masked.env) return masked
-    const env = { ...masked.env }
-    for (const entry of this.spec.masked ?? []) {
-      const url = env[entry.baseUrlVariable]
-      if (!url) continue
-      const parsed = new URL(url)
-      parsed.hostname = sealed.mcp.host
-      parsed.port = String(sealed.mcp.port)
-      env[entry.baseUrlVariable] = parsed.toString()
-    }
-    return { ...masked, env }
+  private masking<T extends { env?: NodeJS.ProcessEnv; args: string[] }>(request: T): T {
+    return this.masked.request(request, this.environment)
   }
 
   private ready(): PodEnvironment {

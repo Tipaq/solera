@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import test, { type TestContext } from 'node:test'
 import Fastify from 'fastify'
 import websocket from '@fastify/websocket'
-import { claudeMaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { claudeMaskedCredential, codexMaskedCredential, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { CREDENTIAL_GATEWAY_PATH, CredentialRoutes } from '../src/environments/confined/egress/routes.js'
 import { EphemeralContainer, type EphemeralLauncher, type EphemeralSpec, type StartedEphemeral } from '../src/environments/devcontainer/ephemeral.js'
 import { EphemeralPod, type EphemeralPodSpec } from '../src/environments/kubernetes/confined.js'
@@ -110,7 +110,7 @@ test('pods : une sentinelle imposée, et un WebSocket refusé par 426 sans rien 
 })
 
 /** Un pod de session sur un faux pod d'environnement, qui note les lancements reçus. */
-function ephemeral(routes: CredentialRoutes | null) {
+function ephemeral(routes: CredentialRoutes | null, masked: MaskedCredential[] = MASKED) {
   const spawned: SpawnRequest[] = []
   const inner = {
     podName: 'solera-session-1',
@@ -122,7 +122,7 @@ function ephemeral(routes: CredentialRoutes | null) {
   const removed: string[] = []
   const pod = new EphemeralPod(
     { start: async () => inner, remove: async (name) => void removed.push(name) },
-    { project: {}, plan: { placeholders: [] }, cwd: '/w', agent: null, masked: MASKED } as unknown as EphemeralPodSpec,
+    { project: {}, plan: { placeholders: [] }, cwd: '/w', agent: null, masked } as unknown as EphemeralPodSpec,
     routes,
   )
   return { pod, spawned, removed }
@@ -156,6 +156,23 @@ test('pods : le pod de session ne reçoit que la sentinelle, la même à chaque 
   await pod.close()
   assert.deepEqual(removed, ['solera-session-1'])
   assert.equal((await fetch(`${base}/v1/messages`, { headers: { authorization: `Bearer ${first!.CLAUDE_CODE_OAUTH_TOKEN!}` } })).status, 404)
+})
+
+test('pods : Codex reçoit l’URL de sa passerelle en argument, et sa sentinelle à la place de la clé', async (t) => {
+  const upstream = await echoUpstream(t)
+  const { routes, origin } = await agentPort(t)
+  const { pod, spawned } = ephemeral(routes, [{ ...codexMaskedCredential('sk-proj-solera-sentinel-fixe'), upstream: upstream.origin }])
+  await pod.open()
+  pod.spawn({ command: 'codex', args: ['app-server'], cwd: '/w', env: { SOLERA_CODEX_API_KEY: 'sk-proj-la-vraie-cle' } })
+  const [request] = spawned
+  assert.ok(!JSON.stringify(spawned).includes('sk-proj-la-vraie-cle'))
+  assert.equal(request!.env!.SOLERA_CODEX_API_KEY, 'sk-proj-solera-sentinel-fixe')
+  const url = request!.env!.SOLERA_CODEX_BASE_URL!
+  assert.deepEqual(request!.args, ['app-server', '-c', `openai_base_url="${url}/v1"`])
+  await fetch(`${local(url, origin)}/v1/responses`, { method: 'POST', headers: { authorization: 'Bearer sk-proj-solera-sentinel-fixe' }, body: '{}' })
+  assert.equal(upstream.seen.at(-1)?.url, '/v1/responses')
+  assert.equal(upstream.seen.at(-1)?.headers.authorization, 'Bearer sk-proj-la-vraie-cle')
+  await pod.close()
 })
 
 test('pods : une passerelle qui ne s’ouvre pas refuse le lancement, jamais fait avec le jeton', async () => {
