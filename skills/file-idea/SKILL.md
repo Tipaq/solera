@@ -1,28 +1,28 @@
 ---
 name: file-idea
-description: "Range une idée de l'utilisateur sur le board du projet : petite tâche, étape d'une carte existante, nouvelle carte avec ses étapes, ou questions d'abord. Use when the user's message starts with « idée : » (or /file-idea), or when they mention in passing a piece of work outside this conversation's subject."
+description: "Range une idée de l'utilisateur parmi les cartes du projet : petite tâche, étape d'une carte existante, nouvelle carte avec ses étapes, ou questions d'abord. Use when the user's message starts with « idée : » (or /file-idea), or when they mention in passing a piece of work outside this conversation's subject."
 ---
 
 # Ranger une idée
 
-L'utilisateur lance une idée en pleine conversation. Ton travail : la ranger au bon niveau
-du board **sans qu'il ait à choisir la forme**, et sans rien créer qu'il n'ait validé.
+L'utilisateur lance une idée en pleine session. Ton travail : la ranger au bon niveau
+parmi les cartes **sans qu'il ait à choisir la forme**, et sans rien créer qu'il n'ait validé.
 
 ## 1. Déclenchement
 
 - **Explicite** — le message commence par « idée : » ou appelle ce skill : passe à l'étape 2.
 - **En passant** — une idée glissée dans un message, qui sort du sujet de cette
-  conversation (« ah et un jour il faudrait… »). Fais d'abord ce que le message demande,
+  session (« ah et un jour il faudrait… »). Fais d'abord ce que le message demande,
   puis termine ta réponse par **une seule ligne** :
   `<l'idée en quelques mots> : je la range comme idée ?`
   S'il dit oui, passe à l'étape 2. S'il ignore la question, n'y reviens pas.
 
 Ne propose pas de ranger :
 - ce qu'il te demande de faire maintenant, ou ce qui fait partie de la tâche en cours ;
-- une idée déjà rangée ou déjà sur le board ;
+- une idée déjà rangée ou déjà parmi les cartes ;
 - plus d'une idée par message : s'il y en a plusieurs, une seule ligne les nomme toutes.
 
-Hors d'un projet (fil libre), il n'y a pas de board : dis-le en une ligne et arrête-toi.
+Hors d'un projet (session libre), il n'y a pas de cartes : dis-le en une ligne et arrête-toi.
 
 **Fini quand** : tu as une idée à ranger, ou tu as posé ta ligne et tu attends.
 
@@ -67,7 +67,7 @@ corriger d'un mot : « Petite tâche : une PR suffit, rien ne la bloque. »
 - **Trop flou** — une à trois questions, pas de brouillon.
 
 Toujours `propose_cards`, jamais `create_card` : c'est son clic qui crée. Les
-descriptions se lisent sans ce fil. Cite les cartes proches dans `related`. Pas
+descriptions se lisent sans cette session. Cite les cartes proches dans `related`. Pas
 d'échéance qu'il n'a pas donnée.
 
 S'il corrige la forme (« non, il faut des étapes », « mets-la dans #909 »), redépose un
@@ -79,7 +79,7 @@ tu as montré la carte qui existait déjà.
 ## 5. Revenir au sujet
 
 Quand le message de validation arrive avec les numéros, réponds en une ligne
-(« Rangée en #142, étape de #901. ») et reprends le travail de la conversation là
+(« Rangée en #142, étape de #901. ») et reprends le travail de la session là
 où il était.
 
 Ne lance ni session ni pilotage : ranger n'est pas exécuter. S'il veut
