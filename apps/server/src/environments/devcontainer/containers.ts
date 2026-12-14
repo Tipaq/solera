@@ -26,8 +26,6 @@ import { ContainerRefusal } from './refusal.js'
 import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
 import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
-import { containerPathOf } from './paths.js'
-import { hasAbsoluteGitLink, relativizeWorktreeLinks } from './worktree-links.js'
 import { devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
 
 /** Ce qu'un lancement attend du conteneur. */
@@ -71,9 +69,8 @@ interface Project {
  * Les dossiers que l'agent doit voir sont montés **au même chemin** que sur l'hôte : un
  * worktree garde ses liens git (`.git`, `gitdir` dans le dépôt principal), et rien
  * n'est à traduire dans ce que Solera passe au CLI (homes de compte, mémoire, pièces
- * jointes). Sauf sous Windows natif, où `C:\…` devient `/mnt/c/…` (`containerPathOf`) :
- * ce que Solera passe au CLI y passe par `pathInside`, et les liens des worktrees y sont
- * relatifs (#151).
+ * jointes). Le serveur ne démarre pas de dev container sous Windows natif : il y
+ * tourne dans WSL2 (#407).
  */
 export class Devcontainers implements ProjectContainers {
   /** Le journal de chaque `devcontainer up`, pour Services, et l'échec du dernier. */
@@ -172,7 +169,6 @@ export class Devcontainers implements ProjectContainers {
         )
       }
     }
-    if (process.platform === 'win32' && (confined || container.solerasMounts)) await this.relativeLinks(project, need.cwd)
     if (need.agent) {
       const target = await this.target(container)
       try {
@@ -184,21 +180,6 @@ export class Devcontainers implements ProjectContainers {
           `The Linux ${need.agent.kind} CLI ${need.agent.version} could not be fetched for the dev container: ${(err as Error).message}`,
         )
       }
-    }
-  }
-
-  /**
-   * Sous Windows natif, les liens git des worktrees du projet, rendus relatifs : écrits
-   * en `C:/…`, ils ne mènent nulle part dans le conteneur (#151). Un worktree sur un
-   * autre lecteur que le dépôt garde son lien absolu, et ne s'ouvre pas dans le conteneur.
-   */
-  private async relativeLinks(project: Project, cwd: string): Promise<void> {
-    await relativizeWorktreeLinks(project.workspacePath)
-    if (await hasAbsoluteGitLink(cwd)) {
-      throw new ContainerRefusal(
-        'devcontainer_paths',
-        `${cwd} is a git worktree on another drive than its repository ${project.workspacePath}: its link to the repository cannot be made relative, and the container would not see it as a repository. Keep the repository and Solera's data folder on the same drive.`,
-      )
     }
   }
 
@@ -391,8 +372,7 @@ export class Devcontainers implements ProjectContainers {
   }
 
   /**
-   * Ce que Solera monte dans un conteneur qu'il crée, chacun au chemin que
-   * `containerPathOf` lui donne : le même que sur l'hôte, `/mnt/c/…` sous Windows natif.
+   * Ce que Solera monte dans un conteneur qu'il crée, chacun au même chemin que sur l'hôte.
    * Non confiné : l'agent n'y voit rien qu'une session sur l'hôte ne lise déjà, sauf les
    * comptes des autres utilisateurs du serveur, qui n'y sont pas (#705).
    */
@@ -409,14 +389,7 @@ export class Devcontainers implements ProjectContainers {
     for (const dir of [...same, this.agents.root]) await mkdir(dir, { recursive: true })
     const mounts: Mount[] = [{ source: this.agents.root, target: AGENTS_MOUNT }]
     for (const dir of same) {
-      const target = containerPathOf(dir)
-      if (target === null) {
-        throw new ContainerRefusal(
-          'devcontainer_paths',
-          `${dir} is on a network share, which Solera cannot mount in a Linux container: move it to a local drive.`,
-        )
-      }
-      if (target !== workspaceFolder) mounts.push({ source: dir, target })
+      if (dir !== workspaceFolder) mounts.push({ source: dir, target: dir })
     }
     return mounts
   }
@@ -470,12 +443,10 @@ export class Devcontainers implements ProjectContainers {
         runArgs.push(`--network=${network}`)
       }
       const mounts = ephemeralMounts(spec.plan, spec.cwd, { source: this.agents.root, target: AGENTS_MOUNT })
-      // Le dossier de travail tel que le conteneur le voit : `/mnt/c/…` sous Windows natif (#151).
-      const inside = containerPathOf(spec.cwd) ?? spec.cwd
       const override = ephemeralConfig({
         configuration: config.configuration,
         image: project.image,
-        cwd: inside,
+        cwd: spec.cwd,
         workspaceMount: mounts.workspaceMount,
         mounts: mounts.mounts,
         runArgs,
@@ -497,7 +468,7 @@ export class Devcontainers implements ProjectContainers {
         id: up.containerId,
         user: up.remoteUser,
         workspace: spec.cwd,
-        remoteWorkspaceFolder: inside,
+        remoteWorkspaceFolder: spec.cwd,
         solerasMounts: true,
         loginShell: '/bin/sh',
         env: {},
@@ -577,7 +548,7 @@ export class Devcontainers implements ProjectContainers {
         '-c',
         'while [ $# -gt 1 ]; do mkdir -p "$HOME/$(dirname "$1")" && ln -sfn "$2" "$HOME/$1"; shift 2; done',
         'link',
-        ...links.flatMap((link) => [link.path, containerPathOf(link.target) ?? link.target]),
+        ...links.flatMap((link) => [link.path, link.target]),
       ],
       container.user,
     )
@@ -716,5 +687,5 @@ export function accountDirs(
 
 /** Ceux de `dirs`, sur l'hôte, que le conteneur ne monte pas parmi `targets`. */
 export function unmounted(targets: Set<string>, dirs: string[]): string[] {
-  return dirs.filter((dir) => !targets.has(containerPathOf(dir) ?? dir))
+  return dirs.filter((dir) => !targets.has(dir))
 }
