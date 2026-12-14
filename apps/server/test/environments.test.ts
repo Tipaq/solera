@@ -28,6 +28,7 @@ import { dataPaths, type Config } from '../src/config.js'
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
+import { terminalScope } from '../src/environments/confined/scope.js'
 import { Environments, podUsersOf } from '../src/environments/environments.js'
 import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import { hostEnvironment } from '../src/environments/host.js'
@@ -134,6 +135,17 @@ test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a u
   await assert.rejects(environments.assertAvailable('project', { toolchain: 'devcontainer', profile: 'workspace' }), EnvironmentUnavailableError)
   assert.deepEqual(environments.ofProject('project'), MACHINE_ENVIRONMENT)
   assert.deepEqual(environments.ofProject('disparu'), MACHINE_ENVIRONMENT)
+})
+
+test("prepare ne lit pas la sonde : un terminal d'action confiné se prépare avant que forTerminal la joue", async (t) => {
+  const { db, dir } = await database(t)
+  // Un confinement natif qui démarre, sur une machine Linux hors cluster : bwrap.
+  const environments = new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux')
+  await environments.prepare(MACHINE_WORKSPACE_ENVIRONMENT, 'project', { cwd: dir })
+  // Sans sonde jouée, provider refuse plutôt que de lancer à l'aveugle ; après elle, il lance.
+  assert.throws(() => environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, terminalScope(dir), 'project'), { code: 'confinement_failed' })
+  await environments.assertNativeConfinement(MACHINE_WORKSPACE_ENVIRONMENT, 'project')
+  assert.ok(environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, terminalScope(dir), 'project'))
 })
 
 test("dans le cluster, une session confinée a son pod : dev container comme hôte, bwrap absent ou non (#312)", async (t) => {

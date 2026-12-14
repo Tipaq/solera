@@ -183,7 +183,11 @@ export class Environments {
    * Lève, avec la raison, quand il ne peut pas servir.
    */
   async prepare(environment: ExecutionEnvironment, projectId: string | null, need: ContainerNeed): Promise<void> {
-    const engine = this.resolve(environment, projectId, need.agent ?? null)
+    // Sans lire la sonde : seul compte ici que le moteur se prépare, et le confinement natif
+    // n'a rien à préparer. `assertNativeConfinement` la joue avant `provider`.
+    const resolution = this.resolution(environment, this.platform(projectId, false), need.agent ?? null)
+    if ('refusal' in resolution) throw refused(environment, resolution.refusal)
+    const engine = resolution.engine
     if (!engine.prepares) return
     if (engine.id === 'pod-machine') {
       try {
