@@ -439,3 +439,91 @@ test('un hôte reconnu par sa séquence en base n’écrit pas deux fois ce qui 
   assert.deepEqual(seen.statuses, ['idle'])
   assert.equal(host.connected, true)
 })
+
+test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoit une fois ce qu’il a écrit entre-temps', async (t) => {
+  const { db } = await database(t)
+  const runners: FakeRunner[] = []
+  const hostsStarted: RunnerHost[] = []
+  let url = ''
+  const launch = (_key: string, boot: RunnerHostBoot) => {
+    const host = new RunnerHost({
+      url: boot.url,
+      token: boot.token,
+      version: 'test',
+      environment: hostEnvironment,
+      createRunner: (_kind, ctx) => {
+        const runner = new FakeRunner(ctx)
+        runners.push(runner)
+        return runner
+      },
+      spool: new MemorySpool(),
+      retry: { initialMs: 20, maxMs: 50 },
+    })
+    hostsStarted.push(host)
+    host.connect()
+    return undefined
+  }
+  const serve = async (port: number) => {
+    const app = Fastify()
+    await app.register(websocket)
+    const hosts = new RunnerHosts({ db, journal: { flush: () => undefined }, connectUrl: () => url, launch, spoolDir: '/unused', orphanMs: 60_000, connectTimeoutMs: 2_000 })
+    hosts.register(app)
+    await app.listen({ port, host: '127.0.0.1' })
+    return { app, hosts }
+  }
+  t.after(async () => {
+    for (const host of hostsStarted) await host.close()
+  })
+
+  // Le premier serveur lance l'hôte et lui confie une conversation.
+  const first = await serve(0)
+  const address = first.app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no address')
+  url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
+  const before = serverContext('conv-1')
+  const runner = await first.hosts.createRunner('machine', before.ctx, false)
+  await runner.start()
+
+  // Il s'arrête sans arrêter le runner, qui continue d'écrire.
+  first.hosts.close()
+  await first.app.close()
+  const host = hostsStarted[0] as RunnerHost
+  await until(() => !host.connected, 'serveur parti')
+  runners[0]?.ctx.emit({ type: 'session.ended', reason: 'interrupted' }, { during: 'restart' })
+
+  // Le suivant, sur la même base et la même adresse, le reprend au retour de l'hôte.
+  const second = await serve(address.port)
+  t.after(async () => {
+    second.hosts.close()
+    await second.app.close()
+  })
+  const after = serverContext('conv-1')
+  let reclaimed: AgentRunner | null = null
+  second.hosts.reclaim = (conversationId, build) => {
+    assert.equal(conversationId, 'conv-1')
+    reclaimed = build(after.ctx, false)
+    return true
+  }
+  await until(() => host.connected, 'hôte revenu', 3_000)
+  await until(() => after.seen.events.length === 1, 'événement de la coupure')
+  assert.deepEqual(after.seen.events[0]?.raw, { during: 'restart' })
+  assert.deepEqual(before.seen.events, [], 'rien n’est arrivé au serveur arrêté')
+  assert.ok(reclaimed)
+  await (reclaimed as AgentRunner).send('repris', [], [], [])
+  assert.deepEqual(runners[0]?.sent, ['repris'])
+  assert.equal(runners.length, 1, 'le runner n’a pas été relancé')
+})
+
+test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  // La base oublie la conversation, comme après un délai de grâce dépassé.
+  h.hosts.forgetAssignment('conv-1')
+  ;(h.hosts as unknown as { remotes: Map<string, unknown> }).remotes.clear()
+  ;(h.hosts as unknown as { hosts: Map<string, { conversations: Set<string> }> }).hosts.get('machine')?.conversations.clear()
+  for (const client of h.app.websocketServer.clients) client.terminate()
+  await until(() => h.runners[0]?.stopped === true, 'runner arrêté', 3_000)
+  assert.deepEqual(h.hostsStarted[0]?.conversations(), [])
+})

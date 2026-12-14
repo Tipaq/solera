@@ -136,6 +136,11 @@ export class RunnerHost {
         for (const entry of this.options.spool.after(message.ackedSeq)) {
           this.send({ t: 'event', seq: entry.seq, conversationId: entry.conversationId, event: entry.event })
         }
+        // Un serveur redémarré ne sait plus sous quelle configuration chaque runner tourne.
+        for (const [conversationId, hosted] of this.runners) {
+          hosted.applied = ''
+          this.reportApplied(conversationId)
+        }
         return
       }
       case 'ack':

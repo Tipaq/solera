@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   sessions.setStorybooks(storybooks)
   // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
   if (config.runners.host) {
-    sessions.runnerHosts = new RunnerHosts({
+    sessions.setRunnerHosts(new RunnerHosts({
       db,
       journal: log,
       connectUrl: () => runnerConnectUrl(soleraUrlForAgents(config.server)),
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
       spoolDir: join(config.paths.runnerHosts, 'spool'),
       orphanMs: config.runners.orphanHours * 3_600_000,
       log: (line) => console.info(`[runner-hosts] ${line}`),
-    })
+    }))
   }
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)

@@ -196,7 +196,7 @@ export async function buildApp(
     grokAccounts,
   )
   registerMcpRoutes(app, ctx)
-  sessions.runnerHosts?.register(app)
+  sessions.registerRunnerHosts(app)
   // Les sources lisent la bibliothèque pour installer, la bibliothèque lit leurs
   // catalogues pour signaler une mise à jour : les sources d'abord.
   const skillSources = new SkillSources(ctx.db, ctx.config.paths.skillSourcesCache)

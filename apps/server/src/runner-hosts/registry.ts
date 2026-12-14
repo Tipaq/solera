@@ -138,6 +138,28 @@ export class RunnerHosts {
   constructor(private readonly options: RunnerHostsOptions) {}
 
   /**
+   * Posé par le gestionnaire de sessions : reprend une conversation qu'un hôte revenu
+   * porte encore, en construisant son runner avec `build` (#640). Faux : l'hôte
+   * l'arrêtera.
+   */
+  reclaim: ((conversationId: string, build: (ctx: RunnerContext, steersImagesByPath: boolean) => RemoteRunner) => boolean) | null =
+    null
+
+  /** Les conversations confiées à un hôte, d'après la base : ce qu'un serveur redémarré attend. */
+  assigned(): string[] {
+    return this.options.db
+      .select({ conversationId: runnerHostConversations.conversationId })
+      .from(runnerHostConversations)
+      .all()
+      .map((row) => row.conversationId)
+  }
+
+  /** Une conversation qu'aucun hôte n'a réclamée à temps. */
+  forgetAssignment(conversationId: string): void {
+    this.options.db.delete(runnerHostConversations).where(eq(runnerHostConversations.conversationId, conversationId)).run()
+  }
+
+  /**
    * À l'arrêt du serveur : écrit ce qui a été reçu, puis ne touche plus à rien. Les
    * hôtes, eux, continuent : ils reviendront vers le serveur suivant.
    */
@@ -321,9 +343,29 @@ export class RunnerHosts {
         host.link = link
         if (host.lostTimer) clearTimeout(host.lostTimer)
         host.lostTimer = null
-        // Ce que l'hôte porte et que le serveur ne lui a pas confié (ou plus) : à
-        // arrêter. La reprise au redémarrage les rattachera (#640).
-        const orphans = message.conversations.filter((id) => !host.conversations.has(id))
+        // Ce que l'hôte porte et que ce serveur ne connaît pas : un serveur redémarré le
+        // reprend si la base dit qu'il le lui avait confié (#640) ; le reste est à arrêter.
+        // Avant le `welcome` : les événements renvoyés ensuite doivent trouver leur runner.
+        const persisted = new Set(
+          this.options.db
+            .select({ conversationId: runnerHostConversations.conversationId })
+            .from(runnerHostConversations)
+            .where(eq(runnerHostConversations.hostKey, host.key))
+            .all()
+            .map((row) => row.conversationId),
+        )
+        const orphans = message.conversations.filter(
+          (id) =>
+            !host.conversations.has(id) &&
+            !(
+              persisted.has(id) &&
+              this.reclaim?.(id, (ctx, steersImagesByPath) => {
+                const runner = new RemoteRunner(ctx, this.channel(host), steersImagesByPath)
+                this.adopt(host, runner)
+                return runner
+              })
+            ),
+        )
         if (orphans.length > 0) link.send({ t: 'release', conversations: orphans })
         link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq })
         for (const waiter of host.waiters.splice(0)) waiter()
