@@ -404,9 +404,12 @@ export class Devcontainers implements ProjectContainers {
       this.paths.memory,
       this.paths.skillLibrary,
       this.paths.prototypes,
-      ...accountDirs(this.paths, this.accounts, project.id, userId),
     ]
     for (const dir of [...same, this.agents.root]) await mkdir(dir, { recursive: true })
+    // Réservés à leur propriétaire, comme là où Solera les crée d'ordinaire.
+    const accounts = accountDirs(this.paths, this.accounts, project.id, userId)
+    for (const dir of accounts) await mkdir(dir, { recursive: true, mode: 0o700 })
+    same.push(...accounts)
     const mounts: Mount[] = [{ source: this.agents.root, target: AGENTS_MOUNT }]
     for (const dir of same) {
       const target = containerPathOf(dir)
@@ -708,10 +711,18 @@ export function accountDirs(
   projectId: string,
   userId: string | undefined,
 ): string[] {
-  const users = [...new Set([...accounts.usersOf(projectId), ...(userId ? [userId] : [])])].filter((name) =>
-    /^[A-Za-z0-9_-]+$/.test(name),
-  )
+  const users = sessionUsers(accounts.usersOf, projectId, userId)
   return [...new Set(users.flatMap((user) => [join(paths.containerHomes, user), ...accounts.accountHomesOf(user)]))]
+}
+
+/**
+ * Les utilisateurs dont un conteneur ou un pod monte les comptes : ceux des sessions du
+ * projet qui y tournent, et celui qui le démarre. Un nom qui sortirait du dossier des
+ * homes est écarté.
+ */
+export function sessionUsers(usersOf: (projectId: string) => string[], projectId: string, userId: string | undefined): string[] {
+  const users = [...usersOf(projectId), ...(userId ? [userId] : [])]
+  return [...new Set(users.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)))]
 }
 
 /** Ceux de `dirs`, sur l'hôte, que le conteneur ne monte pas parmi `targets`. */

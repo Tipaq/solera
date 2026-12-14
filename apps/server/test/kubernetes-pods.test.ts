@@ -305,7 +305,6 @@ test('un exec dont le signal est déjà annulé ne lance rien', async () => {
   assert.equal(calls.length, 0)
 })
 
-/** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
 /** Les réglages des pods d'un serveur de test, ceux que `podSettingsOf` donnerait. */
 const POD_SETTINGS: PodSettings = {
   namespace: 'solera-envs',
@@ -318,6 +317,7 @@ const POD_SETTINGS: PodSettings = {
   hostImage: null,
 }
 
+/** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
 function servicePods(data: string, pod: () => PodObject | null = () => null) {
   const calls: string[] = []
   const api = {
