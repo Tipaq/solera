@@ -117,7 +117,9 @@ async function main(): Promise<void> {
     sessions.setRunnerHosts(new RunnerHosts({
       db,
       journal: log,
-      connectUrl: () => runnerConnectUrl(soleraUrlForAgents(config.server)),
+      // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal,
+      // et non par `agentUrl`, qui peut désigner le port des agents, sans WebSocket (#716).
+      connectUrl: () => runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
       launch: detachedLauncher(config.paths.runnerHosts),
       spoolDir: join(config.paths.runnerHosts, 'spool'),
       orphanMs: config.runners.orphanHours * 3_600_000,
