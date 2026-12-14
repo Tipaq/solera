@@ -58,7 +58,7 @@ EXCLUDES=(--exclude node_modules/ --exclude target/)
 
 # Les données de Solera, sans l'application ni Node, que install.sh a déjà posés.
 rsync -aH "${EXCLUDES[@]}" \
-  --exclude /app/ --exclude /node/ --exclude /build/ --exclude '/solera.db.avant-*' \
+  --exclude /app/ --exclude /node/ --exclude /build/ --exclude /backups/ --exclude '/solera.db.avant-*' \
   ~/.local/share/solera/ "$NEW":.local/share/solera/
 rsync -aH ~/.config/solera/ "$NEW":.config/solera/
 
@@ -223,7 +223,7 @@ pack() {
 }
 
 # Les données de Solera, sans l'application, Node ni les sauvegardes de la base.
-pack ~/.local/share/solera ! -name app ! -name node ! -name build ! -name 'solera.db.avant-*' \
+pack ~/.local/share/solera ! -name app ! -name node ! -name build ! -name backups ! -name 'solera.db.avant-*' \
   | $POD tar -C /home/node/.local/share/solera -xf -
 
 # Les projets vont dans le volume workspace.

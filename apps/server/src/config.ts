@@ -59,6 +59,25 @@ const configSchema = z.object({
       autoArchiveSchedule: cronScheduleSchema.default('45 4 * * *'),
     })
     .default({}),
+  backup: z
+    .object({
+      /**
+       * Sauvegarde planifiée de la base, de la mémoire et des clés : `backup/backup.ts`.
+       * Vrai par défaut : une instance sans sauvegarde ne le découvre qu'en la perdant.
+       */
+      enabled: z.boolean().default(true),
+      /**
+       * Où les écrire. Vide : `backups/` dans le dossier de données, qui protège d'une
+       * fausse manœuvre ou d'une base abîmée, pas de la perte du disque. Un autre
+       * disque vaut mieux. `SOLERA_BACKUP_DIR` l'emporte, pour le chart Helm.
+       */
+      dir: z.string().default(''),
+      /** Au petit matin, avant les ménages de 4 h, qui écrivent dans la base. */
+      schedule: cronScheduleSchema.default('30 3 * * *'),
+      /** Combien en garder ; les plus anciennes s'effacent après chaque sauvegarde réussie. */
+      keep: z.number().int().min(1).default(7),
+    })
+    .default({}),
   mcp: z
     .object({
       /**
@@ -348,6 +367,7 @@ export function loadConfig(): Config {
     config.server.port = port
   }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
+  if (process.env.SOLERA_BACKUP_DIR) config.backup.dir = process.env.SOLERA_BACKUP_DIR
 
   const paths = resolvePaths()
   return {
@@ -355,4 +375,9 @@ export function loadConfig(): Config {
     paths,
     sessionCookie: `solera_session_${createHash('sha256').update(paths.data).digest('hex').slice(0, 8)}`,
   }
+}
+
+/** Le dossier des sauvegardes : celui de la configuration, à défaut `backups/` dans les données. */
+export function backupRoot(config: Pick<Config, 'backup' | 'paths'>): string {
+  return config.backup.dir || join(config.paths.data, 'backups')
 }

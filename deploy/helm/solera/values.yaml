@@ -95,6 +95,19 @@ storage:
     size: 20Gi
     existingClaim: ""
 
+  # Les sauvegardes planifiées de la base, de la mémoire et des clés (docs/backup.md),
+  # montées en /home/node/backups. Désactivé : elles vont dans `backups/` du volume
+  # data, ce qui protège d'une fausse manœuvre ou d'une base abîmée, pas de la perte du
+  # disque. Donne-lui une StorageClass sur un autre disque que celle de data. Compte
+  # `keep` fois la base compressée (le quart de sa taille, environ), plus la mémoire.
+  # L'heure et le nombre gardé se règlent dans `config`, section [backup].
+  backups:
+    enabled: false
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi
+    existingClaim: ""
+
 # --- Configuration applicative -------------------------------------------------
 # Rendu dans un ConfigMap et passé via SOLERA_CONFIG. Laisse vide pour t'en
 # remettre aux valeurs par défaut du serveur.

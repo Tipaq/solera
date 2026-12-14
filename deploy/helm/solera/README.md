@@ -89,6 +89,7 @@ with an intact database. The PVCs the chart creates carry
 | `storage.home.enabled` | `true` | the whole HOME |
 | `storage.home.size` | `2Gi` | 10Gi or more if agents install runtimes with mise |
 | `storage.workspace.enabled` | `true` | your git repositories |
+| `storage.backups.enabled` | `false` | scheduled backups on their own volume; off: in the data volume |
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
 | `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
@@ -158,6 +159,14 @@ the account, ingress to the pods from the operator's namespace, and the tag in t
 `tagOwners` of the tailnet ACL, owned by the operator's tag (`"tag:solera-dev":
 ["tag:k8s-operator"]`), with an ACL rule that opens it to the devices that preview
 (their ports, or `*`). A device outside that rule is refused.
+
+## Backups
+
+Solera backs up its database, the agents' memory and its keys every night at 3:30,
+keeping the last 7 (`[backup]` in `config`). Without `storage.backups`, they land in the
+data volume: enough to undo a mistake, not to survive the loss of the disk. Put
+`storage.backups.storageClass` on another disk. Restoring is described in
+[Backups](../../../docs/backup.md#restore-in-a-kubernetes-pod).
 
 ## Move an existing instance in
 
