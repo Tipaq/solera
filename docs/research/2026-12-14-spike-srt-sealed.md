@@ -267,7 +267,8 @@ un fichier lisible du seul CLI.
 
 Corrigé par #708 sans fichier (un fichier `0600` reste lisible du même uid) : Claude
 reçoit ses serveurs par le canal de contrôle (`setMcpServers`, sur stdin), OpenCode par
-`POST /mcp` une fois en écoute. Ni l'argv ni l'environnement ne portent plus de jeton.
+`POST /mcp` une fois en écoute. Ni l'argv ni l'environnement du CLI ne portent plus de
+jeton ; un serveur MCP stdio reçoit toujours ses secrets par son propre environnement.
 
 ## Credential masking (#605)
 

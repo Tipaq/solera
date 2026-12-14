@@ -152,21 +152,18 @@ export class OpencodeServer {
   }
 
   /**
-   * Envoie les serveurs MCP de la configuration, un par un (`POST /mcp`). En mémoire
+   * Envoie les serveurs MCP de la configuration (`POST /mcp`), en parallèle : chaque
+   * envoi attend la connexion, et des serveurs qui pendent ne coûtent ainsi qu'un délai
+   * au lieu d'un par serveur. En mémoire
    * seulement : opencode n'en écrit rien, et une instance jetée les oublie, d'où le
    * nouvel envoi après `reloadInstance`. Un refus n'emporte ni les autres ni la session.
    */
   private async addMcpServers(): Promise<void> {
-    const refusals: Array<{ name: string, error: string }> = []
-    for (const [name, config] of Object.entries(this.options.config.mcp ?? {})) {
-      try {
-        await this.post('/mcp', { name, config })
-      } catch (err) {
-        if (this.closed) throw err
-        refusals.push({ name, error: errorMessage(err) })
-      }
-    }
-    this.mcpRefusals = refusals
+    const entries = Object.entries(this.options.config.mcp ?? {})
+    const results = await Promise.allSettled(entries.map(([name, config]) => this.post('/mcp', { name, config })))
+    if (this.closed) throw new Error('Le serveur opencode est fermé.')
+    this.mcpRefusals = results.flatMap((result, index) =>
+      result.status === 'rejected' ? [{ name: entries[index]![0], error: errorMessage(result.reason) }] : [])
   }
 
   private fail(code: number | null): void {

@@ -371,10 +371,9 @@ export class ClaudeRunner implements AgentRunner {
     } catch (err) {
       const error = errorMessage(err)
       process.stderr.write(`[claude ${this.conversationId}] serveurs MCP non transmis : ${error}\n`)
-      this.mcpFailures = [
-        ...this.mcpFailures,
-        ...Object.keys(servers).map((name) => ({ name, state: 'failed' as const, tools: [], error, external: false })),
-      ]
+      // Rien n'a été reçu : le prochain `applyConfig` doit les renvoyer.
+      this.appliedMcpServers = {}
+      this.mcpFailures = [...this.mcpFailures, ...failedStatuses(Object.keys(servers).map((name) => ({ name, error })))]
     }
   }
 
