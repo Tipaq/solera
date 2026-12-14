@@ -203,7 +203,7 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
     },
   } as unknown as KubeApi
   const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_HOST_IMAGE: 'solera:1' }, { port: 7517 })!
-  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths)
+  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths, () => [])
   return { pods, created, deleted, calls }
 }
 

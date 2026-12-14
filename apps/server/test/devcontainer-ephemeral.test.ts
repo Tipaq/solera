@@ -10,7 +10,7 @@ import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
 import { terminalScope } from '../src/environments/confined/scope.js'
-import { composeFilesOf, Devcontainers } from '../src/environments/devcontainer/containers.js'
+import { composeFilesOf, Devcontainers, type ContainerAccounts } from '../src/environments/devcontainer/containers.js'
 import {
   copiedCompose,
   copiedNetwork,
@@ -24,6 +24,8 @@ import {
 } from '../src/environments/devcontainer/ephemeral.js'
 import { usesCompose } from '../src/environments/devcontainer/managed.js'
 import { Environments } from '../src/environments/environments.js'
+
+const NO_ACCOUNTS: ContainerAccounts = { usersOf: () => [], accountHomesOf: () => [] }
 
 async function tempDir(t: TestContext): Promise<string> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'solera-ephemeral-')))
@@ -208,7 +210,7 @@ test('une session confinée dans le dev container reçoit un conteneur à elle, 
   db.insert(projects)
     .values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1, confinedServices: 'copy' })
     .run()
-  const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths))
+  const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS))
   git(workspace, 'init', '-q')
   const provider = environments.provider(DEVCONTAINER_WORKSPACE_ENVIRONMENT, terminalScope(workspace), 'p')
   assert.ok(provider instanceof EphemeralContainer)
