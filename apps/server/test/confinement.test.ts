@@ -14,7 +14,6 @@ import { gitMounts } from '../src/environments/confined/git.js'
 import { hostToolchain, installRootOf, isWithin } from '../src/environments/confined/paths.js'
 import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
-import { sealedPolicy } from '../src/environments/confined/sealed/policy.js'
 import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
 import { bwrapProbeFailure, hideSharedTmp, linuxBackend, probeLinux, sealedRelayScript, serverSocat, srtFilesystem } from '../src/environments/confined/srt.js'
 import { devcontainerConfigOf } from '../src/environments/devcontainer/tools.js'
@@ -537,7 +536,7 @@ test('srt, sealed pour de vrai (#630, #632) : réseau ouvert pendant la prépara
   const port = (server.address() as AddressInfo).port
   const dataDir = await mkdtemp(join(tmpdir(), 'solera-sealed-ca-'))
   t.after(() => rm(dataDir, { recursive: true, force: true }))
-  const policy = sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port } })
+  const policy = { agent: 'claude' as const, mcp: { host: '127.0.0.1', port } }
   const environment = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree), undefined, { policy, ca: sealedCa(dataDir), socat: socat! })
   t.after(() => environment.close())
   assert.deepEqual(environment.environment, { toolchain: 'machine', profile: 'sealed' })
