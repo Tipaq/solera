@@ -373,10 +373,6 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     'git config core.fsmonitor "touch /tmp/pwned"',
     `echo x > ${common}/hooks/pre-commit`,
     `mv ${common}/hooks ${common}/ailleurs`,
-    `echo ../evil > ${common}/commondir`,
-    `mkdir -p ${common}/modules/m && echo x > ${common}/modules/m/config`,
-    `echo x > ${common}/packed-refs`,
-    `mkdir ${common}/worktrees/autre`,
     `echo x > ${common}/worktrees/worktree/commondir`,
     `echo x > ${common}/worktrees/worktree/config.worktree`,
     `mv ${common}/worktrees/worktree ${common}/worktrees/w2`,
@@ -391,7 +387,19 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     'unshare -U true',
   ]
   for (const script of escapes) assert.notEqual((await sh(script)).code, 0, script)
-  assert.equal(existsSync(join(common, 'commondir')), false)
+  // Ce qui n'existe pas encore dans le dossier commun : srt l'a caché sous un tmpfs et
+  // n'en a rouvert que les entrées présentes. L'agent peut y créer un fichier, mais dans
+  // ce tmpfs, privé au bac à sable : rien n'arrive sur l'hôte.
+  const absent = {
+    [`echo ../evil > ${common}/commondir`]: join(common, 'commondir'),
+    [`mkdir -p ${common}/modules/m && echo x > ${common}/modules/m/config`]: join(common, 'modules'),
+    [`echo x > ${common}/packed-refs`]: join(common, 'packed-refs'),
+    [`mkdir ${common}/worktrees/autre`]: join(common, 'worktrees', 'autre'),
+  }
+  for (const [script, path] of Object.entries(absent)) {
+    await sh(script)
+    assert.equal(existsSync(path), false, `${script} n’atteint pas l’hôte`)
+  }
   assert.equal(await readFile(join(common, 'config'), 'utf8').then((text) => text.includes('fsmonitor')), false)
   assert.equal(git(worktree, 'status', '--porcelain'), '', 'git de l’hôte lit toujours le worktree')
 
