@@ -11,5 +11,10 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+    # Le port des agents : le MCP seul, pour les pods de projet et de session.
+    - port: {{ .Values.service.agentPort }}
+      targetPort: agents
+      protocol: TCP
+      name: agents
   selector:
     {{- include "solera.selectorLabels" . | nindent 4 }}

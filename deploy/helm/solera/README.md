@@ -81,11 +81,14 @@ trustedProxies: "loopback,10.244.0.0/16"
 ```
 
 Every pod shares that CIDR: one reaching the Service directly could write its own
-`X-Forwarded-For` and dodge the login limit. `networkPolicy.enabled` admits on
-Solera's port only the ingress (`networkPolicy.ingressFrom`, k3s's Traefik by
-default) and, with `environments.enabled`, the pods of `environments.namespace`,
-which reach Solera's MCP server through the Service. It leaves egress alone. Your
-CNI must enforce NetworkPolicies (k3s's does):
+`X-Forwarded-For` and dodge the login limit. Solera therefore listens on a second
+port for the agents (`service.agentPort`, 7518, the `SOLERA_AGENT_PORT` variable):
+it serves the MCP server only and drops the proxy headers. The project and session
+pods reach Solera there, never on the UI port. `networkPolicy.enabled` admits on
+the UI port only the ingress (`networkPolicy.ingressFrom`, k3s's Traefik by
+default) and, with `environments.enabled`, on the agents port only the pods of
+`environments.namespace`. It leaves egress alone. Your CNI must enforce
+NetworkPolicies (k3s's does):
 
 ```yaml
 networkPolicy:
@@ -96,8 +99,7 @@ networkPolicy:
           kubernetes.io/metadata.name: tailscale
 ```
 
-The project and session pods stay able to write that header, since they must reach
-the MCP server on the same port.
+Do not route the ingress to the agents port: it does not serve the UI.
 
 If the ingress controller runs with `hostNetwork` behind an external load
 balancer, check that the balancer's address is trusted too, or the login limit

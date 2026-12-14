@@ -12,6 +12,7 @@ import { ActionRunner } from './actions/actions.js'
 import { CommandScheduler } from './actions/scheduled.js'
 import { EventLog } from './events/event-log.js'
 import { buildApp } from './http/app.js'
+import { listenForAgents } from './http/agent-listener.js'
 import { announceToLauncher, openDesktopSession, scrubLauncherEnv } from './instance/desktop.js'
 import { INSTANCE_PROFILE } from './instance/profile.js'
 import { migrationsFolder, runPendingMigrations } from './migrations.js'
@@ -279,6 +280,9 @@ async function main(): Promise<void> {
     })
 
   await app.listen({ host: config.server.host, port: config.server.port })
+  const agentServer = config.server.agentPort
+    ? await listenForAgents(app, config.server.host, config.server.agentPort)
+    : null
   // Sous Linux natif, un dev container joint ce serveur par la passerelle de son réseau
   // Docker : il y écoutera aussi, au même port, quand un conteneur en aura besoin.
   sessions.environments.devcontainers?.serve(app.server)
@@ -328,6 +332,7 @@ async function main(): Promise<void> {
     await sessions.stopAll()
     await terminals.shutdown()
     storybooks.shutdown()
+    agentServer?.close()
     await app.close()
     // Les derniers fragments de flux encore en tampon, avant que la base se ferme.
     log.flush()
