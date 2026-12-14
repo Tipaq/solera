@@ -382,6 +382,8 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     `echo x > ${common}/hooks/pre-commit`,
     `mv ${common}/hooks ${common}/ailleurs`,
     `echo x > ${common}/worktrees/worktree/commondir`,
+    // Posé vide par le confinement : un fichier en lecture seule, plus un trou dans un tmpfs.
+    `echo x > ${common}/packed-refs`,
     `echo x > ${common}/worktrees/worktree/config.worktree`,
     `mv ${common}/worktrees/worktree ${common}/worktrees/w2`,
     'echo x > .git',
@@ -401,7 +403,6 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
   const absent = {
     [`echo ../evil > ${common}/commondir`]: join(common, 'commondir'),
     [`mkdir -p ${common}/modules/m && echo x > ${common}/modules/m/config`]: join(common, 'modules'),
-    [`echo x > ${common}/packed-refs`]: join(common, 'packed-refs'),
     [`mkdir ${common}/worktrees/autre`]: join(common, 'worktrees', 'autre'),
   }
   for (const [script, path] of Object.entries(absent)) {
