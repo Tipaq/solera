@@ -72,6 +72,10 @@ test("une session est admise tant qu'il reste de quoi la loger, et le refus dit 
   const pod = memoryRefusal({ available: 200.5 * MiB, podLimit: 4 * GiB })
   assert.equal(pod.code, 'session_memory_full_pod')
   assert.deepEqual(pod.params, { available: 200, needed: 512, limit: 4096 })
+  // Le pod partagé des sessions hors projet n'a ni projet ni limite à régler (#731).
+  const shared = memoryRefusal({ available: 200.5 * MiB, podLimit: 4 * GiB, sharedPod: true })
+  assert.equal(shared.code, 'session_memory_full_shared_pod')
+  assert.deepEqual(shared.params, { available: 200, needed: 512, limit: 4096 })
 })
 
 test('les quantités de mémoire Kubernetes se lisent en octets et s’écrivent en Mio', () => {

@@ -1733,7 +1733,10 @@ export class SessionManager {
   private async makeRoom(conversation: ConversationRow): Promise<void> {
     const pod = this.podOf(conversation)
     await admit({
-      measure: () => this.roomFor(pod),
+      measure: async () => {
+        const room = await this.roomFor(pod)
+        return room && pod !== null && conversation.projectId === null ? { ...room, sharedPod: true } : room
+      },
       idle: () =>
         [...this.runners.entries()]
           .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')

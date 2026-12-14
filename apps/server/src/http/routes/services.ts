@@ -166,9 +166,10 @@ export function registerServiceRoutes(
       // sessions y tourne, l'admin toujours ; seul l'admin l'arrête ou le recrée, ce qui
       // arrête les sessions des autres.
       const threads = entry.projectId === THREADS_POD_PROJECT
+      const shown = (conversationId: string) => isAdmin || rows.get(conversationId)?.userId === userId
       const owner = entry.owner && 'conversationId' in entry.owner ? entry.owner.conversationId : null
       const seen = threads
-        ? isAdmin || entry.conversationIds.some((id) => rows.get(id)?.userId === userId) ? { project: null, conversation: null } : null
+        ? isAdmin || entry.conversationIds.some(shown) ? { project: null, conversation: null } : null
         : attribute({ projectId: entry.projectId, conversationId: owner })
       if (!seen) return []
       const manageable = threads ? isAdmin : !!seen.project || seen.conversation?.userId === userId
@@ -178,10 +179,10 @@ export function registerServiceRoutes(
       const pod = entry.engine === 'kubernetes'
       return [{
         id: entry.id, kind: entry.kind, engine: entry.engine, name: entry.name, state: entry.state, error: entry.error,
-        projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null,
+        projectId: seen.project?.id ?? null, projectName: seen.project?.name ?? null, sharedPod: threads,
         // Les sessions des autres, dans le pod partagé, ne se montrent qu'à l'admin.
         sessions: entry.conversationIds
-          .filter((conversationId) => !threads || isAdmin || rows.get(conversationId)?.userId === userId)
+          .filter((conversationId) => !threads || shown(conversationId))
           .map((conversationId) => ({ conversationId, title: rows.get(conversationId)?.title ?? null })),
         terminals: entry.terminals, vscodeAttached: entry.vscodeAttached,
         cpu: usage?.cpu ?? entry.cpu, memoryBytes: usage?.memoryBytes ?? entry.memoryBytes,
@@ -199,7 +200,8 @@ export function registerServiceRoutes(
           && sessions.environments.hasDevcontainer(entry.projectId),
         canResetData: manageable && devcontainer && pod && !threads && entry.state !== 'starting' && !!entry.projectId
           && !pods?.status(entry.projectId).starting && !!pods?.hasServiceData(entry.projectId),
-        hasLog: devcontainer,
+        // Le journal du pod partagé mêle l'activité de tous : l'admin seul le lit.
+        hasLog: threads ? isAdmin : devcontainer,
       }]
     })
   }
@@ -291,11 +293,11 @@ export function registerServiceRoutes(
     if (entry.engine === 'kubernetes') {
       if (!pods) throw new Error('This server does not run in Kubernetes.')
       if (action === 'stop') return pods.stop(projectId)
-      // Redémarrer recrée le pod, `devcontainer.json` relu : c'est aussi le reconstruire.
       if (projectId === THREADS_POD_PROJECT) {
         void pods.restart(pods.threads).catch(() => undefined)
         return
       }
+      // Redémarrer recrée le pod, `devcontainer.json` relu : c'est aussi le reconstruire.
       const workspacePath = ctx.db.select({ workspacePath: projects.workspacePath }).from(projects)
         .where(eq(projects.id, projectId)).get()?.workspacePath
       if (!workspacePath) throw new Error('This project is gone.')
