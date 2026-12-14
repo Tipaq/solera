@@ -28,7 +28,7 @@ import { dataPaths, type Config } from '../src/config.js'
 import { createConversation } from '../src/conversations/create.js'
 import { hasNativeConfinement, nativeConfinement, type NativeConfinement } from '../src/environments/confined/native.js'
 import type { Backend } from '../src/environments/confined/backend.js'
-import { Environments } from '../src/environments/environments.js'
+import { Environments, podUsersOf } from '../src/environments/environments.js'
 import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import { hostEnvironment } from '../src/environments/host.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
@@ -439,4 +439,25 @@ test('un terminal se lance par le pty du fournisseur', async (t) => {
   // Retenue pour la relance : le shell repartira dans l'environnement de cette session.
   assert.equal(terminal.conversationId, 'session')
   terminals.close(terminal.id)
+})
+
+test('le pod d’un projet ne connaît que les utilisateurs de ses sessions dans le dev container (#398)', async (t) => {
+  const { db } = await database(t)
+  for (const id of ['alice', 'bob', 'carol', 'dave']) {
+    db.insert(users).values({ id, username: id, displayName: id, passwordHash: '', createdAt: 1 }).run()
+  }
+  db.insert(projects).values({ id: 'other', name: 'other', workspacePath: '/tmp/other', ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
+  const session = (id: string, userId: string, values: Partial<typeof conversations.$inferInsert> = {}) =>
+    db.insert(conversations).values({
+      id, projectId: 'project', userId, title: id, agent: 'claude', config: '{}', status: 'idle',
+      environmentWhere: 'devcontainer', environmentConfined: false, createdAt: 1, updatedAt: 1, ...values,
+    }).run()
+  session('a1', 'alice')
+  session('a2', 'alice')
+  // Sur l'hôte, dans un pod confiné à elle, archivée ou dans un autre projet : pas dans ce pod.
+  session('b1', 'bob', { environmentWhere: 'host' })
+  session('c1', 'carol', { environmentConfined: true })
+  session('d1', 'dave', { archivedAt: 2 })
+  session('o1', 'owner', { projectId: 'other' })
+  assert.deepEqual(podUsersOf(db, 'project'), ['alice'])
 })

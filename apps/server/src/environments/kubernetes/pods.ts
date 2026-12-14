@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { mkdir, readdir, rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -181,16 +181,26 @@ export class PodEnvironments implements ProjectContainers {
     private readonly api: KubeApi,
     private readonly settings: PodSettings,
     private readonly paths: Paths,
+    /**
+     * Les utilisateurs des sessions non confinées d'un projet dans son dev container : les
+     * seuls dont son pod monte le home de CLI, avec celui qui le démarre (#398).
+     */
+    private readonly usersOf: (projectId: string) => string[] = () => [],
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
   }
 
   /** Les pods d'environnement de ce cluster, si ce serveur tourne dans un pod qui en a le droit. */
-  static inCluster(paths: Paths, server: Pick<Config['server'], 'port'>, env: NodeJS.ProcessEnv = process.env): PodEnvironments | null {
+  static inCluster(
+    paths: Paths,
+    server: Pick<Config['server'], 'port'>,
+    usersOf: (projectId: string) => string[],
+    env: NodeJS.ProcessEnv = process.env,
+  ): PodEnvironments | null {
     const settings = podSettingsOf(env, server)
     const api = settings ? KubeApi.inCluster(env) : null
-    return settings && api ? new PodEnvironments(api, settings, paths) : null
+    return settings && api ? new PodEnvironments(api, settings, paths, usersOf) : null
   }
 
   get namespace(): string {
@@ -497,7 +507,7 @@ export class PodEnvironments implements ProjectContainers {
       existing = null
     }
     if (!existing) {
-      const homes = await this.homesFor(userId)
+      const homes = this.homesFor(project.id, userId)
       const services = this.servicesOf(compose, 'shared', project, devcontainer, log)
       const manifest = podManifest({
         name,
@@ -884,10 +894,14 @@ export class PodEnvironments implements ProjectContainers {
     ]
   }
 
-  /** Les utilisateurs dont le pod monte le home de CLI : ceux qui en ont un, et celui qui le démarre. */
-  private async homesFor(userId: string | undefined): Promise<string[]> {
-    const existing = await readdir(this.paths.containerHomes).catch(() => [] as string[])
-    return [...new Set([...existing.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)), ...(userId ? [userId] : [])])]
+  /**
+   * Les utilisateurs dont le pod monte le home de CLI, en lecture-écriture : ceux des
+   * sessions du projet qui tournent dans son pod, et celui qui le démarre. Pas les
+   * autres comptes du serveur : leurs identifiants n'ont rien à faire dans ce pod (#398).
+   */
+  private homesFor(projectId: string, userId: string | undefined): string[] {
+    const users = [...this.usersOf(projectId), ...(userId ? [userId] : [])]
+    return [...new Set(users.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)))]
   }
 
   private get(name: string): Promise<PodObject | null> {

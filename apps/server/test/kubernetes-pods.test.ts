@@ -384,3 +384,53 @@ test("un pod qui ne disparaît pas garde ses données : rien n'est effacé sous 
     rmSync(data, { recursive: true, force: true })
   }
 })
+
+test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, pas ceux des autres comptes (#398)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-homes-'))
+  try {
+    const workspaceDir = join(data, 'workspace')
+    const workspacePath = join(workspaceDir, 'shop')
+    mkdirSync(join(workspacePath, '.devcontainer'), { recursive: true })
+    writeFileSync(join(workspacePath, '.devcontainer', 'devcontainer.json'), JSON.stringify({ image: 'node:22' }))
+    const containerHomes = join(data, 'container-homes')
+    // Bob a un home sur ce serveur, mais aucune session dans ce projet.
+    for (const user of ['alice', 'bob', 'carol']) mkdirSync(join(containerHomes, user), { recursive: true })
+    let created: PodObject | null = null
+    const api = {
+      request: async (method: string, _path: string, body?: unknown) => {
+        if (method === 'POST') created = body as PodObject
+        // Le pod créé « disparaît » aussitôt : le démarrage s'arrête, son manifeste est lu.
+        return null
+      },
+    } as unknown as KubeApi
+    const pods = new PodEnvironments(
+      api,
+      {
+        namespace: 'solera-envs',
+        soleraUrl: 'http://solera.solera.svc:7517',
+        workspaceDir,
+        workspaceClaim: 'solera-workspace',
+        dataClaim: 'solera-data',
+        memory: { request: 512 * 1024 ** 2, limit: 4 * 1024 ** 3, max: 8 * 1024 ** 3 },
+        previewTag: null,
+        hostImage: null,
+      },
+      {
+        data,
+        containerAgents: join(data, 'container-agents'),
+        containerHomes,
+        worktrees: join(data, 'worktrees'),
+        memory: join(data, 'memory'),
+        attachments: join(data, 'attachments'),
+        skillLibrary: join(data, 'skill-library'),
+      } as Paths,
+      (projectId) => (projectId === 'p1' ? ['alice'] : ['bob']),
+    )
+    await assert.rejects(pods.prepare({ id: 'p1', workspacePath }, { cwd: workspacePath, userId: 'carol' }, false), /disappeared/)
+    assert.ok(created, 'le pod doit avoir été créé')
+    const homes = mountedHomes(created)
+    assert.deepEqual([...homes].sort(), ['alice', 'carol'])
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})

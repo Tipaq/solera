@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { conversations, projects, type Db } from '@solera/db'
 import {
   autonomousEnvironment,
@@ -298,4 +298,21 @@ function refuseConfinement(unavailable: Unavailable): never {
     `This server cannot confine a session: ${unavailable.code}${unavailable.detail ? ` (${unavailable.detail})` : ''}.`,
     { code: unavailable.code, params: { fix: unavailable.fix ?? '', detail: unavailable.detail ?? '' } },
   )
+}
+
+/** Les utilisateurs des sessions non archivées d'un projet dans son pod partagé, dev container non confiné (#398). */
+export function podUsersOf(db: Db, projectId: string): string[] {
+  return db
+    .selectDistinct({ userId: conversations.userId })
+    .from(conversations)
+    .where(
+      and(
+        eq(conversations.projectId, projectId),
+        eq(conversations.environmentWhere, 'devcontainer'),
+        eq(conversations.environmentConfined, false),
+        isNull(conversations.archivedAt),
+      ),
+    )
+    .all()
+    .map((row) => row.userId)
 }
