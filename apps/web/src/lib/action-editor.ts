@@ -282,7 +282,7 @@ export function problemsOf(state: EditorState): Partial<Record<EditorField, Mess
       problems.duration = 'actionEditor.error.duration'
     }
     if (!inRange(state.replyTimeout, MIN_REPLY_TIMEOUT_MINUTES, MAX_REPLY_TIMEOUT_MINUTES)) {
-      problems.replyTimeout = 'actionEditor.error.duration'
+      problems.replyTimeout = 'actionEditor.error.replyTimeout'
     }
     if (state.checkScript?.trim() && !inRange(state.checkTimeout, MIN_CHECK_TIMEOUT_SECONDS, MAX_CHECK_TIMEOUT_SECONDS)) {
       problems.checkTimeout = 'actionEditor.error.checkTimeout'

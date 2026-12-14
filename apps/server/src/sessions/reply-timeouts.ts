@@ -4,6 +4,7 @@ import {
   DEFAULT_REPLY_TIMEOUT_MINUTES,
   effectiveReplyTimeoutMinutes,
   type JournalEntry,
+  type SoleraEvent,
   type TaskReplyBody,
 } from '@solera/protocol'
 import type { EventLog } from '../events/event-log.js'
@@ -26,6 +27,12 @@ const RESOLVED_TYPES = new Set([
   'elicitation.resolved',
 ])
 
+/** Une demande qui suspend le CLI jusqu'à sa réponse : toutes, sauf une question posée en aparté. */
+export function isBlockingRequest(event: SoleraEvent): boolean {
+  if (!REQUESTED_TYPES.has(event.type)) return false
+  return !(event.type === 'question.requested' && event.blocking === false)
+}
+
 /** Le refus de chaque genre de sollicitation, quand le délai est passé. */
 const REFUSALS: TaskReplyBody[] = [
   { kind: 'permission', decision: 'denied', scope: 'once' },
@@ -39,7 +46,8 @@ const REFUSALS: TaskReplyBody[] = [
  * qu'il le faut.
  *
  * Une tâche de l'API garde l'échéance de son appelant, 0 compris : il répond par l'API et
- * l'a choisie. Un tir planifié prend celle de sa tâche, plafonnée par sa durée maximale.
+ * l'a choisie (10 min s'il n'a rien dit, `DEFAULT_REPLY_DEADLINE_SEC` ; 0, elle attend
+ * sans fin en gardant sa place de session). Un tir planifié prend celle de sa tâche, plafonnée par sa durée maximale.
  * Toute autre session autonome (pilotage, `start_session`, revue, sous-carte) prend le
  * défaut. Une session ouverte par une personne attend : elle reviendra devant son écran.
  */
@@ -108,8 +116,7 @@ export class ReplyTimeouts {
 
   private onEvent(entry: JournalEntry): void {
     const { event } = entry
-    if (REQUESTED_TYPES.has(event.type)) {
-      if (event.type === 'question.requested' && event.blocking === false) return
+    if (isBlockingRequest(event)) {
       this.arm(entry.conversationId, (event as { requestId: string }).requestId)
     } else if (RESOLVED_TYPES.has(event.type)) {
       this.disarm((event as { requestId: string }).requestId)

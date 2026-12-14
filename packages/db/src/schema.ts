@@ -1329,6 +1329,8 @@ export const scheduledTasks = sqliteTable(
     /**
      * Au-delà, une demande restée sans réponse est refusée et le tir s'arrête (D15, #687).
      * Plafonné par `max_duration_minutes` au tir, pas ici : les deux se règlent à part.
+     * Le défaut est `DEFAULT_REPLY_TIMEOUT_MINUTES`, recopié : ce schéma n'importe que des
+     * types de `@solera/protocol`, et drizzle-kit le lit seul.
      */
     replyTimeoutMinutes: integer('reply_timeout_minutes').notNull().default(15),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),

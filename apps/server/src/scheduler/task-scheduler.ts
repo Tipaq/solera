@@ -571,13 +571,16 @@ export class TaskScheduler {
         continue
       }
 
-      if (thread.status === 'interrupted') {
-        // Arrêté par le délai de refus (#687) : le fil en garde la raison, le bilan aussi.
-        const [stopped] = this.log.latest(run.conversationId, ['error'], 1)
-        const reason = stopped?.event.type === 'error' && stopped.event.code === REPLY_TIMEOUT_CODE
-          ? stopped.event.message
-          : 'Tir interrompu avant sa fin (arrêt manuel ou redémarrage de Solera).'
-        await this.close(run, 'failed', now, reason)
+      // Arrêté par le délai de refus (#687), quel que soit le statut où l'interruption a
+      // laissé le fil (`idle` pour Claude) et même si un `turn.completed` a suivi : le fil
+      // en garde la raison, le bilan aussi. Une session neuve par tir : l'erreur est la sienne.
+      const timedOut = this.log
+        .latest(run.conversationId, ['error'], 20)
+        .find((entry) => entry.event.type === 'error' && entry.event.code === REPLY_TIMEOUT_CODE)
+      if (timedOut?.event.type === 'error') {
+        await this.close(run, 'failed', now, timedOut.event.message)
+      } else if (thread.status === 'interrupted') {
+        await this.close(run, 'failed', now, 'Tir interrompu avant sa fin (arrêt manuel ou redémarrage de Solera).')
       } else if (thread.status === 'error' || verdict?.event.type === 'error') {
         const message = verdict?.event.type === 'error' ? verdict.event.message : 'Le CLI a terminé en erreur.'
         await this.close(run, 'failed', now, message)

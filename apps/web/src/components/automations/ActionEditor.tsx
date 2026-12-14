@@ -128,6 +128,7 @@ const NARROW_PX = 360
 function problemText(key: MessageKey, state: EditorState, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
   if (key === 'actionEditor.error.labelMax') return t(key, { max: labelMax(state) })
   if (key === 'actionEditor.error.duration') return t(key, { min: MIN_SCHEDULE_DURATION_MINUTES, max: MAX_SCHEDULE_DURATION_MINUTES })
+  if (key === 'actionEditor.error.replyTimeout') return t(key, { min: MIN_REPLY_TIMEOUT_MINUTES, max: MAX_REPLY_TIMEOUT_MINUTES })
   if (key === 'actionEditor.error.checkTimeout') return t(key, { min: MIN_CHECK_TIMEOUT_SECONDS, max: MAX_CHECK_TIMEOUT_SECONDS })
   if (key === 'actionEditor.error.url' || key === 'actionEditor.error.urlNeedsPort') return t(key, PORT_TOKEN)
   return t(key)

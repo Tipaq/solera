@@ -10,7 +10,7 @@ import {
 } from '@solera/db'
 import type { JournalEntry, WebhookFailureReason, WebhookPayload } from '@solera/protocol'
 import type { EventLog, PromptKind } from '../events/event-log.js'
-import { REPLY_TIMEOUT_CODE, replyTimeoutMs } from '../sessions/reply-timeouts.js'
+import { REPLY_TIMEOUT_CODE, isBlockingRequest, replyTimeoutMs } from '../sessions/reply-timeouts.js'
 import { errorMessage } from '../text.js'
 
 /**
@@ -72,6 +72,12 @@ export class WebhookService {
    * corrélation vaut null, ce que le contrat du payload annonce.
    */
   private readonly lastClientMessage = new Map<string, string>()
+  /**
+   * Tâches arrêtées par le délai de refus, en attente du `turn.completed` du tour
+   * interrompu : l'appelant a reçu `task.failed`, un `task.completed` derrière le
+   * contredirait. Levé par ce tour-là, ou par le prochain message de l'appelant.
+   */
+  private readonly timedOut = new Set<string>()
 
   constructor(
     private readonly db: Db,
@@ -94,6 +100,7 @@ export class WebhookService {
 
   /** Appelé par les routes v1 à chaque envoi, pour corréler le tour qui suivra. */
   trackMessage(conversationId: string, clientMessageId: string): void {
+    this.timedOut.delete(conversationId)
     this.lastClientMessage.set(conversationId, clientMessageId)
   }
 
@@ -160,7 +167,7 @@ export class WebhookService {
 
     if (type in REQUESTED_TYPES) {
       const requested = entry.event as { requestId: string }
-      const blocking = !(entry.event.type === 'question.requested' && entry.event.blocking === false)
+      const blocking = isBlockingRequest(entry.event)
       if (target) {
         const deadline = replyTimeoutMs(this.db, entry.conversationId)
         this.enqueue(target, {
@@ -180,6 +187,7 @@ export class WebhookService {
     if (!target) return
 
     if (type === 'turn.completed') {
+      if (this.timedOut.delete(entry.conversationId)) return
       // Un tour refermé en laissant des travaux de fond n'est pas une fin : le CLI
       // sera re-réveillé à leur aboutissement et un autre tour suivra. Livrer ici
       // ferait conclure l'appelant trop tôt (constaté au premier essai réel), et une
@@ -206,6 +214,7 @@ export class WebhookService {
     // récupérable se lira dans le journal, comme dans l'interface.
     const error = entry.event as { code?: string; message?: string; recoverable?: boolean }
     if (error.code === REPLY_TIMEOUT_CODE) {
+      this.timedOut.add(entry.conversationId)
       this.enqueue(target, {
         type: 'task.failed',
         seq: entry.seq,

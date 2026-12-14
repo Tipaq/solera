@@ -287,14 +287,16 @@ test('overlap: skip records a skipped run, wait fires once the previous one is d
 })
 
 test('a run stopped by its reply timeout says so in its outcome (#687)', async (t) => {
-  const { db, scheduler, task, runs } = await harness(t)
+  const { db, scheduler, task, runs, finish } = await harness(t)
   const created = task({ kind: 'interval', minutes: 60 }, 'skip', 30)
   await scheduler.tick(created.nextRunAt!)
   const run = runs()[0]!
-  // Ce que `ReplyTimeouts` laisse derrière lui : l'erreur au fil, puis le run arrêté.
+  // Ce que `ReplyTimeouts` laisse derrière lui : l'erreur au fil, puis le run arrêté. Le
+  // runner Claude repasse en `idle` à l'interruption, et le `result` du tour interrompu
+  // arrive après l'erreur : rien de cela ne doit en faire un succès.
   const log = new EventLog(db)
   log.append(run.conversationId!, { type: 'error', code: 'reply_timeout', message: 'Aucune réponse en 15 min : la demande a été refusée et le run arrêté.', recoverable: true })
-  db.update(conversations).set({ status: 'interrupted' }).where(eq(conversations.id, run.conversationId!)).run()
+  finish(run.conversationId!, 'interrompu')
 
   await scheduler.tick(run.startedAt + 16 * MINUTE)
   assert.equal(runs()[0]?.status, 'failed')

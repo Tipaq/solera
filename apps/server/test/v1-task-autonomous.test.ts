@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { apiTaskOptions, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
+import { apiTaskOptions, conversations, openDatabase, projects, runMigrations, users, webhookDeliveries } from '@solera/db'
 import { DEFAULT_CLAUDE_CONFIG, EMPTY_CONFIG_LAYER, type AgentConfig, type ClaudeConfig } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
 import { bearerSecret, createApiToken, resolveApiToken } from '../src/auth/api-tokens.js'
@@ -20,7 +20,7 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerTaskRoutes } from '../src/http/v1/tasks.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { replyTimeoutMs } from '../src/sessions/reply-timeouts.js'
-import type { WebhookService } from '../src/webhooks/service.js'
+import { WebhookService } from '../src/webhooks/service.js'
 
 /**
  * Une tâche de l'API tourne seule : personne n'est au clavier, l'appelant répond par
@@ -38,7 +38,8 @@ async function harness(t: TestContext) {
   db.insert(projects).values({ id: 'project', name: 'project', workspacePath: dir, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
   const { secret } = createApiToken(db, {
     userId: 'owner', label: 'robot', scopes: ['tasks:write', 'tasks:read'], projectIds: [], agent: 'claude',
-    config: DEFAULT_CLAUDE_CONFIG, expiresAt: null, webhookUrl: null,
+    // Une adresse qui refuse : les livraisons restent en base, à relire.
+    config: DEFAULT_CLAUDE_CONFIG, expiresAt: null, webhookUrl: 'http://127.0.0.1:9/hook',
   })
 
   const sessions = {
@@ -48,7 +49,10 @@ async function harness(t: TestContext) {
     async sendMessage() {},
   } as unknown as SessionManager
   const registry = { adapter: () => ({ resolveDefaults: async (config: AgentConfig) => config }) } as unknown as AgentRegistry
-  const webhooks = { trackMessage() {} } as unknown as WebhookService
+  const log = new EventLog(db)
+  const webhooks = new WebhookService(db, log, '')
+  webhooks.start()
+  t.after(() => webhooks.stop())
 
   const app = Fastify()
   app.addHook('onRequest', async (request) => {
@@ -60,11 +64,11 @@ async function harness(t: TestContext) {
     }
   })
   registerErrorHandler(app)
-  registerTaskRoutes(app, { db, config: { server: { publicUrl: '' } } as Config } as AppContext, new EventLog(db), sessions, registry, webhooks)
+  registerTaskRoutes(app, { db, config: { server: { publicUrl: '' } } as Config } as AppContext, log, sessions, registry, webhooks)
   t.after(() => app.close())
   const create = (payload: object) =>
     app.inject({ method: 'POST', url: '/api/v1/projects/project/tasks', headers: { authorization: `Bearer ${secret}` }, payload })
-  return { db, create }
+  return { db, log, create }
 }
 
 test('D15 : une tâche de l’API est une session autonome, qui garde son mode de permission', async (t) => {
@@ -87,4 +91,22 @@ test('D15 : une tâche de l’API est une session autonome, qui garde son mode d
   // Son délai de refus reste l'échéance choisie par l'appelant.
   assert.equal(h.db.select().from(apiTaskOptions).where(eq(apiTaskOptions.conversationId, row.id)).get()?.replyDeadlineSec, 120)
   assert.equal(replyTimeoutMs(h.db, row.id), 120_000)
+})
+
+test('une tâche de l’API arrêtée par son délai finit en task.failed, sans task.completed derrière', async (t) => {
+  const h = await harness(t)
+  const response = await h.create({ prompt: 'Range le dépôt.' })
+  const id = response.json().id as string
+  // Ce que `ReplyTimeouts` écrit, puis le `result` du tour interrompu.
+  h.log.append(id, { type: 'error', code: 'reply_timeout', message: 'Aucune réponse en 10 min.', recoverable: true })
+  const completed = {
+    type: 'turn.completed' as const, stopReason: 'interrupted', costUsd: 0, inputTokens: 0, outputTokens: 0,
+    cacheCreationTokens: 0, cacheReadTokens: 0,
+  }
+  h.log.append(id, completed)
+  const types = () => h.db.select().from(webhookDeliveries).where(eq(webhookDeliveries.conversationId, id)).all().map((row) => row.type)
+  assert.deepEqual(types(), ['task.failed'])
+  // Seul le tour interrompu est tu : le suivant se livre de nouveau.
+  h.log.append(id, completed)
+  assert.deepEqual(types(), ['task.failed', 'task.completed'])
 })
