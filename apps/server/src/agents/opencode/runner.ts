@@ -262,7 +262,10 @@ export class OpencodeRunner implements AgentRunner {
     if (!server) return
     try {
       const statuses = await server.get<Record<string, MCPStatus>>('/mcp')
-      const servers = [...this.mcpFailures, ...fromOpencodeMcpStatus(statuses, this.mcpServers)]
+      const refused = server.refusedMcpServers.map(({ name, error }): McpServerStatus => (
+        { name, state: 'failed', tools: [], error, external: false }
+      ))
+      const servers = [...this.mcpFailures, ...refused, ...fromOpencodeMcpStatus(statuses, this.mcpServers)]
       const payload = JSON.stringify(servers)
       if (payload === this.lastMcpPayload) return
       this.lastMcpPayload = payload
