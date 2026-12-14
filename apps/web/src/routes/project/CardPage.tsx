@@ -1,5 +1,5 @@
 import { Check, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Trash2, X } from 'lucide-react'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useId, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { WorktreeStatusDto } from '@solera/protocol'
 import { ConfirmDialog, EmptyLine, IconButton, Menu, MenuItem, cx } from '@solera/ui'
@@ -91,7 +91,9 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   const t = useTranslate()
   const navigate = useNavigate()
   const card = node.card!
-  const update = useUpdateCard(node.project.id)
+  // Une mutation chacun : l'échec du titre ne se perd pas derrière un envoi de la description.
+  const updateTitle = useUpdateCard(node.project.id)
+  const updateBody = useUpdateCard(node.project.id)
   const move = useMoveCard()
   const remove = useDeleteCard(node.project.id)
   const { data: notes } = useCardNotes(card.id)
@@ -103,21 +105,55 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   // Édition en place, sans mode : chaque chose s'édite d'un clic et s'enregistre en sortant.
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [bodyDraft, setBodyDraft] = useState<string | null>(null)
+  // Un envoi qui échoue rouvre le champ avec ce qui avait été saisi, et le dit.
+  const [titleFailed, setTitleFailed] = useState(false)
+  const [bodyFailed, setBodyFailed] = useState(false)
+  const titleErrorId = useId()
+  const bodyErrorId = useId()
   const [deleting, setDeleting] = useState(false)
   const trail = ancestorsOf(node.key, tree.index.parentOf)
   const parent = trail[trail.length - 1]
 
   const saveTitle = () => {
-    const value = titleDraft?.trim()
-    if (value && value !== card.title) update.mutate({ id: card.id, title: value })
+    if (titleDraft === null) return
+    const draft = titleDraft
+    const value = draft.trim()
     setTitleDraft(null)
+    setTitleFailed(false)
+    if (!value || value === card.title) return
+    updateTitle.mutate({ id: card.id, title: value }, {
+      // Rouvert entre-temps, le champ garde la saisie en cours : l'échec ne l'écrase pas.
+      onError: () => {
+        setTitleDraft((current) => current ?? draft)
+        setTitleFailed(true)
+      },
+    })
+  }
+  const cancelTitle = () => {
+    setTitleDraft(null)
+    setTitleFailed(false)
   }
   const saveBody = () => {
     if (bodyDraft === null) return
-    const description = bodyDraft.trimEnd() ? `${bodyDraft.trimEnd()}\n` : ''
-    if (description.trim() !== card.description.trim()) update.mutate({ id: card.id, description })
+    const draft = bodyDraft
+    const description = draft.trimEnd() ? `${draft.trimEnd()}\n` : ''
     setBodyDraft(null)
+    setBodyFailed(false)
+    if (description.trim() === card.description.trim()) return
+    updateBody.mutate({ id: card.id, description }, {
+      onError: () => {
+        setBodyDraft((current) => current ?? draft)
+        setBodyFailed(true)
+      },
+    })
   }
+  const cancelBody = () => {
+    setBodyDraft(null)
+    setBodyFailed(false)
+  }
+  // Le temps de l'envoi, la page montre déjà ce qui part plutôt que l'ancienne valeur.
+  const shownTitle = updateTitle.isPending && updateTitle.variables?.title !== undefined ? updateTitle.variables.title : node.title
+  const shownDescription = updateBody.isPending && updateBody.variables?.description !== undefined ? updateBody.variables.description : card.description
 
   /*
     Pas de flèche retour : on arrive ici presque toujours par la colonne. Au-dessus du
@@ -138,20 +174,23 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   )
   const titleView = titleDraft !== null ? (
     <input
-      autoFocus
+      // Rouvert par un échec pendant qu'on écrit la description, il ne lui prend pas le focus.
+      autoFocus={bodyDraft === null}
       aria-label={t('cardPage.title.label')}
+      aria-invalid={titleFailed || undefined}
+      aria-describedby={titleFailed ? titleErrorId : undefined}
       value={titleDraft}
       onChange={(event) => setTitleDraft(event.target.value)}
       onBlur={saveTitle}
       onKeyDown={(event) => {
         if (event.key === 'Enter') saveTitle()
-        if (event.key === 'Escape') setTitleDraft(null)
+        if (event.key === 'Escape') cancelTitle()
       }}
-      className="min-w-0 flex-1 rounded border border-accent/50 bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none"
+      className={cx('min-w-0 flex-1 rounded border bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none', titleFailed ? 'border-critical/60' : 'border-accent/50')}
     />
   ) : (
-    <button type="button" title={t('cardPage.title.rename')} onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-accent-wash/50">
-      <span className="truncate">{node.title}</span>
+    <button type="button" title={t('cardPage.title.rename')} onClick={() => setTitleDraft(shownTitle)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-accent-wash/50">
+      <span className="truncate">{shownTitle}</span>
       <span className="font-normal text-ink-faint">#{card.number}</span>
     </button>
   )
@@ -178,22 +217,26 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
     </span>
   )
 
-  const description = card.description.trim()
+  const description = shownDescription.trim()
   const descriptionView = bodyDraft !== null ? (
     <div className="flex flex-col gap-1">
       <textarea
-        autoFocus
+        autoFocus={titleDraft === null}
         aria-label={t('cardPage.description.title')}
+        aria-invalid={bodyFailed || undefined}
+        aria-describedby={bodyFailed ? bodyErrorId : undefined}
         value={bodyDraft}
         onChange={(event) => setBodyDraft(event.target.value)}
         onBlur={saveBody}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') setBodyDraft(null)
+          if (event.key === 'Escape') cancelBody()
         }}
         rows={Math.max(8, bodyDraft.split('\n').length + 2)}
-        className="w-full resize-y rounded-lg border border-accent/50 bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none"
+        className={cx('w-full resize-y rounded-lg border bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none', bodyFailed ? 'border-critical/60' : 'border-accent/50')}
       />
-      <span className="text-xs text-ink-faint">{t('cardPage.description.hint')}</span>
+      {bodyFailed
+        ? <span id={bodyErrorId} role="alert" className="text-xs text-critical">{t('cardPage.saveFailed.retry')}</span>
+        : <span className="text-xs text-ink-faint">{t('cardPage.description.hint')}</span>}
     </div>
   ) : (
     <div
@@ -212,7 +255,7 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
     >
       {description ? (
         <div className="text-sm text-ink-soft [&_h1]:mt-5 [&_h1]:text-[13px] [&_h1]:font-semibold [&_h1]:text-ink [&_h2]:mt-5 [&_h2]:text-[13px] [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-[13px] [&_h3]:font-semibold [&_h3]:text-ink-soft">
-          <Markdown text={card.description} />
+          <Markdown text={shownDescription} />
         </div>
       ) : <span className="text-sm text-ink-faint">{t('cardPage.description.empty')}</span>}
     </div>
@@ -242,7 +285,7 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
           <HeaderBand gutter="place">
             <div className="flex min-w-0 flex-1 flex-col">
               {breadcrumb}
-              <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}<CardStateChip node={node} />{reviewAction}</h1>
+              <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}{titleFailed ? <span id={titleErrorId} role="alert" className="shrink-0 text-xs font-normal text-critical">{t('cardPage.saveFailed')}</span> : null}<CardStateChip node={node} />{reviewAction}</h1>
             </div>
             {actions}
           </HeaderBand>

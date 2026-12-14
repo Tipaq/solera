@@ -4728,6 +4728,8 @@ export const en = {
   "cardPage.description.edit": "Click to edit",
   "cardPage.description.empty": "Add a description…",
   "cardPage.description.hint": "Markdown · saved when you click elsewhere · Esc cancels",
+  "cardPage.saveFailed": "Could not save",
+  "cardPage.saveFailed.retry": "Could not save · click elsewhere to retry · Esc cancels",
   "cardPage.usage": "{tokens} tokens · about {span}",
   "cardPage.usage.none": "no session yet",
   "cardPage.cancel": "Cancel",
