@@ -1472,7 +1472,7 @@ export class AgentRequests {
     const target = found.conversation
 
     if (target.scheduleId) {
-      throw new Refusal("Refusé : cette session est un tir planifié, et reste où sa tâche l'a mis.")
+      throw new Refusal("Refusé : cette session est un tir planifié, et reste où sa tâche l'a mise.")
     }
 
     const destinationId =

@@ -1,5 +1,5 @@
 import type { CardBranchPrDto, CardDto, CardRunDto } from '@solera/protocol'
-import { isOpen, loadedStatus, type StatusOf } from './card-state'
+import { isOpen, loadedStatus, workSessions, type StatusOf } from './card-state'
 import { type SessionRequest } from './session-request-summary'
 
 /*
@@ -159,7 +159,7 @@ export function analyseMilestone(
   const addedSinceLaunch = launchedAt === null ? [] : children.filter((entry) => entry.createdAt > launchedAt)
   const awaiting = open.flatMap((child): AwaitingCard[] => {
     // Le même prédicat qu'`awaitsMe`, dont on garde ici la session.
-    const session = child.conversations.find((conversation) => !conversation.archivedAt && statusOf(conversation) === 'awaiting_input')
+    const session = workSessions(child).find((conversation) => !conversation.archivedAt && statusOf(conversation) === 'awaiting_input')
     return session ? [{ card: child, conversationId: session.id, request: requests.get(session.id) ?? null }] : []
   })
 
