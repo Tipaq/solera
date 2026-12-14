@@ -59,8 +59,10 @@ export async function listenForAgents(
  * La NetworkPolicy d'un pod `sealed` ne laisse sortir que vers le proxy de sa session
  * (#412), et le port des agents lui est fermé : son MCP passe par le proxy. Le proxy de
  * srt ne laisse pas passer de WebSocket, et l'hôte du pod porte tous ses processus : il
- * lui faut une voie à lui. Ce port la donne, sans rouvrir le MCP. Un agent scellé qui le
- * joint n'y trouve que cette route, qui exige le jeton de l'hôte (ADR 0006).
+ * lui faut une voie à lui. Ce port la donne, sans rouvrir le MCP. Ce n'est pas une
+ * barrière contre l'agent : le jeton de l'hôte est lisible dans le pod, et un agent
+ * scellé peut se connecter comme son hôte. Il n'y gagne que de parler au serveur, sans
+ * sortir du réseau (ADR 0006, modèle de menace).
  */
 export async function listenForRunners(app: FastifyInstance, host: string, port: number): Promise<Server> {
   const server = createServer((_req: IncomingMessage, res: ServerResponse) => {

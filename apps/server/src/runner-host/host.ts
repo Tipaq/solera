@@ -57,6 +57,8 @@ export interface RunnerHostOptions {
   processGraceMs?: number
   /** Le délai entre SIGTERM et SIGKILL au groupe d'un processus. */
   killAfterMs?: number
+  /** Le registre des groupes sur disque, dans un conteneur (`ledger.ts`) ; absent ailleurs. */
+  ledger?: { record(pgid: number): void; forget(pgid: number): void }
   now?: () => number
 }
 
@@ -104,6 +106,7 @@ export class RunnerHost {
     this.processes = new HostProcesses({
       send: (message) => this.send(message),
       killAfterMs: options.killAfterMs,
+      ...(options.ledger ? { ledger: options.ledger } : {}),
       log: (line) => this.log(line, 'warn'),
     })
     this.retryMs = options.retry?.initialMs ?? 500

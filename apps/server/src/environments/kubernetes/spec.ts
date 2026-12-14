@@ -20,8 +20,9 @@ export const NETWORK_LABEL = 'solera.dev/network'
 /**
  * La NetworkPolicy d'un pod scellé (#412) : ses seules sorties, le port du proxy de sa
  * session dans le pod de Solera, et celui des hôtes de runner (#416). Ce dernier ne sert
- * que la connexion de l'hôte du pod, qui porte tous ses processus, et exige son jeton :
- * le MCP et les passerelles de jetons restent sur le port des agents, fermé. Elle porte le nom du pod, et les labels de l'instance
+ * que la connexion de l'hôte du pod, qui porte tous ses processus : le MCP et les
+ * passerelles de jetons restent sur le port des agents, fermé. Le jeton de l'hôte est
+ * lisible dans le pod : l'agent peut s'y connecter comme lui, sans sortir du réseau. Elle porte le nom du pod, et les labels de l'instance
  * et du pod confiné, pour qu'un serveur redémarré retrouve celles qu'il a laissées.
  */
 export function sealedEgressPolicy(plan: {
@@ -254,9 +255,25 @@ export const TARGET_LINE = 'solera-target'
  *
  * SIGTERM (l'arrêt du pod) passe à l'hôte, qui arrête ses runners et ses processus, puis
  * le shell sort. Un hôte qui sort est relancé avec un délai croissant, plafonné à une
- * minute. `$0` est le dossier de Node sans sa cible (`…/node/v22.24.0`), `$1` le
+ * minute. Avant, le shell tue tout ce qui reste dans le conteneur (`RUNNER_SWEEP`) : un
+ * hôte mort sans s'arrêter (une exception, la mémoire) laisse ses processus sous lui,
+ * et le suivant, parti d'une table vide, ne les verrait pas (#416). Le conteneur `dev`
+ * n'a que l'hôte et ce qu'il a lancé : les services du pod ont leurs conteneurs. `$0` est le dossier de Node sans sa cible (`…/node/v22.24.0`), `$1` le
  * point d'entrée du bundle.
  */
+/**
+ * Tue tout ce que le shell peut atteindre, sauf lui-même : HUP et TERM, puis KILL à ce
+ * qui vit encore après trois secondes. `$1` la cible, `-1` dans le conteneur (le PID 1 ne
+ * se tue pas lui-même) ; un test passe le groupe d'un faux hôte.
+ */
+export const RUNNER_SWEEP =
+  'kill -HUP "$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null || exit 0; ' +
+  'i=0; while [ $i -lt 30 ] && kill -0 "$1" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; ' +
+  'kill -KILL "$1" 2>/dev/null; exit 0'
+
+/** Le balayage, dans le lanceur : un sous-shell, pour que son `exit` ne termine pas la boucle. */
+const RUNNER_SWEEP_LINE = `    ( set -- -1; ${RUNNER_SWEEP} )`
+
 export const RUNNER_LAUNCHER = [
   'echo Container started',
   'm=$(uname -m); l=$(ls /lib/ld-musl-* 2>/dev/null | head -n 1)',
@@ -270,6 +287,7 @@ export const RUNNER_LAUNCHER = [
   '  if [ -x "$node" ] && [ -r "$entry" ]; then',
   '    s=$(date +%s); "$node" "$entry" <"$boot" & child=$!',
   '    wait "$child"; wait "$child" 2>/dev/null; child=',
+  RUNNER_SWEEP_LINE,
   '    [ -n "$stop" ] && break',
   // Un hôte qui sort aussitôt (jeton refusé, protocole trop ancien) ne remplit pas le
   // journal : son délai double jusqu'à une minute, et repart d'une seconde après une

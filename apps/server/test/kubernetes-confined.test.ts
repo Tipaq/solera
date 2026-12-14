@@ -356,6 +356,7 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
     SOLERA_ENVS_SEALED_PORTS: '7600-7699',
     SOLERA_AGENT_PORT: '7518',
     SOLERA_RUNNER_PORT: '7519',
+    SOLERA_ENVS_RUNNER_URL: 'http://solera.solera.svc:7519',
     SOLERA_NAMESPACE: 'solera',
     SOLERA_ENVS_SOLERA_SELECTOR: 'app.kubernetes.io/name=solera,app.kubernetes.io/instance=solera',
   }
@@ -369,6 +370,7 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SOLERA_SELECTOR: '' }, { port: 7517 })?.sealed, null)
   // Sans le port des hôtes, l'hôte d'un pod scellé perdrait le serveur : pas de `sealed` (#416).
   assert.equal(podSettingsOf({ ...sealed, SOLERA_RUNNER_PORT: '' }, { port: 7517 })?.sealed, null)
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_RUNNER_URL: '' }, { port: 7517 })?.sealed, null)
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealed, null)
 })
 

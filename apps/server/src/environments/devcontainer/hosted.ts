@@ -313,9 +313,14 @@ export function hostCommand(node: string, entry: string): string[] {
   ]
 }
 
-/** Le boot du registre, avec ce qui vaut dans le conteneur : son spool, son pty, son environnement. */
+/**
+ * Le boot du registre, avec ce qui vaut dans le conteneur : son spool, son pty, son
+ * environnement, et le registre de ses groupes de processus. Le conteneur d'un projet est
+ * partagé (VS Code y lance les siens) : un hôte qui meurt n'y laisse que ce qu'il a
+ * lancé, que le suivant tue à son démarrage (`ledger.ts`, #416).
+ */
 export function containerBoot(boot: RunnerHostBoot, environment: ExecutionEnvironment): RunnerHostBoot {
-  return { ...boot, spoolDir: `${CONTAINER_HOST_DIR}/spool`, bundledPty: true, environment }
+  return { ...boot, spoolDir: `${CONTAINER_HOST_DIR}/spool`, ledgerDir: `${CONTAINER_HOST_DIR}/procs`, bundledPty: true, environment }
 }
 
 /** Le conteneur d'un fournisseur de dev container de projet ; null pour un autre. */

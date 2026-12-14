@@ -16,6 +16,8 @@ export interface HostProcessesOptions {
   killAfterMs?: number
   /** Ce qu'un processus garde de sa sortie pendant une coupure ; au-delà, elle est perdue. */
   bufferBytes?: number
+  /** Le registre des groupes sur disque, que l'hôte suivant balaie s'il meurt (`ledger.ts`). */
+  ledger?: { record(pgid: number): void; forget(pgid: number): void }
   log?(line: string): void
 }
 
@@ -171,6 +173,7 @@ export class HostProcesses {
         hosted.pty = pty
         hosted.pid = pty.pid
         this.lingering.delete(pty.pid)
+        this.options.ledger?.record(pty.pid)
         pty.onData((data) => {
           for (const chunk of chunks(data)) this.report(hosted, { t: 'process.data', id: hosted.id, data: chunk })
         })
@@ -184,7 +187,10 @@ export class HostProcesses {
       const child = spawnChild(message.command, message.args, { cwd: message.cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
       hosted.child = child
       hosted.pid = child.pid
-      if (child.pid !== undefined) this.lingering.delete(child.pid)
+      if (child.pid !== undefined) {
+        this.lingering.delete(child.pid)
+        this.options.ledger?.record(child.pid)
+      }
       // Un processus qui sort sans lire son entrée : l'écriture en attente échoue en EPIPE.
       child.stdin.on('error', () => undefined)
       for (const stream of ['stdout', 'stderr'] as const) {
@@ -258,8 +264,14 @@ export class HostProcesses {
   /** Le chef d'un groupe est sorti : ce qui en reste attend d'être tué avec le reste. */
   private linger(hosted: HostedProcess): void {
     // Les groupes vidés depuis sortent de la liste : leur numéro peut resservir.
-    for (const pgid of this.lingering) if (!signalGroupOnly(pgid, 0)) this.lingering.delete(pgid)
-    if (hosted.pid !== undefined && signalGroupOnly(hosted.pid, 0)) this.lingering.add(hosted.pid)
+    for (const pgid of this.lingering) {
+      if (signalGroupOnly(pgid, 0)) continue
+      this.lingering.delete(pgid)
+      this.options.ledger?.forget(pgid)
+    }
+    if (hosted.pid === undefined) return
+    if (signalGroupOnly(hosted.pid, 0)) this.lingering.add(hosted.pid)
+    else this.options.ledger?.forget(hosted.pid)
   }
 
   private exit(hosted: HostedProcess, exit: { code: number | null; signal: NodeJS.Signals | null; error?: string }): void {

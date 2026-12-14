@@ -159,6 +159,9 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
  * (`clé=valeur,…`, les labels du pod de Solera), que le chart pose ; null s'il en manque.
  */
 function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
+  // Sans le port des hôtes et l'adresse qui y mène, l'hôte d'un pod scellé perdrait le
+  // serveur au scellement (#416) : `sealed` est refusé.
+  if (!env.SOLERA_ENVS_RUNNER_URL) return null
   const range = /^(\d+)-(\d+)$/u.exec(env.SOLERA_ENVS_SEALED_PORTS ?? '')
   const agentPort = Number(env.SOLERA_AGENT_PORT)
   const runnerPort = Number(env.SOLERA_RUNNER_PORT)
@@ -492,7 +495,12 @@ export class PodEnvironments implements ProjectContainers {
   private async sealEphemeral(podName: string, port: number): Promise<void> {
     const sealed = this.settings.sealed
     const solera = sealed?.solera
-    if (!sealed || !solera) throw new ContainerRefusal('sealed_not_enforced', 'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts in the chart).')
+    if (!sealed || !solera) {
+      throw new ContainerRefusal(
+        'sealed_not_enforced',
+        'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts and the runner host port, service.runnerPort, in the chart).',
+      )
+    }
     try {
       const pod = await this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${podName}`)
       const confined = pod?.metadata.labels?.[CONFINED_LABEL]

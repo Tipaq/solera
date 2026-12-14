@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +16,7 @@ import {
   podNameOf,
   resolveContainerEnv,
   RUNNER_LAUNCHER,
+  RUNNER_SWEEP,
   runnerSecretManifest,
   subPathOf,
   targetOfLog,
@@ -714,4 +715,29 @@ test("un pod retrouvé dont l'aperçu ne se suit pas encore n'est pas arrêté t
   } finally {
     rmSync(data, { recursive: true, force: true })
   }
+})
+
+test("avant de relancer l'hôte, le lanceur tue ce qu'un hôte mort a laissé, même ce qui ignore SIGTERM (#416)", async () => {
+  // Le lanceur balaie le conteneur (`-1`) avant chaque relance ; ici, le groupe d'un faux hôte.
+  assert.match(RUNNER_LAUNCHER, /wait "\$child" 2>\/dev\/null; child=\n\s+\( set -- -1; /)
+  const orphan = spawn('/bin/sh', ['-c', 'trap "" TERM HUP; sleep 30 & sleep 30 & wait'], { detached: true, stdio: 'ignore' })
+  const pgid = orphan.pid!
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const alive = () => {
+    try {
+      process.kill(-pgid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  assert.equal(alive(), true)
+  const started = Date.now()
+  const result = spawnSync('/bin/sh', ['-c', RUNNER_SWEEP, 'sweep', `-${pgid}`], { timeout: 10_000 })
+  assert.equal(result.status, 0)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(alive(), false, 'le groupe entier, SIGKILL après le délai')
+  assert.ok(Date.now() - started >= 2_500, 'TERM ignoré : KILL au bout de trois secondes')
+  // Rien à tuer : le balayage sort tout de suite, sans erreur.
+  assert.equal(spawnSync('/bin/sh', ['-c', RUNNER_SWEEP, 'sweep', `-${pgid}`]).status, 0)
 })

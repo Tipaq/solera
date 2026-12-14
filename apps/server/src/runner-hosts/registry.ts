@@ -32,7 +32,8 @@ export interface RunnerHostsOptions {
   journal: { flush(conversationId?: string): void }
   /**
    * L'adresse de connexion telle que l'hôte `key` la joint, `ws://…/api/v1/runners/connect` :
-   * le port principal pour l'hôte de la machine, le port des agents pour un pod (#716).
+   * le port principal pour l'hôte de la machine, le port des hôtes pour un pod (#416),
+   * celui où un conteneur joint le MCP pour un conteneur (#653).
    */
   connectUrl: (key: string) => string
   /** Lance l'hôte d'une clé, sauf celles que `external` désigne. */

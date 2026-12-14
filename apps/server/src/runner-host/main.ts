@@ -2,6 +2,7 @@ import { hostEnvironment } from '../environments/host.js'
 import { CURRENT_VERSION } from '../update/version.js'
 import type { RunnerHostBoot } from '../runner-hosts/launcher.js'
 import { RunnerHost } from './host.js'
+import { ProcessLedger } from './ledger.js'
 import { InsideEnvironment } from './inside.js'
 import { preferBundledPty } from './pty.js'
 import { createRunner } from './runners.js'
@@ -23,6 +24,10 @@ const write = (line: string) => process.stdout.write(`${new Date().toISOString()
 const boot = await readBoot()
 if (boot.bundledPty) preferBundledPty()
 const spool = openSpool(boot.spoolDir)
+// Ce qu'un hôte mort sans s'arrêter a laissé dans le conteneur, avant de rien lancer (#416).
+const ledger = boot.ledgerDir ? new ProcessLedger(boot.ledgerDir) : undefined
+const swept = (await ledger?.sweep()) ?? []
+if (swept.length > 0) write(`${swept.length} groupe(s) de processus laissé(s) par l'hôte précédent, tué(s)`)
 const host = new RunnerHost({
   url: boot.url,
   token: boot.token,
@@ -34,6 +39,7 @@ const host = new RunnerHost({
   log: write,
   orphanMs: boot.orphanMs,
   processGraceMs: boot.processGraceMs,
+  ...(ledger ? { ledger } : {}),
   onExit: (reason) => {
     // La connexion est déjà fermée : seulement dans le fichier.
     write(`fin : ${reason}`)

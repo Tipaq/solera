@@ -27,6 +27,11 @@ export interface RunnerHostBoot {
    * (#653). Ses CLI y reçoivent l'environnement de l'hôte, plus ce que Solera ajoute.
    */
   environment?: ExecutionEnvironment
+  /**
+   * Où l'hôte d'un conteneur note les groupes de ses processus (#416) : au démarrage, il
+   * tue ceux qu'un hôte mort sans s'arrêter a laissés. Absent : pas de registre.
+   */
+  ledgerDir?: string
 }
 
 /**
@@ -148,7 +153,7 @@ export interface ContainerHostRouting {
 /**
  * Le partage des hôtes par clé : `machine`, lancé détaché à côté du serveur, qu'il joint
  * sur son port principal ; `pod:<nom>` (#652), que le conteneur du pod lance lui-même avec
- * le boot de son Secret, et qui joint le Service de Solera au port des agents (#716) ;
+ * le boot de son Secret, et qui joint le Service de Solera au port des hôtes (#416) ;
  * `container:…` (#653), lancé par `docker exec`, que le serveur sait encore vivant.
  */
 export function runnerHostRouting(options: {
