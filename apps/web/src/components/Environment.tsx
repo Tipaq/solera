@@ -130,54 +130,39 @@ export function EnvironmentPill({
   return inline ? <Tooltip label={tip}>{pill}</Tooltip> : pill
 }
 
-/** Le confinement d'une session autonome : `free`, `confined`, ou `project` pour null. */
-type AutonomousChoice = 'project' | 'confined' | 'free'
-
-function autonomousChoice(confined: boolean | null): AutonomousChoice {
-  return confined === null ? 'project' : confined ? 'confined' : 'free'
-}
-
 /**
- * Le confinement des sessions autonomes (#146) : tâches planifiées, cartes d'un jalon,
- * sessions lancées par un agent. Dans les réglages du projet, deux choix ; au lancement
- * (`inherited` donné), un troisième, le réglage du projet, qui reste celui par défaut.
+ * Le confinement des sessions d'une tâche planifiée ou d'un pilotage (D15, #425) :
+ * confinées, en auto mode, ou dans l'environnement du projet, avec demandes ou auto
+ * mode. `fallback` est ce que vaut l'absence de choix : confinées pour une tâche,
+ * l'environnement du projet pour un pilotage.
  */
 export function AutonomousConfinementSelect({
   value,
+  fallback,
   onChange,
-  inherited,
   disabled,
   className,
-  hideLabel,
 }: {
   value: boolean | null
-  onChange: (confined: boolean | null) => void
-  /** Le réglage du projet, quand on choisit pour un lancement ; absent dans le projet. */
-  inherited?: boolean
+  fallback: boolean
+  onChange: (confined: boolean) => void
   disabled?: boolean
   className?: string
-  /** Le libellé est déjà dit à côté (une rangée de réglages) : il ne reste qu'en `aria-label`. */
-  hideLabel?: boolean
 }) {
   const t = useTranslate()
-  const choices: AutonomousChoice[] = inherited === undefined ? ['free', 'confined'] : ['project', 'free', 'confined']
   return (
     <Select
-      label={hideLabel ? undefined : t('environment.autonomous.label')}
+      label={t('environment.autonomous.label')}
       placeholder={t('environment.autonomous.label')}
-      value={autonomousChoice(inherited === undefined ? Boolean(value) : value)}
-      onChange={(choice) => onChange(choice === 'project' ? null : choice === 'confined')}
+      value={(value ?? fallback) ? 'confined' : 'free'}
+      onChange={(choice) => onChange(choice === 'confined')}
       disabled={disabled}
       className={className}
-      options={choices.map((choice) => ({
+      options={(['confined', 'free'] as const).map((choice) => ({
         value: choice,
         label: t(`environment.autonomous.${choice}`),
-        icon:
-          (choice === 'project' ? inherited : choice === 'confined') ? <ShieldCheck size={16} /> : <Monitor size={16} />,
-        hint:
-          choice === 'project'
-            ? t(inherited ? 'environment.autonomous.project.confined' : 'environment.autonomous.project.free')
-            : t(`environment.autonomous.${choice}.hint`),
+        icon: choice === 'confined' ? <ShieldCheck size={16} /> : <Monitor size={16} />,
+        hint: t(`environment.autonomous.${choice}.hint`),
       }))}
     />
   )

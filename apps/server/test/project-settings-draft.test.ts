@@ -23,7 +23,6 @@ const environments: ProjectEnvironmentsDto = {
   default: MACHINE_ENVIRONMENT,
   choices: [MACHINE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT],
   suggested: null,
-  autonomousConfined: false,
   agentSecrets: ['GH_TOKEN'],
   podMemory: null,
 }
@@ -33,7 +32,7 @@ test('base : les champs du projet, et ceux des requêtes à mesure qu’elles ar
   assert.deepEqual(alone, { name: 'Nimbus', workspacePath: '/w/nimbus', visibility: 'private', color: null, cap: '', turnCheckpoints: true })
   const full = settingsBaseOf(project, environments)
   assert.deepEqual(full.environment, MACHINE_ENVIRONMENT)
-  assert.equal(full.autonomousConfined, false)
+  assert.equal(full.agentSecrets, 'GH_TOKEN')
 })
 
 test('modifications : seules celles qui diffèrent de l’enregistré comptent', () => {

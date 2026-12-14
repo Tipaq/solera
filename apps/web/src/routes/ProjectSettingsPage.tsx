@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { AGENT_SECRETS_MAX, PROJECT_CAP_MAX, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
 import { Banner, Button, EmptyState, SaveBar, SegmentedControl, Select, Switch } from '@solera/ui'
-import { AutonomousConfinementSelect, EnvironmentSelect } from '../components/Environment'
+import { EnvironmentSelect } from '../components/Environment'
 import { InstructionsPanel } from '../components/instructions/InstructionsPanel'
 import { MemoryPanel } from '../components/instructions/MemoryPanel'
 import { PathField } from '../components/PathField'
@@ -223,14 +223,6 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
                 </div>
               ) : null}
             </div>
-          ),
-        } satisfies SettingItem,
-        {
-          id: 'autonomous', category: 'general', group: execution, kind: 'row', disabled: !owner,
-          label: t('projectSettings.item.autonomous.label'), help: t('project.environment.autonomous'),
-          keywords: keywords('projectSettings.item.autonomous.keywords'), changed: isChanged('autonomousConfined'),
-          render: () => (
-            <AutonomousConfinementSelect hideLabel value={draft.autonomousConfined ?? false} onChange={(value) => set('autonomousConfined', Boolean(value))} />
           ),
         } satisfies SettingItem,
         {

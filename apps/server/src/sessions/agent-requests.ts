@@ -846,7 +846,7 @@ export class AgentRequests {
         // Une session confinée ne lance que des sessions confinées : sinon elle écrirait la
         // mission d'un agent libre de tout l'hôte.
         ...(this.confined(requester) ? { environment: this.sessions.environments.ofConversation(requester.id!) } : {}),
-        autonomous: { confined },
+        autonomous: { confined, launch: 'delegated' },
         worktreeId,
         cardId: card?.id ?? null,
         title,
@@ -893,8 +893,8 @@ export class AgentRequests {
       `CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}.`,
       tree ? `Elle travaille dans le worktree « ${tree} ».` : 'Elle travaille à la racine du projet.',
       card ? `Rattachée à la carte #${card.number} « ${card.title} ».` : null,
-      isConfined(environmentOf(row)) ? 'Elle est confinée : elle tourne sans demandes d\'autorisation.' : null,
-      // Celle qu'elle a reçue : confinée, elle a quitté les demandes d'autorisation.
+      isConfined(environmentOf(row)) ? 'Elle est confinée, en auto mode : elle tourne sans demandes d\'autorisation.' : null,
+      // Celle qu'elle a reçue : seule, elle est passée en auto mode (D15).
       describePermissions(parseAgentConfig(row.config)),
       requester.id
         ? "L'utilisateur la voit dans Solera. Pour être prévenu de sa fin : notify_when_done avec ce même id, puis termine ton tour si tu n'as rien d'autre à faire."
@@ -1203,8 +1203,8 @@ export class AgentRequests {
   }
 
   /**
-   * Le confinement demandé par `start_session` (#146) : oui, non, ou rien pour le
-   * réglage du projet. Une session confinée ne peut pas en lancer une libre.
+   * Le confinement demandé par `start_session` : oui, non, ou rien pour l'environnement
+   * du projet (D15). Une session confinée ne peut pas en lancer une libre.
    */
   private launchConfinement(requester: Requester, value: unknown): boolean | null {
     if (value !== undefined && value !== null && typeof value !== 'boolean') {
@@ -1312,6 +1312,18 @@ export class AgentRequests {
 
     const agent = this.parseAgent(payload.agent, requester.agent)
     const config = await this.launchConfig(agent, project, requester.userId, payload)
+    // Une tâche est confinée (D15) : opencode, qui n'a ni auto mode ni compte isolé, n'y
+    // tourne pas, et une machine qui ne sait pas confiner refuse la tâche dès sa création.
+    if (agent === 'opencode') {
+      throw new Refusal("OpenCode ne tourne seul qu'hors confinement, en demandant : une tâche planifiée est confinée. Choisis un autre CLI, ou dis à l'utilisateur de la créer depuis la vue Planification en la sortant du confinement.")
+    }
+    const environment = this.sessions.environments.forAutonomous(project.id, null, 'task')
+    try {
+      await this.sessions.environments.assertAvailable(project.id, environment)
+    } catch (err) {
+      if (err instanceof EnvironmentUnavailableError) throw new Refusal(`Tâche non créée : ${err.message}`)
+      throw err
+    }
     const task = createScheduledTask(
       this.ctx.db,
       { projectId: project.id, userId: requester.userId, conversationId: requester.id || undefined },
@@ -1337,9 +1349,7 @@ export class AgentRequests {
         ? `Cadence : ${describeCadence(cadence)}${onDemand ? ', et à la demande' : ''}. Prochain tir : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur).`
         : "Sans cadence : elle ne part qu'à la demande, d'un clic dans l'interface.",
       `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
-      describePermissions(config)
-        ? "Attention : avec les permissions par défaut du projet, un tir s'arrêtera pour demander un accord que personne ne donnera, jusqu'à sa durée maximale. Dis-le à l'utilisateur : il règle les permissions de la tâche dans la vue Planification."
-        : null,
+      "Ses tirs sont confinés, en auto mode : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.",
       task.checkScript
         ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
         : null,

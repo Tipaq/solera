@@ -24,6 +24,7 @@ import {
   MAX_SCHEDULE_PROMPT_CHARS,
   MIN_CHECK_TIMEOUT_SECONDS,
   MIN_SCHEDULE_DURATION_MINUTES,
+  isConfined,
   resolveActionUrl,
   type ActionSuggestion,
   type ScheduleCadence,
@@ -77,6 +78,7 @@ import { AGENT_LABELS } from '../AgentIcon'
 import { AgentPick } from '../AgentPick'
 import { AutonomousConfinementSelect } from '../Environment'
 import { useAgentSettings } from '../chat/agent-settings'
+import type { SettingGroup } from '../chat/ComposerSettings'
 import { CheckSection } from '../schedule/CheckSection'
 import { ScopeMark } from '../planned/ScopeMarks'
 import { NatureIcon } from './ActionMarks'
@@ -173,6 +175,9 @@ export function ActionEditor({
   // abandonnée, pas convertie.
   const config = state.config?.agent === state.agent ? state.config : inheritedConfigFor(state.agent, userSettings, project)
   const { groups, catalogError } = useAgentSettings({ config, onConfigChange: (next) => set({ config: next }) })
+  // Ses tirs sont-ils confinés (D15) : par défaut, sauf hors projet, où il n'y a rien à
+  // confiner, et toujours quand le projet l'est lui-même.
+  const confinedTask = (!outsideProject(state) && (state.confined ?? true)) || (environments ? isConfined(environments.default) : false)
   const mutations = useAutomationMutations(here)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -380,11 +385,7 @@ export function ActionEditor({
                   />
                   {environments ? (
                     <div className="mt-2">
-                      <AutonomousConfinementSelect
-                        value={state.confined}
-                        inherited={environments.autonomousConfined}
-                        onChange={(confined) => set({ confined })}
-                      />
+                      <AutonomousConfinementSelect value={state.confined} fallback onChange={(confined) => set({ confined })} />
                     </div>
                   ) : null}
                 </FieldRow>
@@ -393,8 +394,11 @@ export function ActionEditor({
                   open={optionsOpen}
                   onOpen={setOptionsOpen}
                   state={state}
-                  groups={groups.filter((group) => group.key !== 'model' && group.key !== 'effort')}
-                  confined={state.confined ?? environments?.autonomousConfined ?? false}
+                  groups={taskPermissionGroups(
+                    groups.filter((group) => group.key !== 'model' && group.key !== 'effort'),
+                    confinedTask,
+                  )}
+                  confined={confinedTask}
                   durationError={shown('duration')}
                   onChange={set}
                   onBlurDuration={() => touch('duration')}
@@ -923,6 +927,21 @@ function TryCommand({
         )
       ) : null}
     </div>
+  )
+}
+
+/** Les réglages qui décident de ce qu'un tir peut faire sans demander. */
+const PERMISSION_GROUPS = new Set(['permission', 'approval', 'sandbox'])
+
+/**
+ * Les réglages de permission d'une tâche (D15, #425) : confinée, elle tourne en auto
+ * mode quoi qu'on choisisse, et ils se cachent ; dans l'environnement du projet, le
+ * bypass n'est pas proposé, le serveur le refuserait.
+ */
+function taskPermissionGroups(groups: SettingGroup[], confined: boolean): SettingGroup[] {
+  if (confined) return groups.filter((group) => !PERMISSION_GROUPS.has(group.key))
+  return groups.map((group) =>
+    group.key === 'permission' ? { ...group, options: group.options.filter((option) => option.value !== 'bypassPermissions') } : group,
   )
 }
 
