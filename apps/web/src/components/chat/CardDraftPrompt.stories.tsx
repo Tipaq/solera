@@ -39,7 +39,7 @@ const meta = {
             description: 'Renommer, retirer, décocher un lien, puis créer.',
             after: ['api'],
             blockedBy: [],
-            related: [{ cardId: 'k71', number: 71, title: 'Promouvoir une sous-tâche en carte' }],
+            related: [{ cardId: 'k71', number: 71, title: 'Promouvoir une étape en carte' }],
           },
           {
             key: 'entry',
@@ -58,7 +58,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Un jalon neuf et trois cartes, dont deux attendent la première. */
+/** Une carte mère neuve et trois cartes, dont deux attendent la première. */
 export const Attente: Story = {}
 
 /** Sous une carte existante, celle d'où le découpage est parti. */

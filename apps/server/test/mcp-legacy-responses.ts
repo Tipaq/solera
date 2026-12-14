@@ -102,7 +102,61 @@ const REWORDED_TEXT: [RegExp, string][] = [
   [/\[cette conversation, /g, '[cette session, '],
   [/(Enfants \(la colonne de cette carte se déduit de la leur\) :\n- #1 \[en cours\] Carte 1)\n/g, '$1, 3 session(s)\n'],
 ]
-const reworded = (text: string) => REWORDED_TEXT.reduce((acc, [from, to]) => acc.replace(from, to), text)
+const reworded = (text: string) => vocabulary463(REWORDED_TEXT.reduce((acc, [from, to]) => acc.replace(from, to), text))
+
+/**
+ * Ce que #463 a changé dans le vocabulaire des textes lus par les agents : « session »
+ * plutôt que « conversation » ou « fil », « paramètres » plutôt que « réglages », plus de
+ * « board ». Les tournures qui ont dû changer avec le mot passent d'abord ; le reste de
+ * « conversation » devient « session » mot pour mot, les deux étant féminins. Appliqué
+ * aux textes et aux définitions de l'ancien serveur avant de comparer.
+ */
+const VOCABULARY_463: [string | RegExp, string][] = [
+  ["Puis le fil, messages de l'utilisateur et de l'agent sans les appels d'outils ; d'un fil trop long,", "Puis ses messages, de l'utilisateur et de l'agent, sans les appels d'outils ; d'une session trop longue,"],
+  ["Lit le fil d'une conversation passée", 'Lit une session passée'],
+  ["D'un fil trop long pour tenir d'un coup,", "D'une session trop longue pour tenir d'un coup,"],
+  ['Remonte dans le fil :', 'Remonte dans la session :'],
+  ["ce fil n'appartient", "cette session n'appartient"],
+  ['dans le fil concerné', 'dans la session concernée'],
+  ['du board de ce projet', 'des cartes de ce projet'],
+  ['compréhensible sans ce fil', 'compréhensible sans cette session'],
+  ['à une carte du board,', 'à une carte du projet,'],
+  ['cartes du board :', 'cartes du projet :'],
+  ['une carte du board à part', 'une carte du projet à part'],
+  ['lu sans ce fil.', 'lu sans cette session.'],
+  ['Le board est vide, ce', 'ce'],
+  ['Liste le board de ce projet : les cartes,', 'Liste les cartes de ce projet,'],
+  ['tout le board,', 'toutes les cartes,'],
+  ['sur le board', 'sur les cartes'],
+  ["il n'y a pas de board où créer une carte.", "il n'y a nulle part où créer une carte."],
+  ['retrouver le fil :', 'retrouver la session :'],
+  [/\bfils libres\b/g, 'sessions libres'],
+  [/\bfil libre\b/g, 'session libre'],
+  ['ne connaît rien de ce fil :', 'ne connaît rien de celle-ci :'],
+  ['la session ne connaissant rien de ce fil', 'la session ne connaissant rien de la tienne'],
+  ["la session n'a pas ce fil.", "la session n'a pas ton historique."],
+  ['ne connaît ni ton fil ni', 'ne connaît ni ta session ni'],
+  ['et son fil le montre', 'et sa session le montre'],
+  ['entre cette conversation et les autres sessions du projet', 'entre cette session et les autres du projet'],
+  ['le fil a été archivé', 'la session a été archivée'],
+  ["le fil n'existe plus", "la session n'existe plus"],
+  ['le fil a changé de projet', 'la session a changé de projet'],
+  ["l'aperçu s'ouvre à côté du fil", "l'aperçu s'ouvre à côté de la session"],
+  ["en donne le fil", 'en donne les messages'],
+  ['dans le fil de cette conversation (image, PDF)', 'dans cette session (image, PDF)'],
+  ['dans ses réglages de permissions, et relancer la session.', 'dans ses paramètres de permissions, et la relancer.'],
+  [/\bréglage « Automatique »/g, 'paramètre « Automatique »'],
+  [/\bréglages par défaut\b/g, 'paramètres par défaut'],
+  ['le réglage du projet', 'le paramètre du projet'],
+  ['dans ses réglages.', 'dans ses paramètres.'],
+  [/\b(dans|lit|demandée dans|corrections dans|pourquoi dans|voit dans) le fil\b/g, '$1 la session'],
+  [/\bdans ce fil\b/g, 'dans cette session'],
+  [/(?<!\w)conversation(s?)(?!\w)/g, 'session$1'],
+  [/(?<!\w)Conversation(s?)(?!\w)/g, 'Session$1'],
+  ['que cette session puisse voir', 'que celle-ci puisse voir'],
+]
+export const vocabulary463 = (text: string) =>
+  VOCABULARY_463.reduce((acc, [from, to]) => (typeof from === 'string' ? acc.replaceAll(from, to) : acc.replace(from, to)), text)
 
 export const ported = (mode: 'session' | 'global') =>
   new Set(MCP_TOOLS.filter((tool) => (tool.mode ?? 'session') === mode && !CARDS.has(tool.name)).map((tool) => tool.name))
@@ -247,8 +301,8 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
   assert.deepEqual(names(served), names(legacy))
   for (const tool of served.filter((tool) => PORTED.has(tool.name) && !REWORDED.has(tool.name))) {
     const old = legacy.find((entry) => entry.name === tool.name)!
-    assert.equal(tool.description, old.description, tool.name)
-    assert.deepEqual(tool.inputSchema, old.inputSchema, tool.name)
+    assert.equal(tool.description, vocabulary463(old.description), tool.name)
+    assert.deepEqual(tool.inputSchema, JSON.parse(JSON.stringify(old.inputSchema), (key, value: unknown) => (key === 'description' && typeof value === 'string' ? vocabulary463(value) : value)), tool.name)
   }
   return served.map((tool) => tool.name).filter((name) => PORTED.has(name))
 }

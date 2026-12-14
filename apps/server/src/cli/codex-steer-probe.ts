@@ -142,7 +142,7 @@ async function probeRunner(): Promise<void> {
     assert.equal(users.length, 2, 'Le message initial et le steer, chacun une seule fois.')
     const assistant = events.filter((e) => e.type === 'message.completed' && e.role === 'assistant')
     const texts = assistant.map((e) => (e.type === 'message.completed' ? e.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('') : ''))
-    assert.ok(texts.some((t) => !t.includes(MARKER) && t.length > 0), 'La réponse coupée doit rester dans le fil.')
+    assert.ok(texts.some((t) => !t.includes(MARKER) && t.length > 0), 'La réponse coupée doit rester dans la session.')
     assert.ok(texts.some((t) => t.includes(MARKER)), 'Le tour doit continuer et suivre le steer.')
     assert.equal(events.filter((e) => e.type === 'turn.completed').length, 1, 'Un seul tour : le steer ne relance rien.')
     assert.equal(statuses.at(-1), 'idle', 'Le statut doit revenir au repos.')

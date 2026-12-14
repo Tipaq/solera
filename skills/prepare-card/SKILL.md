@@ -1,6 +1,6 @@
 ---
 name: prepare-card
-description: "Prépare une carte du board avec l'utilisateur jusqu'à ce qu'elle soit claire : lit la carte, ses parentes et le code, le grille par tours, réécrit son titre et sa description, propose ses étapes en sous-cartes et pose ses liens. Use when the message starts with /prepare-card #N or « Prépare la carte #N », when the user asks to prepare, clarify or split a card, or when a message starts with « Ajout à la carte »."
+description: "Prépare une carte du projet avec l'utilisateur jusqu'à ce qu'elle soit claire : lit la carte, ses parentes et le code, le grille par tours, réécrit son titre et sa description, propose ses étapes en sous-cartes et pose ses liens. Use when the message starts with /prepare-card #N or « Prépare la carte #N », when the user asks to prepare, clarify or split a card, or when a message starts with « Ajout à la carte »."
 ---
 
 # Préparer une carte
@@ -8,7 +8,7 @@ description: "Prépare une carte du board avec l'utilisateur jusqu'à ce qu'elle
 Une carte arrive souvent floue : une phrase, une idée lancée vite. Ton travail : l'amener
 à **une carte qu'une session pourra prendre sans deviner**. Elle doit avoir un titre juste,
 une description qui se lit seule, ses étapes en sous-cartes quand elle en a, et ses liens
-avec le reste du board. Tu ne demandes à l'utilisateur que ce que tu ne peux pas trouver
+avec les autres cartes du projet. Tu ne demandes à l'utilisateur que ce que tu ne peux pas trouver
 seul. Tu n'écris pas de code.
 
 Le message d'appel porte le numéro de la carte (`#N`), puis le texte
@@ -57,7 +57,7 @@ carte dise toujours où on en est. Ne garde rien pour la fin.
 `update_cards` sur `#N`, avec `title` et `description`. C'est permis tant que la carte est
 « à préciser » ; si elle ne l'est pas, mets-la d'abord en `to_clarify`.
 - Le **titre** dit ce qu'il faut faire, à la manière d'un ticket.
-- La **description** se lit sans ce fil : le besoin, ce qui est décidé, ce qui est hors
+- La **description** se lit sans cette session : le besoin, ce qui est décidé, ce qui est hors
   champ, les fichiers concernés, les critères pour dire que c'est fini. Garde ce que
   l'utilisateur avait écrit et qui reste vrai.
 - L'ancien texte reste dans une note : n'aie pas peur de reformuler.
@@ -76,14 +76,14 @@ l'utilisateur qui crée.
 - Une étape est une **sous-carte**. Elle n'implique pas une session : la session qui
   prendra `#N` donnera une session aux étapes qui le méritent et fera les autres
   elle-même. Découpe donc selon le travail, pas selon le nombre de sessions.
-- Chaque description se lit **sans ce fil**, comme celle de la carte.
+- Chaque description se lit **sans cette session**, comme celle de la carte.
 - Les dépendances vont en `after` (entre étapes du brouillon) ou en `blocked_by` (cartes
   existantes). Garde du parallèle : ne chaîne que ce qui dépend vraiment.
 - Cite les cartes proches dans `related`. Une carte jointe « à inclure » devient une
   étape (mentionne-la) ; une carte « en référence » reste un lien.
 - Pas d'échéance qu'on ne t'a pas donnée.
 
-S'il corrige le découpage dans le fil, redépose un brouillon **entier**.
+S'il corrige le découpage dans la session, redépose un brouillon **entier**.
 
 **Fini quand** un brouillon attend son clic, ou que la carte n'a pas d'étapes.
 

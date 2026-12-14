@@ -140,7 +140,7 @@ function renderPending(pending: TaskPendingDto): string {
 function renderSessionState(ctx: McpToolContext, row: SessionRow): string {
   const { activity, pending } = ctx.services.log ? presentOf(ctx.services.log, row.id) : { activity: null, pending: null }
   const lines = [
-    `État : ${describeActivity(row)}, ${row.projectId ? (row.worktree ? `worktree ${row.worktree}` : 'racine du projet') : 'fil libre'}, dernière activité ${ago(row.updatedAt)}.`,
+    `État : ${describeActivity(row)}, ${row.projectId ? (row.worktree ? `worktree ${row.worktree}` : 'racine du projet') : 'session libre'}, dernière activité ${ago(row.updatedAt)}.`,
   ]
   if (row.status === 'running' && activity) lines.push(`En train d'appeler l'outil ${activity.toolName} (depuis ${ago(activity.startedAt)}).`)
   if (pending) lines.push(renderPending(pending))
@@ -151,7 +151,7 @@ function renderSessionState(ctx: McpToolContext, row: SessionRow): string {
 export const readConversationGlobalTool = globalVariant(readConversationTool, {
   project: 'none',
   description:
-    "Lit une conversation Solera, identifiée par le `id` que list_sessions, search_history ou start_session rendent. En tête, son état : statut, outil en cours, et ce qu'elle attend de toi s'il y a une permission, une question, un plan ou une saisie en suspens, avec ce qu'il faut pour y répondre par reply_session. Puis le fil, messages de l'utilisateur et de l'agent sans les appels d'outils ; d'un fil trop long, la demande initiale et la fin. Avec `wait_seconds`, attend d'abord que la session finisse son tour ou s'arrête sur une question : c'est la façon de lire sa réponse après start_session ou send_session_message, sans rappeler l'outil en boucle.",
+    "Lit une session Solera, identifiée par le `id` que list_sessions, search_history ou start_session rendent. En tête, son état : statut, outil en cours, et ce qu'elle attend de toi s'il y a une permission, une question, un plan ou une saisie en suspens, avec ce qu'il faut pour y répondre par reply_session. Puis ses messages, de l'utilisateur et de l'agent, sans les appels d'outils ; d'une session trop longue, la demande initiale et la fin. Avec `wait_seconds`, attend d'abord que la session finisse son tour ou s'arrête sur une question : c'est la façon de lire sa réponse après start_session ou send_session_message, sans rappeler l'outil en boucle.",
   leading: {
     wait_seconds: listedAs(
       z
@@ -166,13 +166,13 @@ export const readConversationGlobalTool = globalVariant(readConversationTool, {
   handler: async (args, ctx) => {
     const id = sessionId(args.id)
     let row = id ? visibleSession(ctx, id) : null
-    if (!row) return toolText(`Aucune conversation « ${id} » que ce compte voie. list_sessions donne leurs identifiants.`, true)
+    if (!row) return toolText(`Aucune session « ${id} » que ce compte voie. list_sessions donne leurs identifiants.`, true)
     let waited = ''
     const wait = args.wait_seconds
     if (typeof wait === 'number' && Number.isInteger(wait) && wait > 0) {
       const seconds = Math.min(wait, MAX_WAIT_SECONDS)
       const result = await waitForSession(ctx, id, seconds)
-      if (!result.row) return toolText(`La conversation « ${id} » n'est plus visible.`, true)
+      if (!result.row) return toolText(`La session « ${id} » n'est plus visible.`, true)
       row = result.row
       if (result.timedOut) waited = `Toujours au travail après ${seconds} s : rappelle read_conversation avec wait_seconds pour attendre encore.\n`
     }

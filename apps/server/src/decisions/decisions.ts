@@ -666,7 +666,7 @@ export class Decisions {
         this.ctx.db,
         row,
         [
-          'Ta demande de décision a été retirée : son fil a été archivé, ou la session qui la posait a disparu.',
+          'Ta demande de décision a été retirée : sa session a été archivée, ou a disparu.',
           `Question : « ${payload.question} »`,
           "Personne n'y a répondu, et aucun choix par défaut n'a été appliqué à ta place. Ne la redépose pas sans que l'utilisateur le demande.",
         ].join('\n'),

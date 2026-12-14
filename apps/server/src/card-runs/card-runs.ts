@@ -323,7 +323,7 @@ export class CardRuns {
         run.cardId,
         userId,
         body.confined === null || body.confined === undefined
-          ? `Les prochaines sessions du pilotage suivront le réglage du projet : ${how}.`
+          ? `Les prochaines sessions du pilotage suivront le paramètre du projet : ${how}.`
           : `Les prochaines sessions du pilotage seront ${how}.`,
       )
     }
@@ -424,7 +424,7 @@ export class CardRuns {
       try {
         await this.tick(run, now)
       } catch (err) {
-        this.logger?.error({ err, run: run.id }, 'tour de jalon en echec')
+        this.logger?.error({ err, run: run.id }, 'tour de pilotage en echec')
       }
     }
   }
@@ -541,7 +541,7 @@ export class CardRuns {
       this.note(run.cardId, null, `La carte #${card.number} n'a pas pu être lancée : ${reason}`)
       this.note(card.id, null, `Session non lancée par le pilotage : ${reason}`)
       await this.notify(facts, card, `n'a pas pu être lancée : ${reason}`)
-      this.logger?.warn({ err, card: card.id }, 'carte de jalon non lancee')
+      this.logger?.warn({ err, card: card.id }, 'carte du pilotage non lancee')
       return reason
     }
   }
@@ -610,7 +610,7 @@ export class CardRuns {
           tag: `card-run-${facts.run.id}-${card.id}`,
         },
       })
-      .catch((err: unknown) => this.logger?.warn({ err }, 'notification de jalon en echec'))
+      .catch((err: unknown) => this.logger?.warn({ err }, 'notification du pilotage en echec'))
   }
 
   /** Les enfants acceptées et ouvertes ajoutées après le lancement entrent dans la file. */

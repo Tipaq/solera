@@ -111,7 +111,7 @@ export const listProjectsTool = defineTool({
         `${rows.length} projet(s) :`,
         ...rows.map(
           (row) =>
-            `- ${row.name} (id ${row.id}) — ${row.path}${row.working ? ` — ${row.working} session(s) en train de travailler` : ''}${row.lastActivity ? ` — dernière activité ${ago(row.lastActivity)}` : ' — aucune conversation'}`,
+            `- ${row.name} (id ${row.id}) — ${row.path}${row.working ? ` — ${row.working} session(s) en train de travailler` : ''}${row.lastActivity ? ` — dernière activité ${ago(row.lastActivity)}` : ' — aucune session'}`,
         ),
       ].join('\n'),
     )

@@ -106,7 +106,7 @@ try {
   // Un déclencheur de menu porte aussi une infobulle : elle se tait quand le menu s'ouvre,
   // et le focus revient au déclencheur à la fermeture. Les actions du projet ont quitté la
   // barre latérale ; celles d'une conversation y sont restées.
-  const menu = page.getByRole('button', { name: 'Actions de la conversation', exact: true }).first()
+  const menu = page.getByRole('button', { name: 'Actions de la session', exact: true }).first()
   await menu.focus()
   await page.keyboard.press('Enter')
   await page.getByRole('menu').waitFor()

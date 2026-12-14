@@ -121,7 +121,7 @@ try {
 
   // Une seule saisie, toutes les familles : le fichier vient du worktree de la conversation.
   await search('forecast')
-  for (const label of ['Conversations', 'Fichiers', 'Skills']) await family(label).waitFor()
+  for (const label of ['Sessions', 'Fichiers', 'Skills']) await family(label).waitFor()
   await row(/forecast-cache\.ts/).first().waitFor()
   await row(/forecast-debugging/).waitFor()
   if (shots) await page.screenshot({ path: join(shots, 'palette-forecast.png') })
@@ -235,7 +235,7 @@ try {
   assert.equal(await allResults.count(), 0)
   await search(SESSIONS_TERM)
   // La ligne de renvoi ne cache pas une session de plus au compte de « N de plus ».
-  const shown = await palette.locator('div', { has: page.getByText('Conversations', { exact: true }) }).last().getByRole('button', { name: /^\d+ de plus$/ }).innerText()
+  const shown = await palette.locator('div', { has: page.getByText('Sessions', { exact: true }) }).last().getByRole('button', { name: /^\d+ de plus$/ }).innerText()
   const total = Number((await allResults.innerText()).match(/\d+/)[0])
   assert.ok(total > 3, `« ${SESSIONS_TERM} » ne trouve que ${total} sessions dans la démo`)
   assert.equal(shown, `${total - 3} de plus`)

@@ -17,7 +17,7 @@ const PROVISIONAL_TITLE_MAX = 60
  */
 function provisionalTitle(firstMessage: string | undefined): string {
   const text = firstMessage?.trim().replace(/\s+/g, ' ')
-  if (!text) return 'Nouvelle conversation'
+  if (!text) return 'Nouvelle session'
   return text.length <= PROVISIONAL_TITLE_MAX
     ? text
     : `${text.slice(0, PROVISIONAL_TITLE_MAX).trimEnd()}...`

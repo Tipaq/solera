@@ -229,7 +229,7 @@ try {
   await page.getByRole('button', { name: 'Envoyer le message', exact: true }).click()
   await page.getByRole('alert').first().waitFor()
   assert.equal(submitted?.agent, 'claude')
-  assert.equal(submitted?.config?.account, accounts.accounts[0].id, 'La conversation part sur le compte, pas sur le terminal')
+  assert.equal(submitted?.config?.account, accounts.accounts[0].id, 'La session part sur le compte, pas sur le terminal')
   await page.unroute(`**/api/projects/${project.id}/conversations`)
   assert.deepEqual(errors, [])
   console.log(`OK : brouillon sans compte explicite, compte nommé par son adresse, jauge enchaînée, refus repris, reconnexion vers une autre adresse refusée, vers la même avec sa jauge refaite, ${polls.length} relectures en tout, sans boucle, conversation partie sur le compte.`)

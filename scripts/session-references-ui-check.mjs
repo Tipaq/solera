@@ -138,7 +138,7 @@ try {
     await mount(page)
     const field = page.getByPlaceholder('Écris ton message...')
     const markdown = page.locator('[data-thread]')
-    const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, réglages/ })
+    const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, paramètres/ })
 
     // Dans le fil : deux puces au titre courant, l'UUID nu reconnu, la référence
     // d'ailleurs muette, la commande laissée en code.

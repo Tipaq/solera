@@ -541,7 +541,7 @@ export class TaskScheduler {
         : undefined
 
       if (!run.conversationId || !thread) {
-        await this.close(run, 'failed', now, 'Le fil du tir a été supprimé avant sa fin.')
+        await this.close(run, 'failed', now, 'La session du tir a été supprimée avant sa fin.')
         continue
       }
 
@@ -657,7 +657,7 @@ function branchStamp(ts: number): string {
 const PLACE_LINES: Record<ScheduledTaskRow['scope'], string | null> = {
   project: null,
   vault: "Tu travailles dans le vault de Solera, le Savoir : des notes markdown liées entre elles, que d'autres lisent et écrivent aussi. Ne déplace ni ne renomme une note sans que la consigne le demande.",
-  instance: "Tu travailles dans le dossier de données de cette instance Solera : sa base, ses journaux et ses réglages. Lis autant qu'il faut, mais n'écris ni ne supprime rien que la consigne ne nomme : le serveur s'en sert pendant que tu tournes.",
+  instance: "Tu travailles dans le dossier de données de cette instance Solera : sa base, ses journaux et ses paramètres. Lis autant qu'il faut, mais n'écris ni ne supprime rien que la consigne ne nomme : le serveur s'en sert pendant que tu tournes.",
   none: null,
 }
 
@@ -725,7 +725,7 @@ export function buildRunPrompt(input: {
       `Tir précédent : ${previousDate}, ${RUN_OUTCOMES[previous.status]}${previous.error ? ` (${previous.error})` : ''}.`,
     )
     if (previous.conversationId) {
-      header.push(`Son fil : ${previousUrl} (read_conversation avec l'id ${previous.conversationId} pour le lire).`)
+      header.push(`Sa session : ${previousUrl} (read_conversation avec l'id ${previous.conversationId} pour le lire).`)
     }
     header.push(
       previousSummary

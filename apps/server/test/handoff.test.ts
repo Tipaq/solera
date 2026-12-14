@@ -142,7 +142,7 @@ test('rendu : la référence vers les messages omis cite la source et le curseur
   ]))
   const result = buildHandoff(items, SOURCE, 'codex', MIN_HANDOFF_TOKENS)
 
-  assert.ok(result.text.startsWith("# Suite d'une conversation menée avec Claude Code"))
+  assert.ok(result.text.startsWith("# Suite d'une session menée avec Claude Code"))
   assert.match(result.text, /poursuivie maintenant avec Codex/)
   assert.match(result.text, /## Utilisateur \(message 1\)\nDemande/)
   assert.match(result.text, /\[2 message\(s\) omis ici, du message 2 au message 3\. Pour les relire : read_conversation avec id="src" et before=4/)

@@ -101,7 +101,7 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
   // Le board appartient à un projet : un fil libre n'en a pas, et il n'y a donc nulle
   // part où poser la carte tant qu'il n'est pas rangé.
   if (requester.projectId === null) {
-    throw new Refusal("Cette conversation n'appartient à aucun projet : il n'y a pas de board où créer une carte.")
+    throw new Refusal("Cette session n'appartient à aucun projet : il n'y a nulle part où créer une carte.")
   }
   const projectId = requester.projectId
 
@@ -172,7 +172,7 @@ function ownCard(db: Db, requester: Pick<ConversationRow, 'cardId' | 'splitCardI
   const card = id ? db.select().from(cards).where(and(eq(cards.id, id), eq(cards.projectId, projectId))).get() : undefined
   if (!card) {
     throw new Refusal(
-      "Cette conversation n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec link_card ; ces gestes ne valent que pour la carte de la conversation.",
+      "Cette session n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec link_card ; ces gestes ne valent que pour la carte de la session.",
     )
   }
   return card
@@ -303,11 +303,11 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
   if (!Number.isInteger(number)) throw new Refusal('Le paramètre `card` est le numéro de la carte, par exemple 12.')
   const card = cardByNumber(db, projectId, number)
 
-  if (requester.cardId === card.id) return `Cette conversation est déjà rattachée à #${card.number} « ${card.title} ».`
+  if (requester.cardId === card.id) return `Cette session est déjà rattachée à #${card.number} « ${card.title} ».`
   if (requester.cardId) {
     const current = db.select({ number: cards.number }).from(cards).where(eq(cards.id, requester.cardId)).get()
     throw new Refusal(
-      `Refusé : cette conversation est déjà rattachée à ${current ? `#${current.number}` : 'une carte'}. Changer de carte se fait dans l'interface ; dis-le dans ta réponse si c'est la mauvaise.`,
+      `Refusé : cette session est déjà rattachée à ${current ? `#${current.number}` : 'une carte'}. Changer de carte se fait dans l'interface ; dis-le dans ta réponse si c'est la mauvaise.`,
     )
   }
   if (card.acceptedAt === null) {
@@ -324,7 +324,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
       .set({ cardId: card.id, updatedAt: at })
       .where(and(eq(conversations.id, requester.id), isNull(conversations.cardId)))
       .run()
-    if (linked.changes === 0) throw new Refusal("Cette conversation vient d'être rattachée à une carte depuis l'interface.")
+    if (linked.changes === 0) throw new Refusal("Cette session vient d'être rattachée à une carte depuis l'interface.")
     // Comme au lancement d'une session sur la carte : le travail a commencé.
     if (card.column === 'todo') {
       tx.update(cards).set({ column: 'in_progress', updatedAt: at }).where(and(eq(cards.id, card.id), eq(cards.column, 'todo'))).run()
@@ -332,7 +332,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
     }
     noteFrom(tx, card.id, requester.id, 'Session rattachée à cette carte.', at)
   })
-  return `Conversation rattachée à #${card.number} « ${card.title} »${card.column === 'todo' ? ', passée en « en cours »' : ''}. Lis-la avec read_card si ce n'est pas fait : sa description dit ce qui est attendu.`
+  return `Session rattachée à #${card.number} « ${card.title} »${card.column === 'todo' ? ', passée en « en cours »' : ''}. Lis-la avec read_card si ce n'est pas fait : sa description dit ce qui est attendu.`
 }
 
 // --- relate_cards ----------------------------------------------------------------

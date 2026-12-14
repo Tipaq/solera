@@ -129,7 +129,7 @@ async function mount(page, props) {
       panel.useActionEditRequest((seed) => { window.seed = seed })
       const selectedId = panel.useSelectedSubAgent()
       return h(FileLinkContext.Provider, { value: here },
-        // Le fil principal : l'appel du sous-agent, pour « Dans le fil principal ».
+        // Le fil principal : l'appel du sous-agent, pour « Dans la session principale ».
         h('main', { className: 'flex-1 overflow-y-auto p-4' },
           h('div', { style: { height: '1400px' } }),
           h('div', { 'data-tool-id': 'a1', className: 'rounded border border-line p-2 text-sm' }, 'Agent · Explorer le panneau')),
@@ -258,9 +258,9 @@ try {
       const text = result.locator('p').first()
       assert.match(await text.getAttribute('class'), /line-clamp-3/)
       await shot(result, 'sous-agent-resultat')
-      const thread = pane.getByRole('region', { name: 'Son fil' })
+      const thread = pane.getByRole('region', { name: 'Sa session' })
       await thread.getByText('Rien d’autre à signaler.', { exact: false }).waitFor()
-      assert.match(await thread.getByRole('heading').textContent(), /Son fil\s+2 outils/)
+      assert.match(await thread.getByRole('heading').textContent(), /Sa session\s+2 outils/)
       await shot(pane, 'sous-agent')
       await click(result.getByRole('button', { name: 'Tout lire' }))
       assert.doesNotMatch(await text.getAttribute('class'), /line-clamp-3/)
@@ -271,8 +271,8 @@ try {
       await pane.getByRole('status').filter({ hasText: 'Résultat copié.' }).waitFor()
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), RESULT)
 
-      // Dans le fil principal : l'appel est rendu, il défile jusqu'à lui ; en feuille, le panneau s'écarte.
-      await click(pane.getByRole('button', { name: 'Dans le fil principal' }))
+      // Dans la session principale : l'appel est rendu, il défile jusqu'à lui ; en feuille, le panneau s'écarte.
+      await click(pane.getByRole('button', { name: 'Dans la session principale' }))
       await page.waitForFunction(() => {
         const node = document.querySelector('[data-tool-id="a1"]').getBoundingClientRect()
         return node.top >= 0 && node.bottom <= window.innerHeight
@@ -303,8 +303,8 @@ try {
       assert.equal(await pane.getByRole('button', { name: 'Interrompre la session' }).count(), 0, 'pas d’interruption pour un sous-agent arrêté')
       // L'appel n'est pas rendu dans le fil : une explication.
       await page.evaluate(() => document.querySelector('[data-tool-id]').remove())
-      await click(pane.getByRole('button', { name: 'Dans le fil principal' }))
-      await pane.getByRole('status').filter({ hasText: 'L’appel n’est pas rendu dans le fil' }).waitFor()
+      await click(pane.getByRole('button', { name: 'Dans la session principale' }))
+      await pane.getByRole('status').filter({ hasText: 'L’appel n’est pas rendu dans la session' }).waitFor()
       await click(back(pane))
       await pane.getByText('Rien ne tourne.').waitFor()
       await shot(pane, 'vide')

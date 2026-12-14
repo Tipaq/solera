@@ -217,7 +217,7 @@ export function createDraftCards(
         { title: draft.parent.title.trim(), description: draft.parent.description.trim(), column: 'todo' },
         { dueAt: draft.parent.dueAt, conversationId },
       )
-      note(parent.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
+      note(parent.id, 'Carte ouverte par le découpage validé dans cette session.')
       // Un découpage parti de rien devient celui de sa parente neuve (#474) : la session se
       // retrouve parmi les sessions de la carte, et un brouillon suivant y range ses cartes.
       db.update(conversations)
@@ -238,7 +238,7 @@ export function createDraftCards(
       )
       byKey.set(card.key, row)
       created.push({ key: card.key, cardId: row.id, number: row.number, title: row.title })
-      note(row.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
+      note(row.id, 'Carte ouverte par le découpage validé dans cette session.')
     }
 
     for (const card of draft.cards) {

@@ -390,7 +390,7 @@ try {
   assert.equal(await infos.count(), 0, 'Le panneau reste fermé d’une carte à l’autre')
   await main.getByRole('button', { name: 'Ouvrir le panneau Infos', exact: true }).click()
   await infos.getByText('Parente', { exact: true }).waitFor()
-  const sessions = main.getByTitle('Ouvrir la conversation', { exact: true })
+  const sessions = main.getByTitle('Ouvrir la session', { exact: true })
   await sessions.first().waitFor()
   const own = (await cardNumbered(2)).conversations
   assert.equal(await sessions.count(), own.length)

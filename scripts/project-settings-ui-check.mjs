@@ -115,7 +115,7 @@ try {
   // L'ancienne adresse mène aux Paramètres de la page projet (`/cartes/:id/reglages`).
   await page.goto(`${base}/p/${nimbus.id}/settings`)
   await page.waitForURL(`${base}/cartes/${nimbus.id}/reglages`)
-  const menu = page.getByRole('complementary', { name: 'Sections des réglages', exact: true })
+  const menu = page.getByRole('complementary', { name: 'Sections des Paramètres', exact: true })
   await menu.waitFor()
   const categories = await menu.locator('nav > div button, nav > div > div > button').evaluateAll((buttons) =>
     buttons.filter((button) => button.classList.contains('h-9')).map((button) => button.textContent.trim()))
@@ -178,7 +178,7 @@ try {
     if (request.method() === 'PATCH' && new URL(request.url()).pathname === `/api/projects/${nimbus.id}`) patches.push(request.postDataJSON())
   })
   await barButton('Enregistrer').click()
-  await page.getByText('4 réglages enregistrés.', { exact: true }).waitFor()
+  await page.getByText('4 paramètres enregistrés.', { exact: true }).waitFor()
   assert.deepEqual(patches, [{ cap: 'Un Solera qui se pilote depuis le téléphone.', color: '#5BC98C', visibility: 'shared', turnCheckpoints: false }], 'Un seul PATCH, les seuls champs modifiés')
   const saved = await reread()
   assert.equal(saved.cap, 'Un Solera qui se pilote depuis le téléphone.')
@@ -187,17 +187,17 @@ try {
   assert.equal(saved.turnCheckpoints, false)
   await shot(page.locator('main'), '1280-enregistre')
   // Le retour s'efface de lui-même, et la page relit l'enregistré sans point « modifié ».
-  await page.getByText('4 réglages enregistrés.', { exact: true }).waitFor({ state: 'detached', timeout: 6000 })
+  await page.getByText('4 paramètres enregistrés.', { exact: true }).waitFor({ state: 'detached', timeout: 6000 })
   assert.equal(await page.getByRole('img', { name: 'Modifié, pas encore enregistré' }).count(), 0)
 
   // ─── Recherche : `/`, clavier, surbrillance ───────────────────────────────
   await page.locator('body').click({ position: { x: 900, y: 300 } })
   await page.keyboard.press('/')
-  const palette = page.getByRole('dialog', { name: 'Rechercher un réglage', exact: true })
+  const palette = page.getByRole('dialog', { name: 'Rechercher un paramètre', exact: true })
   await palette.waitFor()
   await palette.getByText('↑↓ pour choisir, Entrée pour y aller, Échap pour fermer.').waitFor()
   await palette.getByRole('searchbox').fill('xyzzy')
-  await palette.getByText('Aucun réglage pour « xyzzy ».').waitFor()
+  await palette.getByText('Aucun paramètre pour « xyzzy ».').waitFor()
   await palette.getByRole('searchbox').fill('point reprise')
   await palette.getByRole('option').first().waitFor()
   await shot(palette, '1280-recherche')
@@ -209,7 +209,7 @@ try {
     return box.top >= 0 && box.bottom <= innerHeight
   }), Boolean, 'réglage amené à l’écran')
   // Échap ferme ; `/` dans un champ s'écrit au lieu d'ouvrir la palette.
-  await page.getByRole('button', { name: 'Rechercher un réglage', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Rechercher un paramètre', exact: true }).first().click()
   await palette.waitFor()
   await page.keyboard.press('Escape')
   await palette.waitFor({ state: 'detached' })
@@ -293,7 +293,7 @@ try {
   await row('name').getByRole('textbox').fill('Nimbus agents')
   await bar.filter({ hasText: '2 modifications non enregistrées' }).waitFor()
   await barButton('Enregistrer').click()
-  await page.getByText('2 réglages enregistrés.', { exact: true }).waitFor()
+  await page.getByText('2 paramètres enregistrés.', { exact: true }).waitFor()
   const value = policies[choiceLabel]
   assert.deepEqual(agentPatches, [{ name: 'Nimbus agents', configLayer: [{ scope: 'shared', set: { decisions: value } }] }], 'Un seul PATCH, le niveau du projet avec le reste')
   assert.equal((await reread()).configLayer.shared.decisions, value)
@@ -306,10 +306,10 @@ try {
   await decisions.getByText('hérité du compte', { exact: true }).waitFor()
   await bar.filter({ hasText: '1 modification non enregistrée' }).waitFor()
   await barButton('Enregistrer').click()
-  await page.getByText('1 réglage enregistré.', { exact: true }).waitFor()
+  await page.getByText('1 paramètre enregistré.', { exact: true }).waitFor()
   assert.deepEqual(agentPatches, [{ configLayer: [{ scope: 'shared', unset: ['decisions'] }] }])
   assert.deepEqual((await reread()).configLayer.shared, stored.shared)
-  await page.getByText('1 réglage enregistré.', { exact: true }).waitFor({ state: 'detached', timeout: 6000 })
+  await page.getByText('1 paramètre enregistré.', { exact: true }).waitFor({ state: 'detached', timeout: 6000 })
 
   // Un geste fait pendant l'enregistrement reste dans le brouillon (#285) : seul ce qui
   // est parti s'efface, et le reste part au tour suivant.
@@ -337,7 +337,7 @@ try {
   assert.equal(await row('cap').getByRole('textbox').inputValue(), 'Changé pendant l’enregistrement')
   await decisions.getByRole('img', { name: 'Modifié, pas encore enregistré' }).waitFor()
   await barButton('Enregistrer').click()
-  await page.getByText('3 réglages enregistrés.', { exact: true }).waitFor()
+  await page.getByText('3 paramètres enregistrés.', { exact: true }).waitFor()
   assert.deepEqual(agentPatches, [
     { name: 'Nimbus pendant' },
     { cap: 'Changé pendant l’enregistrement', name: 'Nimbus après', configLayer: [{ scope: 'shared', set: { decisions: value } }] },
@@ -580,7 +580,7 @@ try {
   guestPage.on('pageerror', (error) => errors.push(error.message))
   await guestPage.goto(`${base}/cartes/${nimbus.id}/reglages`)
   await guestPage.getByText(/^Projet partagé par .+\. Seul son propriétaire peut le modifier\.$/).waitFor()
-  const guestMenu = guestPage.getByRole('complementary', { name: 'Sections des réglages', exact: true })
+  const guestMenu = guestPage.getByRole('complementary', { name: 'Sections des Paramètres', exact: true })
   for (const hidden of ['Intégrations', 'Zone de danger']) {
     assert.equal(await guestMenu.getByRole('button', { name: hidden, exact: true }).count(), 0, `${hidden} n’est pas montré à un membre`)
   }
@@ -628,7 +628,7 @@ try {
   }
   await goTo.selectOption({ label: 'Général › Exécution' })
   await until(() => page.locator('#reglages-general-2').evaluate((element) => element.getBoundingClientRect().top), (top) => top < 300, 'le sélecteur amène au groupe')
-  await page.getByRole('button', { name: 'Rechercher un réglage', exact: true }).last().click()
+  await page.getByRole('button', { name: 'Rechercher un paramètre', exact: true }).last().click()
   await palette.waitFor()
   await palette.getByRole('searchbox').fill('couleur')
   await palette.getByRole('option').first().waitFor()

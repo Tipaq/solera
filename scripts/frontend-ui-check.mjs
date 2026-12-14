@@ -87,7 +87,7 @@ try {
    */
   const openSettings = async (target, section) => {
     await target.goto(`${base}/settings/${section}`)
-    await target.getByRole('dialog', { name: 'Réglages', exact: true }).waitFor()
+    await target.getByRole('dialog', { name: 'Paramètres', exact: true }).waitFor()
   }
   await Promise.all([ready(`http://127.0.0.1:${apiPort}/api/health`, server), ready(base, vite)])
   const seed = run(['--import', 'tsx', 'src/cli/demo-seed.ts'], serverDir, env)
@@ -330,14 +330,14 @@ try {
   await panel.waitFor({ state: 'hidden' })
   // Joindre, les skills, les serveurs et les réglages ont quitté la rangée : ils sont
   // derrière le « + », dont la surface navigue entre quatre vues.
-  const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, réglages/ })
+  const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, paramètres/ })
   await plus.click()
   const plusSheet = page.getByRole('dialog', { name: 'Ajouter et régler', exact: true })
   await plusSheet.waitFor()
   // La cible tactile survit au déménagement : l'entrée du menu fait ses 44 px.
   assert.equal(await plusSheet.getByRole('button', { name: 'Joindre un fichier', exact: true })
     .evaluate((node) => node.getBoundingClientRect().height >= 44), true)
-  for (const entry of ['Skills et commandes', 'Serveurs MCP', 'Réglages de la session']) {
+  for (const entry of ['Skills et commandes', 'Serveurs MCP', 'Paramètres de la session']) {
     await plusSheet.getByRole('button', { name: new RegExp(`^${entry}`) }).waitFor()
   }
   // Les serveurs MCP ont quitté le panneau : leur liste vit ici, et l'écriture dans
@@ -360,8 +360,8 @@ try {
 
   // Les réglages s'ouvrent en menu — une ligne par catégorie, sa valeur à droite — et
   // chaque catégorie ouvre ses options dans la même surface.
-  await plusSheet.getByRole('button', { name: /^Réglages de la session/ }).click()
-  const settingsMenu = page.getByRole('dialog', { name: 'Réglages de la session', exact: true })
+  await plusSheet.getByRole('button', { name: /^Paramètres de la session/ }).click()
+  const settingsMenu = page.getByRole('dialog', { name: 'Paramètres de la session', exact: true })
   await settingsMenu.getByRole('button', { name: /^Permissions/ }).click()
   const permissions = page.getByRole('dialog', { name: 'Permissions', exact: true })
   await permissions.getByRole('radio', { name: /^Demander/ }).waitFor()
@@ -378,7 +378,7 @@ try {
   const touch = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', serviceWorkers: 'block', hasTouch: true, storageState: await context.storageState() })
   const touchPage = await touch.newPage()
   await touchPage.goto(`${base}/p/${project.id}/c/${hero.id}`)
-  const touchPlus = touchPage.getByRole('button', { name: /^Joindre, skills, serveurs, réglages/ })
+  const touchPlus = touchPage.getByRole('button', { name: /^Joindre, skills, serveurs, paramètres/ })
   await touchPlus.waitFor()
   assert.equal(await touchPlus.evaluate((node) => node.getBoundingClientRect().height >= 44), true)
   await touch.close()
@@ -498,7 +498,7 @@ try {
 
 
   const neutral = page.getByRole('radio', { name: 'Neutre', exact: true })
-  await page.getByText('Réglages fins des couleurs', { exact: true }).click()
+  await page.getByText('Paramètres fins des couleurs', { exact: true }).click()
   const hue = page.getByRole('slider', { name: 'Teinte', exact: true })
   await hue.focus()
   await page.keyboard.press('ArrowRight')
@@ -524,7 +524,7 @@ try {
   // La colonne, sous Apparence : ce qu'on en décroche tient d'un chargement à
   // l'autre, et les deux lieux figés n'ont pas d'interrupteur à tenter.
   await openSettings(page, 'apparence')
-  const settings = page.getByRole('dialog', { name: 'Réglages', exact: true })
+  const settings = page.getByRole('dialog', { name: 'Paramètres', exact: true })
   await settings.getByRole('heading', { name: 'La colonne', exact: true }).waitFor()
   const skillsPlace = settings.getByRole('switch', { name: /^Skills/ })
   assert.equal(await skillsPlace.getAttribute('aria-checked'), 'true')
@@ -533,7 +533,7 @@ try {
   assert.equal(await settings.getByRole('switch', { name: /^Fils/ }).count(), 0, 'Fils ne se décroche pas')
   await openSettings(page, 'apparence')
   assert.equal(await settings.getByRole('switch', { name: /^Skills/ }).getAttribute('aria-checked'), 'false')
-  await settings.getByRole('button', { name: 'Fermer les réglages', exact: true }).first().click()
+  await settings.getByRole('button', { name: 'Fermer les Paramètres', exact: true }).first().click()
   await settings.waitFor({ state: 'hidden' })
   console.log('OK : réglages en modale, trois groupes, colonne persistante.')
 
@@ -545,7 +545,7 @@ try {
   const palette = page.getByRole('dialog', { name: 'Rechercher', exact: true })
   await palette.getByText('Reprendre', { exact: true }).waitFor()
   await palette.getByText('Gestes', { exact: true }).waitFor()
-  await palette.getByRole('button', { name: /^Ouvrir les réglages/ }).waitFor()
+  await palette.getByRole('button', { name: /^Ouvrir les Paramètres/ }).waitFor()
   await palette.getByRole('textbox').fill('#')
   await palette.getByText('Cartes', { exact: true }).waitFor()
   assert.equal(await palette.getByText('Gestes', { exact: true }).count(), 0,
@@ -572,7 +572,7 @@ try {
   await otherPage.getByRole('heading', { name: 'Toi', exact: true }).waitFor()
   assert.equal(await otherPage.getByRole('button', { name: /^Utilisateurs/ }).count(), 0,
     'Une section réservée aux administrateurs ne figure pas dans la liste')
-  await otherPage.getByRole('button', { name: 'Fermer les réglages', exact: true }).first().click()
+  await otherPage.getByRole('button', { name: 'Fermer les Paramètres', exact: true }).first().click()
   await otherPage.evaluate(({ id, path }) => {
     localStorage.setItem(`solera.lastContext:${id}`, path)
   }, { id: currentUser.id, path: heroPath })

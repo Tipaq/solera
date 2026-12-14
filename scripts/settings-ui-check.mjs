@@ -172,7 +172,7 @@ try {
   await dialog.waitFor({ state: 'detached' })
   const account = page.locator('aside[aria-label="Navigation"]').getByRole('button', { name: /Alex/ })
   await account.click()
-  await page.getByRole('menuitem', { name: 'Réglages', exact: true }).waitFor()
+  await page.getByRole('menuitem', { name: 'Paramètres', exact: true }).waitFor()
   assert.equal(await page.getByRole('menuitem', { name: 'Services', exact: true }).count(), 0, 'Services retiré du menu du compte')
   await page.keyboard.press('Escape')
   await page.goto(`${base}/settings/affichage`)
@@ -202,7 +202,7 @@ try {
   await until(project1, (current) => current.configLayer.shared.cardFiling === 'deny', 'rangement de carte au projet')
   // La page vide son brouillon une fois l'enregistré relu, après le serveur : un geste
   // fait avant serait effacé avec lui, et « modifié ici » ne rendrait pas l'héritage (#268).
-  await page.getByText('1 réglage enregistré.', { exact: true }).waitFor()
+  await page.getByText('1 paramètre enregistré.', { exact: true }).waitFor()
   // Ce qu'il ne change pas reste celui du compte : les décisions réglées plus haut.
   const projectDecisions = page.locator('#reglage-agent-requests-decisions')
   assert.ok((await projectDecisions.getByRole('combobox', { name: 'Décisions' }).textContent()).includes('Demande mon accord'))

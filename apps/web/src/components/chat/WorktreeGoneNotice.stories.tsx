@@ -40,7 +40,7 @@ export const Lecteur: Story = {
 
 /** Le geste a échoué : la raison s'affiche sous la ligne, et les boutons restent là. */
 export const Erreur: Story = {
-  args: { error: 'Cette conversation a encore son worktree.' },
+  args: { error: 'Cette session a encore son worktree.' },
 }
 
 /** La marque seule, telle que la colonne et l'aperçu d'une session la posent après le titre. */

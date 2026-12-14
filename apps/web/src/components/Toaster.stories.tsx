@@ -10,7 +10,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Les toasts de l'application, en haut de l'écran : en bas, ils couvriraient la barre de saisie. Centrés au téléphone, à droite au large.\n\n**Seul ce qu'un humain doit traiter arrive ici** — un CLI qui attend dans une autre conversation, une décision qu'une session demande. Une fin de tour n'en fait jamais : la colonne la montre déjà. Le serveur ne les envoie qu'aux onglets visibles, et pousse la notification système aux autres appareils.\n\nIls restent jusqu'à ce qu'on les traite ou les écarte. Ouvrir la conversation règle une demande de CLI ; une décision tranchée, ici ou ailleurs, retire son toast. Au-delà de deux, le reste se compte.\n\nSur leur propre couche, `z-[90]`, au-dessus d'un dialogue : elle reste à inscrire dans `LAYERS` du design system.",
+          "Les toasts de l'application, en haut de l'écran : en bas, ils couvriraient la barre de saisie. Centrés au téléphone, à droite au large.\n\n**Seul ce qu'un humain doit traiter arrive ici** — un CLI qui attend dans une autre session, une décision qu'une session demande. Une fin de tour n'en fait jamais : la colonne la montre déjà. Le serveur ne les envoie qu'aux onglets visibles, et pousse la notification système aux autres appareils.\n\nIls restent jusqu'à ce qu'on les traite ou les écarte. Ouvrir la session règle une demande de CLI ; une décision tranchée, ici ou ailleurs, retire son toast. Au-delà de deux, le reste se compte.\n\nSur leur propre couche, `z-[90]`, au-dessus d'un dialogue : elle reste à inscrire dans `LAYERS` du design system.",
       },
     },
   },
@@ -25,7 +25,7 @@ export const Decision: Story = {
   render: () => <SeededDecisions toasts={[DECISION_TOAST]}><div className="h-64" /><Toaster /></SeededDecisions>,
 }
 
-/** Un CLI qui attend une autorisation dans une autre conversation. */
+/** Un CLI qui attend une autorisation dans une autre session. */
 export const DemandeDeCli: Story = {
   name: 'Demande de CLI',
   render: () => <SeededDecisions toasts={[CLI_TOAST]}><div className="h-64" /><Toaster /></SeededDecisions>,

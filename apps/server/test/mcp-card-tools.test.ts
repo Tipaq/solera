@@ -33,6 +33,7 @@ import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-support.js'
+import { vocabulary463 } from './mcp-legacy-responses.js'
 
 /**
  * Les outils de cartes portés dans le serveur (#360, ADR 0004) rendent ce que rendait
@@ -262,7 +263,7 @@ test('outils de cartes portés : les mêmes réponses et les mêmes écritures q
     if (RETIRED.has(legacyName)) continue
     const [name, args] = translated(legacyName, legacyArgs as Record<string, unknown>)
     const label = `${name} ${JSON.stringify(args)}`
-    assert.deepEqual(masked(await h.served(scopes[scope]!).call(name, args)), REWORDED_STEPS[index] ?? result, label)
+    assert.deepEqual(masked(await h.served(scopes[scope]!).call(name, args)), REWORDED_STEPS[index] ?? { ...result, text: vocabulary463(result.text) }, label)
     assert.deepEqual(withoutSubtasks(h.board()), withoutSubtasks(board as Board), label)
   }
 })

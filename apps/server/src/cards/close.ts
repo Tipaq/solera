@@ -341,7 +341,7 @@ const KEPT_WORDS: Record<CardCloseKeptReason, string> = {
 export function describe(outcome: CardCloseOutcome, number: number, target: CloseTarget): string {
   const code = (names: string[]) => names.map((name) => `\`${name}\``).join(', ')
   const lines = [
-    `Carte #${number} close${target === 'abandoned' ? ' en « abandonné »' : ''} : ${outcome.archived} conversation(s) archivée(s).`,
+    `Carte #${number} close${target === 'abandoned' ? ' en « abandonné »' : ''} : ${outcome.archived} session(s) archivée(s).`,
   ]
   if (outcome.abandoned.length > 0) lines.push(`Enfants abandonnées : ${outcome.abandoned.map((n) => `#${n}`).join(', ')}.`)
   if (outcome.removed.length > 0) lines.push(`Worktree(s) retiré(s) : ${code(outcome.removed)}.`)

@@ -145,9 +145,9 @@ try {
   })
   await page.goto(`${base}/cartes/${project.id}`)
   await page.waitForLoadState('networkidle')
-  await page.getByRole('group', { name: 'Suivi des conversations', exact: true }).waitFor()
+  await page.getByRole('group', { name: 'Suivi des sessions', exact: true }).waitFor()
   // Ce qui t'attend est en tête de l'Activité (#121) : plus de section à part.
-  const section = page.getByRole('group', { name: 'Suivi des conversations', exact: true })
+  const section = page.getByRole('group', { name: 'Suivi des sessions', exact: true })
   assert.equal(await page.getByRole('region', { name: 'À décider' }).count(), 0)
   assert.equal(await section.getByRole('button', { name: /Monter vite/ }).count(), 0, 'Rien tant que rien n’attend')
 
@@ -218,9 +218,9 @@ try {
   await overview.getByRole('button', { name: /Publier la note de version/ }).waitFor({ state: 'detached' })
   assert.equal(JSON.parse(db.prepare('SELECT answer FROM agent_requests WHERE id = ?').get(third).answer).option, 'Plus tard')
 
-  // Le rangement : déplié, puis « Ouvrir le fil » ferme la modale.
+  // Le rangement : déplié, puis « Ouvrir la session » ferme la modale.
   await overview.getByRole('button', { name: /1 carte à ranger/ }).click()
-  await overview.getByRole('button', { name: 'Ouvrir le fil' }).click()
+  await overview.getByRole('button', { name: 'Ouvrir la session' }).click()
   await page.waitForURL(`**/c/${mover.id}`)
   await overview.waitFor({ state: 'hidden' })
 
@@ -235,7 +235,7 @@ try {
   // La sorte « Décisions » se coupe dans les réglages, comme les autres.
   // Les réglages sont une modale : l'ancienne adresse l'ouvre sur la bonne section.
   await page.goto(`${base}/settings/notifications`)
-  const settingsDialog = page.getByRole('dialog', { name: 'Réglages', exact: true })
+  const settingsDialog = page.getByRole('dialog', { name: 'Paramètres', exact: true })
   await settingsDialog.waitFor()
   await settingsDialog.getByRole('switch', { name: 'Décisions' }).click()
   await expectSetting(context, base, (settings) => settings.notifications.decision === false)

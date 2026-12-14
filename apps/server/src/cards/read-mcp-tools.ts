@@ -113,7 +113,7 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
   if (shown.length === 0) {
     return column
       ? `Aucune carte dans la colonne « ${columnLabel(column)} » de ce projet.`
-      : "Ce projet n'a aucune carte. Le board est vide, ce qui ne veut pas dire qu'il n'y a rien à faire : tout n'y est pas forcément décrit."
+      : "Ce projet n'a aucune carte, ce qui ne veut pas dire qu'il n'y a rien à faire : tout n'y est pas forcément décrit."
   }
   const lines = shown.map((row) => {
     const excerpt = (row.description ?? '').trim().replace(/\s+/g, ' ')
@@ -134,13 +134,13 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
 export const listCardsTool = defineTool({
   name: 'list_cards',
   description:
-    "Liste le board de ce projet : les cartes, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un travail, distinct des sessions qui l'exécutent : elle leur survit et en porte plusieurs. Elle se découpe en cartes enfants, ses étapes, à n'importe quelle profondeur. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, son nombre d'enfants et de sessions, et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
+    "Liste les cartes de ce projet, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un travail, distinct des sessions qui l'exécutent : elle leur survit et en porte plusieurs. Elle se découpe en cartes enfants, ses étapes, à n'importe quelle profondeur. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, son nombre d'enfants et de sessions, et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     // Annoncée fermée ; une valeur inconnue rend tout le board, comme avant le portage.
     column: listedAs(
-      z.string().describe("Ne rendre que cette colonne. Omettre pour tout le board, terminé et abandonné compris."),
+      z.string().describe("Ne rendre que cette colonne. Omettre pour toutes les cartes, terminé et abandonné compris."),
       { type: 'string', enum: ['todo', 'in_progress', 'review', 'done', 'abandoned'] },
     ).optional(),
   }),
