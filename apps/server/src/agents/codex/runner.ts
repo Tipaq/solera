@@ -276,9 +276,10 @@ export class CodexRunner implements AgentRunner {
   }
 
   /**
-   * Confiné, Codex lâche son propre bac à sable, quel que soit le réglage : il passe par
-   * bwrap et un espace de noms utilisateur que le confinement lui interdit
-   * (`--disable-userns`, le seccomp de Docker), sans repli. Chaque commande échouerait.
+   * Confiné, Codex lâche son propre bac à sable, quel que soit le réglage. Sous Linux il
+   * passe par bwrap et un espace de noms utilisateur que le confinement lui interdit
+   * (`--disable-userns`, le seccomp de Docker), sans repli ; sous macOS par
+   * `sandbox-exec`, qui ne s'imbrique pas dans le seatbelt. Chaque commande échouerait.
    */
   private sandboxMode(): CodexConfig['sandbox'] {
     return isConfined(this.ctx.environment.environment) ? 'danger-full-access' : this.config.sandbox

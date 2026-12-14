@@ -45,11 +45,23 @@ Communs aux quatre CLI, et décrits ici pour ce qu'ils changent chez Codex :
 - **Fermeture** : `close()` ferme stdin et laisse 2 s à l'app-server pour sortir de
   lui-même avant le signal. Sur une relance rapide, l'ancien et le nouveau process
   peuvent coexister ce temps-là, chacun sur son stdio.
-- **Dossiers ouverts** (`extraDirectories`) : en `workspace-write`, les réglages, les
-  worktrees, les prototypes et la mémoire du projet vont dans `writableRoots`. Les
-  pièces jointes n'y sont pas : la sandbox de Codex lit partout. Limite : en confiné ou
-  en conteneur, où le dossier des pièces jointes n'est pas monté, elles sont copiées par
-  l'environnement (`shareAttachments`), comme pour les autres CLI.
+- **Dossiers ouverts** (`extraDirectories`) : en `workspace-write`, hors confinement,
+  les réglages, les worktrees, les prototypes et la mémoire du projet vont dans
+  `writableRoots`. Les pièces jointes n'y sont pas : la sandbox de Codex lit partout.
+  En confiné ou en conteneur, où le dossier des pièces jointes n'est pas monté, elles
+  sont copiées par l'environnement (`shareAttachments`), comme pour les autres CLI.
+
+## Bac à sable
+
+Sous Linux, `read-only` et `workspace-write` passent par bwrap avec `--unshare-user`,
+sans repli : le Landlock d'avant est refusé pour ces modes (`codex-rs/linux-sandbox`,
+0.163.0). Sous macOS, par `sandbox-exec`, qui ne s'imbrique pas dans un autre
+(`confinement_seatbelt_nested`). Une session confinée n'a ni l'un ni l'autre :
+bwrap y tourne en `--disable-userns`, le seccomp de Docker refuse l'espace de noms,
+seatbelt enveloppe déjà le CLI. Chaque commande échouerait. Le runner impose donc
+`danger-full-access` à `thread/start`, `thread/resume` et chaque `turn/start` dès que
+l'environnement est confiné (`sandboxMode()`), quel que soit le réglage de la session
+(ADR 0001, #710).
 
 ## Entrée
 

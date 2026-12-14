@@ -307,25 +307,22 @@ test('une image collée part par son contenu : le CLI ne voit pas toujours le do
   assert.deepEqual(turn.params.input.at(-1), { type: 'image', url: 'data:image/png;base64,cG5n' })
 })
 
-test('confiné, Codex lâche son bac à sable même réglé en workspace-write (#710)', async (t) => {
-  const transport = await fixture(t)
-  const environment: EnvironmentProvider = Object.create(transport.environment, { environment: { value: MACHINE_WORKSPACE_ENVIRONMENT } })
-  const runner = new CodexRunner(context({ ...transport, environment, config: { ...DEFAULT_CODEX_CONFIG, sandbox: 'workspace-write' } }).ctx)
-  transport.onClose(() => runner.stop())
-  await runner.start()
-  await runner.send('fixture:{}', [], [], [])
-  const records = await transport.records()
-  assert.equal(records.find((record) => record.method === 'thread/start').params.sandbox, 'danger-full-access')
-  assert.deepEqual(records.find((record) => record.method === 'turn/start').params.sandboxPolicy, { type: 'dangerFullAccess' })
-})
-
-test('non confiné, le bac à sable de Codex suit le réglage', async (t) => {
-  const transport = await fixture(t)
-  const runner = new CodexRunner(context({ ...transport, config: { ...DEFAULT_CODEX_CONFIG, sandbox: 'workspace-write' } }).ctx)
-  transport.onClose(() => runner.stop())
-  await runner.start()
-  await runner.send('fixture:{}', [], [], [])
-  const records = await transport.records()
-  assert.equal(records.find((record) => record.method === 'thread/start').params.sandbox, 'workspace-write')
-  assert.equal(records.find((record) => record.method === 'turn/start').params.sandboxPolicy.type, 'workspaceWrite')
+test('bac à sable : lâché en confiné même réglé en workspace-write, suivi hors confinement (#710)', async (t) => {
+  const sandboxOf = async (confined: boolean) => {
+    const transport = await fixture(t)
+    const environment: EnvironmentProvider = confined
+      ? Object.create(transport.environment, { environment: { value: MACHINE_WORKSPACE_ENVIRONMENT } })
+      : transport.environment
+    const runner = new CodexRunner(context({ ...transport, environment, config: { ...DEFAULT_CODEX_CONFIG, sandbox: 'workspace-write' } }).ctx)
+    transport.onClose(() => runner.stop())
+    await runner.start()
+    await runner.send('fixture:{}', [], [], [])
+    const records = await transport.records()
+    return {
+      thread: records.find((record) => record.method === 'thread/start').params.sandbox,
+      turn: records.find((record) => record.method === 'turn/start').params.sandboxPolicy.type,
+    }
+  }
+  assert.deepEqual(await sandboxOf(true), { thread: 'danger-full-access', turn: 'dangerFullAccess' })
+  assert.deepEqual(await sandboxOf(false), { thread: 'workspace-write', turn: 'workspaceWrite' })
 })
