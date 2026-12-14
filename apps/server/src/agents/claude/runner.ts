@@ -56,7 +56,7 @@ import { fromSdkMcpStatus, toSdkMcpServers } from './mcp.js'
 import { skillLibraryLaunchOptions } from './skill-library.js'
 import { sessionLookup } from './transcript.js'
 import { BUILTIN_MCP_SERVER_ID } from '../mcp-builtin.js'
-import { claudeMdExcludes } from '../../instructions/store.js'
+import { claudeMdExcludes } from './claude-md-excludes.js'
 import { flagSettings, liveFlagSettings } from './flag-settings.js'
 import { toPermissionMode } from './permission-mode.js'
 import {

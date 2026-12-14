@@ -15,7 +15,7 @@ import { errorMessage } from '../text.js'
 import { HostedContext } from './context.js'
 import type { Spool } from './spool.js'
 
-export type RunnerFactory = (kind: AgentKind, ctx: RunnerContext) => AgentRunner
+export type RunnerFactory = (kind: AgentKind, ctx: RunnerContext) => AgentRunner | Promise<AgentRunner>
 
 /** Ce dont l'hôte a besoin pour se connecter, lu sur stdin par `main.ts`. */
 export interface RunnerHostOptions {
@@ -53,6 +53,7 @@ interface Hosted {
  */
 export class RunnerHost {
   private readonly runners = new Map<string, Hosted>()
+  private readonly starting = new Set<string>()
   private socket: WebSocket | null = null
   /** Vrai entre le `welcome` du serveur et la fin de la connexion. */
   private welcomed = false
@@ -210,7 +211,7 @@ export class RunnerHost {
   }
 
   private async start(conversationId: string, call: Extract<RunnerCall, { method: 'start' }>): Promise<null> {
-    if (this.runners.has(conversationId)) {
+    if (this.runners.has(conversationId) || this.starting.has(conversationId)) {
       throw new HttpError(409, 'runner_already_hosted', 'This runner host already holds this conversation.')
     }
     if (call.spec.conversationId !== conversationId) {
@@ -219,7 +220,14 @@ export class RunnerHost {
     const context = new HostedContext(call.spec, call.snapshot, this.options.environment, (event) =>
       this.record(conversationId, event),
     )
-    const runner = this.options.createRunner(call.snapshot.config.agent, context.context())
+    // Réservée avant le chargement du runner : un second `start` pendant l'attente est refusé.
+    this.starting.add(conversationId)
+    let runner: AgentRunner
+    try {
+      runner = await this.options.createRunner(call.snapshot.config.agent, context.context())
+    } finally {
+      this.starting.delete(conversationId)
+    }
     const hosted: Hosted = { runner, context, applied: '' }
     this.runners.set(conversationId, hosted)
     try {
