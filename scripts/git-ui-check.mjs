@@ -12,7 +12,8 @@ import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
 /*
- * La vue Git du panneau — lots 1, 2 et 3 (cartes #10 et #29).
+ * La vue Git du panneau — lots 1 à 4 (cartes #10 et #29), sur la ligne d’outils allégée
+ * par #461 (ni « Git » ni la branche : l’onglet et l’en-tête de la session les portent).
  *
  * Ce que la suite vérifie et qu'une relecture ne verrait pas :
  *
@@ -247,11 +248,12 @@ try {
 
   // ─── La ligne d'outils, et le graphe à la largeur par défaut ───────────────
   await openGit(640)
-  // Plus de rail : une seule ligne porte le titre, la branche, « Affichage ▾ » et les
-  // gestes du dépôt (PGIT-1).
+  // Plus de rail : une seule ligne porte « Affichage ▾ » et les gestes du dépôt (PGIT-1).
+  // Ni « Git » ni la branche (#461) : l'onglet et l'en-tête de la session les disent.
   assert.equal(await panel.getByRole('tablist', { name: 'Vues Git' }).count(), 0, 'le rail a disparu')
-  await gitLine().getByText('Git', { exact: true }).waitFor()
-  await gitLine().getByText('feat/offline-cache', { exact: true }).waitFor()
+  await gitLine().getByRole('button', { name: 'Affichage : Graphe', exact: true }).waitFor()
+  assert.equal(await gitLine().getByText('Git', { exact: true }).count(), 0, 'la ligne ne répète pas « Git »')
+  assert.equal(await gitLine().getByText('feat/offline-cache', { exact: true }).count(), 0, 'la ligne ne répète pas la branche')
   for (const name of ['Annuler', 'Refaire', 'Tirer', 'Pousser', 'Récupérer', 'Branche', 'Remiser', 'Dépiler', 'Relire le dépôt']) {
     await gitLine().getByRole('button', { name, exact: true }).waitFor()
   }
@@ -364,10 +366,9 @@ try {
   await graphHeaderClear('22 rem')
   await panel.screenshot({ animations: 'disabled', path: join(shots, 'graphe-22rem.png') })
   // Étroit, la ligne se replie au lieu de passer à la ligne : annuler et refaire
-  // attendent 22 rem de largeur utile (le panneau, marges ôtées), le titre et
-  // Récupérer 26, brancher, remiser et dépiler 38, les libellés de Tirer et Pousser 46.
+  // attendent 22 rem de largeur utile (le panneau, marges ôtées), Récupérer 26,
+  // brancher, remiser et dépiler 38, les libellés de Tirer et Pousser 46.
   await oneLine('22 rem')
-  assert.equal(await gitLine().getByText('Git', { exact: true }).isVisible(), false, '22 rem : le titre s’efface')
   for (const name of ['Récupérer', 'Annuler', 'Remiser']) {
     assert.equal(await gitLine().getByRole('button', { name, exact: true }).isVisible(), false, `22 rem : ${name} attend`)
   }

@@ -1,8 +1,7 @@
 import { Library } from 'lucide-react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { HeaderBand } from '../components/HeaderBand'
 import { ActionsView } from '../components/automations/ActionsView'
-import { HeaderTabs, PageTitle } from '../components/page/PageHeader'
+import { PageHeader } from '../components/page/PageHeader'
 import { SessionsBrowser } from '../components/sessions/SessionsBrowser'
 import { useAllCards } from '../lib/cards'
 import { useTranslate, type MessageKey } from '../lib/i18n'
@@ -38,14 +37,14 @@ export function LibraryPage() {
   const tab = tabOf(useParams().tab)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <HeaderBand gutter="place">
-        <PageTitle icon={<Library size={16} className="shrink-0 text-ink-soft" />}>{t('library.title')}</PageTitle>
-        <HeaderTabs label={t('library.title')} tabs={TABS.map((entry) => ({ key: entry.key, label: t(entry.label) }))} current={tab} hrefOf={libraryHref} />
-        <span className="flex-1" />
-      </HeaderBand>
+      <PageHeader
+        icon={<Library size={16} className="shrink-0 text-ink-soft" />}
+        title={t('library.title')}
+        tabs={{ label: t('library.title'), tabs: TABS.map((entry) => ({ key: entry.key, label: t(entry.label) })), current: tab, hrefOf: libraryHref }}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'savoir' ? (
-          <VaultPage />
+          <VaultPage embedded />
         ) : tab === 'actions' ? (
           <ActionsView scope={{ all: true }} />
         ) : tab === 'artefacts' ? (

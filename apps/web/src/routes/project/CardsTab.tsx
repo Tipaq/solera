@@ -52,7 +52,7 @@ export function CardsTab({ project, node, tree }: { project: ProjectDto; node: C
     <>
       <ListBar>
         <ListSearch value={query} onChange={setQuery} placeholder={t('cardsTab.search')} />
-        <span className="flex flex-wrap gap-1">
+        <span className="flex shrink-0 gap-1">
           {FILTERS.filter((entry) => entry.key !== 'all').map((entry) => {
             const count = cards.filter(entry.test).length
             return (

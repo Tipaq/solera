@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { deflateSync } from 'node:zlib'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { closePanelButton, openProjectPanel } from './panel.mjs'
+import { closePanelButton, openProjectPanel, projectPageUrl } from './panel.mjs'
 
 /**
  * La visionneuse d'images : les trois repères, le zoom, le glissement, le plein écran
@@ -21,7 +21,7 @@ export async function checkImage({ page, base, project }) {
   await writeFile(join(dir, 'large.png'), png(WIDTH, HEIGHT))
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto(`${base}/p/${project.id}/travail`)
+  await page.goto(projectPageUrl(base, project))
   await page.evaluate(() => localStorage.setItem('solera.panelTree', '1'))
   await openProjectPanel(page, base, project)
   const panel = page.locator('[data-panel="workspace"]')

@@ -15,12 +15,14 @@ import { writeFakeClaude } from './checks/fake-clis.mjs'
 import { mcp, sessionToken } from './checks/mcp.mjs'
 
 // Les décisions de bout en bout, avec les vrais composants et la vraie API, dans une base
-// temporaire : une session accordée dépose une décision par le vrai serveur MCP, le toast et la ligne de l'Activité apparaissent sans recharger, on répond dans
-// le dialogue, la réponse part en message, l'historique et le fil la gardent. Un
-// rangement de cartes en attente rejoint l'Activité, une décision s'y tranche sur place
-// dans la modale (#121), et l'historique porte les deux. Les
-// sessions tournent sur le faux CLI Claude : il leur donne leur jeton MCP, et la réponse
-// remise ne fait que jouer un tour.
+// temporaire, sur la page d'un projet (`/cartes/:id`) : une session accordée dépose une
+// décision par le vrai serveur MCP ; le toast et la ligne de l'Activité, en tête de la
+// colonne, apparaissent sans recharger ; on répond dans le dialogue, la réponse part en
+// message et en notes de carte. Un rangement de cartes en attente rejoint l'Activité, une
+// décision s'y tranche sur place dans la modale « Activité globale » (#121), et le fil
+// garde les deux. La sorte « Décisions » se coupe dans les réglages ; au téléphone, on
+// répond depuis le fil. Les sessions tournent sur le faux CLI Claude : il leur donne leur
+// jeton MCP, et la réponse remise ne fait que jouer un tour.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -123,10 +125,6 @@ try {
   await context.addInitScript((origin) => {
     if (window !== window.top || location.origin !== origin) return
     localStorage.setItem('solera.locale', 'fr')
-    // « Ajuster à la hauteur », le défaut depuis #234, replie l'Activité sur son en-tête
-    // quand moins de 5 sessions tiendraient sous elle — c'est le cas avec la démo. Une
-    // limite fixe la garde dépliée : ses lignes sont ce que la suite vérifie.
-    localStorage.setItem('solera.display.sessionLimit', '10')
   }, new URL(base).origin)
   const login = await context.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })
   assert.ok(login.ok())
@@ -135,12 +133,18 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   // Le toast naît d'un `notify` en direct, que le serveur n'envoie qu'aux onglets qui se
   // sont déclarés visibles. Demander avant cette déclaration le perdait, une fois sur
-  // quelques-unes en CI (#268) : on attend que la page l'ait envoyée.
+  // quelques-unes en CI (#268) : on attend que la page l'ait envoyée. Seule la dernière
+  // connexion compte : si Vite recharge la page (dépendances réoptimisées au premier
+  // chargement), la déclaration de l'ancienne ne vaut plus rien.
   let declaredVisible = false
-  page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
-    if (typeof payload === 'string' && payload.includes('"t":"presence"') && payload.includes('"visible":true')) declaredVisible = true
-  }))
-  await page.goto(`${base}/p/${project.id}/board`)
+  page.on('websocket', (socket) => {
+    declaredVisible = false
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload === 'string' && payload.includes('"t":"presence"') && payload.includes('"visible":true')) declaredVisible = true
+    })
+  })
+  await page.goto(`${base}/cartes/${project.id}`)
+  await page.waitForLoadState('networkidle')
   await page.getByRole('group', { name: 'Suivi des conversations', exact: true }).waitFor()
   // Ce qui t'attend est en tête de l'Activité (#121) : plus de section à part.
   const section = page.getByRole('group', { name: 'Suivi des conversations', exact: true })

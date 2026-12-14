@@ -69,7 +69,7 @@ export function SessionsBrowser({ statusOf, project, initialQuery = '' }: { stat
     <div className="flex flex-col">
       <ListBar>
         <ListSearch value={query} onChange={setQuery} placeholder={t('sessionsBrowser.search')} />
-        <span className="flex flex-wrap gap-1">
+        <span className="flex shrink-0 gap-1">
           {filters.map((entry) => {
             const count = sessions.filter(entry.test).length
             return (

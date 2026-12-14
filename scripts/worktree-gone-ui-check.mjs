@@ -12,9 +12,10 @@ import { removeOnExit } from './checks/cleanup.mjs'
 
 // Le fil d'une conversation dont le worktree a disparu (cartes #61 et #304) : le bandeau
 // s'affiche au-dessus du composer, annonce que le prochain message recrée l'arbre et porte
-// les deux autres issues, le panneau ne montre plus de fichiers, la colonne marque le fil. Vraie API dans une base temporaire, aucun CLI activé ; l'état
-// « disparu » est simulé sur les réponses, la base de démonstration n'ayant pas de
-// worktree à retirer.
+// les deux autres issues, le panneau ne montre plus de fichiers, la ligne de session de la
+// colonne (#455) porte l'anneau. Puis, sur un arbre vivant, « Ramener à la racine » depuis
+// les détails. Vraie API dans une base temporaire, aucun CLI activé ; l'état « disparu »
+// est simulé sur les réponses, la base de démonstration n'ayant pas de worktree à retirer.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -77,7 +78,10 @@ try {
   browser = await launchBrowser()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', serviceWorkers: 'block' })
   await context.addInitScript((origin) => {
-    if (window === window.top && location.origin === origin) localStorage.setItem('solera.locale', 'fr')
+    if (window !== window.top || location.origin !== origin) return
+    localStorage.setItem('solera.locale', 'fr')
+    // La liste de la colonne à plat et entière : les deux fils s'y voient sans rien déplier.
+    localStorage.setItem('solera.sidebar.sessions', JSON.stringify({ byProject: false, limit: 'all' }))
   }, new URL(base).origin)
   const login = await context.request.post(`${base}/api/auth/login`, { data: { username: 'alex', password: 'solera-demo' } })
   assert.ok(login.ok())
@@ -135,10 +139,12 @@ try {
   // Claude reprend sa session à la racine : la seconde ligne le dit, lisible au doigt.
   assert.match(await goneNotice.innerText(), /reprend la même session/)
   // La colonne le dit par la pastille, en anneau, sur le fil au repos ; sur le fil au
-  // travail, l'état actif l'emporte.
-  const restingRow = page.locator('[data-session-list] > li').filter({ has: page.locator(`a[href$="/c/${resting.id}"]`) }).first()
+  // travail, l'état actif l'emporte. Les lignes de session de la colonne (#455).
+  const sessionRow = (id) => page.locator('aside[aria-label="Navigation"] li[class*="group/row"]')
+    .filter({ has: page.locator(`a[href$="/c/${id}"]`) }).first()
+  const restingRow = sessionRow(resting.id)
   await restingRow.locator('[data-worktree-gone-marker]').waitFor()
-  const heroRow = page.locator('[data-session-list] > li').filter({ has: page.locator(`a[href$="/c/${hero.id}"]`) }).first()
+  const heroRow = sessionRow(hero.id)
   assert.equal(await heroRow.locator('[data-worktree-gone-marker]').count(), 0, "l'état actif l'emporte sur l'anneau")
   await restingRow.screenshot({ path: join(shots, 'worktree-gone-row.png') })
   await page.getByRole('button', { name: 'Ouvrir le panneau', exact: true }).click()

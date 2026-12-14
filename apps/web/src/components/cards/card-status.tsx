@@ -186,7 +186,7 @@ export function ActionLink({ action, tone, iconOnly = false }: { action: CardAct
         action.run()
       }}
       className={cx(
-        'inline-flex shrink-0 items-center gap-1 rounded-md border text-[11px] font-medium transition',
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border text-[11px] font-medium transition',
         iconOnly ? 'size-6 justify-center' : 'px-1.5 py-px',
         mine ? 'border-caution/40 bg-caution/10 text-caution hover:bg-caution/20' : 'border-line bg-surface/60 text-ink-soft hover:border-line-strong hover:text-ink',
       )}

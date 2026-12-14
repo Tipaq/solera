@@ -15,12 +15,13 @@ import { writeFakeClaude } from './checks/fake-clis.mjs'
 import { mcp } from './checks/mcp.mjs'
 
 // Le découpage en cartes (#70) de bout en bout, avec les vrais composants et la vraie
-// API, dans une base temporaire : l'entrée du board ouvre le brouillon de conversation
-// en mode « découper », une session de découpage dépose un brouillon par le vrai serveur
-// MCP, le bloc apparaît dans le fil et dans l'Activité de la colonne, on
-// le corrige (renommer, retirer une carte, retirer un lien), et « Créer » pose les cartes
-// sur le board. La session tourne sur le faux CLI Claude : il lui donne son jeton MCP, et
-// le message rendu à la session ne fait que jouer un tour.
+// API, dans une base temporaire : le brouillon de conversation en mode « découper »
+// (`?split=`, et l'affinage d'un jalon pré-rempli par `?prompt=`), une session de
+// découpage qui dépose un brouillon par le vrai serveur MCP, le bloc dans le fil et dans
+// l'Activité de la colonne, sa correction (renommer, retirer une carte, retirer un lien),
+// puis « Créer » : les cartes existent par l'API, et la page carte du jalon
+// (`/cartes/:id/:n`) les montre en étapes. La session tourne sur le faux CLI Claude : il
+// lui donne son jeton MCP, et le message rendu à la session ne fait que jouer un tour.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -96,17 +97,16 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
 
-  // Le brouillon en mode « découper » : à la racine, sans arbre. Ses entrées ont quitté la
-  // rangée du board (#160), puis la palette et la fiche d'une carte (#180) : le découpage
-  // passe par « idée : » et la page d'un jalon, l'adresse reste.
+  // Le brouillon en mode « découper » : à la racine, sans arbre. Plus aucun bouton n'y mène
+  // depuis la refonte tout-cartes (#448) ; le découpage passe par « idée : », l'adresse reste.
   await page.goto(`${base}/p/${project.id}/c/new?split=new`)
   await page.getByText('Découper en cartes', { exact: true }).first().waitFor()
   assert.equal(new URL(page.url()).searchParams.get('split'), 'new')
   await page.getByText(/Dicte en vrac/).waitFor()
   await page.screenshot({ animations: 'disabled', path: join(shots, 'split-draft-page.png') })
 
-  // L'affinage d'un jalon (#195) : la page du jalon ouvre ce brouillon sur la carte, son
-  // premier message pré-rempli par `?prompt=` (l'appel du skill, puis le brief).
+  // L'affinage d'un jalon (#195) : ce brouillon ouvert sur la carte, son premier message
+  // pré-rempli par `?prompt=` (l'appel du skill, puis le brief).
   const milestoneCard = db.prepare('SELECT id, number FROM cards WHERE project_id = ? ORDER BY number LIMIT 1').get(project.id)
   const brief = `/prepare-card #${milestoneCard.number} --split\n\nLe brief du jalon, pré-rempli.`
   await page.goto(`${base}/p/${project.id}/c/new?split=${milestoneCard.id}&mode=direct&prompt=${encodeURIComponent(brief)}`)
@@ -188,9 +188,15 @@ try {
   const message = db.prepare("SELECT body FROM session_messages WHERE to_conversation_id = ? AND kind = 'cards'").get(session)
   assert.match(message?.body ?? '', /Mettre les prévisions en cache/)
 
+  // La page carte du jalon montre les cartes créées en étapes.
+  await page.goto(`${base}/cartes/${project.id}/${milestone.number}`)
+  await page.getByRole('heading', { level: 1 }).getByText('Le mode hors ligne', { exact: true }).waitFor()
+  for (const title of children) await page.getByText(title, { exact: true }).first().waitFor()
+  await page.screenshot({ animations: 'disabled', path: join(shots, 'milestone-page.png') })
+
   db.close()
   assert.deepEqual(errors, [])
-  console.log(`Découpage en cartes : entrée du board, brouillon corrigé puis créé. Captures dans ${shots}`)
+  console.log(`Découpage en cartes : brouillon corrigé, créé, et ses étapes sur la page du jalon. Captures dans ${shots}`)
 } finally {
   await browser?.close()
   for (const child of processes) child.kill('SIGTERM')

@@ -21,8 +21,9 @@ export const DRAWER_LAYER_ID = 'drawer-layer'
 
 /**
  * Le calque où les tiroirs se posent, dans le conteneur `relative` sous la rangée :
- * `PlaceShell` le pose, et `/sessions` le posera sous sa bande (#232). Transparent aux clics, masqué quand il est
- * vide. Une page qui veut un autre point d'ancrage pose le sien sous un autre `id`.
+ * aucune page ne le pose plus depuis la refonte tout-cartes (#448) : sans lui, le tiroir
+ * passe par-dessus toute la fenêtre. Transparent aux clics, masqué quand il est vide. Une
+ * page qui veut un autre point d'ancrage pose le sien sous un autre `id`.
  */
 export function DrawerLayer({ id = DRAWER_LAYER_ID }: { id?: string }) {
   return <div id={id} className="pointer-events-none absolute inset-0 z-30 empty:hidden" />

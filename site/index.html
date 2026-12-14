@@ -182,11 +182,11 @@
       <div class="section-background" aria-hidden="true"><svg class="background-rings" viewBox="0 0 1600 1000" fill="none" preserveAspectRatio="xMidYMid slice" focusable="false"><use href="#background-pattern"/></svg></div>
       <div class="editorial-heading"><div class="section-label">02 / Projects</div><div><h2>A project lasts longer<br>than a conversation.</h2><p class="section-lede">Give the work a place to live, from the first task to the next handover.</p></div></div>
       <figure class="product-shot">
-        <button type="button" data-zoom aria-label="Enlarge the project board screenshot"><picture>
-          <source srcset="screenshots/board-dark.png" media="(prefers-color-scheme: dark)">
-          <img src="screenshots/board-light.png" width="3680" height="2200" loading="lazy" alt="Solera project board, with tasks organised into workflow columns">
+        <button type="button" data-zoom aria-label="Enlarge the project page screenshot"><picture>
+          <source srcset="screenshots/project-dark.png" media="(prefers-color-scheme: dark)">
+          <img src="screenshots/project-light.png" width="3200" height="2000" loading="lazy" alt="A Solera project page, with its cards grouped by state and a milestone unfolded into its sub-cards">
         </picture></button>
-        <figcaption>The project board. Cards keep the task and its conversations together.</figcaption>
+        <figcaption>The project page. Cards keep the task and its conversations together.</figcaption>
       </figure>
       <div class="project-details">
         <div><h3>Cards with a history</h3><p>Descriptions, attachments, linked sessions and notes. Start a conversation from a card; the next agent can read what came before.</p></div>
@@ -221,7 +221,7 @@
       <div class="section-body">
         <h2>Native harnesses.<br>A shared workspace.</h2>
         <p class="section-lede">Choose Claude Code, Codex or OpenCode for each conversation. Keep the project around it.</p>
-        <div class="prose-columns"><p>Solera drives the native CLIs: their tools, permission requests and agent behaviour. Each adapter translates its events into a common format for the interface, history and search.</p><p>The board and coordination tools belong to the project, so a Codex session can look up a decision made in a Claude Code conversation. Additional CLIs need their own adapter; Claude Code, Codex and OpenCode are supported today. OpenCode brings any provider and model it can reach, including local ones.</p></div>
+        <div class="prose-columns"><p>Solera drives the native CLIs: their tools, permission requests and agent behaviour. Each adapter translates its events into a common format for the interface, history and search.</p><p>The cards and coordination tools belong to the project, so a Codex session can look up a decision made in a Claude Code conversation. Additional CLIs need their own adapter; Claude Code, Codex and OpenCode are supported today. OpenCode brings any provider and model it can reach, including local ones.</p></div>
         <div class="agent-links"><a href="https://github.com/Tipaq/solera/tree/main/apps/server/src/agents/claude">Claude Code adapter ↗</a><a href="https://github.com/Tipaq/solera/tree/main/apps/server/src/agents/codex">Codex adapter ↗</a><a href="https://github.com/Tipaq/solera/tree/main/apps/server/src/agents/opencode">OpenCode adapter ↗</a></div>
       </div>
     </section>
@@ -249,15 +249,15 @@
         <h2>Some work should happen<br>while you are away.</h2>
         <p class="section-lede">A release watch every Monday. A dependency audit each night. Solera runs them on time, in a fresh session, and keeps the results out of your way.</p>
         <figure class="product-shot">
-          <button type="button" data-zoom aria-label="Enlarge the scheduling page screenshot"><picture>
-            <source srcset="screenshots/schedule-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="screenshots/schedule-light.png" width="3200" height="2000" loading="lazy" alt="Solera scheduling page, with a weekly task, its next run and the history of past runs">
+          <button type="button" data-zoom aria-label="Enlarge the Actions tab screenshot"><picture>
+            <source srcset="screenshots/actions-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="screenshots/actions-light.png" width="3200" height="2000" loading="lazy" alt="A project's Actions tab, with a weekly agent task open on its schedule, its next runs and the history of past runs">
           </picture></button>
-          <figcaption>The scheduling page. One task, its cadence, its guard rails, and every run it has made.</figcaption>
+          <figcaption>A project's Actions tab. One task, its cadence, its next runs, and every run it has made.</figcaption>
         </figure>
-        <div class="prose-columns"><p>A scheduled task is a prompt with a cadence: every few hours, a cron expression, or a single date. Each run opens a new session of the CLI you chose, with the model, effort and permissions fixed on the task. The agent is told nobody is at the keyboard, gets the date, link and last reply of the previous run, and is cut off after a maximum duration. A run that overlaps the previous one is skipped, or waits.</p><p>Runs do not pile up in the session list. They sit under their task in the sidebar, one line per task with its state and last run, and the scheduling page keeps the full history. Neither CLI has a durable scheduler of its own: Claude's cron dies with its session, Codex has none. The daemon that already keeps your sessions alive does this for both.</p></div>
+        <div class="prose-columns"><p>A scheduled task is a prompt with a cadence: every few hours, a cron expression, or a single date. Each run opens a new session of the CLI you chose, with the model, effort and permissions fixed on the task. The agent is told nobody is at the keyboard, gets the date, link and last reply of the previous run, and is cut off after a maximum duration. A run that overlaps the previous one is skipped, or waits.</p><p>Runs do not pile up in the session list. Each task shows its state and last run in the project's Actions tab, and keeps the full history there. Neither CLI has a durable scheduler of its own: Claude's cron dies with its session, Codex has none. The daemon that already keeps your sessions alive does this for both.</p></div>
         <dl class="tool-reference">
-          <div><dt>When you ask for recurring work</dt><dd>An agent can schedule it from the conversation, with an interval, a cron expression or a date. You adjust it later from the page.<code>schedule_task</code></dd></div>
+          <div><dt>When you ask for recurring work</dt><dd>An agent can schedule it from the conversation, with an interval, a cron expression or a date. You adjust it later from the Actions tab.<code>schedule_task</code></dd></div>
         </dl>
         <p class="technical-note">Runs use the project's default permissions unless the task says otherwise: a run that asks for a permission waits until its time is up. Pick a mode that fits what the task has to do on its own.</p>
       </div>
@@ -274,7 +274,7 @@
         <div role="tablist" aria-label="Screenshots">
           <button role="tab" aria-selected="true" aria-controls="shot-0" id="tab-0">Diffs</button>
           <button role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-1" id="tab-1">Files</button>
-          <button role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-2" id="tab-2">Board</button>
+          <button role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-2" id="tab-2">Projects</button>
           <button role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-3" id="tab-3">Cards</button>
           <button role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-4" id="tab-4">Search</button>
           <button role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-5" id="tab-5">Permissions</button>
@@ -315,19 +315,19 @@
         <figure id="shot-2" role="tabpanel" aria-labelledby="tab-2" hidden>
           <button type="button" data-zoom>
             <picture>
-              <source srcset="screenshots/board-dark.png" media="(prefers-color-scheme: dark)">
-              <img src="screenshots/board-light.png" width="3680" height="2200" loading="lazy"
-                   alt="A project board with cards spread across five columns">
+              <source srcset="screenshots/project-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="screenshots/project-light.png" width="3200" height="2000" loading="lazy"
+                   alt="A project page listing its cards by state, with a milestone and its sub-cards">
             </picture>
           </button>
-          <figcaption>A board per project. Work that outlives a single conversation lives here rather than in your head.</figcaption>
+          <figcaption>A page per project. Work that outlives a single conversation lives here rather than in your head.</figcaption>
         </figure>
         <figure id="shot-3" role="tabpanel" aria-labelledby="tab-3" hidden>
           <button type="button" data-zoom>
             <picture>
               <source srcset="screenshots/card-dark.png" media="(prefers-color-scheme: dark)">
-              <img src="screenshots/card-light.png" width="3680" height="2200" loading="lazy"
-                   alt="A card drawer showing its description, its branch and a note left by a previous session">
+              <img src="screenshots/card-light.png" width="3200" height="2000" loading="lazy"
+                   alt="A card page showing its session, its description, a note left by a previous session, and its branch">
             </picture>
           </button>
           <figcaption>Open a card and start a session on it. What that session learns is written back for the next one.</figcaption>
@@ -360,7 +360,7 @@
                    alt="A Codex conversation in Solera">
             </picture>
           </button>
-          <figcaption>Claude Code, Codex and OpenCode sit side by side in the sidebar. Same interface, same history, same board.</figcaption>
+          <figcaption>Claude Code, Codex and OpenCode sit side by side in the sidebar. Same interface, same history, same cards.</figcaption>
         </figure>
         <figure id="shot-7" role="tabpanel" aria-labelledby="tab-7" hidden>
           <button type="button" data-zoom>
@@ -493,7 +493,7 @@ curl -fsSL https://raw.githubusercontent.com/Tipaq/solera/main/install.sh | bash
               own, that you can open from any device and keep working in. Solera runs
               Claude Code, Codex and OpenCode through their native interfaces, keeping
               their tools and permission flows, and gives them a shared workspace —
-              projects, a board, instructions and memory — so a session can find out what
+              projects, cards, instructions and memory — so a session can find out what
               the others are doing and leave context for whoever picks the work up next.
             </p>
             <p>
