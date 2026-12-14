@@ -89,3 +89,4 @@ flowchart LR
   Elle ne voit ni les identifiants de l'hôte, ni les autres dépôts, ni la base de
   Solera, et ne peut pas pousser. Son environnement disparaît avec elle.
 - **Toutes les sessions** joignent le MCP de Solera par HTTP, avec un jeton de session.
+- **Ce que garantit chaque moteur**, et ses limites connues : [modèle de menace](../modele-de-menace.md).
