@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir, release } from 'node:os'
 import { posix } from 'node:path'
 import { anchorDirs, realPathOf } from './paths.js'
 import type { Backend, Unavailable } from './backend.js'
+import { runProbe } from './probe.js'
 
 /** Le `sandbox-exec` du système, toujours par son chemin absolu. */
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
@@ -31,17 +31,13 @@ const XCODE_SELECT_LINK = '/var/db/xcode_select_link'
 const CONTAINER_ENGINE_HOME_DIRS = ['.docker', '.colima', '.orbstack', '.lima', '.rd']
 const CONTAINER_ENGINE_SOCKETS = ['/private/var/run/docker.sock', '/private/var/run/com.docker.vmnetd.sock']
 
-export function probeSeatbelt(): Unavailable | null {
+export async function probeSeatbelt(): Promise<Unavailable | null> {
   const major = Number(release().split('.')[0])
   if (Number.isFinite(major) && major < MIN_DARWIN_MAJOR) return { code: 'confinement_macos_too_old' }
   if (!existsSync(SANDBOX_EXEC)) return { code: 'confinement_failed', detail: `${SANDBOX_EXEC} is missing` }
-  const result = spawnSync(SANDBOX_EXEC, ['-p', '(version 1)(allow default)', '--', '/usr/bin/true'], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    encoding: 'utf8',
-    timeout: 30_000,
-  })
+  const result = await runProbe(SANDBOX_EXEC, ['-p', '(version 1)(allow default)', '--', '/usr/bin/true'])
   if (result.status === 0) return null
-  const stderr = (result.stderr ?? '').trim()
+  const stderr = result.stderr.trim()
   // macOS refuse d'imbriquer deux bacs à sable : Solera lui-même tourne dans un autre.
   if (/Operation not permitted/iu.test(stderr)) return { code: 'confinement_seatbelt_nested', detail: stderr }
   return { code: 'confinement_failed', detail: stderr || result.error?.message || `exit ${String(result.status)}` }

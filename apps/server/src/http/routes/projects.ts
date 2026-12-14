@@ -312,7 +312,7 @@ export function registerProjectRoutes(
     if (body.environment !== undefined) {
       // Refusé avant d'être enregistré : un défaut que ce serveur ne sait pas lancer
       // ferait échouer chaque session ouverte ensuite.
-      environments.assertAvailable(id, body.environment)
+      await environments.assertAvailable(id, body.environment)
       Object.assign(patch, environmentColumns(body.environment))
     }
 
@@ -325,7 +325,7 @@ export function registerProjectRoutes(
       // du projet envoient les deux ensemble.
       if (body.autonomousConfined) {
         const project = body.environment ?? environments.ofProject(id)
-        environments.assertAvailable(id, autonomousEnvironment(project, true, null))
+        await environments.assertAvailable(id, autonomousEnvironment(project, true, null))
       }
       patch.autonomousConfined = body.autonomousConfined
     }

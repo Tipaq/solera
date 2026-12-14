@@ -131,7 +131,7 @@ test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a u
   assert.equal(environments.provider(HOST_ENVIRONMENT), hostEnvironment)
   assert.throws(() => environments.provider(DEVCONTAINER), (err: EnvironmentUnavailableError) =>
     err.code === 'environment_unavailable' && err.statusCode === 409 && err.params?.environment === 'devcontainer')
-  assert.throws(() => environments.assertAvailable('project', { where: 'devcontainer', confined: true }), EnvironmentUnavailableError)
+  await assert.rejects(environments.assertAvailable('project', { where: 'devcontainer', confined: true }), EnvironmentUnavailableError)
   assert.deepEqual(environments.ofProject('project'), HOST_ENVIRONMENT)
   assert.deepEqual(environments.ofProject('disparu'), HOST_ENVIRONMENT)
 })
@@ -159,7 +159,7 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
 
   const environments = new Environments(db, null, noBwrap, pods(true))
   assert.deepEqual(environments.choices('project'), [HOST_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT, DEVCONTAINER, DEVCONTAINER_CONFINED])
-  environments.assertAvailable('project', HOST_CONFINED_ENVIRONMENT)
+  await environments.assertAvailable('project', HOST_CONFINED_ENVIRONMENT)
   assert.equal(environments.needsPreparation(HOST_CONFINED_ENVIRONMENT), true)
   await environments.prepare(HOST_CONFINED_ENVIRONMENT, 'project', { cwd: dir })
   assert.equal(noted.length, 1)
@@ -175,7 +175,7 @@ test("dans le cluster, une session confinée a son pod : dev container comme hô
   // Sans l'image de Solera, l'hôte confiné reste à bwrap, qui dit pourquoi il manque.
   const withoutImage = new Environments(db, null, noBwrap, pods(false))
   assert.equal(withoutImage.needsPreparation(HOST_CONFINED_ENVIRONMENT), false)
-  assert.throws(() => withoutImage.assertAvailable('project', HOST_CONFINED_ENVIRONMENT), EnvironmentUnavailableError)
+  await assert.rejects(withoutImage.assertAvailable('project', HOST_CONFINED_ENVIRONMENT), EnvironmentUnavailableError)
 })
 
 test('un terminal suit la session qui l’ouvre, et hors session le projet', async (t) => {
@@ -233,7 +233,7 @@ test("une session autonome prend l'environnement du projet, confiné si son lanc
   assert.equal(opened.environmentConfined, false)
 
   const before = db.select().from(conversations).all().length
-  if ('backend' in nativeConfinement()) {
+  if ('backend' in (await nativeConfinement())) {
     const confined = await createConversation(db, sessions, { ...input, autonomous: { confined: null } })
     assert.deepEqual([confined.environmentWhere, confined.environmentConfined, permissionOf(confined)], ['host', true, 'bypassPermissions'])
   } else {

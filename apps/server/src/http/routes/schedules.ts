@@ -70,8 +70,8 @@ export function registerScheduleRoutes(
   }
 
   /** Une tâche confinée que ce serveur ne saurait pas lancer est refusée dès sa création (#146). */
-  const assertConfinable = (projectId: string, confined: boolean | null) => {
-    sessions.environments.assertAvailable(projectId, sessions.environments.forAutonomous(projectId, confined))
+  const assertConfinable = async (projectId: string, confined: boolean | null) => {
+    await sessions.environments.assertAvailable(projectId, sessions.environments.forAutonomous(projectId, confined))
   }
 
   const one = (row: ScheduledTaskRow): ScheduledTaskDto => tasksToDto(ctx.db, [row])[0]!
@@ -109,7 +109,7 @@ export function registerScheduleRoutes(
   ): Promise<ScheduledTaskDto> => {
     // Comme à la création d'une conversation : la tâche garde une configuration
     // explicite, pas un « défaut du CLI » qui changerait de sens d'un tir à l'autre.
-    if (project) assertConfinable(project.id, body.confined)
+    if (project) await assertConfinable(project.id, body.confined)
     const config = await registry.adapter(body.agent).resolveDefaults(body.config)
     const owner = { projectId: project?.id ?? null, scope: scope === 'project' ? undefined : scope, userId: user.id }
     return one(createScheduledTask(ctx.db, owner, { ...body, config }))
@@ -159,7 +159,7 @@ export function registerScheduleRoutes(
     const { id } = request.params as { id: string }
     const body = updateScheduledTaskBodySchema.parse(request.body)
     const task = loadWritable(id, user.id)
-    if (body.confined !== undefined && task.projectId !== null) assertConfinable(task.projectId, body.confined)
+    if (body.confined !== undefined && task.projectId !== null) await assertConfinable(task.projectId, body.confined)
 
     const config = body.config
       ? await registry.adapter(body.agent ?? task.agent).resolveDefaults(body.config)
