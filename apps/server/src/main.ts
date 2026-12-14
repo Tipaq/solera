@@ -224,7 +224,8 @@ async function main(): Promise<void> {
   bindServerLog(app.log)
   push.setLogger(app.log)
   if (orphans > 0) app.log.info({ orphans }, 'pieces jointes orphelines supprimees')
-  if (subtaskMigration) app.log.info(subtaskMigration, 'sous-taches en cases devenues des sous-cartes')
+  if (subtaskMigration?.failed.length) app.log.error(subtaskMigration, 'sous-taches en cases : des cartes n ont pas migre, retentees au prochain demarrage')
+  else if (subtaskMigration) app.log.info(subtaskMigration, 'sous-taches en cases devenues des sous-cartes')
   // Les comptes Claude d'avant les adresses retrouvent la leur sans retarder le démarrage,
   // puis les jauges qui mènent à une autre adresse sont retirées, à refaire.
   void backfillClaudeEmails(claudeAccounts, claudeIdentify)

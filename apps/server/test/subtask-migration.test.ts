@@ -14,7 +14,7 @@ import { migrateSubtasksToCards } from '../src/cards/subtask-migration.js'
  * Les cases `- [ ]` des descriptions deviennent des sous-cartes (#450), une fois, sur une
  * vraie base migrée.
  */
-async function database(t: TestContext): Promise<{ db: Db; card: (description: string, extra?: Partial<typeof cards.$inferInsert>) => string }> {
+async function database(t: TestContext): Promise<{ db: Db; sqlite: ReturnType<typeof openDatabase>['sqlite']; card: (description: string, extra?: Partial<typeof cards.$inferInsert>) => string }> {
   const dir = await mkdtemp(join(tmpdir(), 'solera-subtask-migration-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
@@ -31,7 +31,7 @@ async function database(t: TestContext): Promise<{ db: Db; card: (description: s
       .run()
     return id
   }
-  return { db, card }
+  return { db, sqlite, card }
 }
 
 function childrenOf(db: Db, parentId: string): Array<{ number: number; title: string; column: CardColumn; description: string }> {
@@ -53,7 +53,7 @@ test('une case cochée devient une sous-carte terminée, une case vide une sous-
 
   const report = migrateSubtasksToCards(db)
 
-  assert.deepEqual(report, { cards: 1, created: 2, attached: 0, kept: 0, skipped: 0 })
+  assert.deepEqual(report, { cards: 1, created: 2, attached: 0, kept: 0, skipped: 0, failed: [] })
   assert.deepEqual(childrenOf(db, id), [
     { number: 2, title: 'Écrire la migration', column: 'done', description: '' },
     { number: 3, title: 'Retirer les routes', column: 'todo', description: '' },
@@ -76,7 +76,7 @@ test('une case déjà promue rattache sa carte à la carte d’origine', async (
 
   const report = migrateSubtasksToCards(db)
 
-  assert.deepEqual(report, { cards: 1, created: 1, attached: 1, kept: 0, skipped: 0 })
+  assert.deepEqual(report, { cards: 1, created: 1, attached: 1, kept: 0, skipped: 0, failed: [] })
   assert.equal(db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, promoted)).get()?.parentId, origin)
   assert.deepEqual(
     childrenOf(db, origin).map((child) => child.title),
@@ -90,7 +90,7 @@ test('une case promue vers une ancêtre ou une carte disparue reste en simple pu
   const parent = card('')
   const origin = card('- [ ] #1 La parente\n- [ ] #99 Disparue', { parentId: parent })
 
-  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 0, attached: 0, kept: 2, skipped: 0 })
+  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 0, attached: 0, kept: 2, skipped: 0, failed: [] })
 
   assert.equal(db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, parent)).get()?.parentId, null)
   assert.equal(descriptionOf(db, origin), '- #1 La parente\n- #99 Disparue')
@@ -104,7 +104,7 @@ test('une carte promue rangée depuis sous une autre parente y reste, et la note
   const moved = card('', { parentId: elsewhere })
   const loose = card('')
 
-  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 0, attached: 1, kept: 1, skipped: 0 })
+  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 0, attached: 1, kept: 1, skipped: 0, failed: [] })
 
   assert.equal(db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, moved)).get()?.parentId, elsewhere)
   assert.equal(db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, loose)).get()?.parentId, origin)
@@ -122,7 +122,7 @@ test('une carte terminée ou abandonnée garde ses cases, une ouverte migre', as
   const open = card('- [ ] À faire', { column: 'to_clarify' })
   card('Sans case.', { column: 'done' })
 
-  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 1, attached: 0, kept: 0, skipped: 2 })
+  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 1, attached: 0, kept: 0, skipped: 2, failed: [] })
 
   assert.equal(descriptionOf(db, done), closedDescription)
   assert.equal(descriptionOf(db, abandoned), '- [ ] Laissé')
@@ -159,10 +159,33 @@ test('les cases d’un bloc de code restent, et un libellé trop long passe en d
 test('la migration ne se joue qu’une fois : une case écrite après reste du markdown', async (t) => {
   const { db, card } = await database(t)
   card('- [ ] Une étape')
-  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 1, attached: 0, kept: 0, skipped: 0 })
+  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 1, attached: 0, kept: 0, skipped: 0, failed: [] })
   assert.ok(db.select().from(appSettings).where(eq(appSettings.key, 'subtasks_to_cards')).get())
 
   const later = card('- [ ] Écrite à la main', { number: 10 })
   assert.equal(migrateSubtasksToCards(db), null)
   assert.equal(descriptionOf(db, later), '- [ ] Écrite à la main')
+})
+
+test('une carte qui lève ne bloque ni les autres ni le démarrage, et la migration sera retentée', async (t) => {
+  const { db, sqlite, card } = await database(t)
+  const broken = card('- [ ] Boum')
+  const fine = card('- [ ] Une étape')
+  // Une écriture qui lève au milieu de la transaction d'une carte.
+  sqlite.exec("CREATE TRIGGER boom BEFORE INSERT ON cards WHEN NEW.title = 'Boum' BEGIN SELECT RAISE(ABORT, 'boum'); END")
+
+  const report = migrateSubtasksToCards(db)
+
+  assert.equal(report?.cards, 1)
+  assert.deepEqual(report?.failed.map((failure) => failure.cardId), [broken])
+  // La carte qui a levé est restée intacte, l'autre a migré.
+  assert.equal(descriptionOf(db, broken), '- [ ] Boum')
+  assert.deepEqual(childrenOf(db, broken), [])
+  assert.deepEqual(childrenOf(db, fine).map((child) => child.title), ['Une étape'])
+  // Pas de repère : le démarrage suivant la retente, et elle passe une fois la cause levée.
+  assert.equal(db.select().from(appSettings).where(eq(appSettings.key, 'subtasks_to_cards')).get(), undefined)
+  sqlite.exec('DROP TRIGGER boom')
+  assert.deepEqual(migrateSubtasksToCards(db), { cards: 1, created: 1, attached: 0, kept: 0, skipped: 0, failed: [] })
+  assert.deepEqual(childrenOf(db, broken).map((child) => child.title), ['Boum'])
+  assert.equal(migrateSubtasksToCards(db), null)
 })

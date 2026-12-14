@@ -81,9 +81,9 @@ export function allowsRequest(policy: AgentRequestPolicy): boolean {
  * session et entre « à faire », « à préciser », « en cours » et « à vérifier », qui
  * disent où en est le travail et non ce qu'il vaut — les verdicts, terminé et abandonné,
  * restent à `cardFiling`, qui décide si l'outil peut en déposer la demande ; il écrit
- * aussi sur la description de sa carte, mais en fin et sans rien réécrire, ou en cochant
- * une case qui se décoche ; `create_card` avec `from_subtask` réunit les deux, une carte
- * neuve et une case de sa carte devenue `#N` ; `create_card` pose parente, échéance et blocages, mais sur une carte qui
+ * aussi sur la description de sa carte, en fin, ou la réécrit tant qu'elle est « à
+ * préciser » en gardant l'ancien texte dans une note, et passe en terminé une étape de sa
+ * carte que personne d'autre ne traite (#451) ; `create_card` pose parente, échéance et blocages, mais sur une carte qui
  * n'était encore le choix de personne ; `relate_cards` relie n'importe quelles cartes,
  * mais par un lien « liée à » ou « doublon de » qui ne change ni l'ordre ni la colonne,
  * et ne remplace pas une originale déjà posée ; `set_project_image` remplace, mais n'est le jugement de personne et se

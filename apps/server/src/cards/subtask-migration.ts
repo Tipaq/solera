@@ -115,6 +115,8 @@ export interface SubtaskMigrationReport {
   kept: number
   /** Cartes terminées ou abandonnées dont les cases restent telles quelles. */
   skipped: number
+  /** Cartes dont la migration a levé : laissées intactes, retentées au démarrage suivant. */
+  failed: { cardId: string; error: string }[]
 }
 
 function hasCases(card: Pick<CardRow, 'description'>): boolean {
@@ -150,19 +152,29 @@ function migrates(card: Pick<CardRow, 'column' | 'description'>): boolean {
  * reste du markdown. Une carte par transaction, références `#12` comprises ; un arrêt au
  * milieu reprend au démarrage suivant sans doublon, puisqu'une carte migrée n'a plus de
  * cases.
+ *
+ * Elle ne doit jamais empêcher le serveur de démarrer : une carte qui lève est annulée
+ * (sa transaction), comptée dans `failed`, et les autres continuent. Le repère n'est
+ * alors pas posé, pour que la carte soit retentée au démarrage suivant.
  */
 export function migrateSubtasksToCards(db: Db): SubtaskMigrationReport | null {
   const done = db.select().from(appSettings).where(eq(appSettings.key, MARKER)).get()
   if (done) return null
 
-  const report: SubtaskMigrationReport = { cards: 0, created: 0, attached: 0, kept: 0, skipped: 0 }
+  const report: SubtaskMigrationReport = { cards: 0, created: 0, attached: 0, kept: 0, skipped: 0, failed: [] }
   const candidates = db.select({ id: cards.id, column: cards.column, description: cards.description }).from(cards).all()
   for (const candidate of candidates) {
     if (!migrates(candidate)) {
       if (hasCases(candidate)) report.skipped += 1
       continue
     }
-    const touched = migrateCard(db, candidate.id)
+    let touched: ReturnType<typeof migrateCard>
+    try {
+      touched = migrateCard(db, candidate.id)
+    } catch (error) {
+      report.failed.push({ cardId: candidate.id, error: error instanceof Error ? error.message : String(error) })
+      continue
+    }
     if (!touched) continue
     report.cards += 1
     report.created += touched.created
@@ -170,10 +182,12 @@ export function migrateSubtasksToCards(db: Db): SubtaskMigrationReport | null {
     report.kept += touched.kept
   }
 
-  db.insert(appSettings)
-    .values({ key: MARKER, value: JSON.stringify(report), updatedAt: Date.now() })
-    .onConflictDoNothing()
-    .run()
+  if (report.failed.length === 0) {
+    db.insert(appSettings)
+      .values({ key: MARKER, value: JSON.stringify(report), updatedAt: Date.now() })
+      .onConflictDoNothing()
+      .run()
+  }
   return report
 }
 

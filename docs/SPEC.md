@@ -932,35 +932,37 @@ c'est un mode de déploiement alternatif, pas un réglage par conversation.
 ```
 /login
 /bienvenue                    la visite de première ouverture
-/                             l'accueil
-/p/:projectId                 un projet : Aperçu
-/p/:projectId/travail         Travail (sessions, arbres, vue « Par moment »)
-/p/:projectId/board           Tableau (Kanban, Liste, Par geste)
-/p/:projectId/timeline        Jalons (horizon, Gantt, cap)
-/p/:projectId/timeline/:n     la page d'un jalon
-/p/:projectId/actions         Actions (commandes, services, planifiées du projet)
-/p/:projectId/settings        Réglages du projet, dans la coque
-/p/:projectId/c/:convId       une conversation, et son panneau
-/c/:convId                    un fil libre, hors projet
-/projects                     le portefeuille : Aperçu, puis /travail, /board,
-                              /timeline, /actions — les vues d'un projet, sur tous
+/                             l'accueil (ramène au dernier projet ou à la dernière carte)
+/cartes                       Projets : un résumé par projet
+/cartes/:projectId            un projet : onglets Cartes, Sessions, Worktrees, Actions
+                              (?onglet=), ⚙ Paramètres au bout
+/cartes/:projectId/reglages   Paramètres du projet
+/cartes/:projectId/:n         la page d'une carte : sessions, étapes, description,
+                              notes, panneau Infos
+/bibliotheque/:onglet         Bibliothèque : Sessions, Savoir, Actions, Artefacts
+/p/:projectId/c/:convId       une session, et son panneau
+/p/:projectId/c/new           nouvelle session (?split= ouvre un découpage en cartes)
+/c/:convId                    une session libre, hors projet
 /projects/new                 créer un projet
-/sessions                     toutes les sessions
-/schedules                    Planifiées, toutes portées
-/vault, /services, /skills/:id
+/vault/parcourir, /services, /skills/:id
 ```
 
-Les cinq vues d'un projet (et du portefeuille) partagent une coque, `PlaceShell` : la
-bande, puis la rangée *Aperçu · Travail · Tableau · Jalons · Actions*, et *Réglages* au
-bout. Sa grammaire est celle du gabarit *Lieu* du design system (`docs/GabaritLieu.mdx`).
-La recette de cette page, point par point, est dans
-`docs/audits/2026-11-page-projet-v2/RECETTE.md`, qui dit où lire ses quatre specs.
+Tout-cartes (#448) : une carte est récursive, une étape est une sous-carte, et il n'y a
+plus de jalon. La page projet et la Bibliothèque partagent leur en-tête (`PageHeader` :
+titre, filet, onglets ; au téléphone, les onglets passent sur une rangée sous la bande)
+et leur barre de liste (`ListBar`). Le prototype de référence est l'étiquette git
+`proto-352-reference`.
+
+Les anciennes adresses redirigent : `/p/:id` et ses vues (`/apercu`, `/travail`,
+`/board`, `/timeline`) vers `/cartes/:id`, `/p/:id/timeline/:n` et
+`/p/:id/board?fiche=N` vers `/cartes/:id/:n`, `/p/:id/actions` vers l'onglet Actions,
+`/p/:id/settings` vers `/cartes/:id/reglages`, `/projects/*` vers `/cartes`,
+`/sessions`, `/schedules` et `/artifacts` vers l'onglet de la Bibliothèque, `/vault` et
+`/vault/note/*` vers le Savoir.
 
 Les réglages de l'instance et du compte sont une fenêtre, pas une page : `/settings` et
-`/settings/:section` l'ouvrent puis rendent la main à l'accueil. Les anciennes adresses
-d'un projet — `/activity`, `/journal`, `/schedules` — et du portefeuille —
-`/projects/activity`, `/work`, `/journal` — mènent à la vue qui les a absorbées, requête
-comprise.
+`/settings/:section` l'ouvrent puis rendent la main à l'accueil. Les
+anciennes adresses mènent à la vue qui les a absorbées, requête comprise.
 
 ### 12.2 Structure d'écran
 
@@ -2109,14 +2111,15 @@ solera/
         auth/
     web/
       src/
-        routes/          une page par adresse (§12.1) ; milestones/ pour les jalons
+        routes/          une page par adresse (§12.1) ; project/ pour la page projet
+                         et la page carte
         components/
-          places/        la coque des lieux : PlaceShell, bande, rangée
-          shell/         tiroir commun, détail, hôte du panneau
+          page/          l'en-tête commun (PageHeader) et la barre de liste (ListBar)
+          cards/         état, sélecteur, graphe des vagues, sessions et étapes d'une carte
+          sessions/ worktrees/ automations/
+                         les onglets Sessions, Worktrees et Actions, d'un projet ou de tous
+          shell/         tiroir commun, hôte du panneau
           toolbar/       la barre d'outils sur une ligne des vues
-          overview/ travail/ board/ milestones/ automations/ portfolio/
-                         les vues d'un projet et du portefeuille
-          cards/         la fiche d'une carte sur place (?fiche=)
           panel/         le panneau d'une conversation : Agent, Actions, Git…
           sidebar/ chat/ settings-page/ project-settings/
           tools/         registre de renderers
