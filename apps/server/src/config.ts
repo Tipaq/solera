@@ -80,6 +80,12 @@ const configSchema = z.object({
        */
       agentUrl: z.string().default(''),
       /**
+       * Un second port, réservé aux agents qui joignent Solera par le réseau : les pods
+       * de projet et de session du cluster (`http/agent-listener.ts`). Il ne sert que le
+       * serveur MCP et ignore les en-têtes de proxy. Zéro : pas de second port.
+       */
+      agentPort: z.number().int().min(0).max(65535).default(0),
+      /**
        * Les proxys dont les en-têtes `X-Forwarded-For`, `-Proto` et `-Host` sont crus :
        * une liste d'adresses, de plages CIDR ou de noms (`loopback`, `linklocal`,
        * `uniquelocal`), ou un nombre de sauts à croire en partant du socket.
@@ -446,6 +452,13 @@ export function loadConfig(): Config {
       throw new Error(`SOLERA_PORT invalide: ${process.env.SOLERA_PORT}`)
     }
     config.server.port = port
+  }
+  if (process.env.SOLERA_AGENT_PORT) {
+    const port = Number(process.env.SOLERA_AGENT_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_AGENT_PORT invalide: ${process.env.SOLERA_AGENT_PORT}`)
+    }
+    config.server.agentPort = port
   }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
   if (process.env.SOLERA_BACKUP_DIR) config.backup.dir = process.env.SOLERA_BACKUP_DIR

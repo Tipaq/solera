@@ -1808,8 +1808,8 @@ export class AgentRequests {
   }
 
   /**
-   * Un chemin de l'hôte tel que la session qui demande le voit : `/mnt/c/…` dans un
-   * conteneur sous Windows natif (#153). Tel quel quand son CLI ne tourne plus.
+   * Un chemin de l'hôte tel que la session qui demande le voit (`pathInside`, #153).
+   * Tel quel quand son CLI ne tourne plus.
    */
   private seenBy(requester: { id: string }, hostPath: string): string {
     return this.sessions.runnerEnvironment(requester.id)?.pathInside(hostPath) ?? hostPath

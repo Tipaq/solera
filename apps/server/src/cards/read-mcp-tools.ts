@@ -1,7 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod4'
 import type { Db } from '@solera/db'
-import { sessionPaths } from '../mcp/paths.js'
 import { globalVariant } from '../mcp/global.js'
 import { defineTool, listedAs, projectScope, projectSession, toolText } from '../mcp/tools.js'
 import { describeActivity, type Activity } from '../sessions/activity-text.js'
@@ -258,7 +257,7 @@ function readCard(db: Db, projectId: string, number: number) {
 
 type FullCard = NonNullable<ReturnType<typeof readCard>>
 
-function renderCard(card: FullCard, conversationId: string, seen: (path: string) => string): string {
+function renderCard(card: FullCard, conversationId: string): string {
   const parts = [`#${card.number} [${cardState(card)}] ${card.title}`]
 
   // L'échéance, la parente et les enfants avant la description : pour quand et dans quel
@@ -295,7 +294,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
   if (card.attachments.length) {
     parts.push(
       'Pièces jointes — fichiers locaux consultables avec tes outils de lecture :\n' +
-        card.attachments.map((file) => JSON.stringify({ ...file, path: seen(file.path) })).join('\n'),
+        card.attachments.map((file) => JSON.stringify(file)).join('\n'),
     )
   }
 
@@ -348,7 +347,7 @@ export const readCardTool = defineTool({
     const { projectId, conversationId } = projectScope(ctx)
     const card = readCard(ctx.app.db, projectId, args.number)
     if (!card) return toolText(`Aucune carte #${args.number} dans ce projet. Appeler list_cards pour voir celles qui existent.`, true)
-    return toolText(renderCard(card, conversationId, sessionPaths(ctx.caller).seen))
+    return toolText(renderCard(card, conversationId))
   },
 })
 

@@ -2,7 +2,6 @@ import { join } from 'node:path'
 import type { ConversationRow } from '@solera/db'
 import { isConfined } from '@solera/protocol'
 import type { Paths } from '../../config.js'
-import { containerPathOf } from '../../environments/devcontainer/paths.js'
 import { environmentOf } from '../../environments/environments.js'
 import { confinesInPods } from '../../environments/kubernetes/spec.js'
 import { hostTranscripts, type TranscriptHome } from './transcript.js'
@@ -34,7 +33,6 @@ export function claudeTranscripts(
   if (!inPod && (conversation.toolchain !== 'devcontainer' || confined)) return hostTranscripts()
   return {
     configDir: containerClaudeHome(paths, conversation.userId),
-    cwdInside: (cwd) => containerPathOf(cwd) ?? cwd,
     searchById: true,
   }
 }

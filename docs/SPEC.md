@@ -2204,6 +2204,14 @@ Deux points à retenir :
   l'ingress. Croire tout `X-Forwarded-For` laissait un client choisir l'adresse que compte la
   limite de tentatives de connexion, et en changer à chaque essai. Cette table de
   tentatives est bornée (10 000 adresses, fenêtres échues balayées d'abord).
+- **Les pods d'agents ont leur port** (`server.agent_port`, `SOLERA_AGENT_PORT` ; 7518
+  dans le chart). Les pods de projet et de session partagent la plage de l'ingress,
+  que `trustedProxies` croit : sur le port de l'interface, ils écriraient leur propre
+  `X-Forwarded-For`. Une NetworkPolicy ne filtre pas par chemin, d'où un second port
+  qui ne sert que le MCP et retire les en-têtes de proxy ; la NetworkPolicy du chart
+  le réserve aux pods de `environments.namespace` et l'autre à l'ingress. Restreindre
+  `trustedProxies` aux pods de Traefik ne tenait pas : leurs adresses changent à
+  chaque redémarrage (#716).
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
   (`solera_session_<8 hex>`). Un cookie ne distingue pas les ports : deux instances sur
   la même machine — le daemon et un serveur d'essai — se voient sous le même nom d'hôte,

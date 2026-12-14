@@ -13,10 +13,10 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # pnpm doit être en place avant setup-node : la clé de cache du store en dépend.
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -30,6 +30,9 @@ jobs:
       - run: npm install --global "$(pnpm exec tsx src/cli/live-check.ts --pin opencode)"
         working-directory: apps/server
       - run: pnpm opencode:types:check
+      # Les essais du confinement avec un vrai bwrap, sautés sans lui : un pod k3s ne
+      # peut pas les lancer. L'AppArmor d'Ubuntu 24.04 lui refuse les espaces de noms.
+      - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Turborepo directement : `pnpm typecheck` se limite à une tâche à la fois pour la
       # mémoire des machines partagées (#387), un runner a la sienne.
       - run: pnpm exec turbo run typecheck test --concurrency=4
@@ -87,7 +90,7 @@ jobs:
     # sur les runners Ubuntu.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: helm lint deploy/helm/solera
       - run: helm template solera deploy/helm/solera > /dev/null
       - run: helm template solera deploy/helm/solera --set image.variant= --set storage.home.enabled=false --set ingress.enabled=true > /dev/null
@@ -111,9 +114,9 @@ jobs:
       matrix:
         batch: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -142,9 +145,9 @@ jobs:
     if: false
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -163,7 +166,7 @@ jobs:
           version: ${{ steps.build.outputs.version }}
           platform: darwin
           arch: arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: solera-darwin-arm64
           path: ${{ steps.archive.outputs.archive }}

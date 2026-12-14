@@ -125,6 +125,14 @@ export function confinementRefusal(unavailable: Unavailable): Refusal {
   }
 }
 
+/**
+ * Docker sert hors d'un cluster, sauf sous Windows natif : ses chemins `C:\…` ne se
+ * montent pas tels quels dans un conteneur Linux. Le serveur y tourne dans WSL2 (#407).
+ */
+function dockerRunsOn(platform: PlatformFacts): boolean {
+  return platform.cluster === null && platform.os !== 'windows'
+}
+
 export const ENGINES: readonly Engine[] = [
   {
     id: 'process',
@@ -175,7 +183,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'docker',
     guarantees: PROJECT_CONTAINER,
     prepares: true,
-    runsOn: (platform) => platform.cluster === null,
+    runsOn: dockerRunsOn,
     refuse: (_request, platform) => needsDevcontainer(platform),
   },
   {
@@ -185,7 +193,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'docker',
     guarantees: SESSION_CONTAINER,
     prepares: true,
-    runsOn: (platform) => platform.cluster === null,
+    runsOn: dockerRunsOn,
     refuse: (_request, platform) => needsDevcontainer(platform),
   },
   {

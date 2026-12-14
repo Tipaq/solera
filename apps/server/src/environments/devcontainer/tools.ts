@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -19,7 +19,8 @@ const DOCKER_TIMEOUT_MS = 30_000
 /** Où est la configuration d'un dev container dans un dossier, s'il en a une. */
 export function devcontainerConfigOf(workspace: string): string | null {
   for (const candidate of [join(workspace, '.devcontainer', 'devcontainer.json'), join(workspace, '.devcontainer.json')]) {
-    if (existsSync(candidate)) return candidate
+    // Un fichier : un confinement ouvert pose un dossier vide à la place d'un `.devcontainer.json` absent.
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate
   }
   return null
 }

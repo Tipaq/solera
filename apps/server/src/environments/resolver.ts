@@ -19,7 +19,7 @@ export function resolve(request: ResolveRequest, platform: PlatformFacts, engine
     }
   }
   const here = keeping.filter((engine) => request.modules.has(engine.module) && engine.runsOn(platform))
-  if (here.length === 0) return { refusal: platformRefusal(request) }
+  if (here.length === 0) return { refusal: platformRefusal(request, platform) }
   let first: Refusal | null = null
   for (const engine of here) {
     const refusal = engine.refuse(request, platform)
@@ -29,9 +29,15 @@ export function resolve(request: ResolveRequest, platform: PlatformFacts, engine
   return { refusal: first! }
 }
 
-function platformRefusal(request: ResolveRequest): Refusal {
+function platformRefusal(request: ResolveRequest, platform: PlatformFacts): Refusal {
   if (request.toolchain === 'machine' && request.profile !== 'open') {
     return confinementRefusal({ code: 'confinement_platform' })
+  }
+  if (request.toolchain === 'devcontainer' && platform.os === 'windows') {
+    return {
+      code: 'devcontainer_windows',
+      message: 'Solera does not start dev containers on native Windows: run its server in WSL2, where Docker already runs.',
+    }
   }
   return {
     code: 'environment_unavailable',

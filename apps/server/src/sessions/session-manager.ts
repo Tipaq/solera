@@ -99,7 +99,6 @@ import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
 import { admit, type Room } from './admission.js'
 import { LiveActivity } from './live-activity.js'
-import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
 /** Un message ecrit pendant un tour, en attente de la fin de celui-ci. */
@@ -1489,9 +1488,6 @@ export class SessionManager {
           proposeCards: conversation.purpose === 'split' || allowsRequest(current.proposeCards),
           designSystemState:
             designSystem && this.storybooks ? this.storybooks.statePath(designSystem) : '',
-          // Le serveur MCP tourne sur l'hôte : il traduit les chemins qu'il échange avec
-          // une session qui voit `C:\…` en `/mnt/c/…` (#153).
-          mountedDrives: mountsDrives(launcher.environment),
         })
         // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte.
         const baseUrl = launcher.environment.urlOfHost(soleraUrlForAgents(this.config.server))
@@ -2890,8 +2886,7 @@ function accountRequired(agent: 'codex' | 'grok'): HttpError {
 
 /**
  * L'environnement du compte tel que le CLI le reçoit : `CODEX_HOME` et `GROK_HOME` sont
- * des dossiers de l'hôte, qu'il lit où il tourne (`/mnt/c/…` dans un dev container sous
- * Windows natif, #152).
+ * des dossiers de l'hôte, qu'il lit où il tourne (`pathInside`, #152).
  */
 function accountEnvInside(accountEnv: Record<string, string>, environment: EnvironmentProvider): Record<string, string> {
   return Object.fromEntries(

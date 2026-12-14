@@ -25,8 +25,8 @@ export interface LaunchInputs {
    */
   extraDirs: string[]
   /**
-   * Un chemin de l'hôte tel que le CLI le voit : `/mnt/c/…` dans un dev container sous
-   * Windows natif (#152). Les dossiers ci-dessus sont des chemins de l'hôte.
+   * Un chemin de l'hôte tel que le CLI le voit (`pathInside`, #152). Les dossiers
+   * ci-dessus sont des chemins de l'hôte.
    */
   inside: (path: string) => string
 }
