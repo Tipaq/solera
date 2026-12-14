@@ -48,6 +48,12 @@ test('état d’une carte : ses sessions vivantes, archivées exclues', () => {
   assert.equal(awaitsMe(card('todo', { conversations: [session('awaiting_input', 1), session('running')] })), false)
 })
 
+test('état d’une carte : une session de découpage ne la fait ni vivre ni attendre (#474)', () => {
+  const conversations = [{ ...session('running'), split: true }, { ...session('awaiting_input'), split: true }]
+  assert.deepEqual(liveSessions(card('todo', { conversations })), [])
+  assert.equal(awaitsMe(card('todo', { conversations })), false)
+})
+
 test('état d’une carte : le statut vivant du socket l’emporte sur celui du chargement', () => {
   const conversations = [session('running'), session('idle')]
   const live = (entry: { id: string; status: CardConversationDto['status'] }) => (entry.id === 's-running' ? 'awaiting_input' : entry.status)

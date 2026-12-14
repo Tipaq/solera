@@ -19,7 +19,7 @@ function after(card: CardDto, ...blockers: CardDto[]): CardDto {
 }
 
 const session = (id: string, status: CardConversationDto['status']): CardConversationDto => ({
-  id, title: id, agent: 'claude', status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: now - DAY,
+  id, title: id, agent: 'claude', status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: now - DAY, split: false,
 })
 
 /** Un jalon en trois vagues : une faite, une qui tourne, une qui t'attend, une ajoutée, une en retard. */

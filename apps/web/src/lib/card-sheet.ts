@@ -15,17 +15,19 @@ const ACTIVITY: Partial<Record<ConversationStatus, number>> = { awaiting_input: 
 
 /**
  * La session qu'« Ouvrir la session » ouvre : la plus active, sinon la plus récente.
- * `sessions` est dans l'ordre de `sheetSessions`, la plus récente d'abord.
+ * `sessions` est dans l'ordre de `sheetSessions`, la plus récente d'abord. Une session
+ * qui découpe la carte n'en est jamais la principale (#474).
  */
 export function leadSession(sessions: CardConversationDto[], statusOf: StatusOf): CardConversationDto | undefined {
+  const work = sessions.filter((entry) => !entry.split)
   let lead: CardConversationDto | undefined
   let rank = Number.POSITIVE_INFINITY
-  for (const entry of sessions) {
+  for (const entry of work) {
     const own = ACTIVITY[statusOf(entry)] ?? Number.POSITIVE_INFINITY
     if (own < rank) {
       lead = entry
       rank = own
     }
   }
-  return lead ?? sessions[0]
+  return lead ?? work[0]
 }

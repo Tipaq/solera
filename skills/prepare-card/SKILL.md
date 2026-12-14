@@ -1,6 +1,6 @@
 ---
 name: prepare-card
-description: "Prépare une carte du board avec l'utilisateur jusqu'à ce qu'elle soit claire : lit la carte, ses parentes et le code, le grille par tours, réécrit son titre et sa description, propose ses étapes en sous-cartes et pose ses liens. Use when the message starts with /prepare-card #N (optionally --split) or « Prépare la carte #N », when the user asks to prepare, clarify or split a card, or when a message starts with « Ajout à la carte »."
+description: "Prépare une carte du board avec l'utilisateur jusqu'à ce qu'elle soit claire : lit la carte, ses parentes et le code, le grille par tours, réécrit son titre et sa description, propose ses étapes en sous-cartes et pose ses liens. Use when the message starts with /prepare-card #N or « Prépare la carte #N », when the user asks to prepare, clarify or split a card, or when a message starts with « Ajout à la carte »."
 ---
 
 # Préparer une carte
@@ -11,7 +11,7 @@ une description qui se lit seule, ses étapes en sous-cartes quand elle en a, et
 avec le reste du board. Tu ne demandes à l'utilisateur que ce que tu ne peux pas trouver
 seul. Tu n'écris pas de code.
 
-Le message d'appel porte le numéro de la carte (`#N`), parfois `--split`, puis le texte
+Le message d'appel porte le numéro de la carte (`#N`), puis le texte
 que l'utilisateur a écrit et ses pièces jointes (cartes `#M`, liens).
 
 ## 1. Lire
@@ -29,9 +29,7 @@ que l'utilisateur a écrit et ses pièces jointes (cartes `#M`, liens).
 ## 2. Griller, par tours
 
 Si tu sais écrire la carte sans deviner (la cible, le périmètre et ce qui est hors champ,
-les étapes et leur ordre), passe au 3 sans demander. C'est le cas d'un brief détaillé,
-ou quand `--split` est passé et que rien d'essentiel ne manque. Avec `--split` et un point
-vraiment ouvert, pose une seule question.
+les étapes et leur ordre), passe au 3 sans demander. C'est le cas d'un brief détaillé.
 
 Sinon, mène des tours de questions avec **l'outil de question de ton CLI**
 (`AskUserQuestion`, `request_user_input`…). Pose **au plus 4 questions** par tour, toutes
