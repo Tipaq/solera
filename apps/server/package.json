@@ -22,6 +22,7 @@
     "runner:skew": "tsx src/cli/runner-skew.ts",
     "codex:steer-probe": "tsx src/cli/codex-steer-probe.ts",
     "opencode:probe": "tsx src/cli/opencode-probe.ts",
+    "opencode:mcp-probe": "tsx src/cli/opencode-mcp-probe.ts",
     "secrets:check": "tsx src/cli/secret-check.ts",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/typecheck.tsbuildinfo",
     "test": "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null tsx --test test/*.test.ts",
