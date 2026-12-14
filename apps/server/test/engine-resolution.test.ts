@@ -11,6 +11,8 @@ import type { AgentRegistry } from '../src/agents/registry.js'
 import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import type { SecretStore } from '../src/secrets/store.js'
+import { engineColumns, engineOf, NO_ENGINE } from '../src/environments/environments.js'
+import { ENGINES } from '../src/environments/engines.js'
 import { SessionManager } from '../src/sessions/session-manager.js'
 
 test('D3 : le lancement d\'une session écrit sur sa conversation le moteur retenu, et le récrit à chaque démarrage', async (t) => {
@@ -52,4 +54,10 @@ test('D3 : le lancement d\'une session écrit sur sa conversation le moteur rete
   db.update(conversations).set({ engineId: 'ancien', engineVersion: 0 }).run()
   launch()
   assert.deepEqual([row().engineId, row().engineVersion], ['process', 1])
+})
+
+test('D3 : l\'API rend le moteur que la conversation garde, null avant le résolveur', () => {
+  const pod = ENGINES.find((engine) => engine.id === 'pod-session')!
+  assert.deepEqual(engineOf(engineColumns(pod)), { id: 'pod-session', version: 1, guarantees: pod.guarantees })
+  assert.equal(engineOf(NO_ENGINE), null)
 })

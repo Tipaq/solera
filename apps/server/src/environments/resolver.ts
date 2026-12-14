@@ -39,6 +39,12 @@ function platformRefusal(request: ResolveRequest, platform: PlatformFacts): Refu
   if (request.toolchain === 'machine' && request.profile !== 'open') {
     return confinementRefusal({ code: 'confinement_platform' })
   }
+  if (request.toolchain === 'devcontainer' && platform.os === 'windows') {
+    return {
+      code: 'devcontainer_windows',
+      message: 'Solera does not start dev containers on native Windows: run its server in WSL2, where Docker already runs.',
+    }
+  }
   return {
     code: 'environment_unavailable',
     message: `The ${request.toolchain}.${request.profile} environment is not available on this server.`,

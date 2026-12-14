@@ -1,4 +1,7 @@
-import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import { EventEmitter } from 'node:events'
+import type { Readable, Writable } from 'node:stream'
+import type { Options, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk'
+import type { Process } from '../../environments/process.js'
 import type { EnvironmentProvider } from '../../environments/provider.js'
 import { StderrTail } from '../stderr-tail.js'
 
@@ -35,7 +38,7 @@ export function claudeSpawner(
         tail.push(data)
         onStderr(data)
       })
-      return child
+      return spawnedProcess(child)
     },
     explain: (err) => {
       const error = err instanceof Error ? err : new Error(String(err))
@@ -46,5 +49,47 @@ export function claudeSpawner(
       explained.name = error.name
       return explained
     },
+  }
+}
+
+/**
+ * Un processus de Solera, tel que le SDK le lit : ses flux, `exit` et `error` en
+ * événements. C'est la seule frontière où un processus redevient un objet de Node.
+ */
+export function spawnedProcess(child: Process): SpawnedProcess {
+  return new SdkProcess(child)
+}
+
+class SdkProcess extends EventEmitter implements SpawnedProcess {
+  readonly stdin: Writable
+  readonly stdout: Readable
+  killed = false
+  exitCode: number | null = null
+  signalCode: NodeJS.Signals | null = null
+  private ended = false
+
+  constructor(private readonly child: Process) {
+    super()
+    this.stdin = child.stdin
+    this.stdout = child.stdout
+    void child.exit.then((exit) => {
+      this.ended = true
+      // Comme Node pour un processus qui n'a pas démarré : `error`, sans `exit`.
+      if (exit.error) {
+        if (this.listenerCount('error')) this.emit('error', exit.error)
+        return
+      }
+      this.exitCode = exit.code
+      this.signalCode = exit.signal
+      this.emit('exit', exit.code, exit.signal)
+    })
+  }
+
+  /** Le SIGKILL qui suit un SIGTERM resté sans effet doit passer : le signal est transmis. */
+  kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
+    if (this.ended) return false
+    this.killed = true
+    this.child.kill(signal)
+    return true
   }
 }

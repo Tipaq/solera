@@ -20,6 +20,9 @@ fullnameOverride: ""
 service:
   type: ClusterIP
   port: 7517
+  # Le port des agents : le serveur MCP seul, sans en-têtes de proxy. Les pods de
+  # projet et de session le joignent ; l'ingress ne doit pas y mener.
+  agentPort: 7518
 
 ingress:
   enabled: false
@@ -115,6 +118,42 @@ config: ""
   #
   #   [retention]
   #   archived_events_days = 90
+
+# Proxys dont les en-têtes X-Forwarded-* sont crus : adresses, plages CIDR, noms
+# (loopback, linklocal, uniquelocal) séparés par des virgules, ou un nombre de sauts.
+# Le défaut croit l'ingress de k3s, dont les pods sont en 10.42.0.0/16 : sans lui,
+# la limite de tentatives de connexion compterait tous les clients comme un seul.
+# Mets ici le CIDR des pods de ton cluster s'il diffère. Un client qui joint le
+# port de l'interface depuis ce CIDR peut écrire son X-Forwarded-For : `networkPolicy`
+# ci-dessous réserve ce port à l'ingress. Les pods d'agents ont le leur, qui ignore
+# ces en-têtes.
+trustedProxies: "loopback,10.42.0.0/16"
+
+# Une NetworkPolicy qui n'admet sur le port de l'interface que l'ingress, et sur le
+# port des agents (`service.agentPort`) que les pods de `environments.namespace`,
+# quand les environnements sont activés : ils y joignent le MCP de Solera, sans
+# pouvoir écrire de X-Forwarded-For. L'egress n'est pas touché. Il faut un CNI qui
+# applique les NetworkPolicy (celui de k3s le fait). Les sondes du kubelet partent
+# du nœud, que les CNI courants laissent passer.
+networkPolicy:
+  enabled: false
+  # Qui est l'ingress, en sources de NetworkPolicy (`from`). Le défaut est le
+  # Traefik de k3s. Pour l'opérateur Tailscale :
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: tailscale
+  # Un contrôleur en hostNetwork arrive avec l'adresse du nœud : décris-le par un
+  # `ipBlock`.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  # D'autres sources admises, une sonde de supervision par exemple. Chacune peut
+  # écrire son X-Forwarded-For si son adresse est dans trustedProxies.
+  extraFrom: []
 
 # debug | info | warn | error
 logLevel: info

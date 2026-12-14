@@ -84,7 +84,7 @@ import {
 } from '../checkpoints.js'
 import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
-import type { ConfinementScope } from '../environments/confined/plan.js'
+import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
@@ -96,7 +96,6 @@ import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
 import { admit, type Room } from './admission.js'
 import { LiveActivity } from './live-activity.js'
-import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
 /** Un message ecrit pendant un tour, en attente de la fin de celui-ci. */
@@ -1123,9 +1122,16 @@ export class SessionManager {
     conversation: ConversationRow,
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
-    return isConfined(environmentOf(conversation))
-      ? sessionScope({ agent: conversation.agent, transcripts: claudeTranscripts(this.config.paths, conversation), ...input })
+    if (!isConfined(environmentOf(conversation))) return undefined
+    const secrets = conversation.projectId
+      ? this.db.select({ names: projects.agentSecrets }).from(projects).where(eq(projects.id, conversation.projectId)).get()?.names
       : undefined
+    return sessionScope({
+      agent: conversation.agent,
+      transcripts: claudeTranscripts(this.config.paths, conversation),
+      secrets: agentSecrets(secrets ?? [], process.env),
+      ...input,
+    })
   }
 
   /**
@@ -1346,9 +1352,6 @@ export class SessionManager {
           proposeCards: conversation.purpose === 'split' || allowsRequest(current.proposeCards),
           designSystemState:
             designSystem && this.storybooks ? this.storybooks.statePath(designSystem) : '',
-          // Le serveur MCP tourne sur l'hôte : il traduit les chemins qu'il échange avec
-          // une session qui voit `C:\…` en `/mnt/c/…` (#153).
-          mountedDrives: mountsDrives(launcher.environment),
         })
         // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte.
         const baseUrl = launcher.environment.urlOfHost(soleraUrlForAgents(this.config.server))
@@ -2732,8 +2735,7 @@ function accountRequired(agent: 'codex' | 'grok'): HttpError {
 
 /**
  * L'environnement du compte tel que le CLI le reçoit : `CODEX_HOME` et `GROK_HOME` sont
- * des dossiers de l'hôte, qu'il lit où il tourne (`/mnt/c/…` dans un dev container sous
- * Windows natif, #152).
+ * des dossiers de l'hôte, qu'il lit où il tourne (`pathInside`, #152).
  */
 function accountEnvInside(accountEnv: Record<string, string>, environment: EnvironmentProvider): Record<string, string> {
   return Object.fromEntries(

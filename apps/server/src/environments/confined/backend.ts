@@ -13,8 +13,6 @@ export interface Launch {
   args: string[]
   cwd?: string
   env: Record<string, string>
-  /** Dans un pseudo-terminal : il garde sa session et son terminal de contrôle. */
-  pty: boolean
 }
 
 /** Pourquoi le confinement natif ne peut pas démarrer ici, et quoi lancer pour y remédier. */
@@ -23,6 +21,7 @@ export interface Unavailable {
   code:
     | 'confinement_platform'
     | 'confinement_bwrap_missing'
+    | 'confinement_bwrap_too_old'
     | 'confinement_userns_blocked'
     | 'confinement_macos_too_old'
     | 'confinement_seatbelt_nested'

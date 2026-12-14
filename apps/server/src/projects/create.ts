@@ -117,6 +117,7 @@ export async function insertProject(
     turnCheckpoints: true,
     confinedServices: 'shared',
     autonomousConfined: false,
+    agentSecrets: [],
     podMemoryLimit: null,
     // L'hôte non confiné, comme avant la notion : changer d'environnement est un choix.
     // Dans un cluster, le pod du projet : rien n'y tourne dans celui de Solera (#408).

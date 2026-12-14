@@ -1,15 +1,16 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, rm } from 'node:fs/promises'
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, posix } from 'node:path'
-import { spawn as spawnPty, type IPty } from 'node-pty'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
+import { childProcess, type Process, type PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs } from './backend.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, isWithin, realPathOf } from './paths.js'
+import { releasePlaceholders } from './placeholders.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
 
@@ -24,8 +25,9 @@ interface Tracked {
  * l'écriture limitée aux dossiers de travail, un home et un tmp privés, aucun
  * identifiant de l'hôte, le réseau ouvert.
  *
- * Une instance par propriétaire : le runner d'une session, un terminal. Chaque lancement
- * est un bac à sable neuf, qui partage le home et le tmp privés des autres lancements de
+ * Une instance par session : son runner, et les commandes que son agent lance (D11).
+ * Jamais de pseudo-terminal : un bac à sable n'en a pas besoin. Chaque lancement est un
+ * bac à sable neuf, qui partage le home et le tmp privés des autres lancements de
  * la même instance. `close` tue tout ce qu'elle a lancé et efface ses dossiers privés :
  * c'est la fin de la session.
  */
@@ -42,8 +44,8 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     private readonly host: { env: NodeJS.ProcessEnv; home: string } = { env: process.env, home: homedir() },
   ) {}
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
-    const wrapped = this.wrap(request, false)
+  spawn(request: SpawnRequest): Process {
+    const wrapped = this.wrap(request)
     const child = spawnProcess(wrapped.command, wrapped.args, {
       cwd: request.cwd,
       env: wrapped.env,
@@ -52,32 +54,16 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       detached: wrapped.detached,
     })
     this.track(child.pid, wrapped.detached, () => child.kill('SIGKILL'), (done) => child.once('exit', done))
-    return child
+    return childProcess(child)
   }
 
-  spawnPty(request: PtyRequest): IPty {
-    const wrapped = this.wrap(request, true)
-    const pty = spawnPty(wrapped.command, wrapped.args, {
-      name: request.name,
-      cols: request.cols,
-      rows: request.rows,
-      cwd: request.cwd,
-      env: wrapped.env,
-    })
-    // Un pseudo-terminal est chef de son groupe : seatbelt tue le groupe, bwrap n'a qu'à
-    // tuer son processus extérieur.
-    this.track(pty.pid, this.backend.name === 'seatbelt', () => pty.kill('SIGKILL'), (done) => pty.onExit(done))
-    const signal = request.signal
-    if (signal) {
-      const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
-    }
-    return pty
+  /** Les terminaux ne sont jamais confinés (D11), et une commande d'agent passe par `spawn`. */
+  spawnPty(_request: PtyRequest): PtyProcess {
+    throw new Error('A confined environment never runs a pseudo-terminal.')
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
-    const wrapped = this.wrap(request, false)
+    const wrapped = this.wrap(request)
     return new Promise((resolve, reject) => {
       const child = execFile(
         wrapped.command,
@@ -148,14 +134,13 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   }
 
   async close(): Promise<void> {
+    if (this.closed) return
     this.closed = true
     for (const tracked of this.live) tracked.kill()
     this.live.clear()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
-    for (const plan of this.plans.values()) {
-      for (const placeholder of plan.placeholders) await removeEmptyFile(placeholder)
-    }
+    for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
   }
 
   /** Le moteur du bac à sable, pour Services. */
@@ -192,7 +177,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return plan
   }
 
-  private wrap(request: SpawnRequest, pty: boolean) {
+  private wrap(request: SpawnRequest) {
     if (this.closed) throw new Error('This confined environment is closed.')
     const dirs = this.privateDirs()
     const requestedPath = request.env?.PATH ?? this.host.env.PATH ?? ''
@@ -211,7 +196,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     // Par son chemin réel : un lien comme `agents/bin/claude` vit dans un dossier que le
     // bac à sable ne montre pas, seule sa cible y est.
     const command = (request.command.startsWith('/') && realPathOf(request.command)) || request.command
-    const launch: Launch = { command, args: request.args, cwd: request.cwd, env, pty }
+    const launch: Launch = { command, args: request.args, cwd: request.cwd, env }
     return { ...this.backend.wrap(plan, dirs, launch, extraReadable), env }
   }
 
@@ -306,15 +291,5 @@ export function alive(pid: number): boolean {
     return true
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Retire un `.git` posé par le confinement, s'il est resté le fichier vide qu'on a posé. */
-export async function removeEmptyFile(path: string): Promise<void> {
-  try {
-    const stats = await lstat(path)
-    if (stats.isFile() && stats.size === 0) await rm(path)
-  } catch {
-    // Déjà parti.
   }
 }

@@ -1,7 +1,6 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { IPty } from 'node-pty'
 import { environmentKey, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { HttpError } from '../http/errors.js'
+import type { Process, PtyProcess } from './process.js'
 
 /**
  * Le fournisseur d'un environnement d'exécution : la seule porte par laquelle Solera
@@ -12,6 +11,10 @@ import { HttpError } from '../http/errors.js'
  * Le serveur et l'interface restent sur l'hôte ; seul ce qui passe par ici change de
  * monde quand l'environnement change.
  *
+ * Ce qu'il lance se lit par les types `Process` et `PtyProcess` de Solera, et non par
+ * `ChildProcess` ou `IPty` : un processus d'un pod ou d'un hôte distant n'a pas à
+ * imiter un objet de Node (D4).
+ *
  * Un appelant ne transforme jamais lui-même une commande pour la lancer (lanceur `.cmd`
  * de Windows, `docker exec`, bwrap) : c'est le travail du fournisseur, et c'est ce qui
  * permet à un même runner de tourner sur l'hôte comme dans un conteneur.
@@ -19,9 +22,9 @@ import { HttpError } from '../http/errors.js'
 export interface EnvironmentProvider {
   readonly environment: ExecutionEnvironment
   /** Un processus aux trois flux branchés : le CLI d'un agent, une commande de connexion. */
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams
+  spawn(request: SpawnRequest): Process
   /** Un processus dans un pseudo-terminal : un shell, une action de projet, une connexion interactive. */
-  spawnPty(request: PtyRequest): IPty
+  spawnPty(request: PtyRequest): PtyProcess
   /**
    * Joue une commande jusqu'au bout et rend ses sorties, même sur un code non nul : une
    * sonde de version ou d'état. Ne rejette que si la commande n'a pas pu tourner

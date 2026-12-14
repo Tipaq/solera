@@ -68,9 +68,41 @@ run in Solera's container: keep that for a trial, not for production.
 API (update check), the agent APIs and the browsers' Web Push endpoints. A strict
 NetworkPolicy will break CLI installation.
 
-**Solera does not do TLS.** Terminate it at the ingress. The server runs with
-`trustProxy`, so it trusts `X-Forwarded-*` headers: do not expose the Service
-directly.
+**Solera does not do TLS.** Terminate it at the ingress. Solera trusts the
+`X-Forwarded-*` headers only from known proxies, set by the `trustedProxies`
+value (the `SOLERA_TRUSTED_PROXIES` variable). The chart's default,
+`loopback,10.42.0.0/16`, trusts k3s's pod CIDR, where the ingress controller's
+pods live, so the client's real address reaches the login rate limit. Set your
+cluster's pod CIDR if it differs, or a hop count (`"1"`):
+
+```yaml
+trustedProxies: "loopback,10.244.0.0/16"
+```
+
+Every pod shares that CIDR: one reaching the Service directly could write its own
+`X-Forwarded-For` and dodge the login limit. Solera therefore listens on a second
+port for the agents (`service.agentPort`, 7518, the `SOLERA_AGENT_PORT` variable):
+it serves the MCP server only and drops the proxy headers. The project and session
+pods reach Solera there, never on the UI port. `networkPolicy.enabled` admits on
+the UI port only the ingress (`networkPolicy.ingressFrom`, k3s's Traefik by
+default) and, with `environments.enabled`, on the agents port only the pods of
+`environments.namespace`. It leaves egress alone. Your CNI must enforce
+NetworkPolicies (k3s's does):
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: tailscale
+```
+
+Do not route the ingress to the agents port: it does not serve the UI.
+
+If the ingress controller runs with `hostNetwork` behind an external load
+balancer, check that the balancer's address is trusted too, or the login limit
+counts every client as one.
 
 **Back up `<data>/secret.key` along with the database.** That AES-256-GCM key
 encrypts stored secrets and git credentials; losing it makes them unreadable even
@@ -98,6 +130,7 @@ with an intact database. The PVCs the chart creates carry
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
+| `networkPolicy.enabled` | `false` | Solera's port reserved to the ingress and the environment pods |
 
 Behind an ingress, set `publicUrl` in `config`: without it, absolute links are
 derived from the `Host` header.
@@ -181,7 +214,7 @@ To bring sessions, cards, memory and repositories over from another machine, see
 helm upgrade solera ./deploy/helm/solera --reset-then-reuse-values --set image.tag=0.22.0
 ```
 
-### From chart 0.8
+### From chart 0.10
 
 With `environments.enabled`, sessions no longer run in Solera's container (#408). On
 the first start, projects and sessions on the machine toolchain move to the dev

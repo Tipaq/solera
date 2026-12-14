@@ -9,6 +9,7 @@ import {
   MACHINE_WORKSPACE_ENVIRONMENT,
   type ConfinedServices,
   type EngineGuarantees,
+  type EngineResolutionDto,
   type ExecutionEnvironment,
   type IsolationProfile,
   type Toolchain,
@@ -16,7 +17,6 @@ import {
 import { ConfinedEnvironment } from './confined/confined.js'
 import { nativeConfinement, type NativeConfinement } from './confined/native.js'
 import type { ConfinementScope } from './confined/plan.js'
-import { terminalScope } from './confined/scope.js'
 import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { ALL_ENGINE_MODULES, confinementRefusal, currentOs, type Engine, type EngineId, type PlatformFacts, type Refusal, type ResolverOs } from './engines.js'
@@ -43,6 +43,16 @@ export function environmentColumns(environment: ExecutionEnvironment): Environme
 /** Ce qu'une conversation garde du moteur qui l'a lancée (D3). */
 export function engineColumns(engine: Engine): { engineId: EngineId; engineVersion: number; engineGuarantees: EngineGuarantees } {
   return { engineId: engine.id, engineVersion: engine.version, engineGuarantees: engine.guarantees }
+}
+
+/** Le moteur qu'une conversation garde, tel que l'API le rend ; null avant le premier passage par le résolveur. */
+export function engineOf(row: {
+  engineId: string | null
+  engineVersion: number | null
+  engineGuarantees: EngineGuarantees | null
+}): EngineResolutionDto | null {
+  if (row.engineId === null || row.engineVersion === null || row.engineGuarantees === null) return null
+  return { id: row.engineId, version: row.engineVersion, guarantees: row.engineGuarantees }
 }
 
 /** Une conversation pas encore passée par le résolveur. */
@@ -220,7 +230,11 @@ export class Environments {
    * Lève, avec la raison, quand il ne peut pas servir.
    */
   async prepare(environment: ExecutionEnvironment, projectId: string | null, need: ContainerNeed): Promise<void> {
-    const engine = this.resolve(environment, projectId, need.agent ?? null)
+    // Sans lire la sonde : seul compte ici que le moteur se prépare, et le confinement natif
+    // n'a rien à préparer. `assertNativeConfinement` la joue avant `provider`.
+    const resolution = this.resolution(environment, this.platform(projectId, false), need.agent ?? null)
+    if ('refusal' in resolution) throw refused(environment, resolution.refusal)
+    const engine = resolution.engine
     if (!engine.prepares) return
     const project = this.containerProjectFor(projectId)
     const containers = this.containers
@@ -248,15 +262,15 @@ export class Environments {
    * Le fournisseur d'un environnement. Lève si ce serveur ne sait pas y lancer.
    * L'hôte confiné par bwrap ou Seatbelt demande d'avoir passé `assertNativeConfinement`.
    *
-   * Un environnement confiné demande sa portée (`scope`) : ce que la session ou le
-   * terminal doit voir de l'hôte. Son fournisseur est à lui seul, et le propriétaire le
-   * ferme à sa fin : c'est ce qui tue ses processus et efface son home privé.
+   * Un environnement confiné demande sa portée (`scope`) : ce que la session doit voir
+   * de l'hôte. Son fournisseur est à elle seule, et elle le ferme à sa fin : c'est ce
+   * qui tue ses processus et efface son home privé.
    */
   provider(
     environment: ExecutionEnvironment,
     scope?: ConfinementScope,
     projectId?: string | null,
-    /** Le CLI qu'un pod confiné apporte à son ouverture (#312) ; absent pour un terminal. */
+    /** Le CLI qu'un pod confiné apporte à son ouverture (#312). */
     agent?: ContainerNeed['agent'],
   ): EnvironmentProvider {
     return this.launch(environment, scope, projectId, agent).provider
@@ -343,22 +357,15 @@ export class Environments {
   }
 
   /**
-   * Où ouvrir un terminal : dans l'environnement de la session qui l'ouvre, et hors
-   * session dans celui du projet. Confiné, il n'écrit que dans son dossier, et le
-   * gestionnaire de terminaux ferme son fournisseur quand il se termine. Dans un dev
-   * container confiné, il a son propre conteneur, démarré ici.
+   * Où ouvrir le terminal de l'utilisateur, ou y jouer la commande qu'il lance : dans la
+   * chaîne d'outils de la session qui l'ouvre, et hors session dans celle du projet,
+   * jamais confiné (D11). Le dev container du projet démarre au premier terminal qui en
+   * a besoin. Le fournisseur n'est pas à lui : rien à fermer à sa fin.
    */
-  async forTerminal(projectId: string, conversationId: string | null, cwd: string): Promise<EnvironmentProvider> {
+  async userTerminal(projectId: string, conversationId: string | null, cwd: string): Promise<EnvironmentProvider> {
     const environment = this.terminalEnvironment(projectId, conversationId)
-    await this.assertNativeConfinement(environment, projectId)
-    const provider = this.provider(environment, isConfined(environment) ? terminalScope(cwd) : undefined, projectId)
-    try {
-      await provider.open?.()
-    } catch (err) {
-      await provider.close().catch(() => undefined)
-      throw unavailable(environment, err)
-    }
-    return provider
+    await this.prepare(environment, projectId, { cwd })
+    return this.provider(environment, undefined, projectId)
   }
 
   /**
@@ -386,9 +393,15 @@ export class Environments {
     )
   }
 
-  /** L'environnement d'un terminal, à préparer avant `forTerminal`. */
+  /** L'environnement du terminal de l'utilisateur : la chaîne d'outils de la session, sans confinement (D11). */
   terminalEnvironment(projectId: string, conversationId: string | null): ExecutionEnvironment {
-    return conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+    const { toolchain } = conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+    return { toolchain, profile: 'open' }
+  }
+
+  /** La session, ou hors session le projet, est-elle confinée ? Son terminal le dit (D11). */
+  confinedPlace(projectId: string, conversationId: string | null): boolean {
+    return isConfined(conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId))
   }
 
   /** La mémoire du pod réglée dans le projet (#310) ; null : le défaut du chart. */
@@ -407,7 +420,7 @@ export class Environments {
 /** Le refus d'un conteneur, dit avec son code ; une autre erreur passe telle quelle. */
 function unavailable(environment: ExecutionEnvironment, err: unknown): unknown {
   if (!(err instanceof ContainerRefusal)) return err
-  return new EnvironmentUnavailableError(environment, err.message, { code: err.code, params: { detail: err.message } })
+  return new EnvironmentUnavailableError(environment, err.message, { code: err.code, params: { detail: err.message, ...err.params } })
 }
 
 /** Un refus du résolveur, dit avec son code. */

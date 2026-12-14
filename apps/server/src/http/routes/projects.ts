@@ -57,6 +57,7 @@ import { SkillLibrary } from '../../skill-library/store.js'
 import { assertFreeDestination, assertUsableWorkspace, createProject, insertProject } from '../../projects/create.js'
 import { assertDesignSystemDir } from '../../design-system/path.js'
 import { Environments, environmentColumns, environmentOf } from '../../environments/environments.js'
+import { isReservedVariable } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
 import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
@@ -329,6 +330,17 @@ export function registerProjectRoutes(
       }
       patch.autonomousConfined = body.autonomousConfined
     }
+    if (body.agentSecrets !== undefined) {
+      // Les variables du serveur sont les secrets de l'instance : seul un admin choisit
+      // celles qu'un agent voit.
+      if (!user.isAdmin) throw forbidden('agent_secrets_admin_only', 'Only an administrator can choose the secrets agents see.')
+      const reserved = body.agentSecrets.find(isReservedVariable)
+      if (reserved) {
+        throw new HttpError(400, 'agent_secret_reserved', '{name} is set by Solera or leads to the host: it cannot be shared with agents.', { name: reserved })
+      }
+      // Vaut au prochain lancement du CLI : un runner déjà lancé garde son environnement.
+      patch.agentSecrets = [...new Set(body.agentSecrets)].sort()
+    }
     if (body.podMemoryLimit !== undefined) {
       const pods = environments.pods
       if (!pods) throw new HttpError(409, 'pod_memory_outside_cluster', 'This server does not run in Kubernetes: a project has no pod memory to set.')
@@ -366,6 +378,7 @@ export function registerProjectRoutes(
       choices: environments.choices(id),
       suggested,
       autonomousConfined: project.autonomousConfined,
+      agentSecrets: project.agentSecrets,
       podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
     }
   })

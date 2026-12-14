@@ -47,21 +47,10 @@ for its bash, which runs the check scripts of scheduled tasks, written in `sh` s
 Claude Code needs it on Windows too. Terminals open in PowerShell (PowerShell 7 when
 it is installed).
 
-A project can run its sessions in a dev container through Docker Desktop. The
-container sees your folders under `/mnt/<drive>/…` (`C:\Users\me\project` becomes
-`/mnt/c/Users/me/project`), and Solera translates paths both ways. Keep the
-repository and Solera's data folder on the same drive, and off network shares: a
-worktree on another drive than its repository, or a folder on a share, is refused.
-
-To work there, Solera rewrites the git links of the project's worktrees as relative
-paths. Inside the container, git may still take such a worktree for a stale one
-(`git worktree list` says *prunable*): git before 2.48 does not read a relative link
-back from the repository, and when the host's git is older than 2.48 Solera leaves
-that link as a `C:/…` path, which leads nowhere in the container. A `git worktree
-prune` or a `git gc` would then detach the worktree from the repository. Solera
-therefore locks these worktrees (`git worktree lock`, with a reason that starts with
-`Solera:`), and lifts its lock when it removes one. To remove such a worktree by
-hand, run `git worktree unlock <path>` first.
+A server running natively on Windows does not start dev containers: Windows paths
+do not mount as they are in a Linux container, binds on `C:\` are slow and file
+watching is unreliable. Run Solera inside WSL2 for dev containers and confined
+sessions ([Windows](windows.md)); Docker Desktop already needs WSL2.
 
 To keep Solera running when your computer is off, or to reach it from your phone, use
 the server edition under WSL2 instead ([Windows](windows.md)).

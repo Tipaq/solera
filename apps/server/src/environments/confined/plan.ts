@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs'
 import { gitMounts } from './git.js'
 import { hostToolchain, isWithin, outermost, realPathOf, type HostToolchain } from './paths.js'
+import { runLaterMounts } from './run-later.js'
 
 /**
- * Ce qu'une session ou un terminal confiné doit voir de l'hôte, au-delà de la chaîne
+ * Ce qu'une session confinée doit voir de l'hôte, au-delà de la chaîne
  * d'outils : ce que l'appelant sait et que le fournisseur ne peut pas deviner.
  */
 export interface ConfinementScope {
@@ -32,11 +33,14 @@ export interface ConfinementPlan {
   readable: string[]
   /** Inscriptibles : dossiers de travail, dossiers communs de git, ceux de l'appelant. */
   writable: string[]
-  /** En lecture seule même dans un dossier inscriptible : ce qui redirige git. */
+  /**
+   * En lecture seule même dans un dossier inscriptible : ce qui redirige git, et ce que
+   * l'hôte exécutera plus tard (voir `runLaterMounts`).
+   */
   protected: string[]
   homeLinks: ConfinementScope['homeLinks']
   env: Record<string, string>
-  /** Les `.git` vides posés pour ce confinement, à retirer à sa fermeture. */
+  /** Les emplacements vides tenus par ce confinement, à relâcher à sa fermeture. */
   placeholders: string[]
 }
 
@@ -52,10 +56,11 @@ export function confinementPlan({ scope, path, home, coveredRoots, deniedRoots }
   const real = (paths: string[]) => paths.flatMap((p) => realPathOf(p) ?? [])
   const workspaces = real(scope.workspaces)
   const git = workspaces.map(gitMounts)
+  const runLater = workspaces.map(runLaterMounts)
   const writable = outermost([...workspaces, ...git.flatMap((g) => g.writable), ...real(scope.writable)])
   // Un fichier de contrôle hors de tout dossier inscriptible n'a pas besoin d'être
   // protégé, et le monter rendrait lisible ce qui ne devait pas l'être.
-  const protectedPaths = [...new Set(git.flatMap((g) => g.protected))].filter(
+  const protectedPaths = [...new Set([...git, ...runLater].flatMap((m) => m.protected))].filter(
     (p) => existsSync(p) && writable.some((root) => isWithin(p, root)),
   )
   return {
@@ -67,7 +72,7 @@ export function confinementPlan({ scope, path, home, coveredRoots, deniedRoots }
     protected: protectedPaths,
     homeLinks: scope.homeLinks,
     env: scope.env,
-    placeholders: git.flatMap((g) => (g.placeholder ? [g.placeholder] : [])),
+    placeholders: [...git.flatMap((g) => (g.placeholder ? [g.placeholder] : [])), ...runLater.flatMap((r) => r.placeholders)],
   }
 }
 
@@ -118,6 +123,50 @@ const HOST_BINDINGS = new Set([
   'DOCKER_HOST',
   'CLAUDE_CONFIG_DIR',
 ])
+
+/**
+ * Les variables que Solera pose lui-même à un processus confiné, ou que le système lit
+ * pour se charger : un secret du même nom remplacerait le compte de la session ou le home
+ * du conteneur par la valeur du serveur.
+ */
+const SOLERA_VARIABLES = new Set([
+  'HOME',
+  'PATH',
+  'TMPDIR',
+  'SHELL',
+  'USER',
+  'LOGNAME',
+  'PWD',
+  'NODE_OPTIONS',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_BASE_URL',
+  'CODEX_HOME',
+  'GROK_HOME',
+])
+const SOLERA_PREFIXES = ['SOLERA_', 'CLAUDE_', 'GIT_', 'LD_', 'DYLD_', 'LC_']
+
+/**
+ * Une variable que la liste des secrets d'un projet ne peut pas ouvrir : elle mène à
+ * l'hôte (`HOST_BINDINGS`), ou Solera la pose lui-même.
+ */
+export function isReservedVariable(name: string): boolean {
+  return HOST_BINDINGS.has(name) || SOLERA_VARIABLES.has(name) || SOLERA_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
+
+/**
+ * Les secrets qu'un projet laisse voir à ses sessions confinées (#403) : les variables de
+ * l'hôte nommées dans sa liste, vide par défaut. Une variable absente de l'hôte ne passe
+ * pas, ni une réservée, même nommée. Posées dans `ConfinementScope.env`, elles passent le
+ * nettoyage d'environnement de chaque moteur confiné.
+ */
+export function agentSecrets(names: readonly string[], host: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const name of names) {
+    const value = host[name]
+    if (value !== undefined && !isReservedVariable(name)) env[name] = value
+  }
+  return env
+}
 
 /** Sans les variables qui mènent à l'hôte : ce qu'un pod confiné reçoit de Solera (#312). */
 export function withoutHostBindings(env: Record<string, string>): Record<string, string> {

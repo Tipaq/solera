@@ -76,7 +76,7 @@ export interface RunnerContext {
   prototypesDir: string | null
   /**
    * Où le CLI de Claude range les transcripts de la session, vu de l'hôte : pas
-   * forcément sous le `CLAUDE_CONFIG_DIR` du serveur ni au nom du cwd de l'hôte (#154).
+   * forcément sous le `CLAUDE_CONFIG_DIR` du serveur (#154).
    * Absent : ceux de l'hôte.
    */
   transcripts?: TranscriptHome

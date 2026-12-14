@@ -1,19 +1,16 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
-import type { IPty } from 'node-pty'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
-import { removeEmptyFile } from '../confined/confined.js'
+import { releasePlaceholders } from '../confined/placeholders.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
+import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
-import { ContainerRefusal } from './refusal.js'
 import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
-import { containerPathOf, hostPathOf } from './paths.js'
 
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
 export interface EphemeralSpec {
   projectId: string
-  /** Ce que la session ou le terminal voit de l'hôte : ses seuls dossiers. */
+  /** Ce que la session voit de l'hôte : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, à son chemin de l'hôte : le `workspaceFolder` du conteneur. */
   cwd: string
@@ -46,8 +43,8 @@ export interface EphemeralLauncher {
  * identifiants de la session. `close` le supprime, avec la copie de ses services
  * docker-compose s'il en a une.
  *
- * Une instance par propriétaire, comme le bac à sable natif : le runner d'une session,
- * un terminal. `open` le démarre ; rien ne s'y lance avant.
+ * Une instance par session, comme le bac à sable natif : son runner, et les commandes
+ * que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
  */
 export class EphemeralContainer implements EnvironmentProvider {
   readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT
@@ -74,11 +71,11 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.opening
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     return this.ready().spawn(request)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     return this.ready().spawnPty(request)
   }
 
@@ -90,13 +87,13 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.inner?.resolveBinary(binary) ?? null
   }
 
-  /** Ses dossiers sont montés au chemin que `containerPathOf` leur donne (#151). */
+  /** Ses dossiers sont montés au même chemin que sur l'hôte. */
   pathInside(hostPath: string): string {
-    return containerPathOf(hostPath) ?? hostPath
+    return hostPath
   }
 
   pathOutside(insidePath: string): string {
-    return hostPathOf(insidePath) ?? insidePath
+    return insidePath
   }
 
   urlOfHost(url: string): string {
@@ -142,7 +139,7 @@ export class EphemeralContainer implements EnvironmentProvider {
     this.started = null
     this.inner = null
     if (started) await this.launcher.remove(started)
-    for (const placeholder of this.spec.plan.placeholders) await removeEmptyFile(placeholder)
+    await releasePlaceholders(this.spec.plan.placeholders)
   }
 
   /** Le conteneur, puis ceux de la copie de ses services : Services y somme la consommation. */
@@ -181,34 +178,25 @@ function bindMount(source: string, target: string, readonly = false): string {
 }
 
 /**
- * Les montages du conteneur, chacun au chemin que `containerPathOf` lui donne : le même
- * que sur l'hôte, `/mnt/c/…` sous Windows natif (#151). Le dossier de travail devient le
- * `workspaceMount` : la racine inscriptible qui le contient.
+ * Les montages du conteneur, chacun au même chemin que sur l'hôte. Le dossier de travail
+ * devient le `workspaceMount` : la racine inscriptible qui le contient.
  */
 export function ephemeralMounts(
   plan: ConfinementPlan,
   cwd: string,
   agents: { source: string; target: string },
-  platform: NodeJS.Platform = process.platform,
 ): { workspaceMount: string; mounts: string[]; sources: string[] } {
   const workspace = plan.writable.find((root) => isWithin(cwd, root)) ?? cwd
-  const at = (path: string) => {
-    const target = containerPathOf(path, platform)
-    if (target === null) {
-      throw new ContainerRefusal('devcontainer_paths', `${path} is on a network share, which Solera cannot mount in a Linux container: move it to a local drive.`)
-    }
-    return target
-  }
   const mounts = [
-    ...plan.writable.filter((root) => root !== workspace).map((root) => bindMount(root, at(root))),
-    ...plan.readable.map((path) => bindMount(path, at(path), true)),
+    ...plan.writable.filter((root) => root !== workspace).map((root) => bindMount(root, root)),
+    ...plan.readable.map((path) => bindMount(path, path, true)),
     // Docker monte les plus profonds après leurs parents : ceux-ci passent en lecture
     // seule dans un dossier inscriptible.
-    ...plan.protected.map((path) => bindMount(path, at(path), true)),
+    ...plan.protected.map((path) => bindMount(path, path, true)),
     bindMount(agents.source, agents.target, true),
   ]
   return {
-    workspaceMount: bindMount(workspace, at(workspace)),
+    workspaceMount: bindMount(workspace, workspace),
     mounts,
     sources: [workspace, ...plan.writable, ...plan.readable, ...plan.protected, agents.source],
   }

@@ -163,10 +163,10 @@ test("l'environnement d'un lancement se relit tel quel par un shell, apostrophes
 
 /** Un `exec` joué d'avance : ce qu'il reçoit est noté, il sort avec le code donné. */
 function fakeApi(answer: (options: ExecOptions, stdin: string) => { stdout?: string; code: number }) {
-  const calls: { options: ExecOptions; stdin: string }[] = []
+  const calls: { options: ExecOptions; stdin: string; sizes: [number, number][] }[] = []
   const api = {
     exec(options: ExecOptions): ExecStream {
-      const call = { options, stdin: '' }
+      const call = { options, stdin: '', sizes: [] as [number, number][] }
       calls.push(call)
       const outs: ((data: Buffer) => void)[] = []
       const exits: ((code: number | null, error: Error | null) => void)[] = []
@@ -188,7 +188,7 @@ function fakeApi(answer: (options: ExecOptions, stdin: string) => { stdout?: str
           call.stdin += String(data)
         },
         end: finish,
-        resize: () => undefined,
+        resize: (cols: number, rows: number) => void call.sizes.push([cols, rows]),
         close: () => undefined,
       }
     },
@@ -232,8 +232,7 @@ test("un lancement dépose son environnement dans le pod, puis lance la commande
 test("un terminal vide devient le shell de connexion du pod, et Solera s'y joint par son Service", () => {
   const { api, calls } = fakeApi(() => ({ code: 0 }))
   const environment = new PodEnvironment(POD, api)
-  const pty = environment.spawnPty({ command: '/bin/zsh', args: [], name: 'xterm-256color', cols: 80, rows: 24 })
-  assert.equal(pty.cols, 80)
+  environment.spawnPty({ command: '/bin/zsh', args: [], name: 'xterm-256color', cols: 80, rows: 24 })
   assert.equal(environment.urlOfHost('http://127.0.0.1:7517/mcp?x=1'), 'http://solera.solera.svc:7517/mcp?x=1')
   assert.equal(environment.urlOfHost('https://example.com/a'), 'https://example.com/a')
   assert.equal(environment.pathInside(WORKSPACE), WORKSPACE)
@@ -244,6 +243,8 @@ test("un terminal vide devient le shell de connexion du pod, et Solera s'y joint
         const launch = calls[1]
         assert.equal(launch?.options.tty, true)
         assert.deepEqual(launch?.options.command.slice(-2), ['/bin/bash', '-l'])
+        // La taille demandée est celle que l'`exec` reçoit dès son ouverture.
+        assert.deepEqual(launch?.sizes, [[80, 24]])
         resolve()
       })
     })
@@ -288,10 +289,8 @@ test("fermer un terminal tue le shell qui tourne vraiment dans le pod, pas celui
 test("arrêté avant de partir, un lancement n'a pas lieu et son fichier d'environnement est effacé", async () => {
   const { api, calls } = fakeApi(() => ({ code: 0 }))
   const child = new PodEnvironment(POD, api).spawn({ command: 'sleep', args: ['300'], env: { TOKEN: 'secret' } })
-  const closed = new Promise<unknown[]>((resolve) => child.on('close', (...args: unknown[]) => resolve(args)))
-  child.on('error', () => undefined)
   child.kill()
-  assert.deepEqual(await closed, [null, 'SIGTERM'])
+  assert.deepEqual(await child.exit, { code: null, signal: 'SIGTERM' })
   await settle()
   const scripts = calls.map((call) => call.options.command[2])
   assert.ok(!scripts.some((script) => script?.includes('exec "$@"')), 'le lanceur ne doit pas partir')
@@ -305,7 +304,6 @@ test('un exec dont le signal est déjà annulé ne lance rien', async () => {
   assert.equal(calls.length, 0)
 })
 
-/** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
 /** Les réglages des pods d'un serveur de test, ceux que `podSettingsOf` donnerait. */
 const POD_SETTINGS: PodSettings = {
   namespace: 'solera-envs',
@@ -318,6 +316,7 @@ const POD_SETTINGS: PodSettings = {
   defaultImage: null,
 }
 
+/** Un `PodEnvironments` sur un dossier de données jetable, dont l'API répond par `pod` à un GET. */
 function servicePods(data: string, pod: () => PodObject | null = () => null) {
   const calls: string[] = []
   const api = {
