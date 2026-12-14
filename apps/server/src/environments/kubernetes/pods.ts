@@ -22,6 +22,7 @@ import type { ConfinementScope } from '../confined/plan.js'
 import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
+import { CredentialRoutes } from '../confined/egress/routes.js'
 import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
@@ -185,6 +186,8 @@ export class PodEnvironments implements ProjectContainers {
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
+  /** Les passerelles de jetons des pods de session, servies par le port des agents (D12, #737). */
+  readonly credentials: CredentialRoutes
   private trustStore: DevcontainerTrust | null = null
   private managedStore: ManagedDevcontainers | null = null
   /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
@@ -201,6 +204,7 @@ export class PodEnvironments implements ProjectContainers {
     private readonly usersOf: (projectId: string) => string[],
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
+    this.credentials = new CredentialRoutes(settings.soleraUrl)
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
   }
 
@@ -322,12 +326,17 @@ export class PodEnvironments implements ProjectContainers {
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
   ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return new EphemeralPod(this.ephemeralLauncher, {
-      project,
-      agent: agent ?? null,
-      plan: ephemeralPlan(scope),
-      cwd: scope.workspaces[0]!,
-    })
+    return new EphemeralPod(
+      this.ephemeralLauncher,
+      {
+        project,
+        agent: agent ?? null,
+        plan: ephemeralPlan(scope),
+        cwd: scope.workspaces[0]!,
+        masked: scope.masked ?? [],
+      },
+      this.credentials,
+    )
   }
 
   private readonly ephemeralLauncher: EphemeralPodLauncher = {

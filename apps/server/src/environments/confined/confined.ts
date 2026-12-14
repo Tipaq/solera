@@ -6,8 +6,9 @@ import { basename, dirname, join } from 'node:path'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
 import { deferredProcess, type Process, type PtyProcess } from '../process.js'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
+import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SharedAttachment, type SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs } from './backend.js'
+import { MaskedCredentials } from './egress/masking.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, realPathOf } from './paths.js'
 import { releasePlaceholders } from './placeholders.js'
@@ -38,12 +39,15 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   private readonly plans = new Map<string, ConfinementPlan>()
   private readonly live = new Set<Tracked>()
   private closed = false
+  private readonly masked: MaskedCredentials
 
   constructor(
     private readonly backend: Backend,
     private readonly scope: ConfinementScope,
     private readonly host: { env: NodeJS.ProcessEnv; home: string } = { env: process.env, home: homedir() },
-  ) {}
+  ) {
+    this.masked = new MaskedCredentials(scope.masked ?? [])
+  }
 
   spawn(request: SpawnRequest): Process {
     let group = false
@@ -163,6 +167,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     for (const pid of await descendantsOf(roots)) killQuietly(pid)
     for (const tracked of this.live) tracked.kill()
     this.live.clear()
+    await this.masked.close()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
     for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
@@ -213,6 +218,13 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       HOME: dirs.home,
       TMPDIR: dirs.tmp,
     })
+    // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
+    try {
+      await this.masked.apply(env)
+    } catch (err) {
+      const detail = (err as Error).message
+      throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
+    }
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.
     const extraReadable = [request.command, request.args[0] ?? '']

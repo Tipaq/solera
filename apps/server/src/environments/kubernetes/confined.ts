@@ -6,7 +6,9 @@ import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import type { ContainerProject } from '../project-containers.js'
 import type { Process, PtyProcess } from '../process.js'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import type { MaskedCredential } from '../confined/egress/masking.js'
+import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
+import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SpawnRequest } from '../provider.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
 
@@ -95,6 +97,8 @@ export interface EphemeralPodSpec {
   cwd: string
   /** Le CLI de la session, apporté à l'ouverture ; null quand le moteur ne l'a pas noté. */
   agent: { kind: AgentKind; binary: string; version: string } | null
+  /** Les jetons de compte que le pod ne voit pas (D12, #737) : la portée les nomme. */
+  masked?: MaskedCredential[]
 }
 
 /** Qui sait démarrer et supprimer un pod confiné : les pods d'environnement du serveur. */
@@ -114,16 +118,24 @@ export interface EphemeralPodLauncher {
  *
  * Une instance par session, comme le conteneur éphémère de Docker : son runner, et les
  * commandes que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
+ *
+ * Jeton masqué (D12, #737) : le pod ne reçoit que la sentinelle de la session, et l'URL
+ * d'une passerelle servie par le serveur sur le port des agents (`CredentialRoutes`).
+ * Une passerelle qu'on ne peut pas ouvrir refuse le lancement.
  */
 export class EphemeralPod implements EnvironmentProvider {
   private inner: PodEnvironment | null = null
   private opening: Promise<void> | null = null
   private closed = false
+  private readonly masked: RoutedCredentials
 
   constructor(
     private readonly launcher: EphemeralPodLauncher,
     private readonly spec: EphemeralPodSpec,
-  ) {}
+    routes: CredentialRoutes | null = null,
+  ) {
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes)
+  }
 
   get environment(): ExecutionEnvironment {
     return DEVCONTAINER_WORKSPACE_ENVIRONMENT
@@ -142,15 +154,19 @@ export class EphemeralPod implements EnvironmentProvider {
   }
 
   spawn(request: SpawnRequest): Process {
-    return this.ready().spawn(request)
+    return this.ready().spawn(this.masking(request))
   }
 
   spawnPty(request: PtyRequest): PtyProcess {
-    return this.ready().spawnPty(request)
+    return this.ready().spawnPty(this.masking(request))
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
-    return this.ready().exec(request)
+    try {
+      return this.ready().exec(this.masking(request))
+    } catch (err) {
+      return Promise.reject(err as Error)
+    }
   }
 
   resolveBinary(binary: string): string | null {
@@ -201,6 +217,7 @@ export class EphemeralPod implements EnvironmentProvider {
     this.closed = true
     const inner = this.inner
     this.inner = null
+    this.masked.close()
     if (inner) await this.launcher.remove(inner.podName)
     await releasePlaceholders(this.spec.plan.placeholders)
   }
@@ -212,6 +229,19 @@ export class EphemeralPod implements EnvironmentProvider {
 
   get projectId(): string {
     return this.spec.project.id
+  }
+
+  /** La requête, ses jetons masqués remplacés par leur sentinelle. */
+  private masking<T extends { env?: NodeJS.ProcessEnv }>(request: T): T {
+    if (!request.env) return request
+    const env = { ...request.env }
+    try {
+      this.masked.apply(env)
+    } catch (err) {
+      const detail = (err as Error).message
+      throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
+    }
+    return { ...request, env }
   }
 
   private ready(): PodEnvironment {
