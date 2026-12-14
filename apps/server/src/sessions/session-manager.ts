@@ -26,6 +26,7 @@ import {
   type AgentConfig,
   type ConversationMetrics,
   type ConversationStatus,
+  type ExecutionEnvironment,
   type CliRequestKind,
   type SoleraEvent,
   type TaskReplyBody,
@@ -90,10 +91,11 @@ import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
-import type { RunnerHosts } from '../runner-hosts/registry.js'
+import type { RunnerHostSnapshot, RunnerHosts } from '../runner-hosts/registry.js'
 import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments, THREADS_POD_PROJECT } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
@@ -960,6 +962,29 @@ export class SessionManager {
    */
   liveEnvironments(): { conversationId: string; environment: EnvironmentProvider }[] {
     return [...this.runners].map(([conversationId, managed]) => ({ conversationId, environment: managed.environment }))
+  }
+
+  /**
+   * Ce que les métriques comptent des runners vivants (#419) : leur statut, leur
+   * environnement, le pod où ils tournent dans le cluster. Les hôtes de runner, quand il
+   * y en a, avec ce qu'ils portent.
+   */
+  metricsSnapshot(): {
+    runners: { status: ConversationStatus; environment: ExecutionEnvironment; pod: string | null }[]
+    hosts: RunnerHostSnapshot[]
+  } {
+    return {
+      runners: [...this.runners.values()].map((managed) => ({
+        status: managed.status,
+        environment: managed.environment.environment,
+        // Le pod du projet, ou celui d'une session confinée (#408) : les deux se mesurent.
+        pod:
+          managed.environment instanceof PodEnvironment || managed.environment instanceof EphemeralPod
+            ? managed.environment.podName
+            : null,
+      })),
+      hosts: this.runnerHosts?.snapshot() ?? [],
+    }
   }
 
   /**

@@ -19,7 +19,7 @@ import { conversations, openDatabase, runMigrations, runnerHostConversations, ru
 import type { AgentRunner, PermissionDecision, RunnerContext } from '../src/agents/types.js'
 import { hostEnvironment } from '../src/environments/host.js'
 import { HttpError } from '../src/http/errors.js'
-import { RunnerHost, type RunnerFactory } from '../src/runner-host/host.js'
+import { RunnerHost, type RunnerFactory, type RunnerHostOptions } from '../src/runner-host/host.js'
 import { MemorySpool } from '../src/runner-host/spool.js'
 import { detachedLauncher, hostCommand, type RunnerHostBoot } from '../src/runner-hosts/launcher.js'
 import { RunnerHosts } from '../src/runner-hosts/registry.js'
@@ -156,7 +156,18 @@ async function database(): Promise<{ db: Db; dir: string; close(): Promise<void>
   return { db, dir, close }
 }
 
-async function harness(t: TestContext, options: { protocol?: number; lostAfterMs?: number; factory?: RunnerFactory; db?: Db } = {}) {
+async function harness(
+  t: TestContext,
+  options: {
+    protocol?: number
+    lostAfterMs?: number
+    factory?: RunnerFactory
+    db?: Db
+    logRelay?: RunnerHostOptions['logRelay']
+    /** Un serveur d'avant #668 : son `welcome` n'annonce aucune capacité. */
+    noFeatures?: boolean
+  } = {},
+) {
   const app = Fastify()
   await app.register(websocket)
   const runners: FakeRunner[] = []
@@ -174,7 +185,10 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
   const base = options.db ? { db: options.db, close: async () => undefined } : await database()
   const db = base.db
   const flushes: (string | undefined)[] = []
+  const relayed: { level: string; fields: Record<string, unknown>; text: string }[] = []
+  const sent: { t: string }[] = []
   const hosts = new RunnerHosts({
+    relayedLog: (level, fields, text) => void relayed.push({ level, fields, text }),
     db,
     journal: { flush: (conversationId) => void flushes.push(conversationId) },
     connectUrl: () => url,
@@ -193,7 +207,21 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
         retry: { initialMs: 20, maxMs: 50 },
         onExit: (reason) => exits.push(reason),
         log: (line) => logs.push(line),
+        logRelay: options.logRelay ?? { flushMs: 5 },
       })
+      const internals = host as unknown as { send(message: { t: string }): boolean; receive(raw: string): Promise<void> }
+      const send = internals.send.bind(host)
+      internals.send = (message) => {
+        sent.push(message)
+        return send(message)
+      }
+      if (options.noFeatures) {
+        const receive = internals.receive.bind(host)
+        internals.receive = (raw) => {
+          const { features: _features, ...message } = JSON.parse(raw) as { features?: unknown }
+          return receive(JSON.stringify(message))
+        }
+      }
       if (options.protocol !== undefined) {
         // Un hôte d'une autre version : seul son `hello` change.
         const send = (host as unknown as { send(message: { t: string; protocol?: number }): void }).send.bind(host)
@@ -216,7 +244,7 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
     await app.close()
     await base.close()
   })
-  return { app, hosts, runners, hostsStarted, exits, logs, url, db, flushes }
+  return { app, hosts, runners, hostsStarted, exits, logs, url, db, flushes, relayed, sent }
 }
 
 async function until(predicate: () => boolean, what: string, timeoutMs = 2_000) {
@@ -627,4 +655,58 @@ test('sous une unité systemd utilisateur, l’hôte prend son propre scope ; ai
   assert.deepEqual(hostCommand({ ...base, cgroup: unit, invocationId: undefined }), { command: '/usr/bin/node', args: ['main.js'] })
   assert.deepEqual(hostCommand({ ...base, cgroup: '0::/\n', invocationId: 'abc' }), { command: '/usr/bin/node', args: ['main.js'] })
   assert.deepEqual(hostCommand({ ...base, cgroup: '', invocationId: undefined }), { command: '/usr/bin/node', args: ['main.js'] })
+})
+
+test('les lignes de l’hôte et la stderr de ses CLI arrivent dans le journal du serveur, avec leurs champs', async (t) => {
+  const h = await harness(t)
+  const runner = await h.hosts.createRunner('machine', serverContext('conv-1').ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as RunnerHost
+  host.log('bonjour du poste')
+  host.relayStderr('[opencode conv-1] Error: plus de jetons\nsuite de la trace\n')
+  host.relayStderr('[opencode autre] une conversation qu’il ne porte pas\n')
+  host.relayStderr('[codex] warning: lent\n')
+  await until(() => h.relayed.length === 5, 'lignes relayées')
+  const fields = { runnerHost: 'machine', runnerHostVersion: 'test' }
+  assert.deepEqual(
+    h.relayed.map(({ level, fields: { hostTime: _at, ...rest }, text }) => ({ level, rest, text })),
+    [
+      { level: 'info', rest: { ...fields, source: 'host' }, text: 'bonjour du poste' },
+      { level: 'error', rest: { ...fields, source: 'opencode', conversationId: 'conv-1' }, text: 'Error: plus de jetons' },
+      { level: 'info', rest: { ...fields, source: 'opencode', conversationId: 'conv-1' }, text: 'suite de la trace' },
+      { level: 'info', rest: { ...fields, source: 'opencode' }, text: 'une conversation qu’il ne porte pas' },
+      { level: 'warn', rest: { ...fields, source: 'codex' }, text: 'warning: lent' },
+    ],
+  )
+})
+
+test('un serveur qui n’annonce pas les logs ne les reçoit pas, et l’hôte reste connecté', async (t) => {
+  const h = await harness(t, { noFeatures: true })
+  const runner = await h.hosts.createRunner('machine', serverContext('conv-1').ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as RunnerHost
+  host.log('pour personne')
+  host.relayStderr('[codex] rien\n')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(h.sent.filter((message) => message.t === 'log').length, 0)
+  assert.equal(host.connected, true)
+  assert.equal(await runner.suggestedTitle(), 'Titre')
+})
+
+test('coupé du serveur, l’hôte garde un nombre borné de lignes et compte celles qu’il a jetées', async (t) => {
+  const h = await harness(t, { logRelay: { flushMs: 5, capacity: 3 } })
+  const runner = await h.hosts.createRunner('machine', serverContext('conv-1').ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as RunnerHost
+  for (const client of h.app.websocketServer.clients) client.terminate()
+  await until(() => !host.connected, 'coupure vue par l’hôte')
+  for (let i = 1; i <= 5; i++) host.relayStderr(`[codex] ligne ${i}\n`)
+  await until(() => host.connected, 'reconnexion')
+  await until(() => h.relayed.some((entry) => entry.fields.droppedByHost !== undefined), 'pertes signalées')
+  const texts = h.relayed.map((entry) => entry.text)
+  // « connexion perdue » est jetée la première, puis les deux plus anciennes lignes.
+  assert.deepEqual(texts.filter((text) => text.startsWith('ligne')), ['ligne 3', 'ligne 4', 'ligne 5'])
+  const warning = h.relayed.find((entry) => entry.fields.droppedByHost !== undefined)
+  assert.equal(warning?.level, 'warn')
+  assert.equal(warning?.fields.droppedByHost, 3)
 })

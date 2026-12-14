@@ -11,6 +11,10 @@ port = 7517
 # proxy sur la même machine (nginx, Tailscale Serve) ; ajoute l'adresse de ton proxy
 # s'il tourne ailleurs. Variable d'environnement : SOLERA_TRUSTED_PROXIES.
 trusted_proxies = ["loopback"]
+# Port des métriques Prometheus (GET /metrics), à part de celui de l'interface et
+# sans authentification : à n'ouvrir qu'au collecteur. 0 = pas de métriques.
+# Variable d'environnement : SOLERA_METRICS_PORT.
+metrics_port = 0
 
 [limits]
 # Pas de nombre de sessions à régler : Solera en accepte une de plus tant que la

@@ -1,5 +1,6 @@
 import {
   RUNNER_CLOSE,
+  RUNNER_FEATURES,
   RUNNER_PROTOCOL_VERSION,
   runnerServerMessageSchema,
   type AgentKind,
@@ -13,6 +14,7 @@ import type { EnvironmentProvider } from '../environments/provider.js'
 import { HttpError } from '../http/errors.js'
 import { errorMessage } from '../text.js'
 import { HostedContext } from './context.js'
+import { LogRelay, parseStderr, type LogLevel, type LogRelayOptions } from './log-relay.js'
 import type { Spool } from './spool.js'
 
 export type RunnerFactory = (kind: AgentKind, ctx: RunnerContext) => AgentRunner | Promise<AgentRunner>
@@ -26,8 +28,13 @@ export interface RunnerHostOptions {
   environment: EnvironmentProvider
   createRunner: RunnerFactory
   spool: Spool
-  /** Où dire ce qui se passe : la sortie de l'hôte va dans un fichier de log. */
-  log?: (line: string) => void
+  /**
+   * Où dire ce qui se passe : la sortie de l'hôte va dans un fichier de log. Ce qui
+   * passe par `log` part aussi au serveur (#668).
+   */
+  log?: (line: string, level: LogLevel) => void
+  /** Les bornes du relais des logs au serveur ; un test les resserre. */
+  logRelay?: Omit<LogRelayOptions, 'send'>
   /** Délais de reconnexion, croissants puis plafonnés. */
   retry?: { initialMs: number; maxMs: number }
   /** Appelé quand l'hôte n'a plus rien à faire : refus définitif du serveur. */
@@ -77,7 +84,10 @@ export class RunnerHost {
   private orphanSince: number | null
   private orphanTimer: NodeJS.Timeout | null = null
 
+  private readonly relay: LogRelay
+
   constructor(private readonly options: RunnerHostOptions) {
+    this.relay = new LogRelay({ ...options.logRelay, send: (lines, dropped) => this.send({ t: 'log', lines, dropped }) })
     this.retryMs = options.retry?.initialMs ?? 500
     this.orphanSince = this.now()
     if (options.orphanMs !== undefined) {
@@ -146,6 +156,9 @@ export class RunnerHost {
     if (this.retryTimer) clearTimeout(this.retryTimer)
     if (this.orphanTimer) clearInterval(this.orphanTimer)
     await Promise.all([...this.runners.keys()].map((id) => this.stopRunner(id)))
+    // Les dernières lignes, dont celles de l'arrêt, avant de couper.
+    this.relay.flush()
+    this.relay.close()
     this.socket?.close(1000, reason)
   }
 
@@ -154,10 +167,11 @@ export class RunnerHost {
     this.socket = null
     if (this.welcomed) this.orphanSince = this.now()
     this.welcomed = false
+    this.relay.setOpen(false)
     if (this.closed) return
     if (code === RUNNER_CLOSE.unauthorized || code === RUNNER_CLOSE.unsupportedProtocol || code === RUNNER_CLOSE.replaced) {
       // Réessayer ne changerait rien : le serveur ne veut pas de cet hôte.
-      this.log(`refusé par le serveur (${code}) : ${reason}`)
+      this.log(`refusé par le serveur (${code}) : ${reason}`, 'warn')
       void this.close(reason).then(() => this.options.onExit?.(reason))
       return
     }
@@ -176,7 +190,7 @@ export class RunnerHost {
     } catch (err) {
       // Le serveur est de confiance pour l'hôte ; un message illisible dit une version
       // qui ne se comprend pas, mieux vaut le voir dans le log que le deviner.
-      this.log(`message du serveur illisible : ${errorMessage(err)}`)
+      this.log(`message du serveur illisible : ${errorMessage(err)}`, 'warn')
       return
     }
     switch (message.t) {
@@ -193,6 +207,8 @@ export class RunnerHost {
           hosted.applied = ''
           this.reportApplied(conversationId)
         }
+        // Un serveur plus ancien couperait la connexion sur un message `log` (#668).
+        this.relay.setOpen(message.features?.includes(RUNNER_FEATURES.log) ?? false)
         return
       }
       case 'ack':
@@ -296,7 +312,7 @@ export class RunnerHost {
     const hosted = this.runners.get(conversationId)
     if (!hosted) return
     this.runners.delete(conversationId)
-    await hosted.runner.stop().catch((err: unknown) => this.log(`arrêt de ${conversationId} : ${errorMessage(err)}`))
+    await hosted.runner.stop().catch((err: unknown) => this.log(`arrêt de ${conversationId} : ${errorMessage(err)}`, 'warn'))
   }
 
   /** Envoie `appliedConfig` quand il a changé : le serveur n'a pas d'autre moyen de le lire. */
@@ -320,15 +336,35 @@ export class RunnerHost {
     if (event.kind === 'config') queueMicrotask(() => this.reportApplied(conversationId))
   }
 
-  private send(message: RunnerHostMessage): void {
+  /** Faux si la connexion n'est pas ouverte : le message n'est pas parti. */
+  private send(message: RunnerHostMessage): boolean {
     const socket = this.socket
-    if (!socket || socket.readyState !== socket.OPEN) return
+    if (!socket || socket.readyState !== socket.OPEN) return false
     socket.send(JSON.stringify(message))
+    return true
   }
 
-  private log(line: string): void {
-    this.options.log?.(line)
+  /** Une ligne de l'hôte : dans son fichier de log, et au serveur. */
+  log(line: string, level: LogLevel = 'info'): void {
+    this.options.log?.(line, level)
+    this.relay.push(level, 'host', line)
   }
+
+  /**
+   * Une écriture sur la stderr de l'hôte, où les runners relaient celle de leurs CLI :
+   * déjà dans le fichier de log, elle part aussi au serveur.
+   */
+  relayStderr(text: string): void {
+    const { source, conversationId, lines } = parseStderr(text)
+    for (const line of lines) this.relay.push(stderrLevel(line), source, line, conversationId)
+  }
+}
+
+/** Les CLI n'ont pas de niveau sur stderr : deviné aux mots, pour filtrer dans le journal. */
+function stderrLevel(line: string): LogLevel {
+  if (/\b(error|erreur|fatal|panic|exception)\b/i.test(line)) return 'error'
+  if (/\bwarn(ing)?\b/i.test(line)) return 'warn'
+  return 'info'
 }
 
 function describeError(err: unknown): RunnerError {

@@ -29,6 +29,20 @@ spec:
         # le redémarrage quand config.toml bouge.
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- end }}
+        {{- if .Values.metrics.enabled }}
+        # Une seule famille : un collecteur qui lirait les deux ferait deux cibles
+        # du même pod, séries doublées et fenêtre de la boucle d'événements partagée.
+        {{- if eq .Values.metrics.annotations "grafana" }}
+        k8s.grafana.com/scrape: "true"
+        k8s.grafana.com/metrics.portNumber: {{ .Values.metrics.port | quote }}
+        {{- else if eq .Values.metrics.annotations "prometheus" }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.metrics.port | quote }}
+        prometheus.io/path: /metrics
+        {{- else if ne .Values.metrics.annotations "none" }}
+        {{- fail "metrics.annotations : grafana, prometheus ou none" }}
+        {{- end }}
+        {{- end }}
         {{- with .Values.podAnnotations }}{{- toYaml . | nindent 8 }}{{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -101,6 +115,13 @@ spec:
             # projet et de session y viennent, jamais sur celui de l'interface (#716).
             - name: SOLERA_AGENT_PORT
               value: "7518"
+            {{- if .Values.metrics.enabled }}
+            # Le port des métriques Prometheus, sans authentification : ni le
+            # Service de l'ingress ni la NetworkPolicy ne l'ouvrent à d'autres
+            # qu'au collecteur.
+            - name: SOLERA_METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            {{- end }}
             # Les proxys dont X-Forwarded-For est cru : l'ingress du cluster, pas un client.
             - name: SOLERA_TRUSTED_PROXIES
               value: {{ .Values.trustedProxies | quote }}
@@ -152,16 +173,26 @@ spec:
             - name: agents
               containerPort: 7518
               protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
           # /api/health et non /health : toute route inconnue retombe sur le
           # SPA, qui répond 200 avec du HTML. Une sonde sur /health passerait
           # donc même serveur applicatif en vrac. /api/health renvoie du JSON
           # et ne demande pas d'authentification.
+          #
+          # Liveness et readiness diffèrent (#419). /api/health ne dit que « le
+          # process répond » : un échec redémarre le pod, elle ne touche donc à
+          # rien de plus (#428). /api/ready échoue dès le début d'un arrêt, et si
+          # la base est fermée : un échec ne fait que retirer le pod du Service.
           startupProbe:
             httpGet: { path: /api/health, port: http }
             periodSeconds: {{ .Values.probes.startup.periodSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
           readinessProbe:
-            httpGet: { path: /api/health, port: http }
+            httpGet: { path: /api/ready, port: http }
             periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
             failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
           livenessProbe:

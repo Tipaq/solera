@@ -6,6 +6,7 @@ import { runnerHostConversations, runnerHosts, writeTransaction, type Db } from 
 import {
   RUNNER_CLOSE,
   RUNNER_CONNECT_PATH,
+  RUNNER_FEATURES,
   RUNNER_PROTOCOL_MIN,
   RUNNER_PROTOCOL_VERSION,
   RUNNER_TOKEN_PREFIX,
@@ -19,6 +20,7 @@ import type { RunnerContext } from '../agents/types.js'
 import { HttpError } from '../http/errors.js'
 import { errorMessage } from '../text.js'
 import type { RunnerHostLauncher } from './launcher.js'
+import { LogIntake, type RelayedLogSink } from './log-intake.js'
 import { RemoteRunner, type RunnerHostChannel } from './remote-runner.js'
 
 export interface RunnerHostsOptions {
@@ -37,6 +39,8 @@ export interface RunnerHostsOptions {
   /** Le délai pendant lequel les événements reçus s'accumulent avant d'être écrits ensemble. */
   commitDelayMs?: number
   log?: (line: string) => void
+  /** Où réécrire les lignes de log que les hôtes relaient : le journal du serveur par défaut. */
+  relayedLog?: RelayedLogSink
 }
 
 /** Un appel en vol vers l'hôte. */
@@ -98,6 +102,16 @@ interface Inbound {
   event: RunnerEvent
 }
 
+/** Un hôte de runner tel que les métriques le voient. */
+export interface RunnerHostSnapshot {
+  key: string
+  connected: boolean
+  /** Conversations qui lui sont confiées. */
+  conversations: number
+  /** Événements reçus de lui et pas encore écrits au journal : le retard de son journal. */
+  inbox: number
+}
+
 /** Un hôte de runner connu du serveur : son jeton, sa connexion, ce qui est au journal. */
 interface HostRecord {
   key: string
@@ -119,6 +133,8 @@ interface HostRecord {
   lostTimer: NodeJS.Timeout | null
   /** Ceux qui attendent qu'il se connecte. */
   waiters: Array<() => void>
+  /** Ses lignes de log relayées, créées à sa première connexion. */
+  logs: LogIntake | null
 }
 
 /**
@@ -152,6 +168,16 @@ export class RunnerHosts {
       .from(runnerHostConversations)
       .all()
       .map((row) => row.conversationId)
+  }
+
+  /** Ce que les métriques lisent de chaque hôte connu (#419). */
+  snapshot(): RunnerHostSnapshot[] {
+    return [...this.hosts.values()].map((host) => ({
+      key: host.key,
+      connected: host.link !== null,
+      conversations: host.conversations.size,
+      inbox: host.inbox.length,
+    }))
   }
 
   /** Une conversation qu'aucun hôte n'a réclamée à temps. */
@@ -271,6 +297,7 @@ export class RunnerHosts {
       released: new Set(),
       lostTimer: null,
       waiters: [],
+      logs: null,
     }
   }
 
@@ -356,6 +383,8 @@ export class RunnerHosts {
           return
         }
         greeted = true
+        host.logs ??= new LogIntake(host.key, { sink: this.options.relayedLog })
+        host.logs.version = message.version
         // Un hôte qui revient remplace sa connexion précédente, peut-être morte sans
         // que TCP l'ait encore dit.
         if (host.link && host.link !== link) {
@@ -396,7 +425,7 @@ export class RunnerHosts {
           for (const id of orphans) host.released.add(id)
           link.send({ t: 'release', conversations: orphans })
         }
-        link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq })
+        link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq, features: [RUNNER_FEATURES.log] })
         for (const waiter of host.waiters.splice(0)) waiter()
         return
       }
@@ -424,6 +453,9 @@ export class RunnerHosts {
           this.scheduleCommit(host)
           return
         }
+        case 'log':
+          host.logs?.receive(message, (conversationId) => host.conversations.has(conversationId))
+          return
       }
     })
 

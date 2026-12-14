@@ -86,6 +86,12 @@ const configSchema = z.object({
        */
       agentPort: z.number().int().min(0).max(65535).default(0),
       /**
+       * Le port des métriques Prometheus (`metrics/listener.ts`), à part de celui de
+       * l'interface et sans authentification : à n'ouvrir qu'au collecteur. Zéro : pas
+       * de métriques.
+       */
+      metricsPort: z.number().int().min(0).max(65535).default(0),
+      /**
        * Les proxys dont les en-têtes `X-Forwarded-For`, `-Proto` et `-Host` sont crus :
        * une liste d'adresses, de plages CIDR ou de noms (`loopback`, `linklocal`,
        * `uniquelocal`), ou un nombre de sauts à croire en partant du socket.
@@ -463,17 +469,43 @@ export function loadConfig(): Config {
     }
     config.server.agentPort = port
   }
+  if (process.env.SOLERA_METRICS_PORT) {
+    const port = Number(process.env.SOLERA_METRICS_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_METRICS_PORT invalide: ${process.env.SOLERA_METRICS_PORT}`)
+    }
+    config.server.metricsPort = port
+  }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
   if (process.env.SOLERA_BACKUP_DIR) config.backup.dir = process.env.SOLERA_BACKUP_DIR
   if (process.env.SOLERA_TRUSTED_PROXIES !== undefined) {
     config.server.trustedProxies = parseTrustedProxies(process.env.SOLERA_TRUSTED_PROXIES)
   }
+  assertDistinctPorts(config.server)
 
   const paths = resolvePaths()
   return {
     ...config,
     paths,
     sessionCookie: `solera_session_${createHash('sha256').update(paths.data).digest('hex').slice(0, 8)}`,
+  }
+}
+
+/**
+ * Le port des agents et celui des métriques, quand ils sont ouverts, ne peuvent pas
+ * reprendre un port déjà pris : le serveur tomberait sur EADDRINUSE après avoir ouvert
+ * l'interface, à moitié démarré. Mieux vaut le dire avant.
+ */
+export function assertDistinctPorts(server: { port: number; agentPort: number; metricsPort: number }): void {
+  const taken = new Map<number, string>([[server.port, 'server.port']])
+  for (const [name, port] of [
+    ['server.agent_port', server.agentPort],
+    ['server.metrics_port', server.metricsPort],
+  ] as const) {
+    if (port === 0) continue
+    const other = taken.get(port)
+    if (other) throw new Error(`${name} (${port}) reprend le port de ${other} : donne-lui le sien`)
+    taken.set(port, name)
   }
 }
 

@@ -14,6 +14,10 @@ import { CommandScheduler } from './actions/scheduled.js'
 import { EventLog } from './events/event-log.js'
 import { buildApp } from './http/app.js'
 import { listenForAgents } from './http/agent-listener.js'
+import { registerServerMetrics } from './metrics/collect.js'
+import { runnerHostLogLinesDropped } from './runner-hosts/log-intake.js'
+import { listenForMetrics } from './metrics/listener.js'
+import { readMemoryBudget } from './platform/memory.js'
 import { announceToLauncher, openDesktopSession, scrubLauncherEnv } from './instance/desktop.js'
 import { INSTANCE_PROFILE } from './instance/profile.js'
 import { migrationsFolder, runPendingMigrations } from './migrations.js'
@@ -323,6 +327,19 @@ async function main(): Promise<void> {
   const agentServer = config.server.agentPort
     ? await listenForAgents(app, config.server.host, config.server.agentPort)
     : null
+  let metricsServer: Awaited<ReturnType<typeof listenForMetrics>> | null = null
+  if (config.server.metricsPort) {
+    const pods = sessions.environments.pods
+    registerServerMetrics({
+      runners: () => sessions.metricsSnapshot(),
+      pendingFragments: () => log.pendingFragments(),
+      hostLogLinesDropped: runnerHostLogLinesDropped,
+      serverMemory: () => readMemoryBudget(),
+      podMemory: pods ? (pod) => pods.usage(pod) : undefined,
+      ready: () => app.readiness.check().ready,
+    })
+    metricsServer = await listenForMetrics(config.server.host, config.server.metricsPort)
+  }
   // Sous Linux natif, un dev container joint ce serveur par la passerelle de son réseau
   // Docker : il y écoutera aussi, au même port, quand un conteneur en aura besoin.
   sessions.environments.devcontainers?.serve(app.server)
@@ -361,6 +378,9 @@ async function main(): Promise<void> {
     if (stopping) return
     stopping = true
     app.log.info({ signal }, 'arrêt en cours')
+    // La readiness échoue dès maintenant : le Service cesse d'envoyer du trafic pendant
+    // que les sessions s'arrêtent.
+    app.readiness.drain()
     // Avant stopAll, qui expire les sollicitations : les statuts disent encore ce qui
     // était en vol, et les livraisons persistées partiront au prochain démarrage.
     webhooks.shutdownFlush()
@@ -373,6 +393,7 @@ async function main(): Promise<void> {
     await terminals.shutdown()
     storybooks.shutdown()
     agentServer?.close()
+    metricsServer?.close()
     await app.close()
     // Les derniers fragments de flux encore en tampon, avant que la base se ferme.
     log.flush()
