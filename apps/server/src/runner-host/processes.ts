@@ -51,6 +51,11 @@ const DRAIN_MS = 250
  */
 export class HostProcesses {
   private readonly processes = new Map<string, HostedProcess>()
+  /**
+   * Les groupes dont le chef est sorti et qui ont encore des membres : les démons qu'une
+   * commande laisse derrière elle. Tués avec le reste quand l'hôte lâche tout.
+   */
+  private readonly lingering = new Set<number>()
   private connected = false
 
   constructor(private readonly options: HostProcessesOptions) {}
@@ -117,6 +122,7 @@ export class HostProcesses {
   /** Tue tout ce que l'hôte porte, sans plus en rien rendre : serveur perdu, ou arrêt. */
   releaseAll(): void {
     for (const id of [...this.processes.keys()]) this.release(id)
+    for (const pgid of [...this.lingering]) this.terminateGroup(pgid)
   }
 
   private release(id: string): void {
@@ -125,8 +131,8 @@ export class HostProcesses {
     hosted.released = true
     hosted.queue = []
     hosted.queued = 0
+    this.kill(id, 'SIGTERM')
     if (hosted.exited) this.processes.delete(id)
-    else this.kill(id, 'SIGTERM')
   }
 
   private live(id: string): HostedProcess | null {
@@ -164,6 +170,7 @@ export class HostProcesses {
         })
         hosted.pty = pty
         hosted.pid = pty.pid
+        this.lingering.delete(pty.pid)
         pty.onData((data) => {
           for (const chunk of chunks(data)) this.report(hosted, { t: 'process.data', id: hosted.id, data: chunk })
         })
@@ -177,6 +184,7 @@ export class HostProcesses {
       const child = spawnChild(message.command, message.args, { cwd: message.cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
       hosted.child = child
       hosted.pid = child.pid
+      if (child.pid !== undefined) this.lingering.delete(child.pid)
       // Un processus qui sort sans lire son entrée : l'écriture en attente échoue en EPIPE.
       child.stdin.on('error', () => undefined)
       for (const stream of ['stdout', 'stderr'] as const) {
@@ -213,12 +221,20 @@ export class HostProcesses {
    * déjà sorti : une action `pnpm dev` laisse des enfants qui tiennent un port.
    */
   private kill(id: string, signal: NodeJS.Signals): void {
-    const hosted = this.live(id)
+    const hosted = this.processes.get(id)
     if (!hosted || hosted.pid === undefined) return
     const pid = hosted.pid
     if (!(signal in constants.signals)) {
       this.options.log?.(`signal inconnu ${signal}, SIGTERM à la place`)
       signal = 'SIGTERM'
+    }
+    // Chef sorti : seul son groupe, s'il en reste, et jamais son pid, qui a pu être repris.
+    // Seulement s'il est encore en attente : sinon son numéro a pu être repris.
+    if (hosted.exited) {
+      if (!this.lingering.has(pid)) return
+      if (signal === 'SIGTERM' || signal === 'SIGHUP') this.terminateGroup(pid)
+      else signalGroupOnly(pid, signal)
+      return
     }
     if (signal !== 'SIGTERM' && signal !== 'SIGHUP') {
       signalGroup(pid, signal)
@@ -226,13 +242,30 @@ export class HostProcesses {
     }
     signalGroup(pid, 'SIGHUP')
     signalGroup(pid, 'SIGTERM')
-    const timer = setTimeout(() => signalGroup(pid, 'SIGKILL'), this.options.killAfterMs ?? 3_000)
+    const timer = setTimeout(() => signalGroupOnly(pid, 'SIGKILL'), this.options.killAfterMs ?? 3_000)
     timer.unref()
+  }
+
+  /** HUP et TERM au groupe d'un chef sorti, KILL après le délai ; il n'est plus en attente. */
+  private terminateGroup(pgid: number): void {
+    this.lingering.delete(pgid)
+    if (!signalGroupOnly(pgid, 'SIGHUP')) return
+    signalGroupOnly(pgid, 'SIGTERM')
+    const timer = setTimeout(() => signalGroupOnly(pgid, 'SIGKILL'), this.options.killAfterMs ?? 3_000)
+    timer.unref()
+  }
+
+  /** Le chef d'un groupe est sorti : ce qui en reste attend d'être tué avec le reste. */
+  private linger(hosted: HostedProcess): void {
+    // Les groupes vidés depuis sortent de la liste : leur numéro peut resservir.
+    for (const pgid of this.lingering) if (!signalGroupOnly(pgid, 0)) this.lingering.delete(pgid)
+    if (hosted.pid !== undefined && signalGroupOnly(hosted.pid, 0)) this.lingering.add(hosted.pid)
   }
 
   private exit(hosted: HostedProcess, exit: { code: number | null; signal: NodeJS.Signals | null; error?: string }): void {
     if (hosted.exited) return
     hosted.exited = true
+    this.linger(hosted)
     if (hosted.released) {
       this.processes.delete(hosted.id)
       return
@@ -279,6 +312,16 @@ function chunks(text: string): string[] {
   const size = RUNNER_PROCESS_CHUNK_MAX / 4
   for (let at = 0; at < text.length; at += size) parts.push(text.slice(at, at + size))
   return parts
+}
+
+/** Un signal au seul groupe `pgid` ; faux s'il n'a plus de membre. Le signal 0 ne fait que tester. */
+function signalGroupOnly(pgid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pgid, signal)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {

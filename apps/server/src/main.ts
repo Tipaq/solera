@@ -64,7 +64,7 @@ import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests
 import { leaveTheHost } from './environments/kubernetes/leave-host.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
-import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
+import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
 import { ContainerRunnerHosts } from './environments/devcontainer/hosted.js'
 import { soleraUrlForAgents } from './instance/agent-url.js'
 
@@ -120,21 +120,23 @@ async function main(): Promise<void> {
   })
   sessions.setStorybooks(storybooks)
   // Les runners hors du serveur (ADR 0006) : ceux de la machine si la configuration le
-  // demande, ceux des dev containers toujours, l'hôte y portant tous leurs processus (#653).
+  // demande ; ceux des pods (#652) et des dev containers (#653) toujours, l'hôte y portant
+  // tous leurs processus.
   const containerHosts = sessions.environments.devcontainers?.runnerHosts ?? null
-  const machineLauncher = detachedLauncher(config.paths.runnerHosts)
   const runnerHosts = new RunnerHosts({
     db,
     journal: log,
-    // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal.
-    // Celui d'un conteneur, à l'adresse où ses agents joignent le MCP.
-    connectUrl: (key) =>
-      containerHosts && ContainerRunnerHosts.handles(key)
-        ? containerHosts.connectUrl(key)
-        : runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
-    launch: (key, boot) =>
-      containerHosts && ContainerRunnerHosts.handles(key) ? containerHosts.launch(key, boot) : machineLauncher(key, boot),
-    alive: async (key) => (containerHosts && ContainerRunnerHosts.handles(key) ? containerHosts.alive(key) : false),
+    ...runnerHostRouting({
+      machineUrl: runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
+      launchMachine: detachedLauncher(config.paths.runnerHosts),
+      podUrl: sessions.environments.pods?.soleraUrl ?? null,
+      containers: containerHosts && {
+        handles: (key) => ContainerRunnerHosts.handles(key),
+        connectUrl: (key) => containerHosts.connectUrl(key),
+        launch: (key, boot) => containerHosts.launch(key, boot),
+        alive: (key) => containerHosts.alive(key),
+      },
+    }),
     spoolDir: join(config.paths.runnerHosts, 'spool'),
     orphanMs: config.runners.orphanHours * 3_600_000,
     log: (line) => console.info(`[runner-hosts] ${line}`),

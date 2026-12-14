@@ -128,3 +128,47 @@ export function detachedLauncher(logDir: string): RunnerHostLauncher {
 export function runnerConnectUrl(agentUrl: string): string {
   return `${agentUrl.replace(/^http/, 'ws')}${RUNNER_CONNECT_PATH}`
 }
+
+/** Où chaque hôte se connecte et qui le lance, d'après le préfixe de sa clé. */
+export interface RunnerHostRouting {
+  connectUrl(key: string): string
+  launch: RunnerHostLauncher
+  external(key: string): boolean
+  alive(key: string): Promise<boolean>
+}
+
+/** Les hôtes des dev containers Docker (#653), vus du partage : `ContainerRunnerHosts`. */
+export interface ContainerHostRouting {
+  handles(key: string): boolean
+  connectUrl(key: string): string
+  launch: RunnerHostLauncher
+  alive(key: string): Promise<boolean>
+}
+
+/**
+ * Le partage des hôtes par clé : `machine`, lancé détaché à côté du serveur, qu'il joint
+ * sur son port principal ; `pod:<nom>` (#652), que le conteneur du pod lance lui-même avec
+ * le boot de son Secret, et qui joint le Service de Solera au port des agents (#716) ;
+ * `container:…` (#653), lancé par `docker exec`, que le serveur sait encore vivant.
+ */
+export function runnerHostRouting(options: {
+  /** L'adresse de connexion de l'hôte de la machine. */
+  machineUrl: string
+  launchMachine: RunnerHostLauncher
+  /** Solera vu d'un pod, `http://solera.solera.svc:7518` ; null hors d'un cluster. */
+  podUrl: string | null
+  /** Les hôtes des dev containers ; null sans Docker. */
+  containers?: ContainerHostRouting | null
+}): RunnerHostRouting {
+  const pod = (key: string) => options.podUrl !== null && key.startsWith('pod:')
+  const container = (key: string) => !!options.containers?.handles(key)
+  return {
+    connectUrl: (key) => (pod(key) ? runnerConnectUrl(options.podUrl!) : container(key) ? options.containers!.connectUrl(key) : options.machineUrl),
+    launch: (key, boot) => {
+      if (pod(key)) throw new Error(`The runner host ${key} is launched by its pod, not by the server.`)
+      return container(key) ? options.containers!.launch(key, boot) : options.launchMachine(key, boot)
+    },
+    external: pod,
+    alive: async (key) => (container(key) ? options.containers!.alive(key) : false),
+  }
+}

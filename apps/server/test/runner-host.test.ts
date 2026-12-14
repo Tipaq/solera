@@ -22,7 +22,7 @@ import { hostEnvironment } from '../src/environments/host.js'
 import { HttpError } from '../src/http/errors.js'
 import { RunnerHost, type RunnerFactory, type RunnerHostOptions } from '../src/runner-host/host.js'
 import { MemorySpool } from '../src/runner-host/spool.js'
-import { detachedLauncher, hostCommand, type RunnerHostBoot } from '../src/runner-hosts/launcher.js'
+import { detachedLauncher, hostCommand, runnerHostRouting, type RunnerHostBoot } from '../src/runner-hosts/launcher.js'
 import { RunnerHosts } from '../src/runner-hosts/registry.js'
 import type { RemoteRunner } from '../src/runner-hosts/remote-runner.js'
 
@@ -810,4 +810,48 @@ test('coupé du serveur, l’hôte garde un nombre borné de lignes et compte ce
   const warning = h.relayed.find((entry) => entry.fields.droppedByHost !== undefined)
   assert.equal(warning?.level, 'warn')
   assert.equal(warning?.fields.droppedByHost, 3)
+})
+
+test("le partage des hôtes par clé : la machine est lancée et joint le port principal, un pod se lance seul et joint le port des agents (#652)", () => {
+  const launched: string[] = []
+  const routing = runnerHostRouting({
+    machineUrl: 'ws://127.0.0.1:7517/api/v1/runners/connect',
+    launchMachine: (key) => (launched.push(key), 42),
+    podUrl: 'http://solera.solera.svc:7518',
+  })
+  const boot = { url: '', token: 't', spoolDir: '/s', orphanMs: 1 }
+  assert.equal(routing.connectUrl('machine'), 'ws://127.0.0.1:7517/api/v1/runners/connect')
+  assert.equal(routing.connectUrl('pod:solera-env-x'), 'ws://solera.solera.svc:7518/api/v1/runners/connect')
+  assert.equal(routing.external('pod:solera-env-x'), true)
+  assert.equal(routing.external('machine'), false)
+  assert.equal(routing.launch('machine', boot), 42)
+  assert.throws(() => routing.launch('pod:solera-env-x', boot), /launched by its pod/)
+  assert.deepEqual(launched, ['machine'])
+  // Hors d'un cluster, pas de pod : tout est la machine.
+  const outside = runnerHostRouting({ machineUrl: 'ws://m', launchMachine: () => undefined, podUrl: null })
+  assert.equal(outside.external('pod:x'), false)
+})
+
+test("le partage des hôtes passe les clés d'un dev container Docker à son lanceur, qui seul sait s'il vit (#653)", async () => {
+  const launched: string[] = []
+  const routing = runnerHostRouting({
+    machineUrl: 'ws://m',
+    launchMachine: (key) => (launched.push(`machine ${key}`), undefined),
+    podUrl: null,
+    containers: {
+      handles: (key) => key.startsWith('container:'),
+      connectUrl: (key) => `ws://host.docker.internal/${key}`,
+      launch: (key) => (launched.push(`docker ${key}`), undefined),
+      alive: async (key) => key === 'container:alive',
+    },
+  })
+  const boot = { url: '', token: 't', spoolDir: '/s', orphanMs: 1 }
+  assert.equal(routing.connectUrl('container:abc'), 'ws://host.docker.internal/container:abc')
+  assert.equal(routing.connectUrl('machine'), 'ws://m')
+  routing.launch('container:abc', boot)
+  routing.launch('machine', boot)
+  assert.deepEqual(launched, ['docker container:abc', 'machine machine'])
+  assert.equal(await routing.alive('container:alive'), true)
+  assert.equal(await routing.alive('machine'), false)
+  assert.equal(routing.external('container:abc'), false)
 })

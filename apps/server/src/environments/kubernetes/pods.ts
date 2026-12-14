@@ -3,12 +3,14 @@ import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { promisify } from 'node:util'
-import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
-import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
+import type { RunnerHosts } from '../../runner-hosts/registry.js'
+import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from '../devcontainer/agents.js'
+import { RunnerBundle } from '../devcontainer/runner-bundle.js'
 import { managedDevcontainers, parseEnv, privateDir, sessionUsers, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
@@ -23,7 +25,7 @@ import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
-import { PodEnvironment, type RunningPod } from './environment.js'
+import { PodEnvironment, podRunnerKey, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
@@ -45,8 +47,13 @@ import {
   type ServiceContainerInfo,
   PROJECT_LABEL,
   resolveContainerEnv,
+  RUNNER_BOOT_FILE,
+  RUNNER_VOLUME,
+  runnerSecretManifest,
   runsInPods,
   subPathOf,
+  targetOfLog,
+  type PodRunnerPlan,
   type PodDevcontainer,
   type PodServices,
   type ServicesPlan,
@@ -121,7 +128,10 @@ function podMemorySettingsOf(env: NodeJS.ProcessEnv): PodSettings['memory'] {
 /** Ce que l'API dit d'un pod, réduit à ce qu'on lit. */
 export interface PodObject {
   metadata: { name: string; uid?: string; labels?: Record<string, string>; annotations?: Record<string, string>; deletionTimestamp?: string }
-  spec?: { containers?: { name?: string; volumeMounts?: { subPath?: string }[]; resources?: { limits?: { memory?: string } } }[] }
+  spec?: {
+    containers?: { name?: string; command?: string[]; volumeMounts?: { subPath?: string }[]; resources?: { limits?: { memory?: string } } }[]
+    volumes?: { name?: string; secret?: { secretName?: string } }[]
+  }
   status?: {
     phase?: string
     startTime?: string
@@ -152,6 +162,31 @@ const USAGE_SCRIPT = [
 
 /** Le délai laissé au premier démarrage, tirage de l'image compris. */
 const START_TIMEOUT_MS = 10 * 60 * 1000
+
+/** Le temps laissé au conteneur prêt pour dire sa cible dans sa sortie. */
+const TARGET_TIMEOUT_MS = 30_000
+
+/** L'annotation du Secret d'un pod où Solera note sa cible, `x64` ou `arm64-musl`. */
+const TARGET_ANNOTATION = 'solera.dev/target'
+
+function targetLabel(target: LinuxTarget): string {
+  return `${target.arch}${target.musl ? '-musl' : ''}`
+}
+
+function parseTarget(label: string | undefined): LinuxTarget | null {
+  const match = /^(x64|arm64)(-musl)?$/.exec(label ?? '')
+  return match ? { arch: match[1] as LinuxTarget['arch'], musl: match[2] !== undefined } : null
+}
+
+/** Le spool de l'hôte d'un pod : dans son tmp, perdu avec lui comme ses runners. */
+const POD_SPOOL_DIR = '/tmp/solera-runner-host/spool'
+
+/** Ce dont les pods ont besoin pour faire tourner l'hôte de runner de chacun (#652). */
+export interface PodRunners {
+  hosts: Pick<RunnerHosts, 'provision' | 'retire' | 'processRelay'>
+  /** Le Node et le bundle de l'hôte, sous le cache des CLI monté à `/opt/solera/agents`. */
+  bundle: Pick<RunnerBundle, 'ensureBundle' | 'ensureNode'>
+}
 
 /**
  * La copie des services d'une session confinée (#380) : le temps qu'un service doit
@@ -186,6 +221,7 @@ export class PodEnvironments implements ProjectContainers {
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
   private trustStore: DevcontainerTrust | null = null
+  private runners: PodRunners | null = null
   private managedStore: ManagedDevcontainers | null = null
   /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
   deleteTimeoutMs = 60_000
@@ -218,6 +254,29 @@ export class PodEnvironments implements ProjectContainers {
 
   get namespace(): string {
     return this.settings.namespace
+  }
+
+  /** Solera vu d'un pod : l'adresse où son hôte de runner se connecte (le port des agents). */
+  get soleraUrl(): string {
+    return this.settings.soleraUrl
+  }
+
+  /**
+   * Les hôtes de runner du serveur, posés au démarrage : sans eux, aucun pod ne démarre.
+   * `bundle` se remplace dans un test, où le bundle n'est pas construit.
+   */
+  useRunnerHosts(hosts: PodRunners['hosts'], bundle: PodRunners['bundle'] = new RunnerBundle(this.paths.containerAgents)): void {
+    this.runners = { hosts, bundle }
+  }
+
+  private requireRunners(): PodRunners {
+    if (!this.runners) throw new ContainerRefusal('devcontainer_failed', 'The runner hosts of this server are not set up: no pod can run.')
+    return this.runners
+  }
+
+  /** Un pod démarré, par son hôte de runner. */
+  private environmentOf(pod: RunningPod, confined: ExecutionEnvironment | null = null): PodEnvironment {
+    return new PodEnvironment(pod, this.requireRunners().hosts.processRelay(podRunnerKey(pod.name)), confined)
   }
 
   private get managed(): ManagedDevcontainers {
@@ -348,11 +407,14 @@ export class PodEnvironments implements ProjectContainers {
     return orphans.length
   }
 
-  /** Le fournisseur d'un projet dont le pod a été préparé. */
+  /**
+   * Le fournisseur d'un projet dont le pod a été préparé. Juste après un redémarrage, une
+   * session que l'hôte du pod porte encore est reprise avant tout démarrage (#640) : elle
+   * reçoit le pod par son nom, sans son environnement de connexion, que le prochain
+   * `prepare` relira.
+   */
   provider(projectId: string): PodEnvironment {
-    const pod = this.startups.get(projectId)
-    if (!pod) throw new Error(`The pod of project ${projectId} has not been started.`)
-    return new PodEnvironment(pod, this.api)
+    return this.environmentOf(this.startups.get(projectId) ?? this.bareRunning(this.podName(projectId)))
   }
 
   status(projectId: string): { starting: boolean; podName: string | null; failure: string | null } {
@@ -466,7 +528,7 @@ export class PodEnvironments implements ProjectContainers {
    * services du pod ont leur propre cgroup : ils n'y figurent pas.
    */
   async usage(podName: string): Promise<{ memoryBytes: number | null; memoryLimitBytes: number | null; tcp: string }> {
-    const result = await new PodEnvironment(this.bareRunning(podName), this.api).exec({
+    const result = await this.environmentOf(this.bareRunning(podName)).exec({
       command: '/bin/sh',
       args: ['-c', USAGE_SCRIPT],
       cwd: '/',
@@ -529,12 +591,23 @@ export class PodEnvironments implements ProjectContainers {
   private async startPod(project: Project, log: (line: string) => void, userId: string | undefined): Promise<RunningPod> {
     const { configuration, compose, devcontainer } = await this.devcontainerOf(project)
     const name = this.podName(project.id)
+    const runners = this.requireRunners()
     let existing = await this.get(name)
     if (existing && (existing.metadata.deletionTimestamp || ['Failed', 'Succeeded'].includes(existing.status?.phase ?? ''))) {
       log(`Removing the previous pod ${name}`)
       await this.delete(name)
       existing = null
     }
+    // Le jeton de son hôte, gardé par son Secret : un serveur redémarré le reprend, avec la
+    // cible du conteneur, que son journal tourné ne dit peut-être plus.
+    const kept = existing ? await this.runnerSecret(existing) : null
+    const token = kept?.token ?? null
+    if (existing && !token) {
+      log(`The pod ${name} has no runner host (started by an older Solera, or its Secret is gone): it is recreated.`)
+      await this.delete(name)
+      existing = null
+    }
+    if (existing && token) runners.hosts.provision(podRunnerKey(name), token)
     if (!existing) {
       const homes = sessionUsers(this.usersOf, project.id, userId)
       const services = this.servicesOf(compose, 'shared', project, devcontainer, log)
@@ -548,17 +621,31 @@ export class PodEnvironments implements ProjectContainers {
         data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
         memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
         services,
+        runner: await this.runnerPlan(name),
       })
       await this.assertRestricted()
+      await this.createRunnerSecret({ name, namespace: this.namespace, instance: this.instance, projectId: project.id })
       log(`Creating the pod ${name} from ${devcontainer.image} in ${this.namespace}`)
       if (services && services.names.length > 0) log(`With its docker-compose services: ${services.names.join(', ')}`)
       try {
-        await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
+        const created = await this.api.request<PodObject>('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
+        await this.ownSecret(name, created)
       } catch (err) {
-        if (!(err instanceof KubeError && err.status === 409)) throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+        if (!(err instanceof KubeError && err.status === 409)) {
+          // Sans pod, son Secret n'aurait personne pour l'emporter.
+          await this.deleteRunnerSecret(name).catch(() => undefined)
+          throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+        }
+        // Créé entre-temps par un autre démarrage : il monte ce Secret, qui lui appartient.
+        await this.ownSecret(name, await this.get(name))
       }
     } else {
       log(`Using the pod ${name}, already in ${this.namespace}`)
+      const entry = existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.command?.[4]
+      const current = await runners.bundle.ensureBundle().catch(() => null)
+      if (entry && current && entry !== current) {
+        log('This pod runs the runner host of an earlier Solera: restart it from Services to update it.')
+      }
       const running = existing.spec?.containers?.find((container) => container.name === POD_CONTAINER)?.resources?.limits?.memory
       // Les services du pod gardent leur part du budget : seul le reste revient au dev container.
       const serviceLimits = (existing.spec?.containers ?? []).flatMap((container) => {
@@ -586,7 +673,9 @@ export class PodEnvironments implements ProjectContainers {
       env: {},
       agents: new Map(),
       soleraUrl: this.settings.soleraUrl,
+      ...(kept?.target ? { target: kept.target } : {}),
     }
+    await this.startRunnerHost(pod, log)
     await this.probe(pod, devcontainer, log)
     if (this.previews && uid) {
       // Vite refuse un nom d'hôte qu'il ne connaît pas : celui du tailnet en est un.
@@ -634,6 +723,7 @@ export class PodEnvironments implements ProjectContainers {
     }
     const id = randomUUID()
     const name = `solera-confined-${this.instance}-${id.slice(0, 8)}`
+    const runner = await this.runnerPlan(name)
     const manifest = podManifest({
       name,
       namespace: this.namespace,
@@ -646,13 +736,17 @@ export class PodEnvironments implements ProjectContainers {
       workingDir: spec.cwd,
       confined: id,
       services,
+      runner,
     })
     await this.assertRestricted()
     log(`Creating the confined pod ${name} from ${devcontainer.image} in ${this.namespace}`)
     if (services && services.names.length > 0) log(`With its own copy of the docker-compose services: ${services.names.join(', ')}`)
     try {
-      await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
+      await this.createRunnerSecret({ name, namespace: this.namespace, instance: this.instance, projectId: project.id, confined: id })
+      const created = await this.api.request<PodObject>('POST', `/api/v1/namespaces/${this.namespace}/pods`, manifest)
+      await this.ownSecret(name, created)
     } catch (err) {
+      await this.removeEphemeral(name).catch(() => undefined)
       throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
     }
     try {
@@ -667,6 +761,9 @@ export class PodEnvironments implements ProjectContainers {
         agents: new Map(),
         soleraUrl: this.settings.soleraUrl,
       }
+      await this.startRunnerHost(pod, log)
+      // Avant qu'aucune commande de l'agent n'y tourne : seul l'hôte, lancé du cache des
+      // CLI en lecture seule, a tourné jusqu'ici.
       await this.verifyMounts(pod, all.map((mount) => ({ inside: mount.mountPath, source: mount.mountPath === AGENTS_MOUNT ? this.agents.root : mount.mountPath })))
       await this.probe(pod, devcontainer, log)
       // Sans utilisateur à l'uid 1000 dans l'image, un home privé dans le tmp du pod.
@@ -680,7 +777,7 @@ export class PodEnvironments implements ProjectContainers {
         })
         pod.agents.set(binaryName(agent.binary), inside)
       }
-      return new PodEnvironment(pod, this.api, process.env, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
+      return this.environmentOf(pod, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
     } catch (err) {
       await this.removeEphemeral(name).catch(() => undefined)
       if (err instanceof ContainerRefusal) throw err
@@ -715,7 +812,96 @@ export class PodEnvironments implements ProjectContainers {
 
   /** Supprime un pod confiné, sans attendre qu'il ait disparu : son nom ne resservira pas. */
   private async removeEphemeral(podName: string): Promise<void> {
+    this.runners?.hosts.retire(podRunnerKey(podName))
     await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, undefined, { missingOk: true })
+    await this.deleteRunnerSecret(podName)
+  }
+
+  /** Le Node et le bundle de l'hôte, vus du pod ; le bundle copié avant que le pod existe. */
+  private async runnerPlan(name: string): Promise<PodRunnerPlan> {
+    let entry: string
+    try {
+      entry = await this.requireRunners().bundle.ensureBundle()
+    } catch (err) {
+      throw new ContainerRefusal('devcontainer_failed', `The runner host could not be prepared for the pod: ${(err as Error).message}`)
+    }
+    return { secret: name, nodeDir: posix.join(AGENTS_MOUNT, RunnerBundle.nodeBase()), entry }
+  }
+
+  /**
+   * Le Secret du boot de l'hôte d'un pod, avec un jeton neuf : avant le pod, qui le monte.
+   * Un Secret du même nom, laissé par un pod disparu, est remplacé.
+   */
+  private async createRunnerSecret(plan: { name: string; namespace: string; instance: string; projectId: string | null; confined?: string }): Promise<void> {
+    const boot = {
+      ...this.requireRunners().hosts.provision(podRunnerKey(plan.name)),
+      spoolDir: POD_SPOOL_DIR,
+      bundledPty: true,
+      // Ce que ses runners lisent de leur environnement, comme dans un conteneur (#653).
+      environment: plan.confined ? DEVCONTAINER_WORKSPACE_ENVIRONMENT : DEVCONTAINER_ENVIRONMENT,
+    }
+    await this.deleteRunnerSecret(plan.name)
+    await this.api.request('POST', `/api/v1/namespaces/${this.namespace}/secrets`, runnerSecretManifest(plan, boot))
+  }
+
+  /**
+   * Le Secret appartient à son pod : le ramasse-miettes de Kubernetes le supprime avec
+   * lui, même supprimé hors de Solera.
+   */
+  private async ownSecret(name: string, pod: PodObject | null): Promise<void> {
+    const uid = pod?.metadata.uid
+    if (!uid) return
+    await this.api.request(
+      'PATCH',
+      `/api/v1/namespaces/${this.namespace}/secrets/${name}`,
+      { metadata: { ownerReferences: [{ apiVersion: 'v1', kind: 'Pod', name, uid }] } },
+      { contentType: 'application/merge-patch+json' },
+    )
+  }
+
+  private async deleteRunnerSecret(name: string): Promise<void> {
+    await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/secrets/${name}`, undefined, { missingOk: true })
+  }
+
+  /**
+   * Le jeton de l'hôte d'un pod qui tourne, lu dans son Secret, et la cible que Solera y
+   * a notée ; null pour un pod sans hôte (démarré par un Solera d'avant #652) ou dont le
+   * Secret a disparu.
+   */
+  private async runnerSecret(pod: PodObject): Promise<{ token: string; target: LinuxTarget | null } | null> {
+    const mounted = pod.spec?.volumes?.some((volume) => volume.name === RUNNER_VOLUME && volume.secret?.secretName === pod.metadata.name)
+    if (!mounted) return null
+    const secret = await this.api.request<{ metadata?: { annotations?: Record<string, string> }; data?: Record<string, string> }>(
+      'GET',
+      `/api/v1/namespaces/${this.namespace}/secrets/${pod.metadata.name}`,
+      undefined,
+      { missingOk: true },
+    )
+    const encoded = secret?.data?.[RUNNER_BOOT_FILE]
+    if (!encoded) return null
+    let token: unknown
+    try {
+      token = (JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as { token?: unknown }).token
+    } catch {
+      return null
+    }
+    if (typeof token !== 'string') return null
+    return { token, target: parseTarget(secret?.metadata?.annotations?.[TARGET_ANNOTATION]) }
+  }
+
+  /**
+   * Apporte à l'hôte du pod le Node de sa cible, que le conteneur dit au début de sa
+   * sortie : la seule chose à savoir du pod avant que l'hôte y tourne, et qui ne passe
+   * donc pas par lui. Le conteneur lance l'hôte dès que ce Node est là.
+   */
+  private async startRunnerHost(pod: RunningPod, log: (line: string) => void): Promise<void> {
+    const target = await this.target(pod)
+    try {
+      await this.requireRunners().bundle.ensureNode(target)
+    } catch (err) {
+      throw new ContainerRefusal('devcontainer_failed', `Node could not be fetched for the runner host of the pod: ${(err as Error).message}`)
+    }
+    log(`Starting the runner host of the pod (linux-${target.arch}${target.musl ? '-musl' : ''})`)
   }
 
   /**
@@ -724,7 +910,7 @@ export class PodEnvironments implements ProjectContainers {
    * l'appelant, avant qu'une commande de l'agent y tourne.
    */
   private async verifyMounts(pod: RunningPod, mounts: { inside: string; source: string }[]): Promise<void> {
-    const result = await new PodEnvironment(pod, this.api).exec({
+    const result = await this.environmentOf(pod).exec({
       command: '/bin/sh',
       // Le premier mot de `ls -di` : l'inode, que `stat` n'a pas sous la même forme partout.
       args: ['-c', 'for p do i=$(ls -di -- "$p" 2>/dev/null) || i=-; i="${i#"${i%%[! ]*}"}"; echo "${i%% *}"; done', 'verify', ...mounts.map((mount) => mount.inside)],
@@ -746,7 +932,7 @@ export class PodEnvironments implements ProjectContainers {
   /** Les liens du home privé vers les dossiers montés : transcripts, consignes de l'utilisateur. */
   private async linkHome(pod: RunningPod, links: ConfinementScope['homeLinks']): Promise<void> {
     if (links.length === 0) return
-    const result = await new PodEnvironment(pod, this.api).exec({
+    const result = await this.environmentOf(pod).exec({
       command: '/bin/sh',
       args: [
         '-c',
@@ -762,7 +948,7 @@ export class PodEnvironments implements ProjectContainers {
 
   /** Les tables de sockets d'un pod, pour l'aperçu. */
   private async sockets(podName: string): Promise<string> {
-    const result = await new PodEnvironment(this.bareRunning(podName), this.api).exec({
+    const result = await this.environmentOf(this.bareRunning(podName)).exec({
       command: '/bin/sh',
       args: ['-c', 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null'],
       cwd: '/',
@@ -841,7 +1027,7 @@ export class PodEnvironments implements ProjectContainers {
 
   /** Le shell de l'utilisateur, son environnement de connexion, et `remoteEnv` résolu dessus. */
   private async probe(pod: RunningPod, devcontainer: PodDevcontainer, log: (line: string) => void): Promise<void> {
-    const bare = new PodEnvironment(pod, this.api)
+    const bare = this.environmentOf(pod)
     const who = await bare.exec({
       command: '/bin/sh',
       args: ['-c', 'u=$(id -u); (getent passwd "$u" || grep "^[^:]*:[^:]*:$u:" /etc/passwd) | head -n 1'],
@@ -860,18 +1046,40 @@ export class PodEnvironments implements ProjectContainers {
     pod.env = { ...probed, ...resolveContainerEnv(devcontainer.remoteEnv, probed) }
   }
 
-  private async target(pod: RunningPod) {
-    const out = await new PodEnvironment(pod, this.api)
-      .exec({ command: '/bin/sh', args: ['-c', 'uname -m; ls /lib/ld-musl-* 2>/dev/null | head -n 1'], cwd: '/', timeoutMs: 30_000 })
-      .catch((err: Error) => {
-        throw new ContainerRefusal('devcontainer_failed', `The pod does not answer: ${err.message}`)
-      })
-    const [machine = '', musl = ''] = out.stdout.split('\n').map((line) => line.trim())
-    const arch = targetArch(machine)
-    if (!arch) {
-      throw new ContainerRefusal('devcontainer_arch', `The pod runs on ${machine || 'an unknown architecture'}: the agent CLIs only exist for x86_64 and aarch64.`)
+  /**
+   * La cible du conteneur, qu'il dit au début de sa sortie (`RUNNER_LAUNCHER`) : lue dans
+   * le journal du pod, sans `exec`. Gardée sur le pod démarré.
+   */
+  private async target(pod: RunningPod): Promise<LinuxTarget> {
+    if (pod.target) return pod.target
+    const deadline = Date.now() + TARGET_TIMEOUT_MS
+    let said: { machine: string; musl: boolean } | null = null
+    for (;;) {
+      try {
+        said = targetOfLog(await this.api.text(`/api/v1/namespaces/${this.namespace}/pods/${pod.name}/log?container=${POD_CONTAINER}&limitBytes=4096`))
+      } catch {
+        said = null
+      }
+      if (said) break
+      if (Date.now() >= deadline) throw new ContainerRefusal('devcontainer_failed', `The pod ${pod.name} did not say its architecture in its output.`)
+      await new Promise((resolve) => setTimeout(resolve, 500))
     }
-    return { arch, musl: musl.length > 0 }
+    const arch = targetArch(said.machine)
+    if (!arch) {
+      throw new ContainerRefusal('devcontainer_arch', `The pod runs on ${said.machine || 'an unknown architecture'}: the agent CLIs only exist for x86_64 and aarch64.`)
+    }
+    pod.target = { arch, musl: said.musl }
+    // Noté sur son Secret : le journal tourne, et la ligne du démarrage s'y perd (10 Mio
+    // de sortie de l'hôte). Un serveur redémarré la relira là.
+    await this.api
+      .request(
+        'PATCH',
+        `/api/v1/namespaces/${this.namespace}/secrets/${pod.name}`,
+        { metadata: { annotations: { [TARGET_ANNOTATION]: targetLabel(pod.target) } } },
+        { contentType: 'application/merge-patch+json' },
+      )
+      .catch(() => undefined)
+    return pod.target
   }
 
   private workspaceMount(project: Project): VolumeMount {
@@ -950,7 +1158,9 @@ export class PodEnvironments implements ProjectContainers {
    * Rend false si, à l'échéance, il est encore là.
    */
   private async delete(name: string, timeoutMs = 60_000): Promise<boolean> {
+    this.runners?.hosts.retire(podRunnerKey(name))
     await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
+    await this.deleteRunnerSecret(name)
     const deadline = Date.now() + timeoutMs
     for (;;) {
       if (!(await this.get(name))) return true
