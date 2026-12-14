@@ -1,5 +1,5 @@
 import { Check, ChevronRight, MoreHorizontal, PanelRightClose, PanelRightOpen, Trash2, X } from 'lucide-react'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useId, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { WorktreeStatusDto } from '@solera/protocol'
 import { ConfirmDialog, EmptyLine, IconButton, Menu, MenuItem, cx } from '@solera/ui'
@@ -106,7 +106,10 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [bodyDraft, setBodyDraft] = useState<string | null>(null)
   // Un envoi qui échoue rouvre le champ avec ce qui avait été saisi, et le dit.
-  const [failed, setFailed] = useState<'title' | 'body' | null>(null)
+  const [titleFailed, setTitleFailed] = useState(false)
+  const [bodyFailed, setBodyFailed] = useState(false)
+  const titleErrorId = useId()
+  const bodyErrorId = useId()
   const [deleting, setDeleting] = useState(false)
   const trail = ancestorsOf(node.key, tree.index.parentOf)
   const parent = trail[trail.length - 1]
@@ -116,36 +119,37 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
     const draft = titleDraft
     const value = draft.trim()
     setTitleDraft(null)
-    if (failed === 'title') setFailed(null)
+    setTitleFailed(false)
     if (!value || value === card.title) return
     updateTitle.mutate({ id: card.id, title: value }, {
+      // Rouvert entre-temps, le champ garde la saisie en cours : l'échec ne l'écrase pas.
       onError: () => {
-        setTitleDraft(draft)
-        setFailed('title')
+        setTitleDraft((current) => current ?? draft)
+        setTitleFailed(true)
       },
     })
   }
   const cancelTitle = () => {
     setTitleDraft(null)
-    if (failed === 'title') setFailed(null)
+    setTitleFailed(false)
   }
   const saveBody = () => {
     if (bodyDraft === null) return
     const draft = bodyDraft
     const description = draft.trimEnd() ? `${draft.trimEnd()}\n` : ''
     setBodyDraft(null)
-    if (failed === 'body') setFailed(null)
+    setBodyFailed(false)
     if (description.trim() === card.description.trim()) return
     updateBody.mutate({ id: card.id, description }, {
       onError: () => {
-        setBodyDraft(draft)
-        setFailed('body')
+        setBodyDraft((current) => current ?? draft)
+        setBodyFailed(true)
       },
     })
   }
   const cancelBody = () => {
     setBodyDraft(null)
-    if (failed === 'body') setFailed(null)
+    setBodyFailed(false)
   }
   // Le temps de l'envoi, la page montre déjà ce qui part plutôt que l'ancienne valeur.
   const shownTitle = updateTitle.isPending && updateTitle.variables?.title !== undefined ? updateTitle.variables.title : node.title
@@ -170,8 +174,11 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   )
   const titleView = titleDraft !== null ? (
     <input
-      autoFocus
+      // Rouvert par un échec pendant qu'on écrit la description, il ne lui prend pas le focus.
+      autoFocus={bodyDraft === null}
       aria-label={t('cardPage.title.label')}
+      aria-invalid={titleFailed || undefined}
+      aria-describedby={titleFailed ? titleErrorId : undefined}
       value={titleDraft}
       onChange={(event) => setTitleDraft(event.target.value)}
       onBlur={saveTitle}
@@ -179,10 +186,10 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
         if (event.key === 'Enter') saveTitle()
         if (event.key === 'Escape') cancelTitle()
       }}
-      className={cx('min-w-0 flex-1 rounded border bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none', failed === 'title' ? 'border-critical/60' : 'border-accent/50')}
+      className={cx('min-w-0 flex-1 rounded border bg-canvas px-1.5 py-0.5 font-semibold text-ink outline-none', titleFailed ? 'border-critical/60' : 'border-accent/50')}
     />
   ) : (
-    <button type="button" title={t('cardPage.title.rename')} onClick={() => setTitleDraft(card.title)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-accent-wash/50">
+    <button type="button" title={t('cardPage.title.rename')} onClick={() => setTitleDraft(shownTitle)} className="flex min-w-0 cursor-text items-center gap-2 rounded px-0.5 text-left hover:bg-accent-wash/50">
       <span className="truncate">{shownTitle}</span>
       <span className="font-normal text-ink-faint">#{card.number}</span>
     </button>
@@ -214,8 +221,10 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
   const descriptionView = bodyDraft !== null ? (
     <div className="flex flex-col gap-1">
       <textarea
-        autoFocus
+        autoFocus={titleDraft === null}
         aria-label={t('cardPage.description.title')}
+        aria-invalid={bodyFailed || undefined}
+        aria-describedby={bodyFailed ? bodyErrorId : undefined}
         value={bodyDraft}
         onChange={(event) => setBodyDraft(event.target.value)}
         onBlur={saveBody}
@@ -223,10 +232,10 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
           if (event.key === 'Escape') cancelBody()
         }}
         rows={Math.max(8, bodyDraft.split('\n').length + 2)}
-        className={cx('w-full resize-y rounded-lg border bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none', failed === 'body' ? 'border-critical/60' : 'border-accent/50')}
+        className={cx('w-full resize-y rounded-lg border bg-canvas px-3 py-2 font-mono text-[13px] leading-relaxed text-ink outline-none', bodyFailed ? 'border-critical/60' : 'border-accent/50')}
       />
-      {failed === 'body'
-        ? <span role="alert" className="text-xs text-critical">{t('cardPage.saveFailed.retry')}</span>
+      {bodyFailed
+        ? <span id={bodyErrorId} role="alert" className="text-xs text-critical">{t('cardPage.saveFailed.retry')}</span>
         : <span className="text-xs text-ink-faint">{t('cardPage.description.hint')}</span>}
     </div>
   ) : (
@@ -276,7 +285,7 @@ export function CardPageView({ node, tree, usage, treeOf }: { node: CardNode; tr
           <HeaderBand gutter="place">
             <div className="flex min-w-0 flex-1 flex-col">
               {breadcrumb}
-              <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}{failed === 'title' ? <span role="alert" className="shrink-0 text-xs font-normal text-critical">{t('cardPage.saveFailed')}</span> : null}<CardStateChip node={node} />{reviewAction}</h1>
+              <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">{titleView}{titleFailed ? <span id={titleErrorId} role="alert" className="shrink-0 text-xs font-normal text-critical">{t('cardPage.saveFailed')}</span> : null}<CardStateChip node={node} />{reviewAction}</h1>
             </div>
             {actions}
           </HeaderBand>

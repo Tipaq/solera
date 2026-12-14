@@ -4725,7 +4725,7 @@ export const fr: Catalog = {
   "cardPage.description.empty": "Ajouter une description…",
   "cardPage.description.hint": "Markdown · s’enregistre en cliquant ailleurs · Échap annule",
   "cardPage.saveFailed": "Enregistrement impossible",
-  "cardPage.saveFailed.retry": "Enregistrement impossible · sortir du champ réessaie · Échap annule",
+  "cardPage.saveFailed.retry": "Enregistrement impossible · cliquer ailleurs réessaie · Échap annule",
   "cardPage.usage": "{tokens} jetons · {span} approx.",
   "cardPage.usage.none": "aucune session encore",
   "cardPage.cancel": "Annuler",
