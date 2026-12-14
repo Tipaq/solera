@@ -9,27 +9,36 @@ TLS a été prouvée avec une valeur factice.
 
 ## En bref
 
-| CLI | Version | Démarre | API du modèle par le proxy | MCP de Solera par le proxy | Arrêt |
+| CLI | Version | Démarre | Hôte de l'API joint par le proxy, sentinelle transmise | MCP de Solera par le proxy | Arrêt |
 | --- | --- | --- | --- | --- | --- |
-| Claude | 2.1.301 | oui | oui (TLS terminé, la sentinelle arrive à l'API, 401 attendu) | oui, jeton injecté par le proxy | propre, en 4 à 6 s (code 1, erreur d'API rendue en JSON) |
-| Codex | 0.177.1 | oui | oui en HTTPS ; **le WebSocket Responses échoue**, Codex retombe en HTTPS après 5 essais | oui, jeton injecté | propre (code 1 sur le 401) |
+| Claude | 2.1.301 | oui | oui (TLS terminé, 401 sur la sentinelle) | oui, jeton injecté par le proxy | propre, en 4 à 6 s (code 1, erreur d'API rendue en JSON) |
+| Codex | 0.177.1 | oui | oui en HTTPS (401 sur la sentinelle) ; **le WebSocket Responses échoue**, Codex retombe en HTTPS après 5 essais | oui, jeton injecté | propre (code 1 sur le 401) |
 | OpenCode | 1.19.6 | oui | oui, mais le palier gratuit répond 429 par le proxy et pas en direct (cause non trouvée) | oui (`opencode mcp list` : `connected`) | **non** : après le 429, ignore SIGINT et SIGTERM, il faut SIGKILL |
 | Grok | 1.0.62 | oui | oui (la sentinelle arrive à `api.x.ai`, refusée : « Not signed in ») | oui (`grok mcp doctor` : handshake OK, 33 outils) | propre, en 2 s |
 
+Aucun CLI n'a obtenu de réponse du modèle par le proxy : pas de compte pour Codex,
+OpenCode et Grok, et le vrai jeton de Claude n'a pas été utilisé (voir
+[masking](#credential-masking-605)). « Joint » veut dire : l'hôte est atteint, TLS terminé
+par le proxy, et l'API répond à la requête authentifiée par la sentinelle.
+
 Ce qui est tranché :
 
-1. **bwrap ne tourne pas dans le pod k3s** : le moteur sandbox de srt (Linux = bubblewrap)
-   y est impossible sans changer le profil AppArmor du pod. Sur un hôte (WSL, Linux, macOS)
-   rien ne l'empêche, mais ce spike n'a pas pu le vérifier depuis le pod.
+1. **bwrap ne tourne pas dans le pod k3s** : le moteur sandbox de srt sur Linux
+   (bubblewrap) y est impossible sans changer le profil AppArmor du pod. Sur un hôte Linux
+   ou WSL (bubblewrap) et sur macOS (Seatbelt), rien ne l'empêche a priori, mais ce spike
+   n'a pas pu le vérifier depuis le pod.
 2. **La moitié réseau de `sealed` marche pour les quatre CLI sans bwrap** : `srt proxy`
    avec un *décideur* externe (le rôle que tiendra Solera ou le runner) voit chaque requête
    en clair — méthode, hôte, port, **chemin**, en-têtes — et y injecte le jeton.
 3. **Le MCP de Solera passe par le proxy, limité au seul chemin `/api/v1/mcp`** : pas
    besoin d'un port dédié pour filtrer (#604). Un port dédié reste souhaitable pour une
    autre raison, voir [Décision MCP](#décision-mcp-604).
-4. **Le jeton MCP et les jetons de compte peuvent rester hors de l'agent** (#605) : le
-   client tient une sentinelle, le proxy la remplace à la sortie, sur HTTP clair vers le
-   MCP comme sur TLS vers l'API.
+4. **Le jeton MCP peut rester hors de l'agent, et le mécanisme vaut pour les jetons de
+   compte** (#605) : le client tient une sentinelle, le proxy la remplace à la sortie, sur
+   HTTP clair vers le MCP (essayé avec un vrai jeton) comme sur TLS (essayé avec une valeur
+   factice). Restent à faire : l'essai avec le vrai jeton de Claude, et le mode natif de srt
+   (`credentials.envVars`). Les comptes à rafraîchissement ne se masquent pas (inférence,
+   voir plus bas).
 
 ## Installation de srt dans le pod
 
@@ -43,7 +52,7 @@ Ce qui est tranché :
   `socatPath` dans la config (socat a besoin de `LD_LIBRARY_PATH` vers `libwrap.so.0`,
   d'où un petit script qui l'enveloppe). bubblewrap de bookworm : 0.8.0.
 
-## 1. Le sandbox complet (bwrap) dans le pod : impossible
+## Le sandbox complet (bwrap) dans le pod : impossible
 
 ```
 $ srt --settings base.json -- sh -c 'echo inside'
@@ -72,7 +81,7 @@ affaiblit le pod lui-même. Conséquences pour le jalon :
   `apparmor_restrict_unprivileged_userns` du README de srt) reste à faire, il conditionne
   #415.
 
-## 2. Le proxy : `srt proxy` et un décideur
+## Le proxy : `srt proxy` et un décideur
 
 `srt proxy` lance le seul proxy HTTP de srt, sans enfant sandboxé, pour une charge qui
 tourne ailleurs. Tout passe par un décideur, un autre processus joint sur un descripteur
@@ -115,7 +124,7 @@ la NetworkPolicy. Pour chaque CLI :
 | OpenCode (Bun) | idem | `NODE_EXTRA_CA_CERTS` |
 | Grok (binaire natif) | idem | `SSL_CERT_FILE=<bundle système + ca>` seulement ; sans lui, rien ne sort et rien ne s'affiche |
 
-## 3. Le MCP de Solera par le proxy
+## Le MCP de Solera par le proxy
 
 Le décideur de l'essai n'autorise vers `127.0.0.1:7517` que le chemin exact
 `/api/v1/mcp` :
@@ -131,32 +140,32 @@ Le décideur de l'essai n'autorise vers `127.0.0.1:7517` que le chemin exact
 | `http://localhost:7517/api/v1/mcp` | 403 (nom vers la boucle locale) |
 | `127.0.0.1:22` | 403 (hors liste) |
 
-Les quatre CLI joignent le MCP en HTTP streamable par le proxy : Claude et Codex font
-leurs `POST` (initialize, initialized, tools/list), OpenCode aussi plus le `GET` du flux
-SSE. Tous présentent la sentinelle, le proxy la remplace.
+Les quatre CLI joignent le MCP en HTTP streamable par le proxy, la sentinelle remplacée
+par le proxy : Claude (2 `POST` avant l'échec d'API), Codex (3 `POST`), OpenCode (`POST`
+et `GET` du flux SSE), Grok (`grok mcp doctor` seulement, faute de session).
 
-## 4. Claude
+## Claude
 
 Lancé en `-p --output-format json`, `HOME` neuf, `CLAUDE_CODE_OAUTH_TOKEN=<sentinelle>`,
 `--mcp-config` vers le MCP avec `Authorization: Bearer <sentinelle>`. Requêtes vues par le
 décideur :
 
 ```
-GET  api.anthropic.com /api/claude_code/settings        auth: sentinelle
-GET  api.anthropic.com /api/claude_code/policy_limits   auth: sentinelle
-POST api.anthropic.com /api/eval/sdk-…                  auth: sentinelle
-POST 127.0.0.1:7517    /api/v1/mcp  (×2)                auth: sentinelle → injecté
-GET  api.anthropic.com /api/claude_cli/bootstrap        auth: sentinelle
-GET  api.anthropic.com /mcp-registry/v0/servers         auth: aucune
-POST api.anthropic.com /v1/messages (×2)                auth: sentinelle
-POST api.anthropic.com /api/event_logging/v2/batch      auth: aucune
+GET  api.anthropic.com /api/claude_code/settings        auth: sentinel
+GET  api.anthropic.com /api/claude_code/policy_limits   auth: sentinel
+POST api.anthropic.com /api/eval/sdk-…                  auth: sentinel
+POST 127.0.0.1:7517    /api/v1/mcp  (×2)                auth: sentinel → injected
+GET  api.anthropic.com /api/claude_cli/bootstrap        auth: sentinel
+GET  api.anthropic.com /mcp-registry/v0/servers         auth: absent
+POST api.anthropic.com /v1/messages (×2)                auth: sentinel
+POST api.anthropic.com /api/event_logging/v2/batch      auth: absent
 ```
 
 Claude démarre, suit le proxy jusque pour `127.0.0.1`, fait confiance à la CA, joint le
 MCP, et s'arrête proprement sur l'erreur d'API (`terminal_reason: api_error`). Seul
 `api.anthropic.com` est nécessaire.
 
-## 5. Codex
+## Codex
 
 `codex exec`, `CODEX_HOME` neuf, `CODEX_API_KEY=<sentinelle>` (`OPENAI_API_KEY` ne suffit
 pas : « Not logged in »), MCP par `-c mcp_servers.solera.url=…` et
@@ -166,10 +175,10 @@ pas : « Not logged in »), MCP par `-c mcp_servers.solera.url=…` et
 
 **Le WebSocket Responses ne passe pas** : 5 essais en échec (« peer closed connection
 without sending TLS close_notify »), puis Codex retombe en HTTPS et finit sur le 401
-attendu. Le décideur ne voit jamais la requête d'upgrade : c'est le proxy qui ne relaie
-pas un WebSocket dans un tunnel terminé. Coût : une dizaine de secondes au premier tour.
-À régler dans la config de Codex que Solera écrit (désactiver le transport WebSocket)
-plutôt que dans le proxy. Codex avertit aussi qu'il ne crée pas ses binaires d'aide quand
+attendu. Le décideur ne voit jamais la requête d'upgrade : le proxy ne relaie
+vraisemblablement pas un WebSocket dans un tunnel terminé (hypothèse, non creusée). Coût : une dizaine de secondes au premier tour.
+À régler sans doute dans la config de Codex que Solera écrit (désactiver le transport
+WebSocket) plutôt que dans le proxy ; pas essayé. Codex avertit aussi qu'il ne crée pas ses binaires d'aide quand
 `CODEX_HOME` est sous `/tmp`.
 
 ## OpenCode
@@ -194,8 +203,8 @@ Pas de compte : l'essai passe par le palier gratuit d'OpenCode (`opencode.ai`, m
   sessions de Solera utilisent de toute façon.
 - **Arrêt** : après ce 429, OpenCode réessaie puis reste en vie sans rien faire, et
   **ignore SIGINT et SIGTERM** ; seul SIGKILL l'arrête. En direct, il n'a pas rencontré
-  de 429, donc rien ne dit que le proxy en est la cause : c'est le comportement d'OpenCode
-  sur une erreur d'API. Le runner doit de toute façon finir par SIGKILL après un délai.
+  de 429 : on ne sait donc pas si c'est OpenCode face à une erreur d'API ou le proxy.
+  Dans les deux cas, le runner doit finir par SIGKILL après un délai.
 
 ## Grok
 
@@ -233,13 +242,15 @@ l'instant.** Le relais par le runner vient avec #414, sans attendre de port déd
   serveur n'apporterait qu'une défense de plus contre une erreur du décideur : à
   reconsidérer si le décideur grossit.
 
-Constat en passant, à corriger indépendamment de srt : **les jetons MCP de toutes les
-sessions sont lisibles par n'importe quel processus du pod**. Solera les passe dans
-l'argv de chaque CLI (`--mcp-config {"…":{"headers":{"Authorization":"Bearer
-solera_mcp_…"}}}`), et tous les agents tournent sous le même uid : `ps` ou
-`/proc/<pid>/cmdline` les montrent. Un agent peut ainsi appeler le MCP au nom d'une autre
-session. L'injection par le proxy règle le problème (l'argv ne porte plus que la
-sentinelle) ; d'ici là, passer la config par un fichier lisible du seul CLI.
+Constat en passant, à corriger indépendamment de srt : **les jetons MCP des sessions
+Claude et OpenCode sont lisibles par n'importe quel processus du pod**. Claude les reçoit
+dans son argv (`--mcp-config {"…":{"headers":{"Authorization":"Bearer solera_mcp_…"}}}`,
+vu dans `ps`), OpenCode dans son environnement (`OPENCODE_CONFIG_CONTENT`, lisible par
+`/proc/<pid>/environ`), et tous les agents tournent sous le même uid. Un agent peut ainsi
+appeler le MCP au nom d'une autre session. Codex et Grok reçoivent la config par JSON-RPC
+(`thread/start`, `session/new`) et n'ont pas ce problème. L'injection par le proxy le
+règle (ils ne portent plus que la sentinelle) ; d'ici là, passer la config de Claude par
+un fichier lisible du seul CLI.
 
 ## Credential masking (#605)
 
@@ -262,7 +273,7 @@ Ce qui est établi :
   (`anthropic-beta` compris). Une sentinelle à préfixe `sk-ant-oat01-` est routée par
   l'API vers la validation OAuth (« OAuth access token is invalid ») : garder ce préfixe,
   pour que l'API traite la requête injectée comme celle d'un vrai jeton.
-- **Pas de masking des comptes à rafraîchissement** (`.credentials.json` OAuth de
+- **Pas de masking des comptes à rafraîchissement** (inférence, pas essayé) (`.credentials.json` OAuth de
   Claude, `auth.json` ChatGPT de Codex, Grok connecté) : la réponse d'un rafraîchissement
   porte un jeton neuf en clair dans le corps, et srt ne masque pas les réponses. D12 doit
   refuser ces comptes en `sealed` plutôt que les exposer, ou Solera rafraîchit lui-même et
@@ -275,6 +286,12 @@ Ce qui est établi :
   - **mode proxy** (`srt proxy` + décideur) : le décideur rend
     `{"action":"allow","cred":"claude","credential":"<jeton>"}` pour
     `api.anthropic.com`. C'est ce que ce spike a essayé.
+  - `credentials.files` (Linux seulement, macOS refuse la lecture à la place) masque un
+    fichier entier ou, avec `extract`, les seules valeurs capturées : la piste pour un
+    fichier de jeton, pas pour un compte qui se rafraîchit.
+- **L'interrupteur par CLI de D12** se traduit simplement : une entrée de
+  `credentials.envVars` (ou une règle du décideur) par CLI et par hôte ; sans elle, la
+  session `sealed` est refusée plutôt que lancée avec le jeton en clair.
 
 L'essai qui reste, à lancer par Tim ou avec son accord (le jeton ne passe que par
 l'environnement du décideur, jamais par celui de Claude) :
@@ -321,7 +338,7 @@ montages de `/dev/null` sur les chemins protégés apparaissent avant l'échec d
 - **Le dossier commun git d'un worktree** : srt ne protège que `.git/config` et
   `.git/hooks` *du dossier de travail*. Un worktree de Solera a son dossier commun
   ailleurs, et un commit doit y écrire. Reprendre les règles de
-  `environments/confined/git.ts` : écrire `objects`, `refs`, `logs` et le dossier admin du
+  `apps/server/src/environments/confined/git.ts` : écrire `objects`, `refs`, `logs` et le dossier admin du
   worktree ; jamais `config`, `hooks`, `commondir`, `gitdir`, `config.worktree`,
   `packed-refs`. Sur Linux, `denyWrite` ne prend que des chemins littéraux : les donner
   un par un.
