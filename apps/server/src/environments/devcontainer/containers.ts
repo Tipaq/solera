@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import type { AgentKind, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
@@ -31,8 +33,12 @@ import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
 import { devcontainerTrust, type DevcontainerTrust } from './trust.js'
 import { composeFilesOf, devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
+import { IdleStops } from '../idle.js'
+import { RUNNING_FORMAT, runningProjectContainers, vscodeIn, type RunningProjectContainer } from './running.js'
 
 export { composeFilesOf }
+
+const run = promisify(execFile)
 
 /** Ce qu'un lancement attend du conteneur. */
 export interface ContainerNeed {
@@ -69,8 +75,10 @@ interface Project {
  * confinées et ses terminaux (ADR 0001, #140).
  *
  * Solera démarre le conteneur à la première session ou au premier terminal qui en a
- * besoin, et ne l'arrête jamais de lui-même. Un conteneur qui tourne déjà pour le
- * dossier, y compris celui de VS Code, est réutilisé tel quel.
+ * besoin, et l'arrête, ses services docker-compose avec, quand plus rien ne s'en sert
+ * depuis `devcontainers.idleMinutes` (#744) : la session suivante le relance. Un
+ * conteneur qui tourne déjà pour le dossier, y compris celui de VS Code, est réutilisé
+ * tel quel.
  *
  * Les dossiers que l'agent doit voir sont montés **au même chemin** que sur l'hôte : un
  * worktree garde ses liens git (`.git`, `gitdir` dans le dépôt principal), et rien
@@ -90,6 +98,11 @@ export class Devcontainers implements ProjectContainers {
   private trustStore: DevcontainerTrust | null = null
   /** Ce que le conteneur de chaque projet monte, chemins vus de l'intérieur. */
   private readonly mountTargets = new Map<string, Set<string>>()
+  /** L'inactivité des dev containers de projet (#744). */
+  private readonly idle: IdleStops
+  /** Les arrêts pour inactivité en cours : un démarrage du même projet les attend. */
+  private readonly idleStopping = new Map<string, Promise<unknown>>()
+  private idleSweeping = false
 
   constructor(
     private readonly paths: Paths,
@@ -99,7 +112,10 @@ export class Devcontainers implements ProjectContainers {
      * Docker Desktop, qui la relaie derrière `host.docker.internal`.
      */
     private readonly server: Pick<Config['server'], 'host' | 'port' | 'agentUrl'> = { host: '127.0.0.1', port: 0, agentUrl: '' },
+    /** Les minutes sans usage après lesquelles le conteneur d'un projet s'arrête (#744) ; 0 : jamais. */
+    private readonly idleMinutes = 0,
   ) {
+    this.idle = new IdleStops(idleMinutes * 60_000)
     this.credentials = new CredentialRoutes(
       () => soleraUrlForAgents(this.server),
       'The Solera server is not listening yet: a container cannot reach the credential gateway.',
@@ -179,7 +195,11 @@ export class Devcontainers implements ProjectContainers {
     }
     // Avant tout, conteneur déjà démarré compris : un `devcontainer.json` changé redemande.
     this.trust.assertTrusted(project)
+    // Avant et après le démarrage : une session qui arrive n'est pas de l'inactivité, même
+    // tant que son agent n'est pas encore lancé.
+    this.idle.touch(project.id)
     const container = await this.ensureRunning(project, need.onLog ?? silentLog, need.userId)
+    this.idle.touch(project.id)
     // Une session confinée ne prend que l'image du conteneur du projet : peu importe qui l'a démarré.
     if (!confined && (need.agent || need.cwd !== project.workspacePath)) {
       if (!container.solerasMounts) {
@@ -240,6 +260,97 @@ export class Devcontainers implements ProjectContainers {
    */
   forget(projectId: string): void {
     this.startups.forget(projectId)
+    // Arrêté ou redémarré à la main : rien à dire de son inactivité.
+    this.idle.forget(projectId)
+  }
+
+  /**
+   * Arrête les dev containers de projet dont plus rien ne se sert (#744), relevé toutes
+   * les `everyMs` : ni session vivante ni terminal (`inUse`, qui sait les compter, d'après
+   * l'id court du conteneur), ni démarrage en cours, ni connexion sur ses ports
+   * redirigés, ni VS Code attaché. Les conteneurs des sessions confinées partent déjà
+   * avec leur session. Sans délai réglé, rien.
+   */
+  stopWhenIdle(inUse: (containerId: string) => boolean, projects: () => Project[], everyMs = 30_000): () => void {
+    if (!this.idle.enabled) return () => undefined
+    const timer = setInterval(() => {
+      void this.sweepIdle(inUse, projects).catch((err: unknown) => console.warn('[environments] relevé de l\'inactivité des dev containers impossible :', err))
+    }, everyMs)
+    timer.unref()
+    return () => clearInterval(timer)
+  }
+
+  /** Un relevé de l'inactivité : arrête les dev containers dont le délai est écoulé, et rend leurs projets. */
+  async sweepIdle(inUse: (containerId: string) => boolean, projects: () => Project[]): Promise<string[]> {
+    if (this.idleSweeping || !this.idle.enabled) return []
+    this.idleSweeping = true
+    try {
+      // Sans Docker, ou Docker arrêté, rien ne tourne à arrêter : pas d'avertissement à chaque relevé.
+      let docker: string
+      let stdout: string
+      try {
+        docker = this.tools.docker()
+        stdout = (await run(docker, ['ps', '--format', RUNNING_FORMAT], { timeout: 30_000, windowsHide: true })).stdout
+      } catch {
+        return []
+      }
+      const running = runningProjectContainers(stdout, projects(), (projectId) => this.startups.get(projectId)?.id ?? null)
+      const due: RunningProjectContainer[] = []
+      for (const container of running) {
+        const { projectId } = container
+        const forwarder = this.ports.get(projectId)
+        const usedAt = forwarder?.usedAt()
+        if (usedAt) this.idle.touch(projectId, usedAt)
+        const busy =
+          this.startups.isStarting(projectId) ||
+          this.idleStopping.has(projectId) ||
+          inUse(container.id) ||
+          (forwarder?.inUse() ?? false) ||
+          // Le plus cher en dernier : un `docker top`, seulement quand rien d'autre ne le garde.
+          (await this.vscodeAttached(docker, container.id))
+        if (this.idle.observe(projectId, busy)) due.push(container)
+      }
+      this.idle.keepOnly(new Set(running.map((container) => container.projectId)))
+      // Sans `await` entre la décision et l'oubli : un démarrage qui arrive après trouve
+      // le conteneur oublié, et attend son arrêt avant de le relancer. Un usage arrivé
+      // pendant le relevé l'annule.
+      const stops = due.filter(({ projectId }) => this.idle.due(projectId) && !this.startups.isStarting(projectId)).map(({ projectId, ids }) => {
+        this.startups.forget(projectId)
+        this.idle.markStopped(projectId)
+        const forwarder = this.ports.get(projectId)
+        this.ports.delete(projectId)
+        const stopping = Promise.all([
+          forwarder?.close(),
+          run(docker, ['stop', ...ids], { timeout: 120_000, windowsHide: true }),
+        ]).finally(() => this.idleStopping.delete(projectId))
+        this.idleStopping.set(projectId, stopping)
+        console.info(`[environments] dev container ${ids[0]} arrêté après ${this.idleMinutes} min sans usage`)
+        return stopping.then(() => projectId)
+      })
+      return await Promise.all(stops)
+    } finally {
+      this.idleSweeping = false
+    }
+  }
+
+  /**
+   * Où en est l'inactivité du dev container d'un projet, pour Services : quand il
+   * s'arrêtera si rien ne s'en sert d'ici là, et quand il s'est arrêté faute d'usage.
+   */
+  idleStatus(projectId: string): { stopsAt: number | null; stoppedAt: number | null } {
+    // Quelqu'un est sur l'aperçu : rien ne s'annonce, son délai repart à chaque relevé.
+    const stopsAt = this.ports.get(projectId)?.inUse() ? null : this.idle.stopsAt(projectId)
+    return { stopsAt, stoppedAt: this.idle.stoppedAt(projectId) }
+  }
+
+  private async vscodeAttached(docker: string, containerId: string): Promise<boolean> {
+    try {
+      const { stdout } = await run(docker, ['top', containerId, '-eo', 'args'], { timeout: 30_000, windowsHide: true })
+      return vscodeIn(stdout)
+    } catch {
+      // Sans réponse, rien ne dit qu'il est libre.
+      return true
+    }
   }
 
   /**
@@ -272,7 +383,9 @@ export class Devcontainers implements ProjectContainers {
     return new DevcontainerEnvironment(container, this.tools.docker())
   }
 
-  private ensureRunning(project: Project, onLog: StartupLog, userId?: string): Promise<RunningContainer> {
+  private async ensureRunning(project: Project, onLog: StartupLog, userId?: string): Promise<RunningContainer> {
+    // Un arrêt pour inactivité en cours : `up` relance le conteneur une fois arrêté.
+    await this.idleStopping.get(project.id)?.catch(() => undefined)
     return this.startups.ensure(
       project.id,
       async (known) => (await this.tools.inspect(known.id))?.running ?? false,

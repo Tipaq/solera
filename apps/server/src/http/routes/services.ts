@@ -192,11 +192,13 @@ export function registerServiceRoutes(
         diskBytes: entry.diskBytes, imageBytes: entry.imageBytes,
         ports: usage?.ports ?? entry.ports, forwardedPorts: entry.forwardedPorts, startedAt: usage?.startedAt ?? entry.startedAt,
         companions: entry.companions,
+        idleStopsAt: entry.idleStopsAt ?? null, idleStoppedAt: entry.idleStoppedAt ?? null,
         // Un pod coincé (image introuvable) se supprime aussi : il tient sa place dans le quota.
         canStop: manageable && (pod
           ? entry.containerIds.length > 0 && !pods?.status(entry.projectId!).starting
           : entry.state === 'running' || (entry.state === 'starting' && entry.containerIds.length > 0)),
-        canRestart: manageable && devcontainer && entry.containerIds.length > 0 && entry.state !== 'starting',
+        // Un pod arrêté faute d'usage se redémarre d'ici, sans attendre une session (#741).
+        canRestart: manageable && devcontainer && (entry.containerIds.length > 0 || (pod && !!entry.idleStoppedAt)) && entry.state !== 'starting',
         // Le redémarrage d'un pod relit déjà son `devcontainer.json` : c'est sa reconstruction.
         canRebuild: manageable && devcontainer && !pod && entry.state !== 'starting' && !!entry.projectId
           && sessions.environments.hasDevcontainer(entry.projectId),
