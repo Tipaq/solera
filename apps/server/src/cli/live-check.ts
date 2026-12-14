@@ -22,11 +22,12 @@ import { createAgentRegistry, type AgentAdapter } from '../agents/registry.js'
 import type { AgentRunner } from '../agents/types.js'
 import { loadConfig } from '../config.js'
 import { startCredentialGateway } from '../environments/confined/egress/gateway.js'
-import { baseUrlArguments, claudeMaskedCredential, codexMaskedCredential } from '../environments/confined/egress/masking.js'
+import { baseUrlArguments, baseUrlValue, claudeMaskedCredential, codexMaskedCredential, grokMaskedCredential } from '../environments/confined/egress/masking.js'
 import { HostEnvironment, hostEnvironment } from '../environments/host.js'
 import type { EnvironmentProvider, SpawnRequest } from '../environments/provider.js'
 import type { Process } from '../environments/process.js'
 import { CodexAccountHomes } from '../codex-accounts/homes.js'
+import { GrokAccountHomes } from '../grok-accounts/homes.js'
 
 /**
  * Le test de nuit : les vrais CLI, à la version que Solera vise, joués par leurs
@@ -50,10 +51,11 @@ import { CodexAccountHomes } from '../codex-accounts/homes.js'
  * `CLAUDE_CODE_OAUTH_TOKEN` ou `ANTHROPIC_API_KEY`, la connexion de `codex login`,
  * `XAI_API_KEY`. OpenCode passe par son modèle gratuit, sans identifiant.
  *
- * Claude et Codex jouent en plus une seconde fois jeton masqué (D12, #423, #678) : le
- * CLI ne reçoit qu'une sentinelle et l'URL d'une passerelle de Solera, qui pose le vrai
- * jeton. C'est l'essai de bout en bout qui permet d'activer leur masquage par défaut.
- * Codex masqué demande `OPENAI_API_KEY`, la clé que `codex login` a reçue.
+ * Claude, Codex et Grok jouent en plus une seconde fois jeton masqué (D12, #423, #678,
+ * #679) : le CLI ne reçoit qu'une sentinelle et l'URL d'une passerelle de Solera, qui pose
+ * le vrai jeton. C'est l'essai de bout en bout qui permet d'activer leur masquage par
+ * défaut. Codex masqué demande `OPENAI_API_KEY`, la clé que `codex login` a reçue ; Grok
+ * masqué, `XAI_API_KEY`.
  */
 
 const TURN_TIMEOUT_MS = 300_000
@@ -204,6 +206,36 @@ async function withMaskedCodex(run: (environment: EnvironmentProvider) => Promis
   }
 }
 
+/**
+ * `run` avec la clé de Grok masquée : le home masqué d'un compte, dont l'`auth.json` ne
+ * porte que la sentinelle, et `GROK_XAI_API_BASE_URL` vers la passerelle, comme le
+ * masquage d'une session confinée. `XAI_API_KEY` est retirée de l'environnement le temps
+ * de l'essai.
+ */
+async function withMaskedGrok(run: () => Promise<void>): Promise<void> {
+  const real = process.env.XAI_API_KEY
+  assert.ok(real, 'Le masquage de Grok demande XAI_API_KEY.')
+  const root = await mkdtemp(join(tmpdir(), 'solera-live-grok-masked-'))
+  const { home, sentinel } = new GrokAccountHomes(root).ensureMasked('live')
+  const credential = grokMaskedCredential(sentinel)
+  const gateway = await startCredentialGateway({ upstream: credential.upstream, credential: real, sentinelPrefix: credential.sentinelPrefix, sentinel })
+  const previous = { GROK_HOME: process.env.GROK_HOME, [credential.baseUrlVariable]: process.env[credential.baseUrlVariable] }
+  process.env.GROK_HOME = home
+  process.env[credential.baseUrlVariable] = baseUrlValue(credential, gateway.url)
+  delete process.env.XAI_API_KEY
+  try {
+    await run()
+  } finally {
+    process.env.XAI_API_KEY = real
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    await gateway.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
 async function check(kind: AgentKind, environment: EnvironmentProvider = hostEnvironment): Promise<void> {
   const { package: pkg, version } = PREFERRED_CLI_RELEASES[kind]
   const name = process.env[`${kind.toUpperCase()}_BIN`] ?? kind
@@ -258,6 +290,7 @@ const jobs = kinds.flatMap((kind) => [
   { name: kind, run: () => check(kind) },
   ...(kind === 'claude' ? [{ name: 'claude (jeton masqué)', run: () => withMaskedClaude(() => check('claude')) }] : []),
   ...(kind === 'codex' ? [{ name: 'codex (clé masquée)', run: () => withMaskedCodex((environment) => check('codex', environment)) }] : []),
+  ...(kind === 'grok' ? [{ name: 'grok (clé masquée)', run: () => withMaskedGrok(() => check('grok')) }] : []),
 ])
 let failed = false
 for (const job of jobs) {
