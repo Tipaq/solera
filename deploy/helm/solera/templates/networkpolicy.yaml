@@ -1,0 +1,38 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if not (or .Values.networkPolicy.ingressFrom .Values.networkPolicy.extraFrom) }}
+{{- fail "networkPolicy.enabled : renseigne networkPolicy.ingressFrom, sinon personne ne joint Solera" }}
+{{- end }}
+# Réserve le port de Solera à l'ingress : un pod du même CIDR qui joindrait le
+# Service directement pourrait écrire son propre X-Forwarded-For, cru par
+# trustedProxies, et contourner la limite de tentatives de connexion.
+# L'egress n'est pas touché : l'installation des CLI et les API des agents en ont besoin.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "solera.fullname" . }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "solera.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      from:
+        {{- with .Values.networkPolicy.ingressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.environments.enabled }}
+        # Les pods de projet et de session joignent le MCP de Solera par son Service.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+        {{- end }}
+        {{- with .Values.networkPolicy.extraFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}
