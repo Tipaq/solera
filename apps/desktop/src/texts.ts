@@ -26,7 +26,7 @@ const MESSAGES = {
       '{distribution} runs under WSL 1. Convert it from PowerShell, then open Solera again:\n\n    wsl --set-version {distribution} 2',
     wslGuide: 'Open the WSL guide',
     wslDevBuild:
-      'Version {version} has no release to download the server from: set SOLERA_DESKTOP_WSL_ARCHIVES to a folder holding solera-v{version}-linux-x64.tar.gz.',
+      'Version {version} has no release to download the server from: set SOLERA_DESKTOP_WSL_ARCHIVES to a folder holding solera-v{version}-linux-x64.tar.gz and its SHA256SUMS.',
     wslMenu: 'WSL distribution',
     wslDefault: '{distribution} (default)',
     wslSwitch: 'Run Solera in {distribution}?',
@@ -53,7 +53,7 @@ const MESSAGES = {
       '{distribution} tourne sous WSL 1. Convertissez-la depuis PowerShell, puis rouvrez Solera :\n\n    wsl --set-version {distribution} 2',
     wslGuide: 'Ouvrir le guide de WSL',
     wslDevBuild:
-      "La version {version} n'a pas de release d'où télécharger le serveur : posez SOLERA_DESKTOP_WSL_ARCHIVES sur un dossier qui contient solera-v{version}-linux-x64.tar.gz.",
+      "La version {version} n'a pas de release d'où télécharger le serveur : posez SOLERA_DESKTOP_WSL_ARCHIVES sur un dossier qui contient solera-v{version}-linux-x64.tar.gz et son SHA256SUMS.",
     wslMenu: 'Distribution WSL',
     wslDefault: '{distribution} (par défaut)',
     wslSwitch: 'Faire tourner Solera dans {distribution} ?',

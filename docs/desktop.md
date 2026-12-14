@@ -75,8 +75,10 @@ way (`wsl --set-version <distribution> 2`).
   copied.
 
 To try a build that has no release (`0.0.0-dev`), set `SOLERA_DESKTOP_WSL_ARCHIVES` to
-a Windows folder holding `solera-v<version>-linux-x64.tar.gz`, and optionally the Node
-archive and `SHASUMS256.txt`: the app takes them from there instead of downloading.
+a Windows folder holding `solera-v<version>-linux-x64.tar.gz` and its `SHA256SUMS`
+(`sha256sum *.tar.gz > SHA256SUMS`), and optionally the Node archive and
+`SHASUMS256.txt`: the app takes them from there instead of downloading. The archive of
+a release is checked against the `SHA256SUMS` published with it.
 
 To keep Solera running when your computer is off, or to reach it from your phone, use
 the server edition under WSL2 instead ([Windows](windows.md)). Both can run side by

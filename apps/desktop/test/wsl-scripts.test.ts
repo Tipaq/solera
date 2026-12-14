@@ -51,6 +51,8 @@ function archives(): string {
   writeFileSync(join(work, 'solera/VERSION'), VERSION)
   writeFileSync(join(work, 'solera/server/main.js'), '')
   tar(work, 'solera', join(dir, SOLERA_TARBALL))
+  const soleraSum = createHash('sha256').update(readFileSync(join(dir, SOLERA_TARBALL))).digest('hex')
+  writeFileSync(join(dir, 'SHA256SUMS'), `${soleraSum}  ${SOLERA_TARBALL}\n${'0'.repeat(64)}  solera-v${VERSION}-darwin-arm64.tar.gz\n`)
   return dir
 }
 
@@ -78,6 +80,7 @@ describe('install.sh', () => {
     assert.equal(result.code, 3, result.stderr)
     assert.deepEqual(result.stdout.trim().split('\n'), [
       'missing https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt',
+      `missing https://github.com/Tipaq/solera/releases/download/v${VERSION}/SHA256SUMS`,
       `missing https://github.com/Tipaq/solera/releases/download/v${VERSION}/${SOLERA_TARBALL}`,
     ])
     assert.equal(existsSync(join(home, 'launch.sh')), false)
@@ -101,6 +104,16 @@ describe('install.sh', () => {
     const result = runScript('install.sh', [VERSION, dir], { SOLERA_DESKTOP_HOME: scratch('home'), PATH: offlinePath() })
     assert.equal(result.code, 2)
     assert.match(result.stderr, /checksum mismatch/)
+  })
+
+  it('refuses a Solera archive whose checksum does not match', () => {
+    const dir = archives()
+    writeFileSync(join(dir, 'SHA256SUMS'), `${'1'.repeat(64)}  ${SOLERA_TARBALL}\n`)
+    const home = scratch('home')
+    const result = runScript('install.sh', [VERSION, dir], { SOLERA_DESKTOP_HOME: home, PATH: offlinePath() })
+    assert.equal(result.code, 2)
+    assert.match(result.stderr, /Solera archive checksum mismatch/)
+    assert.equal(existsSync(join(home, `server/${VERSION}`)), false)
   })
 
   it('writes a launcher that runs the server with the desktop profile, its handshake alone on stdout', () => {

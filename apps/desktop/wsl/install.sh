@@ -4,8 +4,9 @@
 #   wsl.exe -d <distribution> --exec /bin/sh -s -- <version> [<dossier Windows>]
 #
 # Le serveur est l'archive linux-<arch> de la release <version>, décompressée dans
-# ~/.local/share/solera-desktop/server/<version>, avec un Node 22 privé à côté (l'archive
-# n'en contient pas). Seule cette version est gardée.
+# ~/.local/share/solera-desktop/server/<version> après vérification contre le SHA256SUMS de
+# la release, avec un Node 22 privé à côté (l'archive n'en contient pas). Seule cette
+# version est gardée.
 #
 # Sans réseau dans la distribution, ce qui n'a pas pu être téléchargé est listé sur la
 # sortie standard (`missing <url>`), et le script sort en code 3 : l'app le télécharge
@@ -93,7 +94,16 @@ DEST="$SERVER_DIR/$VERSION"
 # Une archive apportée remplace la version installée : c'est un essai, dont le numéro
 # (0.0.0-dev) ne change pas d'une construction à l'autre.
 if [ ! -f "$DEST/VERSION" ] || { [ -n "$ARCHIVES" ] && [ -f "$ARCHIVES/$ARCHIVE" ]; }; then
-  if fetch "https://github.com/$REPO/releases/download/v$VERSION/$ARCHIVE" "$TMP/$ARCHIVE"; then
+  release="https://github.com/$REPO/releases/download/v$VERSION"
+  # Vérifiée contre le SHA256SUMS publié avec la release, comme le fait install.sh. Les
+  # releases de l'app de bureau WSL en ont toutes un ; un dossier d'essai doit l'apporter.
+  # Les deux demandés à la fois : sans réseau, l'app les apporte en un seul tour.
+  sums=0
+  archive=0
+  ! fetch "$release/SHA256SUMS" "$TMP/SHA256SUMS" || sums=1
+  ! fetch "$release/$ARCHIVE" "$TMP/$ARCHIVE" || archive=1
+  if [ "$sums" = 1 ] && [ "$archive" = 1 ]; then
+    grep "  $ARCHIVE\$" "$TMP/SHA256SUMS" | sha256_ok || fail "Solera archive checksum mismatch: $ARCHIVE"
     say "Installing Solera $VERSION ($ARCHIVE)…"
     mkdir -p "$SERVER_DIR"
     rm -rf "$SERVER_DIR/.staging"
