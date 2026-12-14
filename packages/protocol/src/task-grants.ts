@@ -10,8 +10,9 @@ import { z } from 'zod'
  * plus y revenir par accumulation. D'où sa forme étroite : l'outil et sa cible exacte
  * (la commande, le chemin, l'URL), jamais « tout le shell » ni « toutes les éditions ».
  * Un outil sans cible ne s'accorde en entier que s'il figure sur une liste blanche
- * d'outils qui n'exécutent ni n'écrivent rien d'eux-mêmes (`WHOLE_TOOL`), ou s'il est
- * MCP. La cible ignore le dossier courant (`cwd` de Codex) : un tir part souvent d'un
+ * d'outils qui n'exécutent ni n'écrivent rien d'eux-mêmes (`WHOLE_TOOL`, et les outils
+ * MCP de Solera en lecture seule) ; un autre outil MCP ne s'accorde que pour ses
+ * arguments exacts. La cible ignore le dossier courant (`cwd` de Codex) : un tir part souvent d'un
  * worktree neuf, et la même commande doit y être reconnue.
  *
  * Pendant le tir où il est donné, l'accord vaut pour le CLI comme un « pour la session » :
@@ -36,17 +37,55 @@ export const MAX_TASK_GRANTS = 50
 const NEVER_DURABLE = new Set(['Permissions', 'ExitPlanMode', 'AskUserQuestion'])
 
 /**
- * Les seuls outils accordables en entier, sans cible : ils lisent, cherchent ou tiennent
- * une liste, sans rien exécuter ni écrire d'eux-mêmes. Liste blanche à dessein : un outil
- * inconnu, ou que l'adaptateur n'a pas su nommer, exige une cible, et un nouvel outil qui
- * écrit ne devient pas accordable en entier par oubli. Les outils MCP le sont aussi, un à
- * un : c'est leur nom qui s'accorde, choisi sur la demande par une personne.
+ * Les seuls outils natifs accordables en entier, sans cible : ils lisent, cherchent ou
+ * tiennent une liste, sans rien exécuter ni écrire d'eux-mêmes. Liste blanche à dessein :
+ * un outil inconnu, ou que l'adaptateur n'a pas su nommer, exige une cible, et un nouvel
+ * outil qui écrit ne devient pas accordable en entier par oubli.
  */
 const WHOLE_TOOL = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebSearch', 'ToolSearch', 'TodoWrite', 'TodoRead'])
 
-function wholeToolGrantable(toolName: string): boolean {
+/**
+ * Les outils MCP de Solera en lecture seule, seuls outils MCP accordables en entier. Les
+ * autres (`push_branch`, `start_session`, `run_action`…, et ceux des serveurs d'un projet,
+ * qui peuvent donner un shell ou une base) ne s'accordent que pour leurs arguments exacts.
+ */
+const READ_ONLY_SOLERA_MCP = new Set([
+  'read_card',
+  'list_cards',
+  'list_sessions',
+  'search_history',
+  'read_conversation',
+  'list_actions',
+  'list_worktrees',
+  'list_projects',
+  'list_models',
+  'find_file_edits',
+  'count_active_sessions',
+  'read_instructions',
+  'read_memory',
+  'list_components',
+  'read_component',
+])
+
+/** Le nom de l'outil MCP, sans son serveur ; null pour un outil natif. */
+function mcpTool(toolName: string): { server: string; tool: string } | null {
   // `mcp__serveur__outil` chez Claude, `serveur/outil` chez opencode et Grok (`describeTool`).
-  return WHOLE_TOOL.has(toolName) || toolName.startsWith('mcp__') || /^[^/\s]+\/[^/\s]+$/.test(toolName)
+  const claude = /^mcp__(.+?)__(.+)$/.exec(toolName)
+  if (claude) return { server: claude[1]!, tool: claude[2]! }
+  const slash = /^([^/\s]+)\/([^/\s]+)$/.exec(toolName)
+  return slash ? { server: slash[1]!, tool: slash[2]! } : null
+}
+
+/** Une valeur JSON écrite à l'identique quel que soit l'ordre de ses clés. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`).join(',')}}`
+  }
+  return JSON.stringify(value ?? null)
 }
 
 const MAX_MATCH_CHARS = 2000
@@ -75,9 +114,16 @@ export function taskGrantFor(toolName: string, input: unknown): TaskGrantRule | 
     const patterns = (input as Record<string, unknown>).patterns
     if (Array.isArray(patterns) && patterns.length > 1) return null
   }
+  const mcp = mcpTool(toolName)
+  if (mcp) {
+    if (mcp.server === 'solera' && READ_ONLY_SOLERA_MCP.has(mcp.tool)) return { toolName, match: null }
+    // Un outil MCP peut exécuter ou écrire : sa cible est l'appel entier, à la lettre.
+    const match = stableJson(input)
+    return match.length > MAX_MATCH_CHARS ? null : { toolName, match }
+  }
   const match = target(input)
   if (match !== null) return match.length > MAX_MATCH_CHARS ? null : { toolName, match }
-  return wholeToolGrantable(toolName) ? { toolName, match: null } : null
+  return WHOLE_TOOL.has(toolName) ? { toolName, match: null } : null
 }
 
 /** Vrai quand l'un des accords couvre cet appel : même outil, même cible exacte. */

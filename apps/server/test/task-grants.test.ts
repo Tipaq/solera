@@ -47,8 +47,12 @@ test('un accord est étroit : la commande, le chemin ou l’URL exacte, jamais t
   assert.deepEqual(taskGrantFor('Bash', { command: ['git', 'status'] }), { toolName: 'Bash', match: 'git status' })
   assert.deepEqual(taskGrantFor('Edit', { file_path: '/repo/a.ts', old_string: 'x' }), { toolName: 'Edit', match: '/repo/a.ts' })
   assert.deepEqual(taskGrantFor('WebFetch', { url: 'https://example.com' }), { toolName: 'WebFetch', match: 'https://example.com' })
-  // Un outil qui n'exécute ni n'écrit rien de lui-même s'accorde en entier.
-  assert.deepEqual(taskGrantFor('mcp__github__list_prs', { repo: 'x' }), { toolName: 'mcp__github__list_prs', match: null })
+  // Un outil MCP de Solera en lecture seule s'accorde en entier, sous ses deux noms.
+  assert.deepEqual(taskGrantFor('mcp__solera__read_card', { number: 3 }), { toolName: 'mcp__solera__read_card', match: null })
+  assert.deepEqual(taskGrantFor('solera/list_cards', {}), { toolName: 'solera/list_cards', match: null })
+  // Tout autre outil MCP, pour ses arguments exacts seulement : clés triées.
+  assert.deepEqual(taskGrantFor('mcp__github__list_prs', { state: 'open', repo: 'x' }), { toolName: 'mcp__github__list_prs', match: '{"repo":"x","state":"open"}' })
+  assert.deepEqual(taskGrantFor('mcp__solera__push_branch', {}), { toolName: 'mcp__solera__push_branch', match: '{}' })
 
   // Sans cible, un outil qui exécute ou écrit ne s'accorde pas : ce serait un mode.
   assert.equal(taskGrantFor('Bash', {}), null)
@@ -57,7 +61,6 @@ test('un accord est étroit : la commande, le chemin ou l’URL exacte, jamais t
   // Un outil inconnu, ou mal nommé par l'adaptateur, exige une cible : liste blanche.
   assert.equal(taskGrantFor('doom_loop', { patterns: ['*'] }), null)
   assert.equal(taskGrantFor('SomeNewWriter', { content: 'x' }), null)
-  assert.deepEqual(taskGrantFor('github/list_prs', {}), { toolName: 'github/list_prs', match: null })
   assert.deepEqual(taskGrantFor('Grep', { pattern: 'TODO' }), { toolName: 'Grep', match: null })
   // Un patch sur plusieurs fichiers n'a pas de cible exacte.
   assert.equal(taskGrantFor('Edit', { file_path: '/repo/a.ts', patterns: ['/repo/a.ts', '/repo/b.ts'] }), null)
@@ -65,6 +68,14 @@ test('un accord est étroit : la commande, le chemin ou l’URL exacte, jamais t
   // Un élargissement du sandbox, ou une sortie de plan, jamais.
   assert.equal(taskGrantFor('Permissions', { permissions: { network: { enabled: true } } }), null)
   assert.equal(taskGrantFor('ExitPlanMode', { plan: 'x' }), null)
+})
+
+test('un outil MCP inconnu n’est couvert que pour les mêmes arguments', () => {
+  const grants = [taskGrantFor('db/query', { sql: 'select 1', limit: 5 })!]
+  assert.equal(taskGrantCovers(grants, 'db/query', { limit: 5, sql: 'select 1' }), true)
+  assert.equal(taskGrantCovers(grants, 'db/query', { sql: 'drop table users', limit: 5 }), false)
+  assert.equal(taskGrantCovers(grants, 'db/query', { sql: 'select 1' }), false)
+  assert.equal(taskGrantFor('db/query', { sql: 'x'.repeat(3000) }), null)
 })
 
 test('un accord ne couvre que la même commande, à la lettre', () => {
