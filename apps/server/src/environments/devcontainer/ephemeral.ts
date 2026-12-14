@@ -5,7 +5,8 @@ import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
 import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
-import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
+import type { ContainerProvider } from './containers.js'
+import type { RunningContainer } from './environment.js'
 
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
 export interface EphemeralSpec {
@@ -28,7 +29,8 @@ export interface StartedEphemeral {
 
 /** Qui sait démarrer et supprimer un conteneur éphémère : les dev containers du serveur. */
 export interface EphemeralLauncher {
-  docker(): string
+  /** Le fournisseur du conteneur démarré : par son hôte de runner (#653), ou par `docker exec`. */
+  provider(container: RunningContainer): EnvironmentProvider & ContainerProvider
   start(spec: EphemeralSpec, onLog: (line: string) => void): Promise<StartedEphemeral>
   remove(started: StartedEphemeral): Promise<void>
 }
@@ -48,7 +50,7 @@ export interface EphemeralLauncher {
 export class EphemeralContainer implements EnvironmentProvider {
   readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT
   private started: StartedEphemeral | null = null
-  private inner: DevcontainerEnvironment | null = null
+  private inner: (EnvironmentProvider & ContainerProvider) | null = null
   private opening: Promise<void> | null = null
   private closed = false
 
@@ -65,7 +67,7 @@ export class EphemeralContainer implements EnvironmentProvider {
         throw new Error('This confined container was closed while it started.')
       }
       this.started = started
-      this.inner = new DevcontainerEnvironment(started.container, this.launcher.docker())
+      this.inner = this.launcher.provider(started.container)
     })
     return this.opening
   }
@@ -82,8 +84,13 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.ready().exec(request)
   }
 
-  resolveBinary(binary: string): string | null {
-    return this.inner?.resolveBinary(binary) ?? null
+  resolveBinary(binary: string, managedDir = ''): string | null {
+    return this.inner?.resolveBinary(binary, managedDir) ?? null
+  }
+
+  /** L'hôte de runner de son conteneur, une fois ouvert : son runner y tourne (#653). */
+  get runnerHost(): string | undefined {
+    return this.inner?.runnerHost
   }
 
   /** Ses dossiers sont montés au même chemin que sur l'hôte. */
@@ -159,7 +166,7 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.started?.ports?.list() ?? []
   }
 
-  private ready(): DevcontainerEnvironment {
+  private ready(): EnvironmentProvider & ContainerProvider {
     if (this.closed) throw new Error('This confined container is closed.')
     if (!this.inner) throw new Error('This confined container has not been started.')
     return this.inner

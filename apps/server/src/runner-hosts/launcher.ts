@@ -1,4 +1,4 @@
-import { RUNNER_CONNECT_PATH } from '@solera/protocol'
+import { RUNNER_CONNECT_PATH, type ExecutionEnvironment } from '@solera/protocol'
 import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -21,6 +21,12 @@ export interface RunnerHostBoot {
    * pseudo-terminal de son bundle plutôt qu'un `node-pty` trouvé sur place (#637).
    */
   bundledPty?: boolean
+  /**
+   * L'environnement où tourne un hôte lancé dans un pod ou un conteneur, tel que ses
+   * runners le lisent (Codex y lit le confinement) ; absent pour l'hôte de la machine
+   * (#653). Ses CLI y reçoivent l'environnement de l'hôte, plus ce que Solera ajoute.
+   */
+  environment?: ExecutionEnvironment
 }
 
 /**
