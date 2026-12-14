@@ -17,6 +17,8 @@ import {
   resolveAgentConfig,
   parseRemoteUrl,
   putProjectDevcontainerBodySchema,
+  trustProjectDevcontainerBodySchema,
+  type DevcontainerTrustDto,
   readProjectLayer,
   reorderProjectsBodySchema,
   serializeProjectLayer,
@@ -60,6 +62,7 @@ import { isReservedVariable } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
 import { defaultDevcontainerJson, InvalidDevcontainerError } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
+import { devcontainerTrust } from '../../environments/devcontainer/trust.js'
 import { listCandidates, prototypesOfDesignSystem } from '../../design-system/storybooks.js'
 
 export function registerProjectRoutes(
@@ -387,6 +390,24 @@ export function registerProjectRoutes(
    * réglages éditent. Rien n'est jamais écrit dans le projet.
    */
   const managed = managedDevcontainers(ctx.config.paths)
+  const trust = devcontainerTrust(ctx.config.paths)
+
+  /**
+   * La confiance du projet, celui qui l'a donnée nommé plutôt que désigné par son id. Un
+   * `.devcontainer/` trop gros pour être lu n'en a pas : les réglages s'affichent quand
+   * même, et le démarrage dira pourquoi il refuse.
+   */
+  const trustOf = (project: { id: string; workspacePath: string }) => {
+    let state: DevcontainerTrustDto | null
+    try {
+      state = trust.state(project)
+    } catch {
+      return null
+    }
+    if (!state?.trustedBy) return state
+    const by = ctx.db.select({ name: users.displayName }).from(users).where(eq(users.id, state.trustedBy)).get()
+    return { ...state, trustedBy: by?.name ?? null }
+  }
 
   app.get('/api/projects/:id/devcontainer', async (request): Promise<ProjectDevcontainerDto> => {
     const user = requireUser(request)
@@ -398,7 +419,26 @@ export function registerProjectRoutes(
       repository: own ? relative(project.workspacePath, own) : null,
       managed: kept,
       template: defaultDevcontainerJson(project.name, project.workspacePath, environments.pods !== null),
+      trust: trustOf(project),
     }
+  })
+
+  /**
+   * Faire confiance au `devcontainer.json` du dépôt (#402), tel que la personne l'a lu :
+   * l'empreinte envoyée doit être encore celle des fichiers. Le propriétaire seul.
+   */
+  app.post('/api/projects/:id/devcontainer/trust', async (request) => {
+    const user = requireUser(request)
+    const { id } = request.params as { id: string }
+    const body = trustProjectDevcontainerBodySchema.parse(request.body)
+    const project = await loadVisibleProject(id, user.id)
+    if (project.ownerId !== user.id) {
+      throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
+    }
+    if (!(await trust.trust(project, body.hash, user.id))) {
+      throw new HttpError(409, 'devcontainer_trust_stale', 'The devcontainer.json or a file it uses changed since you read it: review it again.')
+    }
+    return { ok: true }
   })
 
   app.put('/api/projects/:id/devcontainer', async (request) => {

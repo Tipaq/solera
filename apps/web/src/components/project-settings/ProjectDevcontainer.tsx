@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react'
 import { Banner, Button } from '@solera/ui'
 import { ApiRequestError } from '../../lib/api'
 import { useTranslate } from '../../lib/i18n'
-import { useProjectDevcontainer, useSetProjectDevcontainer } from '../../lib/projects'
+import { useProjectDevcontainer, useSetProjectDevcontainer, useTrustProjectDevcontainer } from '../../lib/projects'
+import { DevcontainerTrust } from './DevcontainerTrust'
 
 /**
  * Le dev container du projet (#143) : celui du dépôt, qu'on nomme sans y toucher, ou le
@@ -17,6 +18,7 @@ export function ProjectDevcontainer({ projectId }: { projectId: string }) {
   const t = useTranslate()
   const { data } = useProjectDevcontainer(projectId)
   const save = useSetProjectDevcontainer(projectId)
+  const trust = useTrustProjectDevcontainer(projectId)
   const [draft, setDraft] = useState<string | null>(null)
 
   useEffect(() => {
@@ -35,6 +37,14 @@ export function ProjectDevcontainer({ projectId }: { projectId: string }) {
     return (
       <div className="flex flex-col gap-2 text-sm">
         <p className="text-ink-soft">{t('project.devcontainer.repository', { path: data.repository })}</p>
+        {data.trust ? (
+          <DevcontainerTrust
+            trust={data.trust}
+            pending={trust.isPending}
+            error={trust.error instanceof ApiRequestError ? trust.error.message : null}
+            onTrust={(hash) => trust.mutate(hash)}
+          />
+        ) : null}
         {data.managed !== null ? (
           <div className="flex flex-wrap items-center gap-2 text-ink-faint">
             <span>{t('project.devcontainer.repository.shadowed')}</span>

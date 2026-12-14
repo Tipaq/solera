@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { AgentKind, ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { soleraUrlForAgents } from '../../instance/agent-url.js'
@@ -26,7 +26,10 @@ import { ContainerRefusal } from './refusal.js'
 import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
 import { PortForwarder, portsConfigOf, type PortsConfig } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
-import { devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
+import { devcontainerTrust, type DevcontainerTrust } from './trust.js'
+import { composeFilesOf, devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
+
+export { composeFilesOf }
 
 /** Ce qu'un lancement attend du conteneur. */
 export interface ContainerNeed {
@@ -81,6 +84,7 @@ export class Devcontainers implements ProjectContainers {
   private swept: Promise<void> | null = null
   private lazy: { tools: DevcontainerTools; agents: ContainerAgents } | null = null
   private managedStore: ManagedDevcontainers | null = null
+  private trustStore: DevcontainerTrust | null = null
   /** Ce que le conteneur de chaque projet monte, chemins vus de l'intérieur. */
   private readonly mountTargets = new Map<string, Set<string>>()
 
@@ -106,6 +110,12 @@ export class Devcontainers implements ProjectContainers {
   get managed(): ManagedDevcontainers {
     this.managedStore ??= managedDevcontainers(this.paths)
     return this.managedStore
+  }
+
+  /** La confiance donnée au `devcontainer.json` du dépôt de chaque projet (#402). */
+  get trust(): DevcontainerTrust {
+    this.trustStore ??= devcontainerTrust(this.paths)
+    return this.trustStore
   }
 
   /** Construits au premier usage : un serveur sans dev container n'en touche aucun chemin. */
@@ -152,6 +162,8 @@ export class Devcontainers implements ProjectContainers {
         `${project.workspacePath} has no .devcontainer/devcontainer.json, and Solera keeps none for it: create one from the project settings to run it in a dev container.`,
       )
     }
+    // Avant tout, conteneur déjà démarré compris : un `devcontainer.json` changé redemande.
+    this.trust.assertTrusted(project)
     const container = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
     // Une session confinée ne prend que l'image du conteneur du projet : peu importe qui l'a démarré.
     if (!confined && (need.agent || need.cwd !== project.workspacePath)) {
@@ -257,6 +269,8 @@ export class Devcontainers implements ProjectContainers {
     rebuild: boolean,
     userId: string | undefined,
   ): Promise<RunningContainer> {
+    // `up` exécute `initializeCommand` sur l'hôte : la reconstruction depuis Services y passe aussi.
+    this.trust.assertTrusted(project)
     try {
       this.tools.docker()
       await this.tools.assertDockerRunning()
@@ -624,13 +638,6 @@ const EPHEMERAL_LABEL = 'solera.ephemeral'
 const INSTANCE_LABEL = 'solera.instance'
 const PID_LABEL = 'solera.pid'
 
-
-/** Les fichiers docker-compose d'une configuration, en chemins absolus. */
-export function composeFilesOf(configuration: unknown, configPath: string): string[] {
-  const value = (configuration as { dockerComposeFile?: unknown } | null)?.dockerComposeFile
-  const files = typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((file) => typeof file === 'string') : []
-  return files.map((file) => (isAbsolute(file) ? file : resolve(dirname(configPath), file)))
-}
 
 /**
  * Quoi faire quand le conteneur ne joint pas `url`. Un pare-feu n'est en cause que si
