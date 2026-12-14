@@ -537,3 +537,47 @@ test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', 
   await until(() => h.runners[0]?.stopped === true, 'runner arrêté', 3_000)
   assert.deepEqual(h.hostsStarted[0]?.conversations(), [])
 })
+
+test('orphelin et inactif, l’hôte s’arrête seul ; un tour en cours le garde', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as RunnerHost
+  let clock = 0
+  ;(host as unknown as { options: { now: () => number; orphanMs: number } }).options.now = () => clock
+  ;(host as unknown as { options: { orphanMs: number } }).options.orphanMs = 1_000
+
+  // Connecté, il n'est jamais orphelin.
+  clock = 10_000
+  host.checkOrphan()
+  assert.equal(h.exits.length, 0)
+
+  // Le serveur s'en va pendant un tour.
+  h.runners[0]?.ctx.setStatus('running')
+  h.hosts.close()
+  await h.app.close()
+  await until(() => !host.connected, 'serveur parti')
+  clock += 5_000
+  host.checkOrphan()
+  assert.equal(h.exits.length, 0, 'un tour en cours le garde')
+
+  // Le tour fini, il ne reste rien à faire.
+  h.runners[0]?.ctx.setStatus('idle')
+  host.checkOrphan()
+  await until(() => h.exits.length === 1, 'arrêt')
+  assert.match(h.exits[0] ?? '', /orphelin/)
+  assert.equal(h.runners[0]?.stopped, true)
+})
+
+test('un travail de fond garde aussi l’hôte orphelin', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as RunnerHost
+  h.runners[0]?.ctx.emit({ type: 'background.updated', tasks: [{ id: 't', description: 'vite', kind: 'shell', status: 'running', startedAt: 1 }] } as SoleraEvent)
+  assert.equal(host.busy(), true)
+  h.runners[0]?.ctx.emit({ type: 'background.updated', tasks: [] })
+  assert.equal(host.busy(), false)
+})

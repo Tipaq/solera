@@ -34,6 +34,14 @@ export interface RunnerHostOptions {
   onExit?: (reason: string) => void
   /** Le WebSocket de Node par défaut ; un test peut en passer un autre. */
   WebSocket?: typeof WebSocket
+  /**
+   * Sans serveur depuis ce délai et sans rien qui travaille, l'hôte s'arrête seul (#643).
+   * Absent : jamais.
+   */
+  orphanMs?: number
+  /** Toutes les combien l'hôte se demande s'il est orphelin. */
+  orphanCheckMs?: number
+  now?: () => number
 }
 
 interface Hosted {
@@ -41,6 +49,10 @@ interface Hosted {
   context: HostedContext
   /** Le dernier `appliedConfig` envoyé, sérialisé, pour n'envoyer que les changements. */
   applied: string
+  /** Ce que le runner a dit de lui : de quoi savoir s'il travaille encore (#643). */
+  status: string
+  background: number
+  loops: number
 }
 
 /**
@@ -61,8 +73,44 @@ export class RunnerHost {
   private retryTimer: NodeJS.Timeout | null = null
   private closed = false
 
+  /** Depuis quand l'hôte est sans serveur ; null tant qu'il en a un. */
+  private orphanSince: number | null
+  private orphanTimer: NodeJS.Timeout | null = null
+
   constructor(private readonly options: RunnerHostOptions) {
     this.retryMs = options.retry?.initialMs ?? 500
+    this.orphanSince = this.now()
+    if (options.orphanMs !== undefined) {
+      this.orphanTimer = setInterval(() => this.checkOrphan(), options.orphanCheckMs ?? 60_000)
+      this.orphanTimer.unref()
+    }
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now()
+  }
+
+  /** Vrai si un runner travaille : un tour, une demande, un travail de fond, une boucle. */
+  busy(): boolean {
+    for (const hosted of this.runners.values()) {
+      if (hosted.status === 'running' || hosted.status === 'awaiting_input') return true
+      if (hosted.background > 0 || hosted.loops > 0) return true
+    }
+    return this.starting.size > 0
+  }
+
+  /**
+   * Orphelin depuis longtemps et inactif : personne ne viendra plus lui parler, et rien
+   * de ce qu'il porte n'a de travail à finir. Un tour en cours le garde, son spool attend
+   * le serveur.
+   */
+  checkOrphan(): void {
+    const limit = this.options.orphanMs
+    if (limit === undefined || this.orphanSince === null || this.closed) return
+    if (this.now() - this.orphanSince < limit || this.busy()) return
+    const reason = `orphelin depuis ${Math.round((this.now() - this.orphanSince) / 60_000)} min et inactif`
+    this.log(reason)
+    void this.close('orphaned').then(() => this.options.onExit?.(reason))
   }
 
   /** Les conversations dont l'hôte porte un runner. */
@@ -96,6 +144,7 @@ export class RunnerHost {
   async close(reason = 'closed'): Promise<void> {
     this.closed = true
     if (this.retryTimer) clearTimeout(this.retryTimer)
+    if (this.orphanTimer) clearInterval(this.orphanTimer)
     await Promise.all([...this.runners.keys()].map((id) => this.stopRunner(id)))
     this.socket?.close(1000, reason)
   }
@@ -103,6 +152,7 @@ export class RunnerHost {
   private onClose(socket: WebSocket, code: number, reason: string): void {
     if (this.socket !== socket) return
     this.socket = null
+    if (this.welcomed) this.orphanSince = this.now()
     this.welcomed = false
     if (this.closed) return
     if (code === RUNNER_CLOSE.unauthorized || code === RUNNER_CLOSE.unsupportedProtocol || code === RUNNER_CLOSE.replaced) {
@@ -132,6 +182,7 @@ export class RunnerHost {
     switch (message.t) {
       case 'welcome': {
         this.welcomed = true
+        this.orphanSince = null
         this.retryMs = this.options.retry?.initialMs ?? 500
         this.options.spool.ack(message.ackedSeq)
         for (const entry of this.options.spool.after(message.ackedSeq)) {
@@ -228,7 +279,7 @@ export class RunnerHost {
     } finally {
       this.starting.delete(conversationId)
     }
-    const hosted: Hosted = { runner, context, applied: '' }
+    const hosted: Hosted = { runner, context, applied: '', status: 'idle', background: 0, loops: 0 }
     this.runners.set(conversationId, hosted)
     try {
       await runner.start()
@@ -260,6 +311,10 @@ export class RunnerHost {
 
   /** Une écriture d'un runner : au spool d'abord, puis au serveur s'il est là. */
   private record(conversationId: string, event: RunnerEvent): void {
+    const hosted = this.runners.get(conversationId)
+    if (hosted && event.kind === 'status') hosted.status = event.status
+    if (hosted && event.kind === 'emit' && event.event.type === 'background.updated') hosted.background = event.event.tasks.length
+    if (hosted && event.kind === 'emit' && event.event.type === 'loops.updated') hosted.loops = event.event.loops.length
     const seq = this.options.spool.append(conversationId, event)
     if (this.welcomed) this.send({ t: 'event', seq, conversationId, event })
     if (event.kind === 'config') queueMicrotask(() => this.reportApplied(conversationId))

@@ -28,6 +28,7 @@ const host = new RunnerHost({
   createRunner,
   spool,
   log,
+  orphanMs: boot.orphanMs,
   onExit: (reason) => {
     log(`fin : ${reason}`)
     spool.close()
