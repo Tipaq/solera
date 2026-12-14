@@ -1,13 +1,13 @@
-import { execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { constants } from 'node:os'
 import { join } from 'node:path'
-import type { IPty } from 'node-pty'
+import { finished } from 'node:stream/promises'
 import { MAX_TERMINALS_PER_PROJECT, type TerminalDto, type TerminalRunsAs } from '@solera/protocol'
 import { withManagedPath } from '../agents/cli-binary.js'
 import { agentProcessEnv } from '../agents/process-env.js'
 import type { Config } from '../config.js'
+import { shellExitCode, type Process, type PtyProcess } from '../environments/process.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { commandShell, interactiveShell } from '../platform/shells.js'
 import { processOrigins } from '../services/origins.js'
@@ -56,14 +56,7 @@ export interface TerminalSubscriber {
  * Ce que le gestionnaire lit du processus d'un terminal : un pty, ou une commande d'agent
  * jouée par des pipes dans son bac à sable (D11), qui n'a ni saisie ni taille.
  */
-interface TerminalProcess {
-  readonly pid: number
-  onData(listener: (data: string) => void): void
-  onExit(listener: (end: { exitCode: number; signal?: number }) => void): void
-  write(data: string): void
-  resize(cols: number, rows: number): void
-  kill(): void
-}
+type TerminalProcess = PtyProcess
 
 interface ManagedTerminal {
   id: string
@@ -204,7 +197,7 @@ export class TerminalManager {
 
     // Le process d'une action est la commande elle-même (`sh -c` l'exécute souvent à la
     // place du shell) : pas d'enfant à voir, mais rien d'inactif non plus.
-    if (managed.actionId || managed.trialOf || hasChildProcess(managed.pty.pid)) {
+    if (managed.actionId || managed.trialOf || (managed.pty.pid !== undefined && hasChildProcess(managed.pty.pid))) {
       this.touch(terminalId)
       return
     }
@@ -299,7 +292,7 @@ export class TerminalManager {
     }
     const pty: TerminalProcess = place.piped
       ? pipedProcess(place.environment.spawn(request))
-      : ptyProcess(place.environment.spawnPty({ ...request, name: 'xterm-256color', cols: DEFAULT_COLS, rows: DEFAULT_ROWS }))
+      : place.environment.spawnPty({ ...request, name: 'xterm-256color', cols: DEFAULT_COLS, rows: DEFAULT_ROWS })
 
     // La commande en tête, en gris : l'écran dit ce qui a été lancé, même une fois la
     // sortie défilée hors de vue.
@@ -338,11 +331,10 @@ export class TerminalManager {
       for (const subscriber of managed.subscribers) subscriber.onOutput(data)
     })
 
-    pty.onExit(({ exitCode: code, signal }) => {
-      // Tué par un signal, le process sort « en 0 » pour node-pty : on lui rend le code
-      // qu'un shell afficherait (130 pour Ctrl-C), sans quoi une commande arrêtée
-      // passerait pour réussie.
-      const exitCode = signal ? 128 + signal : code
+    void pty.exit.then((exit) => {
+      // Le code qu'un shell afficherait (130 pour Ctrl-C), sans quoi une commande
+      // arrêtée passerait pour réussie.
+      const exitCode = shellExitCode(exit)
       // L'entrée survit à son process, avec son dernier écran : un `exit` accidentel ou
       // une commande qui plante ne doivent pas faire disparaître ce qu'on voulait lire.
       managed.exited = true
@@ -385,7 +377,7 @@ export class TerminalManager {
   live(): { id: string; projectId: string; title: string; pid: number; environment: EnvironmentProvider }[] {
     return [...this.terminals.values()].flatMap((managed) =>
       managed.pty && managed.environment && !managed.exited
-        ? [{ id: managed.id, projectId: managed.projectId, title: managed.title, pid: managed.pty.pid, environment: managed.environment }]
+        ? [{ id: managed.id, projectId: managed.projectId, title: managed.title, pid: managed.pty.pid ?? 0, environment: managed.environment }]
         : [],
     )
   }
@@ -639,44 +631,35 @@ export class TerminalManager {
 /** Ce qui rend leurs couleurs aux outils qui ne voient pas de tty. */
 const FORCED_COLORS = { FORCE_COLOR: '1', CLICOLOR_FORCE: '1' }
 
-function ptyProcess(pty: IPty): TerminalProcess {
-  return {
-    pid: pty.pid,
-    onData: (listener) => void pty.onData(listener),
-    onExit: (listener) => void pty.onExit(listener),
-    write: (data) => pty.write(data),
-    resize: (cols, rows) => pty.resize(cols, rows),
-    kill: () => pty.kill(),
-  }
-}
-
 /**
  * Une commande par pipes, vue comme un terminal : sa sortie et ses erreurs mêlées, les
  * fins de ligne que xterm attend, Ctrl-C en SIGINT. Le reste de la saisie est ignoré :
  * elle n'a pas de tty pour la lire.
  */
-function pipedProcess(child: ChildProcessWithoutNullStreams): TerminalProcess {
+function pipedProcess(child: Process): TerminalProcess {
   child.stdin.end()
   child.stdout.setEncoding('utf8')
   child.stderr.setEncoding('utf8')
-  // Lancée sans pid (introuvable) : `close` suit l'erreur, qu'on ne laisse pas lever.
-  child.on('error', () => undefined)
+  // Sa fin attend aussi celle de ses flux : la dernière sortie arrive à l'écran avant.
+  const drained = (stream: NodeJS.ReadableStream) => finished(stream).catch(() => undefined)
+  const exit = Promise.all([child.exit, drained(child.stdout), drained(child.stderr)]).then(([end]) => end)
   return {
-    pid: child.pid ?? 0,
+    pid: child.pid,
     onData: (listener) => {
       const forward = (chunk: string) => listener(chunk.replace(/\r?\n/g, '\r\n'))
       child.stdout.on('data', forward)
       child.stderr.on('data', forward)
+      return () => {
+        child.stdout.off('data', forward)
+        child.stderr.off('data', forward)
+      }
     },
-    onExit: (listener) =>
-      void child.once('close', (code, signal) =>
-        listener({ exitCode: code ?? 0, ...(signal ? { signal: constants.signals[signal] } : {}) }),
-      ),
+    exit,
     write: (data) => {
       if (data.includes('\x03')) child.kill('SIGINT')
     },
     resize: () => undefined,
-    kill: () => void child.kill('SIGHUP'),
+    kill: () => child.kill('SIGHUP'),
   }
 }
 
@@ -685,7 +668,7 @@ function exitOf(pty: TerminalProcess): Promise<void> {
   return new Promise((done) => {
     const timer = setTimeout(done, SHUTDOWN_EXIT_MS)
     timer.unref()
-    pty.onExit(() => {
+    void pty.exit.then(() => {
       clearTimeout(timer)
       done()
     })

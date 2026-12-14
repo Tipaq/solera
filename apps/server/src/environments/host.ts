@@ -1,9 +1,10 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { cp } from 'node:fs/promises'
-import { spawn as spawnPty, type IPty } from 'node-pty'
+import { spawn as spawnPty } from 'node-pty'
 import { MACHINE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../agents/cli-binary.js'
 import { launchOf } from '../agents/launch.js'
+import { childProcess, ptyProcess, type Process, type PtyProcess } from './process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from './provider.js'
 
 /**
@@ -16,18 +17,18 @@ import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnReq
 export class HostEnvironment implements EnvironmentProvider {
   readonly environment: ExecutionEnvironment = MACHINE_ENVIRONMENT
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     const launch = launchOf(request.command)
-    return spawnProcess(launch.command, [...launch.args, ...request.args], {
+    return childProcess(spawnProcess(launch.command, [...launch.args, ...request.args], {
       cwd: request.cwd,
       env: request.env,
       signal: request.signal,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-    })
+    }))
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     const launch = launchOf(request.command)
     const pty = spawnPty(launch.command, [...launch.args, ...request.args], {
       name: request.name,
@@ -36,13 +37,7 @@ export class HostEnvironment implements EnvironmentProvider {
       cwd: request.cwd,
       env: request.env as Record<string, string> | undefined,
     })
-    const signal = request.signal
-    if (signal) {
-      const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
-    }
-    return pty
+    return ptyProcess(pty, request.signal)
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {

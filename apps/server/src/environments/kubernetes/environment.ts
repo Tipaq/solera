@@ -1,13 +1,12 @@
-import { spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn as spawnProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { EventEmitter } from 'node:events'
 import { rename, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
-import type { IDisposable, IPty } from 'node-pty'
 import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { withoutHostBindings } from '../confined/plan.js'
 import { binaryName, containerCommandLine, LOOPBACK_HOSTS, passedEnv } from '../devcontainer/environment.js'
+import type { Process, ProcessExit, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import { reapScript } from '../reap.js'
 import type { ExecStream, KubeApi } from './api.js'
@@ -75,7 +74,7 @@ export class PodEnvironment implements EnvironmentProvider {
     return this.pod.name
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     const launch = this.launch(request, false)
     const child = new PodProcess(launch.stop)
     launch.started.then(
@@ -87,10 +86,10 @@ export class PodEnvironment implements EnvironmentProvider {
       if (signal.aborted) child.kill()
       else signal.addEventListener('abort', () => child.kill(), { once: true })
     }
-    return child as unknown as ChildProcessWithoutNullStreams
+    return child
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     const launch = this.launch(request, true)
     const pty = new PodPty(request, launch.stop)
     launch.started.then(
@@ -100,8 +99,9 @@ export class PodEnvironment implements EnvironmentProvider {
     const signal = request.signal
     if (signal) {
       const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
+      if (signal.aborted) pty.kill()
+      else signal.addEventListener('abort', kill, { once: true })
+      void pty.exit.then(() => signal.removeEventListener('abort', kill))
     }
     return pty
   }
@@ -311,24 +311,22 @@ export function envScript(env: Record<string, string>): string {
 }
 
 /**
- * Un processus du pod, vu comme un processus enfant de Node : ce que les clients des
- * agents en lisent (les trois flux, `exit`, `error`, `kill`, `exitCode`). Ce qu'on
- * écrit avant que l'`exec` soit ouvert attend qu'il le soit.
+ * Un processus du pod. Ce qu'on écrit avant que l'`exec` soit ouvert attend qu'il le
+ * soit.
  */
-class PodProcess extends EventEmitter {
+class PodProcess implements Process {
   readonly stdout = new PassThrough()
   readonly stderr = new PassThrough()
   readonly stdin: Writable
-  readonly pid = undefined
-  exitCode: number | null = null
-  signalCode: NodeJS.Signals | null = null
-  killed = false
+  readonly exit: Promise<ProcessExit>
+  private resolveExit!: (exit: ProcessExit) => void
   private stream: ExecStream | null = null
   private pending: { data?: Buffer; end?: true }[] = []
   private done = false
+  private killed = false
 
   constructor(private readonly stop: () => void) {
-    super()
+    this.exit = new Promise((resolve) => (this.resolveExit = resolve))
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, callback) => {
         if (this.stream) this.stream.write(chunk)
@@ -353,7 +351,7 @@ class PodProcess extends EventEmitter {
     stream.onStderr((data) => this.stderr.write(data))
     stream.onExit((code, error) => {
       if (code === null && error && !this.killed) this.stderr.write(`${error.message}\n`)
-      this.exit(code, code === null ? 'SIGKILL' : null)
+      this.finish(code === null ? { code: null, signal: 'SIGKILL' } : { code, signal: null })
     })
     for (const entry of this.pending.splice(0)) {
       if (entry.data) stream.write(entry.data)
@@ -361,73 +359,52 @@ class PodProcess extends EventEmitter {
     }
   }
 
-  /** Le lancement a échoué : comme Node pour un processus qui n'a pas démarré, `error` puis `close`, sans `exit`. */
+  /** Le lancement a échoué : le processus n'a pas démarré. */
   fail(error: Error): void {
-    if (this.done) return
-    this.done = true
-    this.stdout.end()
-    this.stderr.end()
-    this.emit('error', error)
-    this.emit('close', null, null)
+    this.finish({ code: null, signal: null, error })
   }
 
-  kill(): boolean {
-    if (this.done) return false
+  kill(): void {
+    if (this.done) return
     this.killed = true
     this.stop()
     // Sans `exec` ouvert, il n'y a pas encore de processus à attendre.
-    if (!this.stream) this.exit(null, 'SIGTERM')
-    return true
+    if (!this.stream) this.finish({ code: null, signal: 'SIGTERM' })
   }
 
-  private exit(code: number | null, signal: NodeJS.Signals | null): void {
+  private finish(exit: ProcessExit): void {
     if (this.done) return
     this.done = true
-    this.exitCode = code
-    this.signalCode = code === null ? (signal ?? 'SIGTERM') : null
     this.stdout.end()
     this.stderr.end()
-    this.emit('exit', this.exitCode, this.signalCode)
-    this.emit('close', this.exitCode, this.signalCode)
+    this.resolveExit(exit)
   }
 }
 
-/** Un terminal du pod, vu comme un pseudo-terminal de node-pty. */
-class PodPty implements IPty {
-  readonly pid = 0
-  readonly process: string
-  handleFlowControl = false
-  cols: number
-  rows: number
+/** Un terminal du pod. */
+class PodPty implements PtyProcess {
+  readonly exit: Promise<ProcessExit>
+  private resolveExit!: (exit: ProcessExit) => void
+  private cols: number
+  private rows: number
   private readonly decoder = new TextDecoder('utf8')
   private readonly dataListeners = new Set<(data: string) => void>()
-  private readonly exitListeners = new Set<(event: { exitCode: number; signal?: number }) => void>()
   private stream: ExecStream | null = null
   private pending: string[] = []
-  private exited: { exitCode: number; signal?: number } | null = null
+  private exited = false
 
   constructor(
     request: PtyRequest,
     private readonly stop: () => void,
   ) {
-    this.process = binaryName(request.command)
     this.cols = request.cols
     this.rows = request.rows
+    this.exit = new Promise((resolve) => (this.resolveExit = resolve))
   }
 
-  readonly onData = (listener: (data: string) => void): IDisposable => {
+  onData(listener: (data: string) => void): () => void {
     this.dataListeners.add(listener)
-    return { dispose: () => this.dataListeners.delete(listener) }
-  }
-
-  readonly onExit = (listener: (event: { exitCode: number; signal?: number }) => void): IDisposable => {
-    if (this.exited) {
-      const exited = this.exited
-      queueMicrotask(() => listener(exited))
-      return { dispose: () => undefined }
-    }
-    this.exitListeners.add(listener)
-    return { dispose: () => this.exitListeners.delete(listener) }
+    return () => this.dataListeners.delete(listener)
   }
 
   attach(stream: ExecStream): void {
@@ -440,48 +417,41 @@ class PodPty implements IPty {
     stream.onStdout((data) => this.emitData(this.decoder.decode(data, { stream: true })))
     stream.onExit((code, error) => {
       if (code === null && error) this.emitData(`\r\n${error.message}\r\n`)
-      this.exit(code ?? 1)
+      this.finish(code !== null ? { code, signal: null } : { code: null, signal: null, ...(error ? { error } : {}) })
     })
     for (const data of this.pending.splice(0)) stream.write(data)
   }
 
   fail(error: Error): void {
     this.emitData(`${error.message}\r\n`)
-    this.exit(1)
+    this.finish({ code: null, signal: null, error })
   }
 
-  resize(columns: number, rows: number): void {
-    this.cols = columns
+  resize(cols: number, rows: number): void {
+    this.cols = cols
     this.rows = rows
-    this.stream?.resize(columns, rows)
+    this.stream?.resize(cols, rows)
   }
 
-  clear(): void {}
-
-  write(data: string | Buffer): void {
-    const text = typeof data === 'string' ? data : data.toString('utf8')
-    if (this.stream) this.stream.write(text)
-    else if (!this.exited) this.pending.push(text)
+  write(data: string): void {
+    if (this.stream) this.stream.write(data)
+    else if (!this.exited) this.pending.push(data)
   }
 
   kill(): void {
     if (this.exited) return
     this.stop()
-    if (!this.stream) this.exit(1, 15)
+    if (!this.stream) this.finish({ code: null, signal: 'SIGTERM' })
   }
-
-  pause(): void {}
-
-  resume(): void {}
 
   private emitData(data: string): void {
     if (data) for (const listener of this.dataListeners) listener(data)
   }
 
-  private exit(exitCode: number, signal?: number): void {
+  private finish(exit: ProcessExit): void {
     if (this.exited) return
-    this.exited = signal === undefined ? { exitCode } : { exitCode, signal }
-    for (const listener of [...this.exitListeners]) listener(this.exited)
-    this.exitListeners.clear()
+    this.exited = true
+    this.dataListeners.clear()
+    this.resolveExit(exit)
   }
 }
