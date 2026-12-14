@@ -8,8 +8,17 @@ import { launchBrowser } from './checks/browser.mjs'
 import { viteDependency } from './checks/vite-deps.mjs'
 import './checks/cleanup.mjs'
 
-// Le tiroir commun et la règle « un seul comportement de panneau par page » (TIR-1 à
-// TIR-8), montés seuls : composants réels, sans daemon ni base.
+/*
+ * Le tiroir commun (`components/shell/Drawer.tsx`, TIR-1 à TIR-7), monté seul :
+ * composants réels, sans daemon ni base. Comme sur les pages depuis la refonte
+ * tout-cartes (#448), sans calque de coque : il passe par-dessus toute la fenêtre.
+ * Géométrie, en-tête, focus (piège au téléphone), ✕ et retour du focus, clic dehors,
+ * Échap par couches (menu et confirmation Radix, autocomplétion inscrite, panneau ancré
+ * dessous), champ `autoFocus`, largeur `wide` ; ordinateur et téléphone.
+ *
+ * Le détail « en pile » dans le panneau d'une conversation (TIR-8) a quitté le
+ * composant `Detail`, supprimé : `ActionDrawer` le porte, et `actions-ui-check` le vérifie.
+ */
 const web = fileURLToPath(new URL('../apps/web/', import.meta.url))
 const socket = createServer().listen(0, '127.0.0.1')
 await once(socket, 'listening')
@@ -21,12 +30,8 @@ let diagnostics = ''
 for (const stream of [vite.stdout, vite.stderr]) stream.on('data', (chunk) => { diagnostics = (diagnostics + chunk).slice(-6000) })
 let browser
 
-/**
- * Une page de lieu réduite à l'essentiel : une rangée, puis la zone de contenu `relative`
- * qui porte le calque des tiroirs. `surface` dit si la page a un panneau (une
- * conversation) ou non (une vue de lieu).
- */
-async function mount(page, surface) {
+/** Une page réduite à l'essentiel : une rangée, puis la zone de contenu. */
+async function mount(page) {
   // Les fournisseurs viennent des mêmes modules que les composants : voir `viteDependency`.
   const modules = {
     react: await viteDependency(origin, 'react', '/src/components/shell/Drawer.tsx'),
@@ -34,7 +39,7 @@ async function mount(page, surface) {
     ui: await viteDependency(origin, '@solera/ui', '/src/components/shell/Drawer.tsx'),
   }
   await page.goto(origin)
-  await page.evaluate(async ({ modules, surface }) => {
+  await page.evaluate(async ({ modules }) => {
     const refresh = (await import('/@react-refresh')).default
     refresh.injectIntoGlobalHook(window)
     window.$RefreshReg$ = () => {}
@@ -48,9 +53,7 @@ async function mount(page, surface) {
     const { createRoot } = (await import(modules.reactDom)).default
     const { Button, ConfirmDialog, Menu, MenuItem, TooltipProvider } = await import(modules.ui)
     const { PanelFocus } = await import('/src/components/PanelFocus.tsx')
-    const { Drawer, DrawerLayer } = await import('/src/components/shell/Drawer.tsx')
-    const { Detail } = await import('/src/components/shell/Detail.tsx')
-    const { DetailSurfaceContext } = await import('/src/lib/detail-surface.ts')
+    const { Drawer } = await import('/src/components/shell/Drawer.tsx')
     const { useEscapeLayer } = await import('/src/lib/escape-layers.ts')
     const h = React.createElement
 
@@ -67,7 +70,6 @@ async function mount(page, surface) {
     function Page() {
       const [open, setOpen] = React.useState(false)
       const [editor, setEditor] = React.useState(false)
-      const [detail, setDetail] = React.useState(false)
       const [tools, setTools] = React.useState(false)
       const [confirm, setConfirm] = React.useState(false)
       const close = () => setOpen(false)
@@ -88,27 +90,18 @@ async function mount(page, surface) {
           h('div', { className: 'min-w-0 p-6 md:flex-1' },
             h(Button, { size: 'sm', onClick: () => setOpen(true) }, 'Ouvrir la fiche'),
             ' ',
-            h(Button, { size: 'sm', onClick: () => setDetail(true) }, 'Ouvrir l’action'),
-            ' ',
             h(Button, { size: 'sm', onClick: () => setEditor(true) }, 'Ouvrir l’éditeur'),
             ' ',
             h(Button, { size: 'sm', onClick: () => setTools(true) }, 'Ouvrir le panneau'),
             h('input', { 'aria-label': 'Composer', className: 'mt-3 block border border-line px-2 py-1' })),
           anchored,
-          surface === 'panel'
-            ? h('aside', { 'data-panel': '', 'aria-label': 'Panneau', className: 'flex min-h-0 flex-1 flex-col border-line max-md:border-t md:w-80 md:flex-none md:border-l' },
-                detail ? null : h('p', { className: 'p-3' }, 'Liste des actions'),
-                h(Detail, { open: detail, onClose: () => setDetail(false), label: 'Action', title: 'Lancer les tests', back: 'Actions' }, h('p', { className: 'p-3' }, 'Détail de l’action')))
-            : h(Detail, { open: detail, onClose: () => setDetail(false), label: 'Action', title: 'Lancer les tests', back: 'Actions' }, h('p', { className: 'p-3' }, 'Détail de l’action')),
           h(Drawer, { open, onClose: close, label: 'Carte #161', title: 'Tiroir commun', subtitle: '#161 · en cours' }, inside),
           h(Drawer, { open: editor, onClose: () => setEditor(false), label: 'Nouvelle action', title: 'Nouvelle action', width: 'wide' },
-            h('input', { 'aria-label': 'Nom de l’action', autoFocus: true, className: 'm-5 border border-line px-2 py-1' })),
-          h(DrawerLayer)))
+            h('input', { 'aria-label': 'Nom de l’action', autoFocus: true, className: 'm-5 border border-line px-2 py-1' }))))
     }
 
-    createRoot(document.getElementById('check')).render(
-      h(TooltipProvider, null, h(DetailSurfaceContext.Provider, { value: surface }, h(Page))))
-  }, { modules, surface })
+    createRoot(document.getElementById('check')).render(h(TooltipProvider, null, h(Page)))
+  }, { modules })
 }
 
 try {
@@ -127,22 +120,22 @@ try {
     page.on('pageerror', (error) => errors.push(error.message))
     await page.route(`${origin}/`, (route) => route.fulfill({ contentType: 'text/html', body: '<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="check"></div></body></html>' }))
     await page.route(`${origin}/api/**`, (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }))
-    await mount(page, 'drawer')
+    await mount(page)
 
     const opener = page.getByRole('button', { name: 'Ouvrir la fiche', exact: true })
     const drawer = page.getByRole('dialog', { name: 'Carte #161' })
     const isFocused = (locator) => locator.evaluate((element) => element === document.activeElement || element.contains(document.activeElement))
     const settle = () => page.waitForTimeout(260)
 
-    console.log(width, 'ouverture : le calque de la coque, la géométrie, le focus')
+    console.log(width, 'ouverture : la géométrie, le focus')
     await opener.click()
     await drawer.waitFor()
     await settle()
-    assert.equal(await drawer.evaluate((element) => element.parentElement.id), 'drawer-layer', 'Le tiroir se pose dans le calque sous la rangée')
+    assert.equal(await drawer.evaluate((element) => element.parentElement === document.body), true, 'Sans calque, le tiroir se pose sur la page')
     const box = await drawer.boundingBox()
     const content = await page.locator('[data-place-content]').boundingBox()
-    assert.equal(box.y, content.y, 'Sous la rangée')
-    assert.equal(Math.round(box.y + box.height), Math.round(content.y + content.height), "Jusqu'en bas")
+    assert.equal(box.y, 0, 'Du haut de la fenêtre')
+    assert.equal(Math.round(box.height), 800, "Jusqu'en bas")
     assert.equal(Math.round(box.x + box.width), width, 'Contre le bord droit')
     assert.equal(Math.round(box.width), phone ? width : Math.min(576, width - 48), phone ? 'Plein écran au téléphone' : '36 rem')
     const style = await drawer.evaluate((element) => { const s = getComputedStyle(element); return { radius: s.borderRadius, border: s.borderLeftWidth, shadow: s.boxShadow } })
@@ -257,35 +250,10 @@ try {
     await tools.click()
     await page.keyboard.press('Escape')
 
-    console.log(width, 'page sans panneau : le détail s’ouvre dans le tiroir')
-    await page.getByRole('button', { name: 'Ouvrir l’action', exact: true }).click()
-    const action = page.getByRole('dialog', { name: 'Action' })
-    await action.waitFor()
-    await page.keyboard.press('Escape')
-    await action.waitFor({ state: 'detached' })
-
-    console.log(width, 'page avec panneau : le détail s’ouvre dans le panneau, en pile')
-    await mount(page, 'panel')
-    await page.getByRole('button', { name: 'Ouvrir l’action', exact: true }).click()
-    const panel = page.getByRole('complementary', { name: 'Panneau' })
-    await panel.getByText('Détail de l’action').waitFor()
-    assert.equal(await page.getByRole('dialog').count(), 0, 'Pas de tiroir à côté du panneau')
-    assert.equal(await panel.getByText('Liste des actions').count(), 0, 'Le détail remplace la liste')
-    await page.screenshot({ path: `/tmp/shell-panel-${width}.png` })
-    // Échap tapé ailleurs — le champ de la conversation — n'est pas au détail.
-    await page.getByRole('textbox', { name: 'Composer' }).press('Escape')
-    assert.equal(await panel.getByText('Détail de l’action').isVisible(), true, 'Échap dans le composer laisse le détail')
-    await panel.getByText('Détail de l’action').click()
-    await page.keyboard.press('Escape')
-    await panel.getByText('Liste des actions').waitFor()
-    await page.getByRole('button', { name: 'Ouvrir l’action', exact: true }).click()
-    await panel.getByRole('button', { name: 'Actions' }).click()
-    await panel.getByText('Liste des actions').waitFor()
-
     assert.deepEqual(errors, [])
     await context.close()
   }
-  console.log('OK : calque, géométrie, en-tête, focus, ✕, clic dehors, Échap par couches (menu et confirmation Radix, autocomplétion, panneau dessous), autoFocus, 48 rem, détail en tiroir ou en pile ; ordinateur et téléphone.')
+  console.log('OK : géométrie, en-tête, focus, ✕, clic dehors, Échap par couches (menu et confirmation Radix, autocomplétion, panneau dessous), autoFocus, 48 rem ; ordinateur et téléphone.')
 } finally {
   await browser?.close()
   vite.kill('SIGTERM')
