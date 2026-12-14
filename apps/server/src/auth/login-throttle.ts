@@ -1,6 +1,6 @@
 import { HttpError } from '../http/errors.js'
 
-const LOGIN_WINDOW_MS = 60_000
+export const LOGIN_WINDOW_MS = 60_000
 const LOGIN_MAX_ATTEMPTS = 5
 /**
  * De quoi tenir une rafale venue de milliers d'adresses sans que la table grossisse sans
@@ -14,7 +14,8 @@ const LOGIN_MAX_ENTRIES = 10_000
  * La clé est l'adresse du client telle que Fastify la déduit des proxys de confiance
  * (`server.trusted_proxies`) : un `X-Forwarded-For` écrit par le client lui-même n'y entre
  * pas. La table est bornée : pleine, elle balaie les fenêtres échues, puis évince les plus
- * anciennes entrées si cela ne suffit pas.
+ * anciennes entrées encore sous la limite. Un client bloqué ne part qu'en dernier : une
+ * rafale d'adresses neuves ne doit pas lui rendre ses essais.
  */
 export class LoginThrottle {
   private readonly attempts = new Map<string, { count: number; resetAt: number }>()
@@ -67,6 +68,10 @@ export class LoginThrottle {
     for (const [ip, entry] of this.attempts) {
       if (entry.resetAt > now) break
       this.attempts.delete(ip)
+    }
+    for (const [ip, entry] of this.attempts) {
+      if (this.attempts.size < this.maxEntries) return
+      if (entry.count <= LOGIN_MAX_ATTEMPTS) this.attempts.delete(ip)
     }
     while (this.attempts.size >= this.maxEntries) {
       const oldest = this.attempts.keys().next().value

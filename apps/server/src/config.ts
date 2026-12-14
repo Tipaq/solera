@@ -46,11 +46,14 @@ const trustedProxiesSchema = z.union([
 export function parseTrustedProxies(raw: string | undefined): number | string[] {
   if (raw === undefined) return [...DEFAULT_TRUSTED_PROXIES]
   const trimmed = raw.trim()
-  if (/^\d+$/.test(trimmed)) return Number(trimmed)
-  const entries = trimmed.split(',').map((entry) => entry.trim()).filter(Boolean)
-  const invalid = entries.filter((entry) => !isTrustedProxyEntry(entry))
-  if (invalid.length > 0) throw new Error(`SOLERA_TRUSTED_PROXIES invalide : ${invalid.join(', ')}`)
-  return entries
+  const value = /^\d+$/.test(trimmed)
+    ? Number(trimmed)
+    : trimmed.split(',').map((entry) => entry.trim()).filter(Boolean)
+  const parsed = trustedProxiesSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new Error(`SOLERA_TRUSTED_PROXIES invalide : ${parsed.error.issues.map((i) => i.message).join(', ')}`)
+  }
+  return parsed.data
 }
 
 const configSchema = z.object({

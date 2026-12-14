@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url'
 import cookie from '@fastify/cookie'
 import Fastify from 'fastify'
 import { openDatabase, runMigrations } from '@solera/db'
-import { LoginThrottle } from '../src/auth/login-throttle.js'
-import { dataPaths, parseTrustedProxies, type Config } from '../src/config.js'
+import { LOGIN_WINDOW_MS, LoginThrottle } from '../src/auth/login-throttle.js'
+import { dataPaths, loadConfig, parseTrustedProxies, type Config } from '../src/config.js'
 import { HttpError, registerErrorHandler } from '../src/http/errors.js'
 import { registerAuthRoutes } from '../src/http/routes/auth.js'
 
@@ -83,6 +83,30 @@ test('réglage : liste, nombre de sauts, valeur invalide', () => {
   assert.throws(() => parseTrustedProxies('10.0.0.0/99'), /10\.0\.0\.0\/99/)
 })
 
+test('réglage : `trusted_proxies` se lit du config.toml, et la variable d’environnement l’emporte', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-trusted-proxies-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'config.toml')
+  await writeFile(file, '[server]\ntrusted_proxies = ["127.0.0.1", "10.42.0.0/16"]\n')
+  const saved = { config: process.env.SOLERA_CONFIG, proxies: process.env.SOLERA_TRUSTED_PROXIES }
+  t.after(() => {
+    for (const [key, value] of [['SOLERA_CONFIG', saved.config], ['SOLERA_TRUSTED_PROXIES', saved.proxies]] as const) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.SOLERA_CONFIG = file
+  delete process.env.SOLERA_TRUSTED_PROXIES
+  assert.deepEqual(loadConfig().server.trustedProxies, ['127.0.0.1', '10.42.0.0/16'])
+
+  process.env.SOLERA_TRUSTED_PROXIES = '1'
+  assert.equal(loadConfig().server.trustedProxies, 1)
+
+  await writeFile(file, '[server]\ntrusted_proxies = ["n’importe quoi"]\n')
+  delete process.env.SOLERA_TRUSTED_PROXIES
+  assert.throws(() => loadConfig(), /adresse de proxy invalide/)
+})
+
 test('table bornée : les entrées expirées partent, puis les plus anciennes', () => {
   let now = 0
   const throttle = new LoginThrottle({ maxEntries: 3, now: () => now })
@@ -97,14 +121,22 @@ test('table bornée : les entrées expirées partent, puis les plus anciennes', 
   assert.equal(throttle.has('a'), false)
 
   // Expirées : balayées avant d'évincer quiconque.
-  now = 61_000
+  now = LOGIN_WINDOW_MS
   throttle.check('e')
   assert.equal(throttle.size, 1)
 })
 
-test('table bornée : un client bloqué le reste tant que sa fenêtre court', () => {
-  const now = 0
-  const throttle = new LoginThrottle({ maxEntries: 100, now: () => now })
+test('table bornée : une rafale d’adresses neuves n’évince pas un client bloqué', () => {
+  let now = 0
+  const throttle = new LoginThrottle({ maxEntries: 3, now: () => now })
+  const tooMany = (err: unknown) => err instanceof HttpError && err.statusCode === 429
   for (let i = 0; i < 5; i++) throttle.check('a')
-  assert.throws(() => throttle.check('a'), (err: unknown) => err instanceof HttpError && err.statusCode === 429)
+  assert.throws(() => throttle.check('a'), tooMany)
+
+  for (let i = 0; i < 10; i++) {
+    now += 1
+    throttle.check(`rafale-${i}`)
+  }
+  assert.equal(throttle.size, 3)
+  assert.throws(() => throttle.check('a'), tooMany)
 })
