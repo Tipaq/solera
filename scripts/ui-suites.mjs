@@ -27,9 +27,7 @@ const root = join(fileURLToPath(import.meta.url), '../..')
 
 const BATCHES = [
   [
-    'travail', // 77
     'project-settings', // 51
-    'board', // 50
     'settings', // 37
     'shell', // 15
     'skills', // 11
@@ -39,21 +37,16 @@ const BATCHES = [
     'frontend', // ~260 en local, à mesurer
   ],
   [
-    'milestones', // 108
-    'sessions', // ~90 estimées (185 en local)
     'claude-login', // 35
     'claude-accounts', // 26
     'windows-feedback', // 21
     'explorer', // 18
     'grok-accounts', // 17
     'services', // 16
-    'panel-project', // 16
     'worktree-status', // 16
     'palette', // 16
     'api-mcp', // 15
-    'brief-field', // 12
     'onboarding', // ~10 en local, à mesurer
-    'planned', // ~25, à mesurer
     'decisions', // ~40 en local, à mesurer
     'card-draft', // ~30 en local, à mesurer
   ],

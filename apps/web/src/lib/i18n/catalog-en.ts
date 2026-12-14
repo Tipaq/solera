@@ -2342,7 +2342,6 @@ export const en = {
   'board.card.related.add': 'Link a card',
   'board.card.related.remove': 'Unlink #{number}',
   'board.card.related.error': 'The link could not be added.',
-  'place.settings': 'Settings',
   'place.count.openCards.one': '{count} open card',
   'place.count.openCards.other': '{count} open cards',
   'toolbar.search': 'Search',

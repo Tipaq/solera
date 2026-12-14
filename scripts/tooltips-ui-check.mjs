@@ -10,7 +10,13 @@ import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Vrais composants et vraie API, dans une base temporaire. Aucun CLI n'est activé.
+/*
+ * Les infobulles des boutons à icône, sur une conversation : survol, focus clavier, Échap,
+ * silence quand un menu s'ouvre et retour du focus au déclencheur, position dans la
+ * fenêtre ; au téléphone, aucune infobulle au toucher et rien qui déborde du tiroir.
+ *
+ * Vrais composants et vraie API, dans une base temporaire. Aucun CLI n'est activé.
+ */
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -109,10 +115,11 @@ try {
   await page.getByRole('menu').waitFor({ state: 'hidden' })
   assert.equal(await menu.evaluate((element) => element === document.activeElement), true)
 
-  const addProject = page.getByRole('link', { name: 'Créer un projet', exact: true })
+  // Le « + » de la ligne Projets de la colonne : un bouton à icône, nommé par son infobulle.
+  const addProject = page.getByRole('button', { name: 'Nouveau projet', exact: true })
   await addProject.hover()
   await tooltip.waitFor()
-  assert.equal(await tooltip.textContent(), 'Créer un projet')
+  assert.equal(await tooltip.textContent(), 'Nouveau projet')
   const box = await tooltip.boundingBox()
   assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1440)
   await page.screenshot({ path: '/tmp/solera-tooltips-desktop.png' })

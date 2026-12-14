@@ -8,18 +8,12 @@ const STACK_ORDER: TaskState[] = ['done', 'review', 'in_progress', 'clarify']
 
 /**
  * La barre d'avancement d'une carte ou d'un projet. Une carte mère empile un segment par
- * état de ses feuilles ; une feuille remplit sa part terminée au ton de son état.
+ * état de ses feuilles ; une feuille (0 sur 0 depuis que ses étapes sont des sous-cartes,
+ * #450) n'a que le fond.
  */
 export function StackBar({ progress, className }: { progress: TaskProgress; className?: string }) {
   const t = useTranslate()
   if (progress.total === 0) return <span className={cx('block h-1.5 rounded-full bg-surface-high', className)} />
-  if (progress.leaf) {
-    return (
-      <span className={cx('flex h-1.5 overflow-hidden rounded-full bg-surface-high', className)}>
-        <span className={STATE_BAR[progress.state === 'todo' ? 'in_progress' : progress.state]} style={{ width: `${(progress.done / progress.total) * 100}%` }} />
-      </span>
-    )
-  }
   return (
     <span className={cx('flex h-1.5 overflow-hidden rounded-full bg-surface-high', className)}>
       {STACK_ORDER.map((state) =>

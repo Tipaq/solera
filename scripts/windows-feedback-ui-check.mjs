@@ -11,7 +11,8 @@ import { removeOnExit } from './checks/cleanup.mjs'
 
 // Retours d'un utilisateur Windows de Sillage (20 oct. 2026), repris chez nous :
 // avancement de l'installation d'un CLI, CLI manquants masquables, sélection de texte
-// dans les cellules d'un tableau, clic droit dans la colonne. Vrais composants, vraie
+// dans les cellules d'un tableau, clic droit sur une session de la colonne ; au
+// téléphone, la page de brouillon tient en 390 px. Vrais composants, vraie
 // API, base temporaire. Codex et Grok sont déclarés sur des binaires introuvables pour
 // forcer leur absence. Les captures vont dans WINDOWS_FEEDBACK_SHOTS, ou dans un
 // dossier temporaire.
@@ -128,11 +129,14 @@ try {
   await page.screenshot({ path: join(shots, 'install-progress.png') })
   await page.keyboard.press('Escape')
   await page.unroute('**/api/agents')
-  await page.goto(`${base}/p/${project.id}/c/new?agent=claude`)
 
-  // 3. Clic droit sur une conversation de la colonne, puis sur l'en-tête d'un projet :
-  //    le menu du « ⋯ », entrées comprises.
-  const row = page.getByRole('link', { name: 'Radar tile prefetching' }).first()
+  // 3. Clic droit sur une conversation de la colonne : le menu de son « ⋯ », entrées
+  //    comprises. La session ouverte déplie sa carte dans la liste : on ouvre la sienne.
+  //    L'en-tête d'un projet n'a plus de menu depuis la colonne refaite (#455).
+  const radar = (await (await context.request.get(`${base}/api/conversations`)).json())
+    .find((entry) => entry.title === 'Radar tile prefetching')
+  await page.goto(`${base}/p/${project.id}/c/${radar.id}`)
+  const row = page.locator('aside[aria-label="Navigation"] li[class*="group/row"]', { hasText: 'Radar tile prefetching' })
   await row.waitFor()
   await row.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Renommer' }).waitFor()
@@ -140,16 +144,8 @@ try {
   await page.screenshot({ path: join(shots, 'context-conversation.png') })
   await page.keyboard.press('Escape')
   await page.getByRole('menuitem', { name: 'Renommer' }).waitFor({ state: 'detached' })
-  // `force` : dnd-kit pose aria-disabled sur un en-tête qu'on ne peut pas déplacer,
-  // que Playwright lit comme un élément inactif.
-  await page.getByRole('link', { name: 'Nimbus', exact: true }).first().click({ button: 'right', force: true })
-  await page.getByRole('menuitem', { name: 'Tableau' }).waitFor()
-  await page.getByRole('menuitem', { name: 'Renommer' }).waitFor()
-  await page.screenshot({ path: join(shots, 'context-project.png') })
-  await page.keyboard.press('Escape')
 
-  // 4. Une sélection commencée dans une cellule n'en sort pas.
-  await row.click()
+  // 4. Une sélection commencée dans une cellule n'en sort pas : le tableau du fil ouvert.
   const cell = page.locator('.sg-table-scroll td', { hasText: 'Tablet' }).first()
   await cell.waitFor()
   await cell.scrollIntoViewIfNeeded()
@@ -164,8 +160,8 @@ try {
   assert.equal(selected, 'Tablet (1024×768)', `sélection confinée à la cellule, obtenu « ${selected} »`)
   await page.screenshot({ path: join(shots, 'table-selection.png') })
 
-  // 5. Au téléphone : le clic droit n'ouvre rien de plus, le « ⋯ » reste la voie ; la
-  //    page de brouillon tient dans la largeur avec ses cartes d'installation.
+  // 5. Au téléphone : la page de brouillon tient dans la largeur avec ses cartes
+  //    d'installation.
   const mobile = await newContext(base, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   const phone = await mobile.newPage()
   phone.on('pageerror', (error) => errors.push(error.message))

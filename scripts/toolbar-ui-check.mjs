@@ -16,7 +16,8 @@ import './checks/cleanup.mjs'
  * démonstration de sa story : une seule ligne en 1280 et 390 px, même avec des puces qui
  * débordent ; recherche qui s'élargit ; « Filtrer » qui compte et reste ouvert pendant
  * qu'on coche ; « Effacer tous les filtres » ; « Affichage » et sa mémoire de vue
- * (adresse, puis projet, puis première).
+ * (adresse, puis projet, puis première). La barre est celle de la vue Actions
+ * (`ActionsView`, onglet du projet et Bibliothèque) ; sa story n'en garde que la forme.
  *
  * Les captures vont hors du dépôt (`TOOLBAR_UI_OUTPUT`, par défaut sous ~/.cache), une
  * image par bloc.

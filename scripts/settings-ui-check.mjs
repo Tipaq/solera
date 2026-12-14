@@ -11,8 +11,9 @@ import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
 // Les réglages des agents (#120) : les trois groupes de la modale, la section Agents, les demandes à Solera
-// en trois états au compte, les anciennes adresses, et l'héritage au projet — hérité,
-// modifié ici, rendu à l'héritage. Vrais composants et vraie API, base temporaire,
+// en trois états au compte, les anciennes adresses, la partie *La colonne* et son effet
+// sur le menu du compte, et l'héritage au projet — hérité, modifié ici, rendu à
+// l'héritage —, puis le téléphone (390 px). Vrais composants et vraie API, base temporaire,
 // aucun CLI lancé.
 // Les réglages sont une modale : l'adresse /settings/<section> l'ouvre puis rend la main,
 // donc on y retourne par goto plutôt que par reload.
@@ -148,38 +149,40 @@ try {
   await shot(dialog.locator('nav, header + div').first(), '00-liste')
 
   /*
-    SID-12 : « Sessions dans la sidebar », en tête de *La colonne*. Quatre boutons, un seul
-    pressé ; le choix est une préférence d'écran, gardée dans le stockage local et non
-    au compte, et « Ajuster à la hauteur », le défaut, n'y laisse rien.
+    *La colonne*, sous Apparence : ce que montrent le menu du compte et la colonne. Le
+    nombre de sessions affichées a quitté les réglages pour le menu de la liste (#455,
+    vérifié par la suite sidebar). Un interrupteur prend effet tout de suite, en
+    préférence d'écran gardée dans le stockage local ; le défaut n'y laisse rien.
   */
   await page.goto(`${base}/settings/affichage`)
-  const limitCard = page.locator('div')
-    .filter({ has: page.getByRole('heading', { name: 'Sessions dans la sidebar', exact: true }) })
-    .filter({ has: page.getByRole('button', { name: 'Ajuster à la hauteur' }) })
-    .last()
-  await limitCard.waitFor()
-  assert.deepEqual(
-    await limitCard.getByRole('button').allTextContents(),
-    ['Ajuster à la hauteur', '10', '20', '50'],
-  )
-  const pressed = async () => limitCard.locator('button[aria-pressed="true"]').allTextContents()
-  assert.deepEqual(await pressed(), ['Ajuster à la hauteur'], 'ajuster par défaut')
-  const stored = () => page.evaluate(() => localStorage.getItem('solera.display.sessionLimit'))
-  await limitCard.getByRole('button', { name: '20', exact: true }).click()
-  assert.deepEqual(await pressed(), ['20'])
-  assert.equal(await stored(), '20')
+  const switches = dialog.getByRole('switch')
+  await dialog.getByRole('heading', { name: 'Dans le menu du compte', exact: true }).waitFor()
+  await dialog.getByRole('heading', { name: 'Dans la colonne', exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('heading', { name: 'Sessions dans la sidebar' }).count(), 0, 'le nombre de sessions est dans la liste')
+  const services = switches.filter({ hasText: /^Services/ })
+  assert.equal(await services.getAttribute('aria-checked'), 'true', 'tout allumé au départ')
+  await services.click()
+  assert.equal(await services.getAttribute('aria-checked'), 'false')
+  const stored = () => page.evaluate(() => localStorage.getItem('solera.display.services'))
+  assert.notEqual(await stored(), null, 'retiré : écrit sur ce poste')
+  // La partie entière : la section qui porte les deux groupes.
+  await shot(dialog.locator('section', { has: page.getByRole('heading', { name: 'Dans le menu du compte' }) }).first(), '05-la-colonne')
+  // L'effet, dans le menu du compte : plus de Services.
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  const account = page.locator('aside[aria-label="Navigation"]').getByRole('button', { name: /Alex/ })
+  await account.click()
+  await page.getByRole('menuitem', { name: 'Réglages', exact: true }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: 'Services', exact: true }).count(), 0, 'Services retiré du menu du compte')
+  await page.keyboard.press('Escape')
   await page.goto(`${base}/settings/affichage`)
-  await limitCard.waitFor()
-  assert.deepEqual(await pressed(), ['20'], 'le choix tient au rechargement')
-  // Elle passe avant les lieux : c'est elle qui ouvre la partie « La colonne ».
-  const above = await page.evaluate(() => {
-    const headings = [...document.querySelectorAll('h2, h3')].map((node) => node.textContent)
-    return headings.indexOf('Sessions dans la sidebar') < headings.indexOf('Les lieux')
-  })
-  assert.ok(above, 'la carte en tête de la section')
-  await shot(limitCard, '05-sessions-sidebar')
-  await limitCard.getByRole('button', { name: 'Ajuster à la hauteur' }).click()
+  await services.click()
   assert.equal(await stored(), null, 'le défaut ne laisse rien dans le stockage')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await account.click()
+  await page.getByRole('menuitem', { name: 'Services', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
 
   // Le projet : hérité du compte, modifié ici, puis rendu à l'héritage (Q33).
   const projects = await (await context.request.get(`${base}/api/projects`)).json()
@@ -217,7 +220,7 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Permissions débordent au téléphone')
 
   assert.deepEqual(errors, [])
-  console.log(`OK : trois groupes, trois états au compte, anciennes adresses, Sessions dans la sidebar, héritage au projet, téléphone. Captures dans ${shots}.`)
+  console.log(`OK : trois groupes, trois états au compte, anciennes adresses, la colonne et le menu du compte, héritage au projet, téléphone. Captures dans ${shots}.`)
 } finally {
   await browser?.close()
   await Promise.all(processes.map(async (child) => {
