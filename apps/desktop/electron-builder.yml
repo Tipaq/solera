@@ -15,6 +15,9 @@ directories:
 files:
   - dist/**
   - package.json
+  # L'icône de la barre système (src/tray.ts) : les ressources de construction n'entrent
+  # pas d'elles-mêmes dans l'app.
+  - resources/icon.png
 # Le serveur et son Node (`stage/`) sous macOS et Linux ; sous Windows, le serveur tourne
 # dans WSL2 et l'app n'embarque que les scripts qui l'y installent (`wsl/`, src/wsl.ts).
 # Sans version : `releases/latest/download/<nom>` mène toujours au dernier paquet, et le

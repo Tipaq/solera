@@ -80,6 +80,7 @@ import { registerGitViewRoutes } from './routes/git-views.js'
 import { registerJournalRoutes } from './routes/journal.js'
 import { registerCheckpointRoutes } from './routes/checkpoints.js'
 import { registerFsRoutes } from './routes/fs.js'
+import { registerDesktopRoutes } from './routes/desktop.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerPaletteRoutes } from './routes/palette.js'
 import { registerProjectRoutes } from './routes/projects.js'
@@ -197,6 +198,7 @@ export async function buildApp(
   )
   registerMcpRoutes(app, ctx)
   sessions.registerRunnerHosts(app)
+  if (INSTANCE_PROFILE === 'desktop') registerDesktopRoutes(app, sessions)
   // Les sources lisent la bibliothèque pour installer, la bibliothèque lit leurs
   // catalogues pour signaler une mise à jour : les sources d'abord.
   const skillSources = new SkillSources(ctx.db, ctx.config.paths.skillSourcesCache)

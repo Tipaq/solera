@@ -28,6 +28,8 @@ import {
   type ConversationStatus,
   type ExecutionEnvironment,
   type CliRequestKind,
+  type DesktopActivity,
+  type DesktopStopResult,
   type SoleraEvent,
   type TaskReplyBody,
 } from '@solera/protocol'
@@ -156,6 +158,9 @@ interface ManagedRunner {
    */
   linkedTrees?: readonly string[]
 }
+
+/** Le temps laissé à chaque runner par « Arrêter » de l'app de bureau, avant d'arrêter son hôte. */
+const STOP_EVERYTHING_RUNNER_MS = 10_000
 
 /** Fenêtre de déduplication des envois (invariant I5). Voir sendMessage(). */
 const DEDUPE_TTL_MS = 5 * 60 * 1000
@@ -998,6 +1003,15 @@ export class SessionManager {
   /** Les messages de l'utilisateur qui attendent leur tour : le retrait d'un arbre les attend (#316). */
   queuedCount(conversationId: string): number {
     return this.queues.get(conversationId)?.length ?? 0
+  }
+
+  /**
+   * Vrai si la session travaille : un tour, une sollicitation ouverte, un travail de
+   * fond ou une boucle. Le délai d'inactivité l'épargne (`reapIfIdle`), et l'app de
+   * bureau demande avant de quitter (`activity`).
+   */
+  private isWorking(conversationId: string, managed: ManagedRunner): boolean {
+    return this.isBusy(conversationId) || managed.background > 0 || managed.loops > 0
   }
 
   /** Vrai si un message envoyé maintenant n'atteindrait pas le CLI immédiatement. */
@@ -2261,7 +2275,7 @@ export class SessionManager {
     const managed = this.runners.get(conversationId)
     if (!managed) return
 
-    if (this.isBusy(conversationId) || managed.background > 0 || managed.loops > 0) {
+    if (this.isWorking(conversationId, managed)) {
       this.armIdleTimer(conversationId, managed)
       return
     }
@@ -2901,6 +2915,41 @@ export class SessionManager {
     }
     await Promise.all(local.map((id) => this.stopRunner(id)))
     this.runnerHosts?.close()
+  }
+
+  /**
+   * Ce que l'app de bureau doit savoir avant de quitter (D14) : les sessions qui
+   * travaillent, selon la même règle que le délai d'inactivité (`reapIfIdle`), et
+   * celles d'entre elles qu'un hôte de runner porte, qui survivront au serveur.
+   */
+  activity(): DesktopActivity {
+    let working = 0
+    let survivors = 0
+    for (const [conversationId, managed] of this.runners) {
+      if (!this.isWorking(conversationId, managed)) continue
+      working++
+      if (this.runnerHosts && managed.runner instanceof RemoteRunner) survivors++
+    }
+    return { working, survivors }
+  }
+
+  /**
+   * « Arrêter » de l'app de bureau : chaque runner, ceux des hôtes compris, puis les
+   * hôtes eux-mêmes, et ce qui en reste. Un runner qui ne répond pas à temps (un hôte
+   * coupé) est laissé à l'arrêt de son hôte, qui suit.
+   */
+  async stopEverything(): Promise<DesktopStopResult> {
+    const ids = [...this.runners.keys()]
+    await Promise.all(
+      ids.map((id) =>
+        Promise.race([
+          this.stopRunner(id).catch((err: unknown) => serverLog().warn({ err, conversationId: id }, 'sessions : arrêt impossible')),
+          new Promise((resolve) => setTimeout(resolve, STOP_EVERYTHING_RUNNER_MS).unref()),
+        ]),
+      ),
+    )
+    const remaining = (await this.runnerHosts?.terminateAll()) ?? []
+    return { stopped: ids.length, remaining }
   }
 
   activeCount(): number {

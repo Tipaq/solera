@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import { eq } from 'drizzle-orm'
@@ -196,6 +197,33 @@ export class RunnerHosts {
       host.lostTimer = null
     }
     this.closed = true
+  }
+
+  /**
+   * Arrête pour de bon les hôtes de cette machine, le geste explicite que l'ADR 0006
+   * laisse à l'app de bureau (D14) : SIGTERM au groupe de chaque hôte, qui arrête ses
+   * runners et leurs CLI, puis SIGKILL à ce qui reste après `graceMs`. Le registre se
+   * ferme d'abord, pour qu'aucun hôte ne revienne entre-temps.
+   *
+   * Rend les pid dont le groupe vit encore : vide quand il ne reste rien.
+   */
+  async terminateAll(graceMs = 5_000): Promise<number[]> {
+    this.close()
+    const rows = this.options.db.select().from(runnerHosts).all()
+    let pids = rows.flatMap((row) => (row.pid !== null && groupAlive(row.pid) && isRunnerHost(row.pid) ? [row.pid] : []))
+    for (const pid of pids) signalGroup(pid, 'SIGTERM')
+    pids = await waitForGroups(pids, graceMs)
+    for (const pid of pids) signalGroup(pid, 'SIGKILL')
+    pids = await waitForGroups(pids, 1_000)
+    // Les hôtes partis n'ont plus rien à reprendre : le serveur suivant en lancera un neuf.
+    writeTransaction(this.options.db, (tx) => {
+      for (const row of rows) {
+        if (row.pid !== null && pids.includes(row.pid)) continue
+        tx.delete(runnerHostConversations).where(eq(runnerHostConversations.hostKey, row.key)).run()
+        tx.delete(runnerHosts).where(eq(runnerHosts.key, row.key)).run()
+      }
+    })
+    return pids
   }
 
   /**
@@ -555,4 +583,57 @@ function alive(pid: number): boolean {
     // EPERM : il vit, sous un autre compte.
     return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
+}
+
+/**
+ * Vrai si le groupe de process de `pid` a encore un membre. L'hôte est lancé détaché,
+ * en tête de sa propre session : son pid est celui de son groupe, où vivent ses runners.
+ */
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EPERM') return true
+    // Pas de groupe à ce numéro : l'hôte seul, s'il n'a pas pris le sien.
+    return alive(pid)
+  }
+}
+
+/**
+ * Faux quand le pid gardé en base a été repris par un autre programme : sa ligne de
+ * commande ne lance plus l'hôte. Sans `/proc` (macOS), on ne peut pas le lire, et on
+ * fait confiance à la base.
+ */
+function isRunnerHost(pid: number): boolean {
+  let cmdline: string
+  try {
+    cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+  } catch {
+    return !existsSync('/proc/self')
+  }
+  return cmdline.includes('runner-host')
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    try {
+      process.kill(pid, signal)
+    } catch {
+      // Déjà parti.
+    }
+  }
+}
+
+/** Attend que les groupes de `pids` se vident, au plus `ms` ; rend ceux qui vivent encore. */
+async function waitForGroups(pids: number[], ms: number): Promise<number[]> {
+  const deadline = Date.now() + ms
+  let left = pids.filter(groupAlive)
+  while (left.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    left = left.filter(groupAlive)
+  }
+  return left
 }

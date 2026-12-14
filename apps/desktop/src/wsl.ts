@@ -156,6 +156,18 @@ export function launchArgs(distribution: string, launcher: string, version: stri
 export const KILL_SCRIPT =
   'pid="$(cat "${SOLERA_DESKTOP_HOME:-$HOME/.local/share/solera-desktop}/server.pid" 2>/dev/null)" && kill -KILL -- "-$pid" 2>/dev/null || true\n'
 
+/**
+ * *Arrêter* (D14), une fois le serveur arrêté : tue son groupe entier sans condition, ce
+ * que les CLI y ont laissé (serveurs de dev, tâches de fond), puis dit sur sa sortie s'il
+ * est vide (`gone`) ou non (`alive`).
+ */
+export const PURGE_SCRIPT = `pid="$(cat "\${SOLERA_DESKTOP_HOME:-$HOME/.local/share/solera-desktop}/server.pid" 2>/dev/null)" || { echo gone; exit 0; }
+kill -KILL -- "-$pid" 2>/dev/null
+i=0
+while kill -0 -- "-$pid" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 -- "-$pid" 2>/dev/null; then echo alive; else echo gone; fi
+`
+
 export interface InstallOptions {
   run: WslRunner
   distribution: string
