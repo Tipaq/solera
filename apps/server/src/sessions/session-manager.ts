@@ -27,6 +27,8 @@ import {
   type ConversationMetrics,
   type ConversationStatus,
   type CliRequestKind,
+  type DesktopActivity,
+  type DesktopStopResult,
   type SoleraEvent,
   type TaskReplyBody,
 } from '@solera/protocol'
@@ -154,6 +156,9 @@ interface ManagedRunner {
    */
   linkedTrees?: readonly string[]
 }
+
+/** Le temps laissé à chaque runner par « Arrêter » de l'app de bureau, avant d'arrêter son hôte. */
+const STOP_EVERYTHING_RUNNER_MS = 10_000
 
 /** Fenêtre de déduplication des envois (invariant I5). Voir sendMessage(). */
 const DEDUPE_TTL_MS = 5 * 60 * 1000
@@ -2876,6 +2881,41 @@ export class SessionManager {
     }
     await Promise.all(local.map((id) => this.stopRunner(id)))
     this.runnerHosts?.close()
+  }
+
+  /**
+   * Ce que l'app de bureau doit savoir avant de quitter (D14) : les sessions qui
+   * travaillent, selon la même règle que le délai d'inactivité (`reapIfIdle`), et
+   * celles d'entre elles qu'un hôte de runner porte, qui survivront au serveur.
+   */
+  activity(): DesktopActivity {
+    let working = 0
+    let survivors = 0
+    for (const [conversationId, managed] of this.runners) {
+      if (!this.isBusy(conversationId) && managed.background === 0 && managed.loops === 0) continue
+      working++
+      if (this.runnerHosts && managed.runner instanceof RemoteRunner) survivors++
+    }
+    return { working, survivors }
+  }
+
+  /**
+   * « Arrêter » de l'app de bureau : chaque runner, ceux des hôtes compris, puis les
+   * hôtes eux-mêmes, et ce qui en reste. Un runner qui ne répond pas à temps (un hôte
+   * coupé) est laissé à l'arrêt de son hôte, qui suit.
+   */
+  async stopEverything(): Promise<DesktopStopResult> {
+    const ids = [...this.runners.keys()]
+    await Promise.all(
+      ids.map((id) =>
+        Promise.race([
+          this.stopRunner(id).catch((err: unknown) => serverLog().warn({ err, conversationId: id }, 'sessions : arrêt impossible')),
+          new Promise((resolve) => setTimeout(resolve, STOP_EVERYTHING_RUNNER_MS).unref()),
+        ]),
+      ),
+    )
+    const remaining = (await this.runnerHosts?.terminateAll()) ?? []
+    return { stopped: ids.length, remaining }
   }
 
   activeCount(): number {

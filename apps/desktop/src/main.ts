@@ -1,9 +1,12 @@
 import { delimiter, dirname, join } from 'node:path'
-import { BrowserWindow, app, dialog, session, shell } from 'electron'
+import { BrowserWindow, app, dialog, session, shell, type Tray } from 'electron'
 import { stablePort } from './port'
+import { readPreferences, writePreferences } from './preferences'
+import { confirmQuit, type ServerAccess } from './quit'
 import { startServer, type RunningServer } from './server'
 import { loginShellEnv, pathKey } from './shell-env'
 import { text } from './texts'
+import { createTray } from './tray'
 import { setupUpdates } from './updates'
 import { setupWindowChrome, windowChromeOptions } from './window-chrome'
 import { prepareWslServer, statusWindow, type Status } from './wsl-setup'
@@ -26,7 +29,14 @@ const BACKGROUND = '#0b0d1c'
 
 let server: RunningServer | null = null
 let origin = ''
+/** L'en-tête `Cookie` de la session de l'app, pour ses propres appels au serveur. */
+let cookie = ''
 let quitting = false
+/** La demande de quitter en cours, le temps que l'utilisateur réponde et que le serveur s'arrête. */
+let quitRequest: Promise<void> | null = null
+/** L'app quitte pour de bon : ses fenêtres se ferment au lieu de se cacher. */
+let leaving = false
+let tray: Tray | null = null
 /** De quoi relancer le serveur : après une panne, ou une mise à jour qui n'a pas pu partir. */
 let startServerProcess: (() => RunningServer) | null = null
 /** Sous Windows, ce que fait l'app pendant qu'elle prépare le serveur dans WSL. */
@@ -40,6 +50,8 @@ if (process.env.SOLERA_DESKTOP_USER_DATA) app.setPath('userData', process.env.SO
 else if (process.platform === 'win32' && process.env.LOCALAPPDATA) app.setPath('userData', join(process.env.LOCALAPPDATA, 'Solera'))
 const userData = app.getPath('userData')
 const logFile = join(userData, 'logs', 'server.log')
+const preferencesFile = join(userData, 'preferences.json')
+let preferences = readPreferences(preferencesFile)
 
 // Empaquetée, l'app trouve le serveur et Node dans ses ressources ; lancée depuis le
 // dépôt, dans `stage/`, que remplit `scripts/desktop-stage.mjs`. Sous Windows, ses
@@ -54,15 +66,7 @@ const node = join(resources, 'node', 'bin', 'node')
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0]
-    if (!win) {
-      if (origin) openWindow()
-      return
-    }
-    if (win.isMinimized()) win.restore()
-    win.focus()
-  })
+  app.on('second-instance', showWindow)
   app.whenReady().then(boot).catch(fatal)
 }
 
@@ -91,6 +95,14 @@ async function boot(): Promise<void> {
   openWindow()
   status?.close()
   status = null
+  tray = createTray({
+    show: showWindow,
+    quit: () => app.quit(),
+    quitOnWindowClose: () => preferences.quitOnWindowClose,
+    setQuitOnWindowClose: (value) => {
+      preferences = writePreferences(preferencesFile, { quitOnWindowClose: value })
+    },
+  })
 }
 
 async function prepareNative(port: number, lang: string): Promise<() => RunningServer> {
@@ -133,6 +145,7 @@ async function launch(start: () => RunningServer): Promise<void> {
   server = started
   const handshake = await started.ready
   origin = handshake.origin
+  cookie = `${handshake.cookie}=${handshake.session}`
   // Sans date d'expiration : le cookie ne survit pas à l'app, et le serveur ouvre une
   // session neuve à chaque lancement.
   await session.defaultSession.cookies.set({
@@ -197,6 +210,9 @@ function openWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
+      // Cachée dans la barre système, la fenêtre n'est pas inactive : elle garde sa
+      // connexion au serveur, et les notifications des sessions, à leur rythme.
+      backgroundThrottling: false,
       preload: join(__dirname, 'preload.cjs'),
     },
   })
@@ -204,7 +220,44 @@ function openWindow(): void {
   // de la fenêtre.
   win.setMenuBarVisibility(false)
   win.once('ready-to-show', () => win.show())
+  win.on('close', (event) => {
+    if (leaving || preferences.quitOnWindowClose || !tray) return
+    event.preventDefault()
+    win.hide()
+    if (!preferences.trayNoticeShown) void trayNotice()
+  })
   void win.loadURL(origin)
+}
+
+/** La fenêtre, rouverte depuis l'icône, le Dock ou un second lancement. */
+function showWindow(): void {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win) {
+    if (origin) openWindow()
+    return
+  }
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+/**
+ * La première fois que la fenêtre se ferme, dire que Solera reste dans la barre système,
+ * et offrir de quitter à la fermeture plutôt.
+ */
+async function trayNotice(): Promise<void> {
+  preferences = writePreferences(preferencesFile, { trayNoticeShown: true })
+  const { checkboxChecked } = await dialog.showMessageBox({
+    type: 'info',
+    message: text(process.platform === 'darwin' ? 'trayNoticeMac' : 'trayNotice'),
+    detail: text('trayNoticeDetail'),
+    buttons: [text('ok')],
+    checkboxLabel: text('trayQuitOnClose'),
+    checkboxChecked: false,
+  })
+  if (!checkboxChecked) return
+  preferences = writePreferences(preferencesFile, { quitOnWindowClose: true })
+  app.quit()
 }
 
 // Les liens : l'interface reste dans ses fenêtres, tout le reste part dans le navigateur
@@ -241,24 +294,40 @@ function openExternal(url: string): void {
   if (protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:') void shell.openExternal(url)
 }
 
-// Sur macOS, fermer la fenêtre laisse l'app et ses sessions tourner, comme le veut ce
-// système, et le Dock la rouvre. Ailleurs, la dernière fenêtre fermée quitte l'app.
+// Fermer la fenêtre la cache, et Solera reste dans la barre système avec ses sessions
+// (D14). Avec le réglage « Quitter quand la fenêtre se ferme », la dernière fenêtre
+// fermée quitte l'app, sauf sous macOS, où le Dock la rouvre comme le veut ce système.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  if (process.platform !== 'darwin' || preferences.quitOnWindowClose) app.quit()
 })
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && origin) openWindow()
+  if (origin) showWindow()
 })
 
-// Quitter arrête le serveur comme le ferait son service : il range les sessions en cours
-// et ferme la base, au lieu de laisser des CLI orphelins.
+// Quitter demande d'abord quoi faire des agents qui travaillent encore (`quit.ts`), puis
+// arrête le serveur comme le ferait son service : il range les sessions qu'il porte et
+// ferme la base. Les hôtes de runner, eux, ne s'arrêtent que sur *Arrêter*.
 app.on('before-quit', (event) => {
-  if (!server) return
+  if (!server) {
+    leaving = true
+    return
+  }
   event.preventDefault()
-  quitting = true
-  const running = server
-  server = null
-  void running.stop().finally(() => app.quit())
+  if (quitRequest) return
+  const access: ServerAccess = { origin, cookie }
+  quitRequest = confirmQuit(access, logFile)
+    .catch(() => true)
+    .then(async (confirmed) => {
+      if (!confirmed) return
+      quitting = true
+      const running = server
+      server = null
+      await running?.stop()
+      app.quit()
+    })
+    .finally(() => {
+      quitRequest = null
+    })
 })
 
 function fatal(err: unknown): void {

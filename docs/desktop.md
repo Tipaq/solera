@@ -124,9 +124,16 @@ drive the same session from both at once.
   keeps its own data, port and session cookie: both can run side by side.
 - **One account.** Projects have no private or shared setting: nobody else can see
   them.
-- **Agents run while the app runs.** On macOS, closing the window leaves the app and
-  its sessions running; quit with ⌘Q. On Windows and Linux, closing the last window
-  quits.
+- **Closing the window keeps Solera running** in the system tray (the menu bar on
+  macOS), with its sessions; the icon reopens the window and quits. A notice says so
+  the first time, with the setting **Quit when the window closes**, also in the icon
+  menu and, outside macOS, in the app menu. Some Linux desktops (GNOME without the
+  AppIndicator extension) show no tray icon: open Solera again from its launcher.
+- **Quitting while agents work asks first.** *Stop* stops every agent and its
+  processes, then checks that nothing is left. *Let finish* closes Solera and leaves
+  the agents working: offered for the sessions a runner host carries
+  (`[runners] host = true`, ADR 0006), whose events wait on the machine and show up
+  the next time Solera opens. Sessions that run inside the server stop with it.
   Nothing runs while the computer sleeps.
 - **Updates** are automatic: see [below](#updates).
 - **Not available:** access from other devices and push notifications. Settings hide
