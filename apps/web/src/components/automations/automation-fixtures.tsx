@@ -37,7 +37,7 @@ function task(id: string, extra: Partial<TaskInput>): Automation {
     prompt: 'Passe en revue les dépendances et ouvre une carte par mise à jour risquée.',
     cadence: { kind: 'cron', expression: '0 3 * * *' }, executionMode: 'fresh', overlapPolicy: 'skip', confined: null,
     maxDurationMinutes: 30, enabled: true, lastRunAt: null, nextRunAt: NOW + 3 * HOUR, createdAt: NOW, updatedAt: NOW,
-    runs: [], check: null, ...extra,
+    runs: [], check: null, grants: [], ...extra,
   } as ScheduledTaskDto)
 }
 
