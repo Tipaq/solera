@@ -283,6 +283,11 @@ export class RunnerHosts {
   /** La route où les hôtes se connectent. */
   register(app: FastifyInstance): void {
     app.get(RUNNER_CONNECT_PATH, { websocket: true }, (socket: WebSocket, request) => {
+      if (this.closed) {
+        // Le serveur s'arrête : l'hôte réessaiera auprès du suivant.
+        socket.close(1012, 'server restarting')
+        return
+      }
       const host = this.authenticate(request.headers.authorization)
       if (!host) {
         socket.close(RUNNER_CLOSE.unauthorized, 'unknown runner token')
@@ -315,6 +320,7 @@ export class RunnerHosts {
     }
 
     socket.on('message', (raw: Buffer) => {
+      if (this.closed) return
       let message: RunnerHostMessage
       try {
         message = runnerHostMessageSchema.parse(JSON.parse(raw.toString()))

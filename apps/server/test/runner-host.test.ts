@@ -134,22 +134,26 @@ function serverContext(conversationId: string) {
   return { ctx, seen }
 }
 
-/** Une base migrée, avec les conversations que les tests confient à l'hôte. */
-async function database(t: TestContext): Promise<{ db: Db; dir: string }> {
+/**
+ * Une base migrée, avec les conversations que les tests confient à l'hôte. Fermée par
+ * `close`, que l'appelant passe après ses hôtes : les hooks `after` tournent dans l'ordre
+ * où on les pose, et un hôte qui se reconnecte pendant l'arrêt lit encore la base.
+ */
+async function database(): Promise<{ db: Db; dir: string; close(): Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), 'solera-runner-host-'))
   const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
   runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
-  t.after(async () => {
+  const close = async () => {
     sqlite.close()
     await rm(dir, { recursive: true, force: true })
-  })
+  }
   db.insert(users).values({ id: 'owner', username: 'owner', displayName: 'owner', passwordHash: '', createdAt: 1 }).run()
   for (const id of ['conv-1', 'conv-2', 'a', 'b']) {
     db.insert(conversations)
       .values({ id, projectId: null, userId: 'owner', title: 'Session', agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 })
       .run()
   }
-  return { db, dir }
+  return { db, dir, close }
 }
 
 async function harness(t: TestContext, options: { protocol?: number; lostAfterMs?: number; factory?: RunnerFactory; db?: Db } = {}) {
@@ -165,8 +169,10 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
     })
   const hostsStarted: RunnerHost[] = []
   const exits: string[] = []
+  const logs: string[] = []
   let url = ''
-  const { db } = options.db ? { db: options.db } : await database(t)
+  const base = options.db ? { db: options.db, close: async () => undefined } : await database()
+  const db = base.db
   const flushes: (string | undefined)[] = []
   const hosts = new RunnerHosts({
     db,
@@ -186,6 +192,7 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
         spool: new MemorySpool(),
         retry: { initialMs: 20, maxMs: 50 },
         onExit: (reason) => exits.push(reason),
+        log: (line) => logs.push(line),
       })
       if (options.protocol !== undefined) {
         // Un hôte d'une autre version : seul son `hello` change.
@@ -207,8 +214,9 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
     hosts.close()
     for (const host of hostsStarted) await host.close()
     await app.close()
+    await base.close()
   })
-  return { app, hosts, runners, hostsStarted, exits, url, db, flushes }
+  return { app, hosts, runners, hostsStarted, exits, logs, url, db, flushes }
 }
 
 async function until(predicate: () => boolean, what: string, timeoutMs = 2_000) {
@@ -306,7 +314,7 @@ test('coupé du serveur, l’hôte garde ses événements et les renvoie une seu
   const host = h.hostsStarted[0] as RunnerHost
   // Coupe la connexion côté serveur, puis fait écrire le runner pendant la coupure.
   for (const client of h.app.websocketServer.clients) client.terminate()
-  await until(() => !host.connected, 'coupure vue par l’hôte')
+  await until(() => h.logs.some((line) => line.startsWith('connexion perdue')), 'coupure vue par l’hôte')
   h.runners[0]?.ctx.emit({ type: 'session.ended', reason: 'interrupted' }, { during: 'cut' })
   await until(() => host.connected, 'reconnexion')
   await until(() => seen.events.length === 1, 'événement renvoyé')
@@ -340,7 +348,7 @@ test('un événement pour une conversation que l’hôte ne porte pas coupe sa c
   await runner.start()
   const host = h.hostsStarted[0] as unknown as { send(message: unknown): void; connected: boolean }
   host.send({ t: 'event', seq: 99, conversationId: 'autre', event: { kind: 'status', status: 'running' } })
-  await until(() => !host.connected, 'connexion coupée')
+  await until(() => h.logs.some((line) => line.includes(`(${RUNNER_CLOSE.invalidMessage}`)), 'connexion coupée')
   assert.deepEqual(seen.statuses, ['idle'])
 })
 
@@ -351,7 +359,7 @@ test('un message invalide coupe la connexion sans rien écrire', async (t) => {
   await runner.start()
   const host = h.hostsStarted[0] as unknown as { send(message: unknown): void; connected: boolean }
   host.send({ t: 'event', seq: 99, conversationId: 'conv-1', event: { kind: 'emit', event: { type: 'pas-un-type' } } })
-  await until(() => !host.connected, 'connexion coupée')
+  await until(() => h.logs.some((line) => line.includes(`(${RUNNER_CLOSE.invalidMessage}`)), 'connexion coupée')
   assert.equal(seen.events.length, 0)
 })
 
@@ -369,7 +377,7 @@ test('un hôte qui ne revient pas emporte ses runners, et le suivant est relanc�
 })
 
 test('le vrai process de l’hôte démarre détaché, lit son jeton sur stdin et se connecte', async (t) => {
-  const { db, dir } = await database(t)
+  const { db, dir, close } = await database()
   const app = Fastify()
   await app.register(websocket)
   let url = ''
@@ -393,6 +401,7 @@ test('le vrai process de l’hôte démarre détaché, lit son jeton sur stdin e
     hosts.close()
     if (pid) process.kill(pid, 'SIGTERM')
     await app.close()
+    await close()
   })
 
   // Un CLI introuvable : le vrai runner de Claude tourne dans l'hôte, et sa panne
@@ -441,7 +450,7 @@ test('un hôte reconnu par sa séquence en base n’écrit pas deux fois ce qui 
 })
 
 test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoit une fois ce qu’il a écrit entre-temps', async (t) => {
-  const { db } = await database(t)
+  const { db, close } = await database()
   const runners: FakeRunner[] = []
   const hostsStarted: RunnerHost[] = []
   let url = ''
@@ -473,6 +482,7 @@ test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoi
   }
   t.after(async () => {
     for (const host of hostsStarted) await host.close()
+    await close()
   })
 
   // Le premier serveur lance l'hôte et lui confie une conversation.
