@@ -390,7 +390,12 @@ export class RunnerHosts {
               })
             ),
         )
-        if (orphans.length > 0) link.send({ t: 'release', conversations: orphans })
+        if (orphans.length > 0) {
+          // Leurs événements encore au spool arrivent après le `welcome` : acquittés et
+          // ignorés, comme ceux d'une session arrêtée, et non pris pour une intrusion.
+          for (const id of orphans) host.released.add(id)
+          link.send({ t: 'release', conversations: orphans })
+        }
         link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq })
         for (const waiter of host.waiters.splice(0)) waiter()
         return
@@ -468,9 +473,15 @@ export class RunnerHosts {
         const touched = new Set<string>()
         for (const inbound of batch) {
           const remote = this.remotes.get(inbound.conversationId)
-          if (remote?.host === host) {
-            remote.runner.apply(inbound.event)
+          if (remote?.host !== host) continue
+          try {
+            // Un point de sauvegarde par événement : un événement fautif (un identifiant
+            // de demande déjà pris, par exemple) est écarté seul. Sans lui, le lot
+            // échouerait à chaque renvoi, et l'hôte ne serait plus jamais acquitté.
+            writeTransaction(this.options.db, () => remote.runner.apply(inbound.event))
             touched.add(inbound.conversationId)
+          } catch (err) {
+            this.options.log?.(`événement ${inbound.seq} de ${host.key} écarté : ${errorMessage(err)}`)
           }
         }
         for (const conversationId of touched) this.options.journal.flush(conversationId)

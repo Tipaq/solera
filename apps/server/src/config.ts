@@ -220,7 +220,7 @@ const configSchema = z.object({
        *
        * Faux par défaut le temps de l'essayer sur de vraies sessions : un hôte de runner
        * coûte environ 80 Mo et change la façon dont les agents meurent. Sous systemd,
-       * l'unité doit laisser vivre l'hôte (`KillMode=process`, posé par l'installeur).
+       * l'hôte prend son propre scope pour survivre au service (`runner-hosts/launcher.ts`).
        */
       host: z.boolean().default(false),
       /**

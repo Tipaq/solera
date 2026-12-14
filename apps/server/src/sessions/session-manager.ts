@@ -1714,7 +1714,9 @@ export class SessionManager {
             decidedBy: decision.decidedBy,
             decidedAt: Date.now(),
           })
-          .where(eq(permissionRequests.id, requestId))
+          // La conversation aussi : l'identifiant peut venir d'un hôte de runner, qui
+          // n'est pas de confiance et ne doit toucher qu'aux demandes de ses sessions.
+          .where(and(eq(permissionRequests.id, requestId), eq(permissionRequests.conversationId, conversationId)))
           .run()
       },
     }

@@ -1,6 +1,6 @@
 import { RUNNER_CONNECT_PATH } from '@solera/protocol'
 import { spawn } from 'node:child_process'
-import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -28,10 +28,49 @@ export function runnerHostEntry(): string {
   return fileURLToPath(new URL(url.endsWith('.ts') ? '../runner-host/main.ts' : './runner-host/main.js', url))
 }
 
+/** Ce qui décide de la commande qui lance l'hôte, lu sur la machine par défaut. */
+export interface HostCommandInput {
+  key: string
+  node: string
+  args: string[]
+  /** `/proc/self/cgroup`, vide hors de Linux. */
+  cgroup: string
+  /** `INVOCATION_ID`, que systemd pose dans l'environnement de ses unités. */
+  invocationId: string | undefined
+  now: number
+}
+
 /**
- * Lance l'hôte sur la machine du serveur, **détaché** : son propre groupe de process,
- * sa sortie dans un fichier, rien qui le relie au serveur. Il survit ainsi à la fin du
- * serveur (ADR 0006) ; sous systemd, l'unité doit le laisser vivre (`KillMode=process`).
+ * La commande qui lance l'hôte. Sous une unité systemd utilisateur, elle passe par
+ * `systemd-run --user --scope` : l'hôte prend un scope à lui, hors du groupe de contrôle
+ * du service, que systemd tue en entier à l'arrêt. Seul l'hôte en sort ; les autres
+ * enfants du serveur (terminaux, services, leurs serveurs de dev) restent dans l'unité
+ * et meurent avec elle, comme avant.
+ *
+ * Ailleurs, rien à faire : un process en tête de sa propre session (`detached`) survit
+ * à launchd, qui ne tue que le groupe de process de son job, et à un terminal fermé.
+ */
+export function hostCommand(input: HostCommandInput): { command: string; args: string[] } {
+  const userUnit = input.invocationId !== undefined && /\/user@\d+\.service\/.+\.service/.test(input.cgroup)
+  if (!userUnit) return { command: input.node, args: input.args }
+  return {
+    command: 'systemd-run',
+    args: ['--user', '--scope', '--collect', '--quiet', `--unit=solera-runner-host-${input.key}-${input.now}`, '--', input.node, ...input.args],
+  }
+}
+
+function readCgroup(): string {
+  try {
+    return readFileSync('/proc/self/cgroup', 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Lance l'hôte sur la machine du serveur, **détaché** : sa propre session, sa sortie
+ * dans un fichier, rien qui le relie au serveur, et sous systemd son propre scope
+ * (`hostCommand`). Il survit ainsi à la fin du serveur (ADR 0006).
  *
  * Le jeton passe par stdin, jamais par l'argv ni l'environnement, que les autres
  * process du même compte lisent.
@@ -43,11 +82,23 @@ export function detachedLauncher(logDir: string): RunnerHostLauncher {
     try {
       // En développement, le serveur tourne sous tsx : ses options de chargement
       // servent aussi à l'hôte. Construit, elles sont vides.
-      const child = spawn(process.execPath, [...process.execArgv.filter((arg) => !arg.startsWith('--inspect')), runnerHostEntry()], {
+      const { command, args } = hostCommand({
+        key,
+        node: process.execPath,
+        args: [...process.execArgv.filter((arg) => !arg.startsWith('--inspect')), runnerHostEntry()],
+        cgroup: readCgroup(),
+        invocationId: process.env.INVOCATION_ID,
+        now: Date.now(),
+      })
+      const child = spawn(command, args, {
         detached: true,
         stdio: ['pipe', log, log],
         env: process.env,
       })
+      // Introuvable (`systemd-run` absent) : sans écouteur, l'erreur abattrait le serveur.
+      // L'hôte ne se connectera pas, et l'envoi le dira par `runner_host_unavailable`.
+      child.on('error', (err) => console.warn(`[runner-hosts] lancement de l'hôte ${key} impossible : ${err.message}`))
+      child.stdin?.on('error', () => undefined)
       child.stdin?.end(JSON.stringify(boot))
       child.unref()
       return child.pid

@@ -50,10 +50,6 @@
        qui suffit à contenir un service qui meurt au lancement. -->
   <key>KeepAlive</key>
   <true/>
-  <!-- Les hôtes de runner (ADR 0006) survivent au service : sans cette clé, launchd tue
-       tout le groupe de process à l'arrêt, et les agents avec. -->
-  <key>AbandonProcessGroup</key>
-  <true/>
   <!-- Sans type, launchd bride le CPU et les E/S du service et de ses enfants, c'est-à-dire
        des agents et des builds qu'ils lancent. -->
   <key>ProcessType</key>

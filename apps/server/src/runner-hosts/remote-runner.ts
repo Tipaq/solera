@@ -107,8 +107,19 @@ export class RemoteRunner implements AgentRunner {
     journalDeath(this.ctx, { type: 'error', code: 'runner_host_lost', message, recoverable: false })
   }
 
-  private call<T>(call: RunnerCall): Promise<T> {
-    return this.host.call(this.conversationId, call) as Promise<T>
+  /** Un appel dont la réponse ne compte pas : l'hôte la rend nulle. */
+  private async call(call: RunnerCall): Promise<void> {
+    await this.host.call(this.conversationId, call)
+  }
+
+  /**
+   * Un appel qui rend un booléen. L'hôte n'est pas de confiance : une réponse d'une autre
+   * forme est une erreur, et non un `true` qu'on croirait sur parole.
+   */
+  private async ask(call: RunnerCall): Promise<boolean> {
+    const value = await this.host.call(this.conversationId, call)
+    if (typeof value !== 'boolean') throw new Error(`runner host answered ${call.method} with ${typeof value}`)
+    return value
   }
 
   private message(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[], skills: string[]) {
@@ -130,19 +141,20 @@ export class RemoteRunner implements AgentRunner {
   }
 
   steer(text: string, attachments: OutgoingAttachment[], mentions: OutgoingMention[], skills: string[]): Promise<boolean> {
-    return this.call({ method: 'steer', ...this.message(text, attachments, mentions, skills) })
+    return this.ask({ method: 'steer', ...this.message(text, attachments, mentions, skills) })
   }
 
   applyConfig(config: AgentConfig): Promise<boolean> {
-    return this.call({ method: 'applyConfig', snapshot: this.snapshot(config) })
+    return this.ask({ method: 'applyConfig', snapshot: this.snapshot(config) })
   }
 
   async reloadSkillLibrary(): Promise<void> {
     await this.call({ method: 'reloadSkillLibrary' })
   }
 
-  suggestedTitle(): Promise<string | null> {
-    return this.call({ method: 'suggestedTitle' })
+  async suggestedTitle(): Promise<string | null> {
+    const value = await this.host.call(this.conversationId, { method: 'suggestedTitle' })
+    return typeof value === 'string' ? value : null
   }
 
   async interrupt(): Promise<void> {
@@ -150,27 +162,27 @@ export class RemoteRunner implements AgentRunner {
   }
 
   resolvePermission(requestId: string, decision: PermissionDecision): Promise<boolean> {
-    return this.call({ method: 'resolvePermission', requestId, decision })
+    return this.ask({ method: 'resolvePermission', requestId, decision })
   }
 
   answerQuestion(requestId: string, answer: QuestionAnswer): Promise<boolean> {
-    return this.call({ method: 'answerQuestion', requestId, answer })
+    return this.ask({ method: 'answerQuestion', requestId, answer })
   }
 
   resolveElicitation(requestId: string, answer: ElicitationAnswer): Promise<boolean> {
-    return this.call({ method: 'resolveElicitation', requestId, answer })
+    return this.ask({ method: 'resolveElicitation', requestId, answer })
   }
 
   reviewPlan(requestId: string, review: PlanReview): Promise<boolean> {
-    return this.call({ method: 'reviewPlan', requestId, review })
+    return this.ask({ method: 'reviewPlan', requestId, review })
   }
 
   compact(): Promise<boolean> {
-    return this.call({ method: 'compact' })
+    return this.ask({ method: 'compact' })
   }
 
   stopBackgroundTask(taskId: string): Promise<boolean> {
-    return this.call({ method: 'stopBackgroundTask', taskId })
+    return this.ask({ method: 'stopBackgroundTask', taskId })
   }
 
   async stop(): Promise<void> {

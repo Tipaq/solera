@@ -32,12 +32,6 @@ Environment=PATH=__NODE_DIR__:__HOME__/.local/bin:__HOME__/.npm-global/bin:__HOM
 Restart=always
 RestartSec=2
 
-# Les hotes de runner (ADR 0006) survivent au service : un redemarrage ou une mise a
-# jour ne coupe pas les agents qui y tournent. Sans cette ligne, systemd tue tout le
-# groupe de controle a l'arret, hotes compris. Le serveur arrete lui-meme les runners
-# qu'il porte encore dans son process.
-KillMode=process
-
 # Garde-fou, pas reservation : au-dela, le noyau ralentit le service au lieu de laisser
 # la machine entiere manquer de memoire. Les process agent sont ses enfants, et les
 # serveurs de dev qu'ils lancent (vite, bun : plusieurs Go piece) aussi. Un plafond fixe

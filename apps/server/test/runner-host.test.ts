@@ -21,7 +21,7 @@ import { hostEnvironment } from '../src/environments/host.js'
 import { HttpError } from '../src/http/errors.js'
 import { RunnerHost, type RunnerFactory } from '../src/runner-host/host.js'
 import { MemorySpool } from '../src/runner-host/spool.js'
-import { detachedLauncher, type RunnerHostBoot } from '../src/runner-hosts/launcher.js'
+import { detachedLauncher, hostCommand, type RunnerHostBoot } from '../src/runner-hosts/launcher.js'
 import { RunnerHosts } from '../src/runner-hosts/registry.js'
 import type { RemoteRunner } from '../src/runner-hosts/remote-runner.js'
 
@@ -540,8 +540,36 @@ test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', 
   ;(h.hosts as unknown as { remotes: Map<string, unknown> }).remotes.clear()
   ;(h.hosts as unknown as { hosts: Map<string, { conversations: Set<string> }> }).hosts.get('machine')?.conversations.clear()
   for (const client of h.app.websocketServer.clients) client.terminate()
+  // Un événement reste au spool pour cette conversation : il sera renvoyé après le
+  // `welcome`, et ne doit pas faire couper l'hôte en boucle.
+  h.runners[0]?.ctx.emit({ type: 'session.ended', reason: 'interrupted' })
   await until(() => h.runners[0]?.stopped === true, 'runner arrêté', 3_000)
   assert.deepEqual(h.hostsStarted[0]?.conversations(), [])
+  const spool = (h.hostsStarted[0] as unknown as { options: { spool: MemorySpool } }).options.spool
+  await until(() => spool.size === 0, 'tout acquitté')
+  assert.equal(h.logs.filter((line) => line.startsWith('connexion perdue')).length, 1, 'une seule coupure')
+})
+
+test('un identifiant de demande déjà pris est écarté seul, sans bloquer les suivants', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  const taken = new Set<string>()
+  ctx.openPermissionRequest = (toolName, _input, requestId) => {
+    if (requestId && taken.has(requestId)) throw new Error('UNIQUE constraint failed: permission_requests.id')
+    if (requestId) taken.add(requestId)
+    seen.permissions.push({ toolName, requestId })
+    return requestId ?? 'server-id'
+  }
+  const runner = await h.hosts.createRunner('machine', ctx, false)
+  await runner.start()
+  const host = h.hostsStarted[0] as unknown as { send(message: unknown): void }
+  const opened = { kind: 'permission.opened', requestId: 'même', toolName: 'Bash', input: {} }
+  host.send({ t: 'event', seq: 1000, conversationId: 'conv-1', event: opened })
+  host.send({ t: 'event', seq: 1001, conversationId: 'conv-1', event: opened })
+  host.send({ t: 'event', seq: 1002, conversationId: 'conv-1', event: { kind: 'status', status: 'running' } })
+  await until(() => seen.statuses.includes('running'), 'événement suivant appliqué')
+  assert.equal(seen.permissions.length, 1)
+  assert.ok(h.logs.every((line) => !line.includes(`(${RUNNER_CLOSE.invalidMessage}`)) && h.logs.every((line) => !line.includes('(1011')))
 })
 
 test('orphelin et inactif, l’hôte s’arrête seul ; un tour en cours le garde', async (t) => {
@@ -586,4 +614,17 @@ test('un travail de fond garde aussi l’hôte orphelin', async (t) => {
   assert.equal(host.busy(), true)
   h.runners[0]?.ctx.emit({ type: 'background.updated', tasks: [] })
   assert.equal(host.busy(), false)
+})
+
+test('sous une unité systemd utilisateur, l’hôte prend son propre scope ; ailleurs, node directement', () => {
+  const base = { key: 'machine', node: '/usr/bin/node', args: ['main.js'], now: 7 }
+  const unit = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/solera.service\n'
+  assert.deepEqual(hostCommand({ ...base, cgroup: unit, invocationId: 'abc' }), {
+    command: 'systemd-run',
+    args: ['--user', '--scope', '--collect', '--quiet', '--unit=solera-runner-host-machine-7', '--', '/usr/bin/node', 'main.js'],
+  })
+  // Un terminal de la session utilisateur, un conteneur, macOS : rien à faire.
+  assert.deepEqual(hostCommand({ ...base, cgroup: unit, invocationId: undefined }), { command: '/usr/bin/node', args: ['main.js'] })
+  assert.deepEqual(hostCommand({ ...base, cgroup: '0::/\n', invocationId: 'abc' }), { command: '/usr/bin/node', args: ['main.js'] })
+  assert.deepEqual(hostCommand({ ...base, cgroup: '', invocationId: undefined }), { command: '/usr/bin/node', args: ['main.js'] })
 })
