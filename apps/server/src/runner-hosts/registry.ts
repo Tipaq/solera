@@ -221,7 +221,25 @@ export class RunnerHosts {
     if (known?.link) return known
     // Un hôte coupé qui porte des runners a le temps de revenir ; un hôte lancé qui ne
     // s'est jamais connecté, et que personne n'attend plus, est relancé.
-    const host = known && (known.conversations.size > 0 || known.waiters.length > 0) ? known : this.launch(key)
+    if (known && (known.conversations.size > 0 || known.waiters.length > 0)) return this.waitFor(known)
+    // Juste après un redémarrage, l'hôte du serveur précédent n'est peut-être pas encore
+    // revenu. En lancer un autre remplacerait son jeton : refusé à son retour, il
+    // arrêterait les runners qu'il a gardés. On l'attend d'abord, s'il vit encore.
+    const row = known ? undefined : this.options.db.select().from(runnerHosts).where(eq(runnerHosts.key, key)).get()
+    if (row && row.pid !== null && alive(row.pid)) {
+      const previous = this.record(row.key, row.tokenHash, row.ackedSeq)
+      this.hosts.set(key, previous)
+      try {
+        return await this.waitFor(previous)
+      } catch {
+        this.options.log?.(`hôte de runner ${key} (pid ${row.pid}) jamais revenu, un autre est lancé`)
+      }
+    }
+    return this.waitFor(this.launch(key))
+  }
+
+  private async waitFor(host: HostRecord): Promise<HostRecord> {
+    if (host.link) return host
     const timeoutMs = this.options.connectTimeoutMs ?? 15_000
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -483,4 +501,15 @@ export class RunnerHosts {
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
+}
+
+/** Vrai si le process `pid` vit sur cette machine. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    // EPERM : il vit, sous un autre compte.
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }

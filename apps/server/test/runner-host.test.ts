@@ -470,7 +470,8 @@ test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoi
     })
     hostsStarted.push(host)
     host.connect()
-    return undefined
+    // Un pid vivant : le serveur suivant sait que l'hôte peut revenir.
+    return process.pid
   }
   const serve = async (port: number) => {
     const app = Fastify()
@@ -514,6 +515,11 @@ test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoi
     reclaimed = build(after.ctx, false)
     return true
   }
+  // Une autre session démarre avant le retour de l'hôte : le serveur l'attend au lieu
+  // d'en lancer un second, qui lui prendrait son jeton.
+  const other = await second.hosts.createRunner('machine', serverContext('conv-2').ctx, false)
+  await other.start()
+  assert.equal(hostsStarted.length, 1, 'un seul hôte')
   await until(() => host.connected, 'hôte revenu', 3_000)
   await until(() => after.seen.events.length === 1, 'événement de la coupure')
   assert.deepEqual(after.seen.events[0]?.raw, { during: 'restart' })
@@ -521,7 +527,7 @@ test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoi
   assert.ok(reclaimed)
   await (reclaimed as AgentRunner).send('repris', [], [], [])
   assert.deepEqual(runners[0]?.sent, ['repris'])
-  assert.equal(runners.length, 1, 'le runner n’a pas été relancé')
+  assert.equal(runners.length, 2, 'le runner n’a pas été relancé, seul conv-2 s’est ajouté')
 })
 
 test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', async (t) => {
