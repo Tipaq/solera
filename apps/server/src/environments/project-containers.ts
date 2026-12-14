@@ -3,6 +3,7 @@ import type { ConfinementScope } from './confined/plan.js'
 import type { ContainerNeed } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import type { EnvironmentProvider } from './provider.js'
+import { teeLog, type StartupLog } from './startup-log.js'
 
 export interface ContainerProject {
   id: string
@@ -125,18 +126,17 @@ export class ProjectStartups<T> {
    */
   async journaled(
     projectId: string,
-    onLog: (line: string) => void,
-    run: (log: (line: string) => void) => Promise<T>,
+    onLog: StartupLog,
+    run: (log: StartupLog) => Promise<T>,
     refusalOf: (err: unknown) => Error = (err) => err as Error,
   ): Promise<T> {
     this.running.delete(projectId)
     const journal: string[] = []
     this.journals.set(projectId, journal)
-    const log = (line: string) => {
+    const log = teeLog(onLog, (line) => {
       journal.push(line)
       if (journal.length > JOURNAL_LINES) journal.shift()
-      onLog(line)
-    }
+    })
     try {
       const started = await run(log)
       this.failures.delete(projectId)

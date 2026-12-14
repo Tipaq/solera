@@ -160,7 +160,7 @@ Solera is compromised:
 | `Namespace` | Pod Security `restricted` (enforce, warn, audit): no privileged pod, host folder, root or capability. Kept on `helm uninstall`. `environments.createNamespace=false` if it exists |
 | `ResourceQuota`, `LimitRange` | `environments.quota`; container defaults, `environments.memoryMax` per container |
 | `NetworkPolicy` | in: Solera, and the preview proxies with `previewTag`. Out: DNS, Solera's agents port, the internet outside private ranges (`environments.networkPolicy.egressExcept`) |
-| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete), `pods/exec` (create, get), `pods/log` (get), `services` with `previewTag`; no Secret, no PVC |
+| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete), `pods/exec` (create, get), `pods/log` (get), `events` (list), `services` with `previewTag`; no Secret, no PVC |
 | `ClusterRole`, `ClusterRoleBinding` | `get` on that one namespace: Solera reads its Pod Security label |
 | `ValidatingAdmissionPolicy` ×1–2 | Solera's pods mount `solera-data` by `subPath` under the folders it uses only, without a service account token; its preview Services are a `ClusterIP` or a Tailscale `LoadBalancer`, without `externalIPs`. Needs Kubernetes 1.30 |
 

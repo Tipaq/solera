@@ -9,6 +9,7 @@ import type { Process, PtyProcess } from '../process.js'
 import type { MaskedCredential } from '../confined/egress/masking.js'
 import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
+import { silentLog, type StartupLog } from '../startup-log.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
 
@@ -103,7 +104,7 @@ export interface EphemeralPodSpec {
 
 /** Qui sait démarrer et supprimer un pod confiné : les pods d'environnement du serveur. */
 export interface EphemeralPodLauncher {
-  start(spec: EphemeralPodSpec, onLog: (line: string) => void): Promise<PodEnvironment>
+  start(spec: EphemeralPodSpec, onLog: StartupLog): Promise<PodEnvironment>
   remove(podName: string): Promise<void>
 }
 
@@ -141,7 +142,7 @@ export class EphemeralPod implements EnvironmentProvider {
     return DEVCONTAINER_WORKSPACE_ENVIRONMENT
   }
 
-  open(onLog: (line: string) => void = () => undefined): Promise<void> {
+  open(onLog: StartupLog = silentLog): Promise<void> {
     this.opening ??= this.launcher.start(this.spec, onLog).then(async (inner) => {
       // Fermé pendant son démarrage : il ne doit pas survivre à son propriétaire.
       if (this.closed) {

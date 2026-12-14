@@ -10,6 +10,7 @@ import type {
   ContextBreakdown,
   ElicitationField,
   ElicitationValue,
+  EnvironmentStep,
   EventBodyRef,
   Loop,
   McpServerStatus,
@@ -264,6 +265,28 @@ export interface NoticeItem {
   details?: unknown
 }
 
+/** Une étape du démarrage d'un environnement, telle que le fil la coche (#743). */
+export interface StartupStepItem {
+  scope: 'project' | 'session'
+  step: EnvironmentStep
+  status: 'running' | 'done' | 'failed'
+  detail?: string
+  /** Date de début, celle du journal : la durée d'une étape en cours se compte de là. */
+  startedAt: number
+  durationMs?: number
+  line?: string
+  output?: string
+  message?: string
+}
+
+/** Le démarrage de l'environnement d'une session : ses étapes, dans l'ordre (#743). */
+export interface StartupItem {
+  kind: 'startup'
+  id: string
+  status: 'running' | 'done' | 'failed'
+  steps: StartupStepItem[]
+}
+
 export interface PlanProgressItem {
   kind: 'plan_progress'
   id: string
@@ -315,6 +338,7 @@ export type ChatItem = (
   | TaskItem
   | PlanProgressItem
   | DiffItem
+  | StartupItem
 ) & { position?: number }
 
 /** Vrai si un élément attend une décision de l'utilisateur pour que le tour reprenne. */
@@ -1459,6 +1483,35 @@ export function applyEvent(
         level: event.level, details: event.details,
         ...(translation ? { translation } : {}),
       }
+      if (index === -1) appendItem(state, item)
+      else replaceItem(state, index, item)
+      break
+    }
+
+    case 'environment.step': {
+      const index = findLastIndex(state.items, (item) => item.kind === 'startup' && item.id === event.startupId)
+      const previous = index === -1 ? null : (state.items[index] as StartupItem)
+      const steps = [...(previous?.steps ?? [])]
+      const at = steps.findIndex((step) => step.scope === event.scope && step.step === event.step)
+      const known = at === -1 ? null : steps[at]!
+      const step: StartupStepItem = {
+        scope: event.scope,
+        step: event.step,
+        status: event.status,
+        startedAt: known?.startedAt ?? ts - (event.durationMs ?? 0),
+        ...((event.detail ?? known?.detail) !== undefined ? { detail: event.detail ?? known?.detail } : {}),
+        ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+        ...(event.status === 'running' && (event.line ?? known?.line) !== undefined ? { line: event.line ?? known?.line } : {}),
+        ...(event.output !== undefined ? { output: event.output } : {}),
+        ...(event.message !== undefined ? { message: event.message } : {}),
+      }
+      if (at === -1) steps.push(step)
+      else steps[at] = step
+      // Une étape en échec arrête le démarrage ; il dure tant qu'une étape dure.
+      const status: StartupItem['status'] = steps.some((candidate) => candidate.status === 'failed')
+        ? 'failed'
+        : steps.some((candidate) => candidate.status === 'running') ? 'running' : 'done'
+      const item: StartupItem = { kind: 'startup', id: event.startupId, status, steps }
       if (index === -1) appendItem(state, item)
       else replaceItem(state, index, item)
       break

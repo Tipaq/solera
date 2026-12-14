@@ -14,6 +14,7 @@ import { MessageBubble } from './MessageBubble'
 import { PermissionPrompt } from './PermissionPrompt'
 import { PlanReview } from './PlanReview'
 import { PlanProgress } from './PlanProgress'
+import { EnvironmentStartup } from './EnvironmentStartup'
 import { QuestionPrompt } from './QuestionPrompt'
 import { TaskResult } from './TaskResult'
 import { ToolCall, ToolCallGroup } from './ToolCall'
@@ -282,6 +283,8 @@ export const ChatThread = memo(function ChatThread({
             return <TaskResult key={item.id} item={item} />
           case 'plan_progress':
             return <PlanProgress key={item.id} item={item} />
+          case 'startup':
+            return <EnvironmentStartup key={item.id} item={item} />
           case 'diff':
             return <DiffCard key={item.id} item={item} conversationId={conversationId} />
           case 'notice':

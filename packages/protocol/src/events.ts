@@ -245,6 +245,16 @@ export const checkpointFileSchema = z.object({
 })
 export type CheckpointFile = z.infer<typeof checkpointFileSchema>
 
+/**
+ * Les étapes du démarrage d'un environnement (#743), dans l'ordre où elles se suivent :
+ * l'image (tirée, construite ou déjà là), le pod ou le conteneur, ses services
+ * docker-compose, les commandes de cycle de vie du `devcontainer.json`, les
+ * vérifications de Solera (MCP joignable, shell, montages), le CLI de l'agent apporté,
+ * et l'agent lancé. Un moteur ne passe que par celles qu'il a.
+ */
+export const environmentStepSchema = z.enum(['image', 'pod', 'container', 'services', 'lifecycle', 'checks', 'cli', 'agent'])
+export type EnvironmentStep = z.infer<typeof environmentStepSchema>
+
 export const soleraEventSchema = z.discriminatedUnion('type', [
   // Cycle de vie
   z.object({
@@ -954,6 +964,31 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
     level: z.enum(['info', 'warning']),
     /** Détails repliables, utiles aussi pour les événements d'un CLI plus récent. */
     details: z.unknown().optional(),
+  }),
+  /**
+   * Une étape du démarrage de l'environnement d'une session (#743) : elle commence, se
+   * termine, ou échoue. Les étapes d'un même lancement partagent `startupId`, et le fil
+   * en fait une seule liste qui se coche.
+   *
+   * `scope` dit quel environnement démarre : celui du projet, partagé, ou celui de la
+   * session seule (confinée). `durationMs` est posée à la fin de l'étape ; elle sert
+   * aussi aux mesures de démarrage (#314).
+   */
+  z.object({
+    type: z.literal('environment.step'),
+    startupId: z.string(),
+    scope: z.enum(['project', 'session']),
+    step: environmentStepSchema,
+    status: z.enum(['running', 'done', 'failed']),
+    /** Ce que l'étape a fait : `pulled`, `built`, `present` pour l'image ; `created`, `reused` pour le pod ou le conteneur. */
+    detail: z.string().optional(),
+    durationMs: z.number().optional(),
+    /** Pendant l'étape : sa dernière ligne de journal. */
+    line: z.string().optional(),
+    /** À sa fin : ce qu'elle a écrit, dernières lignes. */
+    output: z.string().optional(),
+    /** Sur un échec : sa raison. */
+    message: z.string().optional(),
   }),
   /**
    * Le message suivant que le CLI prédit, un par tour, après le `result`.
