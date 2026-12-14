@@ -61,8 +61,8 @@ export function setupUpdates(options: UpdateOptions): void {
     if (!updater || state.status !== 'ready') return
     publish({ status: 'installing', version: state.version })
     const appImage = updater instanceof AppImageUpdater ? process.env.APPIMAGE : undefined
-    // L'installeur Windows tue, une seconde après son lancement, tout process lancé du
-    // dossier de l'app, serveur compris : celui-ci doit avoir rangé ses sessions avant.
+    // L'installeur Windows ferme l'app une seconde après son lancement : le serveur, dans
+    // WSL, doit avoir rangé ses sessions avant.
     if (process.platform === 'win32') await options.stopServer()
     // Relancée par l'updater, la nouvelle AppImage trouverait l'ancienne encore là, et son
     // verrou d'instance unique : Electron, lui, attend que celle-ci soit sortie.

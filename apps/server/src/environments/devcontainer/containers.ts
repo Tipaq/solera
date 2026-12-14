@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { AgentKind, ForwardedPortDto } from '@solera/protocol'
@@ -386,9 +386,8 @@ export class Devcontainers implements ProjectContainers {
       this.paths.prototypes,
     ]
     for (const dir of [...same, this.agents.root]) await mkdir(dir, { recursive: true })
-    // Réservés à leur propriétaire, comme là où Solera les crée d'ordinaire.
     const accounts = accountDirs(this.paths, this.accounts, project.id, userId)
-    for (const dir of accounts) await mkdir(dir, { recursive: true, mode: 0o700 })
+    for (const dir of accounts) await privateDir(dir)
     same.push(...accounts)
     const mounts: Mount[] = [{ source: this.agents.root, target: AGENTS_MOUNT }]
     for (const dir of same) {
@@ -688,12 +687,23 @@ export function accountDirs(
 
 /**
  * Les utilisateurs dont un conteneur ou un pod monte les comptes : ceux des sessions du
- * projet qui y tournent, et celui qui le démarre. Un nom qui sortirait du dossier des
+ * projet qui y tournent, et celui qui le démarre. Pas les autres comptes du serveur :
+ * leurs identifiants n'ont rien à faire là (#398). Un nom qui sortirait du dossier des
  * homes est écarté.
  */
 export function sessionUsers(usersOf: (projectId: string) => string[], projectId: string, userId: string | undefined): string[] {
   const users = [...usersOf(projectId), ...(userId ? [userId] : [])]
   return [...new Set(users.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)))]
+}
+
+/**
+ * Crée un dossier de comptes réservé à son propriétaire, comme là où Solera les crée
+ * d'ordinaire, et resserre en 0700 celui qu'une version d'avant #714 a laissé en 0755 :
+ * `mkdir` ne règle le mode qu'à la création.
+ */
+export async function privateDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await chmod(dir, 0o700)
 }
 
 /** Ceux de `dirs`, sur l'hôte, que le conteneur ne monte pas parmi `targets`. */

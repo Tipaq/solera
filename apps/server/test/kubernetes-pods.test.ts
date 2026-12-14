@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -396,8 +396,12 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
     mkdirSync(join(workspacePath, '.devcontainer'), { recursive: true })
     writeFileSync(join(workspacePath, '.devcontainer', 'devcontainer.json'), JSON.stringify({ image: 'node:22' }))
     const containerHomes = join(data, 'container-homes')
-    // Bob a un home sur ce serveur, mais aucune session dans ce projet.
-    for (const user of ['alice', 'bob', 'carol']) mkdirSync(join(containerHomes, user), { recursive: true })
+    // Bob a un home sur ce serveur, mais aucune session dans ce projet. Alice et Bob ont
+    // le leur en 0755, comme avant #714 ; celui de Carol n'existe pas encore.
+    for (const user of ['alice', 'bob']) {
+      mkdirSync(join(containerHomes, user), { recursive: true })
+      chmodSync(join(containerHomes, user), 0o755)
+    }
     let created: PodObject | null = null
     const api = {
       request: async (method: string, _path: string, body?: unknown) => {
@@ -424,6 +428,10 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
     assert.ok(created, 'le pod doit avoir été créé')
     const homes = mountedHomes(created)
     assert.deepEqual([...homes].sort(), ['alice', 'carol'])
+    const modeOf = (user: string) => statSync(join(containerHomes, user)).mode & 0o777
+    assert.equal(modeOf('alice'), 0o700, 'un home déjà créé en 0755 est resserré (#725)')
+    assert.equal(modeOf('carol'), 0o700)
+    assert.equal(modeOf('bob'), 0o755, 'un home que le pod ne monte pas reste tel quel')
   } finally {
     rmSync(data, { recursive: true, force: true })
   }

@@ -1,4 +1,6 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
+import { mcpSessionTokens, type Db } from '@solera/db'
 import type { McpSessionScope } from './mcp-builtin.js'
 
 /**
@@ -10,9 +12,9 @@ import type { McpSessionScope } from './mcp-builtin.js'
  * base ni le chemin qui y mène, qu'il tourne sur l'hôte, confiné ou dans un conteneur
  * (ADR 0001).
  *
- * En mémoire seulement : un jeton ne vaut que pour le runner qui l'a reçu, et un
- * redémarrage du serveur emporte de toute façon les runners. Rien à purger, rien à
- * chiffrer sur le disque.
+ * En mémoire, et en base quand le serveur en donne une : un runner qui tourne dans un
+ * hôte de runner survit au serveur (ADR 0006), et son CLI garde le jeton qu'il a reçu.
+ * La base n'en garde que l'empreinte : le secret ne quitte la mémoire que vers le CLI.
  */
 
 /** Distinct de `solera_pat_` : les deux familles ne se confondent ni à l'œil ni au code. */
@@ -30,6 +32,9 @@ export class McpSessionTokens {
   /** Par conversation, le secret de chaque portée émise : la clé est la portée sérialisée. */
   private readonly byConversation = new Map<string, Map<string, string>>()
 
+  /** `db` : les jetons survivent au serveur, voir plus haut. */
+  constructor(private readonly db?: Db) {}
+
   /**
    * Le jeton d'une portée, le même tant qu'elle ne change pas.
    *
@@ -45,7 +50,12 @@ export class McpSessionTokens {
     if (known) return known
 
     const secret = `${MCP_SESSION_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-    this.bySecret.set(secret, { id: randomUUID(), conversationId, scope })
+    const grant = { id: randomUUID(), conversationId, scope }
+    this.bySecret.set(secret, grant)
+    this.db
+      ?.insert(mcpSessionTokens)
+      .values({ secretHash: hashSecret(secret), id: grant.id, conversationId, scope: key, attached: true, createdAt: Date.now() })
+      .run()
     if (!issued) {
       issued = new Map()
       this.byConversation.set(conversationId, issued)
@@ -56,7 +66,22 @@ export class McpSessionTokens {
 
   resolve(secret: string): McpSessionGrant | null {
     if (!secret.startsWith(MCP_SESSION_TOKEN_PREFIX)) return null
-    return this.bySecret.get(secret) ?? null
+    const known = this.bySecret.get(secret)
+    if (known || !this.db) return known ?? null
+    // Émis par le serveur précédent, pour un CLI qui lui a survécu.
+    const row = this.db.select().from(mcpSessionTokens).where(eq(mcpSessionTokens.secretHash, hashSecret(secret))).get()
+    if (!row) return null
+    const grant: McpSessionGrant = { id: row.id, conversationId: row.conversationId, scope: JSON.parse(row.scope) as McpSessionScope }
+    this.bySecret.set(secret, grant)
+    if (row.attached) {
+      let issued = this.byConversation.get(row.conversationId)
+      if (!issued) {
+        issued = new Map()
+        this.byConversation.set(row.conversationId, issued)
+      }
+      issued.set(row.scope, secret)
+    }
+    return grant
   }
 
   /** Révoque tout de suite les jetons de la conversation. */
@@ -76,8 +101,43 @@ export class McpSessionTokens {
     const issued = this.byConversation.get(conversationId)
     this.byConversation.delete(conversationId)
     const secrets = [...(issued?.values() ?? [])]
+    // En base, tous ceux de la conversation, y compris ceux d'un serveur précédent que
+    // personne n'a encore présentés à celui-ci.
+    const db = this.db
+    const detached = db
+      ?.select({ secretHash: mcpSessionTokens.secretHash })
+      .from(mcpSessionTokens)
+      .where(and(eq(mcpSessionTokens.conversationId, conversationId), eq(mcpSessionTokens.attached, true)))
+      .all()
+      .map((row) => row.secretHash)
+    if (db && detached && detached.length > 0) {
+      db.update(mcpSessionTokens).set({ attached: false }).where(inArray(mcpSessionTokens.secretHash, detached)).run()
+    }
     return () => {
       for (const secret of secrets) this.bySecret.delete(secret)
+      if (db && detached && detached.length > 0) {
+        db.delete(mcpSessionTokens).where(inArray(mcpSessionTokens.secretHash, detached)).run()
+      }
+      // Ceux d'un serveur précédent que ce process a relus entre-temps.
+      for (const [secret, grant] of this.bySecret) {
+        if (grant.conversationId === conversationId && detached?.includes(hashSecret(secret))) this.bySecret.delete(secret)
+      }
     }
   }
+
+  /**
+   * Au démarrage : efface les jetons des conversations qu'aucun hôte de runner ne porte
+   * plus. Leurs CLI sont morts avec le serveur précédent.
+   */
+  purgeExcept(conversationIds: string[]): void {
+    if (!this.db) return
+    const kept = new Set(conversationIds)
+    const rows = this.db.select({ secretHash: mcpSessionTokens.secretHash, conversationId: mcpSessionTokens.conversationId }).from(mcpSessionTokens).all()
+    const gone = rows.filter((row) => !kept.has(row.conversationId)).map((row) => row.secretHash)
+    if (gone.length > 0) this.db.delete(mcpSessionTokens).where(inArray(mcpSessionTokens.secretHash, gone)).run()
+  }
+}
+
+function hashSecret(secret: string): string {
+  return createHash('sha256').update(secret).digest('hex')
 }

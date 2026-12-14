@@ -1,9 +1,10 @@
+import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { serverLog } from '../logger.js'
 import { processOrigins } from '../services/origins.js'
-import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, not, or, sql } from 'drizzle-orm'
 import {
   conversationHandoffs,
   conversations,
@@ -89,6 +90,8 @@ import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
+import type { RunnerHosts } from '../runner-hosts/registry.js'
+import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
@@ -264,7 +267,7 @@ export class SessionManager {
    * Les jetons qui ouvrent le serveur MCP de Solera aux runners vivants : émis au
    * lancement, révoqués à l'arrêt. La route MCP les lit pour savoir qui lui parle.
    */
-  readonly mcpTokens = new McpSessionTokens()
+  readonly mcpTokens: McpSessionTokens
 
   constructor(
     private readonly db: Db,
@@ -276,6 +279,7 @@ export class SessionManager {
     private readonly codexAccounts: { store: CodexAccountStore; homes: CodexAccountHomes },
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
+    this.mcpTokens = new McpSessionTokens(db)
     const pods = PodEnvironments.inCluster(config.paths, config.server, (projectId) => podUsersOf(db, projectId))
     const accounts = {
       usersOf: (projectId: string) => podUsersOf(db, projectId),
@@ -307,16 +311,22 @@ export class SessionManager {
    * un état mensonger et bloquerait l'envoi de messages.
    */
   recoverInterrupted(): string[] {
+    // Celles qu'un hôte de runner porte peut-être encore (ADR 0006) : leur runner a
+    // survécu au serveur précédent. Elles attendent son retour au lieu d'être marquées
+    // interrompues, le temps du délai de grâce (#640).
+    const reclaimable = this.runnerHosts?.assigned() ?? []
+    const spared = (column: typeof conversations.id | typeof permissionRequests.conversationId) =>
+      reclaimable.length > 0 ? not(inArray(column, reclaimable)) : undefined
     const stale = this.db
       .select({ id: conversations.id })
       .from(conversations)
-      .where(eq(conversations.status, 'running'))
+      .where(and(eq(conversations.status, 'running'), spared(conversations.id)))
       .all()
 
     const awaiting = this.db
       .select({ id: conversations.id })
       .from(conversations)
-      .where(eq(conversations.status, 'awaiting_input'))
+      .where(and(eq(conversations.status, 'awaiting_input'), spared(conversations.id)))
       .all()
 
     // Relevé avant toute écriture : la remise à zéro plus bas efface ce qui permet de
@@ -325,30 +335,14 @@ export class SessionManager {
       this.db
         .select({ id: conversations.id, loops: conversations.loopCount })
         .from(conversations)
-        .where(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)))
+        .where(and(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)), spared(conversations.id)))
         .all()
         .map((row) => [row.id, row.loops > 0]),
     )
 
     for (const row of [...stale, ...awaiting]) {
-      this.log.append(row.id, {
-        type: 'error',
-        code: 'daemon_restarted',
-        // Le web traduit d'après le code ; le message anglais sert aux lecteurs du journal
-        // qui n'ont pas le catalogue (MCP, recherche).
-        message: 'The daemon restarted during this conversation. The agent was interrupted.',
-        recoverable: true,
-      })
-      this.expireOpenPrompts(row.id)
-      this.expireQueuedMessages(row.id)
-      this.closeDetachedWork(row.id, detached.get(row.id) ?? false)
+      this.interruptRecovered(row.id, detached.get(row.id) ?? false)
       detached.delete(row.id)
-      this.log.append(row.id, { type: 'session.ended', reason: 'interrupted' })
-      this.db
-        .update(conversations)
-        .set({ status: 'interrupted' })
-        .where(eq(conversations.id, row.id))
-        .run()
     }
 
     // Le travail de fond survit à la fin de son tour : une conversation au repos peut en
@@ -362,13 +356,13 @@ export class SessionManager {
     // Ces conversations peuvent déjà être idle : leurs formulaires ont pourtant
     // perdu le runner qui savait transmettre la réponse.
     for (const conversationId of this.log.openAsyncQuestionConversationIds()) {
-      this.expireOpenPrompts(conversationId)
+      if (!reclaimable.includes(conversationId)) this.expireOpenPrompts(conversationId)
     }
 
     this.db
       .update(permissionRequests)
       .set({ status: 'expired', decidedAt: Date.now() })
-      .where(eq(permissionRequests.status, 'pending'))
+      .where(and(eq(permissionRequests.status, 'pending'), spared(permissionRequests.conversationId)))
       .run()
 
     // Le pendant en base de la clôture écrite plus haut : la sidebar lit cette ligne,
@@ -376,10 +370,121 @@ export class SessionManager {
     this.db
       .update(conversations)
       .set({ backgroundCount: 0, loopCount: 0 })
-      .where(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)))
+      .where(and(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)), spared(conversations.id)))
       .run()
 
+    // Les jetons MCP des CLI morts avec le serveur précédent ; ceux des runners qui lui
+    // ont survécu restent valables.
+    this.mcpTokens.purgeExcept(reclaimable)
+    for (const conversationId of reclaimable) {
+      // La file vivait dans la mémoire du serveur précédent : ses messages ne partiront pas.
+      this.expireQueuedMessages(conversationId)
+      this.reclaiming.add(conversationId)
+    }
+    if (reclaimable.length > 0) {
+      setTimeout(() => this.abandonReclaims(), this.reclaimGraceMs).unref()
+    }
+
     return [...stale, ...awaiting].map((row) => row.id)
+  }
+
+  /** Le délai laissé aux hôtes de runner pour revenir après un redémarrage (#640). */
+  reclaimGraceMs = 60_000
+
+  /** Les conversations qu'un hôte de runner peut encore réclamer : voir `recoverInterrupted`. */
+  private readonly reclaiming = new Set<string>()
+
+  /**
+   * Une conversation que le serveur précédent a laissée en cours, sans runner pour la
+   * finir : l'erreur dite au journal, ses demandes closes, son statut `interrupted`.
+   */
+  private interruptRecovered(conversationId: string, hadLoops: boolean): void {
+    this.log.append(conversationId, {
+      type: 'error',
+      code: 'daemon_restarted',
+      // Le web traduit d'après le code ; le message anglais sert aux lecteurs du journal
+      // qui n'ont pas le catalogue (MCP, recherche).
+      message: 'The daemon restarted during this conversation. The agent was interrupted.',
+      recoverable: true,
+    })
+    this.expireOpenPrompts(conversationId)
+    this.expireQueuedMessages(conversationId)
+    this.closeDetachedWork(conversationId, hadLoops)
+    this.log.append(conversationId, { type: 'session.ended', reason: 'interrupted' })
+    this.db
+      .update(conversations)
+      .set({ status: 'interrupted' })
+      .where(eq(conversations.id, conversationId))
+      .run()
+  }
+
+  /** Le délai de grâce est passé : ce qu'aucun hôte n'a réclamé est mort avec lui. */
+  private abandonReclaims(): void {
+    for (const conversationId of [...this.reclaiming]) {
+      this.reclaiming.delete(conversationId)
+      this.runnerHosts?.forgetAssignment(conversationId)
+      this.mcpTokens.revoke(conversationId)
+      const row = this.db
+        .select({ status: conversations.status, loops: conversations.loopCount, background: conversations.backgroundCount })
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+        .get()
+      if (!row) continue
+      if (row.status === 'running' || row.status === 'awaiting_input') {
+        this.interruptRecovered(conversationId, row.loops > 0)
+      } else {
+        if (row.loops > 0 || row.background > 0) this.closeDetachedWork(conversationId, row.loops > 0)
+        this.expireOpenPrompts(conversationId)
+      }
+      this.db
+        .update(permissionRequests)
+        .set({ status: 'expired', decidedAt: Date.now() })
+        .where(and(eq(permissionRequests.status, 'pending'), eq(permissionRequests.conversationId, conversationId)))
+        .run()
+      this.db
+        .update(conversations)
+        .set({ backgroundCount: 0, loopCount: 0 })
+        .where(eq(conversations.id, conversationId))
+        .run()
+      this.broadcastStatus(conversationId, row.status === 'running' || row.status === 'awaiting_input' ? 'interrupted' : row.status, false)
+    }
+  }
+
+  /**
+   * Un hôte de runner revenu porte encore le runner de cette conversation : le serveur
+   * le reprend, sans le relancer (#640). Faux si la conversation n'attendait pas de
+   * reprise, ou ne se reconstruit plus (projet déplacé, dossier disparu) : l'hôte
+   * arrêtera alors le runner.
+   */
+  private reclaimRunner(conversationId: string, build: (ctx: RunnerContext, steersImagesByPath: boolean) => AgentRunner): boolean {
+    if (!this.reclaiming.has(conversationId)) return false
+    let conversation: ConversationRow
+    let context: RunnerContext
+    try {
+      conversation = this.loadConversation(conversationId)
+      context = this.buildContext(conversation)
+    } catch (err) {
+      serverLog().warn({ err, conversationId }, 'sessions : reprise d’un runner impossible')
+      return false
+    }
+    this.reclaiming.delete(conversationId)
+    const adapter = this.registry.adapter(conversation.agent)
+    const runner = build(context, adapter.steersImagesByPath ?? false)
+    const managed: ManagedRunner = {
+      runner,
+      environment: context.environment,
+      lastActivity: Date.now(),
+      status: conversation.status,
+      persistedStatus: conversation.status,
+      idleTimer: null,
+      background: conversation.backgroundCount,
+      loops: conversation.loopCount,
+      pendingRestart: null,
+    }
+    this.runners.set(conversationId, managed)
+    this.armIdleTimer(conversationId, managed)
+    this.broadcastStatus(conversationId, conversation.status, true)
+    return true
   }
 
   /**
@@ -709,6 +814,37 @@ export class SessionManager {
    */
   setStorybooks(storybooks: StorybookSupervisor): void {
     this.storybooks = storybooks
+  }
+
+  /**
+   * Les hôtes de runner, quand `runners.host` est vrai : les sessions non confinées de
+   * la machine y tournent, hors du process du serveur (ADR 0006). Null : tous les
+   * runners restent ici.
+   */
+  private runnerHosts: RunnerHosts | null = null
+
+  /** La route où les hôtes de runner se connectent, s'il y en a. */
+  registerRunnerHosts(app: FastifyInstance): void {
+    this.runnerHosts?.register(app)
+  }
+
+  /** Avant `recoverInterrupted`, qui leur laisse réclamer leurs conversations. */
+  setRunnerHosts(hosts: RunnerHosts): void {
+    this.runnerHosts = hosts
+    hosts.reclaim = (conversationId, build) => this.reclaimRunner(conversationId, build)
+  }
+
+  /**
+   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner. Seul
+   * l'hôte non confiné y passe pour l'instant : le confinement (#415), les conteneurs et
+   * les pods (#416) gardent leurs runners dans le serveur.
+   */
+  private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
+    const adapter = this.registry.adapter(conversation.agent)
+    if (this.runnerHosts && context.environment === hostEnvironment) {
+      return this.runnerHosts.createRunner('machine', context, adapter.steersImagesByPath ?? false)
+    }
+    return adapter.createRunner(context)
   }
 
   /** Le design system du projet de la conversation, s'il en a un. */
@@ -1540,8 +1676,8 @@ export class SessionManager {
           .run()
       },
 
-      openPermissionRequest: (toolName, input) => {
-        const id = randomUUID()
+      openPermissionRequest: (toolName, input, requestId) => {
+        const id = requestId ?? randomUUID()
         // Le `seq` prédit est celui du `permission.requested` qui suit : les fragments
         // encore en tampon doivent avoir pris le leur avant qu'on lise `lastSeq`.
         this.log.flush(conversationId)
@@ -1578,7 +1714,9 @@ export class SessionManager {
             decidedBy: decision.decidedBy,
             decidedAt: Date.now(),
           })
-          .where(eq(permissionRequests.id, requestId))
+          // La conversation aussi : l'identifiant peut venir d'un hôte de runner, qui
+          // n'est pas de confiance et ne doit toucher qu'aux demandes de ses sessions.
+          .where(and(eq(permissionRequests.id, requestId), eq(permissionRequests.conversationId, conversationId)))
           .run()
       },
     }
@@ -1788,7 +1926,7 @@ export class SessionManager {
       await context.environment.close().catch(() => undefined)
       throw err
     }
-    const runner = this.registry.adapter(fresh.agent).createRunner({ ...context, binary })
+    const runner = await this.createRunner(fresh, { ...context, binary })
 
     this.runners.set(conversationId, {
       runner,
@@ -2482,16 +2620,16 @@ export class SessionManager {
     let done: boolean
     switch (reply.kind) {
       case 'permission':
-        done = runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
+        done = await runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
         break
       case 'question':
         done = await runner.answerQuestion(requestId, { status: reply.status, answers: reply.answers, decidedBy })
         break
       case 'plan':
-        done = runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
+        done = await runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
         break
       case 'elicitation':
-        done = runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
+        done = await runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
         break
     }
     if (done) this.touch(conversationId)
@@ -2715,8 +2853,23 @@ export class SessionManager {
     this.broadcastStatus(conversationId, managed.status, false)
   }
 
+  /**
+   * À l'arrêt du serveur. Les runners d'un hôte de runner ne sont pas arrêtés : ils
+   * survivent au serveur, et le suivant les reprendra (ADR 0006). Leurs jetons MCP
+   * restent valables pour la même raison.
+   */
   async stopAll(): Promise<void> {
-    await Promise.all([...this.runners.keys()].map((id) => this.stopRunner(id)))
+    const local: string[] = []
+    for (const [conversationId, managed] of this.runners) {
+      if (this.runnerHosts && managed.runner instanceof RemoteRunner) {
+        if (managed.idleTimer) clearTimeout(managed.idleTimer)
+        this.runners.delete(conversationId)
+      } else {
+        local.push(conversationId)
+      }
+    }
+    await Promise.all(local.map((id) => this.stopRunner(id)))
+    this.runnerHosts?.close()
   }
 
   activeCount(): number {

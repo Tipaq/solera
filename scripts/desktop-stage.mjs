@@ -8,8 +8,9 @@
  * Le Node embarqué est celui qui exécute ce script, à la version près. En CI, c'est
  * celui sous lequel l'arbre d'exécution vient d'être installé et vérifié : l'app livre
  * ce couple tel quel. Il est téléchargé depuis nodejs.org et vérifié contre le
- * SHASUMS256 publié à côté, comme le fait install.sh. Sous Windows, l'archive est un
- * .zip, `node.exe` est à sa racine et npm s'y lance par `npm.cmd`.
+ * SHASUMS256 publié à côté, comme le fait install.sh. macOS et Linux seulement : sous
+ * Windows, l'app n'embarque pas de serveur, elle le télécharge dans WSL2
+ * (apps/desktop/src/wsl.ts).
  *
  * Usage : node scripts/desktop-stage.mjs <arbre d'exécution>
  * (l'arbre que `.github/actions/runtime-archive` assemble dans out/solera)
@@ -30,9 +31,8 @@ if (!existsSync(join(runtime, 'server/main.js')) || !existsSync(join(runtime, 'n
   console.error(`arbre d'exécution incomplet : ${runtime} (server/main.js et node_modules/ attendus)`)
   process.exit(1)
 }
-const windows = process.platform === 'win32'
-if (!['darwin', 'linux', 'win32'].includes(process.platform)) {
-  console.error(`plateforme non prise en charge : ${process.platform}`)
+if (!['darwin', 'linux'].includes(process.platform)) {
+  console.error(`plateforme non prise en charge : ${process.platform} (sous Windows, l'app n'embarque pas de serveur)`)
   process.exit(1)
 }
 
@@ -60,8 +60,8 @@ for (const sources of ['node-pty/deps', 'node-pty/third_party', 'better-sqlite3/
 keepOnly(join(modules, 'node-pty/prebuilds', target), (entry) => !entry.endsWith('.pdb'))
 
 const version = process.version
-const name = `node-${version}-${windows ? 'win' : process.platform}-${process.arch}`
-const format = windows ? 'zip' : 'tar.gz'
+const name = `node-${version}-${process.platform}-${process.arch}`
+const format = 'tar.gz'
 const base = `https://nodejs.org/dist/${version}`
 
 const sums = await download(`${base}/SHASUMS256.txt`)
@@ -82,21 +82,15 @@ try {
   writeFileSync(file, archive)
   const node = join(stage, 'node')
   mkdirSync(node)
-  // Le tar de Windows (bsdtar, dans System32) lit les .zip ; celui de Git for Windows, plus
-  // tôt dans le PATH d'un shell bash, ne les lit pas.
-  const tar = windows ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
-  execFileSync(tar, [windows ? '-xf' : '-xzf', file, '-C', node, '--strip-components=1'])
+  execFileSync('tar', ['-xzf', file, '-C', node, '--strip-components=1'])
 
   // Ni en-têtes C, ni pages de manuel, ni corepack : l'app lance Node et npm, rien d'autre.
-  const extras = windows
-    ? ['corepack', 'corepack.cmd', 'node_modules/corepack', 'install_tools.bat', 'nodevars.bat', 'CHANGELOG.md', 'README.md']
-    : ['include', 'share', 'lib/node_modules/corepack', 'bin/corepack', 'CHANGELOG.md', 'README.md']
-  for (const entry of extras) {
+  for (const entry of ['include', 'share', 'lib/node_modules/corepack', 'bin/corepack', 'CHANGELOG.md', 'README.md']) {
     rmSync(join(node, entry), { recursive: true, force: true })
   }
   // npm et npx sont des liens symboliques dans l'archive : des lanceurs à la place, qui
-  // survivent à l'empaquetage. Sous Windows, ce sont déjà des fichiers (`npm.cmd`).
-  for (const [command, script] of windows ? [] : [
+  // survivent à l'empaquetage.
+  for (const [command, script] of [
     ['npm', 'npm-cli.js'],
     ['npx', 'npx-cli.js'],
   ]) {
@@ -111,13 +105,12 @@ try {
 
   // Le contrôle qui compte, après l'élagage : sous le Node embarqué, la base s'ouvre et un
   // terminal démarre, comme le vérifie l'archive de la release.
-  const shell = windows ? '["cmd.exe", ["/d", "/c", "exit 3"]]' : '["/bin/sh", ["-c", "exit 3"]]'
   execFileSync(
-    join(node, windows ? 'node.exe' : 'bin/node'),
+    join(node, 'bin/node'),
     [
       '-e',
       `require("better-sqlite3")(":memory:").prepare("select 1").get()
-       const [file, args] = ${shell}
+       const [file, args] = ["/bin/sh", ["-c", "exit 3"]]
        const shell = require("node-pty").spawn(file, args, {})
        shell.onExit(({ exitCode }) => process.exit(exitCode === 3 ? 0 : 1))
        setTimeout(() => process.exit(2), 10000).unref()`,

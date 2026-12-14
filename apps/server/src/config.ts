@@ -212,6 +212,24 @@ const configSchema = z.object({
       path: z.string().default(''),
     })
     .default({}),
+  runners: z
+    .object({
+      /**
+       * Fait tourner les sessions de l'hôte non confinées dans un hôte de runner, hors du
+       * process du serveur (ADR 0006) : elles survivent alors à ses redémarrages.
+       *
+       * Faux par défaut le temps de l'essayer sur de vraies sessions : un hôte de runner
+       * coûte environ 80 Mo et change la façon dont les agents meurent. Sous systemd,
+       * l'hôte prend son propre scope pour survivre au service (`runner-hosts/launcher.ts`).
+       */
+      host: z.boolean().default(false),
+      /**
+       * Heures sans serveur, et sans tour en cours, au bout desquelles un hôte de runner
+       * s'arrête seul.
+       */
+      orphanHours: z.number().positive().default(24),
+    })
+    .default({}),
   skills: z
     .object({
       /**
@@ -280,6 +298,8 @@ export interface Paths {
    */
   threads: string
   logs: string
+  /** Les hôtes de runner : leur log et leur spool, voir `runner-hosts/`. */
+  runnerHosts: string
   /** Bibliothèque de skills, voir `skill-library/layout.ts`. */
   skillLibrary: string
   /** Mémoire des agents, un dossier par projet, voir `memory/store.ts`. */
@@ -358,6 +378,7 @@ export function dataPaths(data: string): Omit<Paths, 'skillSourcesCache' | 'webR
     worktrees: join(data, 'worktrees'),
     threads: join(data, 'threads'),
     logs: join(data, 'logs'),
+    runnerHosts: join(data, 'runner-hosts'),
     skillLibrary: join(data, 'skill-library'),
     memory: join(data, 'memory'),
     codexAccounts: join(data, 'codex-accounts'),
