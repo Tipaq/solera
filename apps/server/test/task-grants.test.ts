@@ -25,6 +25,7 @@ import {
   type TaskGrantRule,
 } from '@solera/protocol'
 import { PendingInteractions } from '../src/agents/interactions.js'
+import { describePermission } from '../src/agents/opencode/tools.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
 import type { PermissionDecision, RunnerContext } from '../src/agents/types.js'
 import type { AttachmentStore } from '../src/attachments/store.js'
@@ -53,6 +54,14 @@ test('un accord est étroit : la commande, le chemin ou l’URL exacte, jamais t
   assert.equal(taskGrantFor('Bash', {}), null)
   assert.equal(taskGrantFor('Bash', { command: '   ' }), null)
   assert.equal(taskGrantFor('Edit', { reason: 'hors du dossier', grantRoot: '/' }), null)
+  // Un outil inconnu, ou mal nommé par l'adaptateur, exige une cible : liste blanche.
+  assert.equal(taskGrantFor('doom_loop', { patterns: ['*'] }), null)
+  assert.equal(taskGrantFor('SomeNewWriter', { content: 'x' }), null)
+  assert.deepEqual(taskGrantFor('github/list_prs', {}), { toolName: 'github/list_prs', match: null })
+  assert.deepEqual(taskGrantFor('Grep', { pattern: 'TODO' }), { toolName: 'Grep', match: null })
+  // Un patch sur plusieurs fichiers n'a pas de cible exacte.
+  assert.equal(taskGrantFor('Edit', { file_path: '/repo/a.ts', patterns: ['/repo/a.ts', '/repo/b.ts'] }), null)
+  assert.deepEqual(taskGrantFor('Edit', { file_path: '/repo/a.ts', patterns: ['/repo/a.ts'] }), { toolName: 'Edit', match: '/repo/a.ts' })
   // Un élargissement du sandbox, ou une sortie de plan, jamais.
   assert.equal(taskGrantFor('Permissions', { permissions: { network: { enabled: true } } }), null)
   assert.equal(taskGrantFor('ExitPlanMode', { plan: 'x' }), null)
@@ -157,10 +166,12 @@ async function harness(t: TestContext) {
   }
 
   const replies: { conversationId: string; scope: string; decision: string }[] = []
+  let replyWorks = true
   const sessions = {
     statusBus: new EventEmitter(),
     hasPendingPermission: () => true,
     reply: async (conversationId: string, _requestId: string, reply: { scope: string; decision: string }) => {
+      if (!replyWorks) return false
       replies.push({ conversationId, scope: reply.scope, decision: reply.decision })
       return true
     },
@@ -177,12 +188,12 @@ async function harness(t: TestContext) {
   registerScheduleRoutes(app, ctx as never, sessions, {} as AgentRegistry, {} as TaskScheduler)
   t.after(() => app.close())
 
-  const decide = async (conversationId: string, requestId: string, scope: string, user = 'owner') => {
+  const decide = async (conversationId: string, requestId: string, scope: string, user = 'owner', decision = 'allowed') => {
     as = user
     const response = await app.inject({
       method: 'POST',
       url: `/api/conversations/${conversationId}/permissions/${requestId}`,
-      payload: { decision: 'allowed', scope },
+      payload: { decision, scope },
     })
     return { status: response.statusCode, code: (response.json() as { error?: { code: string } }).error?.code }
   }
@@ -191,7 +202,7 @@ async function harness(t: TestContext) {
     return (await app.inject({ method: 'DELETE', url: `/api/schedules/${task.id}/grants/${grantId}` })).statusCode
   }
   const grants = () => tasksToDto(db, [task])[0]!.grants
-  return { db, task, ask, decide, revoke, grants, replies }
+  return { db, task, ask, decide, revoke, grants, replies, breakReplies: () => { replyWorks = false } }
 }
 
 test('« toujours pour cette tâche » garde l’accord sur la tâche et le rejoue aux tirs suivants', async (t) => {
@@ -228,6 +239,9 @@ test('un accord durable est refusé hors d’un tir, pour un appel trop large, o
   // `other` voit le projet partagé et répond dans son fil, mais la tâche est à `owner`.
   assert.equal((await decide('theirs', ask('theirs', 'Bash', { command: 'ls' }), 'task', 'other')).code, 'schedule_write_forbidden')
 
+  // Un refus ne se garde pas : il deviendrait un accord rejoué à chaque tir.
+  assert.equal((await decide('run-1', ask('run-1', 'Bash', { command: 'ls' }), 'task', 'owner', 'denied')).code, 'task_grant_denied')
+
   assert.deepEqual(grants(), [])
   assert.deepEqual(replies, [], 'rien n’est accordé quand l’accord est refusé')
 })
@@ -252,4 +266,21 @@ test('un accord se révoque sur la page de la tâche, par qui peut la modifier',
   assert.deepEqual(grants(), [])
   assert.deepEqual(grantsForConversation(db, 'run-2'), [])
   assert.equal(await revoke(grant!.id), 404)
+})
+
+test('un accord n’est pas gardé quand la session s’est arrêtée avant la réponse', async (t) => {
+  const { ask, decide, grants, breakReplies } = await harness(t)
+  await decide('run-1', ask('run-1', 'Bash', { command: 'pnpm test' }), 'task')
+  breakReplies()
+  assert.equal((await decide('run-2', ask('run-2', 'Bash', { command: 'pnpm lint' }), 'task')).code, 'permission_expired')
+  // Celui qui y était déjà reste, même si sa nouvelle demande expire.
+  assert.equal((await decide('run-2', ask('run-2', 'Bash', { command: 'pnpm test' }), 'task')).code, 'permission_expired')
+  assert.deepEqual(grants().map((grant) => grant.match), ['pnpm test'])
+})
+
+test('opencode : un apply_patch sur plusieurs fichiers ne s’accorde pas pour le premier seul', () => {
+  const several = describePermission('edit', ['/projet/a.ts', '/projet/b.ts'], { filepath: '/projet/a.ts' }, '/projet')
+  assert.equal(taskGrantFor(several.toolName, several.input), null)
+  const one = describePermission('edit', ['/projet/a.ts'], { filepath: '/projet/a.ts' }, '/projet')
+  assert.notEqual(taskGrantFor(one.toolName, one.input), null)
 })

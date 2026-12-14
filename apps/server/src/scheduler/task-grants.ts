@@ -61,7 +61,7 @@ export function taskOfConversation(db: Db, conversationId: string): string | nul
 export function rememberTaskGrant(
   db: Db,
   input: { taskId: string; conversationId: string; requestId: string; userId: string },
-): TaskGrantDto {
+): TaskGrantDto & { created: boolean } {
   const request = db
     .select({ toolName: permissionRequests.toolName, input: permissionRequests.input })
     .from(permissionRequests)
@@ -74,7 +74,7 @@ export function rememberTaskGrant(
 
   const existing = grantsByTask(db, [input.taskId]).get(input.taskId) ?? []
   const known = existing.find((grant) => grant.toolName === rule.toolName && grant.match === rule.match)
-  if (known) return known
+  if (known) return { ...known, created: false }
   if (existing.length >= MAX_TASK_GRANTS) {
     throw conflict('task_grants_full', 'This task already keeps {max} grants: revoke some on its page first.', { max: MAX_TASK_GRANTS })
   }
@@ -90,7 +90,7 @@ export function rememberTaskGrant(
   }
   db.insert(scheduledTaskGrants).values(row).run()
   const { taskId: _taskId, ...dto } = row
-  return dto
+  return { ...dto, created: true }
 }
 
 /** Retire un accord ; faux s'il n'était pas, ou plus, à cette tâche. */

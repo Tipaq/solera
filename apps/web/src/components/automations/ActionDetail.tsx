@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router-dom'
-import type { ProjectActionDto } from '@solera/protocol'
+import type { ProjectActionDto, ScheduledTaskDto } from '@solera/protocol'
 import { Banner, Button, EmptyLine, IconButton, Menu, MenuItem, RunStrip, TerminalOutput, cx } from '@solera/ui'
 import type { EditorSeed } from '../../lib/action-editor'
 import { useActionRuns, useRunAction } from '../../lib/actions'
@@ -104,7 +104,6 @@ export function ActionDetail({
   const timeZone = useServerTimeZone()
   const mutations = useAutomationMutations(projectId)
   const run = useRunAction()
-  const revokeGrant = useRevokeTaskGrant()
   const served = useServedIndex(projectId)
   const nameOf = useTargetName()
   const launchHere = useLaunchHere(served.trees, conversationId)
@@ -315,15 +314,7 @@ export function ActionDetail({
         {/* Les « Toujours pour cette tâche » de ses tirs, révocables ici (#689). */}
         {item.source.kind === 'task' ? (
           <ActionBlock title={t('actionDetail.block.grants')}>
-            <TaskGrantList
-              grants={item.source.task.grants}
-              timeZone={timeZone}
-              revoking={revokeGrant.isPending ? (revokeGrant.variables?.grantId ?? null) : null}
-              onRevoke={(grant) => {
-                const task = (item.source as { kind: 'task'; task: { id: string } }).task
-                act(() => revokeGrant.mutateAsync({ taskId: task.id, grantId: grant.id }))
-              }}
-            />
+            <TaskGrants task={item.source.task} timeZone={timeZone} act={act} />
           </ActionBlock>
         ) : null}
 
@@ -742,5 +733,18 @@ function OriginLine({ item, projectId, timeZone }: { item: Automation; projectId
       {t('actionDetail.origin.you')}
       {date}
     </p>
+  )
+}
+
+/** Les accords de la tâche et leur révocation, qui passe par `act` : l'erreur s'affiche en tête. */
+function TaskGrants({ task, timeZone, act }: { task: ScheduledTaskDto; timeZone: string; act: (gesture: () => Promise<unknown>) => void }) {
+  const revoke = useRevokeTaskGrant()
+  return (
+    <TaskGrantList
+      grants={task.grants}
+      timeZone={timeZone}
+      revoking={revoke.isPending ? (revoke.variables?.grantId ?? null) : null}
+      onRevoke={(grant) => act(() => revoke.mutateAsync({ taskId: task.id, grantId: grant.id }))}
+    />
   )
 }
