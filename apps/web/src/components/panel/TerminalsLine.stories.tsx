@@ -27,6 +27,7 @@ const shell = (id: string, fields: Partial<TerminalDto> = {}): TerminalDto => ({
   trial: false,
   exitCode: null,
   finishedAt: null,
+  runsAs: null,
   ...fields,
 })
 

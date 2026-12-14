@@ -8,7 +8,7 @@ import type { ComposeService, DevcontainerCompose } from './compose.js'
 export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by'
 export const INSTANCE_LABEL = 'solera.dev/instance'
 export const PROJECT_LABEL = 'solera.dev/project'
-/** Le pod éphémère d'une session ou d'un terminal confiné (#312), et son identifiant. */
+/** Le pod éphémère d'une session confinée (#312), et son identifiant. */
 export const CONFINED_LABEL = 'solera.dev/confined'
 
 /** Le conteneur du pod, celui où tout se lance. */

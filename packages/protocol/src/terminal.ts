@@ -47,7 +47,16 @@ export interface TerminalDto {
    * et pour une entrée interrompue, dont la fin n'a pas été vue.
    */
   finishedAt: number | null
+  /**
+   * Qui il sert, quand la session ou le projet est confiné (D11) : `user`, un terminal
+   * ou une commande lancés par l'utilisateur, qui tournent en son nom hors du bac à
+   * sable ; `agent`, une commande lancée par l'agent dans son bac à sable, par des
+   * pipes, sans saisie. Null hors confinement : rien à signaler.
+   */
+  runsAs: TerminalRunsAs | null
 }
+
+export type TerminalRunsAs = 'user' | 'agent'
 
 export const renameTerminalBodySchema = z.object({ title: z.string().min(1).max(60) })
 

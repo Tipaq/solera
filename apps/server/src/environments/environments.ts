@@ -16,7 +16,6 @@ import {
 import { ConfinedEnvironment } from './confined/confined.js'
 import { nativeConfinement, type NativeConfinement } from './confined/native.js'
 import type { ConfinementScope } from './confined/plan.js'
-import { terminalScope } from './confined/scope.js'
 import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { ALL_ENGINE_MODULES, confinementRefusal, currentOs, type Engine, type EngineId, type PlatformFacts, type Refusal, type ResolverOs } from './engines.js'
@@ -223,15 +222,15 @@ export class Environments {
    * Le fournisseur d'un environnement. Lève si ce serveur ne sait pas y lancer.
    * L'hôte confiné par bwrap ou Seatbelt demande d'avoir passé `assertNativeConfinement`.
    *
-   * Un environnement confiné demande sa portée (`scope`) : ce que la session ou le
-   * terminal doit voir de l'hôte. Son fournisseur est à lui seul, et le propriétaire le
-   * ferme à sa fin : c'est ce qui tue ses processus et efface son home privé.
+   * Un environnement confiné demande sa portée (`scope`) : ce que la session doit voir
+   * de l'hôte. Son fournisseur est à elle seule, et elle le ferme à sa fin : c'est ce
+   * qui tue ses processus et efface son home privé.
    */
   provider(
     environment: ExecutionEnvironment,
     scope?: ConfinementScope,
     projectId?: string | null,
-    /** Le CLI qu'un pod confiné apporte à son ouverture (#312) ; absent pour un terminal. */
+    /** Le CLI qu'un pod confiné apporte à son ouverture (#312). */
     agent?: ContainerNeed['agent'],
   ): EnvironmentProvider {
     return this.launch(environment, scope, projectId, agent).provider
@@ -320,22 +319,15 @@ export class Environments {
   }
 
   /**
-   * Où ouvrir un terminal : dans l'environnement de la session qui l'ouvre, et hors
-   * session dans celui du projet. Confiné, il n'écrit que dans son dossier, et le
-   * gestionnaire de terminaux ferme son fournisseur quand il se termine. Dans un dev
-   * container confiné, il a son propre conteneur, démarré ici.
+   * Où ouvrir le terminal de l'utilisateur, ou y jouer la commande qu'il lance : dans la
+   * chaîne d'outils de la session qui l'ouvre, et hors session dans celle du projet,
+   * jamais confiné (D11). Le dev container du projet démarre au premier terminal qui en
+   * a besoin. Le fournisseur n'est pas à lui : rien à fermer à sa fin.
    */
-  async forTerminal(projectId: string, conversationId: string | null, cwd: string): Promise<EnvironmentProvider> {
+  async userTerminal(projectId: string, conversationId: string | null, cwd: string): Promise<EnvironmentProvider> {
     const environment = this.terminalEnvironment(projectId, conversationId)
-    await this.assertNativeConfinement(environment, projectId)
-    const provider = this.provider(environment, isConfined(environment) ? terminalScope(cwd) : undefined, projectId)
-    try {
-      await provider.open?.()
-    } catch (err) {
-      await provider.close().catch(() => undefined)
-      throw unavailable(environment, err)
-    }
-    return provider
+    await this.prepare(environment, projectId, { cwd })
+    return this.provider(environment, undefined, projectId)
   }
 
   /**
@@ -363,9 +355,15 @@ export class Environments {
     )
   }
 
-  /** L'environnement d'un terminal, à préparer avant `forTerminal`. */
+  /** L'environnement du terminal de l'utilisateur : la chaîne d'outils de la session, sans confinement (D11). */
   terminalEnvironment(projectId: string, conversationId: string | null): ExecutionEnvironment {
-    return conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+    const { toolchain } = conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId)
+    return { toolchain, profile: 'open' }
+  }
+
+  /** La session, ou hors session le projet, est-elle confinée ? Son terminal le dit (D11). */
+  confinedPlace(projectId: string, conversationId: string | null): boolean {
+    return isConfined(conversationId ? this.ofConversation(conversationId) : this.ofProject(projectId))
   }
 
   /** La mémoire du pod réglée dans le projet (#310) ; null : le défaut du chart. */

@@ -59,8 +59,8 @@ export interface ScannedEnvironment {
   containerIds: string[]
   /** Les processus d'un bac à sable sur l'hôte : sa consommation se lit dans le scan des processus. */
   pids: number[]
-  /** La session ou le terminal dont un bac à sable est le seul : l'arrêter, c'est l'arrêter. */
-  owner: { conversationId: string } | { terminalId: string } | null
+  /** La session dont un bac à sable est le seul : l'arrêter, c'est l'arrêter. */
+  owner: { conversationId: string } | null
 }
 
 /** Ce que l'inventaire lit du reste du serveur. */
@@ -241,7 +241,7 @@ export function sandboxUsage(
 /**
  * Les environnements d'exécution que Solera fait tourner : les dev containers des
  * projets, que Docker tient hors de l'arbre de processus de Solera, et les bacs à sable
- * des sessions et des terminaux confinés, qui y sont.
+ * des sessions confinées, qui y sont.
  */
 export class EnvironmentInventory {
   private cached: { at: number; entries: ScannedEnvironment[] } | null = null
@@ -431,7 +431,7 @@ export class EnvironmentInventory {
   }
 
   /**
-   * Le conteneur à elle de chaque session ou terminal confiné dans un dev container
+   * Le conteneur à elle de chaque session confinée dans un dev container
    * (#145), avec la copie de ses services docker-compose : un bac à sable que Docker
    * fait tourner, mesuré comme un dev container.
    */
@@ -441,23 +441,7 @@ export class EnvironmentInventory {
     terminals: ReturnType<EnvironmentSources['terminals']['live']>,
     running: { entry: ScannedEnvironment; id: string }[],
   ): ScannedEnvironment[] {
-    const owners = [
-      ...sessions.map((session) => ({
-        environment: session.environment,
-        id: environmentServiceId({ kind: 'sandbox', conversationId: session.conversationId }),
-        conversationIds: [session.conversationId],
-        terminals: [] as ServiceEnvironmentTerminal[],
-        owner: { conversationId: session.conversationId } as ScannedEnvironment['owner'],
-      })),
-      ...terminals.map((terminal) => ({
-        environment: terminal.environment,
-        id: environmentServiceId({ kind: 'sandbox', terminalId: terminal.id }),
-        conversationIds: [] as string[],
-        terminals: [{ id: terminal.id, title: terminal.title, pid: terminal.pid }],
-        owner: { terminalId: terminal.id } as ScannedEnvironment['owner'],
-      })),
-    ]
-    return owners.flatMap(({ environment, ...owner }) => {
+    return sessionSandboxes(sessions, terminals).flatMap(({ environment, ...owner }) => {
       if (!(environment instanceof EphemeralContainer)) return []
       const main = listed.find((container) => environment.containerId?.startsWith(container.id)) ?? null
       const companions = environment.composeCopy
@@ -551,26 +535,12 @@ export class EnvironmentInventory {
     }))
   }
 
-  /** Un bac à sable par session et par terminal confinés : chacun a le sien. */
+  /** Un bac à sable par session confinée, avec les commandes que son agent y a lancées. */
   private async sandboxes(): Promise<ScannedEnvironment[]> {
-    const owners = [
-      ...this.sources.sessions.liveEnvironments().map((session) => ({
-        id: environmentServiceId({ kind: 'sandbox', conversationId: session.conversationId }),
-        environment: session.environment,
-        projectId: this.sources.projectOf(session.conversationId),
-        conversationIds: [session.conversationId],
-        terminals: [] as ServiceEnvironmentTerminal[],
-        owner: { conversationId: session.conversationId },
-      })),
-      ...this.sources.terminals.live().map((terminal) => ({
-        id: environmentServiceId({ kind: 'sandbox', terminalId: terminal.id }),
-        environment: terminal.environment,
-        projectId: terminal.projectId,
-        conversationIds: [] as string[],
-        terminals: [{ id: terminal.id, title: terminal.title, pid: terminal.pid }],
-        owner: { terminalId: terminal.id },
-      })),
-    ]
+    const owners = sessionSandboxes(this.sources.sessions.liveEnvironments(), this.sources.terminals.live()).map((owner) => ({
+      ...owner,
+      projectId: this.sources.projectOf(owner.conversationIds[0]!),
+    }))
     const pods = this.sources.pods
     // Les pods confinés, lus une fois : leur copie des services docker-compose (#380).
     const listed = pods && owners.some((owner) => owner.environment instanceof EphemeralPod) ? pods.list().catch(() => []) : Promise.resolve([])
@@ -644,6 +614,25 @@ export class EnvironmentInventory {
     for (const [path, size] of this.dirSizes) if (Date.now() - size.at > DISK_EVERY_MS * 10) this.dirSizes.delete(path)
     return bytes
   }
+}
+
+/**
+ * Le bac à sable de chaque session qui tourne, et les terminaux qui y tournent : les
+ * commandes que son agent a lancées (D11). Un terminal n'a jamais le sien.
+ */
+function sessionSandboxes(
+  sessions: ReturnType<EnvironmentSources['sessions']['liveEnvironments']>,
+  terminals: ReturnType<EnvironmentSources['terminals']['live']>,
+) {
+  return sessions.map((session) => ({
+    environment: session.environment,
+    id: environmentServiceId({ kind: 'sandbox', conversationId: session.conversationId }),
+    conversationIds: [session.conversationId],
+    terminals: terminals
+      .filter((terminal) => terminal.environment === session.environment)
+      .map((terminal): ServiceEnvironmentTerminal => ({ id: terminal.id, title: terminal.title, pid: terminal.pid })),
+    owner: { conversationId: session.conversationId } as ScannedEnvironment['owner'],
+  }))
 }
 
 /** La taille d'un arbre de fichiers, sans suivre les liens. */

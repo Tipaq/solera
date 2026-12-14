@@ -3,7 +3,7 @@ import { gitMounts } from './git.js'
 import { hostToolchain, isWithin, outermost, realPathOf, type HostToolchain } from './paths.js'
 
 /**
- * Ce qu'une session ou un terminal confiné doit voir de l'hôte, au-delà de la chaîne
+ * Ce qu'une session confinée doit voir de l'hôte, au-delà de la chaîne
  * d'outils : ce que l'appelant sait et que le fournisseur ne peut pas deviner.
  */
 export interface ConfinementScope {

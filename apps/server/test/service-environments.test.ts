@@ -138,7 +138,9 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   const entries = await inventory.scan()
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   // Le projet sans conteneur ni échec n'a pas de ligne ; l'hôte non confiné non plus.
-  assert.deepEqual([...byId.keys()].sort(), ['devcontainer:p1', 'sandbox:session:c1', 'sandbox:terminal:t1'])
+  // Le terminal qui tourne dans le bac à sable de la session (la commande de son agent,
+  // D11) est rangé sous elle, sans ligne à lui.
+  assert.deepEqual([...byId.keys()].sort(), ['devcontainer:p1', 'sandbox:session:c1'])
   assert.deepEqual(
     { state: byId.get('devcontainer:p1')?.state, error: byId.get('devcontainer:p1')?.error },
     { state: 'failed', error: 'docker absent' },
@@ -147,5 +149,5 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   assert.equal(session.engine, 'bwrap')
   assert.equal(session.projectId, 'p1')
   assert.deepEqual(session.owner, { conversationId: 'c1' })
-  assert.deepEqual(byId.get('sandbox:terminal:t1')?.terminals, [{ id: 't1', title: 'shell', pid: 42 }])
+  assert.deepEqual(session.terminals, [{ id: 't1', title: 'shell', pid: 42 }])
 })

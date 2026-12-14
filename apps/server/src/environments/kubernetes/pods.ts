@@ -284,20 +284,20 @@ export class PodEnvironments implements ProjectContainers {
     return this.settings.hostImage !== null
   }
 
-  /** Avant une session ou un terminal confiné sur l'hôte : refuse un agent que les pods ne portent pas. */
+  /** Avant une session confinée sur l'hôte : refuse un agent que les pods ne portent pas. */
   prepareHostConfined(need: ContainerNeed): void {
     refuseOtherAgents(need)
   }
 
   /**
-   * Le pod d'une session ou d'un terminal confiné dans le dev container (#312), à
+   * Le pod d'une session confinée dans le dev container (#312), à
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
   ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
     return this.confinedPod(DEVCONTAINER_WORKSPACE_ENVIRONMENT, project, scope, agent)
   }
 
-  /** Le pod d'une session ou d'un terminal confiné sur l'hôte (#312), sur l'image de Solera. */
+  /** Le pod d'une session confinée sur l'hôte (#312), sur l'image de Solera. */
   hostConfined(project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
     return this.confinedPod(MACHINE_WORKSPACE_ENVIRONMENT, project, scope, agent)
   }
@@ -1048,7 +1048,7 @@ export function mountedHomes(pod: PodObject): Set<string> {
   return homes
 }
 
-/** Le pod d'une session ou d'un terminal confiné (#312), pas celui d'un projet. */
+/** Le pod d'une session confinée (#312), pas celui d'un projet. */
 export function isConfinedPod(pod: PodObject): boolean {
   return pod.metadata.labels?.[CONFINED_LABEL] !== undefined
 }
