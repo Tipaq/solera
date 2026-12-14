@@ -271,6 +271,15 @@ test('un runner lancé dans l’hôte écrit dans le contexte du serveur, dans l
   assert.equal(await runner.suggestedTitle(), 'Titre')
 })
 
+test('les transcripts du serveur arrivent au runner de l’hôte, vus de son environnement', async (t) => {
+  const h = await harness(t)
+  const { ctx } = serverContext('conv-1')
+  const runner = await h.hosts.createRunner('machine', { ...ctx, transcripts: { configDir: '/data/claude-home', searchById: true } }, false)
+  await runner.start()
+  // Et non le `~/.claude` du process de l'hôte : dans un conteneur, ce n'est pas celui de la session (#653).
+  assert.deepEqual(h.runners[0]?.ctx.transcripts, { configDir: '/data/claude-home', searchById: true })
+})
+
 test('le contexte des sessions citées est calculé par le serveur et arrive avec le message', async (t) => {
   const h = await harness(t)
   const { ctx } = serverContext('conv-1')
@@ -556,6 +565,82 @@ test('un serveur redémarré reprend le runner que l’hôte a gardé, et reçoi
   await (reclaimed as AgentRunner).send('repris', [], [], [])
   assert.deepEqual(runners[0]?.sent, ['repris'])
   assert.equal(runners.length, 2, 'le runner n’a pas été relancé, seul conv-2 s’est ajouté')
+})
+
+test('un hôte de conteneur, sans pid sur la machine, est attendu après un redémarrage s’il vit encore (#653)', async (t) => {
+  const { db, close } = await database()
+  const hostsStarted: RunnerHost[] = []
+  let url = ''
+  const launch = (_key: string, boot: RunnerHostBoot) => {
+    const host = new RunnerHost({
+      url: boot.url,
+      token: boot.token,
+      version: 'test',
+      environment: hostEnvironment,
+      createRunner: (_kind, ctx) => new FakeRunner(ctx),
+      spool: new MemorySpool(),
+      retry: { initialMs: 20, maxMs: 50 },
+    })
+    hostsStarted.push(host)
+    host.connect()
+    // Lancé dans un conteneur : son pid n'est pas sur cette machine.
+    return undefined
+  }
+  const probed: string[] = []
+  const serve = async (port: number) => {
+    const app = Fastify()
+    await app.register(websocket)
+    const hosts = new RunnerHosts({
+      db,
+      journal: { flush: () => undefined },
+      connectUrl: () => url,
+      launch,
+      alive: async (key) => {
+        probed.push(key)
+        return true
+      },
+      spoolDir: '/unused',
+      orphanMs: 60_000,
+      connectTimeoutMs: 2_000,
+    })
+    hosts.register(app)
+    await app.listen({ port, host: '127.0.0.1' })
+    return { app, hosts }
+  }
+  t.after(async () => {
+    for (const host of hostsStarted) await host.close()
+    await close()
+  })
+
+  const first = await serve(0)
+  const address = first.app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no address')
+  url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
+  await (await first.hosts.createRunner('container:c1', serverContext('conv-1').ctx, false)).start()
+  assert.deepEqual(probed, [], 'rien à sonder au premier lancement')
+  first.hosts.close()
+  await first.app.close()
+  const host = hostsStarted[0] as RunnerHost
+  await until(() => !host.connected, 'serveur parti')
+
+  const second = await serve(address.port)
+  t.after(async () => {
+    second.hosts.close()
+    await second.app.close()
+  })
+  second.hosts.reclaim = (_conversationId, build) => {
+    build(serverContext('conv-1').ctx, false)
+    return true
+  }
+  // Deux demandes ensemble pendant la sonde : un seul hôte attendu, aucun relancé.
+  const [a, b] = await Promise.all([
+    second.hosts.createRunner('container:c1', serverContext('a').ctx, false),
+    second.hosts.createRunner('container:c1', serverContext('b').ctx, false),
+  ])
+  await a.start()
+  await b.start()
+  assert.equal(hostsStarted.length, 1, 'l’hôte du conteneur est repris, pas remplacé')
+  assert.ok(probed.includes('container:c1'))
 })
 
 test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', async (t) => {

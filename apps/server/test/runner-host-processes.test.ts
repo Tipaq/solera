@@ -26,7 +26,7 @@ import { RunnerHosts, type HostProcessRelay } from '../src/runner-hosts/registry
 /** Un environnement relayé dont les chemins sont ceux du test. */
 class TestEnvironment extends RelayedEnvironment {
   constructor(relay: HostProcessRelay) {
-    super(DEVCONTAINER_ENVIRONMENT, relay)
+    super(DEVCONTAINER_ENVIRONMENT, relay, 'pod:test')
   }
   resolveBinary(): string | null {
     return null

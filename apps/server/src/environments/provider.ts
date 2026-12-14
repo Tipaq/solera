@@ -21,6 +21,12 @@ import type { Process, PtyProcess } from './process.js'
  */
 export interface EnvironmentProvider {
   readonly environment: ExecutionEnvironment
+  /**
+   * La clé de l'hôte de runner qui porte ses processus (#637) : les runners de ses
+   * sessions y tournent aussi. Absent : ils tournent dans le serveur, ou dans l'hôte de
+   * la machine.
+   */
+  readonly runnerHost?: string
   /** Un processus aux trois flux branchés : le CLI d'un agent, une commande de connexion. */
   spawn(request: SpawnRequest): Process
   /** Un processus dans un pseudo-terminal : un shell, une action de projet, une connexion interactive. */

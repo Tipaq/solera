@@ -2,6 +2,7 @@ import { hostEnvironment } from '../environments/host.js'
 import { CURRENT_VERSION } from '../update/version.js'
 import type { RunnerHostBoot } from '../runner-hosts/launcher.js'
 import { RunnerHost } from './host.js'
+import { InsideEnvironment } from './inside.js'
 import { preferBundledPty } from './pty.js'
 import { createRunner } from './runners.js'
 import { openSpool } from './spool.js'
@@ -26,7 +27,8 @@ const host = new RunnerHost({
   url: boot.url,
   token: boot.token,
   version: CURRENT_VERSION,
-  environment: hostEnvironment,
+  // Dans un pod ou un conteneur, l'environnement que ses runners lisent (#653).
+  environment: boot.environment ? new InsideEnvironment(boot.environment) : hostEnvironment,
   createRunner,
   spool,
   log: write,

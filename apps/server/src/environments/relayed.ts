@@ -27,6 +27,7 @@ export abstract class RelayedEnvironment implements EnvironmentProvider {
   constructor(
     readonly environment: ExecutionEnvironment,
     protected readonly relay: HostProcessRelay,
+    readonly runnerHost: string,
     /** L'environnement du serveur, dont rien ne traverse : seulement ce que Solera y ajoute. */
     protected readonly serverEnv: NodeJS.ProcessEnv = process.env,
   ) {}

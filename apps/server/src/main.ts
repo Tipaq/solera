@@ -65,6 +65,7 @@ import { leaveTheHost } from './environments/kubernetes/leave-host.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
 import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
+import { ContainerRunnerHosts } from './environments/devcontainer/hosted.js'
 import { soleraUrlForAgents } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
@@ -118,20 +119,28 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
-  // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
-  if (config.runners.host) {
-    sessions.setRunnerHosts(new RunnerHosts({
-      db,
-      journal: log,
-      // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal.
-      // Ceux des pods et des conteneurs passeront par `agentUrl`, le port des agents (#716).
-      connectUrl: () => runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
-      launch: detachedLauncher(config.paths.runnerHosts),
-      spoolDir: join(config.paths.runnerHosts, 'spool'),
-      orphanMs: config.runners.orphanHours * 3_600_000,
-      log: (line) => console.info(`[runner-hosts] ${line}`),
-    }))
-  }
+  // Les runners hors du serveur (ADR 0006) : ceux de la machine si la configuration le
+  // demande, ceux des dev containers toujours, l'hôte y portant tous leurs processus (#653).
+  const containerHosts = sessions.environments.devcontainers?.runnerHosts ?? null
+  const machineLauncher = detachedLauncher(config.paths.runnerHosts)
+  const runnerHosts = new RunnerHosts({
+    db,
+    journal: log,
+    // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal.
+    // Celui d'un conteneur, à l'adresse où ses agents joignent le MCP.
+    connectUrl: (key) =>
+      containerHosts && ContainerRunnerHosts.handles(key)
+        ? containerHosts.connectUrl(key)
+        : runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
+    launch: (key, boot) =>
+      containerHosts && ContainerRunnerHosts.handles(key) ? containerHosts.launch(key, boot) : machineLauncher(key, boot),
+    alive: async (key) => (containerHosts && ContainerRunnerHosts.handles(key) ? containerHosts.alive(key) : false),
+    spoolDir: join(config.paths.runnerHosts, 'spool'),
+    orphanMs: config.runners.orphanHours * 3_600_000,
+    log: (line) => console.info(`[runner-hosts] ${line}`),
+  })
+  sessions.setRunnerHosts(runnerHosts)
+  sessions.environments.devcontainers?.useRunnerHosts(runnerHosts)
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
@@ -157,6 +166,7 @@ async function main(): Promise<void> {
     }
   }
   const recovered = sessions.recoverInterrupted()
+  await sessions.prepareReclaimed()
   const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
   // Construit avant l'application, dont les routes remettent ou écartent un message
   // retenu, mais démarré après elle, faute de logger avant.

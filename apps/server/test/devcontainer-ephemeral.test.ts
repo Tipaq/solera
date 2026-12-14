@@ -21,6 +21,7 @@ import {
   type EphemeralLauncher,
   type StartedEphemeral,
 } from '../src/environments/devcontainer/ephemeral.js'
+import { DevcontainerEnvironment } from '../src/environments/devcontainer/environment.js'
 import { Environments } from '../src/environments/environments.js'
 import { workspaceScope } from './environment-support.js'
 
@@ -139,7 +140,7 @@ test('docker-compose : les fichiers de la configuration, le réseau de la copie'
 function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; release?: () => void } {
   const launcher: EphemeralLauncher & { removed: StartedEphemeral[]; release?: () => void } = {
     removed: [],
-    docker: () => 'docker',
+    provider: (container) => new DevcontainerEnvironment(container, 'docker'),
     start: () =>
       new Promise((resolve) => {
         launcher.release = () =>
