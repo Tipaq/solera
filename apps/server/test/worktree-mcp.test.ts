@@ -148,7 +148,7 @@ test('le prompt dynamique cite les deux outils quand d’autres sessions travail
 })
 
 test("create_worktree et list_worktrees rendent l'arbre tel que la session le voit (#153)", async (t) => {
-  // Le conteneur d'un hôte Windows voit `C:\…` en `/mnt/c/…` : ici, tout l'hôte sous /seen.
+  // Un conteneur démarré sans les montages de Solera voit le projet ailleurs : ici, tout l'hôte sous /seen.
   const { config, call } = await harness(t, {
     pathInside: (path) => `/seen${path}`,
     pathOutside: (path) => path.replace(/^\/seen/, ''),

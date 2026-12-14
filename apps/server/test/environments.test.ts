@@ -86,7 +86,8 @@ test("aucun CLI d'agent ni terminal ne se lance hors d'un fournisseur d'environn
     const source = await readFile(file, 'utf8')
     // `launchOf` déplie les lanceurs Windows de l'hôte : seul l'hôte s'en sert.
     // npm et le CLI `devcontainer` du dev container tournent sur l'hôte, pour le serveur.
-    const hostTools = ['agents/launch.ts', 'environments/host.ts', 'agents/cli-install.ts', 'environments/devcontainer/agents.ts', 'environments/devcontainer/tools.ts']
+    // `cli/live-check.ts` est le test de nuit des CLI (#420) : il tourne sur le runner de CI, hors de toute session.
+    const hostTools = ['agents/launch.ts', 'environments/host.ts', 'agents/cli-install.ts', 'environments/devcontainer/agents.ts', 'environments/devcontainer/tools.ts', 'cli/live-check.ts']
     if (/\blaunchOf\b/.test(source) && !hostTools.includes(path)) {
       offenders.push(`${path} : launchOf`)
     }
