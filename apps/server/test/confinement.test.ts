@@ -323,6 +323,7 @@ test('srt (#735) : /tmp/claude recouvert juste avant la fin des options de bwrap
     hideSharedTmp(`/bin/sh -c 'exec 3<"$1" && shift && exec "$@"' srt-args /proc/self/fd/9 bwrap --new-session --args 3 --dev /dev -- /usr/bin/sh -c ''`),
     `/bin/sh -c 'exec 3<"$1" && shift && exec "$@"' srt-args /proc/self/fd/9 bwrap --new-session --args 3 --dev /dev ${cover} -- /usr/bin/sh -c ''`,
   )
+  assert.equal(hideSharedTmp('bwrap --setenv X -- --dev /dev -- sh -c x'), `bwrap --setenv X -- --dev /dev ${cover} -- sh -c x`, 'une valeur `--` ne clôt rien')
   assert.throws(() => hideSharedTmp('bwrap --ro-bind / / sh'), /no end of bwrap options/u)
 })
 

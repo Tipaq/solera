@@ -95,13 +95,14 @@ function shellWords(line: string): string[] {
  * l'hôte à la fin de ses montages, refus de lecture ou pas (un chemin à lui, codé en
  * dur) : une session y lirait ce que les commandes de Claude Code y laissent hors du
  * confinement. bwrap monte dans l'ordre : un tmpfs vide posé juste avant le `--` qui
- * clôt ses options passe par-dessus, que les montages de srt soient sur la ligne ou
+ * clôt ses options (suivi de `<shell> -c`) passe par-dessus, que les montages de srt soient sur la ligne ou
  * dans son fichier d'arguments (`--args`). Sans `--`, la forme de la commande a changé :
  * refusé plutôt que lancé sans le recouvrement.
  */
 export function hideSharedTmp(wrapped: string): string {
   const words = shellWords(wrapped)
-  const end = words.indexOf('--')
+  // srt clôt les options par `-- <shell> -c` : une valeur `--` n'y passe pas pour la fin.
+  const end = words.findIndex((word, index) => word === '--' && words[index + 2] === '-c')
   if (end < 0) throw new Error(`srt: no end of bwrap options in ${wrapped}`)
   words.splice(end, 0, '--tmpfs', LINUX_SHARED_TMP, '--remount-ro', LINUX_SHARED_TMP)
   return words.join(' ')
