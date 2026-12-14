@@ -636,6 +636,28 @@ export const cardReviews = sqliteTable(
 )
 
 /**
+ * Un push qui touche la CI d'un dépôt (#658) : `push_branch` ne le fait partir qu'avec
+ * l'accord d'une personne, demandé par une décision au nom de la session. La ligne lie
+ * cette décision au commit exact qu'elle couvre ; c'est le serveur seul qui l'écrit, pour
+ * qu'une décision déposée par l'agent lui-même ne vaille jamais accord.
+ */
+export const pushApprovals = sqliteTable(
+  'push_approvals',
+  {
+    /** La décision (`agent_requests.id`). */
+    decisionId: text('decision_id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').notNull(),
+    branch: text('branch').notNull(),
+    headSha: text('head_sha').notNull(),
+    createdAt: timestamp('created_at').notNull(),
+  },
+  (t) => [index('idx_push_approvals_head').on(t.conversationId, t.branch, t.headSha)],
+)
+
+/**
  * Un run de cartes (#72) : les enfants d'une carte parente partent en
  * sessions parallèles, dans l'ordre de leurs liens « bloque », sous la conduite du
  * serveur (`apps/server/src/card-runs/`). Les tables gardent leur nom SQL
@@ -2177,6 +2199,7 @@ export type CardRow = typeof cards.$inferSelect
 export type CardNoteRow = typeof cardNotes.$inferSelect
 export type CardMoveRow = typeof cardMoves.$inferSelect
 export type CardReviewRow = typeof cardReviews.$inferSelect
+export type PushApprovalRow = typeof pushApprovals.$inferSelect
 export type SessionMessageRow = typeof sessionMessages.$inferSelect
 export type AgentRequestRow = typeof agentRequests.$inferSelect
 export type SessionWatchRow = typeof sessionWatches.$inferSelect

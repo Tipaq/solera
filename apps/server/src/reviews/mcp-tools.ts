@@ -66,7 +66,7 @@ export const submitReviewTool = defineTool({
 export const pushBranchTool = defineTool({
   name: 'push_branch',
   description:
-    "Pousse ta branche sur la forge, par Solera et avec ses identifiants : tu n'en as pas besoin. Seulement la branche extraite dans ton worktree (jamais la branche par défaut ni celle d'une carte parente), jamais en force : si la forge a des commits que ton arbre n'a pas, le push est refusé et leur version est ramenée en `origin/<branche>`, à intégrer avant de rappeler l'outil. Commite d'abord : c'est ton dernier commit qui part, pas ce qui n'est pas commité.",
+    "Pousse ta branche sur la forge, par Solera et avec ses identifiants : tu n'en as pas besoin. Seulement la branche extraite dans ton worktree (jamais la branche par défaut ni celle d'une carte parente), jamais en force : si la forge a des commits que ton arbre n'a pas, le push est refusé et leur version est ramenée en `origin/<branche>`, à intégrer avant de rappeler l'outil. Commite d'abord : c'est ton dernier commit qui part, pas ce qui n'est pas commité. Un commit qui modifie la CI (`.github/workflows/`, `.github/actions/`) attend l'accord de l'utilisateur : rien ne part, sa réponse t'arrive en message, et tu rappelles l'outil.",
   family: 'soleraMcp',
   offered: (caller, app) => projectSession(caller) && !isReviewer(caller, app),
   schema: z.object({
