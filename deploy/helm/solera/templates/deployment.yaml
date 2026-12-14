@@ -30,13 +30,18 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- end }}
         {{- if .Values.metrics.enabled }}
-        # Pour un collecteur qui découvre ses cibles par annotations : Alloy (le
-        # chart k8s-monitoring lit les deux familles) ou un Prometheus classique.
+        # Une seule famille : un collecteur qui lirait les deux ferait deux cibles
+        # du même pod, séries doublées et fenêtre de la boucle d'événements partagée.
+        {{- if eq .Values.metrics.annotations "grafana" }}
+        k8s.grafana.com/scrape: "true"
+        k8s.grafana.com/metrics.portNumber: {{ .Values.metrics.port | quote }}
+        {{- else if eq .Values.metrics.annotations "prometheus" }}
         prometheus.io/scrape: "true"
         prometheus.io/port: {{ .Values.metrics.port | quote }}
         prometheus.io/path: /metrics
-        k8s.grafana.com/scrape: "true"
-        k8s.grafana.com/metrics.portNumber: {{ .Values.metrics.port | quote }}
+        {{- else if ne .Values.metrics.annotations "none" }}
+        {{- fail "metrics.annotations : grafana, prometheus ou none" }}
+        {{- end }}
         {{- end }}
         {{- with .Values.podAnnotations }}{{- toYaml . | nindent 8 }}{{- end }}
     spec:
@@ -182,8 +187,8 @@ spec:
           #
           # Liveness et readiness diffèrent (#419). /api/health ne dit que « le
           # process répond » : un échec redémarre le pod, elle ne touche donc à
-          # rien de plus (#428). /api/ready vérifie aussi la base et échoue dès
-          # le début d'un arrêt : un échec ne fait que retirer le pod du Service.
+          # rien de plus (#428). /api/ready échoue dès le début d'un arrêt, et si
+          # la base est fermée : un échec ne fait que retirer le pod du Service.
           startupProbe:
             httpGet: { path: /api/health, port: http }
             periodSeconds: {{ .Values.probes.startup.periodSeconds }}

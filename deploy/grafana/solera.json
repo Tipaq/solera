@@ -58,7 +58,7 @@
     {
       "type": "stat",
       "title": "Prêt",
-      "description": "La readiness : 0 pendant un arrêt ou quand la base ne répond pas.",
+      "description": "La readiness : 0 pendant un arrêt ou quand la base est fermée.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -118,7 +118,7 @@
     {
       "type": "stat",
       "title": "Runners vivants",
-      "description": "CLI qui tournent pour une session.",
+      "description": "CLI qui tournent pour une session ; une session au repos depuis longtemps n'en a plus.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -294,7 +294,7 @@
     },
     {
       "type": "row",
-      "title": "Sessions et runners",
+      "title": "Runners (sessions dont le CLI tourne)",
       "collapsed": false,
       "gridPos": {
         "x": 0,

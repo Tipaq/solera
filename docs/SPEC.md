@@ -2219,8 +2219,9 @@ Deux points à retenir :
   (#419).
 - **Liveness et readiness diffèrent** (#419). `/api/health` dit seulement que le process
   répond : un échec redémarre le pod, la sonde ne touche donc à rien d'autre (#428).
-  `/api/ready` vérifie aussi la base et répond 503 dès le début d'un arrêt : un échec
-  ne fait que retirer le pod du Service. Les deux sont publiques.
+  `/api/ready` répond 503 dès le début d'un arrêt, et quand la base est fermée (un
+  `select 1`, qui ne voit ni une base lente ni un disque plein) : un échec ne fait que
+  retirer le pod du Service. Les deux sont publiques.
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
   (`solera_session_<8 hex>`). Un cookie ne distingue pas les ports : deux instances sur
   la même machine — le daemon et un serveur d'essai — se voient sous le même nom d'hôte,

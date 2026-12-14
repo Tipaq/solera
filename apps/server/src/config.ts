@@ -478,12 +478,31 @@ export function loadConfig(): Config {
   if (process.env.SOLERA_TRUSTED_PROXIES !== undefined) {
     config.server.trustedProxies = parseTrustedProxies(process.env.SOLERA_TRUSTED_PROXIES)
   }
+  assertDistinctPorts(config.server)
 
   const paths = resolvePaths()
   return {
     ...config,
     paths,
     sessionCookie: `solera_session_${createHash('sha256').update(paths.data).digest('hex').slice(0, 8)}`,
+  }
+}
+
+/**
+ * Le port des agents et celui des métriques, quand ils sont ouverts, ne peuvent pas
+ * reprendre un port déjà pris : le serveur tomberait sur EADDRINUSE après avoir ouvert
+ * l'interface, à moitié démarré. Mieux vaut le dire avant.
+ */
+export function assertDistinctPorts(server: { port: number; agentPort: number; metricsPort: number }): void {
+  const taken = new Map<number, string>([[server.port, 'server.port']])
+  for (const [name, port] of [
+    ['server.agent_port', server.agentPort],
+    ['server.metrics_port', server.metricsPort],
+  ] as const) {
+    if (port === 0) continue
+    const other = taken.get(port)
+    if (other) throw new Error(`${name} (${port}) reprend le port de ${other} : donne-lui le sien`)
+    taken.set(port, name)
   }
 }
 

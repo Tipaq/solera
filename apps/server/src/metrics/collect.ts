@@ -15,8 +15,23 @@ export interface MetricSources {
   /** La mémoire de la machine ou du conteneur du serveur. */
   serverMemory(): Promise<MemoryBudget>
   /** Celle du pod d'un projet, dans le cluster ; absent hors cluster. */
-  podMemory?(pod: string): Promise<{ memoryBytes: number | null; memoryLimitBytes: number | null }>
+  podMemory?(pod: string): Promise<PodUsage>
   ready(): boolean
+}
+
+/**
+ * Plusieurs jauges d'un même scrape lisent la même mesure : les trois de la mémoire, les
+ * cinq de la boucle d'événements. Elle sert ce temps-là, puis se refait.
+ */
+const SCRAPE_SHARE_MS = 1_000
+
+/** `read`, appelé au plus une fois par scrape : les appels suivants rendent sa valeur. */
+function perScrape<T>(read: () => T): () => T {
+  let last: { at: number; value: T } | null = null
+  return () => {
+    if (!last || Date.now() - last.at > SCRAPE_SHARE_MS) last = { at: Date.now(), value: read() }
+    return last.value
+  }
 }
 
 /**
@@ -52,7 +67,7 @@ export function registerServerMetrics(sources: MetricSources, registry: MetricRe
 
   collected(registry, {
     name: 'solera_ready',
-    help: 'Vaut 1 quand le serveur accepte du trafic (la readiness), 0 pendant un arrêt ou sans base.',
+    help: 'Vaut 1 quand le serveur accepte du trafic (la readiness), 0 pendant un arrêt ou base fermée.',
     collect: () => [{ value: sources.ready() ? 1 : 0 }],
   })
   collected(registry, {
@@ -91,15 +106,22 @@ export function registerServerMetrics(sources: MetricSources, registry: MetricRe
     (host) => host.inbox,
   )
 
-  // Les trois jauges de mémoire se lisent dans le même scrape, et chaque mesure de pod
-  // coûte un `exec` : une seule mesure, partagée le temps du scrape.
-  let measuring: { at: number; memory: Promise<EnvironmentMemory[]> } | null = null
-  const memory = (): Promise<EnvironmentMemory[]> => {
-    if (!measuring || Date.now() - measuring.at > MEMORY_SHARE_MS) {
-      measuring = { at: Date.now(), memory: measureMemory(sources) }
-    }
-    return measuring.memory
-  }
+  // Chaque mesure de pod coûte un `exec` : une par scrape, et jamais deux en même temps
+  // sur le même pod. Le délai du scrape n'annule pas l'exec (qui a le sien, 10 s) : sur
+  // un pod figé, le scrape suivant reprend la mesure en vol au lieu d'en lancer une autre.
+  const inFlight = new Map<string, Promise<PodUsage>>()
+  const podMemory = sources.podMemory
+  const measurePod = podMemory
+    ? (pod: string): Promise<PodUsage> => {
+        let pending = inFlight.get(pod)
+        if (!pending) {
+          pending = podMemory(pod).finally(() => inFlight.delete(pod))
+          inFlight.set(pod, pending)
+        }
+        return pending
+      }
+    : null
+  const memory = perScrape(() => measureMemory(sources, measurePod))
   const memoryGauge = (name: string, help: string, value: (place: EnvironmentMemory) => number | null) =>
     collected(registry, {
       name,
@@ -169,24 +191,19 @@ function registerProcessMetrics(registry: MetricRegistry): void {
 
   const loop = monitorEventLoopDelay({ resolution: 10 })
   loop.enable()
-  let window: { max: number; mean: number; p50: number; p90: number; p99: number } | null = null
-  let readAt = 0
   // Les cinq jauges d'un même scrape lisent la même fenêtre, puis l'histogramme repart.
-  const read = () => {
-    if (!window || Date.now() - readAt > MEMORY_SHARE_MS) {
-      const seconds = (ns: number) => (Number.isFinite(ns) ? ns / 1e9 : 0)
-      window = {
-        max: seconds(loop.max),
-        mean: seconds(loop.mean),
-        p50: seconds(loop.percentile(50)),
-        p90: seconds(loop.percentile(90)),
-        p99: seconds(loop.percentile(99)),
-      }
-      readAt = Date.now()
-      loop.reset()
+  const read = perScrape(() => {
+    const seconds = (ns: number) => (Number.isFinite(ns) ? ns / 1e9 : 0)
+    const window = {
+      max: seconds(loop.max),
+      mean: seconds(loop.mean),
+      p50: seconds(loop.percentile(50)),
+      p90: seconds(loop.percentile(90)),
+      p99: seconds(loop.percentile(99)),
     }
+    loop.reset()
     return window
-  }
+  })
   for (const stat of ['mean', 'p50', 'p90', 'p99', 'max'] as const) {
     collected(registry, {
       name: `nodejs_eventloop_lag_${stat}_seconds`,
@@ -196,8 +213,7 @@ function registerProcessMetrics(registry: MetricRegistry): void {
   }
 }
 
-/** Le temps pendant lequel une mesure de mémoire sert aux trois jauges d'un même scrape. */
-const MEMORY_SHARE_MS = 1_000
+type PodUsage = { memoryBytes: number | null; memoryLimitBytes: number | null }
 
 /** Un endroit où tournent des sessions : le serveur, ou le pod d'un projet. */
 interface EnvironmentMemory {
@@ -208,14 +224,13 @@ interface EnvironmentMemory {
   total: number | null
 }
 
-async function measureMemory(sources: MetricSources): Promise<EnvironmentMemory[]> {
+async function measureMemory(sources: MetricSources, measurePod: ((pod: string) => Promise<PodUsage>) | null): Promise<EnvironmentMemory[]> {
   const places: EnvironmentMemory[] = []
   const server = await sources.serverMemory().catch(() => null)
   if (server) places.push({ environment: 'server', pod: '', used: Math.max(0, server.total - server.available), total: server.total })
-  const podMemory = sources.podMemory
-  if (!podMemory) return places
+  if (!measurePod) return places
   const pods = [...new Set(sources.runners().runners.flatMap((runner) => (runner.pod ? [runner.pod] : [])))]
-  const usages = await Promise.all(pods.map((pod) => withTimeout(podMemory(pod), POD_MEMORY_TIMEOUT_MS)))
+  const usages = await Promise.all(pods.map((pod) => withTimeout(measurePod(pod), POD_MEMORY_TIMEOUT_MS)))
   pods.forEach((pod, index) => {
     const usage = usages[index]
     if (usage && usage.memoryBytes !== null) {

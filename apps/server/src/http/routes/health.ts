@@ -13,7 +13,8 @@ const startedAt = Date.now()
  * rien d'autre, parce qu'un échec fait redémarrer le pod et que redémarrer ne répare ni
  * une base lente ni un arrêt en cours (#428 : une sonde trop chère a tué le serveur).
  * La readiness, elle, retire seulement le pod du Service : elle peut demander davantage.
- * Elle échoue pendant un arrêt, dès le signal, et quand la base ne répond pas.
+ * Elle échoue pendant un arrêt, dès le signal, et quand la base est fermée : un
+ * `select 1` ne voit ni une base lente ni un disque plein.
  */
 export class Readiness {
   private draining = false

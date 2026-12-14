@@ -10,8 +10,9 @@ métriques du cluster. Modifié dans Grafana, il se réexporte ici (*Share → E
 Le serveur sert `GET /metrics` sur un port à part, sans authentification, que
 l'ingress ne connaît pas : `server.metrics_port` dans `config.toml` ou
 `SOLERA_METRICS_PORT`. Dans le chart Helm, `metrics.enabled: true` ouvre le port 9464,
-l'ajoute au Service sous le nom `metrics` et pose sur le pod les annotations
-`prometheus.io/*` et `k8s.grafana.com/*`. Avec `networkPolicy.enabled`, `metrics.from`
+l'ajoute au Service sous le nom `metrics` et pose sur le pod une famille
+d'annotations de découverte (`metrics.annotations` : `k8s.grafana.com/*` par défaut,
+`prometheus.io/*`, ou aucune). Avec `networkPolicy.enabled`, `metrics.from`
 dit qui le lit (le namespace d'Alloy).
 
 Côté collecteur, Alloy doit découvrir les pods annotés (ou le port `metrics` du
@@ -22,7 +23,7 @@ celle de Solera.
 
 | Série | Ce qu'elle dit |
 | --- | --- |
-| `solera_ready` | 1 quand la readiness passe, 0 pendant un arrêt ou sans base |
+| `solera_ready` | 1 quand la readiness passe, 0 pendant un arrêt ou base fermée |
 | `solera_runners{status,toolchain,profile}` | CLI vivants par statut et environnement |
 | `solera_runner_host_connected{host}` | hôte de runner connecté (1) ou perdu (0) |
 | `solera_runner_host_conversations{host}` | conversations confiées à l'hôte |

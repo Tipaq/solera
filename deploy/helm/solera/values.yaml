@@ -161,12 +161,15 @@ networkPolicy:
   extraFrom: []
 
 # Les métriques Prometheus (#419) : `GET /metrics` sur un port à part, sans
-# authentification, que l'ingress ne connaît pas. Le pod porte les annotations
-# `prometheus.io/*` et `k8s.grafana.com/*` qu'Alloy et Prometheus savent lire, et
-# le Service expose le port `metrics`. Tableau de bord : deploy/grafana/.
+# authentification, que l'ingress ne connaît pas. Le Service expose le port
+# `metrics`. Tableau de bord : deploy/grafana/.
 metrics:
   enabled: false
   port: 9464
+  # Les annotations de découverte posées sur le pod, une seule famille :
+  # `grafana` (k8s.grafana.com/*, Alloy et le chart k8s-monitoring),
+  # `prometheus` (prometheus.io/*), ou `none` (ServiceMonitor, config statique).
+  annotations: grafana
   # Qui lit les métriques, en sources de NetworkPolicy (`from`), quand
   # `networkPolicy.enabled` : obligatoire alors. Pour Alloy dans `monitoring` :
   #   - namespaceSelector:

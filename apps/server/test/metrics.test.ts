@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test'
 import Fastify from 'fastify'
 import { openDatabase } from '@solera/db'
 import { MACHINE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT } from '@solera/protocol'
+import { assertDistinctPorts } from '../src/config.js'
 import { registerHealthRoutes } from '../src/http/routes/health.js'
 import { registerServerMetrics, type MetricSources } from '../src/metrics/collect.js'
 import { listenForMetrics } from '../src/metrics/listener.js'
@@ -148,4 +149,28 @@ test('la readiness échoue quand la base ne répond plus', async (t) => {
   const closed = await app.inject('/api/ready')
   assert.equal(closed.statusCode, 503)
   assert.equal(closed.json().reason, 'database')
+})
+
+test('un pod figé : le scrape suivant reprend la mesure en vol au lieu de relancer un exec', async () => {
+  const registry = new MetricRegistry()
+  let podCalls = 0
+  registerServerMetrics(
+    sources({
+      podMemory: () => {
+        podCalls += 1
+        return new Promise(() => {})
+      },
+    }),
+    registry,
+  )
+  await registry.render()
+  await registry.render()
+  assert.equal(podCalls, 1)
+})
+
+test('les ports des agents et des métriques ne reprennent pas un port pris', () => {
+  assert.doesNotThrow(() => assertDistinctPorts({ port: 7517, agentPort: 7518, metricsPort: 9464 }))
+  assert.doesNotThrow(() => assertDistinctPorts({ port: 7517, agentPort: 0, metricsPort: 0 }))
+  assert.throws(() => assertDistinctPorts({ port: 7517, agentPort: 0, metricsPort: 7517 }), /server.metrics_port \(7517\) reprend le port de server.port/)
+  assert.throws(() => assertDistinctPorts({ port: 7517, agentPort: 9464, metricsPort: 9464 }), /server.metrics_port \(9464\) reprend le port de server.agent_port/)
 })
