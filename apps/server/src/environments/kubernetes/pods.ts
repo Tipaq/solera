@@ -252,6 +252,15 @@ export class PodEnvironments implements ProjectContainers {
     return this.configPathOf(project) !== null || this.settings.defaultImage !== null
   }
 
+  /**
+   * La porte de confiance (#402), sur le `devcontainer.json` que le pod lira vraiment :
+   * celui qu'un agent poserait sous le dossier des fils sans projet est ignoré, comme par
+   * le pod lui-même, qui y prend l'image par défaut.
+   */
+  private assertTrusted(project: Project): void {
+    if (project.id !== THREADS_POD_PROJECT) this.trust.assertTrusted(project)
+  }
+
   private configPathOf(project: Project): string | null {
     // Le pod des fils prend toujours l'image par défaut : un `devcontainer.json` posé par
     // un agent dans `threads/` ne le change pas.
@@ -271,7 +280,7 @@ export class PodEnvironments implements ProjectContainers {
   async prepare(project: Project, need: ContainerNeed, confined: boolean): Promise<void> {
     refuseOtherAgents(need)
     // Avant tout, pod déjà démarré compris : un `devcontainer.json` changé redemande.
-    this.trust.assertTrusted(project)
+    this.assertTrusted(project)
     if (confined) {
       // Le pod de la session démarre à l'`open` de son fournisseur : ici, on vérifie
       // seulement que le `devcontainer.json` donne une image qu'il sait démarrer.
@@ -375,7 +384,7 @@ export class PodEnvironments implements ProjectContainers {
    */
   restart(project: Project): Promise<RunningPod> {
     // Avant de supprimer le pod : un refus le laisse tourner tel qu'il est.
-    this.trust.assertTrusted(project)
+    this.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is already starting.', async () => {
       this.forget(project.id)
       await this.delete(this.podName(project.id))
@@ -413,7 +422,7 @@ export class PodEnvironments implements ProjectContainers {
    * est recréé. Refusé pendant un démarrage, comme l'arrêt.
    */
   resetServiceData(project: Project): Promise<RunningPod> {
-    this.trust.assertTrusted(project)
+    this.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is starting: reset its data once it has started.', async () => {
       this.forget(project.id)
       await this.eraseServiceData(project.id)
@@ -494,7 +503,7 @@ export class PodEnvironments implements ProjectContainers {
       const configuration = { image: this.settings.defaultImage }
       return { configuration, compose: null, devcontainer: podDevcontainerOf(configuration, project.workspacePath, { managed: true, githubRepository: null }) }
     }
-    this.trust.assertTrusted(project)
+    this.assertTrusted(project)
     let configuration: unknown
     try {
       configuration = JSON.parse(stripJsonc(readFileSync(configPath, 'utf8')))
