@@ -9,7 +9,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { agentRequests, cardReviews, cards, pushApprovals, conversationPaths, conversations, openDatabase, projects, runMigrations, users, worktrees } from '@solera/db'
-import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
+import { DEFAULT_CLAUDE_CONFIG, MAX_DECISION_CONTEXT_CHARS } from '@solera/protocol'
 import type { Config } from '../src/config.js'
 import { Decisions } from '../src/decisions/decisions.js'
 import { EventLog } from '../src/events/event-log.js'
@@ -294,7 +294,7 @@ test('broker : un refus tient pour ce commit, et la décision de l’agent ne va
   await push()
   const approval = db.select().from(pushApprovals).get()!
   await decisions.answer('owner', approval.decisionId, { option: CI_PUSH_OPTIONS.refuse, text: '' })
-  await assert.rejects(push(), /n'a pas accordé ce push/)
+  await assert.rejects(push(), /a refusé ce push/)
   assert.equal(remote(BRANCH), null)
 
   // Une décision « Pousser » que l'agent aurait déposée lui-même n'est liée à aucun commit.
@@ -305,7 +305,7 @@ test('broker : un refus tient pour ce commit, et la décision de l’agent ne va
       answer: JSON.stringify({ by: 'user', option: CI_PUSH_OPTIONS.push }),
     })
     .run()
-  await assert.rejects(push(), /n'a pas accordé ce push/)
+  await assert.rejects(push(), /a refusé ce push/)
 })
 
 test('broker : une CI déjà sur la forge ne redemande rien', async (t) => {
@@ -320,4 +320,50 @@ test('broker : une CI déjà sur la forge ne redemande rien', async (t) => {
   const head = await commit('deux\n')
   assert.match(await push(), /poussée/)
   assert.equal(remote(BRANCH), head)
+})
+
+test('broker : beaucoup de fichiers de CI et un long nom tiennent dans la décision', async (t) => {
+  const { db, tree, push } = await harness(t)
+  // Des noms longs et un diff bien au-delà du plafond.
+  await mkdir(join(tree, '.github', 'workflows'), { recursive: true })
+  for (let i = 0; i < 120; i++) {
+    await writeFile(join(tree, '.github', 'workflows', `${'w'.repeat(180)}-${i}.yml`), `on: push # ${'x'.repeat(200)}\n`)
+  }
+  git(tree, 'add', '.')
+  git(tree, 'commit', '-qm', 'ci')
+  const head = git(tree, 'rev-parse', 'HEAD')
+
+  assert.match(await push(), /Rien n'est poussé.*et 115 autres/s)
+  const approval = db.select().from(pushApprovals).get()!
+  const payload = JSON.parse(db.select().from(agentRequests).where(eq(agentRequests.id, approval.decisionId)).get()!.payload) as { context: string }
+  assert.ok(payload.context.length <= MAX_DECISION_CONTEXT_CHARS, `${payload.context.length} caractères`)
+  assert.match(payload.context, /… et 90 autres/)
+  assert.match(payload.context, new RegExp(`git -C .* show ${head}`), 'tronqué, il dit où relire le commit entier')
+})
+
+test('broker : une autre décision en attente, le push dit qu’il attend', async (t) => {
+  const { db, tree, push } = await harness(t)
+  db.insert(agentRequests)
+    .values({
+      id: 'other', projectId: 'project', conversationId: 'author', kind: 'request_decision', createdAt: 1, settledAt: 1,
+      payload: JSON.stringify({ question: 'Quelle couleur ?', context: '', options: [] }),
+    })
+    .run()
+  await touchWorkflow(tree, 'on: push\n')
+  await assert.rejects(push(), (err: Error) => err instanceof Refusal && /Rien n'est poussé/.test(err.message) && /Quelle couleur/.test(err.message) && /rappelle push_branch/.test(err.message))
+  assert.equal(db.select().from(pushApprovals).all().length, 0)
+  assert.equal(db.select().from(agentRequests).all().length, 1, 'rien ne reste de la demande refusée')
+})
+
+test('broker : une réponse en texte libre ne tranche rien, le push redemande', async (t) => {
+  const { db, tree, push, remote, decisions } = await harness(t)
+  await touchWorkflow(tree, 'on: push\n')
+  await push()
+  const first = db.select().from(pushApprovals).get()!
+  await decisions.answer('owner', first.decisionId, { option: null, text: 'Montre-moi le diff complet' })
+  assert.match(await push(), /sans choisir.*Montre-moi le diff complet.*redemande/s)
+  assert.equal(remote(BRANCH), null)
+  const second = db.select().from(pushApprovals).all().find((row) => row.decisionId !== first.decisionId)!
+  await decisions.answer('owner', second.decisionId, { option: CI_PUSH_OPTIONS.push, text: '' })
+  assert.match(await push(), /poussée/)
 })
