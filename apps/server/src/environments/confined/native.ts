@@ -1,6 +1,5 @@
 import type { Backend, Unavailable } from './backend.js'
-import { bwrapBackend, probeBwrap } from './bwrap.js'
-import { probeSeatbelt, seatbeltBackend } from './seatbelt.js'
+import { linuxBackend, macosBackend, probeLinux, probeMacos } from './srt.js'
 
 export type NativeConfinement = { backend: Backend } | { unavailable: Unavailable }
 
@@ -24,8 +23,8 @@ export const REFUSAL_TTL_MS = 10_000
  */
 export function createNativeConfinement({
   platform = process.platform,
-  probe = () => (platform === 'darwin' ? probeSeatbelt() : probeBwrap()),
-  backend = platform === 'darwin' ? seatbeltBackend : bwrapBackend,
+  probe = () => (platform === 'darwin' ? probeMacos() : probeLinux()),
+  backend = platform === 'darwin' ? macosBackend : linuxBackend,
   now = Date.now,
   refusalTtlMs = REFUSAL_TTL_MS,
 }: {

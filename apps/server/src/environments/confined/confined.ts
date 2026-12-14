@@ -1,15 +1,15 @@
-import { execFile, spawn as spawnProcess } from 'node:child_process'
+import { execFile, spawn as spawnProcess, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, posix } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
-import { childProcess, type Process, type PtyProcess } from '../process.js'
+import { deferredProcess, type Process, type PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import type { Backend, Launch, PrivateDirs } from './backend.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
-import { executableRoot, isWithin, realPathOf } from './paths.js'
+import { executableRoot, realPathOf } from './paths.js'
 import { releasePlaceholders } from './placeholders.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
@@ -23,7 +23,8 @@ interface Tracked {
 /**
  * L'hôte, confiné (ADR 0001, #144) : la chaîne d'outils de l'hôte en lecture seule,
  * l'écriture limitée aux dossiers de travail, un home et un tmp privés, aucun
- * identifiant de l'hôte, le réseau ouvert.
+ * identifiant de l'hôte, le réseau ouvert. Chaque lancement passe par srt (#415), avec
+ * la configuration que `Backend.wrap` tire de la portée.
  *
  * Une instance par session : son runner, et les commandes que son agent lance (D11).
  * Jamais de pseudo-terminal : un bac à sable n'en a pas besoin. Chaque lancement est un
@@ -45,16 +46,19 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   ) {}
 
   spawn(request: SpawnRequest): Process {
-    const wrapped = this.wrap(request)
-    const child = spawnProcess(wrapped.command, wrapped.args, {
-      cwd: request.cwd,
-      env: wrapped.env,
-      signal: request.signal,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: wrapped.detached,
-    })
-    this.track(child.pid, wrapped.detached, () => child.kill('SIGKILL'), (done) => child.once('exit', done))
-    return childProcess(child)
+    return deferredProcess(
+      this.wrap(request).then((wrapped) => {
+        const child = spawnProcess(wrapped.command, wrapped.args, {
+          cwd: request.cwd,
+          env: wrapped.env,
+          signal: request.signal,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          detached: wrapped.detached,
+        })
+        this.track(child, wrapped.detached)
+        return child
+      }),
+    )
   }
 
   /** Les terminaux ne sont jamais confinés (D11), et une commande d'agent passe par `spawn`. */
@@ -62,20 +66,27 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     throw new Error('A confined environment never runs a pseudo-terminal.')
   }
 
-  exec(request: ExecRequest): Promise<ExecResult> {
-    const wrapped = this.wrap(request)
+  async exec(request: ExecRequest): Promise<ExecResult> {
+    const wrapped = await this.wrap(request)
     return new Promise((resolve, reject) => {
       const child = execFile(
         wrapped.command,
         wrapped.args,
-        { cwd: request.cwd, env: wrapped.env, signal: request.signal, timeout: request.timeoutMs, killSignal: 'SIGKILL' },
+        {
+          cwd: request.cwd,
+          env: wrapped.env,
+          signal: request.signal,
+          timeout: request.timeoutMs,
+          killSignal: 'SIGKILL',
+          detached: wrapped.detached,
+        },
         (err, stdout, stderr) => {
           const code = err ? (err as { code?: unknown }).code : 0
           if (err && typeof code !== 'number') return reject(err)
           resolve({ stdout: String(stdout), stderr: String(stderr), code: typeof code === 'number' ? code : 0 })
         },
       )
-      this.track(child.pid, false, () => child.kill('SIGKILL'), (done) => child.once('exit', done))
+      this.track(child, wrapped.detached)
     })
   }
 
@@ -97,14 +108,13 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return url
   }
 
+  /** Le bac à sable voit l'hôte à ses propres chemins, home et tmp privés compris. */
   async copyIn(hostPath: string, insidePath: string): Promise<void> {
-    const target = this.hostPathOf(insidePath)
-    if (hostPath !== target) await cp(hostPath, target, { recursive: true })
+    if (hostPath !== insidePath) await cp(hostPath, insidePath, { recursive: true })
   }
 
   async copyOut(insidePath: string, hostPath: string): Promise<void> {
-    const source = this.hostPathOf(insidePath)
-    if (source !== hostPath) await cp(source, hostPath, { recursive: true })
+    if (insidePath !== hostPath) await cp(insidePath, hostPath, { recursive: true })
   }
 
   /**
@@ -119,16 +129,10 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return Promise.all(
       attachments.map(async (attachment) => {
         if (attachment.inlineImage) return attachment
-        const inside = posix.join(
-          this.backend.tmp(this.privateDirs()),
-          'solera-attachments',
-          attachment.id,
-          basename(attachment.filename) || 'file',
-        )
-        const target = this.hostPathOf(inside)
+        const target = join(this.privateDirs().tmp, 'solera-attachments', attachment.id, basename(attachment.filename) || 'file')
         await mkdir(dirname(target), { recursive: true })
         await copyFile(attachment.path, target)
-        return { ...attachment, path: inside }
+        return { ...attachment, path: target }
       }),
     )
   }
@@ -136,6 +140,10 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    // L'arbre d'abord, tant que les liens de parenté tiennent : un processus sorti de son
+    // groupe par `setsid` (seatbelt) en descend encore. Puis les groupes et les lanceurs.
+    const roots = [...this.live].map((tracked) => tracked.pid)
+    for (const pid of await descendantsOf(roots)) killQuietly(pid)
     for (const tracked of this.live) tracked.kill()
     this.live.clear()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
@@ -177,7 +185,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return plan
   }
 
-  private wrap(request: SpawnRequest) {
+  private async wrap(request: SpawnRequest) {
     if (this.closed) throw new Error('This confined environment is closed.')
     const dirs = this.privateDirs()
     const requestedPath = request.env?.PATH ?? this.host.env.PATH ?? ''
@@ -185,8 +193,8 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     const env = confinedEnv(request.env, this.host.env, {
       ...plan.env,
       PATH: plan.toolchain.pathEntries.length > 0 ? plan.toolchain.pathEntries.join(':') : '/usr/local/bin:/usr/bin:/bin',
-      HOME: this.backend.home(dirs),
-      TMPDIR: this.backend.tmp(dirs),
+      HOME: dirs.home,
+      TMPDIR: dirs.tmp,
     })
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.
@@ -197,43 +205,41 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     // bac à sable ne montre pas, seule sa cible y est.
     const command = (request.command.startsWith('/') && realPathOf(request.command)) || request.command
     const launch: Launch = { command, args: request.args, cwd: request.cwd, env }
-    return { ...this.backend.wrap(plan, dirs, launch, extraReadable), env }
+    const wrapped = await this.backend.wrap(plan, dirs, launch, extraReadable)
+    // Fermé pendant que srt composait la commande : rien ne démarre plus.
+    if (this.closed) {
+      this.backend.done()
+      throw new Error('This confined environment is closed.')
+    }
+    return { ...wrapped, env }
   }
 
-  private track(
-    pid: number | undefined,
-    group: boolean,
-    killOne: () => void,
-    onExit: (done: () => void) => void,
-  ): void {
-    if (pid === undefined) return
+  private track(child: ChildProcess, group: boolean): void {
+    const pid = child.pid
+    if (pid === undefined) {
+      this.backend.done()
+      return
+    }
     const tracked: Tracked = {
       pid,
       kill: () => {
-        if (group) {
-          try {
-            process.kill(-pid, 'SIGKILL')
-          } catch {
-            // Déjà mort.
-          }
-        }
-        try {
-          killOne()
-        } catch {
-          // Déjà mort.
-        }
+        if (group) killQuietly(-pid)
+        killQuietly(pid)
       },
     }
     this.live.add(tracked)
-    // Sous bwrap, la fin du processus extérieur emporte tout le bac à sable. Sous
-    // seatbelt, son groupe peut lui survivre : on le garde jusqu'à la fermeture.
-    if (!group) onExit(() => this.live.delete(tracked))
+    child.once('exit', () => {
+      this.backend.done()
+      // Sous bwrap, la fin du processus extérieur emporte tout le bac à sable. Sous
+      // seatbelt, son groupe peut lui survivre : on le garde jusqu'à la fermeture.
+      if (!group) this.live.delete(tracked)
+    })
   }
 
   private privateDirs(): PrivateDirs {
     if (this.dirs) return this.dirs
     sweepStalePrivateDirs()
-    // Le chemin réel : seatbelt compare des chemins réels (`/private/var/…` sous macOS).
+    // Le chemin réel : srt compare des chemins réels (`/private/var/…` sous macOS).
     const root = realpathSync(mkdtempSync(join(tmpdir(), `${PRIVATE_PREFIX}${process.pid}-`)))
     const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
     mkdirSync(dirs.home, { mode: 0o700 })
@@ -247,15 +253,6 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return dirs
   }
 
-  private hostPathOf(insidePath: string): string {
-    const dirs = this.privateDirs()
-    const path = posix.normalize(insidePath)
-    const home = this.backend.home(dirs)
-    const tmp = this.backend.tmp(dirs)
-    if (isWithin(path, home)) return join(dirs.home, posix.relative(home, path))
-    if (isWithin(path, tmp)) return join(dirs.tmp, posix.relative(tmp, path))
-    return path
-  }
 }
 
 let swept = false
@@ -282,6 +279,44 @@ function sweepStalePrivateDirs(): void {
       // Un autre utilisateur, ou déjà parti.
     }
   }
+}
+
+function killQuietly(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch {
+    // Déjà mort.
+  }
+}
+
+/**
+ * Tous les descendants vivants de `roots`, d'après la table des processus (`ps`, sous
+ * Linux comme sous macOS). Un processus orphelin, rattaché à `init` ou à `launchd`, n'en
+ * est plus un : c'est la limite S8 de seatbelt. Vide si `ps` manque.
+ */
+export async function descendantsOf(roots: readonly number[]): Promise<number[]> {
+  if (roots.length === 0) return []
+  const table = await new Promise<string>((resolve) => {
+    execFile('ps', ['-A', '-o', 'pid=,ppid='], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout)))
+  })
+  const children = new Map<number, number[]>()
+  for (const line of table.split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/u).map(Number)
+    if (!pid || ppid === undefined || Number.isNaN(ppid)) continue
+    children.set(ppid, [...(children.get(ppid) ?? []), pid])
+  }
+  const found: number[] = []
+  const queue = [...roots]
+  const seen = new Set(roots)
+  while (queue.length > 0) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      if (seen.has(child)) continue
+      seen.add(child)
+      found.push(child)
+      queue.push(child)
+    }
+  }
+  return found
 }
 
 /** Le processus vit-il ? Un processus d'un autre utilisateur compte. */
