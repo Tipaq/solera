@@ -11,8 +11,12 @@ session : il ne la lance jamais moins isolée qu'on ne l'a demandé
 - **`workspace`** : l'agent n'écrit que dans son worktree, avec un `tmp` et un `home`
   privés. Il ne voit ni les identifiants de l'utilisateur, ni les autres dépôts, ni la
   base de Solera. Le serveur pousse à sa place (`push_branch`, `open_pr`).
-- **`sealed`** : `workspace`, plus un réseau qui passe par un proxy filtrant (#412).
-  **Aucun moteur ne le tient encore** : une session `sealed` est refusée partout.
+- **`sealed`** : `workspace`, plus un réseau qui ne passe que par le proxy de la session
+  (#412) : l'API de son CLI, le MCP de Solera au seul chemin `/api/v1/mcp`, et les
+  domaines que le projet ajoute. Tout le reste est refusé, télémétrie comprise. Sur
+  Linux et WSL, bwrap sans interface réseau et un relais vers le proxy ; dans un
+  cluster, un pod de session sous une NetworkPolicy qui ne sort que vers le proxy. C'est
+  le seul profil où l'agent peut sauter les demandes de permission (#633).
 
 Ce qu'est un profil, c'est `satisfies()` dans `apps/server/src/environments/engines.ts`.
 Un moteur tient `workspace` s'il borne l'écriture au worktree et ne donne que le compte
@@ -137,7 +141,7 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   donc envoyer ce qu'il lit (son worktree, le jeton de son compte s'il n'est pas
   masqué) où il veut. Jeton masqué, il n'emporte que la sentinelle, mais il peut encore
   se servir du compte à travers la passerelle tant que la session vit. Seul
-  `sealed` (#412) fermera cette voie. Sous srt, ce réseau ouvert passe par une voie que
+  `sealed` (#412) ferme cette voie. Sous srt, ce réseau ouvert passe par une voie que
   srt ne documente pas (`wrapWithSandbox` sans `initialize()`). Un test et un essai réel
   en CI le figent.
 - **Seule la racine du dossier de travail est protégée.** Un `.vscode/` ou un
@@ -163,6 +167,23 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   sessions non confinées du pod d'un projet et les dev containers de Docker reçoivent
   encore le jeton en clair, même bascule allumée. Un pod de session peut aussi joindre
   l'API directement : il n'y emporte que la sentinelle, qu'elle refuse.
+- **`sealed` filtre les destinations, pas le contenu.** L'agent peut encore envoyer ce
+  qu'il lit à un hôte permis : l'API de son CLI, un domaine du projet, le registre npm
+  pour OpenCode. Le proxy termine le TLS avec la CA de l'instance, et refuse un tunnel
+  qu'il ne peut pas terminer ; un WebSocket dans un tunnel terminé ne passe pas (Codex
+  retombe en HTTPS).
+- **La phase de préparation d'une session `sealed` a le réseau ouvert.** Le démarrage
+  du pod, l'installation du CLI et la commande de préparation du projet tournent avant
+  l'agent. La commande ne tourne qu'une fois par session, à son premier démarrage : à une
+  reprise, elle exécuterait, réseau ouvert, ce que l'agent a pu écrire dans le dépôt.
+  Elle exécute donc ce que le dépôt contient à la création de la session.
+- **`sealed` n'existe pas encore sous macOS ni avec Docker** : la session est refusée
+  (`sealed_platform`, `environment_unavailable`).
+- **Dans un cluster, les pods scellés partagent la plage de ports des proxys.** Un pod
+  scellé peut viser le proxy d'une autre session scellée et joindre ses domaines. Le
+  proxy n'injecte aucun secret : il n'y gagne que la liste de l'autre projet. Solera
+  vérifie, avant de lancer l'agent, que le pod ne joint plus le pod de Solera en direct,
+  et refuse la session sinon (CNI sans NetworkPolicy, chart trop ancien).
 - **Le `home` privé d'une session confinée s'efface à sa fin**, mais ses transcripts
   Claude survivent. Une session non confinée du même dossier peut reprendre un
   historique que l'agent confiné a réécrit.
