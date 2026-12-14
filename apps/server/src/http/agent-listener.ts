@@ -19,12 +19,19 @@ const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-proto', 'x-f
  * Les requêtes passent par le routeur de l'application principale : mêmes routes, même
  * authentification. Pas de WebSocket ici : le MCP est en HTTP.
  *
- * Dans le cluster, il sert aussi les passerelles de jetons des pods de session (D12,
- * #737) : relayées telles quelles vers l'API du CLI, hors du routeur.
+ * Il sert aussi les passerelles de jetons des pods de session (D12, #737), et celles des
+ * conteneurs de Docker quand `server.agentUrl` vise ce port (#739) : relayées telles
+ * quelles vers l'API du CLI, hors du routeur.
  */
-export async function listenForAgents(app: FastifyInstance, host: string, port: number, credentials?: CredentialRoutes | null): Promise<Server> {
+export async function listenForAgents(
+  app: FastifyInstance,
+  host: string,
+  port: number,
+  credentials: ReadonlyArray<CredentialRoutes | null | undefined> = [],
+): Promise<Server> {
+  const served = credentials.filter((routes): routes is CredentialRoutes => !!routes)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    if (credentials?.handle(req, res)) return
+    if (served.some((routes) => routes.handle(req, res))) return
     const path = (req.url ?? '/').split('?')[0]
     if (path !== MCP_ENDPOINT_PATH) {
       res.writeHead(404, { 'content-type': 'application/json' })
@@ -41,6 +48,6 @@ export async function listenForAgents(app: FastifyInstance, host: string, port: 
       resolve()
     })
   })
-  credentials?.markServed()
+  for (const routes of served) routes.markServed()
   return server
 }

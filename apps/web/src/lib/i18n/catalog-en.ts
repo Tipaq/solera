@@ -4350,7 +4350,7 @@ export const en = {
   "agentLogin.retry": "Start over",
   "settings.agents.accounts.title": "Accounts",
   "settings.agents.masking.title": "Masked token in confined sessions",
-  "settings.agents.masking.description": "For confined sessions, on this machine (srt) as in cluster pods. The agent only sees a sentinel, and Solera sets the real token on the way to the CLI's own API. Docker dev containers do not honour it yet.",
+  "settings.agents.masking.description": "For confined sessions: on this machine (srt), in their Docker container as in cluster pods. The agent only sees a sentinel, and Solera sets the real token on the way to the CLI's own API.",
   "settings.agents.masking.switch": "Mask the {label} token",
   "settings.agents.masking.scope.claude": "Covers the token and the API key of Solera's Claude accounts.",
   "settings.agents.masking.scope.refused": "{label} accounts cannot be masked yet: while this is on, a confined {label} session is refused rather than run with its token in the clear.",

@@ -8,7 +8,7 @@ import type { ContainerProject } from '../project-containers.js'
 import type { Process, PtyProcess } from '../process.js'
 import type { MaskedCredential } from '../confined/egress/masking.js'
 import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
-import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SpawnRequest } from '../provider.js'
+import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
 
@@ -233,15 +233,7 @@ export class EphemeralPod implements EnvironmentProvider {
 
   /** La requête, ses jetons masqués remplacés par leur sentinelle. */
   private masking<T extends { env?: NodeJS.ProcessEnv }>(request: T): T {
-    if (!request.env) return request
-    const env = { ...request.env }
-    try {
-      this.masked.apply(env)
-    } catch (err) {
-      const detail = (err as Error).message
-      throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
-    }
-    return { ...request, env }
+    return this.masked.request(request, this.environment)
   }
 
   private ready(): PodEnvironment {

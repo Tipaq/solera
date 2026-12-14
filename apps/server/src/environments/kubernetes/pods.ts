@@ -204,7 +204,10 @@ export class PodEnvironments implements ProjectContainers {
     private readonly usersOf: (projectId: string) => string[],
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
-    this.credentials = new CredentialRoutes(settings.soleraUrl)
+    this.credentials = new CredentialRoutes(
+      settings.soleraUrl,
+      "Solera's agent port is off (server.agent_port): a pod cannot reach the credential gateway.",
+    )
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
   }
 

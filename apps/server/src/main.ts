@@ -325,7 +325,10 @@ async function main(): Promise<void> {
 
   await app.listen({ host: config.server.host, port: config.server.port })
   const agentServer = config.server.agentPort
-    ? await listenForAgents(app, config.server.host, config.server.agentPort, sessions.environments.pods?.credentials)
+    ? await listenForAgents(app, config.server.host, config.server.agentPort, [
+        sessions.environments.pods?.credentials,
+        sessions.environments.devcontainers?.credentials,
+      ])
     : null
   let metricsServer: Awaited<ReturnType<typeof listenForMetrics>> | null = null
   if (config.server.metricsPort) {
