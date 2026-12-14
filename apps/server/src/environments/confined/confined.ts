@@ -333,8 +333,9 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       ...state?.env,
     })
     // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
+    let maskedArgs: string[]
     try {
-      await this.masked.apply(env)
+      maskedArgs = await this.masked.apply(env)
     } catch (err) {
       const detail = (err as Error).message
       throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
@@ -347,7 +348,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     // Par son chemin réel : un lien comme `agents/bin/claude` vit dans un dossier que le
     // bac à sable ne montre pas, seule sa cible y est.
     const command = (request.command.startsWith('/') && realPathOf(request.command)) || request.command
-    const launch: Launch = { command, args: request.args, cwd: request.cwd, env }
+    const launch: Launch = { command, args: [...request.args, ...maskedArgs], cwd: request.cwd, env }
     const wrapped = await this.backend.wrap(plan, dirs, launch, extraReadable, state?.launch)
     // Fermé pendant que srt composait la commande : rien ne démarre plus.
     if (this.closed) {

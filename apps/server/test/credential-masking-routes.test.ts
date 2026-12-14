@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { createServer, type IncomingHttpHeaders } from 'node:http'
+import { createServer, request, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test, { type TestContext } from 'node:test'
 import Fastify from 'fastify'
-import { claudeMaskedCredential } from '../src/environments/confined/egress/masking.js'
+import websocket from '@fastify/websocket'
+import { claudeMaskedCredential, codexMaskedCredential, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { CREDENTIAL_GATEWAY_PATH, CredentialRoutes } from '../src/environments/confined/egress/routes.js'
 import { EphemeralContainer, type EphemeralLauncher, type EphemeralSpec, type StartedEphemeral } from '../src/environments/devcontainer/ephemeral.js'
 import { EphemeralPod, type EphemeralPodSpec } from '../src/environments/kubernetes/confined.js'
@@ -73,8 +74,43 @@ test('pods : la passerelle du port des agents pose le jeton à la place de la se
   assert.equal((await fetch(`${base}/v1/messages`, { headers: { authorization: `Bearer ${gateway.sentinel}` } })).status, 404)
 })
 
+/** Une demande de WebSocket, comme Codex l'envoie à son URL d'API : rend le statut reçu. */
+function upgradeStatus(url: string, sentinel: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sent = request(url, {
+      headers: {
+        authorization: `Bearer ${sentinel}`,
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      },
+    })
+    sent.once('response', (answer) => {
+      answer.resume()
+      resolve(answer.statusCode ?? 0)
+    })
+    sent.once('upgrade', () => resolve(101))
+    sent.once('error', reject)
+    sent.end()
+  })
+}
+
+test('pods : une sentinelle imposée, et un WebSocket refusé par 426 sans rien relayer', async (t) => {
+  const upstream = await echoUpstream(t)
+  const { routes, origin } = await agentPort(t)
+  const gateway = routes.open({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-proj-', sentinel: 'sk-proj-solera-sentinel-fixe' })
+  assert.equal(gateway.sentinel, 'sk-proj-solera-sentinel-fixe')
+  const base = local(gateway.url, origin)
+  assert.equal(await upgradeStatus(`${base}/v1/responses`, gateway.sentinel), 426)
+  assert.equal(upstream.seen.length, 0)
+  const ok = await fetch(`${base}/v1/responses`, { method: 'POST', headers: { authorization: `Bearer ${gateway.sentinel}` }, body: '{}' })
+  assert.equal(ok.status, 200)
+  assert.equal(upstream.seen.at(-1)?.headers.authorization, `Bearer ${REAL}`)
+})
+
 /** Un pod de session sur un faux pod d'environnement, qui note les lancements reçus. */
-function ephemeral(routes: CredentialRoutes | null) {
+function ephemeral(routes: CredentialRoutes | null, masked: MaskedCredential[] = MASKED) {
   const spawned: SpawnRequest[] = []
   const inner = {
     podName: 'solera-session-1',
@@ -86,7 +122,7 @@ function ephemeral(routes: CredentialRoutes | null) {
   const removed: string[] = []
   const pod = new EphemeralPod(
     { start: async () => inner, remove: async (name) => void removed.push(name) },
-    { project: {}, plan: { placeholders: [] }, cwd: '/w', agent: null, masked: MASKED } as unknown as EphemeralPodSpec,
+    { project: {}, plan: { placeholders: [] }, cwd: '/w', agent: null, masked } as unknown as EphemeralPodSpec,
     routes,
   )
   return { pod, spawned, removed }
@@ -120,6 +156,23 @@ test('pods : le pod de session ne reçoit que la sentinelle, la même à chaque 
   await pod.close()
   assert.deepEqual(removed, ['solera-session-1'])
   assert.equal((await fetch(`${base}/v1/messages`, { headers: { authorization: `Bearer ${first!.CLAUDE_CODE_OAUTH_TOKEN!}` } })).status, 404)
+})
+
+test('pods : Codex reçoit l’URL de sa passerelle en argument, et sa sentinelle à la place de la clé', async (t) => {
+  const upstream = await echoUpstream(t)
+  const { routes, origin } = await agentPort(t)
+  const { pod, spawned } = ephemeral(routes, [{ ...codexMaskedCredential('sk-proj-solera-sentinel-fixe'), upstream: upstream.origin }])
+  await pod.open()
+  pod.spawn({ command: 'codex', args: ['app-server'], cwd: '/w', env: { SOLERA_CODEX_API_KEY: 'sk-proj-la-vraie-cle' } })
+  const [request] = spawned
+  assert.ok(!JSON.stringify(spawned).includes('sk-proj-la-vraie-cle'))
+  assert.equal(request!.env!.SOLERA_CODEX_API_KEY, 'sk-proj-solera-sentinel-fixe')
+  const url = request!.env!.SOLERA_CODEX_BASE_URL!
+  assert.deepEqual(request!.args, ['app-server', '-c', `openai_base_url="${url}/v1"`])
+  await fetch(`${local(url, origin)}/v1/responses`, { method: 'POST', headers: { authorization: 'Bearer sk-proj-solera-sentinel-fixe' }, body: '{}' })
+  assert.equal(upstream.seen.at(-1)?.url, '/v1/responses')
+  assert.equal(upstream.seen.at(-1)?.headers.authorization, 'Bearer sk-proj-la-vraie-cle')
+  await pod.close()
 })
 
 test('pods : une passerelle qui ne s’ouvre pas refuse le lancement, jamais fait avec le jeton', async () => {
@@ -199,6 +252,23 @@ test('docker : le serveur principal sert les passerelles devant son routeur, san
   assert.equal((await fetch(`${gateway.url}/v1/messages`, { method: 'POST', body: '{}' })).status, 401)
   // Le reste passe toujours par le routeur de l'application.
   assert.deepEqual(await (await fetch(`${origin}/api/health`)).json(), { ok: true })
+})
+
+test('docker : un WebSocket vers une passerelle reçoit 426, même quand le serveur sert les siens', async (t) => {
+  const upstream = await echoUpstream(t)
+  const app = Fastify()
+  await app.register(websocket)
+  app.get('/api/ws', { websocket: true }, (socket) => socket.close())
+  await app.listen({ host: '127.0.0.1', port: 0 })
+  t.after(() => app.close())
+  const origin = `http://127.0.0.1:${String((app.server.address() as AddressInfo).port)}`
+  const routes = new CredentialRoutes(origin, 'not listening')
+  routes.serveOn(app.server)
+  const gateway = routes.open({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-proj-' })
+  assert.equal(await upgradeStatus(`${gateway.url}/v1/responses`, gateway.sentinel), 426)
+  assert.equal(upstream.seen.length, 0)
+  // Les WebSockets du serveur passent toujours.
+  assert.equal(await upgradeStatus(`${origin}/api/ws`, ''), 101)
 })
 
 test('docker : le conteneur de session ne reçoit que la sentinelle, et l’URL de sa passerelle vue du conteneur', async (t) => {

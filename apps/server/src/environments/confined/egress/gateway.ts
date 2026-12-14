@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
 import type { AddressInfo, Socket } from 'node:net'
+import type { Duplex } from 'node:stream'
 
 /**
  * La passerelle de jetons d'une session confinée (D12, #423) : un reverse proxy HTTP que
@@ -29,6 +30,11 @@ export interface GatewayOptions {
   credential: string
   /** Le préfixe de la sentinelle, celui d'un vrai jeton du même genre (`sk-ant-oat01-`) : l'API la route comme lui. */
   sentinelPrefix: string
+  /**
+   * La sentinelle, quand le CLI la lit dans un fichier commun aux sessions de son compte
+   * (l'`auth.json` du home masqué de Codex, #678) ; tirée au hasard sinon.
+   */
+  sentinel?: string
   /** Où écouter : `127.0.0.1` sur un port libre par défaut. */
   listen?: { host: string; port?: number }
 }
@@ -66,6 +72,12 @@ const HOP_BY_HOP = new Set([
 
 export function newSentinel(prefix: string): string {
   return `${prefix}solera-sentinel-${randomBytes(32).toString('base64url')}`
+}
+
+/** Vrai pour une sentinelle que `newSentinel(prefix)` a pu tirer. */
+export function isSentinel(value: string, prefix: string): boolean {
+  if (!value.startsWith(`${prefix}solera-sentinel-`)) return false
+  return /^[\w-]{43}$/u.test(value.slice(`${prefix}solera-sentinel-`.length))
 }
 
 /**
@@ -121,7 +133,7 @@ export interface CredentialRelay {
  * Le relais d'un jeton vers `upstream`, sans écoute à lui : `startCredentialGateway` le
  * sert sur la boucle locale, `CredentialRoutes` sous un chemin du port des agents (#737).
  */
-export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'credential' | 'sentinelPrefix'>): CredentialRelay {
+export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'credential' | 'sentinelPrefix' | 'sentinel'>): CredentialRelay {
   const upstream = new URL(options.upstream)
   if (upstream.pathname !== '/' || upstream.search || upstream.username || upstream.password) {
     throw new Error(`The upstream of a credential gateway must be a bare origin, not ${upstream.href}.`)
@@ -129,9 +141,13 @@ export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'cred
   const secure = upstream.protocol === 'https:'
   const send = secure ? httpsRequest : httpRequest
   const agent = secure ? new HttpsAgent({ keepAlive: true }) : undefined
-  const sentinel = newSentinel(options.sentinelPrefix)
+  const sentinel = options.sentinel ?? newSentinel(options.sentinelPrefix)
 
   const relay = (incoming: IncomingMessage, outgoing: ServerResponse, path: string) => {
+    if (incoming.headers.upgrade) {
+      refuseUpgrade(outgoing)
+      return
+    }
     // Une URL absolue ferait de la passerelle un proxy vers n'importe quel hôte.
     if (!path.startsWith('/')) {
       outgoing.writeHead(400).end()
@@ -167,13 +183,27 @@ export function credentialRelay(options: Pick<GatewayOptions, 'upstream' | 'cred
   return { sentinel, relay, close: () => agent?.destroy() }
 }
 
+/**
+ * Le refus d'un WebSocket : rien ne passe qu'une requête relue. 426 plutôt qu'une
+ * connexion coupée : Codex repasse alors aussitôt en HTTPS, quand une coupure lui fait
+ * réessayer six secondes durant (sondé sur 0.163.0).
+ */
+function refuseUpgrade(outgoing: ServerResponse): void {
+  outgoing.writeHead(426, { connection: 'close', 'content-length': '0' }).end()
+}
+
+/** Le même refus, sur le socket d'un `upgrade` qu'aucun `ServerResponse` ne porte. */
+export function refuseUpgradeSocket(socket: Duplex): void {
+  socket.end('HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\ncontent-length: 0\r\n\r\n')
+}
+
 export async function startCredentialGateway(options: GatewayOptions): Promise<CredentialGateway> {
   const { sentinel, relay, close: closeRelay } = credentialRelay(options)
   const sockets = new Set<Socket>()
 
   const server = createServer((incoming, outgoing) => relay(incoming, outgoing, incoming.url ?? '/'))
   // Pas de WebSocket ni de CONNECT : rien ne doit passer qu'une requête relue.
-  server.on('upgrade', (_request, socket: Socket) => socket.destroy())
+  server.on('upgrade', (_request, socket: Socket) => refuseUpgradeSocket(socket))
   server.on('connect', (_request, socket: Socket) => socket.destroy())
   server.on('connection', (socket: Socket) => {
     sockets.add(socket)

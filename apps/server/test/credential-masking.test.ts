@@ -9,9 +9,10 @@ import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { openDatabase, runMigrations } from '@solera/db'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
-import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
-import { claudeMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
+import { injected, isSentinel, newSentinel, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
+import { claudeMaskedCredential, codexMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
+import { CodexAccountHomes } from '../src/codex-accounts/homes.js'
 import { linuxBackend, probeLinux, serverSocat } from '../src/environments/confined/srt.js'
 import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
@@ -62,6 +63,9 @@ test('passerelle : le jeton n’est posé qu’à la place de la sentinelle, tou
   assert.equal(injected('Bearer s', 's', 'r'), 'Bearer r')
   assert.equal(injected('Bearer autre', 's', 'r'), null)
   assert.equal(injected('Bearer s-et-plus', 's', 'r'), null)
+  assert.ok(isSentinel(newSentinel('sk-proj-'), 'sk-proj-'))
+  assert.equal(isSentinel(newSentinel('sk-proj-'), 'sk-ant-'), false)
+  assert.equal(isSentinel('sk-proj-solera-sentinel-', 'sk-proj-'), false)
   const headers = upstreamHeaders(
     {
       authorization: 'Bearer s',
@@ -120,6 +124,31 @@ test('passerelle : relaie vers l’API avec le vrai jeton, en flux, et rien d’
   await gateway.closed
 })
 
+test('passerelle : une sentinelle imposée remplace celle qu’elle tirerait', async (t) => {
+  const upstream = await echoUpstream(t)
+  const sentinel = 'sk-proj-solera-sentinel-fixe'
+  const gateway = await startCredentialGateway({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-proj-', sentinel })
+  t.after(() => gateway.close())
+  assert.equal(gateway.sentinel, sentinel)
+  await raw(gateway.url, '/v1/responses', { authorization: `Bearer ${sentinel}` }, '{}')
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, `Bearer ${REAL}`)
+})
+
+test('passerelle : un WebSocket reçoit 426, et le CLI repasse aussitôt en HTTPS (Codex, sondé sur 0.163.0)', async (t) => {
+  const upstream = await echoUpstream(t)
+  const gateway = await startCredentialGateway({ upstream: upstream.origin, credential: REAL, sentinelPrefix: 'sk-proj-' })
+  t.after(() => gateway.close())
+  const answer = await raw(gateway.url, '/v1/responses', {
+    authorization: `Bearer ${gateway.sentinel}`,
+    connection: 'Upgrade',
+    upgrade: 'websocket',
+    'sec-websocket-version': '13',
+    'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+  })
+  assert.equal(answer.status, 426)
+  assert.equal(upstream.seen.length, 0)
+})
+
 test('passerelle : une API injoignable rend 502, sans rien d’autre', async (t) => {
   const gateway = await startCredentialGateway({ upstream: 'http://127.0.0.1:1', credential: REAL, sentinelPrefix: 'x-' })
   t.after(() => gateway.close())
@@ -149,6 +178,30 @@ test('masquage : la variable reçoit la sentinelle et l’URL celle de la passer
   await assert.rejects(masked.apply({ CLAUDE_CODE_OAUTH_TOKEN: REAL }), /closed/u)
 })
 
+test('masquage : Codex lit l’URL de sa passerelle dans un argument, et sa sentinelle dans le home masqué', async (t) => {
+  const upstream = await echoUpstream(t)
+  const entry = { ...codexMaskedCredential('sk-proj-solera-sentinel-fixe'), upstream: upstream.origin }
+  assert.deepEqual(codexMaskedCredential('s'), {
+    variable: 'SOLERA_CODEX_API_KEY',
+    baseUrlVariable: 'SOLERA_CODEX_BASE_URL',
+    upstream: 'https://api.openai.com',
+    sentinelPrefix: 'sk-proj-',
+    sentinel: 's',
+    baseUrlArgs: ['-c', 'openai_base_url="{url}/v1"'],
+  })
+  const masked = new MaskedCredentials([entry])
+  t.after(() => masked.close())
+  const env: Record<string, string> = { SOLERA_CODEX_API_KEY: 'sk-proj-la-vraie-cle' }
+  const args = await masked.apply(env)
+  assert.equal(env.SOLERA_CODEX_API_KEY, 'sk-proj-solera-sentinel-fixe')
+  assert.match(env.SOLERA_CODEX_BASE_URL!, /^http:\/\/127\.0\.0\.1:\d+$/u)
+  assert.deepEqual(args, ['-c', `openai_base_url="${env.SOLERA_CODEX_BASE_URL!}/v1"`])
+  await raw(env.SOLERA_CODEX_BASE_URL!, '/v1/responses', { authorization: 'Bearer sk-proj-solera-sentinel-fixe' }, '{}')
+  assert.equal(upstream.seen.at(-1)!.headers.authorization, 'Bearer sk-proj-la-vraie-cle')
+  // Une commande sans la clé ne reçoit pas l'argument.
+  assert.deepEqual(await masked.apply({ PATH: '/usr/bin' }), [])
+})
+
 test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeton reste hors de l’environnement', async () => {
   const masked = new MaskedCredentials([{ variable: 'V', baseUrlVariable: 'U', upstream: 'https://x.example', sentinelPrefix: '' }], () =>
     Promise.reject(new Error('EADDRINUSE')),
@@ -158,7 +211,7 @@ test('masquage : une passerelle qui ne démarre pas refuse le lancement, le jeto
   assert.equal(env.U, undefined)
 })
 
-test('portée de session : Claude masqué par sa passerelle, Codex et Grok refusés tant que leurs comptes ne se masquent pas', async (t) => {
+test('portée de session : Claude et Codex masqués par leur passerelle, un compte ChatGPT et Grok refusés', async (t) => {
   const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-test-')))
   t.after(() => rm(base, { recursive: true, force: true }))
   execFileSync('git', ['init', '-q', base])
@@ -172,9 +225,25 @@ test('portée de session : Claude masqué par sa passerelle, Codex et Grok refus
   ])
   assert.equal(sessionScope({ ...input, agent: 'claude', accountEnv: { CLAUDE_CODE_OAUTH_TOKEN: REAL } }).masked, undefined)
 
-  const refused = (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === 'credential_masking_unsupported'
-  assert.throws(() => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' }, masking: true }), refused)
-  assert.throws(() => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }), refused)
+  // Codex : le home masqué, sa sentinelle, et la clé par la variable de Solera (#678).
+  const homes = new CodexAccountHomes(join(base, 'codex-accounts'))
+  const { home, sentinel } = homes.ensureMasked('compte')
+  const codex = sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: home, SOLERA_CODEX_API_KEY: 'sk-proj-cle' }, masking: true })
+  assert.deepEqual(codex.masked, [codexMaskedCredential(sentinel)])
+  assert.ok(codex.writable.includes(home))
+  // La clé passée, la bascule éteinte entre-temps : masquée quand même, jamais en clair.
+  const toggled = sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: home, SOLERA_CODEX_API_KEY: 'sk-proj-cle' } })
+  assert.deepEqual(toggled.masked, [codexMaskedCredential(sentinel)])
+
+  const refused = (code: string) => (err: unknown) => err instanceof EnvironmentUnavailableError && err.code === code
+  // Sans clé : un compte ChatGPT, dont le jeton se rafraîchit.
+  assert.throws(() => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' }, masking: true }), refused('credential_masking_refreshing_account'))
+  // Une clé sans home masqué qui porte la sentinelle : refusé plutôt que lancé.
+  assert.throws(
+    () => sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c', SOLERA_CODEX_API_KEY: 'k' }, masking: true }),
+    refused('credential_masking_failed'),
+  )
+  assert.throws(() => sessionScope({ ...input, agent: 'grok', accountEnv: { GROK_HOME: '/data/g' }, masking: true }), refused('credential_masking_unsupported'))
   assert.ok(sessionScope({ ...input, agent: 'codex', accountEnv: { CODEX_HOME: '/data/c' } }).writable.includes('/data/c'))
 })
 
