@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { FastifyInstance } from 'fastify'
+import { RUNNER_CONNECT_PATH } from '@solera/protocol'
 import { MCP_ENDPOINT_PATH } from '../agents/mcp-builtin.js'
 
 /** Les en-têtes qu'un proxy pose, et qu'un agent n'a jamais à poser (#716). */
@@ -13,10 +15,13 @@ const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-proto', 'x-f
  * `trustedProxies` croit : sur le port de l'interface, ils pourraient écrire leur
  * propre `X-Forwarded-For` et contourner la limite de connexions. Une NetworkPolicy ne
  * filtre pas par chemin, d'où un port à part, qu'elle ouvre à eux seuls. Il ne sert que
- * le serveur MCP, et sans les en-têtes de proxy : l'adresse comptée est celle du socket.
+ * le serveur MCP et la connexion des hôtes de runner, sans les en-têtes de proxy :
+ * l'adresse comptée est celle du socket.
  *
  * Les requêtes passent par le routeur de l'application principale : mêmes routes, même
- * authentification. Pas de WebSocket ici : le MCP est en HTTP.
+ * authentification. Un seul WebSocket : la connexion des hôtes de runner des pods et des
+ * conteneurs (`RUNNER_CONNECT_PATH`, #637), remise à l'application principale comme si
+ * elle était arrivée chez elle.
  */
 export async function listenForAgents(app: FastifyInstance, host: string, port: number): Promise<Server> {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -28,6 +33,17 @@ export async function listenForAgents(app: FastifyInstance, host: string, port: 
     }
     for (const header of PROXY_HEADERS) delete req.headers[header]
     app.routing(req, res)
+  })
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const path = (req.url ?? '/').split('?')[0]
+    if (path !== RUNNER_CONNECT_PATH) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
+    for (const header of PROXY_HEADERS) delete req.headers[header]
+    // `@fastify/websocket` écoute les `upgrade` du serveur principal et les fait passer
+    // par son routeur : la même route, la même authentification par jeton d'hôte.
+    app.server.emit('upgrade', req, socket, head)
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

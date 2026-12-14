@@ -1,0 +1,294 @@
+import { spawn as spawnChild, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { constants } from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
+import { spawn as spawnPty, type IPty } from 'node-pty'
+import { RUNNER_PROCESS_CHUNK_MAX, type RunnerHostMessage, type RunnerServerMessage } from '@solera/protocol'
+import { signalName } from '../environments/process.js'
+import { errorMessage } from '../text.js'
+
+type ProcessMessage = Extract<RunnerServerMessage, { t: `process.${string}` }>
+type ProcessReport = Extract<RunnerHostMessage, { t: `process.${string}` }>
+
+export interface HostProcessesOptions {
+  /** Envoie au serveur ; faux si la connexion n'est pas ouverte. */
+  send(message: ProcessReport): boolean
+  /** Le délai entre SIGTERM et SIGKILL au groupe ; 3 s comme `reap.ts`. */
+  killAfterMs?: number
+  /** Ce qu'un processus garde de sa sortie pendant une coupure ; au-delà, elle est perdue. */
+  bufferBytes?: number
+  log?(line: string): void
+}
+
+interface HostedProcess {
+  id: string
+  pid: number | undefined
+  child: ChildProcessWithoutNullStreams | null
+  pty: IPty | null
+  exited: boolean
+  /** Ce qui attend une connexion : sa sortie, puis sa fin. */
+  queue: ProcessReport[]
+  queued: number
+  /** Relâché par le serveur, ou tué faute de serveur : on n'en rend plus rien. */
+  released: boolean
+  /** Sa sortie a débordé la file pendant une coupure : la suite n'est plus gardée, sa fin le dit. */
+  truncated: boolean
+  /** L'entrée d'un pseudo-terminal arrive en morceaux d'octets, coupés n'importe où. */
+  input: StringDecoder | null
+}
+
+/** Le temps laissé aux flux d'un processus sorti pour se vider, quand un petit-enfant les tient. */
+const DRAIN_MS = 250
+
+/**
+ * Les processus de l'environnement que l'hôte possède (protocole v2, #637) : terminaux,
+ * services, actions, sondes, lancés à la demande du serveur. Chacun est en tête de son
+ * groupe, et c'est le groupe que l'hôte tue : SIGHUP et SIGTERM, puis SIGKILL s'il vit
+ * encore. Ce que faisait `reap.ts` par un fichier pid, l'hôte le fait parce qu'il est
+ * leur parent.
+ *
+ * Pendant une coupure, leur sortie et leur fin attendent dans une file bornée, rendue au
+ * retour du serveur.
+ */
+export class HostProcesses {
+  private readonly processes = new Map<string, HostedProcess>()
+  private connected = false
+
+  constructor(private readonly options: HostProcessesOptions) {}
+
+  /** Ceux que le serveur peut encore réclamer, pour le `hello`. */
+  ids(): string[] {
+    return [...this.processes.values()].filter((p) => !p.released).map((p) => p.id)
+  }
+
+  get size(): number {
+    return this.processes.size
+  }
+
+  /** Le serveur est là : ce qui attendait part, dans l'ordre. */
+  online(): void {
+    this.connected = true
+    for (const hosted of [...this.processes.values()]) {
+      const queue = hosted.queue.splice(0)
+      hosted.queued = 0
+      for (const report of queue) this.report(hosted, report)
+    }
+  }
+
+  offline(): void {
+    this.connected = false
+  }
+
+  /** Un message du serveur. Synchrone : l'ordre des messages est celui des gestes. */
+  receive(message: ProcessMessage): void {
+    switch (message.t) {
+      case 'process.spawn':
+        return this.spawn(message)
+      case 'process.stdin': {
+        const hosted = this.live(message.id)
+        if (!hosted) return
+        const data = Buffer.from(message.data, 'base64')
+        if (hosted.pty) {
+          const text = (hosted.input ??= new StringDecoder('utf8')).write(data)
+          if (text) hosted.pty.write(text)
+        }
+        else hosted.child?.stdin.write(data)
+        return
+      }
+      case 'process.end':
+        this.live(message.id)?.child?.stdin.end()
+        return
+      case 'process.resize': {
+        const pty = this.live(message.id)?.pty
+        try {
+          pty?.resize(message.cols, message.rows)
+        } catch {
+          // Sorti entre-temps.
+        }
+        return
+      }
+      case 'process.kill':
+        return this.kill(message.id, message.signal as NodeJS.Signals)
+      case 'process.release':
+        for (const id of message.ids) this.release(id)
+        return
+    }
+  }
+
+  /** Tue tout ce que l'hôte porte, sans plus en rien rendre : serveur perdu, ou arrêt. */
+  releaseAll(): void {
+    for (const id of [...this.processes.keys()]) this.release(id)
+  }
+
+  private release(id: string): void {
+    const hosted = this.processes.get(id)
+    if (!hosted) return
+    hosted.released = true
+    hosted.queue = []
+    hosted.queued = 0
+    if (hosted.exited) this.processes.delete(id)
+    else this.kill(id, 'SIGTERM')
+  }
+
+  private live(id: string): HostedProcess | null {
+    const hosted = this.processes.get(id)
+    return hosted && !hosted.exited ? hosted : null
+  }
+
+  private spawn(message: Extract<ProcessMessage, { t: 'process.spawn' }>): void {
+    if (this.processes.has(message.id)) {
+      this.options.log?.(`processus ${message.id} déjà lancé, demande ignorée`)
+      return
+    }
+    const hosted: HostedProcess = {
+      id: message.id,
+      pid: undefined,
+      child: null,
+      pty: null,
+      exited: false,
+      queue: [],
+      queued: 0,
+      released: false,
+      truncated: false,
+      input: null,
+    }
+    this.processes.set(message.id, hosted)
+    const env = { ...process.env, ...message.env }
+    try {
+      if (message.pty) {
+        const pty = spawnPty(message.command, message.args, {
+          name: message.pty.name,
+          cols: message.pty.cols,
+          rows: message.pty.rows,
+          cwd: message.cwd,
+          env: env as Record<string, string>,
+        })
+        hosted.pty = pty
+        hosted.pid = pty.pid
+        pty.onData((data) => {
+          for (const chunk of chunks(data)) this.report(hosted, { t: 'process.data', id: hosted.id, data: chunk })
+        })
+        pty.onExit(({ exitCode, signal }) => {
+          // node-pty rend « 0 » pour un processus tué par un signal.
+          this.exit(hosted, signal ? { code: null, signal: signalName(signal) } : { code: exitCode, signal: null })
+        })
+        return
+      }
+      // En tête de son groupe : c'est lui qu'on tue, enfants compris.
+      const child = spawnChild(message.command, message.args, { cwd: message.cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      hosted.child = child
+      hosted.pid = child.pid
+      // Un processus qui sort sans lire son entrée : l'écriture en attente échoue en EPIPE.
+      child.stdin.on('error', () => undefined)
+      for (const stream of ['stdout', 'stderr'] as const) {
+        child[stream].on('data', (data: Buffer) => {
+          for (let at = 0; at < data.length; at += CHUNK_BYTES) {
+            this.report(hosted, { t: 'process.output', id: hosted.id, stream, data: data.subarray(at, at + CHUNK_BYTES).toString('base64') })
+          }
+        })
+      }
+      child.on('error', (err) => {
+        // Un processus qui n'a pas démarré n'a pas d'`exit`.
+        if (child.pid === undefined) this.exit(hosted, { code: null, signal: null, error: errorMessage(err) })
+      })
+      child.once('exit', (code, signal) => {
+        // Sa sortie d'abord : les flux se ferment juste après, sauf si un petit-enfant détaché
+        // les tient encore.
+        const drained = new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, DRAIN_MS)
+          child.once('close', () => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+        void drained.then(() => this.exit(hosted, { code, signal }))
+      })
+    } catch (err) {
+      this.exit(hosted, { code: null, signal: null, error: errorMessage(err) })
+    }
+  }
+
+  /**
+   * Un signal au groupe. SIGTERM et SIGHUP : les deux d'abord (un shell interactif ignore
+   * SIGTERM), puis SIGKILL au groupe s'il vit encore après le délai, même si son chef est
+   * déjà sorti : une action `pnpm dev` laisse des enfants qui tiennent un port.
+   */
+  private kill(id: string, signal: NodeJS.Signals): void {
+    const hosted = this.live(id)
+    if (!hosted || hosted.pid === undefined) return
+    const pid = hosted.pid
+    if (!(signal in constants.signals)) {
+      this.options.log?.(`signal inconnu ${signal}, SIGTERM à la place`)
+      signal = 'SIGTERM'
+    }
+    if (signal !== 'SIGTERM' && signal !== 'SIGHUP') {
+      signalGroup(pid, signal)
+      return
+    }
+    signalGroup(pid, 'SIGHUP')
+    signalGroup(pid, 'SIGTERM')
+    const timer = setTimeout(() => signalGroup(pid, 'SIGKILL'), this.options.killAfterMs ?? 3_000)
+    timer.unref()
+  }
+
+  private exit(hosted: HostedProcess, exit: { code: number | null; signal: NodeJS.Signals | null; error?: string }): void {
+    if (hosted.exited) return
+    hosted.exited = true
+    if (hosted.released) {
+      this.processes.delete(hosted.id)
+      return
+    }
+    const error = exit.error ?? (hosted.truncated ? 'Output lost: the runner host was cut from the server and its buffer overflowed.' : undefined)
+    this.report(hosted, {
+      t: 'process.exit',
+      id: hosted.id,
+      code: exit.code,
+      signal: exit.signal,
+      ...(error ? { error: error.slice(0, 4096) } : {}),
+    })
+  }
+
+  /** Au serveur s'il est là, sinon dans la file du processus, bornée hors sa fin. */
+  private report(hosted: HostedProcess, report: ProcessReport): void {
+    if (hosted.released) return
+    if (this.connected && hosted.queue.length === 0 && this.options.send(report)) {
+      if (report.t === 'process.exit') this.processes.delete(hosted.id)
+      return
+    }
+    if (report.t !== 'process.exit') {
+      // Une sortie à trous serait pire qu'une sortie coupée : au premier débordement, plus
+      // rien n'est gardé, et sa fin dira qu'elle est incomplète.
+      if (hosted.truncated) return
+      const size = report.data.length
+      if (hosted.queued + size > (this.options.bufferBytes ?? 1_048_576)) {
+        hosted.truncated = true
+        return
+      }
+      hosted.queued += size
+    }
+    hosted.queue.push(report)
+  }
+}
+
+/** Un morceau de flux brut qui tient, encodé en base64, sous la borne du protocole. */
+const CHUNK_BYTES = Math.floor((RUNNER_PROCESS_CHUNK_MAX / 4) * 3) - 4
+
+/** La sortie d'un pseudo-terminal, découpée sous la borne du protocole. */
+function chunks(text: string): string[] {
+  if (text.length <= RUNNER_PROCESS_CHUNK_MAX / 4) return [text]
+  const parts: string[] = []
+  const size = RUNNER_PROCESS_CHUNK_MAX / 4
+  for (let at = 0; at < text.length; at += size) parts.push(text.slice(at, at + size))
+  return parts
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    try {
+      process.kill(pid, signal)
+    } catch {
+      // Déjà parti.
+    }
+  }
+}

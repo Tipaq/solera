@@ -2,6 +2,7 @@ import { hostEnvironment } from '../environments/host.js'
 import { CURRENT_VERSION } from '../update/version.js'
 import type { RunnerHostBoot } from '../runner-hosts/launcher.js'
 import { RunnerHost } from './host.js'
+import { preferBundledPty } from './pty.js'
 import { createRunner } from './runners.js'
 import { openSpool } from './spool.js'
 
@@ -19,6 +20,7 @@ async function readBoot(): Promise<RunnerHostBoot> {
 const write = (line: string) => process.stdout.write(`${new Date().toISOString()} [runner-host ${process.pid}] ${line}\n`)
 
 const boot = await readBoot()
+if (boot.bundledPty) preferBundledPty()
 const spool = openSpool(boot.spoolDir)
 const host = new RunnerHost({
   url: boot.url,
@@ -29,6 +31,7 @@ const host = new RunnerHost({
   spool,
   log: write,
   orphanMs: boot.orphanMs,
+  processGraceMs: boot.processGraceMs,
   onExit: (reason) => {
     // La connexion est déjà fermée : seulement dans le fichier.
     write(`fin : ${reason}`)

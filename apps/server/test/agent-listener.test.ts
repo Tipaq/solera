@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import test, { type TestContext } from 'node:test'
+import websocket from '@fastify/websocket'
 import Fastify from 'fastify'
+import { RUNNER_CONNECT_PATH } from '@solera/protocol'
 import { MCP_ENDPOINT_PATH } from '../src/agents/mcp-builtin.js'
 import { listenForAgents } from '../src/http/agent-listener.js'
 
 /** L'application principale, qui croit la boucle locale comme le chart croit le CIDR des pods. */
 async function harness(t: TestContext) {
   const app = Fastify({ trustProxy: ['loopback'] })
+  await app.register(websocket)
+  // La route des hôtes de runner, comme `RunnerHosts.register` la pose.
+  app.get(RUNNER_CONNECT_PATH, { websocket: true }, (socket, request) => {
+    socket.send(JSON.stringify({ authorization: request.headers.authorization, forwarded: request.headers['x-forwarded-for'] ?? null }))
+  })
   app.all(MCP_ENDPOINT_PATH, async (request) => ({ ip: request.ip, protocol: request.protocol }))
   app.post('/api/auth/login', async () => ({ ok: true }))
   await app.listen({ host: '127.0.0.1', port: 0 })
@@ -39,4 +46,25 @@ test('port des agents : rien d’autre que le MCP, la connexion comprise', async
   assert.equal(login.status, 404)
   assert.equal(((await login.json()) as { error: { code: string } }).error.code, 'not_found')
   assert.equal((await fetch(`${agents}${MCP_ENDPOINT_PATH}?x=1`, { method: 'POST' })).status, 200)
+})
+
+/** Le premier message d'un WebSocket, ou l'erreur qui l'a empêché. */
+function firstMessage(url: string, headers: Record<string, string>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url, { headers } as unknown as string[])
+    socket.addEventListener('message', (event) => {
+      resolve(String(event.data))
+      socket.close()
+    })
+    socket.addEventListener('error', () => reject(new Error('websocket refused')))
+  })
+}
+
+test('port des agents : la connexion des hôtes de runner y passe, sans les en-têtes de proxy (#637)', async (t) => {
+  const { agents } = await harness(t)
+  const ws = agents.replace(/^http/, 'ws')
+  const received = JSON.parse(await firstMessage(`${ws}${RUNNER_CONNECT_PATH}`, { authorization: 'Bearer solera_runner_x', ...forged }))
+  assert.deepEqual(received, { authorization: 'Bearer solera_runner_x', forwarded: null })
+  // Aucun autre WebSocket.
+  await assert.rejects(firstMessage(`${ws}/api/v1/terminals/1`, {}), /refused/)
 })
