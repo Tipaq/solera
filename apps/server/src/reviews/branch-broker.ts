@@ -15,7 +15,7 @@ import { parentBranchFor } from '../cards/parent-branch.js'
 import type { Decisions } from '../decisions/decisions.js'
 import { GIT_NETWORK_TIMEOUT_MS, gitLine, gitMessage, gitOk, gitResult } from '../git/exec.js'
 import { Refusal } from '../sessions/refusal.js'
-import { errorMessage } from '../text.js'
+import { clip, errorMessage } from '../text.js'
 import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
 import { reviewOf } from './reviews.js'
@@ -55,6 +55,18 @@ export const CI_PUSH_OPTIONS = { push: 'Pousser', refuse: 'Ne pas pousser' } as 
 /** Ce que la décision liste de fichiers de CI, avant « et N autres ». */
 const CI_LISTED_FILES = 30
 
+/** Ce que le message rendu à l'agent nomme de fichiers de CI, avant « et N autres ». */
+const CI_NAMED_FILES = 5
+
+/**
+ * Les bornes des morceaux variables de la décision, pour que le pire cas (30 fichiers,
+ * tous les noms au plus long) tienne sous `MAX_DECISION_CONTEXT_CHARS` sans diff.
+ */
+const CLIP = { title: 120, branch: 200, file: 120, path: 500, answer: 500, note: 300 } as const
+
+/** Les clôtures du bloc de diff et la mention de troncature, retenues sur la place du diff. */
+const DIFF_FRAME_CHARS = 64
+
 /** Ce que l'on passe à git pour que rien du dépôt ne s'exécute : hooks et fsmonitor. */
 const INERT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
@@ -65,6 +77,10 @@ const MAX_BODY_CHARS = 60_000
 interface CiChanges {
   files: string[]
   diff: string
+  /** Le commit de la forge contre lequel le diff est lu ; null sans base lisible. */
+  base: string | null
+  /** Pourquoi la base n'est pas celle qu'on attendait, à dire à la personne qui décide. */
+  note: string | null
 }
 
 /** La réponse d'une personne à la décision, telle que `agent_requests.answer` la garde. */
@@ -203,13 +219,18 @@ export class BranchBroker {
   private async ciChanges(requester: Requester, project: ProjectRow, branch: SessionBranch): Promise<CiChanges | null> {
     const repo = project.workspacePath
     let target: string | null = branch.name
+    let note: string | null = null
     let base = await forgeHead(repo, branch.name)
     if (!base) {
+      // La branche de la parente injoignable, la branche par défaut sert de base : la
+      // comparaison montre alors plus de CI, jamais moins. La personne qui décide le sait.
       try {
-        target = (await parentBranchFor(this.db, project, requester.cardId)) ?? (await forgeDefaultBranch(repo))
+        target = await parentBranchFor(this.db, project, requester.cardId)
       } catch (err) {
-        throw new Refusal(`Solera ne sait pas contre quoi lire ce que ce push change : ${errorMessage(err)}`)
+        target = null
+        note = `La branche de la carte parente n'a pas pu être lue (${errorMessage(err)}) : la comparaison se fait contre la branche par défaut.`
       }
+      target ??= await forgeDefaultBranch(repo)
       base = target ? await forgeHead(repo, target) : null
     }
     if (base && target && !(await gitOk(repo, ['cat-file', '-e', `${base}^{commit}`]))) {
@@ -229,7 +250,7 @@ export class BranchBroker {
     const shown = base
       ? await gitResult(repo, ['diff', '--no-renames', '--no-color', `${base}...${branch.head}`, '--', ...CI_PATHS])
       : { stdout: '' }
-    return { files, diff: shown.stdout }
+    return { files, diff: shown.stdout, base, note }
   }
 
   /**
@@ -251,6 +272,7 @@ export class BranchBroker {
           eq(pushApprovals.headSha, branch.head),
         ),
       )
+      .orderBy(pushApprovals.createdAt)
       .all()
     const files = fileList(ci.files)
     const answers: CiAnswer[] = []
@@ -267,7 +289,7 @@ export class BranchBroker {
       throw new Refusal(
         [
           `L'utilisateur a refusé ce push, qui modifie la CI (${files}) : Solera ne poussera pas ${branch.head.slice(0, 8)}.`,
-          refused.text?.trim() ? `Il a ajouté : « ${clip(refused.text.trim(), 500)} ».` : '',
+          refused.text?.trim() ? `Il a ajouté : « ${clip(refused.text.trim(), CLIP.answer)} ».` : '',
           'Retire ces changements de ta branche, ou demande-lui ce qu’il veut ; un nouveau commit qui touche la CI redemandera son accord.',
         ]
           .filter(Boolean)
@@ -285,7 +307,7 @@ export class BranchBroker {
     let id: string
     try {
       id = decisions.file(requester, project, {
-        question: `Pousser \`${clip(branch.name, 200)}\` à ${branch.head.slice(0, 8)} ? Ce push modifie la CI du dépôt.`,
+        question: `Pousser \`${clip(branch.name, CLIP.branch)}\` à ${branch.head.slice(0, 8)} ? Ce push modifie la CI du dépôt.`,
         context: ciContext(requester, branch, ci),
         options: [CI_PUSH_OPTIONS.push, CI_PUSH_OPTIONS.refuse],
       })
@@ -300,7 +322,7 @@ export class BranchBroker {
       .values({ decisionId: id, projectId: project.id, conversationId: requester.id, branch: branch.name, headSha: branch.head, createdAt: Date.now() })
       .run()
     return [
-      unsettled ? `L'utilisateur a répondu sans choisir « ${CI_PUSH_OPTIONS.push} » ni « ${CI_PUSH_OPTIONS.refuse} » (« ${clip(unsettled, 500)} ») : Solera lui redemande son accord.` : '',
+      unsettled ? `L'utilisateur a répondu sans choisir « ${CI_PUSH_OPTIONS.push} » ni « ${CI_PUSH_OPTIONS.refuse} » (« ${clip(unsettled, CLIP.answer)} ») : Solera lui redemande son accord.` : '',
       `Rien n'est poussé : ce commit modifie la CI (${files}), et Solera demande l'accord de l'utilisateur avant de le pousser. Termine ton tour ; sa réponse t'arrivera en message, et tu rappelleras push_branch.`,
     ]
       .filter(Boolean)
@@ -429,9 +451,9 @@ function list(branches: Array<{ name: string }>): string {
 }
 
 /** Les fichiers de CI, pour l'agent : les premiers, puis leur nombre. */
-function fileList(files: string[], shown = 5): string {
-  const named = files.slice(0, shown).map((file) => `\`${clip(file, 200)}\``)
-  return files.length > shown ? `${named.join(', ')} et ${files.length - shown} autres` : named.join(', ')
+function fileList(files: string[]): string {
+  const named = files.slice(0, CI_NAMED_FILES).map((file) => `\`${clip(file, CLIP.file)}\``)
+  return files.length > CI_NAMED_FILES ? `${named.join(', ')} et ${files.length - CI_NAMED_FILES} autres` : named.join(', ')
 }
 
 /**
@@ -440,19 +462,24 @@ function fileList(files: string[], shown = 5): string {
  * Tronqué ou absent, il renvoie au commit dans l'arbre, qui n'est pas encore sur la forge.
  */
 function ciContext(requester: Pick<ConversationRow, 'title'>, branch: SessionBranch, ci: CiChanges): string {
-  const listed = ci.files.slice(0, CI_LISTED_FILES).map((file) => `- \`${clip(file, 150)}\``)
+  const listed = ci.files.slice(0, CI_LISTED_FILES).map((file) => `- \`${clip(file, CLIP.file)}\``)
   if (ci.files.length > CI_LISTED_FILES) listed.push(`- … et ${ci.files.length - CI_LISTED_FILES} autres`)
   const head = [
-    `La session « ${clip(requester.title, 120)} » demande à Solera de pousser \`${clip(branch.name, 200)}\` (commit \`${branch.head}\`). Il change ${ci.files.length} fichier${ci.files.length > 1 ? 's' : ''} de CI : sur la forge, ces workflows tourneront avec les secrets du dépôt.`,
+    `La session « ${clip(requester.title, CLIP.title)} » demande à Solera de pousser \`${clip(branch.name, CLIP.branch)}\` (commit \`${branch.head}\`). Il change ${ci.files.length} fichier${ci.files.length > 1 ? 's' : ''} de CI : sur la forge, ces workflows tourneront avec les secrets du dépôt.`,
+    ...(ci.note ? ['', clip(ci.note, CLIP.note)] : []),
     '',
     ...listed,
     '',
   ].join('\n')
-  const whole = `Le commit n'est pas encore sur la forge : il se relit en entier dans l'arbre de la session, \`git -C ${clip(branch.path, 500)} show ${branch.head}\`.`
+  // Toute la CI que le push change, pas seulement son dernier commit : elle a pu changer plus tôt.
+  const tree = clip(branch.path, CLIP.path)
+  const whole = ci.base
+    ? `Ce push n'est pas encore sur la forge : il se relit en entier dans l'arbre de la session, \`git -C ${tree} diff ${ci.base}...${branch.head} -- ${CI_PATHS.join(' ')}\`.`
+    : `La forge n'a pas de base lisible pour ce push : toute la CI de la branche compte comme nouvelle. Elle se relit dans l'arbre de la session, \`git -C ${tree} show ${branch.head}:.github/\` puis chaque fichier listé.`
   const rule = `Seul « ${CI_PUSH_OPTIONS.push} » le fait partir ; une réponse en texte libre ne tranche rien, et le prochain push redemandera.`
   const diff = ci.diff.trimEnd()
   // Ce qui reste au diff, clôtures et mention de troncature comprises.
-  const room = MAX_DECISION_CONTEXT_CHARS - head.length - whole.length - rule.length - 64
+  const room = MAX_DECISION_CONTEXT_CHARS - head.length - whole.length - rule.length - DIFF_FRAME_CHARS
   const parts = [head]
   if (!diff) {
     parts.push(whole)
@@ -463,8 +490,4 @@ function ciContext(requester: Pick<ConversationRow, 'title'>, branch: SessionBra
   }
   parts.push('', rule)
   return parts.join('\n')
-}
-
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }

@@ -338,7 +338,7 @@ test('broker : beaucoup de fichiers de CI et un long nom tiennent dans la décis
   const payload = JSON.parse(db.select().from(agentRequests).where(eq(agentRequests.id, approval.decisionId)).get()!.payload) as { context: string }
   assert.ok(payload.context.length <= MAX_DECISION_CONTEXT_CHARS, `${payload.context.length} caractères`)
   assert.match(payload.context, /… et 90 autres/)
-  assert.match(payload.context, new RegExp(`git -C .* show ${head}`), 'tronqué, il dit où relire le commit entier')
+  assert.match(payload.context, new RegExp(`git -C .* diff [0-9a-f]{40}\\.\\.\\.${head} -- \\.github/workflows/ \\.github/actions/`), 'tronqué, il dit où relire toute la CI du push')
 })
 
 test('broker : une autre décision en attente, le push dit qu’il attend', async (t) => {
