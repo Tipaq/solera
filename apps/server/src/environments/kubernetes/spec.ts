@@ -18,8 +18,10 @@ export const CONFINED_LABEL = 'solera.dev/confined'
 export const NETWORK_LABEL = 'solera.dev/network'
 
 /**
- * La NetworkPolicy d'un pod scellé (#412) : sa seule sortie, le port du proxy de sa
- * session dans le pod de Solera. Elle porte le nom du pod, et les labels de l'instance
+ * La NetworkPolicy d'un pod scellé (#412) : ses seules sorties, le port du proxy de sa
+ * session dans le pod de Solera, et celui des hôtes de runner (#416). Ce dernier ne sert
+ * que la connexion de l'hôte du pod, qui porte tous ses processus, et exige son jeton :
+ * le MCP et les passerelles de jetons restent sur le port des agents, fermé. Elle porte le nom du pod, et les labels de l'instance
  * et du pod confiné, pour qu'un serveur redémarré retrouve celles qu'il a laissées.
  */
 export function sealedEgressPolicy(plan: {
@@ -29,6 +31,8 @@ export function sealedEgressPolicy(plan: {
   confined: string
   solera: { namespace: string; labels: Record<string, string> }
   port: number
+  /** Le port des hôtes de runner du pod de Solera ; absent, la seule sortie est le proxy. */
+  runnerPort?: number
 }): Record<string, unknown> {
   return {
     apiVersion: 'networking.k8s.io/v1',
@@ -49,7 +53,7 @@ export function sealedEgressPolicy(plan: {
               podSelector: { matchLabels: plan.solera.labels },
             },
           ],
-          ports: [{ port: plan.port, protocol: 'TCP' }],
+          ports: [{ port: plan.port, protocol: 'TCP' }, ...(plan.runnerPort ? [{ port: plan.runnerPort, protocol: 'TCP' }] : [])],
         },
       ],
     },

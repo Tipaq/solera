@@ -355,6 +355,7 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
     SOLERA_POD_IP: '10.42.0.7',
     SOLERA_ENVS_SEALED_PORTS: '7600-7699',
     SOLERA_AGENT_PORT: '7518',
+    SOLERA_RUNNER_PORT: '7519',
     SOLERA_NAMESPACE: 'solera',
     SOLERA_ENVS_SOLERA_SELECTOR: 'app.kubernetes.io/name=solera,app.kubernetes.io/instance=solera',
   }
@@ -362,9 +363,12 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
     host: '10.42.0.7',
     ports: { from: 7600, to: 7699 },
     agentPort: 7518,
+    runnerPort: 7519,
     solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera', 'app.kubernetes.io/instance': 'solera' } },
   })
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SOLERA_SELECTOR: '' }, { port: 7517 })?.sealed, null)
+  // Sans le port des hôtes, l'hôte d'un pod scellé perdrait le serveur : pas de `sealed` (#416).
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_RUNNER_PORT: '' }, { port: 7517 })?.sealed, null)
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealed, null)
 })
 
@@ -386,9 +390,11 @@ test('sealed (#631) : la NetworkPolicy commune laisse les pods scellés à la le
     confined: 'id-1',
     solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera' } },
     port: 7642,
+    runnerPort: 7519,
   }) as { spec: { podSelector: { matchLabels: Record<string, string> }; egress: { ports: { port: number }[]; to: unknown[] }[] } }
   assert.deepEqual(policy.spec.podSelector.matchLabels, { 'solera.dev/confined': 'id-1', 'solera.dev/network': 'sealed' })
-  assert.deepEqual(policy.spec.egress.map((rule) => rule.ports.map((p) => p.port)), [[7642]])
+  // Le proxy de la session, et le port des hôtes de runner (#416) : jamais celui des agents.
+  assert.deepEqual(policy.spec.egress.map((rule) => rule.ports.map((p) => p.port)), [[7642, 7519]])
 })
 
 /** Un pod confiné en mémoire, qui répond à la sonde de sortie directe par `probeCode`. */

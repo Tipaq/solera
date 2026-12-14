@@ -5,7 +5,7 @@ import websocket from '@fastify/websocket'
 import Fastify from 'fastify'
 import { RUNNER_CONNECT_PATH } from '@solera/protocol'
 import { MCP_ENDPOINT_PATH } from '../src/agents/mcp-builtin.js'
-import { listenForAgents } from '../src/http/agent-listener.js'
+import { listenForAgents, listenForRunners } from '../src/http/agent-listener.js'
 
 /** L'application principale, qui croit la boucle locale comme le chart croit le CIDR des pods. */
 async function harness(t: TestContext) {
@@ -19,13 +19,16 @@ async function harness(t: TestContext) {
   app.post('/api/auth/login', async () => ({ ok: true }))
   await app.listen({ host: '127.0.0.1', port: 0 })
   const agents = await listenForAgents(app, '127.0.0.1', 0)
+  const runners = await listenForRunners(app, '127.0.0.1', 0)
   t.after(async () => {
     agents.close()
+    runners.close()
     await app.close()
   })
   return {
     ui: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
     agents: `http://127.0.0.1:${(agents.address() as AddressInfo).port}`,
+    runners: `http://127.0.0.1:${(runners.address() as AddressInfo).port}`,
   }
 }
 
@@ -67,4 +70,16 @@ test('port des agents : la connexion des hôtes de runner y passe, sans les en-t
   assert.deepEqual(received, { authorization: 'Bearer solera_runner_x', forwarded: null })
   // Aucun autre WebSocket.
   await assert.rejects(firstMessage(`${ws}/api/v1/terminals/1`, {}), /refused/)
+})
+
+test('port des hôtes : la seule connexion des hôtes de runner, ni MCP ni autre route (#416)', async (t) => {
+  const { runners } = await harness(t)
+  const ws = runners.replace(/^http/, 'ws')
+  const received = JSON.parse(await firstMessage(`${ws}${RUNNER_CONNECT_PATH}`, { authorization: 'Bearer solera_runner_x', ...forged }))
+  assert.deepEqual(received, { authorization: 'Bearer solera_runner_x', forwarded: null })
+  await assert.rejects(firstMessage(`${ws}/api/v1/terminals/1`, {}), /refused/)
+  // Un pod scellé joint ce port : le MCP n'y est pas.
+  const mcp = await fetch(`${runners}${MCP_ENDPOINT_PATH}`, { method: 'POST' })
+  assert.equal(mcp.status, 404)
+  assert.equal((await fetch(`${runners}/api/auth/login`, { method: 'POST' })).status, 404)
 })

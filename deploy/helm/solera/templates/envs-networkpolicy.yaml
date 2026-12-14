@@ -1,9 +1,9 @@
 {{- if .Values.environments.enabled }}
 {{- $np := .Values.environments.networkPolicy }}
 # Le réseau des pods d'environnement. Le trafic du nœud (sondes du kubelet) passe
-# toujours, et l'exec ne passe pas par le réseau des pods (API → kubelet).
+# toujours. Plus rien ne passe par l'exec : tout tourne par l'hôte de runner du pod (#654).
 # Entrée : Solera, et les proxys de l'aperçu avec `environments.previewTag`.
-# Sortie : le DNS, le port des agents de Solera, et internet hors des plages privées :
+# Sortie : le DNS, le port des agents de Solera et celui des hôtes de runner, et internet hors des plages privées :
 # ni l'API Kubernetes, ni les autres pods et Services, ni le port de l'interface de
 # Solera, où un agent pourrait écrire son X-Forwarded-For.
 # Il faut un CNI qui applique les NetworkPolicy (celui de k3s le fait).
@@ -46,7 +46,8 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    # Le MCP de Solera : la règle porte sur le port du conteneur, derrière le Service.
+    # Le MCP de Solera, et la connexion des hôtes de runner (#416) : la règle porte sur
+    # les ports du conteneur, derrière le Service.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -57,6 +58,8 @@ spec:
       ports:
         - port: 7518
           protocol: TCP
+        - port: 7519
+          protocol: TCP
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -65,9 +68,10 @@ spec:
 ---
 # Les pods `sealed` scellés (#412) : la même entrée, et aucune sortie. Chacun reçoit de
 # Solera, au moment d'être scellé, sa propre NetworkPolicy, qui n'ouvre que le port du
-# proxy de sa session dans le pod de Solera : un pod scellé ne joint pas le proxy d'une
-# autre session. Ni DNS (le proxy résout pour eux), ni le port des agents (le MCP passe
-# par le proxy), ni internet. Solera vérifie, avant de lancer l'agent, que le pod ne
+# proxy de sa session dans le pod de Solera, et celui des hôtes de runner (7519, la seule
+# connexion de son hôte, qui porte tous ses processus, #416) : un pod scellé ne joint pas
+# le proxy d'une autre session. Ni DNS (le proxy résout pour eux), ni le port des agents
+# (le MCP passe par le proxy), ni internet. Solera vérifie, avant de lancer l'agent, que le pod ne
 # joint plus le port des agents en direct.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -14,7 +14,7 @@ import { ActionRunner } from './actions/actions.js'
 import { CommandScheduler } from './actions/scheduled.js'
 import { EventLog } from './events/event-log.js'
 import { buildApp } from './http/app.js'
-import { listenForAgents } from './http/agent-listener.js'
+import { listenForAgents, listenForRunners } from './http/agent-listener.js'
 import { registerServerMetrics } from './metrics/collect.js'
 import { runnerHostLogLinesDropped } from './runner-hosts/log-intake.js'
 import { listenForMetrics } from './metrics/listener.js'
@@ -131,7 +131,7 @@ async function main(): Promise<void> {
     ...runnerHostRouting({
       machineUrl: runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
       launchMachine: detachedLauncher(config.paths.runnerHosts),
-      podUrl: sessions.environments.pods?.soleraUrl ?? null,
+      podUrl: sessions.environments.pods?.runnerUrl ?? null,
       containers: containerHosts && {
         handles: (key) => ContainerRunnerHosts.handles(key),
         connectUrl: (key) => containerHosts.connectUrl(key),
@@ -361,6 +361,7 @@ async function main(): Promise<void> {
         sessions.environments.devcontainers?.credentials,
       ])
     : null
+  const runnerServer = config.server.runnerPort ? await listenForRunners(app, config.server.host, config.server.runnerPort) : null
   let metricsServer: Awaited<ReturnType<typeof listenForMetrics>> | null = null
   if (config.server.metricsPort) {
     const pods = sessions.environments.pods
@@ -427,6 +428,7 @@ async function main(): Promise<void> {
     await terminals.shutdown()
     storybooks.shutdown()
     agentServer?.close()
+    runnerServer?.close()
     metricsServer?.close()
     await app.close()
     // Les derniers fragments de flux encore en tampon, avant que la base se ferme.

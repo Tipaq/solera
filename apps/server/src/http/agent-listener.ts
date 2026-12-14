@@ -46,7 +46,35 @@ export async function listenForAgents(
     for (const header of PROXY_HEADERS) delete req.headers[header]
     app.routing(req, res)
   })
-  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  server.on('upgrade', runnerUpgrade(app))
+  await listen(server, host, port)
+  for (const routes of served) routes.markServed()
+  return server
+}
+
+/**
+ * Le port de la connexion des hôtes de runner des pods (#416) : ce seul WebSocket, rien
+ * d'autre, ni MCP ni passerelle de jetons.
+ *
+ * La NetworkPolicy d'un pod `sealed` ne laisse sortir que vers le proxy de sa session
+ * (#412), et le port des agents lui est fermé : son MCP passe par le proxy. Le proxy de
+ * srt ne laisse pas passer de WebSocket, et l'hôte du pod porte tous ses processus : il
+ * lui faut une voie à lui. Ce port la donne, sans rouvrir le MCP. Un agent scellé qui le
+ * joint n'y trouve que cette route, qui exige le jeton de l'hôte (ADR 0006).
+ */
+export async function listenForRunners(app: FastifyInstance, host: string, port: number): Promise<Server> {
+  const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
+    res.writeHead(404, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ error: { code: 'not_found', message: `This port only serves the WebSocket ${RUNNER_CONNECT_PATH}.` } }))
+  })
+  server.on('upgrade', runnerUpgrade(app))
+  await listen(server, host, port)
+  return server
+}
+
+/** La connexion d'un hôte, remise à l'application principale ; tout autre `upgrade` est refusé. */
+function runnerUpgrade(app: FastifyInstance): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
+  return (req, socket, head) => {
     const path = (req.url ?? '/').split('?')[0]
     if (path !== RUNNER_CONNECT_PATH) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -56,14 +84,15 @@ export async function listenForAgents(
     // `@fastify/websocket` écoute les `upgrade` du serveur principal et les fait passer
     // par son routeur : la même route, la même authentification par jeton d'hôte.
     app.server.emit('upgrade', req, socket, head)
-  })
-  await new Promise<void>((resolve, reject) => {
+  }
+}
+
+function listen(server: Server, host: string, port: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen({ host, port }, () => {
       server.off('error', reject)
       resolve()
     })
   })
-  for (const routes of served) routes.markServed()
-  return server
 }

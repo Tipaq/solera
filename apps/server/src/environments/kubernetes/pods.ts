@@ -81,6 +81,11 @@ export interface PodSettings {
   namespace: string
   /** Solera vu d'un pod d'environnement : son Service. */
   soleraUrl: string
+  /**
+   * Où les hôtes de runner des pods se connectent : le port à eux du Service (#416).
+   * Absent : celui des agents, `soleraUrl`.
+   */
+  runnerUrl?: string
   /** Où le volume des projets est monté dans le pod de Solera. */
   workspaceDir: string
   workspaceClaim: string
@@ -116,6 +121,12 @@ export interface PodSettings {
     host: string
     ports: { from: number; to: number }
     agentPort: number
+    /**
+     * Le port des hôtes de runner du pod de Solera (#416), que la NetworkPolicy d'un pod
+     * scellé ouvre à côté de son proxy : sans lui, son hôte perdrait le serveur au
+     * scellement.
+     */
+    runnerPort: number
     /** Le pod de Solera, tel qu'une NetworkPolicy le désigne : son namespace et ses labels. */
     solera: { namespace: string; labels: Record<string, string> }
   } | null
@@ -131,6 +142,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
   return {
     namespace: env.SOLERA_ENVS_NAMESPACE || 'solera-envs',
     soleraUrl: (env.SOLERA_ENVS_SOLERA_URL || `http://solera.${KubeApi.ownNamespace() ?? 'solera'}.svc:${server.port}`).replace(/\/+$/, ''),
+    ...(env.SOLERA_ENVS_RUNNER_URL ? { runnerUrl: env.SOLERA_ENVS_RUNNER_URL.replace(/\/+$/, '') } : {}),
     workspaceDir: env.SOLERA_ENVS_WORKSPACE_DIR || join(homedir(), 'workspace'),
     workspaceClaim: 'solera-workspace',
     dataClaim: 'solera-data',
@@ -149,6 +161,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
 function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
   const range = /^(\d+)-(\d+)$/u.exec(env.SOLERA_ENVS_SEALED_PORTS ?? '')
   const agentPort = Number(env.SOLERA_AGENT_PORT)
+  const runnerPort = Number(env.SOLERA_RUNNER_PORT)
   const labels = Object.fromEntries(
     (env.SOLERA_ENVS_SOLERA_SELECTOR ?? '')
       .split(',')
@@ -156,10 +169,10 @@ function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
       .filter((pair): pair is [string, string] => pair.length === 2 && pair[0] !== '' && pair[1] !== ''),
   )
   const namespace = env.SOLERA_NAMESPACE || KubeApi.ownNamespace()
-  if (!env.SOLERA_POD_IP || !range || !agentPort || Object.keys(labels).length === 0 || !namespace) return null
+  if (!env.SOLERA_POD_IP || !range || !agentPort || !runnerPort || Object.keys(labels).length === 0 || !namespace) return null
   const ports = { from: Number(range[1]), to: Number(range[2]) }
   if (ports.from < 1 || ports.to > 65535 || ports.from > ports.to) return null
-  return { host: env.SOLERA_POD_IP, ports, agentPort, solera: { namespace, labels } }
+  return { host: env.SOLERA_POD_IP, ports, agentPort, runnerPort, solera: { namespace, labels } }
 }
 
 /** La mémoire des pods selon le chart ; une valeur illisible prend son défaut, et la limite ne dépasse pas le plafond. */
@@ -314,9 +327,14 @@ export class PodEnvironments implements ProjectContainers {
     return this.settings.namespace
   }
 
-  /** Solera vu d'un pod : l'adresse où son hôte de runner se connecte (le port des agents). */
+  /** Solera vu d'un pod : son Service, au port des agents. */
   get soleraUrl(): string {
     return this.settings.soleraUrl
+  }
+
+  /** L'adresse où l'hôte de runner d'un pod se connecte : le port des hôtes, à défaut celui des agents. */
+  get runnerUrl(): string {
+    return this.settings.runnerUrl ?? this.settings.soleraUrl
   }
 
   /**
@@ -466,13 +484,15 @@ export class PodEnvironments implements ProjectContainers {
 
   /**
    * Scelle un pod `sealed` (#412) : sa NetworkPolicy à lui, qui n'ouvre que le port du
-   * proxy de sa session dans le pod de Solera, puis le label qui le fait sortir de la
+   * proxy de sa session dans le pod de Solera, et celui des hôtes de runner, où son hôte
+   * reste connecté (#416), puis le label qui le fait sortir de la
    * NetworkPolicy commune. Celle des pods scellés ne laisse rien sortir : un pod scellé
    * ne joint donc pas le proxy d'une autre session.
    */
   private async sealEphemeral(podName: string, port: number): Promise<void> {
-    const solera = this.settings.sealed?.solera
-    if (!solera) throw new ContainerRefusal('sealed_not_enforced', 'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts in the chart).')
+    const sealed = this.settings.sealed
+    const solera = sealed?.solera
+    if (!sealed || !solera) throw new ContainerRefusal('sealed_not_enforced', 'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts in the chart).')
     try {
       const pod = await this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${podName}`)
       const confined = pod?.metadata.labels?.[CONFINED_LABEL]
@@ -484,6 +504,7 @@ export class PodEnvironments implements ProjectContainers {
         confined,
         solera,
         port,
+        runnerPort: sealed.runnerPort,
       }))
       const patch = { metadata: { labels: { [NETWORK_LABEL]: 'sealed' } } }
       await this.api.request('PATCH', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, patch, { contentType: 'application/merge-patch+json' })
