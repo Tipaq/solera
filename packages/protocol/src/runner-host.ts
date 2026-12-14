@@ -166,7 +166,7 @@ export const runnerErrorSchema = z.object({
   /** Code et statut d'une `HttpError`, que l'interface traduit. */
   code: z.string().optional(),
   statusCode: z.number().optional(),
-  params: z.record(z.string(), z.string()).optional(),
+  params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
 })
 export type RunnerError = z.infer<typeof runnerErrorSchema>
 

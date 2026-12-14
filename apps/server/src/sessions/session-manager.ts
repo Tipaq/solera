@@ -89,6 +89,7 @@ import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
 import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
+import type { RunnerHosts } from '../runner-hosts/registry.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
@@ -710,6 +711,26 @@ export class SessionManager {
    */
   setStorybooks(storybooks: StorybookSupervisor): void {
     this.storybooks = storybooks
+  }
+
+  /**
+   * Les hôtes de runner, quand `runners.host` est vrai : les sessions non confinées de
+   * la machine y tournent, hors du process du serveur (ADR 0006). Null : tous les
+   * runners restent ici.
+   */
+  runnerHosts: RunnerHosts | null = null
+
+  /**
+   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner. Seul
+   * l'hôte non confiné y passe pour l'instant : le confinement (#415), les conteneurs et
+   * les pods (#416) gardent leurs runners dans le serveur.
+   */
+  private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
+    const adapter = this.registry.adapter(conversation.agent)
+    if (this.runnerHosts && context.environment === hostEnvironment) {
+      return this.runnerHosts.createRunner('machine', context, adapter.steersImagesByPath ?? false)
+    }
+    return adapter.createRunner(context)
   }
 
   /** Le design system du projet de la conversation, s'il en a un. */
@@ -1544,8 +1565,8 @@ export class SessionManager {
           .run()
       },
 
-      openPermissionRequest: (toolName, input) => {
-        const id = randomUUID()
+      openPermissionRequest: (toolName, input, requestId) => {
+        const id = requestId ?? randomUUID()
         // Le `seq` prédit est celui du `permission.requested` qui suit : les fragments
         // encore en tampon doivent avoir pris le leur avant qu'on lise `lastSeq`.
         this.log.flush(conversationId)
@@ -1792,7 +1813,7 @@ export class SessionManager {
       await context.environment.close().catch(() => undefined)
       throw err
     }
-    const runner = this.registry.adapter(fresh.agent).createRunner({ ...context, binary })
+    const runner = await this.createRunner(fresh, { ...context, binary })
 
     this.runners.set(conversationId, {
       runner,
@@ -2486,16 +2507,16 @@ export class SessionManager {
     let done: boolean
     switch (reply.kind) {
       case 'permission':
-        done = runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
+        done = await runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
         break
       case 'question':
         done = await runner.answerQuestion(requestId, { status: reply.status, answers: reply.answers, decidedBy })
         break
       case 'plan':
-        done = runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
+        done = await runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
         break
       case 'elicitation':
-        done = runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
+        done = await runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
         break
     }
     if (done) this.touch(conversationId)

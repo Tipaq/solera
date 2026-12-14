@@ -55,6 +55,9 @@ import { watchMergedCards } from './worktrees/merged-cards.js'
 import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.js'
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
+import { RunnerHosts } from './runner-hosts/registry.js'
+import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
+import { soleraUrlForAgents } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -107,6 +110,16 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
+  // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
+  if (config.runners.host) {
+    sessions.runnerHosts = new RunnerHosts({
+      connectUrl: () => runnerConnectUrl(soleraUrlForAgents(config.server)),
+      launch: detachedLauncher(config.paths.runnerHosts),
+      spoolDir: config.paths.runnerHosts,
+      orphanMs: config.runners.orphanHours * 3_600_000,
+      log: (line) => console.info(`[runner-hosts] ${line}`),
+    })
+  }
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
