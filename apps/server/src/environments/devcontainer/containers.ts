@@ -545,6 +545,7 @@ export class Devcontainers implements ProjectContainers {
     ) as unknown
     const { service, runServices } = (configuration ?? {}) as { service?: unknown; runServices?: unknown }
     const copy = copiedCompose(resolved, {
+      copy: copyName,
       exclude: typeof service === 'string' ? service : null,
       only: Array.isArray(runServices) ? runServices.filter((name): name is string => typeof name === 'string') : null,
     })

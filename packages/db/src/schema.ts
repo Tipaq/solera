@@ -98,10 +98,6 @@ export const projects = sqliteTable(
     toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
     profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
     /**
-     * Les services docker-compose du dev container pour le conteneur d'une session
-     * confinée (#145) : ceux du projet, partagés, ou une copie par session.
-     */
-    /**
      * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
      * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas
      * (#146) ? Faux : elles prennent l'environnement du projet, comme les autres.

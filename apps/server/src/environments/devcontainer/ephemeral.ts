@@ -319,15 +319,16 @@ export function unconfinedParts(inspected: { mounts: InspectedMount[]; privilege
  * siens.
  */
 export function copiedNetwork(network: string | undefined, project: string, copy: string, copied: string[]): string {
-  const own = copied.filter((name) => name.startsWith(`${copy}_`))
   const wanted = network?.startsWith(`${project}_`) ? `${copy}_${network.slice(project.length + 1)}` : `${copy}_default`
-  return own.includes(wanted) || own.length === 0 ? wanted : own.includes(`${copy}_default`) ? `${copy}_default` : own[0]!
+  const own = copied.filter((name) => name.startsWith(`${copy}_`))
+  if (own.length === 0 || own.includes(wanted)) return wanted
+  if (own.includes(`${copy}_default`)) return `${copy}_default`
+  return own[0]!
 }
 
 /**
  * La configuration docker-compose d'une copie des services, depuis celle que
- * `docker compose config --format json` a résolue sous le nom de la copie (ses volumes
- * nommés y portent donc déjà ce nom) :
+ * `docker compose config --format json` a résolue sous le nom de la copie :
  *
  * - seulement les services copiés : ni celui du dev container, ni ceux que `runServices`
  *   écarte, et leurs `depends_on` vers ceux-là tombent ;
@@ -335,12 +336,14 @@ export function copiedNetwork(network: string | undefined, project: string, copy
  * - un dossier de l'hôte monté (`./data:/var/lib/postgresql/data`) devient un volume
  *   anonyme, vide : deux bases sur le même dossier se corrompraient ;
  * - ni `network_mode` (l'hôte, ou le conteneur d'un service absent), ni privilèges ;
- * - ni réseau externe, qui mènerait aux conteneurs du projet (#409) : un service qui n'a
- *   plus de réseau rejoint celui par défaut de la copie.
+ * - chaque réseau et chaque volume déclaré prend le nom `copie_<clé>` : un `name:`
+ *   explicite, que compose garde tel quel, rejoindrait le réseau ou les données du
+ *   projet (#409). Les externes tombent : un service qui n'a plus de réseau rejoint
+ *   celui par défaut de la copie, un volume externe devient un volume anonyme, vide.
  */
 export function copiedCompose(
   resolved: unknown,
-  options: { exclude: string | null; only: string[] | null },
+  options: { copy: string; exclude: string | null; only: string[] | null },
 ): { config: Record<string, unknown>; services: string[] } {
   const source = (resolved && typeof resolved === 'object' ? resolved : {}) as Record<string, unknown>
   const all = (source.services && typeof source.services === 'object' ? source.services : {}) as Record<
@@ -350,19 +353,20 @@ export function copiedCompose(
   const names = Object.keys(all).filter(
     (name) => name !== options.exclude && (options.only === null || options.only.includes(name)),
   )
-  const declaredNetworks = (source.networks && typeof source.networks === 'object' ? source.networks : {}) as Record<string, unknown>
-  const external = new Set(
-    Object.entries(declaredNetworks)
-      .filter(([, network]) => (network as { external?: unknown } | null)?.external)
-      .map(([network]) => network),
-  )
+  const networks = ownDeclarations(source.networks, options.copy)
+  const volumes = ownDeclarations(source.volumes, options.copy)
   const services: Record<string, unknown> = {}
   for (const name of names) {
     const { ports: _ports, container_name: _name, network_mode: _mode, privileged: _privileged, ...service } = all[name]!
     if (Array.isArray(service.volumes)) {
       service.volumes = service.volumes.map((volume: unknown) => {
-        const entry = volume as { type?: string; target?: string }
-        return entry.type === 'bind' ? { type: 'volume', target: entry.target } : volume
+        const entry = volume as { type?: string; source?: string; target?: string }
+        if (entry.type === 'bind') return { type: 'volume', target: entry.target }
+        if (entry.type === 'volume' && entry.source && volumes.external.has(entry.source)) {
+          const { source: _source, ...anonymous } = entry
+          return anonymous
+        }
+        return volume
       })
     }
     if (service.depends_on && typeof service.depends_on === 'object' && !Array.isArray(service.depends_on)) {
@@ -372,14 +376,33 @@ export function copiedCompose(
     }
     if (service.networks) {
       const kept = Array.isArray(service.networks)
-        ? (service.networks as string[]).filter((network) => !external.has(network))
-        : Object.fromEntries(Object.entries(service.networks as Record<string, unknown>).filter(([network]) => !external.has(network)))
+        ? (service.networks as string[]).filter((network) => !networks.external.has(network))
+        : Object.fromEntries(Object.entries(service.networks as Record<string, unknown>).filter(([network]) => !networks.external.has(network)))
       if (Object.keys(kept).length > 0) service.networks = kept
       else delete service.networks
     }
     services[name] = service
   }
-  const { services: _all, name: _project, networks: allNetworks, ...rest } = source
-  const networks = Object.fromEntries(Object.entries(declaredNetworks).filter(([network]) => !external.has(network)))
-  return { config: { ...rest, ...(allNetworks !== undefined ? { networks } : {}), services }, services: names }
+  const { services: _all, name: _project, networks: _networks, volumes: _volumes, ...rest } = source
+  return {
+    config: {
+      ...rest,
+      ...(source.networks !== undefined ? { networks: networks.own } : {}),
+      ...(source.volumes !== undefined ? { volumes: volumes.own } : {}),
+      services,
+    },
+    services: names,
+  }
+}
+
+/** Les réseaux ou volumes déclarés d'une copie, renommés `copie_<clé>`, et les clés des externes, écartés. */
+function ownDeclarations(declared: unknown, copy: string): { own: Record<string, unknown>; external: Set<string> } {
+  const own: Record<string, unknown> = {}
+  const external = new Set<string>()
+  for (const [key, value] of Object.entries(declared && typeof declared === 'object' ? declared : {})) {
+    const entry = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    if (entry.external) external.add(key)
+    else own[key] = { ...entry, name: `${copy}_${key}` }
+  }
+  return { own, external }
 }

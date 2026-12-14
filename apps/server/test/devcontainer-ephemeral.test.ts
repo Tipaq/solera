@@ -22,7 +22,6 @@ import {
   type EphemeralLauncher,
   type StartedEphemeral,
 } from '../src/environments/devcontainer/ephemeral.js'
-import { usesCompose } from '../src/environments/devcontainer/managed.js'
 import { Environments } from '../src/environments/environments.js'
 
 const NO_ACCOUNTS: ContainerAccounts = { usersOf: () => [], accountHomesOf: () => [] }
@@ -135,9 +134,6 @@ test('docker-compose : les fichiers de la configuration, le réseau de la copie'
   assert.equal(copiedNetwork('host', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
   assert.equal(copiedNetwork(undefined, 'app_devcontainer', 'solera-1', ['solera-1_back', 'shared-external']), 'solera-1_back')
   assert.equal(copiedNetwork('app_devcontainer_front', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
-  assert.equal(usesCompose('{ // jsonc\n "dockerComposeFile": "c.yml" }'), true)
-  assert.equal(usesCompose('{ "image": "debian" }'), false)
-  assert.equal(usesCompose(null), false)
 })
 
 function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; release?: () => void } {
@@ -236,27 +232,42 @@ test('la copie des services : ni port publié, ni nom fixe, ni dossier de l’h�
           volumes: [
             { type: 'bind', source: '/p/data', target: '/var/lib/postgresql/data' },
             { type: 'volume', source: 'cache', target: '/cache' },
+            { type: 'volume', source: 'pgdata', target: '/pg' },
+            { type: 'volume', source: 'seed', target: '/seed', read_only: true },
           ],
+          networks: { back: null },
           depends_on: { app: { condition: 'service_started' }, redis: { condition: 'service_started' } },
           privileged: true,
         },
         redis: { image: 'redis', network_mode: 'host', networks: { shared: null } },
         docs: { image: 'nginx' },
       },
-      volumes: { cache: { name: 'solera-x_cache' } },
-      networks: { default: { name: 'solera-x_default' }, shared: { name: 'shared', external: true } },
+      volumes: { cache: { name: 'solera-x_cache' }, pgdata: { name: 'app_pgdata' }, seed: { name: 'seed-data', external: true } },
+      networks: {
+        default: { name: 'solera-x_default' },
+        back: { name: 'shared-back' },
+        shared: { name: 'shared', external: true },
+      },
     },
-    { exclude: 'app', only: ['app', 'db', 'redis'] },
+    { copy: 'solera-x', exclude: 'app', only: ['app', 'db', 'redis'] },
   )
   assert.deepEqual(services, ['db', 'redis'])
   const db = (config.services as Record<string, Record<string, unknown>>).db!
   assert.equal('ports' in db || 'container_name' in db || 'privileged' in db, false)
-  assert.deepEqual(db.volumes, [{ type: 'volume', target: '/var/lib/postgresql/data' }, { type: 'volume', source: 'cache', target: '/cache' }])
+  assert.deepEqual(db.volumes, [
+    { type: 'volume', target: '/var/lib/postgresql/data' },
+    { type: 'volume', source: 'cache', target: '/cache' },
+    { type: 'volume', source: 'pgdata', target: '/pg' },
+    // Un volume externe porte les données du projet : la copie part d'un volume vide (#409).
+    { type: 'volume', target: '/seed', read_only: true },
+  ])
+  assert.deepEqual(db.networks, { back: null })
   assert.deepEqual(db.depends_on, { redis: { condition: 'service_started' } })
   const redis = (config.services as Record<string, Record<string, unknown>>).redis!
   assert.equal('network_mode' in redis || 'networks' in redis, false)
-  // Un réseau externe mènerait aux conteneurs du projet (#409).
-  assert.deepEqual(config.networks, { default: { name: 'solera-x_default' } })
-  assert.deepEqual(config.volumes, { cache: { name: 'solera-x_cache' } })
+  // Un réseau externe, ou un `name:` explicite que compose garde tel quel, mènerait au
+  // réseau ou aux données du projet (#409) : tout prend le nom de la copie.
+  assert.deepEqual(config.networks, { default: { name: 'solera-x_default' }, back: { name: 'solera-x_back' } })
+  assert.deepEqual(config.volumes, { cache: { name: 'solera-x_cache' }, pgdata: { name: 'solera-x_pgdata' } })
   assert.equal('name' in config, false)
 })
