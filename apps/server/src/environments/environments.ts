@@ -51,7 +51,7 @@ export const NO_ENGINE = { engineId: null, engineVersion: null, engineGuarantees
 /** Ce que le résolveur lit du CLI d'une session : les pods ne portent que Claude. */
 type SessionAgent = Pick<NonNullable<ContainerNeed['agent']>, 'kind'>
 
-/** `provider` sans `assertConfinable` avant lui : refusé plutôt que sondé en bloquant le serveur. */
+/** `provider` sans `assertNativeConfinement` avant lui : refusé plutôt que sondé en bloquant le serveur. */
 const NOT_PROBED: NativeConfinement = { unavailable: { code: 'confinement_failed', detail: 'confinement not probed yet' } }
 
 /** Les environnements qu'un sélecteur peut proposer, dans son ordre ; `sealed` y entrera avec son moteur (#412). */
@@ -98,7 +98,7 @@ export class Environments {
    * Le résolveur et `provider` lisent ensuite cette réponse. Sans effet pour les autres
    * moteurs, et pour une demande que le résolveur refuse d'emblée.
    */
-  async assertConfinable(environment: ExecutionEnvironment, projectId: string | null = null): Promise<void> {
+  async assertNativeConfinement(environment: ExecutionEnvironment, projectId: string | null = null): Promise<void> {
     const resolution = this.resolution(environment, this.platform(projectId, false))
     if (!('engine' in resolution) || resolution.engine.module !== 'native-confinement') return
     const native = await this.confinement()
@@ -120,7 +120,7 @@ export class Environments {
       os: this.os,
       cluster: this.pods ? { confinesHost: this.pods.confinesHost } : null,
       devcontainer: this.hasDevcontainer(projectId),
-      // La dernière réponse de la sonde, jouée par `assertConfinable` : le résolveur reste synchrone.
+      // La dernière réponse de la sonde, jouée par `assertNativeConfinement` : le résolveur reste synchrone.
       nativeConfinement: () => {
         if (!probe) return null
         const native = this.native ?? NOT_PROBED
@@ -211,13 +211,13 @@ export class Environments {
    * conversation garde (D3).
    */
   async assertAvailable(projectId: string | null, environment: ExecutionEnvironment, agent: SessionAgent | null = null): Promise<Engine> {
-    await this.assertConfinable(environment, projectId)
+    await this.assertNativeConfinement(environment, projectId)
     return this.resolve(environment, projectId, agent)
   }
 
   /**
    * Le fournisseur d'un environnement. Lève si ce serveur ne sait pas y lancer.
-   * L'hôte confiné par bwrap ou Seatbelt demande d'avoir passé `assertConfinable`.
+   * L'hôte confiné par bwrap ou Seatbelt demande d'avoir passé `assertNativeConfinement`.
    *
    * Un environnement confiné demande sa portée (`scope`) : ce que la session ou le
    * terminal doit voir de l'hôte. Son fournisseur est à lui seul, et le propriétaire le
@@ -323,7 +323,7 @@ export class Environments {
    */
   async forTerminal(projectId: string, conversationId: string | null, cwd: string): Promise<EnvironmentProvider> {
     const environment = this.terminalEnvironment(projectId, conversationId)
-    await this.assertConfinable(environment, projectId)
+    await this.assertNativeConfinement(environment, projectId)
     const provider = this.provider(environment, isConfined(environment) ? terminalScope(cwd) : undefined, projectId)
     try {
       await provider.open?.()

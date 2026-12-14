@@ -82,6 +82,38 @@ test('confinement natif : un refus est gardé un court moment, un succès pour d
   assert.equal(calls, 2)
 })
 
+test('sonde : le délai tient même si un petit-enfant garde stderr ouvert', { skip: !posix && 'pas de sh ici' }, async () => {
+  // `sleep` hérite du stderr de `sh` et survit à sa mort : `close` ne viendrait qu'à sa fin.
+  const started = Date.now()
+  const slow = await runProbe('sh', ['-c', 'sleep 5 & wait'], 100)
+  assert.equal(slow.error?.code, 'ETIMEDOUT')
+  assert.equal(slow.status, null)
+  assert.ok(Date.now() - started < 2000, `la sonde a mis ${String(Date.now() - started)} ms à rendre la main`)
+})
+
+test('confinement natif : une sonde qui rejette rend un refus, gardé comme les autres', async () => {
+  let clock = 0
+  let calls = 0
+  const confinement = createNativeConfinement({
+    platform: 'linux',
+    backend: {} as Backend,
+    now: () => clock,
+    refusalTtlMs: 1000,
+    probe: async () => {
+      calls++
+      throw new Error('spawn EACCES')
+    },
+  })
+  const refusal = { unavailable: { code: 'confinement_failed', detail: 'spawn EACCES' } }
+  assert.deepEqual(await confinement(), refusal)
+  clock = 999
+  assert.deepEqual(await confinement(), refusal)
+  assert.equal(calls, 1)
+  clock = 1000
+  await confinement()
+  assert.equal(calls, 2)
+})
+
 test('confinement natif : une plateforme sans confinement ne lance aucun essai', async () => {
   let calls = 0
   const confinement = createNativeConfinement({ platform: 'win32', probe: async () => (calls++, null) })
