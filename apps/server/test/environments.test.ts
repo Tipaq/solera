@@ -116,10 +116,15 @@ test('hôte : exec rend le code de sortie, spawn et pty lancent, les chemins ne 
   child.stdin.write('ping')
   assert.equal(await echoed, 'ping')
   child.kill()
+  assert.equal((await child.exit).signal, 'SIGTERM')
+
+  // Un CLI introuvable ne rejette pas et ne fait pas tomber le serveur : sa fin le dit.
+  const absent = await hostEnvironment.spawn({ command: join(dir, 'absent'), args: [] }).exit
+  assert.equal(absent.code, null)
+  assert.match(String(absent.error), /ENOENT/)
 
   const pty = hostEnvironment.spawnPty({ command: process.execPath, args: ['-e', 'console.log("pty")'], cwd: dir, name: 'xterm', cols: 80, rows: 24 })
-  const exit = await new Promise<number>((resolve) => pty.onExit(({ exitCode }) => resolve(exitCode)))
-  assert.equal(exit, 0)
+  assert.deepEqual(await pty.exit, { code: 0, signal: null })
 
   assert.equal(hostEnvironment.pathInside(dir), dir)
   assert.deepEqual(hostEnvironment.environment, MACHINE_ENVIRONMENT)

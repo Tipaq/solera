@@ -81,8 +81,8 @@ function container(overrides: Partial<RunningContainer> = {}): RunningContainer 
   }
 }
 
-function exited(child: { once(event: 'exit', listener: () => void): unknown }): Promise<void> {
-  return new Promise((resolve) => child.once('exit', () => resolve()))
+function exited(child: { exit: Promise<unknown> }): Promise<void> {
+  return child.exit.then(() => undefined)
 }
 
 test("un CLI se lance dans le conteneur par docker exec, sous l'utilisateur du devcontainer.json, dans son dossier", async (t) => {
@@ -139,14 +139,14 @@ test("un terminal ouvre le shell de connexion du conteneur, pas celui de l'hôte
   const fake = await fakeDocker(t)
   const environment = new DevcontainerEnvironment(container(), fake.docker, { PATH: process.env.PATH })
   const pty = environment.spawnPty({ command: '/usr/bin/zsh', args: [], cwd: '/home/me/project', name: 'xterm-256color', cols: 80, rows: 24 })
-  await new Promise<void>((resolve) => pty.onExit(() => resolve()))
+  await pty.exit
   const [args] = await fake.calls()
   assert.ok(args)
   assert.deepEqual(args.slice(0, 3), ['exec', '-i', '-t'])
   assert.deepEqual(args.slice(-2), ['/bin/bash', '-l'])
 
   const action = environment.spawnPty({ command: '/usr/bin/zsh', args: ['-lc', 'pnpm test'], name: 'xterm', cols: 80, rows: 24 })
-  await new Promise<void>((resolve) => action.onExit(() => resolve()))
+  await action.exit
   const calls = await fake.calls()
   const run = calls.find((call) => call.includes('pnpm test'))
   assert.ok(run)

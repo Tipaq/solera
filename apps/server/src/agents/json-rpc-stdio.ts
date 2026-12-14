@@ -1,5 +1,5 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
+import type { Process } from '../environments/process.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { errorMessage } from '../text.js'
 import { StderrTail } from './stderr-tail.js'
@@ -61,7 +61,7 @@ export interface JsonRpcStdioOptions {
 }
 
 export class JsonRpcStdioClient {
-  private readonly child: ChildProcessWithoutNullStreams
+  private readonly child: Process
   private readonly reader: Interface
   private readonly pending = new Map<number, PendingCall>()
   /** Requêtes du process en attente de notre réponse ; voir `abandonRequest`. */
@@ -89,10 +89,10 @@ export class JsonRpcStdioClient {
     this.reader = createInterface({ input: this.child.stdout, crlfDelay: Infinity })
     this.reader.on('line', (line) => this.handleLine(line))
 
-    this.child.on('exit', (code) => {
-      this.fail(new Error(`${options.label} s'est arrêté (code ${code ?? 'inconnu'}).`), code)
+    void this.child.exit.then(({ code, error }) => {
+      if (error) this.fail(error)
+      else this.fail(new Error(`${options.label} s'est arrêté (code ${code ?? 'inconnu'}).`), code)
     })
-    this.child.on('error', (error) => this.fail(error))
     this.child.stdin.on('error', (error) => this.fail(error))
   }
 
@@ -233,9 +233,7 @@ export class JsonRpcStdioClient {
     // traînerait.
     this.child.stdin.end()
     const child = this.child
-    setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill()
-    }, CLOSE_GRACE_MS).unref()
+    setTimeout(() => child.kill(), CLOSE_GRACE_MS).unref()
     this.rejectAll(new Error(`Client ${this.options.label} fermé.`))
   }
 }

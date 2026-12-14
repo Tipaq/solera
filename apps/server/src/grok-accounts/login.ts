@@ -1,4 +1,3 @@
-import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,6 +7,7 @@ import { CLIENT_INFO } from '../agents/codex/client-info.js'
 import { readGrokBilling } from '../agents/grok/billing.js'
 import { GROK_ISOLATION_ENV, grokProbe } from '../agents/grok/launch.js'
 import { agentProcessEnv } from '../agents/process-env.js'
+import type { Process } from '../environments/process.js'
 import { userGrokHome, type GrokAccountHomes } from './homes.js'
 import type { GrokAccountStore } from './store.js'
 
@@ -40,7 +40,7 @@ const START_TIMEOUT_MS = 30_000
 const CLI = ':cli'
 
 interface PendingLogin {
-  child: ChildProcess
+  child: Process
   verificationUrl: string
   userCode: string
   timer: NodeJS.Timeout
@@ -145,14 +145,11 @@ export class GrokLoginService {
         this.pending.set(accountId, { child, verificationUrl: url[0], userCode: url[1]!, timer })
         resolve()
       }
-      child.stdout!.on('data', onData)
-      child.stderr!.on('data', onData)
-      child.on('error', (err) => {
+      child.stdout.on('data', onData)
+      child.stderr.on('data', onData)
+      void child.exit.then(({ code, error }) => {
         clearTimeout(startTimer)
-        reject(err)
-      })
-      child.on('exit', (code) => {
-        clearTimeout(startTimer)
+        if (error) return reject(error)
         const pending = this.pending.get(accountId)
         if (!pending || pending.child !== child) {
           // Mort avant d'avoir donné son code : la raison est dans ce qu'il a écrit.
@@ -211,8 +208,7 @@ export class GrokLoginService {
       child.stdout.resume()
       child.stderr.resume()
       const timer = setTimeout(() => child.kill(), 20_000)
-      child.on('exit', () => { clearTimeout(timer); resolve() })
-      child.on('error', () => { clearTimeout(timer); resolve() })
+      void child.exit.then(() => { clearTimeout(timer); resolve() })
     })
     await rm(join(home, 'auth.json'), { force: true })
     this.store.setIdentity(accountId, { authMode: null, email: null, plan: null })

@@ -1,7 +1,7 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:net'
 import type { Config, Event } from '@solera/opencode-bindings'
+import type { Process, ProcessExit } from '../../environments/process.js'
 import type { EnvironmentProvider } from '../../environments/provider.js'
 import { assertSupportedOpencode } from './version-guard.js'
 import { StderrTail } from '../stderr-tail.js'
@@ -74,7 +74,7 @@ export class OpencodeServer {
   private mcpRefusals: Array<{ name: string, error: string }> = []
 
   private constructor(
-    private readonly child: ChildProcessWithoutNullStreams,
+    private readonly child: Process,
     private readonly baseUrl: string,
     private readonly authorization: string,
     private readonly options: OpencodeServerOptions,
@@ -133,8 +133,7 @@ export class OpencodeServer {
       server.stderrTail.push(chunk.toString())
       relay(chunk)
     })
-    child.on('exit', (code) => server.fail(code))
-    child.on('error', () => server.fail(null))
+    void child.exit.then(({ code }) => server.fail(code))
 
     try {
       if (options.onEvent) await server.openStream()
@@ -361,15 +360,15 @@ function freePort(): Promise<number> {
 }
 
 /** L'adresse qu'opencode annonce (« opencode server listening on http://… »). */
-function listeningUrl(child: ChildProcessWithoutNullStreams): Promise<string> {
+function listeningUrl(child: Process): Promise<string> {
   return new Promise((resolve, reject) => {
     let output = ''
+    let settled = false
     const cleanup = () => {
+      settled = true
       clearTimeout(timer)
       child.stdout.off('data', read)
       child.stderr.off('data', read)
-      child.off('exit', onExit)
-      child.off('error', onError)
     }
     const read = (chunk: Buffer) => {
       output += chunk.toString()
@@ -378,13 +377,10 @@ function listeningUrl(child: ChildProcessWithoutNullStreams): Promise<string> {
       cleanup()
       resolve(match[1])
     }
-    const onExit = (code: number | null) => {
+    const onExit = ({ code, error }: ProcessExit) => {
+      if (settled) return
       cleanup()
-      reject(new Error(`opencode serve s'est arrêté au démarrage (code ${code ?? 'inconnu'}). ${output.trim().slice(-400)}`))
-    }
-    const onError = (error: Error) => {
-      cleanup()
-      reject(error)
+      reject(error ?? new Error(`opencode serve s'est arrêté au démarrage (code ${code ?? 'inconnu'}). ${output.trim().slice(-400)}`))
     }
     const timer = setTimeout(() => {
       cleanup()
@@ -393,8 +389,7 @@ function listeningUrl(child: ChildProcessWithoutNullStreams): Promise<string> {
 
     child.stdout.on('data', read)
     child.stderr.on('data', read)
-    child.on('exit', onExit)
-    child.on('error', onError)
+    void child.exit.then(onExit)
   })
 }
 
