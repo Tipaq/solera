@@ -209,11 +209,11 @@ async function harness(
         log: (line) => logs.push(line),
         logRelay: options.logRelay ?? { flushMs: 5 },
       })
-      const internals = host as unknown as { send(message: { t: string }): void; receive(raw: string): Promise<void> }
+      const internals = host as unknown as { send(message: { t: string }): boolean; receive(raw: string): Promise<void> }
       const send = internals.send.bind(host)
       internals.send = (message) => {
         sent.push(message)
-        send(message)
+        return send(message)
       }
       if (options.noFeatures) {
         const receive = internals.receive.bind(host)

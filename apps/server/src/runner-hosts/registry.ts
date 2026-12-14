@@ -123,6 +123,8 @@ interface HostRecord {
   lostTimer: NodeJS.Timeout | null
   /** Ceux qui attendent qu'il se connecte. */
   waiters: Array<() => void>
+  /** Ses lignes de log relayées, créées à sa première connexion. */
+  logs: LogIntake | null
 }
 
 /**
@@ -275,6 +277,7 @@ export class RunnerHosts {
       released: new Set(),
       lostTimer: null,
       waiters: [],
+      logs: null,
     }
   }
 
@@ -336,7 +339,6 @@ export class RunnerHosts {
   private attach(host: HostRecord, socket: WebSocket): void {
     const link = new HostLink(socket)
     let greeted = false
-    let logs: LogIntake | null = null
     const reject = (reason: string) => {
       this.options.log?.(`hôte de runner ${host.key} coupé : ${reason}`)
       socket.close(RUNNER_CLOSE.invalidMessage, reason.slice(0, 120))
@@ -361,7 +363,8 @@ export class RunnerHosts {
           return
         }
         greeted = true
-        logs = new LogIntake({ key: host.key, version: message.version }, this.options.relayedLog)
+        host.logs ??= new LogIntake(host.key, { sink: this.options.relayedLog })
+        host.logs.version = message.version
         // Un hôte qui revient remplace sa connexion précédente, peut-être morte sans
         // que TCP l'ait encore dit.
         if (host.link && host.link !== link) {
@@ -431,7 +434,7 @@ export class RunnerHosts {
           return
         }
         case 'log':
-          logs?.receive(message, (conversationId) => host.conversations.has(conversationId))
+          host.logs?.receive(message, (conversationId) => host.conversations.has(conversationId))
           return
       }
     })

@@ -30,7 +30,8 @@ const host = new RunnerHost({
   log: write,
   orphanMs: boot.orphanMs,
   onExit: (reason) => {
-    host.log(`fin : ${reason}`)
+    // La connexion est déjà fermée : seulement dans le fichier.
+    write(`fin : ${reason}`)
     spool.close()
     process.exit(0)
   },

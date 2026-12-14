@@ -185,6 +185,11 @@ export const RUNNER_FEATURES = {
 export const RUNNER_LOG_LINE_MAX = 4096
 /** Lignes par message `log`. */
 export const RUNNER_LOG_BATCH_MAX = 200
+/** Longueur d'une source (label de CLI) et d'un identifiant de conversation dans une ligne de log. */
+export const RUNNER_LOG_SOURCE_MAX = 64
+export const RUNNER_LOG_CONVERSATION_MAX = 128
+/** Lignes perdues qu'un seul message `log` peut annoncer. */
+export const RUNNER_LOG_DROPPED_MAX = 100_000
 
 /** Une ligne que l'hôte a écrite dans son fichier de log, relayée au serveur. */
 export const runnerLogLineSchema = z.object({
@@ -192,8 +197,8 @@ export const runnerLogLineSchema = z.object({
   at: z.number(),
   level: z.enum(['info', 'warn', 'error']),
   /** `host` pour l'hôte lui-même, sinon le label du CLI qui a écrit sur stderr. */
-  source: z.string().min(1).max(64),
-  conversationId: z.string().max(128).optional(),
+  source: z.string().min(1).max(RUNNER_LOG_SOURCE_MAX),
+  conversationId: z.string().max(RUNNER_LOG_CONVERSATION_MAX).optional(),
   text: z.string().max(RUNNER_LOG_LINE_MAX),
 })
 export type RunnerLogLine = z.infer<typeof runnerLogLineSchema>
@@ -218,7 +223,7 @@ export const runnerHostMessageSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('log'),
     lines: z.array(runnerLogLineSchema).max(RUNNER_LOG_BATCH_MAX),
-    dropped: z.number().int().nonnegative(),
+    dropped: z.number().int().nonnegative().max(RUNNER_LOG_DROPPED_MAX),
   }),
 ])
 export type RunnerHostMessage = z.infer<typeof runnerHostMessageSchema>

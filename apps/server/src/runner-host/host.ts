@@ -336,10 +336,12 @@ export class RunnerHost {
     if (event.kind === 'config') queueMicrotask(() => this.reportApplied(conversationId))
   }
 
-  private send(message: RunnerHostMessage): void {
+  /** Faux si la connexion n'est pas ouverte : le message n'est pas parti. */
+  private send(message: RunnerHostMessage): boolean {
     const socket = this.socket
-    if (!socket || socket.readyState !== socket.OPEN) return
+    if (!socket || socket.readyState !== socket.OPEN) return false
     socket.send(JSON.stringify(message))
+    return true
   }
 
   /** Une ligne de l'hôte : dans son fichier de log, et au serveur. */

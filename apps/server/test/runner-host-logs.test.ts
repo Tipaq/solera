@@ -9,7 +9,7 @@ import { LogIntake, runnerHostLogLinesDropped } from '../src/runner-hosts/log-in
 function relay(options: Partial<ConstructorParameters<typeof LogRelay>[0]> = {}) {
   const batches: { lines: RunnerLogLine[]; dropped: number }[] = []
   let now = 0
-  const r = new LogRelay({ send: (lines, dropped) => batches.push({ lines, dropped }), now: () => now, ...options })
+  const r = new LogRelay({ send: (lines, dropped) => batches.push({ lines, dropped }) > 0, now: () => now, ...options })
   return { r, batches, tick: (ms: number) => (now += ms) }
 }
 
@@ -58,15 +58,27 @@ test('au-delà du débit, les lignes sont jetées et comptées, puis le seau se 
   r.close()
 })
 
-test('le serveur borne le débit d’un hôte, compte les pertes et ne reprend que ses conversations', () => {
+function intake(rate: { perSecond: number; burst: number }) {
   const written: { level: string; fields: Record<string, unknown>; text: string }[] = []
-  const intake = new LogIntake({ key: 'k', version: '1.0' }, (level, fields, text) => void written.push({ level, fields, text }), {
-    perSecond: 1,
-    burst: 2,
-  }, () => 0)
+  let now = 0
+  const i = new LogIntake('k', { sink: (level, fields, text) => void written.push({ level, fields, text }), rate, now: () => now })
+  i.version = '1.0'
+  return { i, written, tick: (ms: number) => (now += ms) }
+}
+
+const line = (text: string, conversationId?: string): RunnerLogLine => ({
+  at: 5,
+  level: 'info',
+  source: 'grok',
+  text,
+  ...(conversationId ? { conversationId } : {}),
+})
+
+test('le serveur borne le débit d’un hôte, compte les pertes et ne reprend que ses conversations', () => {
+  // Un jeton pour le message, deux pour ses lignes.
+  const { i, written } = intake({ perSecond: 1, burst: 3 })
   const before = runnerHostLogLinesDropped()
-  const line = (text: string, conversationId?: string): RunnerLogLine => ({ at: 5, level: 'info', source: 'grok', text, ...(conversationId ? { conversationId } : {}) })
-  intake.receive({ t: 'log', lines: [line('a', 'mienne'), line('b', 'autre'), line('c')], dropped: 4 }, (id) => id === 'mienne')
+  i.receive({ t: 'log', lines: [line('a', 'mienne'), line('b', 'autre'), line('c')], dropped: 4 }, (id) => id === 'mienne')
   assert.deepEqual(written, [
     { level: 'info', fields: { runnerHost: 'k', runnerHostVersion: '1.0', source: 'grok', conversationId: 'mienne', hostTime: 5 }, text: 'a' },
     { level: 'info', fields: { runnerHost: 'k', runnerHostVersion: '1.0', source: 'grok', hostTime: 5 }, text: 'b' },
@@ -77,6 +89,41 @@ test('le serveur borne le débit d’un hôte, compte les pertes et ne reprend q
     },
   ])
   assert.equal(runnerHostLogLinesDropped() - before, 5)
+})
+
+test('des messages vides qui annoncent des pertes en boucle n’inondent pas le journal', () => {
+  const { i, written, tick } = intake({ perSecond: 10, burst: 10 })
+  const before = runnerHostLogLinesDropped()
+  for (let n = 0; n < 1000; n++) i.receive({ t: 'log', lines: [], dropped: 1 }, () => false)
+  // Un avertissement, puis plus rien dans l'intervalle ; seuls les messages lus sont crus.
+  assert.equal(written.length, 1)
+  assert.equal(runnerHostLogLinesDropped() - before, 10)
+  tick(10_000)
+  i.receive({ t: 'log', lines: [], dropped: 1 }, () => false)
+  assert.equal(written.length, 2)
+  assert.equal(written[1]?.fields.droppedByHost, 10)
+  // Le schéma borne ce qu'un message peut annoncer.
+  assert.equal(runnerHostMessageSchema.safeParse({ t: 'log', lines: [], dropped: 1e12 }).success, false)
+})
+
+test('un lot qui ne part pas, connexion en train de se fermer, est compté comme perdu', () => {
+  let accept = false
+  const batches: number[] = []
+  const r = new LogRelay({
+    send: (lines, dropped) => {
+      if (accept) batches.push(lines.length, dropped)
+      return accept
+    },
+  })
+  r.push('info', 'host', 'a')
+  r.push('info', 'host', 'b')
+  r.setOpen(true)
+  assert.equal(r.pendingDropped, 2)
+  accept = true
+  r.push('info', 'host', 'c')
+  r.setOpen(true)
+  assert.deepEqual(batches, [1, 2])
+  r.close()
 })
 
 test('un champ inconnu du welcome est écarté sans échouer : un hôte d’avant #668 lit celui qui annonce des capacités', () => {
