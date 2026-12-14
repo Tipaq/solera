@@ -163,6 +163,11 @@ export class ContainerRunnerHosts {
     return key
   }
 
+  /** Vrai si ce conteneur, tel quel, est celui enregistré sous sa clé. */
+  holds(container: RunningContainer): boolean {
+    return this.containers.get(ContainerRunnerHosts.key(container.id))?.container === container
+  }
+
   has(key: string): boolean {
     return this.containers.has(key)
   }

@@ -334,6 +334,28 @@ export class RunnerHosts {
     }
   }
 
+  /**
+   * L'environnement d'un hôte a disparu (un pod supprimé) : ses processus et ses runners
+   * finissent tout de suite, sans attendre le délai de `lostAfterMs`, et son jeton ne vaut
+   * plus rien.
+   */
+  retire(key: string): void {
+    const host = this.hosts.get(key)
+    if (host) {
+      const link = host.link
+      host.link = null
+      if (link) {
+        this.commit(host)
+        link.fail()
+        link.socket.close(RUNNER_CLOSE.replaced, 'environment removed')
+      }
+      if (host.lostTimer) clearTimeout(host.lostTimer)
+      host.lostTimer = null
+      this.lose(host)
+    }
+    this.options.db.delete(runnerHosts).where(eq(runnerHosts.key, key)).run()
+  }
+
   /** Ce par quoi un runner joint son hôte : la connexion du moment, relue à chaque appel. */
   private channel(host: HostRecord): RunnerHostChannel {
     return {

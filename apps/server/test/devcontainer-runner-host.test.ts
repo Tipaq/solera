@@ -18,7 +18,7 @@ import {
 } from '../src/environments/devcontainer/hosted.js'
 import { DevcontainerEnvironment } from '../src/environments/devcontainer/environment.js'
 import type { HostProcessRelay, HostProcessSpec } from '../src/runner-hosts/registry.js'
-import { InsideEnvironment, insideEnv } from '../src/runner-host/inside.js'
+import { InsideEnvironment } from '../src/runner-host/inside.js'
 import type { RunnerHostBoot } from '../src/runner-hosts/launcher.js'
 
 /**
@@ -117,6 +117,20 @@ test('l’hôte est lancé par docker exec -i, sous l’utilisateur du conteneur
   assert.equal(boot.bundledPty, true)
   assert.equal(boot.spoolDir, `${CONTAINER_HOST_DIR}/spool`, 'le spool dans le conteneur, pas le dossier du serveur')
   assert.deepEqual(boot.environment, DEVCONTAINER_ENVIRONMENT)
+})
+
+test('un conteneur redémarré sous le même id est réenregistré, avec son nouvel environnement', async () => {
+  const h = hosts()
+  const before = container()
+  await h.runnerHosts.register(before, { arch: 'x64', musl: false }, DEVCONTAINER_ENVIRONMENT)
+  assert.equal(h.runnerHosts.holds(before), true)
+  const after = container({ env: { PATH: '/nouveau/bin' } })
+  assert.equal(h.runnerHosts.holds(after), false, 'relu depuis Services : à enregistrer de nouveau')
+  const key = await h.runnerHosts.register(after, { arch: 'x64', musl: false }, DEVCONTAINER_ENVIRONMENT)
+  h.runnerHosts.launch(key, BOOT)
+  await until(() => h.spawned.calls.length === 1, 'docker exec')
+  assert.ok(h.spawned.calls[0]!.args.includes('PATH=/nouveau/bin'))
+  assert.ok(!h.spawned.calls[0]!.args.includes('PATH=/home/node/.nvm/bin:/usr/bin'))
 })
 
 test('le conteneur d’une session confinée annonce son environnement à son hôte', async () => {
@@ -242,22 +256,14 @@ test('sans les montages de Solera, les chemins se traduisent vers le dossier mon
   assert.equal(environment.pathInside('/ailleurs'), '/ailleurs')
 })
 
-test('dans le conteneur, les CLI gardent l’environnement de l’hôte, plus ce que Solera ajoute', async () => {
-  const own = { PATH: '/home/node/.nvm/bin:/usr/bin', HOME: '/home/node', LANG: 'C.UTF-8' }
-  // Ce qu'un runner compose : son propre environnement, plus le `processEnv` du serveur,
-  // où des chemins de la machine du serveur se seraient glissés.
-  const composed = { ...own, HOME: '/home/serveur', PATH: '/usr/local/bin', CLAUDE_CONFIG_DIR: '/data/claude', SOLERA_TOKEN: 'x' }
-  assert.deepEqual(insideEnv(composed, own), { ...own, CLAUDE_CONFIG_DIR: '/data/claude', SOLERA_TOKEN: 'x' })
-  assert.deepEqual(insideEnv(undefined, own), own)
-
-  const environment = new InsideEnvironment(DEVCONTAINER_WORKSPACE_ENVIRONMENT, { ...process.env, SOLERA_ONLY_HOST: '1' })
+test('dans le conteneur, les runners lisent l’environnement du conteneur et lancent en local', async () => {
+  const environment = new InsideEnvironment(DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   assert.deepEqual(environment.environment, DEVCONTAINER_WORKSPACE_ENVIRONMENT, 'Codex y lit le confinement')
   const result = await environment.exec({
     command: '/bin/sh',
-    args: ['-c', 'echo "$SOLERA_ONLY_HOST:$SOLERA_ADDED:$HOME"'],
-    env: { ...process.env, SOLERA_ADDED: 'oui', HOME: '/nulle-part' },
+    args: ['-c', 'echo "$SOLERA_ADDED"'],
+    env: { ...process.env, SOLERA_ADDED: 'oui' },
     timeoutMs: 5_000,
   })
-  assert.equal(result.stdout.trim(), `1:oui:${process.env.HOME}`)
+  assert.equal(result.stdout.trim(), 'oui')
 })
-

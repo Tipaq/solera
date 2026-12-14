@@ -81,8 +81,8 @@ interface Project {
 /** Ce que les dev containers demandent au registre des hôtes de runner. */
 export interface ContainerHostRegistry {
   processRelay(key: string): HostProcessRelay
-  /** Oublie l'hôte d'un conteneur supprimé (#652) ; absent d'un registre plus ancien. */
-  retire?(key: string): void
+  /** Oublie l'hôte d'un conteneur supprimé : sa clé, sa ligne en base, ce qu'il portait. */
+  retire(key: string): void
 }
 
 /**
@@ -315,7 +315,9 @@ export class Devcontainers implements ProjectContainers {
    * Solera n'a pas le bundle ; un échec garde `docker exec`, en le disant au journal.
    */
   private async hostRunner(container: RunningContainer, environment: ExecutionEnvironment): Promise<void> {
-    if (!this.hosts || !container.solerasMounts || this.runnerHosts.has(ContainerRunnerHosts.key(container.id))) return
+    // Le même objet : déjà fait. Un conteneur redémarré depuis Services garde son id mais
+    // relit son environnement : l'hôte suivant doit le recevoir.
+    if (!this.hosts || !container.solerasMounts || this.runnerHosts.holds(container)) return
     try {
       await this.runnerHosts.register(container, await this.target(container), environment)
     } catch (err) {
@@ -663,7 +665,7 @@ export class Devcontainers implements ProjectContainers {
       const key = ContainerRunnerHosts.key(started.container.id)
       if (this.runnerHosts.has(key)) {
         this.runnerHosts.unregister(key)
-        this.hosts?.retire?.(key)
+        this.hosts?.retire(key)
       }
     }
     await this.tools.removeLabelled(`${EPHEMERAL_LABEL}=${started.label}`)

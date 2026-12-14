@@ -15,6 +15,7 @@ import {
   type SoleraEvent,
 } from '@solera/protocol'
 import { fileURLToPath } from 'node:url'
+import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, runMigrations, runnerHostConversations, runnerHosts, users, type Db } from '@solera/db'
 import type { AgentRunner, PermissionDecision, RunnerContext } from '../src/agents/types.js'
 import { hostEnvironment } from '../src/environments/host.js'
@@ -641,6 +642,21 @@ test('un hôte de conteneur, sans pid sur la machine, est attendu après un red�
   await b.start()
   assert.equal(hostsStarted.length, 1, 'l’hôte du conteneur est repris, pas remplacé')
   assert.ok(probed.includes('container:c1'))
+})
+
+test('un hôte retiré (son conteneur supprimé) emporte ses runners, sa ligne en base, et son jeton ne vaut plus', async (t) => {
+  const h = await harness(t)
+  const { ctx, seen } = serverContext('conv-1')
+  await (await h.hosts.createRunner('container:eph', ctx, false)).start()
+  const host = h.hostsStarted[0] as RunnerHost
+  h.hosts.retire('container:eph')
+  assert.equal(h.db.select().from(runnerHosts).where(eq(runnerHosts.key, 'container:eph')).get(), undefined)
+  assert.deepEqual(h.db.select().from(runnerHostConversations).all(), [], 'plus rien à reprendre')
+  assert.ok(seen.statuses.includes('error'), 'le runner est perdu tout de suite, sans attendre lostAfterMs')
+  assert.deepEqual(h.hosts.snapshot(), [])
+  // Revenu quand même, il est refusé : son jeton a disparu avec sa ligne.
+  await until(() => h.exits.length > 0, 'hôte refusé')
+  assert.equal(host.connected, false)
 })
 
 test('au retour, ce que le serveur ne réclame pas est arrêté par l’hôte', async (t) => {
