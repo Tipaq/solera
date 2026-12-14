@@ -80,9 +80,24 @@ cluster's pod CIDR if it differs, or a hop count (`"1"`):
 trustedProxies: "loopback,10.244.0.0/16"
 ```
 
-The session and dev container pods share that CIDR: one of them reaching the
-Service directly can still write its own `X-Forwarded-For` and dodge the login
-limit. Only a NetworkPolicy restricting the Service to the ingress closes that.
+Every pod shares that CIDR: one reaching the Service directly could write its own
+`X-Forwarded-For` and dodge the login limit. `networkPolicy.enabled` admits on
+Solera's port only the ingress (`networkPolicy.ingressFrom`, k3s's Traefik by
+default) and, with `environments.enabled`, the pods of `environments.namespace`,
+which reach Solera's MCP server through the Service. It leaves egress alone. Your
+CNI must enforce NetworkPolicies (k3s's does):
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: tailscale
+```
+
+The project and session pods stay able to write that header, since they must reach
+the MCP server on the same port.
 
 If the ingress controller runs with `hostNetwork` behind an external load
 balancer, check that the balancer's address is trusted too, or the login limit
@@ -114,6 +129,7 @@ with an intact database. The PVCs the chart creates carry
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
+| `networkPolicy.enabled` | `false` | Solera's port reserved to the ingress and the environment pods |
 
 Behind an ingress, set `publicUrl` in `config`: without it, absolute links are
 derived from the `Host` header.
