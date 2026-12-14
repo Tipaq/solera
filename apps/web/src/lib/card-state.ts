@@ -56,9 +56,17 @@ export type StatusOf = (session: { id: string; status: ConversationStatus }) => 
 /** Le statut du chargement, faute de mieux. */
 export const loadedStatus: StatusOf = (session) => session.status
 
+/**
+ * Les sessions qui travaillent la carte : sans celles qui la découpent (#474), listées
+ * parmi ses sessions mais qui n'en font ni l'état ni la destination.
+ */
+export function workSessions(card: Pick<CardDto, 'conversations'>): CardConversationDto[] {
+  return card.conversations.filter((session) => !session.split)
+}
+
 /** Les sessions vivantes d'une carte : qui tourne, qui attend quelqu'un. */
 export function liveSessions(card: Pick<CardDto, 'conversations'>, statusOf: StatusOf = loadedStatus): CardConversationDto[] {
-  return card.conversations.filter((session) => {
+  return workSessions(card).filter((session) => {
     if (session.archivedAt) return false
     const status = statusOf(session)
     return status === 'running' || status === 'awaiting_input'
@@ -71,5 +79,5 @@ export function liveSessions(card: Pick<CardDto, 'conversations'>, statusOf: Sta
  * ne fait que la montrer du doigt.
  */
 export function awaitsMe(card: Pick<CardDto, 'conversations'>, statusOf: StatusOf = loadedStatus): boolean {
-  return card.conversations.some((session) => !session.archivedAt && statusOf(session) === 'awaiting_input')
+  return workSessions(card).some((session) => !session.archivedAt && statusOf(session) === 'awaiting_input')
 }

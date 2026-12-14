@@ -323,6 +323,13 @@ test('FCH-10 : sinon sa session — en erreur, puis qui tourne, sinon la plus r�
   assert.deepEqual(cardDestination(card(4, { conversations: failed })), { kind: 'session', conversationId: 'err' })
 })
 
+test('FCH-10 : la session de découpage n’ouvre la carte ni comme demande ni comme session principale (#474)', () => {
+  const splitting = { ...session('split', 'awaiting_input', NOW), split: true }
+  const work = session('work', 'idle', NOW - DAY)
+  assert.deepEqual(cardDestination(card(4, { conversations: [splitting, work] })), { kind: 'session', conversationId: 'work' })
+  assert.deepEqual(cardDestination(card(4, { conversations: [splitting] })), { kind: 'draft', cardId: 'c-4' })
+})
+
 test('FCH-10 : sans session, un brouillon rattaché à la carte ; un jalon sans session de travail ouvre son affinage', () => {
   assert.deepEqual(cardDestination(card(4)), { kind: 'draft', cardId: 'c-4' })
   assert.deepEqual(cardDestination(card(4, { conversations: [session('gone', 'idle', NOW, NOW)] })), { kind: 'draft', cardId: 'c-4' })

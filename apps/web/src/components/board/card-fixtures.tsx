@@ -17,7 +17,7 @@ const now = Date.UTC(2026, 9, 19, 10, 0)
 const link = (card: CardDto) => ({ id: card.id, number: card.number, title: card.title, column: card.column })
 
 function session(id: string, title: string, agent: CardConversationDto['agent'], status: CardConversationDto['status'], ago: number): CardConversationDto {
-  return { id, title, agent, status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: now - ago }
+  return { id, title, agent, status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: now - ago, split: false }
 }
 
 /**

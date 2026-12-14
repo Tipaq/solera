@@ -30,6 +30,15 @@ test('fiche : la session à ouvrir est la plus active, sinon la plus récente', 
   assert.equal(leadSession([], loaded), undefined)
 })
 
+test('fiche : une session de découpage n’est jamais la session à ouvrir (#474)', () => {
+  const splitting = { ...session('split', 'awaiting_input', 3), split: true }
+  const work = session('work', 'idle', 1)
+  assert.equal(leadSession([splitting, work], loaded)?.id, 'work')
+  assert.equal(leadSession([splitting], loaded), undefined)
+  // Elle reste dans les sessions de la fiche.
+  assert.deepEqual(sheetSessions(card({ conversations: [splitting, work] })).map((entry) => entry.id), ['split', 'work'])
+})
+
 test('fiche : l’état vivant du socket prime sur celui du chargement', () => {
   const first = session('first', 'idle', 2)
   const second = session('second', 'running', 1)

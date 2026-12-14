@@ -91,6 +91,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     const attached = ctx.db
       .select({
         cardId: sql<string | null>`coalesce(${conversations.cardId}, ${conversations.splitCardId})`,
+        ownCardId: conversations.cardId,
         id: conversations.id,
         title: conversations.title,
         agent: conversations.agent,
@@ -126,6 +127,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
         worktreeName: row.worktreeName,
         archivedAt: row.archivedAt,
         createdAt: row.createdAt,
+        split: row.ownCardId === null,
       })
       sessions.set(row.cardId, list)
     }
