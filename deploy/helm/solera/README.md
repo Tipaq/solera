@@ -70,18 +70,19 @@ API (update check), the agent APIs and the browsers' Web Push endpoints. A stric
 NetworkPolicy will break CLI installation.
 
 **Solera does not do TLS.** Terminate it at the ingress. Solera trusts the
-`X-Forwarded-*` headers only from known proxies, set by `server.trusted_proxies`
-in `config` or the `SOLERA_TRUSTED_PROXIES` variable in `extraEnv`. The default,
-`loopback,uniquelocal`, covers the private ranges where an ingress controller's
-pods live (k3s: `10.42.0.0/16`), so the client's real address reaches the login
-rate limit without any setting. Narrow it to your pod CIDR if untrusted clients
-can reach the Service from a private network:
+`X-Forwarded-*` headers only from known proxies, set by the `trustedProxies`
+value (the `SOLERA_TRUSTED_PROXIES` variable). The chart's default,
+`loopback,10.42.0.0/16`, trusts k3s's pod CIDR, where the ingress controller's
+pods live, so the client's real address reaches the login rate limit. Set your
+cluster's pod CIDR if it differs, or a hop count (`"1"`):
 
 ```yaml
-extraEnv:
-  - name: SOLERA_TRUSTED_PROXIES
-    value: "loopback,10.42.0.0/16"   # or a hop count: "1"
+trustedProxies: "loopback,10.244.0.0/16"
 ```
+
+The session and dev container pods share that CIDR: one of them reaching the
+Service directly can still write its own `X-Forwarded-For` and dodge the login
+limit. Only a NetworkPolicy restricting the Service to the ingress closes that.
 
 If the ingress controller runs with `hostNetwork` behind an external load
 balancer, check that the balancer's address is trusted too, or the login limit

@@ -51,8 +51,15 @@ test('client direct : un X-Forwarded-For falsifié à chaque essai ne remet pas 
   assert.deepEqual(codes, [401, 401, 401, 401, 401, 429])
 })
 
-test('derrière l’ingress du cluster : l’adresse retenue est celle que l’ingress a vue, pas celle que le client écrit', async (t) => {
+test('réseau local, sans proxy : un client en 192.168.x qui fait tourner son X-Forwarded-For finit bloqué', async (t) => {
   const app = await harness(t, DEFAULT)
+  const codes: number[] = []
+  for (let i = 0; i < 6; i++) codes.push((await attempt(app, '192.168.1.20', `198.51.100.${i}`)).statusCode)
+  assert.deepEqual(codes, [401, 401, 401, 401, 401, 429])
+})
+
+test('derrière l’ingress du cluster (réglage du chart) : l’adresse retenue est celle que l’ingress a vue, pas celle que le client écrit', async (t) => {
+  const app = await harness(t, parseTrustedProxies('loopback,10.42.0.0/16'))
   // L'ingress (adresse de pod) ajoute l'adresse réelle à la fin de l'en-tête reçu.
   const codes: number[] = []
   for (let i = 0; i < 6; i++) {
@@ -75,7 +82,7 @@ test('nombre de sauts : seul le dernier saut est cru', async (t) => {
 })
 
 test('réglage : liste, nombre de sauts, valeur invalide', () => {
-  assert.deepEqual(DEFAULT, ['loopback', 'uniquelocal'])
+  assert.deepEqual(DEFAULT, ['loopback'])
   assert.deepEqual(parseTrustedProxies('loopback, 10.42.0.0/16'), ['loopback', '10.42.0.0/16'])
   assert.equal(parseTrustedProxies('2'), 2)
   assert.deepEqual(parseTrustedProxies(''), [])

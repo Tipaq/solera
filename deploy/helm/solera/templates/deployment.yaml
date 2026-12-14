@@ -99,6 +99,9 @@ spec:
               value: "0.0.0.0"
             - name: SOLERA_PORT
               value: "7517"
+            # Les proxys dont X-Forwarded-For est cru : l'ingress du cluster, pas un client.
+            - name: SOLERA_TRUSTED_PROXIES
+              value: {{ .Values.trustedProxies | quote }}
             - name: SOLERA_DATA_DIR
               value: /home/node/.local/share/solera
             {{- if .Values.storage.backups.enabled }}

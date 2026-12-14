@@ -12,12 +12,12 @@ const PROXY_PRESETS = new Set(['loopback', 'linklocal', 'uniquelocal'])
 
 /**
  * Les proxys dont Solera croit les en-têtes `X-Forwarded-*` par défaut : la boucle locale
- * (un nginx sur la même machine) et les réseaux privés, où vivent l'ingress d'un cluster
- * (les pods de k3s sont en 10.42.0.0/16) et un proxy du réseau local. Un client joint
- * depuis Internet ou Tailscale (100.64.0.0/10) n'est pas dedans : son `X-Forwarded-For`
- * est ignoré, et c'est l'adresse du socket qui compte.
+ * seule, d'où proxifient un nginx sur la même machine et Tailscale Serve. Pas les réseaux
+ * privés : une machine du réseau local, ou un pod du cluster, y écrirait elle-même
+ * l'adresse que compte la limite de connexion. Le chart Helm ajoute le CIDR des pods,
+ * où vit l'ingress (`trustedProxies`).
  */
-const DEFAULT_TRUSTED_PROXIES = ['loopback', 'uniquelocal']
+const DEFAULT_TRUSTED_PROXIES = ['loopback']
 
 /** Une plage nommée, une adresse, ou une adresse suivie de `/préfixe` ou `/masque`. */
 function isTrustedProxyEntry(entry: string): boolean {

@@ -2189,9 +2189,11 @@ Deux points à retenir :
   de la protection. Derrière un proxy de confiance, `request.protocol` suit
   `X-Forwarded-Proto`.
 - **Seuls les proxys de confiance sont crus** (`server.trusted_proxies`, ou
-  `SOLERA_TRUSTED_PROXIES`). Par défaut la boucle locale et les réseaux privés
-  (`loopback`, `uniquelocal`), qui couvrent un nginx local et l'ingress d'un cluster.
-  Croire tout `X-Forwarded-For` laissait un client choisir l'adresse que compte la
+  `SOLERA_TRUSTED_PROXIES`). Par défaut la boucle locale seule (`loopback`), d'où
+  proxifient un nginx local et Tailscale Serve. Pas les réseaux privés : une machine
+  du réseau local ou un pod du cluster y écrirait l'adresse comptée. Le chart Helm
+  ajoute le CIDR des pods de k3s (`trustedProxies`, `loopback,10.42.0.0/16`), où vit
+  l'ingress. Croire tout `X-Forwarded-For` laissait un client choisir l'adresse que compte la
   limite de tentatives de connexion, et en changer à chaque essai. Cette table de
   tentatives est bornée (10 000 adresses, fenêtres échues balayées d'abord).
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
