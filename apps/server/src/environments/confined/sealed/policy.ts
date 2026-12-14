@@ -70,12 +70,6 @@ export interface SealedPolicy {
   /** La liste du `hello` : un hôte absent est refusé par srt sans qu'on soit consulté. */
   allowedDomains: string[]
   decide(request: ProxyRequest): Verdict
-  /**
-   * Ouvre un point d'entrée local de plus, tous chemins : la passerelle de jetons de
-   * D12, qui démarre après le proxy. Son hôte doit déjà être dans la liste du `hello`
-   * (celui du MCP ou d'un point d'entrée donné au départ) : la liste de srt est figée.
-   */
-  allowLocal(endpoint: Endpoint): void
 }
 
 /** Le même hôte, quelle que soit sa casse ou ses crochets. */
@@ -85,19 +79,20 @@ function sameHost(a: string, b: string): boolean {
 }
 
 /**
- * Les hôtes du serveur (le MCP, les points d'entrée locaux) entrent dans la liste du
- * `hello` sans leur port, pour qu'un point d'entrée ouvert ensuite y passe : c'est le
- * décideur qui n'y laisse que les ports ouverts, les autres refusés.
+ * Les points d'entrée du serveur (le MCP, la passerelle de jetons) entrent dans la liste
+ * du `hello` avec leur port : un nom qu'un domaine permis fait résoudre vers la boucle
+ * locale ne mène qu'à ces ports-là (le garde de srt refuse les autres), et le décideur
+ * refuse ces ports-là à tout autre hôte que leur littéral. Ils sont donc connus au
+ * départ : la liste de srt est figée.
  */
 export function sealedPolicy({ agent, mcp, local = [], projectDomains = [] }: SealedPolicyInput): SealedPolicy {
-  const serverHosts = [mcp, ...local].map(({ host }) => hostEntry(host))
-  const allowedDomains = [...new Set([...CLI_HOSTS[agent], ...projectDomains.filter(isSealedDomain), ...serverHosts])]
-  const opened = [...local]
-  const isServerHost = (host: string) => [mcp, ...opened].some((endpoint) => sameHost(endpoint.host, host))
+  const server = [mcp, ...local]
+  const allowedDomains = [...new Set([...CLI_HOSTS[agent], ...projectDomains.filter(isSealedDomain), ...server.map(endpointEntry)])]
   return {
     allowedDomains,
     decide(request) {
-      if (sameHost(request.host, mcp.host) && request.port === mcp.port) {
+      const is = (endpoint: Endpoint) => sameHost(request.host, endpoint.host) && request.port === endpoint.port
+      if (is(mcp)) {
         // Le chemin brut, tel que le client l'a écrit (`..` et `%2e%2e` compris) : seul le
         // chemin exact passe, la query étant un champ à part.
         if (!isServerPath(request.path)) {
@@ -105,26 +100,22 @@ export function sealedPolicy({ agent, mcp, local = [], projectDomains = [] }: Se
         }
         return { action: 'allow' }
       }
-      if (opened.some((endpoint) => sameHost(endpoint.host, request.host) && endpoint.port === request.port)) return { action: 'allow' }
-      if (isServerHost(request.host)) {
-        return { action: 'deny', status: 403, reason: 'this port of the Solera machine is not open to a sealed session' }
+      if (local.some(is)) return { action: 'allow' }
+      // Le port d'un point d'entrée du serveur par un autre nom : un domaine dont l'agent
+      // tient le DNS, résolu vers la boucle locale.
+      if (server.some((endpoint) => endpoint.port === request.port) && isIP(request.host.replace(/^\[(.*)\]$/u, '$1')) === 0) {
+        return { action: 'deny', status: 403, reason: 'the Solera machine is reachable from a sealed session by its address only' }
       }
       // Le reste est déjà passé par la liste du `hello`.
       return { action: 'allow' }
     },
-    allowLocal(endpoint) {
-      if (!serverHosts.includes(hostEntry(endpoint.host))) {
-        throw new Error(`${endpoint.host} is not a host this sealed proxy was started with.`)
-      }
-      if (!opened.some((known) => sameHost(known.host, endpoint.host) && known.port === endpoint.port)) opened.push(endpoint)
-    },
   }
 }
 
-/** Un hôte tel que srt l'écrit dans sa liste, sans port : un IPv6 entre crochets. */
-function hostEntry(host: string): string {
+/** Un point d'entrée tel que srt l'écrit dans sa liste : un IPv6 entre crochets, avec son port. */
+export function endpointEntry({ host, port }: Endpoint): string {
   const bare = host.replace(/^\[(.*)\]$/u, '$1').toLowerCase()
-  return isIP(bare) === 6 ? `[${bare}]` : bare
+  return `${isIP(bare) === 6 ? `[${bare}]` : bare}:${String(port)}`
 }
 
 /** L'adresse d'une URL (`http://127.0.0.1:7517/…`), son port par défaut compris. */

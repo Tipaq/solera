@@ -17,6 +17,45 @@ export const CONFINED_LABEL = 'solera.dev/confined'
  */
 export const NETWORK_LABEL = 'solera.dev/network'
 
+/**
+ * La NetworkPolicy d'un pod scellé (#412) : sa seule sortie, le port du proxy de sa
+ * session dans le pod de Solera. Elle porte le nom du pod, et les labels de l'instance
+ * et du pod confiné, pour qu'un serveur redémarré retrouve celles qu'il a laissées.
+ */
+export function sealedEgressPolicy(plan: {
+  name: string
+  namespace: string
+  instance: string
+  confined: string
+  solera: { namespace: string; labels: Record<string, string> }
+  port: number
+}): Record<string, unknown> {
+  return {
+    apiVersion: 'networking.k8s.io/v1',
+    kind: 'NetworkPolicy',
+    metadata: {
+      name: plan.name,
+      namespace: plan.namespace,
+      labels: { [MANAGED_BY_LABEL]: 'solera', [INSTANCE_LABEL]: plan.instance, [CONFINED_LABEL]: plan.confined },
+    },
+    spec: {
+      podSelector: { matchLabels: { [CONFINED_LABEL]: plan.confined, [NETWORK_LABEL]: 'sealed' } },
+      policyTypes: ['Egress'],
+      egress: [
+        {
+          to: [
+            {
+              namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': plan.solera.namespace } },
+              podSelector: { matchLabels: plan.solera.labels },
+            },
+          ],
+          ports: [{ port: plan.port, protocol: 'TCP' }],
+        },
+      ],
+    },
+  }
+}
+
 /** Le conteneur du pod, celui où tout se lance. */
 export const POD_CONTAINER = 'dev'
 

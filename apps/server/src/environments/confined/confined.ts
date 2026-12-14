@@ -13,7 +13,7 @@ import { MaskedCredentials } from './egress/masking.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, realPathOf } from './paths.js'
 import { releasePlaceholders } from './placeholders.js'
-import { endpointOf, type SealedPolicy } from './sealed/policy.js'
+import { endpointOf, sealedPolicy, type SealedPolicyInput } from './sealed/policy.js'
 import { clientEnv, startSealedProxy, writeTrustFiles, type SealedCa, type SealedProxy } from './sealed/proxy.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
@@ -23,15 +23,20 @@ const SEALED_RELAY_PORT = 3128
 
 /** Ce qu'il faut à une session `sealed` sur l'hôte (#412) : sa politique, la CA de l'instance, socat. */
 export interface SealedNetwork {
-  policy: SealedPolicy
+  /** Ce que la session joint, sans la passerelle de jetons, que `seal` ajoute. */
+  policy: SealedPolicyInput
   ca: SealedCa
   socat: string
 }
 
-/** Où en est le réseau d'une session `sealed`. */
+/**
+ * Où en est le réseau d'une session `sealed` : ouvert pendant la préparation, puis par le
+ * proxy de la session, démarré au `seal`.
+ */
 type SealedState =
+  | { phase: 'preparing' }
+  | { phase: 'sealed'; proxy: SealedProxy; relay: Server; launch: SealedLaunch; env: Record<string, string> }
   | { phase: 'closed' }
-  | { phase: 'preparing' | 'sealed'; proxy: SealedProxy; relay: Server; launch: SealedLaunch; env: Record<string, string> }
 
 /** Un processus lancé dans le bac à sable, et de quoi le tuer avec tout ce qu'il a lancé. */
 interface Tracked {
@@ -59,7 +64,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   /** Pourquoi le proxy d'une session `sealed` s'est arrêté sans qu'on le ferme. */
   private broken: string | null = null
   readonly open?: (onLog?: (line: string) => void) => Promise<void>
-  readonly seal?: () => Promise<void>
+  readonly seal?: (credentials?: Record<string, string>) => Promise<void>
   private readonly plans = new Map<string, ConfinementPlan>()
   private readonly live = new Set<Tracked>()
   private closed = false
@@ -75,26 +80,30 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     this.masked = new MaskedCredentials(scope.masked ?? [])
     this.environment = sealed ? { toolchain: 'machine', profile: 'sealed' } : MACHINE_WORKSPACE_ENVIRONMENT
     if (sealed) {
-      this.open = () => this.openSealed(sealed)
-      this.seal = async () => {
-        const state = this.sealedState
-        if (!state || state.phase === 'closed') throw new Error('This sealed environment has not been opened.')
-        this.sealedState = { ...state, phase: 'sealed' }
+      this.open = async () => {
+        this.sealedState ??= { phase: 'preparing' }
       }
+      this.seal = (credentials) => this.startSealed(sealed, credentials ?? {})
     }
   }
 
   /**
-   * Démarre le proxy de la session et son relais : un socket Unix dans le dossier privé,
-   * lisible du bac à sable mais pas inscriptible, que chaque connexion relie au port du
-   * proxy sur la boucle locale de l'hôte. Les fichiers de confiance vivent à côté.
+   * Ferme le réseau : démarre le proxy de la session et son relais, un socket Unix dans
+   * le dossier privé, lisible du bac à sable mais pas inscriptible, que chaque connexion
+   * relie au port du proxy sur la boucle locale de l'hôte. Les fichiers de confiance
+   * vivent à côté. Les passerelles de jetons (D12) démarrent d'abord, depuis
+   * `credentials` (le compte de la session) : la liste du proxy, figée, doit tenir leur port.
    */
-  private async openSealed(sealed: SealedNetwork): Promise<void> {
-    if (this.sealedState) return
+  private async startSealed(sealed: SealedNetwork, credentials: Record<string, string>): Promise<void> {
+    if (this.sealedState?.phase !== 'preparing') throw new Error('This sealed environment has not been opened.')
+    const gateways = { ...credentials }
+    await this.masked.apply(gateways)
+    const local = (this.scope.masked ?? []).flatMap((entry) => (gateways[entry.baseUrlVariable] ? [endpointOf(gateways[entry.baseUrlVariable]!)] : []))
+    const policy = sealedPolicy({ ...sealed.policy, local: [...(sealed.policy.local ?? []), ...local] })
     const dir = join(this.privateDirs().root, 'egress')
-    mkdirSync(dir, { mode: 0o755 })
+    mkdirSync(dir, { recursive: true, mode: 0o755 })
     const trust = writeTrustFiles(dir, sealed.ca)
-    const proxy = await startSealedProxy({ policy: sealed.policy, listen: { host: '127.0.0.1' }, ca: sealed.ca })
+    const proxy = await startSealedProxy({ policy, listen: { host: '127.0.0.1' }, ca: sealed.ca })
     const socket = join(dir, 'proxy.sock')
     const relay = createServer((client) => {
       const upstream = connect(proxy.port, proxy.host)
@@ -127,7 +136,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     }
     const proxyUrl = `http://127.0.0.1:${String(SEALED_RELAY_PORT)}`
     this.sealedState = {
-      phase: 'preparing',
+      phase: 'sealed',
       proxy,
       relay,
       launch: { socket, dir, socat: sealed.socat, port: SEALED_RELAY_PORT },
@@ -262,7 +271,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     this.live.clear()
     const state = this.sealedState
     this.sealedState = { phase: 'closed' }
-    if (state && state.phase !== 'closed') {
+    if (state?.phase === 'sealed') {
       state.relay.close()
       await state.proxy.close()
     }
@@ -311,6 +320,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     if (this.broken) throw new Error(`This confined environment cannot launch anything: ${this.broken}.`)
     if (this.sealed && !this.sealedState) throw new Error('This sealed environment has not been opened.')
     const state = this.sealedState?.phase === 'sealed' ? this.sealedState : null
+    if (this.sealedState?.phase === 'closed') throw new Error('This confined environment is closed.')
     const dirs = this.privateDirs()
     const requestedPath = request.env?.PATH ?? this.host.env.PATH ?? ''
     const plan = this.planFor(requestedPath)
@@ -328,13 +338,6 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     } catch (err) {
       const detail = (err as Error).message
       throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
-    }
-    // Scellée, la passerelle de jetons, sur la boucle locale de l'hôte, s'ouvre au proxy.
-    if (this.sealed) {
-      for (const entry of this.scope.masked ?? []) {
-        const url = env[entry.baseUrlVariable]
-        if (url) this.sealed.policy.allowLocal(endpointOf(url))
-      }
     }
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.

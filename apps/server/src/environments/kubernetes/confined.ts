@@ -137,7 +137,7 @@ const DIRECT_PROBE = [
   'h=$0; p=$1',
   'if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null --max-time 2 "http://$h:$p/"; c=$?; [ $c -eq 7 ] || [ $c -eq 28 ] && exit 1; exit 0; fi',
   'if command -v wget >/dev/null 2>&1; then wget -q -T 2 -t 1 -O /dev/null "http://$h:$p/"; [ $? -eq 4 ] && exit 1; exit 0; fi',
-  'if command -v bash >/dev/null 2>&1; then timeout 2 bash -c "exec 3<>/dev/tcp/$h/$p" 2>/dev/null && exit 0; exit 1; fi',
+  'if command -v bash >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then timeout 2 bash -c "exec 3<>/dev/tcp/$h/$p" 2>/dev/null && exit 0; exit 1; fi',
   'if command -v python3 >/dev/null 2>&1; then python3 -c "import socket,sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 2)" "$h" "$p" 2>/dev/null && exit 0; exit 1; fi',
   'if command -v node >/dev/null 2>&1; then node -e "const s=require(\'net\').connect(+process.argv[2],process.argv[1],()=>process.exit(0));s.on(\'error\',()=>process.exit(1));setTimeout(()=>process.exit(1),2000)" "$h" "$p" && exit 0; exit 1; fi',
   'exit 2',
@@ -154,7 +154,7 @@ export interface EphemeralPodLauncher {
    * Passe un pod `sealed` sous la NetworkPolicy des pods scellés (#412), et ne rend la
    * main qu'une fois sa sortie directe coupée.
    */
-  seal(podName: string): Promise<void>
+  seal(podName: string, proxyPort: number): Promise<void>
 }
 
 /**
@@ -231,7 +231,7 @@ export class EphemeralPod implements EnvironmentProvider {
     const trust = { ca: `${SEALED_TRUST_DIR}/ca.crt`, bundle: `${SEALED_TRUST_DIR}/ca-bundle.crt` }
     await inner.copyIn(sealed.trust.ca, trust.ca)
     await inner.copyIn(sealed.trust.bundle, trust.bundle)
-    await this.launcher.seal(inner.podName)
+    await this.launcher.seal(inner.podName, proxy.port)
     await this.untilSealed(inner, sealed.probe)
     inner.force(clientEnv(`http://${proxy.host}:${String(proxy.port)}`, trust))
     this.sealedNow = true
@@ -249,7 +249,7 @@ export class EphemeralPod implements EnvironmentProvider {
       const result = await inner.exec({ command: '/bin/sh', args: ['-c', DIRECT_PROBE, probe.host, String(probe.port)], timeoutMs: 10_000 })
       if (result.code === 1) return
       if (result.code === 2) {
-        throw new ContainerRefusal('sealed_unverifiable', 'The image of this project has none of curl, wget, bash, python3 or node: Solera cannot check that its sealed pod lost its direct network.')
+        throw new ContainerRefusal('sealed_unverifiable', 'The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed pod lost its direct network.')
       }
       if (Date.now() > deadline) {
         throw new ContainerRefusal('sealed_not_enforced', 'The sealed pod still reaches the network directly: this cluster does not apply the NetworkPolicy of sealed pods (a CNI without NetworkPolicy, or a chart older than this server).')
@@ -338,8 +338,11 @@ export class EphemeralPod implements EnvironmentProvider {
     const inner = this.inner
     this.inner = null
     this.masked.close()
-    if (inner) await this.launcher.remove(inner.podName)
-    await this.proxy?.close()
+    try {
+      if (inner) await this.launcher.remove(inner.podName)
+    } finally {
+      await this.proxy?.close()
+    }
     await releasePlaceholders(this.spec.plan.placeholders)
   }
 

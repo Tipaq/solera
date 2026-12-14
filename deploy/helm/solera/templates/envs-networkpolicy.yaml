@@ -63,10 +63,12 @@ spec:
             except:
               {{- toYaml $np.egressExcept | nindent 14 }}
 ---
-# Les pods `sealed` scellés (#412) : la même entrée, et en sortie le seul proxy de leur
-# session, dans le pod de Solera. Ni DNS (le proxy résout pour eux), ni le port des
-# agents (le MCP passe par le proxy), ni internet. Solera vérifie, avant de lancer
-# l'agent, que le pod ne joint plus le port des agents en direct.
+# Les pods `sealed` scellés (#412) : la même entrée, et aucune sortie. Chacun reçoit de
+# Solera, au moment d'être scellé, sa propre NetworkPolicy, qui n'ouvre que le port du
+# proxy de sa session dans le pod de Solera : un pod scellé ne joint pas le proxy d'une
+# autre session. Ni DNS (le proxy résout pour eux), ni le port des agents (le MCP passe
+# par le proxy), ni internet. Solera vérifie, avant de lancer l'agent, que le pod ne
+# joint plus le port des agents en direct.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -89,16 +91,5 @@ spec:
           podSelector:
             matchLabels:
               {{- include "solera.selectorLabels" . | nindent 14 }}
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
-          podSelector:
-            matchLabels:
-              {{- include "solera.selectorLabels" . | nindent 14 }}
-      ports:
-        - port: {{ .Values.environments.sealedProxyPorts.from }}
-          endPort: {{ .Values.environments.sealedProxyPorts.to }}
-          protocol: TCP
+  egress: []
 {{- end }}

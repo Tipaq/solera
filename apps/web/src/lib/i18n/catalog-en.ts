@@ -4063,6 +4063,8 @@ export const en = {
   'error.sealed_network_admin_only': "Only an administrator can choose what a sealed session reaches.",
   'error.sealed_prepare_failed': "The preparation command of this project failed (exit {code}): {command}",
   'error.sealed_unavailable': "This server cannot give a sealed session its proxy.",
+  'error.sealed_not_enforced': "The sealed pod still reaches the network directly: this cluster does not apply the NetworkPolicy of sealed pods (a CNI without NetworkPolicy, or a chart older than this server).",
+  'error.sealed_unverifiable': "The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed pod lost its direct network.",
   'error.sealed_platform': "A sealed session runs on Linux and WSL for now: macOS has no relay yet from its sandbox to the proxy of the session.",
   'error.confinement_socat_missing': "A sealed session needs socat, which is missing on this machine. Install it: {fix}",
   'error.confinement_subfolder': "A confined session cannot run in a subfolder of a git repository: open the project at the repository root, or in a worktree.",

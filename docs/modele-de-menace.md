@@ -179,11 +179,21 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   Elle exécute donc ce que le dépôt contient à la création de la session.
 - **`sealed` n'existe pas encore sous macOS ni avec Docker** : la session est refusée
   (`sealed_platform`, `environment_unavailable`).
-- **Dans un cluster, les pods scellés partagent la plage de ports des proxys.** Un pod
-  scellé peut viser le proxy d'une autre session scellée et joindre ses domaines. Le
-  proxy n'injecte aucun secret : il n'y gagne que la liste de l'autre projet. Solera
-  vérifie, avant de lancer l'agent, que le pod ne joint plus le pod de Solera en direct,
-  et refuse la session sinon (CNI sans NetworkPolicy, chart trop ancien).
+- **Dans un cluster, chaque pod scellé a sa NetworkPolicy**, qui n'ouvre que le port du
+  proxy de sa session : il ne joint pas celui d'une autre. Solera vérifie, avant de
+  lancer l'agent, que le pod ne joint plus le pod de Solera en direct, et refuse la
+  session sinon (CNI sans NetworkPolicy, chart trop ancien, image sans outil pour le dire).
+- **Le serveur n'est joignable que par ses littéraux.** Les points d'entrée de Solera (le
+  MCP, la passerelle de jetons) sont dans la liste du proxy avec leur port, et refusés à
+  tout autre nom : un domaine du projet dont l'agent tient le DNS ne mène pas à la
+  boucle locale.
+- **Le MCP de Solera reste un relais.** Ses outils (`start_session`, `run_action`, les
+  actions du projet) lancent ailleurs ce que l'agent demande. Une session scellée ne s'en
+  sert pas pour sortir du réseau, mais elle peut faire agir d'autres sessions.
+- **La préparation sur l'hôte a tout le réseau de l'hôte, boucle locale comprise**, et
+  une session neuve sur un worktree déjà écrit par un agent exécute ce qu'il y a laissé.
+- **OpenCode a le registre npm**, en lecture comme en écriture : un `npm publish` avec un
+  jeton que l'agent apporterait sortirait par là.
 - **Le `home` privé d'une session confinée s'efface à sa fin**, mais ses transcripts
   Claude survivent. Une session non confinée du même dossier peut reprendre un
   historique que l'agent confiné a réécrit.

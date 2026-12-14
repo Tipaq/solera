@@ -15,7 +15,7 @@ test('sealedPolicy: la liste du hello tient le CLI, le MCP et les domaines valid
     local: [{ host: '::1', port: 9000 }],
     projectDomains: ['pypi.org', '*.example.com', '*', '*.com', '10.0.0.1', 'evil.com/path'],
   })
-  assert.deepEqual(policy.allowedDomains, ['api.openai.com', 'chatgpt.com', 'pypi.org', '*.example.com', '127.0.0.1', '[::1]'])
+  assert.deepEqual(policy.allowedDomains, ['api.openai.com', 'chatgpt.com', 'pypi.org', '*.example.com', '127.0.0.1:7517', '[::1]:9000'])
   assert.ok(!policy.allowedDomains.includes('ab.chatgpt.com'))
 })
 
@@ -32,13 +32,15 @@ test('sealedPolicy: vers le MCP, seul le chemin exact passe', () => {
   assert.equal(to('/api/v1/credential-gateway/abc/../../projects'), 'deny')
   assert.equal(to('/api/v1/credential-gateway/abc/%2e%2e/projects'), 'deny')
   assert.equal(to('/api/v1/credential-gateway/'), 'deny')
-  // Un autre port de la machine de Solera n'est ouvert que s'il a été enregistré.
-  assert.equal(to('/anything', '127.0.0.1', 22), 'deny')
-  policy.allowLocal({ host: '127.0.0.1', port: 9000 })
-  assert.equal(to('/anything', '127.0.0.1', 9000), 'allow')
-  assert.equal(to('/anything', '127.0.0.1', 9001), 'deny')
-  assert.throws(() => policy.allowLocal({ host: '10.0.0.1', port: 1 }))
   assert.equal(to('/v1/messages', CLI_HOSTS.claude[0], 443), 'allow')
+  // Un point d'entrée local donné au départ (la passerelle de jetons) : tous chemins,
+  // mais par son seul littéral. Un nom résolu vers la boucle locale n'y mène pas.
+  const withGateway = sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port: 7517 }, local: [{ host: '127.0.0.1', port: 9000 }] })
+  const via = (host: string, port: number, path = '/v1/messages') => withGateway.decide({ method: 'POST', host, port, path }).action
+  assert.equal(via('127.0.0.1', 9000), 'allow')
+  assert.equal(via('rebind.example.com', 9000), 'deny')
+  assert.equal(via('rebind.example.com', 7517, MCP_PATH), 'deny')
+  assert.equal(via('pypi.org', 443, '/simple/'), 'allow')
 })
 
 test('isSealedDomain, endpointOf', () => {
@@ -112,10 +114,8 @@ test('startSealedProxy: le MCP au chemin près, le reste hors liste refusé', as
     // `localhost` mène à la boucle locale par un nom : srt le refuse.
     assert.equal((await viaProxy(proxy, `http://localhost:${targetPort}${MCP_PATH}`)).status, 403)
     assert.equal((await viaProxy(proxy, 'http://example.org/')).status, 403)
-    // Un autre port de la machine : refusé par le décideur, jusqu'à ce qu'on l'ouvre.
+    // Un autre port de la machine : hors de la liste, refusé par srt.
     assert.equal((await viaProxy(proxy, `http://127.0.0.1:${otherPort}/x`)).status, 403)
-    policy.allowLocal({ host: '127.0.0.1', port: otherPort })
-    assert.equal((await viaProxy(proxy, `http://127.0.0.1:${otherPort}/x`)).body, 'target /x')
   } finally {
     await proxy.close()
   }

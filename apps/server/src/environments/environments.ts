@@ -345,7 +345,7 @@ export class Environments {
     if (!scope.network || !this.sealedCa) {
       throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
     }
-    return { policy: sealedPolicy(scope.network), ca: this.sealedCa().ca, socat }
+    return { policy: scope.network, ca: this.sealedCa().ca, socat }
   }
 
   /** Ce qu'il faut au réseau d'un pod `sealed` (#412) ; lève ce qui manque, avec la raison. */
@@ -419,9 +419,9 @@ export class Environments {
   }
 
   /** Ferme le réseau d'une session `sealed` (#412) ; un refus de son pod remonte avec son code. */
-  async seal(provider: EnvironmentProvider): Promise<void> {
+  async seal(provider: EnvironmentProvider, credentials?: Record<string, string>): Promise<void> {
     try {
-      await provider.seal?.()
+      await provider.seal?.(credentials)
     } catch (err) {
       throw unavailable(provider.environment, err)
     }

@@ -1930,7 +1930,9 @@ export class SessionManager {
       await this.environments.open(environment, notices.onLog)
       if (environment.seal) {
         if (prepare) await this.runSealedPreparation(conversation, environment, notices.onLog)
-        await this.environments.seal(environment)
+        // Le compte de la session : ses passerelles de jetons (D12) démarrent avant le proxy.
+        const credentials = this.accountEnv(conversation, parseAgentConfig(conversation.config))
+        await this.environments.seal(environment, credentials)
       }
       notices.ready()
     } catch (err) {

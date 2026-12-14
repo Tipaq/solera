@@ -16,7 +16,7 @@ import { sealedPolicy } from '../src/environments/confined/sealed/policy.js'
 import { sealedCa, writeTrustFiles } from '../src/environments/confined/sealed/proxy.js'
 import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { isConfinedPod, PodEnvironments, podSettingsOf, type ContainerStatus, type PodObject } from '../src/environments/kubernetes/pods.js'
-import { podManifest } from '../src/environments/kubernetes/spec.js'
+import { podManifest, sealedEgressPolicy } from '../src/environments/kubernetes/spec.js'
 import { workspaceScope } from './environment-support.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
@@ -361,8 +361,21 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
   assert.equal(manifest.metadata.labels['solera.dev/network'], 'preparing')
   const cluster = { KUBERNETES_SERVICE_HOST: '10.43.0.1' }
   assert.equal(podSettingsOf(cluster, { port: 7517 })?.sealed, null)
-  const sealed = { ...cluster, SOLERA_POD_IP: '10.42.0.7', SOLERA_ENVS_SEALED_PORTS: '7600-7699', SOLERA_AGENT_PORT: '7518' }
-  assert.deepEqual(podSettingsOf(sealed, { port: 7517 })?.sealed, { host: '10.42.0.7', ports: { from: 7600, to: 7699 }, agentPort: 7518 })
+  const sealed = {
+    ...cluster,
+    SOLERA_POD_IP: '10.42.0.7',
+    SOLERA_ENVS_SEALED_PORTS: '7600-7699',
+    SOLERA_AGENT_PORT: '7518',
+    SOLERA_NAMESPACE: 'solera',
+    SOLERA_ENVS_SOLERA_SELECTOR: 'app.kubernetes.io/name=solera,app.kubernetes.io/instance=solera',
+  }
+  assert.deepEqual(podSettingsOf(sealed, { port: 7517 })?.sealed, {
+    host: '10.42.0.7',
+    ports: { from: 7600, to: 7699 },
+    agentPort: 7518,
+    solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera', 'app.kubernetes.io/instance': 'solera' } },
+  })
+  assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SOLERA_SELECTOR: '' }, { port: 7517 })?.sealed, null)
   assert.equal(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealed, null)
 })
 
@@ -371,10 +384,22 @@ test('sealed (#631) : la NetworkPolicy commune laisse les pods scellés à la le
   assert.match(template, /key: solera\.dev\/network\n\s+operator: NotIn\n\s+values: \["sealed"\]/u)
   const sealed = template.slice(template.indexOf('-envs-sealed'))
   assert.match(sealed, /solera\.dev\/network: sealed/u)
-  assert.match(sealed, /endPort: \{\{ \.Values\.environments\.sealedProxyPorts\.to \}\}/u)
-  assert.doesNotMatch(sealed, /port: 53|ipBlock|7518/u, 'ni DNS, ni internet, ni le port des agents')
+  // Aucune sortie commune : chaque pod reçoit la sienne, vers le seul port de son proxy.
+  assert.match(sealed, /egress: \[\]/u)
+  assert.doesNotMatch(sealed, /port: 53|ipBlock|7518|sealedProxyPorts/u, 'ni DNS, ni internet, ni le port des agents, ni la plage')
   const rbac = readFileSync(new URL('../../../deploy/helm/solera/templates/envs-rbac.yaml', import.meta.url), 'utf8')
   assert.match(rbac, /resources: \["pods"\]\n\s+verbs: \[[^\]]*"patch"/u)
+  assert.match(rbac, /resources: \["networkpolicies"\]\n\s+verbs: \["get", "list", "create", "delete"\]/u)
+  const policy = sealedEgressPolicy({
+    name: 'solera-confined-x',
+    namespace: 'solera-envs',
+    instance: 'abcd1234',
+    confined: 'id-1',
+    solera: { namespace: 'solera', labels: { 'app.kubernetes.io/name': 'solera' } },
+    port: 7642,
+  }) as { spec: { podSelector: { matchLabels: Record<string, string> }; egress: { ports: { port: number }[]; to: unknown[] }[] } }
+  assert.deepEqual(policy.spec.podSelector.matchLabels, { 'solera.dev/confined': 'id-1', 'solera.dev/network': 'sealed' })
+  assert.deepEqual(policy.spec.egress.map((rule) => rule.ports.map((p) => p.port)), [[7642]])
 })
 
 /** Un pod confiné en mémoire, qui répond à la sonde de sortie directe par `probeCode`. */
@@ -395,7 +420,7 @@ function fakeSealedPod(probeCode: () => number) {
   const launcher = {
     start: async () => inner as unknown as PodEnvironment,
     remove: async () => void calls.push('remove'),
-    seal: async (name: string) => void calls.push(`seal ${name}`),
+    seal: async (name: string, port: number) => void calls.push(`seal ${name} ${port > 0 ? 'port' : ''}`),
   }
   return { calls, forced, launcher }
 }
@@ -420,7 +445,7 @@ test('sealed (#631) : le pod scellé reçoit la CA, son label, puis le proxy ; l
   assert.deepEqual(pod.environment, { toolchain: 'devcontainer', profile: 'sealed' })
   await pod.open()
   await pod.seal!()
-  assert.deepEqual(calls, ['mkdir', 'copy /tmp/solera-sealed/ca.crt', 'copy /tmp/solera-sealed/ca-bundle.crt', 'seal solera-confined-x', 'probe'])
+  assert.deepEqual(calls, ['mkdir', 'copy /tmp/solera-sealed/ca.crt', 'copy /tmp/solera-sealed/ca-bundle.crt', 'seal solera-confined-x port', 'probe'])
   assert.match(forced[0]!.HTTPS_PROXY!, /^http:\/\/127\.0\.0\.1:476\d\d$/u)
   assert.equal(forced[0]!.NO_PROXY, '')
   assert.equal(forced[0]!.NODE_EXTRA_CA_CERTS, '/tmp/solera-sealed/ca.crt')

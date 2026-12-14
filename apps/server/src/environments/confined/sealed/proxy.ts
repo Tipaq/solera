@@ -78,14 +78,21 @@ function frame(message: object): Buffer {
 }
 
 /** Les trames qui arrivent, une par message complet. */
-function readFrames(onMessage: (message: Record<string, unknown>) => void): (chunk: Buffer) => void {
+function readFrames(onMessage: (message: Record<string, unknown>) => void, onBroken: () => void): (chunk: Buffer) => void {
   let buffer = Buffer.alloc(0)
   return (chunk) => {
     buffer = Buffer.concat([buffer, chunk])
     while (buffer.length >= 4) {
       const length = buffer.readUInt32BE(0)
       if (buffer.length < 4 + length) return
-      const message = JSON.parse(buffer.subarray(4, 4 + length).toString('utf8')) as Record<string, unknown>
+      let message: Record<string, unknown>
+      try {
+        message = JSON.parse(buffer.subarray(4, 4 + length).toString('utf8')) as Record<string, unknown>
+      } catch {
+        // Une trame illisible : on coupe le lien, et srt refuse tout ce qui suit.
+        onBroken()
+        return
+      }
       buffer = buffer.subarray(4 + length)
       onMessage(message)
     }
@@ -107,7 +114,7 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
       const verdict = policy.decide(message as unknown as ProxyRequest)
       // Une raison sans caractère de contrôle : srt couperait le lien pour moins.
       toProxy.write(frame({ t: 'verdict', id: message.id, ...verdict }))
-    }),
+    }, () => toProxy.end()),
   )
   let resolveClosed!: (why: string) => void
   const closed = new Promise<string>((resolve) => {

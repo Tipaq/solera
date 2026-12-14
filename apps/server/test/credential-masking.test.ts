@@ -12,7 +12,8 @@ import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
 import { claudeMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
-import { linuxBackend, probeLinux } from '../src/environments/confined/srt.js'
+import { linuxBackend, probeLinux, serverSocat } from '../src/environments/confined/srt.js'
+import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
 import { CREDENTIAL_MASKING_DEFAULTS, readCredentialMasking, writeAppSettings } from '../src/settings/app-settings.js'
 import { workspaceScope } from './environment-support.js'
@@ -218,4 +219,35 @@ test('srt, pour de vrai : le bac à sable ne voit que la sentinelle, et la passe
   const [count, body] = result.stdout.trim().split('\n')
   assert.equal(count, '0', 'le vrai jeton n’est nulle part dans l’environnement du bac à sable')
   assert.deepEqual(JSON.parse(body ?? 'null'), { authorization: `Bearer ${REAL}` }, result.stderr)
+})
+
+const socat = serverSocat()
+
+test('srt, sealed pour de vrai (#412) : la passerelle de jetons passe par le proxy de la session, le reste de la machine non', { skip: (!bwrapUsable || !socat) && 'bwrap ou socat indisponible ici' }, async (t) => {
+  const upstream = await echoUpstream(t)
+  const base = await realpath(await mkdtemp(join(homedir(), '.solera-masking-sealed-')))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', base])
+  const dataDir = await mkdtemp(join(tmpdir(), 'solera-sealed-ca-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const masked: MaskedCredential[] = [
+    { variable: 'CLAUDE_CODE_OAUTH_TOKEN', baseUrlVariable: 'ANTHROPIC_BASE_URL', upstream: upstream.origin, sentinelPrefix: 'sk-ant-oat01-' },
+  ]
+  // Le MCP sur un autre hôte que la passerelle (Tailscale, server.host précis) : elle doit passer quand même.
+  const policy = { agent: 'claude' as const, mcp: { host: '127.0.0.2', port: 7517 } }
+  const environment = new ConfinedEnvironment(linuxBackend, { ...workspaceScope(base), masked }, undefined, { policy, ca: sealedCa(dataDir), socat: socat! })
+  t.after(() => environment.close())
+  await environment.open!()
+  await environment.seal!({ CLAUDE_CODE_OAUTH_TOKEN: REAL })
+  const result = await environment.exec({
+    command: 'sh',
+    args: ['-c', 'curl -s -H "authorization: Bearer $CLAUDE_CODE_OAUTH_TOKEN" "$ANTHROPIC_BASE_URL/v1/messages"'],
+    cwd: base,
+    env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: REAL } as Record<string, string>,
+    timeoutMs: 20_000,
+  })
+  assert.deepEqual(JSON.parse(result.stdout.trim() || 'null'), { authorization: `Bearer ${REAL}` }, result.stderr)
+  // L'amont lui-même, sur la boucle locale de l'hôte : hors de la liste du proxy.
+  const direct = await environment.exec({ command: 'sh', args: ['-c', `curl -s -o /dev/null -w '%{http_code}' ${upstream.origin}/v1/messages`], cwd: base, timeoutMs: 20_000 })
+  assert.equal(direct.stdout.trim(), '403')
 })

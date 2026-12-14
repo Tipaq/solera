@@ -69,9 +69,11 @@ export interface EnvironmentProvider {
    * Ferme le réseau d'une session `sealed` (#412) : jusque-là, la phase de préparation
    * (démarrage, installation du CLI, commande de préparation du projet) a le réseau
    * ouvert ; ensuite, tout ce qui se lance passe par le proxy de la session, jusqu'à sa
-   * fin. Sans retour. Absent : le réseau du fournisseur ne change jamais.
+   * fin. Sans retour. `credentials` : le compte de la session, dont les passerelles de
+   * jetons (D12) doivent être joignables par le proxy. Absent : le réseau du fournisseur
+   * ne change jamais.
    */
-  seal?(): Promise<void>
+  seal?(credentials?: Record<string, string>): Promise<void>
   /**
    * Les pièces jointes d'un message, rendues lisibles de l'intérieur, chemins compris.
    * Pour qui ne monte pas leur dossier, qui mêle tous les projets : le confinement et
