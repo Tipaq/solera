@@ -27,6 +27,11 @@ code : `docs/CODEX.md`, `docs/OPENCODE.md` et `docs/GROK.md` (Grok Build, le qua
 piloté par l'Agent Client Protocol et ses extensions `_x.ai/…`). C'est la première
 chose à relire quand un CLI change de version, et à tenir à jour après la réparation.
 
+Chaque nuit, `.github/workflows/cli-nightly.yml` joue les quatre vrais CLI, à la version
+de `PREFERRED_CLI_RELEASES`, par leurs runners (`pnpm --filter @solera/server cli:live
+<cli>`). Monter une version, c'est la changer là, puis lancer ce workflow à la main avant
+de fusionner.
+
 ## Le nom
 
 Le produit s'appelle **Solera** — le système de barriques du xérès, où l'on recomplète la

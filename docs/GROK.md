@@ -7,6 +7,8 @@ ce qui suit a été sondé en amont, sur Sillage, sur **Grok Build 1.0.62** et l
 sources publiques (`xai-org/grok-build`, Apache-2.0, dont le dépôt public avait la 1.0.45
 au moment de l'intégration). Le portage dans Solera (lot 10, 2026-10-22) n'a été joué
 que contre le faux Grok des tests : aucun binaire Grok n'est installé sur la machine.
+Le vrai Grok, à la version de `PREFERRED_CLI_RELEASES`, tourne depuis dans le workflow de
+nuit (`cli-nightly.yml`) dès que le secret `XAI_API_KEY` est posé.
 
 Le client ACP (`apps/server/src/agents/acp/client.ts`) est écrit à la main ; seuls les
 types viennent du SDK officiel `@agentclientprotocol/sdk`. La `ClientSideConnection` du
