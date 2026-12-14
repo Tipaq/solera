@@ -208,7 +208,7 @@ test('list_cards et read_card : mêmes réponses, liens et notes compris', async
   }).run()
 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-  assert.match((await sameCall(author, 'list_cards', {})).text, /#1 \[en cours\] Carte 1, échéance .*, enfant de #2 « Le jalon », 3 session\(s\) <- celle de cette conversation/)
+  assert.match((await sameCall(author, 'list_cards', {})).text, /#1 \[en cours\] Carte 1, échéance .*, enfant de #2 « Le jalon », 3 session\(s\) <- celle de cette session/)
   await sameCall(author, 'list_cards', { column: 'todo' })
   await sameCall(author, 'list_cards', { column: 'review' })
   await sameCall(author, 'list_cards', { column: 'nulle-part' })

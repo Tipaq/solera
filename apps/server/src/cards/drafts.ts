@@ -100,19 +100,19 @@ export function readAgentDraft(
     )
   }
 
-  if (payload.parent !== undefined && payload.milestone !== undefined) {
-    throw new Refusal('Donne `parent` (une carte existante) ou `milestone` (une parente neuve), pas les deux.')
+  if (payload.parent !== undefined && payload.new_parent !== undefined) {
+    throw new Refusal('Donne `parent` (une carte existante) ou `new_parent` (une parente neuve), pas les deux.')
   }
   let parent: CardDraftParent | null = null
-  if (payload.milestone !== undefined && payload.milestone !== null) {
-    const milestone = (payload.milestone ?? {}) as Record<string, unknown>
-    const title = text(milestone.title, 'milestone.title', DRAFT_TITLE_MAX)
-    if (!title) throw new Refusal('Le champ `milestone.title` est requis : le nom du jalon.')
+  if (payload.new_parent !== undefined && payload.new_parent !== null) {
+    const fresh = (payload.new_parent ?? {}) as Record<string, unknown>
+    const title = text(fresh.title, 'new_parent.title', DRAFT_TITLE_MAX)
+    if (!title) throw new Refusal('Le champ `new_parent.title` est requis : le titre de la carte parente.')
     parent = {
       kind: 'new',
       title,
-      description: text(milestone.description, 'milestone.description', DRAFT_DESCRIPTION_MAX),
-      dueAt: milestone.due === undefined || milestone.due === null || milestone.due === '' ? null : parseDay(milestone.due),
+      description: text(fresh.description, 'new_parent.description', DRAFT_DESCRIPTION_MAX),
+      dueAt: fresh.due === undefined || fresh.due === null || fresh.due === '' ? null : parseDay(fresh.due),
     }
   } else if (payload.parent !== undefined && payload.parent !== null && payload.parent !== 0) {
     if (!Number.isInteger(payload.parent)) throw new Refusal('Le paramètre `parent` est le numéro de la carte parente, sans le `#`.')
@@ -153,7 +153,7 @@ function openParent(db: Db, projectId: string, number: number): CardRow {
   const card = cardIn(db, projectId, number)
   // Des enfants sous une carte close ne la rouvriraient pas : c'est une personne qui rouvre.
   if (CARD_CLOSED_COLUMNS.includes(card.column)) {
-    throw new Refusal(`Refusé : la carte #${card.number} est close. Choisis une parente ouverte, ou propose un jalon neuf avec \`milestone\`.`)
+    throw new Refusal(`Refusé : la carte #${card.number} est close. Choisis une parente ouverte, ou propose une parente neuve avec \`new_parent\`.`)
   }
   return card
 }
@@ -163,7 +163,7 @@ function parseDay(value: unknown): number {
   const match = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null
   const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null
   if (!date || Number.isNaN(date.getTime()) || date.getDate() !== Number(match![3])) {
-    throw new Refusal('Le champ `milestone.due` est une date au format AAAA-MM-JJ, par exemple 2026-11-15.')
+    throw new Refusal('Le champ `new_parent.due` est une date au format AAAA-MM-JJ, par exemple 2026-11-15.')
   }
   return date.getTime()
 }
@@ -217,7 +217,7 @@ export function createDraftCards(
         { title: draft.parent.title.trim(), description: draft.parent.description.trim(), column: 'todo' },
         { dueAt: draft.parent.dueAt, conversationId },
       )
-      note(parent.id, 'Jalon ouvert par le découpage de cette session, validé dans le fil.')
+      note(parent.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
     }
 
     const byKey = new Map<string, CardRow>()

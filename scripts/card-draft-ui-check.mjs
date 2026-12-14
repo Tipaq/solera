@@ -108,7 +108,7 @@ try {
   // L'affinage d'un jalon (#195) : ce brouillon ouvert sur la carte, son premier message
   // pré-rempli par `?prompt=` (l'appel du skill, puis le brief).
   const milestoneCard = db.prepare('SELECT id, number FROM cards WHERE project_id = ? ORDER BY number LIMIT 1').get(project.id)
-  const brief = `/affiner-un-jalon #${milestoneCard.number} --decouper\n\nLe brief du jalon, pré-rempli.`
+  const brief = `/prepare-card #${milestoneCard.number} --split\n\nLe brief du jalon, pré-rempli.`
   await page.goto(`${base}/p/${project.id}/c/new?split=${milestoneCard.id}&mode=direct&prompt=${encodeURIComponent(brief)}`)
   // Le composer porte le texte, sans l'envoyer.
   await page.waitForFunction((text) => [...document.querySelectorAll('textarea')].some((field) => field.value === text), brief)
@@ -130,7 +130,7 @@ try {
      VALUES (?, ?, ?, 'Découper : le mode hors ligne', 'claude', ?, 'idle', 'split', ?, ?)`,
   ).run(session, project.id, project.ownerId, sessionConfig, now, now)
   const proposed = await mcp(env, session, 'propose_cards', {
-      milestone: { title: 'Le mode hors ligne', description: 'Ouvrir l’application sans réseau, et rattraper en revenant.' },
+      new_parent: { title: 'Le mode hors ligne', description: 'Ouvrir l’application sans réseau, et rattraper en revenant.' },
       cards: [
         { key: 'cache', title: 'Mettre les prévisions en cache', description: 'Le service worker garde les sept derniers jours.', related: [neighbour.number] },
         { key: 'banner', title: 'Le bandeau hors ligne', after: ['cache'] },

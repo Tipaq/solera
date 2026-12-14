@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import {
   agentRequests,
   cardBlocks,
   cardMoves,
   cardNotes,
+  cardRefs,
   cardRelations,
   cardReviews,
   cardRunCards,
@@ -238,14 +239,15 @@ test('outils de cartes portés : le même catalogue que l ancien serveur, porté
   }
   // `update_cards` s'offre sans la famille cardFiling : c'est la demande qui la requiert.
   assert.ok((await h.served(scopes.plain!).tools()).some((tool) => tool.name === 'update_cards'))
-  // `propose_cards` : inchangé, sauf les sous-tâches retirées (#450). Les autres citent les outils nouveaux.
+  // `propose_cards` : les mêmes cartes, sans sous-tâches (#450) ; la parente neuve n'est plus un jalon (#453).
   const served = cardTools(await h.served(scopes.author!).tools())
-  const propose = structuredClone(legacy.tools.find((tool) => tool.name === 'propose_cards')!)
-  const proposed = propose.inputSchema.properties.cards as { description: string; items: { properties: Record<string, unknown> } }
-  delete proposed.items.properties.subtasks
-  proposed.description = proposed.description.replace(' Les petits pas vont en sous-tâches.', '')
-  propose.description = propose.description.replace('descriptions, sous-tâches et dépendances', 'descriptions et dépendances')
-  assert.deepEqual(served.find((tool) => tool.name === 'propose_cards'), propose)
+  const legacyPropose = legacy.tools.find((tool) => tool.name === 'propose_cards')!
+  const propose = served.find((tool) => tool.name === 'propose_cards')!
+  const properties = (tool: ListedTool) => Object.keys(tool.inputSchema.properties).sort()
+  assert.deepEqual(properties(propose), properties(legacyPropose).map((name) => (name === 'milestone' ? 'new_parent' : name)).sort())
+  const cardFields = (tool: ListedTool) => Object.keys((tool.inputSchema.properties.cards as { items: { properties: object } }).items.properties).sort()
+  assert.deepEqual(cardFields(propose), cardFields(legacyPropose).filter((name) => name !== 'subtasks'))
+  assert.doesNotMatch(JSON.stringify(propose), /jalon|milestone/)
   for (const tool of served) {
     assert.doesNotMatch(tool.description, /\b(move_card|edit_subtasks|append_card_description|request_card_change|promote_subtask|from_subtask)\b/, tool.name)
     assert.doesNotMatch(JSON.stringify(tool.inputSchema), /subtask/, tool.name)
@@ -461,4 +463,67 @@ test('update_cards : la session mère range seule, jusqu’à « terminé », un
   assert.match(byReviewer.text, /Une session de revue ne range pas les étapes/)
   // Et elle ne fait pas de 16 une étape « qui a sa session » pour la mère.
   assert.equal((await step(16)).isError, false)
+})
+
+test('update_cards : titre et description de sa carte se réécrivent tant qu’elle est « à préciser » (#453)', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const before = h.board()
+
+  // En cours : refusé, et rien d'autre n'est appliqué.
+  const early = await author.call('update_cards', { changes: [{ title: 'Neuf', column: 'review' }] })
+  assert.equal(early.isError, true)
+  assert.match(early.text, /ne se réécrivent que tant qu'elle est « à préciser »/)
+  assert.deepEqual(h.board(), before)
+  // Ni sur une autre carte, ni avec un ajout dans la même ligne.
+  assert.match((await author.call('update_cards', { changes: [{ card: 2, title: 'x' }] })).text, /que sur ta carte/)
+  assert.match((await author.call('update_cards', { changes: [{ description: 'x', append_description: 'y' }] })).text, /pas les deux/)
+
+  h.db.update(cards).set({ column: 'todo', toClarifySince: 1 }).where(eq(cards.id, 'card-1')).run()
+  const rewritten = await author.call('update_cards', {
+    changes: [{ title: 'Le vrai travail', description: 'Ce qui est décidé, voir #2.', column: 'todo' }],
+  })
+  assert.equal(rewritten.isError, false, rewritten.text)
+  assert.match(rewritten.text, /#1 réécrite : « Le vrai travail »/)
+  const row = h.board().cards[0]!
+  assert.deepEqual([row.title, row.description, row.column], ['Le vrai travail', 'Ce qui est décidé, voir #2.', 'todo'])
+  const note = h.db.select().from(cardNotes).all().find((n) => n.cardId === 'card-1' && n.body.startsWith('Carte réécrite'))!
+  assert.match(note.body, /Ancien titre : « Carte 1 »/)
+  assert.match(note.body, /> Le travail\./)
+  assert.equal(h.db.select().from(cardRefs).all().some((ref) => ref.sourceId === 'card-1' && ref.targetId === 'card-2'), true)
+})
+
+test('update_cards : une session de découpage sans carte prépare celle d’où elle part (#453)', async (t) => {
+  const h = await harness(t)
+  h.db.insert(cards).values({
+    id: 'card-20', projectId: 'project', number: 20, title: 'Idée floue', column: 'todo', position: 20,
+    createdBy: 'owner', createdAt: 1, updatedAt: 1, acceptedAt: 1, description: 'Vite écrit.',
+  } as typeof cards.$inferInsert).run()
+  h.db.insert(cards).values({
+    id: 'card-21', projectId: 'project', number: 21, title: 'Étape', column: 'todo', position: 21, parentId: 'card-20',
+    createdBy: 'owner', createdAt: 1, updatedAt: 1, acceptedAt: 1,
+  } as typeof cards.$inferInsert).run()
+  h.db.insert(conversations).values({
+    id: 'prep', projectId: 'project', userId: 'owner', title: 'Préparer #20', agent: 'claude',
+    config: JSON.stringify({ ...DEFAULT_CLAUDE_CONFIG, cardFiling: true }), status: 'idle',
+    purpose: 'split', splitCardId: 'card-20', createdAt: 1, updatedAt: Date.now(),
+  }).run()
+  const prep = h.served(sessionScope({ projectId: 'project', conversationId: 'prep', cardFiling: true }))
+  const row = () => h.db.select().from(cards).where(eq(cards.id, 'card-20')).get()!
+
+  // « À préciser », réécrite, puis rendue « à faire » : tout seul, sans demande.
+  const clarify = await prep.call('update_cards', { changes: [{ column: 'to_clarify' }] })
+  assert.equal(clarify.isError, false, clarify.text)
+  assert.equal(typeof row().toClarifySince, 'number')
+  const rewritten = await prep.call('update_cards', { changes: [{ title: 'Idée claire', description: 'La cible.', column: 'todo' }] })
+  assert.equal(rewritten.isError, false, rewritten.text)
+  assert.deepEqual([row().title, row().description, row().column, row().toClarifySince], ['Idée claire', 'La cible.', 'todo', null])
+  assert.deepEqual(h.board().awaiting, [])
+
+  // Préparer n'est pas traiter : ni « en cours », ni les étapes, qui restent des demandes.
+  for (const change of [{ column: 'in_progress' }, { card: 21, column: 'done' }]) {
+    const refused = await prep.call('update_cards', { changes: [change] })
+    assert.equal(refused.isError, true)
+    assert.match(refused.text, /^Le champ `reason` est requis/)
+  }
 })

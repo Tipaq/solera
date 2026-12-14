@@ -7,10 +7,10 @@ import type { SoleraEvent } from './events.js'
 import type { TaskActivityDto, TaskPendingDto } from './v1.js'
 
 /**
- * Comment la session d'affinage d'un jalon s'y prend (#184) : `questions`, poser ce qui
- * manque avant de découper ; `direct`, découper sur le brief et ne questionner que sur
- * un point vraiment ouvert. Le premier message le dit au skill (`--decouper`), la
- * conversation le garde pour le briefing et pour la page du jalon.
+ * Comment la session qui prépare une carte s'y prend (#184, #453) : `questions`, poser
+ * ce qui manque avant de découper ; `direct`, découper sur le brief et ne questionner que
+ * sur un point vraiment ouvert. Le premier message le dit au skill `prepare-card`
+ * (`--split`), la session le garde pour le briefing et pour la page de la carte.
  */
 export const splitModeSchema = z.enum(['questions', 'direct'])
 export type SplitMode = z.infer<typeof splitModeSchema>

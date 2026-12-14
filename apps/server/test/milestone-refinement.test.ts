@@ -190,7 +190,7 @@ test('la consigne d’une session d’affinage de jalon cite le skill, le cap, l
   h.session('splits', 'milestone', { splitMode: 'direct' })
 
   const asks = h.briefing('asks')
-  assert.match(asks, /affiner-un-jalon/)
+  assert.match(asks, /prepare-card/)
   assert.match(asks, /#7 « Carte 7 »/)
   assert.match(asks, /Livrer la page projet v2 avant décembre\./)
   assert.match(asks, /outil de question/)
@@ -213,7 +213,7 @@ test('un ajout au jalon se range en nouvelles cartes, plus en sous-tâches (#185
   h.session('refine', 'milestone')
 
   for (const briefing of [h.briefing('refine'), h.briefing('refine', false)]) {
-    assert.match(briefing, /Ajout au jalon : … » se range en nouvelles cartes \(`propose_cards`, `blocked_by`/)
+    assert.match(briefing, /Ajout à la carte : … » se range en nouvelles étapes \(`propose_cards`, `blocked_by`/)
     assert.doesNotMatch(briefing, /subtasks|sous-tâche/)
   }
 })
@@ -228,7 +228,7 @@ test('sans cap, la consigne d’affinage ne parle pas de cap ; le découpage d�
   assert.doesNotMatch(h.briefing('refine'), /[Cc]ap du projet/)
   const split = h.briefing('split')
   assert.match(split, /découper un chantier en cartes/)
-  assert.doesNotMatch(split, /affiner-un-jalon/)
+  assert.doesNotMatch(split, /prepare-card/)
 })
 
 // --- CardDto.refinement ---------------------------------------------------------------

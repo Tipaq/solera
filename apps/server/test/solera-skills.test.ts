@@ -28,12 +28,12 @@ function soleraRepository(dir: string) {
   }
   mkdirSync(root, { recursive: true })
   git('init', '-q', '-b', 'main')
-  skill('skills/ranger-une-idee', 'ranger-une-idee')
+  skill('skills/file-idea', 'file-idea')
   git('add', '-A')
   git('commit', '-q', '-m', 'v0.20.0')
   git('tag', 'v0.20.0')
   const tagged = git('rev-parse', 'HEAD')
-  skill('skills/affiner-un-jalon', 'affiner-un-jalon')
+  skill('skills/prepare-card', 'prepare-card')
   git('add', '-A')
   git('commit', '-q', '-m', 'main')
   return { root, git, skill, tagged, head: git('rev-parse', 'HEAD') }
@@ -69,7 +69,7 @@ test('source de Solera : une mise à jour de Solera lit le tag suivant dans le m
   const upgraded = new SkillSources(db, join(dir, 'sources'), '0.21.0')
   const row = await upgraded.refresh(upgraded.row(SOLERA_SKILLS_SOURCE_ID), {})
   assert.equal(row.lastCommit, repo.head)
-  assert.deepEqual(upgraded.entries(row).map((entry) => entry.name), ['affiner-un-jalon', 'ranger-une-idee'])
+  assert.deepEqual(upgraded.entries(row).map((entry) => entry.name), ['file-idea', 'prepare-card'])
 })
 
 test('source de Solera : sans version publiée, la branche par défaut ; une ref posée par un admin l’emporte', async (t) => {
@@ -92,16 +92,43 @@ test('installation d’office : une fois, dans la bibliothèque globale, puis d�
   const repo = soleraRepository(dir)
   pointAt(db, repo.root)
 
-  assert.deepEqual(await installSoleraSkills(db, sources, library), ['affiner-un-jalon', 'ranger-une-idee'])
+  assert.deepEqual(await installSoleraSkills(db, sources, library), ['file-idea', 'prepare-card'])
   const installed = library.list(null)
   assert.deepEqual(installed.map((skill) => [skill.name, skill.scope, skill.origin?.sourceId, skill.origin?.commit]), [
-    ['affiner-un-jalon', 'global', SOLERA_SKILLS_SOURCE_ID, repo.head],
-    ['ranger-une-idee', 'global', SOLERA_SKILLS_SOURCE_ID, repo.head],
+    ['file-idea', 'global', SOLERA_SKILLS_SOURCE_ID, repo.head],
+    ['prepare-card', 'global', SOLERA_SKILLS_SOURCE_ID, repo.head],
   ])
 
   library.remove(library.row(installed[0]!.id))
   assert.deepEqual(await installSoleraSkills(db, sources, library), [], 'pas au démarrage suivant')
-  assert.deepEqual(library.list(null).map((skill) => skill.name), ['ranger-une-idee'])
+  assert.deepEqual(library.list(null).map((skill) => skill.name), ['prepare-card'])
+})
+
+test('skill renommé : l’ancien venu de la source cède la place au nouveau, désactivé s’il l’était ; un homonyme de l’instance reste', async (t) => {
+  const { db, dir, library, sources } = harness(t, 'dev')
+  const repo = soleraRepository(dir)
+  repo.skill('skills/affiner-un-jalon', 'affiner-un-jalon')
+  repo.skill('skills/ranger-une-idee', 'ranger-une-idee')
+  repo.git('rm', '-rq', 'skills/prepare-card', 'skills/file-idea')
+  repo.git('add', '-A')
+  repo.git('commit', '-q', '-m', 'anciens noms')
+  pointAt(db, repo.root)
+  assert.deepEqual(await installSoleraSkills(db, sources, library), ['affiner-un-jalon', 'ranger-une-idee'])
+  const old = library.list(null).find((skill) => skill.name === 'ranger-une-idee')!
+  library.update(library.row(old.id), { enabled: false })
+  createSkill(library, { name: 'mine', description: 'Use when mine.' })
+
+  assert.deepEqual(await installSoleraSkills(db, sources, library), [], 'le tag lu n’a pas encore les nouveaux noms')
+  repo.git('rm', '-rq', 'skills/affiner-un-jalon', 'skills/ranger-une-idee')
+  repo.skill('skills/prepare-card', 'prepare-card')
+  repo.skill('skills/file-idea', 'file-idea')
+  repo.git('add', '-A')
+  repo.git('commit', '-q', '-m', 'noms anglais')
+
+  assert.deepEqual((await installSoleraSkills(db, sources, library)).sort(), ['file-idea', 'prepare-card'])
+  const skills = library.list(null)
+  assert.deepEqual(skills.map((skill) => [skill.name, skill.enabled]), [['file-idea', false], ['mine', true], ['prepare-card', true]])
+  assert.deepEqual(await installSoleraSkills(db, sources, library), [], 'une fois fait, plus rien')
 })
 
 test('installation d’office : un skill homonyme de la bibliothèque est gardé, un skill secondaire seulement proposé', async (t) => {
@@ -111,10 +138,10 @@ test('installation d’office : un skill homonyme de la bibliothèque est gardé
   repo.git('add', '-A')
   repo.git('commit', '-q', '-m', 'extras')
   pointAt(db, repo.root)
-  createSkill(library, { name: 'ranger-une-idee', description: 'Use when mine.' })
+  createSkill(library, { name: 'file-idea', description: 'Use when mine.' })
 
-  assert.deepEqual(await installSoleraSkills(db, sources, library), ['affiner-un-jalon'])
-  const mine = library.list(null).find((skill) => skill.name === 'ranger-une-idee')!
+  assert.deepEqual(await installSoleraSkills(db, sources, library), ['prepare-card'])
+  const mine = library.list(null).find((skill) => skill.name === 'file-idea')!
   assert.equal(mine.origin, null, 'le skill de l’instance n’est pas écrasé')
   assert.ok(!library.list(null).some((skill) => skill.name === 'rarement'))
   const row = sources.row(SOLERA_SKILLS_SOURCE_ID)
@@ -135,7 +162,7 @@ test('installation d’office : source supprimée ou désactivée, rien ; clone 
   await assert.rejects(installSoleraSkills(offline.db, offline.sources, offline.library))
   const repo = soleraRepository(offline.dir)
   pointAt(offline.db, repo.root)
-  assert.deepEqual(await installSoleraSkills(offline.db, offline.sources, offline.library), ['affiner-un-jalon', 'ranger-une-idee'])
+  assert.deepEqual(await installSoleraSkills(offline.db, offline.sources, offline.library), ['file-idea', 'prepare-card'])
 })
 
 test('le dossier skills/ du dépôt : chaque skill s’installe tel quel, sous le nom de son dossier', (t) => {
@@ -144,7 +171,7 @@ test('le dossier skills/ du dépôt : chaque skill s’installe tel quel, sous l
   const names = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, 'SKILL.md')))
     .map((entry) => entry.name)
-  assert.ok(names.includes('ranger-une-idee') && names.includes('affiner-un-jalon'))
+  assert.ok(names.includes('file-idea') && names.includes('prepare-card'))
   for (const name of names) {
     const skill = library.install(readDirectory(join(root, name)), { scope: 'global', projectId: null }, null)
     assert.deepEqual([skill.name, skill.problem], [name, null], name)

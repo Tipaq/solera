@@ -94,6 +94,9 @@ import { ParentPullRequests, type ParentNotifier } from '../reviews/parent-pr.js
 import { Reviews } from '../reviews/reviews.js'
 import {
   appendOwnDescription,
+  rewriteOwnCard,
+  ownCardIdOf,
+  PREPARING_TARGETS,
   cardByNumber,
   cardNumbers,
   createCardFor,
@@ -243,6 +246,7 @@ const CHANGES_LISTS = new Set<AgentRequestRow['kind']>([
   'move_card',
   'move_step_card',
   'append_card_description',
+  'rewrite_card',
   'link_card',
   'relate_cards',
   'propose_cards',
@@ -557,6 +561,9 @@ export class AgentRequests {
     }
     if (request.kind === 'append_card_description') {
       return { text: appendOwnDescription(this.ctx.db, requester, project.id, payload) }
+    }
+    if (request.kind === 'rewrite_card') {
+      return { text: rewriteOwnCard(this.ctx.db, requester, project.id, payload) }
     }
     // Les cases des descriptions sont devenues des sous-cartes (#450) : ces genres ne
     // restent dans le schéma que pour l'historique.
@@ -1917,7 +1924,7 @@ export class AgentRequests {
     const parent = draft.parent
       ? draft.parent.kind === 'existing'
         ? ` sous #${draft.parent.card.number}`
-        : ` sous un jalon neuf, « ${draft.parent.title} »`
+        : ` sous une parente neuve, « ${draft.parent.title} »`
       : ''
     return [
       `Brouillon déposé : ${draft.cards.length} carte(s)${parent}.${waiting.length > 0 ? ' Il remplace le précédent, qui attendait encore.' : ''}`,
@@ -2209,7 +2216,11 @@ export class AgentRequests {
         `Le paramètre \`column\` vaut ${AGENT_CARD_TARGETS.join(', ')}. Terminé et abandonné se demandent avec update_cards, et une raison.`,
       )
     }
-    const card = requester.cardId
+    const ownId = ownCardIdOf(requester)
+    if (!requester.cardId && ownId && !PREPARING_TARGETS.includes(target)) {
+      throw new Refusal('Une session de découpage ne range la carte qu’elle prépare qu’en « à préciser » (to_clarify) ou en « à faire » (todo).')
+    }
+    const card = ownId
       ? this.ctx.db
           .select({
             id: cards.id,
@@ -2219,7 +2230,7 @@ export class AgentRequests {
             toClarifySince: cards.toClarifySince,
           })
           .from(cards)
-          .where(and(eq(cards.id, requester.cardId), eq(cards.projectId, project.id)))
+          .where(and(eq(cards.id, ownId), eq(cards.projectId, project.id)))
           .get()
       : undefined
     if (!card) {
