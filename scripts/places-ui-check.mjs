@@ -386,7 +386,7 @@ try {
   await page.goto(`${base}/cartes/${nimbus.id}/2`)
   const trail = main.locator('header').getByRole('link')
   await trail.filter({ hasText: '#11' }).waitFor()
-  assert.deepEqual((await trail.allTextContents()).map((text) => text.trim()), ['Nimbus', '#11 v1.2 — offline et radar'])
+  assert.deepEqual((await trail.allTextContents()).map((text) => text.trim()), ['Nimbus', '#11 v1.2 — offline and radar'])
   assert.equal(await infos.count(), 0, 'Le panneau reste fermé d’une carte à l’autre')
   await main.getByRole('button', { name: 'Ouvrir le panneau Infos', exact: true }).click()
   await infos.getByText('Parente', { exact: true }).waitFor()
