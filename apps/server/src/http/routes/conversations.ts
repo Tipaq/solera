@@ -91,7 +91,7 @@ import { acceptCardFiling, acceptDraft, acceptFiling, type AcceptDeps } from '..
 import type { AppContext } from '../context.js'
 import { badRequest, forbidden, notFound } from '../errors.js'
 import { requireUser } from '../require-user.js'
-import { environmentOf } from '../../environments/environments.js'
+import { engineOf, environmentOf } from '../../environments/environments.js'
 
 /**
  * Bornes d'une page de relecture (`EventLog.readForReplay`).
@@ -133,6 +133,7 @@ export function conversationToDto(
     titleSetByUser: row.titleSetByUser,
     agent: row.agent,
     environment: environmentOf(row),
+    engine: engineOf(row),
     forkedFromId: row.forkedFromId,
     handoffFromId: row.handoffFromId,
     config: parseAgentConfig(row.config),
