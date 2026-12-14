@@ -179,6 +179,12 @@ export interface CardConversationDto {
   worktreeName: string | null
   archivedAt: number | null
   createdAt: number
+  /**
+   * Une session qui découpe la carte (`splitCardId`) sans la traiter (#474) : listée
+   * parmi ses sessions, elle ne compte ni pour son état ni pour la session qu'ouvre un
+   * clic sur la carte.
+   */
+  split: boolean
 }
 
 const NOTE_MAX = 8_000

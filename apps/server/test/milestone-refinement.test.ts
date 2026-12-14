@@ -262,7 +262,11 @@ test('les sessions qui découpent une carte sont parmi ses sessions ; une sessio
   h.db.update(conversations).set({ splitCardId: 'milestone' }).where(eq(conversations.id, 'plain')).run()
 
   const sessions = (await h.cardOf('milestone')).conversations
-  assert.deepEqual(sessions.map((entry) => [entry.id, entry.archivedAt]), [['refine', null], ['archived', 21]])
+  assert.deepEqual(sessions.map((entry) => [entry.id, entry.archivedAt, entry.split]), [['refine', null, true], ['archived', 21, true]])
+  // Une session de travail sur la carte n'est pas un découpage.
+  h.session('worker', null, { purpose: null })
+  h.db.update(conversations).set({ cardId: 'milestone' }).where(eq(conversations.id, 'worker')).run()
+  assert.equal((await h.cardOf('milestone')).conversations.find((entry) => entry.id === 'worker')?.split, false)
 })
 
 test('un découpage parti de rien devient celui de sa parente neuve, et figure parmi ses sessions', async (t) => {

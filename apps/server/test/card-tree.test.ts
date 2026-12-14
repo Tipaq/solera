@@ -41,6 +41,15 @@ test('arbre : une feuille qui a une session au travail est en cours', () => {
   assert.equal(root!.children[0]!.live.length, 1)
 })
 
+test('arbre : une feuille que seule sa session de découpage fait tourner n’est pas en cours (#474)', () => {
+  const splitting = { id: 's1', status: 'running', archivedAt: null, createdAt: 0, split: true } as CardConversationDto
+  const [root] = build([card(1, 'todo', { conversations: [splitting] })])
+  assert.equal(root!.children[0]!.state, 'todo')
+  assert.deepEqual(root!.children[0]!.live, [])
+  // Elle reste listée parmi les sessions de la carte.
+  assert.deepEqual(root!.children[0]!.sessions.map((entry) => entry.id), ['s1'])
+})
+
 test('arbre : un projet sans carte ouverte ni demande n’a pas de nœud', () => {
   assert.equal(build([card(1, 'done')], false).length, 0)
 })
