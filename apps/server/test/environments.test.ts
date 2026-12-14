@@ -171,46 +171,53 @@ test("prepare ne lit pas la sonde : une session confinée se prépare avant que 
   assert.ok(environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, workspaceScope(dir), 'project'))
 })
 
-test("dans le cluster, une session confinée a son pod : dev container comme hôte, bwrap absent ou non (#312)", async (t) => {
+test("dans le cluster, toute session a un pod : la machine est refusée, une session confinée a le sien (#312, #408)", async (t) => {
   const { db, dir } = await database(t)
   const made: unknown[][] = []
-  const noted: unknown[] = []
-  const pods = (confinesHost: boolean) =>
-    ({
-      confinesHost,
-      available: () => true,
-      ephemeral: (...args: unknown[]) => {
-        made.push([DEVCONTAINER_CONFINED, ...args])
-        return { environment: DEVCONTAINER_CONFINED }
-      },
-      hostConfined: (...args: unknown[]) => {
-        made.push([MACHINE_WORKSPACE_ENVIRONMENT, ...args])
-        return { environment: MACHINE_WORKSPACE_ENVIRONMENT }
-      },
-      prepareHostConfined: (need: unknown) => noted.push(need),
-    }) as unknown as PodEnvironments
-  const noBwrap = () => ({ unavailable: { code: 'confinement_userns' } }) as NativeConfinement
+  const prepared: unknown[][] = []
+  const threads = { id: 'threads', workspacePath: join(dir, 'threads') }
+  const pods = {
+    threads,
+    available: () => true,
+    prepare: async (...args: unknown[]) => void prepared.push(args),
+    provider: (projectId: string) => ({ environment: DEVCONTAINER, projectId }),
+    ephemeral: (...args: unknown[]) => {
+      made.push(args)
+      return { environment: DEVCONTAINER_CONFINED }
+    },
+  } as unknown as PodEnvironments
   const scope = { workspaces: [dir], writable: [], readable: [], homeLinks: [], env: {} }
 
-  const environments = new Environments(db, null, noBwrap, pods(true))
-  assert.deepEqual(environments.choices('project'), [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, DEVCONTAINER, DEVCONTAINER_CONFINED])
-  await environments.assertAvailable('project', MACHINE_WORKSPACE_ENVIRONMENT)
-  assert.equal(environments.needsPreparation(MACHINE_WORKSPACE_ENVIRONMENT), true)
-  await environments.prepare(MACHINE_WORKSPACE_ENVIRONMENT, 'project', { cwd: dir })
-  assert.equal(noted.length, 1)
+  const environments = new Environments(db, null, () => { throw new Error('bwrap ne se sonde pas dans le cluster') }, pods)
+  assert.deepEqual(environments.choices('project'), [DEVCONTAINER, DEVCONTAINER_CONFINED])
+  for (const machine of [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT]) {
+    await assert.rejects(environments.assertAvailable('project', machine), (err: EnvironmentUnavailableError) => err.code === 'machine_in_cluster')
+  }
   const agent = { kind: 'claude', binary: 'claude', version: '2.1.0' } as const
-  environments.provider(MACHINE_WORKSPACE_ENVIRONMENT, scope, 'project', agent)
-  environments.provider(DEVCONTAINER_CONFINED, scope, 'project')
-  // Le CLI passe au pod de la session qui l'a préparé, et à lui seul : rien pour un terminal.
-  assert.deepEqual(made.map(([environment, project, , passed]) => [environment, (project as { id: string } | null)?.id, passed]), [
-    [MACHINE_WORKSPACE_ENVIRONMENT, 'project', agent],
-    [DEVCONTAINER_CONFINED, 'project', undefined],
-  ])
+  environments.provider(DEVCONTAINER_CONFINED, scope, 'project', agent)
+  assert.deepEqual(made.map(([project, , passed]) => [(project as { id: string }).id, passed]), [['project', agent]])
 
-  // Sans l'image de Solera, l'hôte confiné reste à bwrap, qui dit pourquoi il manque.
-  const withoutImage = new Environments(db, null, noBwrap, pods(false))
-  assert.equal(withoutImage.needsPreparation(MACHINE_WORKSPACE_ENVIRONMENT), false)
-  await assert.rejects(withoutImage.assertAvailable('project', MACHINE_WORKSPACE_ENVIRONMENT), EnvironmentUnavailableError)
+  // Un fil sans projet a le pod des fils, jamais celui de Solera.
+  assert.deepEqual(environments.ofThread(), DEVCONTAINER)
+  await environments.assertAvailable(null, DEVCONTAINER)
+  await environments.prepare(DEVCONTAINER, null, { cwd: dir })
+  assert.equal((prepared[0]![0] as { id: string }).id, 'threads')
+  assert.equal((environments.provider(DEVCONTAINER, undefined, null) as unknown as { projectId: string }).projectId, 'threads')
+  // Le pod des sessions hors projet est partagé : il ne confine pas, et ne le propose pas.
+  assert.deepEqual(environments.choices(null), [DEVCONTAINER])
+  await assert.rejects(environments.assertAvailable(null, DEVCONTAINER_CONFINED), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
+  assert.throws(() => environments.provider(DEVCONTAINER_CONFINED, scope, null), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
+
+  // Sans image par défaut, une session hors projet le dit, sans renvoyer aux réglages d'un projet.
+  const withoutImage = new Environments(db, null, nativeConfinement, { ...pods, threads, available: (project: { id: string }) => project.id !== 'threads' } as unknown as PodEnvironments)
+  await assert.rejects(withoutImage.assertAvailable(null, DEVCONTAINER), (err: EnvironmentUnavailableError) => err.code === 'default_image_missing')
+  await withoutImage.assertAvailable('project', DEVCONTAINER)
+})
+
+test('hors cluster, un fil sans projet reste sur la machine', async (t) => {
+  const { db } = await database(t)
+  assert.deepEqual(new Environments(db).ofThread(), MACHINE_ENVIRONMENT)
+  assert.equal(new Environments(db).hasDevcontainer(null), false)
 })
 
 test('un terminal suit la chaîne d’outils de la session qui l’ouvre, jamais confiné (D11)', async (t) => {
@@ -572,4 +579,7 @@ test('le pod d’un projet ne connaît que les utilisateurs de ses sessions dans
   session('d1', 'dave', { archivedAt: 2 })
   session('o1', 'owner', { projectId: 'other' })
   assert.deepEqual(podUsersOf(db, 'project'), ['alice'])
+  // Le pod des fils : ceux des fils sans projet (#408).
+  session('t1', 'bob', { projectId: null })
+  assert.deepEqual(podUsersOf(db, 'threads'), ['bob'])
 })

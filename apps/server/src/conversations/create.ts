@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { conversationHandoffs, conversations, type ConversationRow, type Db } from '@solera/db'
-import { isConfined, MACHINE_WORKSPACE_ENVIRONMENT, MACHINE_ENVIRONMENT, resolveAgentConfig, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
+import { isConfined, MACHINE_WORKSPACE_ENVIRONMENT, resolveAgentConfig, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
 import { engineColumns, environmentColumns } from '../environments/environments.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { OutgoingAttachment } from '../agents/types.js'
@@ -103,10 +103,19 @@ export async function createConversation(
   const environment =
     input.environment ??
     (input.projectId === null
-      ? MACHINE_ENVIRONMENT
+      ? sessions.environments.ofThread()
       : input.autonomous
         ? sessions.environments.forAutonomous(input.projectId, input.autonomous.confined)
         : sessions.environments.ofProject(input.projectId))
+  // Le lieu d'une tâche Savoir ou Instance n'est pas monté dans le pod des sessions hors projet, et le
+  // dossier de l'instance tient la base et `secret.key` (#408).
+  if (input.projectId === null && input.place && sessions.environments.pods) {
+    throw new EnvironmentUnavailableError(
+      environment,
+      'A Knowledge or Instance task does not run in a Kubernetes cluster yet: its folder is not mounted in the pod of sessions outside a project.',
+      { code: 'place_in_cluster' },
+    )
+  }
   const wanted = input.autonomous && isConfined(environment) ? unattendedConfig(input.config) : input.config
   const owner = { userId: input.userId, projectId: input.projectId, agent: input.agent }
   const overrides = await overridesFor(db, (config) => sessions.resolveDefaults(config), owner, wanted)
