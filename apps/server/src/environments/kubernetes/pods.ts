@@ -22,12 +22,13 @@ import type { ConfinementScope } from '../confined/plan.js'
 import { ephemeralPlan } from '../devcontainer/ephemeral.js'
 import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
-import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
+import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject, type SealedPodNetwork } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
   CONFINED_LABEL,
+  NETWORK_LABEL,
   devMemoryOf,
   INSTANCE_LABEL,
   githubRepositoryOf,
@@ -90,6 +91,12 @@ export interface PodSettings {
    * projet est refusé, et dit de créer son `devcontainer.json`.
    */
   defaultImage: string | null
+  /**
+   * Où écoutent les proxys des pods `sealed` (#412) : l'IP du pod de Solera, la plage de
+   * ports que la NetworkPolicy des pods scellés ouvre, et le port des agents, qu'elle
+   * ferme. Null : le chart ne les pose pas, et `sealed` est refusé dans ce cluster.
+   */
+  sealed: { host: string; ports: { from: number; to: number }; agentPort: number } | null
 }
 
 /**
@@ -108,7 +115,18 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     memory: podMemorySettingsOf(env),
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
     defaultImage: env.SOLERA_ENVS_DEFAULT_IMAGE || null,
+    sealed: sealedSettingsOf(env),
   }
+}
+
+/** `SOLERA_POD_IP` et `SOLERA_ENVS_SEALED_PORTS` (`7600-7699`), que le chart pose ; null s'il en manque. */
+function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
+  const range = /^(\d+)-(\d+)$/u.exec(env.SOLERA_ENVS_SEALED_PORTS ?? '')
+  const agentPort = Number(env.SOLERA_AGENT_PORT)
+  if (!env.SOLERA_POD_IP || !range || !agentPort) return null
+  const ports = { from: Number(range[1]), to: Number(range[2]) }
+  if (ports.from < 1 || ports.to > 65535 || ports.from > ports.to) return null
+  return { host: env.SOLERA_POD_IP, ports, agentPort }
 }
 
 /** La mémoire des pods selon le chart ; une valeur illisible prend son défaut, et la limite ne dépasse pas le plafond. */
@@ -192,7 +210,7 @@ export class PodEnvironments implements ProjectContainers {
 
   constructor(
     private readonly api: KubeApi,
-    private readonly settings: PodSettings,
+    readonly settings: PodSettings,
     private readonly paths: Paths,
     /**
      * Les utilisateurs des sessions non confinées d'un projet dans son dev container : les
@@ -321,18 +339,30 @@ export class PodEnvironments implements ProjectContainers {
    * Le pod d'une session confinée dans le dev container (#312), à
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
-  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
+  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent'], sealed?: SealedPodNetwork): EphemeralPod {
     return new EphemeralPod(this.ephemeralLauncher, {
       project,
       agent: agent ?? null,
       plan: ephemeralPlan(scope),
       cwd: scope.workspaces[0]!,
+      ...(sealed ? { sealed } : {}),
     })
   }
 
   private readonly ephemeralLauncher: EphemeralPodLauncher = {
     start: (spec, onLog) => this.startEphemeral(spec, onLog),
     remove: (podName) => this.removeEphemeral(podName),
+    seal: (podName) => this.sealEphemeral(podName),
+  }
+
+  /** Le label qui fait passer un pod `sealed` sous la NetworkPolicy des pods scellés (#412). */
+  private async sealEphemeral(podName: string): Promise<void> {
+    const patch = { metadata: { labels: { [NETWORK_LABEL]: 'sealed' } } }
+    try {
+      await this.api.request('PATCH', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, patch, { contentType: 'application/merge-patch+json' })
+    } catch (err) {
+      throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+    }
   }
 
   /**
@@ -645,6 +675,7 @@ export class PodEnvironments implements ProjectContainers {
       memory,
       workingDir: spec.cwd,
       confined: id,
+      sealed: spec.sealed !== undefined,
       services,
     })
     await this.assertRestricted()

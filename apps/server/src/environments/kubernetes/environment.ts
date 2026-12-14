@@ -159,6 +159,14 @@ export class PodEnvironment implements EnvironmentProvider {
     return insidePath
   }
 
+  /** Des variables posées par-dessus celles de chaque lancement : le proxy d'un pod `sealed` (#412). */
+  private forced: Record<string, string> = {}
+
+  /** Pose `env` par-dessus l'environnement de chaque lancement suivant. */
+  force(env: Record<string, string>): void {
+    this.forced = { ...this.forced, ...env }
+  }
+
   /** La boucle locale de Solera devient son Service, seule adresse que le pod joint. */
   urlOfHost(url: string): string {
     const parsed = new URL(url)
@@ -239,7 +247,7 @@ export class PodEnvironment implements EnvironmentProvider {
     const envFile = `/tmp/solera-${id}.env`
     const pidFile = `/tmp/solera-${id}.pid`
     const passed = passedEnv(request.env, this.host)
-    const env = { ...this.pod.env, ...(this.confined ? withoutHostBindings(passed) : passed) }
+    const env = { ...this.pod.env, ...(this.confined ? withoutHostBindings(passed) : passed), ...this.forced }
     const cwd = request.cwd ?? this.pod.workspace
     // La commande telle qu'elle tourne : un shell de l'hôte devient celui du pod.
     const command = containerCommandLine(request, tty, this.pod)

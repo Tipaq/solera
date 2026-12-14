@@ -15,7 +15,7 @@ import {
 } from '@solera/protocol'
 import { ConfinedEnvironment } from './confined/confined.js'
 import { sealedPolicy } from './confined/sealed/policy.js'
-import type { SealedCa } from './confined/sealed/proxy.js'
+import type { SealedCa, TrustFiles } from './confined/sealed/proxy.js'
 import { probeSealedRelay, serverSocat } from './confined/srt.js'
 import { nativeConfinement, type NativeConfinement } from './confined/native.js'
 import type { ConfinementScope } from './confined/plan.js'
@@ -103,7 +103,7 @@ export class Environments {
      * La CA de terminaison TLS des sessions `sealed` (#412), lue ou créée au premier
      * besoin ; absente (tests, serveur sans dossier de données) : pas de `sealed`.
      */
-    private readonly sealedCa: (() => SealedCa) | null = null,
+    private readonly sealedCa: (() => { ca: SealedCa; trust: TrustFiles }) | null = null,
   ) {}
 
   /** La dernière réponse de la sonde, que `provider` lit sans relancer d'essai. */
@@ -143,7 +143,11 @@ export class Environments {
         const native = this.native ?? NOT_PROBED
         return 'unavailable' in native ? native.unavailable : null
       },
-      sealedRelay: () => (probe ? probeSealedRelay() : null),
+      // Sur un hôte, socat ; dans un cluster, les réglages des proxys que le chart pose.
+      sealedRelay: () => {
+        if (this.pods) return this.pods.settings?.sealed ? null : { code: 'confinement_failed', detail: 'the chart does not set environments.sealed for sealed pods' }
+        return probe ? probeSealedRelay() : null
+      },
     }
   }
 
@@ -325,8 +329,11 @@ export class Environments {
       case 'project-container':
         return project ? this.containers!.provider(project.id) : null
       // Un fil sans projet n'est jamais confiné : `createConversation` le refuse.
-      case 'session-container':
-        return projectId && project && scope ? this.containers!.ephemeral(project, scope, agent) : null
+      case 'session-container': {
+        if (!projectId || !project || !scope) return null
+        if (engine.guarantees.network === 'open') return this.containers!.ephemeral(project, scope, agent)
+        return this.pods!.ephemeral(project, scope, agent, this.sealedPodNetwork(scope))
+      }
     }
   }
 
@@ -337,7 +344,25 @@ export class Environments {
     if (!scope.network || !this.sealedCa) {
       throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
     }
-    return { policy: sealedPolicy(scope.network), ca: this.sealedCa(), socat }
+    return { policy: sealedPolicy(scope.network), ca: this.sealedCa().ca, socat }
+  }
+
+  /** Ce qu'il faut au réseau d'un pod `sealed` (#412) ; lève ce qui manque, avec la raison. */
+  private sealedPodNetwork(scope: ConfinementScope) {
+    const environment: ExecutionEnvironment = { toolchain: 'devcontainer', profile: 'sealed' }
+    const settings = this.pods?.settings?.sealed
+    if (!scope.network || !this.sealedCa || !settings) {
+      throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
+    }
+    const { ca, trust } = this.sealedCa()
+    return {
+      policy: sealedPolicy(scope.network),
+      ca,
+      trust,
+      listen: { host: settings.host, ports: settings.ports },
+      mcp: scope.network.mcp,
+      probe: { host: settings.host, port: settings.agentPort },
+    }
   }
 
   /** L'environnement par défaut d'un projet ; la machine, `open`, pour un projet disparu. */
@@ -392,6 +417,15 @@ export class Environments {
   async open(provider: EnvironmentProvider, onLog?: (line: string) => void): Promise<void> {
     try {
       await provider.open?.(onLog)
+    } catch (err) {
+      throw unavailable(provider.environment, err)
+    }
+  }
+
+  /** Ferme le réseau d'une session `sealed` (#412) ; un refus de son pod remonte avec son code. */
+  async seal(provider: EnvironmentProvider): Promise<void> {
+    try {
+      await provider.seal?.()
     } catch (err) {
       throw unavailable(provider.environment, err)
     }

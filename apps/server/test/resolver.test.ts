@@ -16,8 +16,8 @@ const PLATFORMS: Record<string, Omit<PlatformFacts, 'nativeConfinement' | 'devco
 /**
  * Ce que chaque plateforme fait de chaque demande, pour un projet qui a un dev container
  * et une machine où le confinement natif démarre. `pod:` : un moteur de pod, qui ne
- * porte que Claude. `sealed` : sur l'hôte, Linux et WSL (#630) ; pas encore macOS, ni
- * Docker ni les pods (#631).
+ * porte que Claude. `sealed` : sur l'hôte, Linux et WSL (#630), et dans un cluster, un
+ * pod de session (#631) ; pas encore macOS ni Docker.
  */
 const EXPECTED: Record<string, Record<string, string>> = {
   linux: {
@@ -26,7 +26,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': 'bwrap-sealed',
     'devcontainer.open': 'docker-project',
     'devcontainer.workspace': 'docker-session',
-    'devcontainer.sealed': '!profile_unavailable',
+    'devcontainer.sealed': '!environment_unavailable',
   },
   wsl: {
     'machine.open': 'process',
@@ -34,7 +34,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': 'bwrap-sealed',
     'devcontainer.open': 'docker-project',
     'devcontainer.workspace': 'docker-session',
-    'devcontainer.sealed': '!profile_unavailable',
+    'devcontainer.sealed': '!environment_unavailable',
   },
   macos: {
     'machine.open': 'process',
@@ -42,7 +42,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': '!sealed_platform',
     'devcontainer.open': 'docker-project',
     'devcontainer.workspace': 'docker-session',
-    'devcontainer.sealed': '!profile_unavailable',
+    'devcontainer.sealed': '!environment_unavailable',
   },
   windows: {
     'machine.open': 'process',
@@ -50,7 +50,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': '!confinement_platform',
     'devcontainer.open': '!devcontainer_windows',
     'devcontainer.workspace': '!devcontainer_windows',
-    'devcontainer.sealed': '!profile_unavailable',
+    'devcontainer.sealed': '!devcontainer_windows',
   },
   // Rien ne tourne dans le pod de Solera (#408).
   k8s: {
@@ -59,7 +59,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': '!machine_in_cluster',
     'devcontainer.open': 'pod:pod-project',
     'devcontainer.workspace': 'pod:pod-session',
-    'devcontainer.sealed': '!profile_unavailable',
+    'devcontainer.sealed': 'pod:pod-session-sealed',
   },
 }
 

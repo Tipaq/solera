@@ -146,6 +146,23 @@ export async function startSealedProxy({ policy, listen, ca, deciderTimeoutMs }:
   }
 }
 
+/**
+ * Le proxy d'une session sur le premier port libre d'une plage : dans le cluster, la
+ * NetworkPolicy des pods scellés n'ouvre que cette plage du pod de Solera.
+ */
+export async function startSealedProxyInRange(
+  options: Omit<SealedProxyOptions, 'listen'> & { host: string; ports: { from: number; to: number } },
+): Promise<SealedProxy> {
+  for (let port = options.ports.from; port <= options.ports.to; port++) {
+    try {
+      return await startSealedProxy({ ...options, listen: { host: options.host, port } })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
+    }
+  }
+  throw new Error(`No free port for a sealed proxy between ${String(options.ports.from)} and ${String(options.ports.to)}.`)
+}
+
 /** Les fichiers de confiance d'une session `sealed`, à écrire où son bac à sable les lit. */
 export interface TrustFiles {
   /** Le seul certificat de la CA : `NODE_EXTRA_CA_CERTS` l'ajoute aux autorités de Node et de Bun. */

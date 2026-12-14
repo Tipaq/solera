@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { serverLog } from '../logger.js'
 import { processOrigins } from '../services/origins.js'
 import { and, eq, gt, inArray, isNull, not, or, sql } from 'drizzle-orm'
@@ -98,7 +98,7 @@ import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
 import { endpointOf } from '../environments/confined/sealed/policy.js'
-import { sealedCa, type SealedCa } from '../environments/confined/sealed/proxy.js'
+import { sealedCa, writeTrustFiles, type SealedCa, type TrustFiles } from '../environments/confined/sealed/proxy.js'
 import { currentOs } from '../environments/engines.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
@@ -304,7 +304,7 @@ export class SessionManager {
         ...grokAccounts.store.list(userId).map((account) => grokAccounts.homes.path(account.id)),
       ],
     }
-    let ca: SealedCa | null = null
+    let sealed: { ca: SealedCa; trust: TrustFiles } | null = null
     this.environments = new Environments(
       db,
       new Devcontainers(config.paths, accounts, config.server),
@@ -312,7 +312,12 @@ export class SessionManager {
       pods,
       currentOs(),
       // Lue ou créée au premier besoin : la plupart des instances n'ouvrent jamais de session `sealed`.
-      () => (ca ??= sealedCa(config.paths.data)),
+      () => {
+        if (sealed) return sealed
+        const ca = sealedCa(config.paths.data)
+        sealed = { ca, trust: writeTrustFiles(join(config.paths.data, 'sealed-ca'), ca) }
+        return sealed
+      },
     )
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
@@ -1331,8 +1336,12 @@ export class SessionManager {
       ...input,
     })
     if (conversation.profile !== 'sealed') return scope
-    // Le MCP tel que le CLI le joint de l'hôte : le proxy de la session tourne sur l'hôte.
-    const mcp = endpointOf(soleraUrlForAgents(this.config.server))
+    // Le MCP tel que le proxy de la session le joint, là où il tourne : sur l'hôte, ou
+    // dans le pod de Solera, sur sa boucle locale, au port des agents (#716).
+    const { server } = this.config
+    const mcp = this.environments.pods
+      ? { host: '127.0.0.1', port: server.agentPort || server.port }
+      : endpointOf(soleraUrlForAgents(server))
     return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [] } }
   }
 
@@ -1917,7 +1926,7 @@ export class SessionManager {
       await this.environments.open(environment, notices.onLog)
       if (environment.seal) {
         if (prepare) await this.runSealedPreparation(conversation, environment, notices.onLog)
-        await environment.seal()
+        await this.environments.seal(environment)
       }
       notices.ready()
     } catch (err) {

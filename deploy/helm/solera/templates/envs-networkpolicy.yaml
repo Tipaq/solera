@@ -7,6 +7,8 @@
 # ni l'API Kubernetes, ni les autres pods et Services, ni le port de l'interface de
 # Solera, où un agent pourrait écrire son X-Forwarded-For.
 # Il faut un CNI qui applique les NetworkPolicy (celui de k3s le fait).
+# Pas les pods `sealed` une fois scellés (#412) : les NetworkPolicy s'additionnent, et
+# celle-ci leur rendrait internet. La suivante est la leur.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -15,7 +17,11 @@ metadata:
   labels:
     {{- include "solera.labels" . | nindent 4 }}
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions:
+      - key: solera.dev/network
+        operator: NotIn
+        values: ["sealed"]
   policyTypes:
     - Ingress
     - Egress
@@ -56,4 +62,43 @@ spec:
             cidr: 0.0.0.0/0
             except:
               {{- toYaml $np.egressExcept | nindent 14 }}
+---
+# Les pods `sealed` scellés (#412) : la même entrée, et en sortie le seul proxy de leur
+# session, dans le pod de Solera. Ni DNS (le proxy résout pour eux), ni le port des
+# agents (le MCP passe par le proxy), ni internet. Solera vérifie, avant de lancer
+# l'agent, que le pod ne joint plus le port des agents en direct.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "solera.fullname" . }}-envs-sealed
+  namespace: {{ .Values.environments.namespace }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      solera.dev/network: sealed
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- include "solera.selectorLabels" . | nindent 14 }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- include "solera.selectorLabels" . | nindent 14 }}
+      ports:
+        - port: {{ .Values.environments.sealedProxyPorts.from }}
+          endPort: {{ .Values.environments.sealedProxyPorts.to }}
+          protocol: TCP
 {{- end }}

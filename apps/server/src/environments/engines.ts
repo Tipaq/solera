@@ -21,6 +21,7 @@ export type EngineId =
   | 'pod-project'
   | 'pod-session'
   | 'bwrap-sealed'
+  | 'pod-session-sealed'
 
 /**
  * Le module qui porte un moteur (D7) : le découpage en modules activés par config viendra
@@ -252,6 +253,17 @@ export const ENGINES: readonly Engine[] = [
     refuse: (_request, platform) => nativeRefusal(platform) ?? sealedRelayRefusal(platform),
   },
 
+  {
+    id: 'pod-session-sealed',
+    version: 1,
+    toolchain: 'devcontainer',
+    module: 'kubernetes',
+    guarantees: { ...SESSION_CONTAINER, ...SEALED },
+    prepares: true,
+    launcher: 'session-container',
+    runsOn: (platform) => platform.cluster,
+    refuse: (request, platform) => needsDevcontainer(platform) ?? onlyClaudeInPods(request) ?? sealedRelayRefusal(platform),
+  },
 ]
 
 /** Le système du serveur ; WSL se reconnaît à son noyau. */

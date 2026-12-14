@@ -10,6 +10,12 @@ export const INSTANCE_LABEL = 'solera.dev/instance'
 export const PROJECT_LABEL = 'solera.dev/project'
 /** Le pod éphémère d'une session confinée (#312), et son identifiant. */
 export const CONFINED_LABEL = 'solera.dev/confined'
+/**
+ * Le réseau d'un pod `sealed` (#412) : `preparing` pendant sa phase de préparation, où
+ * la NetworkPolicy commune de `solera-envs` le laisse sortir ; puis `sealed`, que seule
+ * la NetworkPolicy des pods scellés couvre : rien d'autre que le proxy de sa session.
+ */
+export const NETWORK_LABEL = 'solera.dev/network'
 
 /** Le conteneur du pod, celui où tout se lance. */
 export const POD_CONTAINER = 'dev'
@@ -202,6 +208,8 @@ export interface PodPlan {
   workingDir?: string
   /** L'identifiant du pod éphémère d'une session confinée (#312) ; absent pour le pod d'un projet. */
   confined?: string
+  /** Un pod `sealed`, créé en phase de préparation (#412). */
+  sealed?: boolean
   /** Les services docker-compose qui tournent dans le pod, à côté du dev container (#311). */
   services?: PodServices | null
 }
@@ -241,6 +249,7 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
     [INSTANCE_LABEL]: plan.instance,
     ...(plan.projectId ? { [PROJECT_LABEL]: plan.projectId } : {}),
     ...(plan.confined ? { [CONFINED_LABEL]: plan.confined } : {}),
+    ...(plan.sealed ? { [NETWORK_LABEL]: 'preparing' } : {}),
   }
   const mount = (volume: string, entry: VolumeMount) => ({
     name: volume,
