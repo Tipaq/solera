@@ -60,11 +60,52 @@ export interface SrtFilesystemInput {
 /**
  * Le tmp que srt rend toujours inscriptible pour ses propres usages (son
  * `SANDBOX_OWN_WRITE_PATHS`), commun à tous les bacs à sable de la machine : une session
- * y écrirait ce qu'une autre lit. Refusé en écriture ; le tmp de la session est `TMPDIR`.
- * Sous macOS, le refus de lecture le cache aussi. Sous Linux, srt le remonte depuis
- * l'hôte par-dessus tout refus de lecture : il y reste lisible, en lecture seule.
+ * y écrirait ce qu'une autre lit. Caché et refusé ; le tmp de la session est `TMPDIR`.
+ * Sous Linux, srt le remonte depuis l'hôte par-dessus tout refus de lecture :
+ * `hideSharedTmp` le recouvre après lui.
  */
 const SRT_SHARED_DIRS = ['/tmp/claude', '/private/tmp/claude']
+
+/** Le tmp commun de srt sous Linux, recouvert d'un tmpfs vide en lecture seule. */
+const LINUX_SHARED_TMP = '/tmp/claude'
+
+/** Les mots d'une commande telle que srt la cite : séparés par une espace hors des guillemets. */
+function shellWords(line: string): string[] {
+  const words: string[] = []
+  let word = ''
+  let quote: string | null = null
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = null
+    } else if (char === "'" || char === '"') {
+      quote = char
+    } else if (char === ' ') {
+      if (word) words.push(word)
+      word = ''
+      continue
+    }
+    word += char
+  }
+  if (word) words.push(word)
+  return words
+}
+
+/**
+ * La commande bwrap de srt, `/tmp/claude` recouvert (#735). srt 0.0.83 le remonte de
+ * l'hôte à la fin de ses montages, refus de lecture ou pas (un chemin à lui, codé en
+ * dur) : une session y lirait ce que les commandes de Claude Code y laissent hors du
+ * confinement. bwrap monte dans l'ordre : un tmpfs vide posé juste avant le `--` qui
+ * clôt ses options passe par-dessus, que les montages de srt soient sur la ligne ou
+ * dans son fichier d'arguments (`--args`). Sans `--`, la forme de la commande a changé :
+ * refusé plutôt que lancé sans le recouvrement.
+ */
+export function hideSharedTmp(wrapped: string): string {
+  const words = shellWords(wrapped)
+  const end = words.indexOf('--')
+  if (end < 0) throw new Error(`srt: no end of bwrap options in ${wrapped}`)
+  words.splice(end, 0, '--tmpfs', LINUX_SHARED_TMP, '--remount-ro', LINUX_SHARED_TMP)
+  return words.join(' ')
+}
 
 /** Un chemin, jamais un motif : un `[` ou un `*` dans le nom d'un worktree reste un caractère. */
 const literal = (path: string): FilesystemPathEntry => ({ path, literal: true })
@@ -204,7 +245,9 @@ function srtBackend(name: Backend['name'], systemDirs: () => string[], deniedRoo
     async wrap(plan, dirs, launch, extraReadable) {
       configureOnce()
       const filesystem = srtFilesystem({ plan, dirs, extraReadable, systemDirs: systemDirs(), deniedRoots })
-      const wrapped = await SandboxManager.wrapWithSandbox(commandLine(launch), 'sh', { filesystem })
+      const command = await SandboxManager.wrapWithSandbox(commandLine(launch), 'sh', { filesystem })
+      // Absent, srt ne le monte pas, et le tmpfs de `/tmp` le cache déjà.
+      const wrapped = name === 'bwrap' && existsSync(LINUX_SHARED_TMP) ? hideSharedTmp(command) : command
       return {
         command: '/bin/sh',
         args: ['-c', `exec ${wrapped}`],
