@@ -30,13 +30,6 @@ dir = ""
 schedule = "30 3 * * *"
 keep = 7
 
-[runners]
-# Les sessions de la machine (non confinées) dans un hôte de runner, hors du serveur :
-# elles survivent à ses redémarrages et à ses mises à jour. Voir docs/adr/0006.
-host = false
-# Sans serveur depuis tant d'heures et sans rien qui travaille, l'hôte s'arrête seul.
-orphan_hours = 24
-
 [agents.claude]
 binary = "claude"
 enabled = true

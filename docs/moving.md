@@ -246,8 +246,9 @@ kubectl -n solera exec solera-move -- node /app/server/cli/repoint.js "${MAPS[@]
 kubectl -n solera exec solera-move -- node /app/server/cli/repoint.js "${MAPS[@]}"
 ```
 
-A credential helper named by its path in `~/.gitconfig` points nowhere in the pod. With
-the `workstation` image, its `gh` sets it right:
+A credential helper named by its path in `~/.gitconfig` points nowhere in the pod. The
+`workstation` image has `gh`, which sets it right; the plain image does not, so for this
+step give the move pod `$IMAGE-workstation`:
 
 ```bash
 kubectl -n solera exec solera-move -- gh auth setup-git

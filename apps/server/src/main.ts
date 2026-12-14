@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { openDatabase, projects } from '@solera/db'
 import { UNKNOWN_AUTH } from './agents/auth.js'
@@ -57,9 +56,8 @@ import { watchMergedCards } from './worktrees/merged-cards.js'
 import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.js'
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
-import { RunnerHosts } from './runner-hosts/registry.js'
-import { detachedLauncher, runnerConnectUrl } from './runner-hosts/launcher.js'
-import { soleraUrlForAgents } from './instance/agent-url.js'
+import { leaveTheHost } from './environments/kubernetes/leave-host.js'
+import { agentCwd } from './workspace.js'
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -112,24 +110,30 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
-  // Les sessions de la machine hors du serveur, s'il le faut (ADR 0006).
-  if (config.runners.host) {
-    sessions.setRunnerHosts(new RunnerHosts({
-      db,
-      journal: log,
-      // L'hôte de la machine tourne à côté du serveur : il le joint sur son port principal,
-      // et non par `agentUrl`, qui peut désigner le port des agents, sans WebSocket (#716).
-      connectUrl: () => runnerConnectUrl(soleraUrlForAgents({ ...config.server, agentUrl: '' })),
-      launch: detachedLauncher(config.paths.runnerHosts),
-      spoolDir: join(config.paths.runnerHosts, 'spool'),
-      orphanMs: config.runners.orphanHours * 3_600_000,
-      log: (line) => console.info(`[runner-hosts] ${line}`),
-    }))
-  }
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
   const actions = new ActionRunner(db, config, terminals, sessions.environments, undefined, (id) => sessions.runnerEnvironment(id))
+  // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
+  if (sessions.environments.pods) {
+    const left = await leaveTheHost(db, config.paths, (conversation) => {
+      try {
+        return agentCwd(db, config, conversation)
+      } catch {
+        return null
+      }
+    })
+    if (left.projects + left.conversations > 0) {
+      console.info(
+        `[environments] ${left.projects} projet(s) et ${left.conversations} session(s) passé(s) de la machine au dev container, ${left.transcripts} transcript(s) copié(s)`,
+      )
+    }
+    if (left.withoutClaudeAccount.length > 0) {
+      console.warn(
+        `[environments] ${left.withoutClaudeAccount.length} session(s) Claude sans compte de Solera, refusée(s) dans leur pod tant qu'on ne leur en choisit pas un : ${left.withoutClaudeAccount.join(', ')}`,
+      )
+    }
+  }
   const recovered = sessions.recoverInterrupted()
   const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
   // Construit avant l'application, dont les routes remettent ou écartent un message

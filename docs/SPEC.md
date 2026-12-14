@@ -171,14 +171,6 @@ simultanées acceptable.
 en état `running` comme `interrupted` et appende un événement `error` explicite dans leur
 journal. Aucune conversation ne reste bloquée dans un état « en cours » mensonger.
 
-**Hôte de runner** (`runners.host`, ADR 0006). Les sessions non confinées de la machine
-peuvent tourner dans un process à part, l'hôte de runner, que le serveur lance détaché et
-qui l'appelle par WebSocket (`/api/v1/runners/connect`). L'hôte porte les runners entiers
-(adaptateur, SDK, CLI) et survit au serveur : ses événements attendent dans un spool, le
-serveur les écrit au journal une seule fois, et un serveur redémarré reprend les runners
-que l'hôte annonce à son retour, au lieu de les marquer `interrupted`. Ce qu'aucun hôte
-n'a réclamé au bout d'une minute est marqué `interrupted` comme ci-dessus.
-
 ---
 
 ## 4. Modèle de données

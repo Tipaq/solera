@@ -1,5 +1,4 @@
 import type { FastifyInstance } from 'fastify'
-import { RUNNER_CONNECT_PATH } from '@solera/protocol'
 import { MCP_ENDPOINT_PATH } from '../agents/mcp-builtin.js'
 import type { McpSessionTokens } from '../agents/mcp-session-tokens.js'
 import { bearerSecret, resolveApiToken } from '../auth/api-tokens.js'
@@ -60,9 +59,6 @@ export function registerAuthHooks(app: FastifyInstance, ctx: AppContext, mcpToke
     if (!request.url.startsWith('/api/')) return
     const path = request.url.split('?')[0] ?? request.url
     if (PUBLIC_ROUTES.has(path) || path === '/api/auth/logout') return
-    // Un hôte de runner s'authentifie par son propre jeton, que sa route vérifie
-    // (ADR 0006) : ce n'est ni un utilisateur ni un jeton d'API.
-    if (path === RUNNER_CONNECT_PATH) return
 
     // Le jeton d'une session n'ouvre que son serveur MCP.
     if (request.mcpGrant) {

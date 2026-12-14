@@ -44,46 +44,6 @@ jobs:
       # qu'au prochain `dev` de quelqu'un.
       - run: pnpm build:catalog
 
-  runner-skew:
-    # Le serveur accepte les hôtes de runner d'une version en arrière (ADR 0006) : un
-    # hôte qui a survécu à une mise à jour parle au serveur neuf. Ce job fait tourner
-    # l'hôte de la dernière release contre le serveur de la PR.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Hôte de runner de la dernière release
-        id: previous
-        run: |
-          tag=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          # Les releases d'avant l'hôte de runner n'en ont pas : rien à comparer.
-          if [ -z "$tag" ] || ! git cat-file -e "$tag:apps/server/tsup.runner-host.config.ts" 2>/dev/null; then
-            echo "::notice::$tag n'a pas d'hôte de runner, pas de test de version croisée"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git worktree add ../previous "$tag"
-          cd ../previous
-          pnpm install --frozen-lockfile
-          cd apps/server && pnpm exec tsup --config tsup.runner-host.config.ts
-      - name: Hôte N-1 contre le serveur N
-        if: steps.previous.outputs.skip != 'true'
-        working-directory: apps/server
-        run: pnpm exec tsx src/cli/runner-skew.ts ../../../previous/apps/server/dist/runner-host/main.js
-      - name: Hôte N contre le serveur N
-        working-directory: apps/server
-        run: |
-          pnpm exec tsup --config tsup.runner-host.config.ts
-          pnpm exec tsx src/cli/runner-skew.ts dist/runner-host/main.js
-
   chart:
     # Le chart n'est rendu qu'au déploiement, par Flux ou helm : sans ce job, un
     # template cassé ne se verrait qu'une fois la version publiée. helm est déjà

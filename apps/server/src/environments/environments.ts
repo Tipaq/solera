@@ -21,7 +21,7 @@ import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { ALL_ENGINE_MODULES, confinementRefusal, currentOs, type Engine, type EngineId, type PlatformFacts, type Refusal, type ResolverOs } from './engines.js'
 import { hostEnvironment } from './host.js'
-import type { PodEnvironments } from './kubernetes/pods.js'
+import { THREADS_POD_PROJECT, type PodEnvironments } from './kubernetes/pods.js'
 import type { ContainerProject, ProjectContainers } from './project-containers.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
 import { resolve, type Resolution } from './resolver.js'
@@ -90,9 +90,9 @@ export class Environments {
     /** La sonde du confinement natif ; un test la remplace pour ne pas dépendre de bwrap. */
     private readonly confinement: () => Promise<NativeConfinement> | NativeConfinement = nativeConfinement,
     /**
-     * Dans un cluster Kubernetes, le moteur des dev containers : un pod par projet
-     * (ADR 0002), et un pod éphémère par session confinée (#312), dev container ou hôte.
-     * Il remplace alors Docker, et bwrap quand Solera connaît sa propre image.
+     * Dans un cluster Kubernetes, le moteur de toutes les sessions : un pod par projet
+     * (ADR 0002), et un pod éphémère par session confinée (#312). Il remplace alors
+     * Docker, et la machine n'y est plus proposée (#408).
      */
     readonly pods: PodEnvironments | null = null,
     /** Le système du serveur ; un test le remplace pour parcourir les plateformes. */
@@ -128,7 +128,7 @@ export class Environments {
   private platform(projectId: string | null, probe: boolean): PlatformFacts {
     return {
       os: this.os,
-      cluster: this.pods ? { confinesHost: this.pods.confinesHost } : null,
+      cluster: this.pods !== null,
       devcontainer: this.hasDevcontainer(projectId),
       // La dernière réponse de la sonde, jouée par `assertNativeConfinement` : le résolveur reste synchrone.
       nativeConfinement: () => {
@@ -141,6 +141,8 @@ export class Environments {
 
   /** Le moteur d'un environnement pour ce projet et ce CLI ; lève le refus qui dit pourquoi. */
   resolve(environment: ExecutionEnvironment, projectId: string | null, agent: SessionAgent | null = null): Engine {
+    const outside = this.outsideProjectRefusal(environment, projectId)
+    if (outside) throw refused(environment, outside)
     const resolution = this.resolution(environment, this.platform(projectId, true), agent)
     if ('refusal' in resolution) throw refused(environment, resolution.refusal)
     return resolution.engine
@@ -163,12 +165,33 @@ export class Environments {
    */
   choices(projectId: string | null): ExecutionEnvironment[] {
     const platform = this.platform(projectId, false)
-    return CANDIDATES.filter((environment) => 'engine' in this.resolution(environment, platform))
+    return CANDIDATES.filter(
+      (environment) => !this.outsideProjectRefusal(environment, projectId) && 'engine' in this.resolution(environment, platform),
+    )
+  }
+
+  /**
+   * Ce qui refuse une session sans projet dans un cluster (#408), avant le résolveur : le
+   * pod des sessions hors projet est partagé, il ne confine pas ; et sans image par
+   * défaut, il n'a pas d'image. Null ailleurs, et pour une session de projet.
+   */
+  private outsideProjectRefusal(environment: ExecutionEnvironment, projectId: string | null): Refusal | null {
+    if (!this.pods || projectId !== null || environment.toolchain !== 'devcontainer') return null
+    if (isConfined(environment)) {
+      return { code: 'confined_without_project', message: 'Only a project session can be confined: a session outside a project shares its pod.' }
+    }
+    if (!this.hasDevcontainer(null)) {
+      return {
+        code: 'default_image_missing',
+        message: "A session outside a project runs in a pod on the cluster's default image, and this server has none: set environments.defaultImage in the chart.",
+      }
+    }
+    return null
   }
 
   /**
    * Un environnement qui demande `prepare` avant d'y lancer quoi que ce soit : le dev
-   * container, et la machine isolée quand c'est un pod, qui doit apporter le CLI de l'agent.
+   * container, qui doit démarrer et recevoir le CLI de l'agent.
    * Le dev container est supposé présent : s'il manque, c'est `prepare` qui le refuse,
    * avec la raison et quoi faire, après les vérifications propres au conteneur.
    */
@@ -178,11 +201,25 @@ export class Environments {
     return 'engine' in resolution && resolution.engine.prepares
   }
 
-  /** Le projet a-t-il un `devcontainer.json` que ce serveur saurait démarrer ? */
+  /**
+   * Le projet a-t-il un `devcontainer.json` que ce serveur saurait démarrer ? Dans un
+   * cluster, un fil sans projet a le sien : le pod des fils, sur l'image par défaut.
+   */
   hasDevcontainer(projectId: string | null): boolean {
-    const workspacePath = projectId === null ? null : this.workspaceOf(projectId)
-    if (projectId === null || workspacePath === null) return false
-    return this.containers?.available({ id: projectId, workspacePath }) ?? false
+    const project = this.containerProjectFor(projectId)
+    return project !== null && (this.containers?.available(project) ?? false)
+  }
+
+  /** L'environnement d'un fil sans projet : le pod des fils dans un cluster (#408), la machine ailleurs. */
+  ofThread(): ExecutionEnvironment {
+    return this.pods ? DEVCONTAINER_ENVIRONMENT : MACHINE_ENVIRONMENT
+  }
+
+  /** Ce que le moteur des dev containers lit d'un projet, ou du pod des fils pour un fil sans projet ; null sans l'un ni l'autre. */
+  private containerProjectFor(projectId: string | null): ContainerProject | null {
+    if (projectId === null) return this.pods?.threads ?? null
+    const workspacePath = this.workspaceOf(projectId)
+    return workspacePath === null ? null : this.containerProjectOf(projectId, workspacePath)
   }
 
   /**
@@ -199,21 +236,13 @@ export class Environments {
     if ('refusal' in resolution) throw refused(environment, resolution.refusal)
     const engine = resolution.engine
     if (!engine.prepares) return
-    if (engine.id === 'pod-machine') {
-      try {
-        this.pods!.prepareHostConfined(need)
-      } catch (err) {
-        throw unavailable(environment, err)
-      }
-      return
-    }
-    const workspacePath = projectId === null ? null : this.workspaceOf(projectId)
+    const project = this.containerProjectFor(projectId)
     const containers = this.containers
-    if (!containers || projectId === null || workspacePath === null) {
+    if (!containers || project === null) {
       throw new EnvironmentUnavailableError(environment, 'Only a project session can run in a dev container.')
     }
     try {
-      await containers.prepare(this.containerProjectOf(projectId, workspacePath), need, isConfined(environment))
+      await containers.prepare(project, need, isConfined(environment))
     } catch (err) {
       throw unavailable(environment, err)
     }
@@ -272,8 +301,7 @@ export class Environments {
     projectId: string | null,
     agent: ContainerNeed['agent'] | undefined,
   ): EnvironmentProvider | null {
-    const workspacePath = projectId ? this.workspaceOf(projectId) : null
-    const project = projectId && workspacePath !== null ? this.containerProjectOf(projectId, workspacePath) : null
+    const project = this.containerProjectFor(projectId)
     switch (engine.id) {
       case 'process':
         return hostEnvironment
@@ -284,15 +312,14 @@ export class Environments {
         if ('unavailable' in native) throw refused(MACHINE_WORKSPACE_ENVIRONMENT, confinementRefusal(native.unavailable))
         return new ConfinedEnvironment(native.backend, scope)
       }
-      case 'pod-machine':
-        return scope ? this.pods!.hostConfined(project, scope, agent) : null
       // Préparé d'abord par `prepare`, qui l'a démarré : ici, on ne fait que le désigner.
       case 'docker-project':
       case 'pod-project':
-        return projectId ? this.containers!.provider(projectId) : null
+        return project ? this.containers!.provider(project.id) : null
+      // Un fil sans projet n'est jamais confiné : `createConversation` le refuse.
       case 'docker-session':
       case 'pod-session':
-        return project && scope ? this.containers!.ephemeral(project, scope, agent) : null
+        return projectId && project && scope ? this.containers!.ephemeral(project, scope, agent) : null
     }
   }
 
@@ -401,14 +428,17 @@ function refused(environment: ExecutionEnvironment, refusal: Refusal): Environme
   return new EnvironmentUnavailableError(environment, refusal.message, { code: refusal.code, params: refusal.params })
 }
 
-/** Les utilisateurs des sessions non archivées d'un projet dans son pod partagé, dev container non confiné (#398). */
+/**
+ * Les utilisateurs des sessions non archivées d'un projet dans son pod partagé, dev
+ * container non confiné (#398) ; pour le pod des fils, ceux des fils sans projet (#408).
+ */
 export function podUsersOf(db: Db, projectId: string): string[] {
   return db
     .selectDistinct({ userId: conversations.userId })
     .from(conversations)
     .where(
       and(
-        eq(conversations.projectId, projectId),
+        projectId === THREADS_POD_PROJECT ? isNull(conversations.projectId) : eq(conversations.projectId, projectId),
         eq(conversations.toolchain, 'devcontainer'),
         eq(conversations.profile, 'open'),
         isNull(conversations.archivedAt),
