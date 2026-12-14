@@ -31,6 +31,8 @@ kubectl -n solera exec -it deploy/solera -- node /app/server/cli/user-create.js
 | `PersistentVolumeClaim` ×1–3 | `data` (required), `home`, `workspace` |
 | `ConfigMap` | `config.toml`, only when `config` is set |
 | `Ingress` | optional |
+| `ServiceAccount` | Solera's identity with the API (`serviceAccount.create`) |
+| guardrails of `environments.namespace` | with `environments.enabled`, see [Dev containers as pods](#dev-containers-as-pods) |
 
 ## Things to know
 
@@ -121,8 +123,11 @@ with an intact database. The PVCs the chart creates carry
 | `storage.workspace.enabled` | `true` | your git repositories |
 | `storage.backups.enabled` | `false` | scheduled backups on their own volume; off: in the data volume |
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
+| `serviceAccount.create` | `true` | the chart creates the account, named after the release unless `serviceAccount.name` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
-| `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
+| `environments.enabled` | `false` | dev containers as pods in `environments.namespace`, with its guardrails |
+| `environments.createNamespace` | `true` | `false`: the namespace exists, labelled `restricted` |
+| `environments.quota` | 8Gi requests, 24Gi limits, 30 pods | the namespace's `ResourceQuota` |
 | `environments.memoryLimit` | `4Gi` | memory of a project's pod, all its containers; a project's settings change it |
 | `environments.memoryMax` | `8Gi` | the most a project can set, the namespace's per-container LimitRange max |
 | `environments.previewTag` | `""` | Tailscale tag of the dev server previews; empty: no preview |
@@ -145,19 +150,32 @@ runs as a pod of its own in `environments.namespace`, on the image its
 through the `exec` API. A project without `devcontainer.json` runs on
 `environments.defaultImage`, the `workstation` variant of Solera's image by default:
 `build-essential`, `python3`, `pnpm` and `yarn` through corepack, `gh`, and
-[mise](https://mise.jdx.dev) to install a language runtime into the HOME. The chart does not create that namespace; it needs:
+[mise](https://mise.jdx.dev) to install a language runtime into the HOME.
 
-- the namespace, with Pod Security `restricted`: pods run as uid 1000, the owner of
-  Solera's files;
-- two PVCs named `solera-workspace` and `solera-data` there, bound to the same storage
-  as Solera's `workspace` and `data` volumes: a pod mounts the project and its
-  worktrees at the same paths as in Solera, by `subPath` only;
-- `serviceAccount.name`, an account with `pods` (get, list, watch, create, delete),
-  `pods/exec` (create, get) and `pods/log` (get) in that namespace;
-- egress from those pods to Solera's Service, where agents reach its MCP server.
+The chart puts guardrails around that namespace, which Kubernetes enforces even if
+Solera is compromised:
 
-`Tipaq/server-infra` (`kubernetes/apps/solera/envs/`) is a worked example, with the
-quota, network policy and admission rules that keep agents from reaching more.
+| Object | Role |
+|---|---|
+| `Namespace` | Pod Security `restricted` (enforce, warn, audit): no privileged pod, host folder, root or capability. Kept on `helm uninstall`. `environments.createNamespace=false` if it exists |
+| `ResourceQuota`, `LimitRange` | `environments.quota`; container defaults, `environments.memoryMax` per container |
+| `NetworkPolicy` | in: Solera, and the preview proxies with `previewTag`. Out: DNS, Solera's agents port, the internet outside private ranges (`environments.networkPolicy.egressExcept`) |
+| `Role`, `RoleBinding` | `pods` (get, list, watch, create, delete), `pods/exec` (create, get), `pods/log` (get), `services` with `previewTag`; no Secret, no PVC |
+| `ClusterRole`, `ClusterRoleBinding` | `get` on that one namespace: Solera reads its Pod Security label |
+| `ValidatingAdmissionPolicy` ×1–2 | Solera's pods mount `solera-data` by `subPath` under the folders it uses only, without a service account token; its preview Services are a `ClusterIP` or a Tailscale `LoadBalancer`, without `externalIPs`. Needs Kubernetes 1.30 |
+
+Solera reads the namespace before every pod it creates, and refuses to start one if
+`pod-security.kubernetes.io/enforce` is not `restricted`: the session fails with that
+reason. It still needs, outside the chart:
+
+- two PVCs named `solera-workspace` and `solera-data` in the namespace, bound to the
+  same storage as Solera's `workspace` and `data` volumes: a pod mounts the project and
+  its worktrees at the same paths as in Solera, by `subPath` only. How depends on the
+  storage; `Tipaq/server-infra` (`kubernetes/apps/solera/envs/volumes.yaml`) binds two
+  static `hostPath` PVs to the folders of `local-path` volumes;
+- a CNI that enforces NetworkPolicies, or the network rules are inert.
+
+Pods run as uid 1000, the owner of Solera's files.
 A `devcontainer.json` that builds an image (`build`, `features`) is refused until it is
 prebuilt in CI and named in `customizations.solera.image`: see
 [Prebuild a dev container in CI](../../../docs/devcontainer-prebuild.md).
@@ -168,8 +186,7 @@ each reachable by its service name on the loopback. Solera reads the compose fil
 itself, with the `.env` beside the first one. A service that builds its image is
 refused. Services run as uid 1000 like the rest of the pod. Their named volumes live
 in the data volume, under `service-data/<project>/<volume>`, and survive the pod like
-Docker volumes: the admission rules of `solera-envs` must allow the `service-data`
-prefix. Services resets them (« Reset data »), and they go with the project. Anonymous
+Docker volumes (the chart's admission allows that prefix). Services resets them (« Reset data »), and they go with the project. Anonymous
 volumes are `emptyDir`, kept as long as the pod; a folder of the project can be
 bind-mounted, one outside it starts empty. Each service reserves 128Mi and is capped by its `mem_limit`,
 1Gi by default: count them in the namespace quota. They share the pod's network, so
@@ -213,6 +230,32 @@ To bring sessions, cards, memory and repositories over from another machine, see
 ```bash
 helm upgrade solera ./deploy/helm/solera --reset-then-reuse-values --set image.tag=0.22.0
 ```
+
+### From chart 0.11
+
+The chart now creates Solera's service account and, with `environments.enabled`, the
+guardrails of `environments.namespace` (#418). Helm refuses to take over objects it did
+not create, so if you made them by hand (or from `Tipaq/server-infra`), either:
+
+- hand them to the release before upgrading: for each one (the namespace, its
+  `ResourceQuota`, `LimitRange`, `NetworkPolicy`, `Role` and `RoleBinding`, and the
+  service account, all named like the chart's),
+
+  ```bash
+  kubectl -n solera-envs label resourcequota solera-envs app.kubernetes.io/managed-by=Helm
+  kubectl -n solera-envs annotate resourcequota solera-envs \
+    meta.helm.sh/release-name=solera meta.helm.sh/release-namespace=solera
+  ```
+
+  then remove them from wherever they came from, without deleting them (with Flux,
+  `kustomize.toolkit.fluxcd.io/prune: disabled` first: pruning the namespace would
+  take its PVCs);
+- or keep them out of the chart: `environments.createNamespace=false`,
+  `serviceAccount.create=false` with `serviceAccount.name`, and different names for
+  the rest (the chart names them `<release>-envs`).
+
+Objects named differently from the chart's (an older `ValidatingAdmissionPolicy`, say)
+do not conflict, but they now duplicate it: remove them once the upgrade is in.
 
 ### From chart 0.10
 

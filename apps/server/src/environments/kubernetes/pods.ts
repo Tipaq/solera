@@ -163,6 +163,9 @@ const SERVICES_TIMEOUT_MS = 2 * 60 * 1000
 /** Les raisons d'attente d'un conteneur qui ne se résoudront pas seules. */
 const STUCK = new Set(['ImagePullBackOff', 'InvalidImageName', 'ErrImageNeverPull', 'CreateContainerConfigError', 'CreateContainerError', 'CrashLoopBackOff'])
 
+/** Le label du niveau de Pod Security qu'un namespace fait respecter. */
+const POD_SECURITY_ENFORCE = 'pod-security.kubernetes.io/enforce'
+
 /** Une image préconstruite introuvable : la CI ne l'a pas encore poussée, ou son paquet est privé. */
 const PULL_HINT = 'Check that the CI workflow has pushed it, and that its ghcr package is public: the cluster pulls without credentials.'
 
@@ -523,6 +526,7 @@ export class PodEnvironments implements ProjectContainers {
         memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
         services,
       })
+      await this.assertRestricted()
       log(`Creating the pod ${name} from ${devcontainer.image} in ${this.namespace}`)
       if (services && services.names.length > 0) log(`With its docker-compose services: ${services.names.join(', ')}`)
       try {
@@ -620,6 +624,7 @@ export class PodEnvironments implements ProjectContainers {
       confined: id,
       services,
     })
+    await this.assertRestricted()
     log(`Creating the confined pod ${name} from ${devcontainer.image} in ${this.namespace}`)
     if (services && services.names.length > 0) log(`With its own copy of the docker-compose services: ${services.names.join(', ')}`)
     try {
@@ -885,6 +890,32 @@ export class PodEnvironments implements ProjectContainers {
       ...readOnly.map((dir) => mount(dir, dir, true)),
       mount(this.agents.root, AGENTS_MOUNT, true),
     ]
+  }
+
+  /**
+   * Refuse de créer un pod tant que le namespace n'applique pas Pod Security `restricted`
+   * (#418) : c'est lui qui interdit à un pod d'agent root, capacités et dossiers de l'hôte.
+   * Relu à chaque création, pour qu'un label retiré se voie au pod suivant. Le chart donne
+   * le droit de lire ce namespace, et lui seul.
+   */
+  private async assertRestricted(): Promise<void> {
+    let namespace: { metadata?: { labels?: Record<string, string> } } | null
+    try {
+      namespace = await this.api.request('GET', `/api/v1/namespaces/${this.namespace}`, undefined, { missingOk: true })
+    } catch (err) {
+      throw new ContainerRefusal(
+        'devcontainer_failed',
+        `Solera cannot read the namespace ${this.namespace} to check its Pod Security level (${kubeMessage(err)}): it starts no pod there until it can.`,
+      )
+    }
+    if (!namespace) throw new ContainerRefusal('devcontainer_failed', `The namespace ${this.namespace} does not exist.`)
+    const level = namespace.metadata?.labels?.[POD_SECURITY_ENFORCE]
+    if (level !== 'restricted') {
+      throw new ContainerRefusal(
+        'devcontainer_failed',
+        `The namespace ${this.namespace} enforces Pod Security ${level ? `"${level}"` : 'no level'}, not "restricted": Solera starts no pod there. Label it ${POD_SECURITY_ENFORCE}=restricted.`,
+      )
+    }
   }
 
   private get(name: string): Promise<PodObject | null> {

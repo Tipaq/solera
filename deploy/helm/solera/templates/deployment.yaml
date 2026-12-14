@@ -35,9 +35,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.serviceAccount.name }}
-      serviceAccountName: {{ . }}
-      {{- end }}
+      serviceAccountName: {{ include "solera.serviceAccountName" . }}
       automountServiceAccountToken: {{ or .Values.automountServiceAccountToken .Values.environments.enabled }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}

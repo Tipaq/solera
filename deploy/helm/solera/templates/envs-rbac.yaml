@@ -1,0 +1,77 @@
+{{- if .Values.environments.enabled }}
+{{- $ns := .Values.environments.namespace }}
+{{- if eq (include "solera.serviceAccountName" .) "default" }}
+{{- fail "environments.enabled : Solera a besoin de son propre compte de service (serviceAccount.create, ou serviceAccount.name), pas de `default`, que tout pod du namespace reçoit" }}
+{{- end }}
+# Les droits de Solera sur ses pods d'environnement, et rien d'autre : ni Secret, ni
+# ConfigMap, ni PVC, ni compte de service, ni droit hors de ce namespace. Seuls les
+# Services de l'aperçu s'y ajoutent, avec `environments.previewTag`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "solera.fullname" . }}-envs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # create : l'exec en SPDY comme en WebSocket depuis Kubernetes 1.35. get : les
+  # clients plus anciens qui ouvrent le WebSocket par un GET ; rien de plus que create.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  {{- if .Values.environments.previewTag }}
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "solera.fullname" . }}-envs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "solera.fullname" . }}-envs
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "solera.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Lire ce seul namespace : Solera vérifie son label Pod Security avant chaque pod (#418).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "solera.clusterName" . }}-envs-namespace
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: [{{ $ns | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "solera.clusterName" . }}-envs-namespace
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "solera.clusterName" . }}-envs-namespace
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "solera.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
