@@ -4,7 +4,8 @@ import { createServer, request, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { CLI_HOSTS, endpointEntry, endpointOf, isSealedDomain, MCP_PATH, sealedPolicy } from '../src/environments/confined/sealed/policy.js'
+import { isSealedDomain } from '@solera/protocol'
+import { CLI_HOSTS, endpointOf, MCP_PATH, sealedPolicy } from '../src/environments/confined/sealed/policy.js'
 import { sealedCa, startSealedProxy, type SealedCa } from '../src/environments/confined/sealed/proxy.js'
 
 test('sealedPolicy: la liste du hello tient le CLI, le MCP et les domaines valides du projet, sans télémétrie', () => {
@@ -14,7 +15,7 @@ test('sealedPolicy: la liste du hello tient le CLI, le MCP et les domaines valid
     local: [{ host: '::1', port: 9000 }],
     projectDomains: ['pypi.org', '*.example.com', '*', '*.com', '10.0.0.1', 'evil.com/path'],
   })
-  assert.deepEqual(policy.allowedDomains, ['api.openai.com', 'chatgpt.com', 'pypi.org', '*.example.com', '127.0.0.1:7517', '[::1]:9000'])
+  assert.deepEqual(policy.allowedDomains, ['api.openai.com', 'chatgpt.com', 'pypi.org', '*.example.com', '127.0.0.1', '[::1]'])
   assert.ok(!policy.allowedDomains.includes('ab.chatgpt.com'))
 })
 
@@ -26,19 +27,22 @@ test('sealedPolicy: vers le MCP, seul le chemin exact passe', () => {
   assert.equal(to('/api/v1/mcp/../projects'), 'deny')
   assert.equal(to('/api/v1/mcp/%2e%2e/projects'), 'deny')
   assert.equal(to('/api/v1/mcpx'), 'deny')
-  // Un autre port du même hôte n'est pas le MCP : c'est la liste du hello qui le juge.
+  // Un autre port de la machine de Solera n'est ouvert que s'il a été enregistré.
+  assert.equal(to('/anything', '127.0.0.1', 22), 'deny')
+  policy.allowLocal({ host: '127.0.0.1', port: 9000 })
   assert.equal(to('/anything', '127.0.0.1', 9000), 'allow')
+  assert.equal(to('/anything', '127.0.0.1', 9001), 'deny')
+  assert.throws(() => policy.allowLocal({ host: '10.0.0.1', port: 1 }))
   assert.equal(to('/v1/messages', CLI_HOSTS.claude[0], 443), 'allow')
 })
 
-test('isSealedDomain, endpointEntry, endpointOf', () => {
+test('isSealedDomain, endpointOf', () => {
   assert.ok(isSealedDomain('registry.npmjs.org'))
   assert.ok(isSealedDomain('*.githubusercontent.com'))
   assert.ok(isSealedDomain('example.com:8443'))
   for (const bad of ['*', '*.com', 'localhost', '127.0.0.1', 'a.b/c', 'example.com:0', 'example.com:70000', 'https://x.org']) {
     assert.ok(!isSealedDomain(bad), bad)
   }
-  assert.equal(endpointEntry({ host: '[::1]', port: 1 }), '[::1]:1')
   assert.deepEqual(endpointOf('http://127.0.0.1:7517/api/v1/mcp'), { host: '127.0.0.1', port: 7517 })
   assert.deepEqual(endpointOf('https://api.x.ai/v1'), { host: 'api.x.ai', port: 443 })
 })
@@ -47,6 +51,8 @@ let dataDir: string
 let ca: SealedCa
 let target: Server
 let targetPort: number
+let other: Server
+let otherPort: number
 
 before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'sealed-proxy-'))
@@ -56,10 +62,14 @@ before(async () => {
   })
   await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve))
   targetPort = (target.address() as { port: number }).port
+  other = createServer((req, res) => res.end(`target ${req.url}`))
+  await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve))
+  otherPort = (other.address() as { port: number }).port
 })
 
 after(() => {
   target.close()
+  other.close()
   rmSync(dataDir, { recursive: true, force: true })
 })
 
@@ -82,8 +92,9 @@ function viaProxy(proxy: { host: string; port: number }, url: string): Promise<{
 }
 
 test('startSealedProxy: le MCP au chemin près, le reste hors liste refusé', async () => {
+  const policy = sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port: targetPort } })
   const proxy = await startSealedProxy({
-    policy: sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port: targetPort } }),
+    policy,
     listen: { host: '127.0.0.1' },
     ca,
   })
@@ -96,6 +107,10 @@ test('startSealedProxy: le MCP au chemin près, le reste hors liste refusé', as
     // `localhost` mène à la boucle locale par un nom : srt le refuse.
     assert.equal((await viaProxy(proxy, `http://localhost:${targetPort}${MCP_PATH}`)).status, 403)
     assert.equal((await viaProxy(proxy, 'http://example.org/')).status, 403)
+    // Un autre port de la machine : refusé par le décideur, jusqu'à ce qu'on l'ouvre.
+    assert.equal((await viaProxy(proxy, `http://127.0.0.1:${otherPort}/x`)).status, 403)
+    policy.allowLocal({ host: '127.0.0.1', port: otherPort })
+    assert.equal((await viaProxy(proxy, `http://127.0.0.1:${otherPort}/x`)).body, 'target /x')
   } finally {
     await proxy.close()
   }

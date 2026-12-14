@@ -66,6 +66,13 @@ export interface EnvironmentProvider {
    */
   open?(onLog?: (line: string) => void): Promise<void>
   /**
+   * Ferme le réseau d'une session `sealed` (#412) : jusque-là, la phase de préparation
+   * (démarrage, installation du CLI, commande de préparation du projet) a le réseau
+   * ouvert ; ensuite, tout ce qui se lance passe par le proxy de la session, jusqu'à sa
+   * fin. Sans retour. Absent : le réseau du fournisseur ne change jamais.
+   */
+  seal?(): Promise<void>
+  /**
    * Les pièces jointes d'un message, rendues lisibles de l'intérieur, chemins compris.
    * Pour qui ne monte pas leur dossier, qui mêle tous les projets : le confinement et
    * le conteneur éphémère en copient chacune. Absent : `pathInside` suffit.

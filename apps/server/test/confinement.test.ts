@@ -14,7 +14,9 @@ import { gitMounts } from '../src/environments/confined/git.js'
 import { hostToolchain, installRootOf, isWithin } from '../src/environments/confined/paths.js'
 import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
-import { bwrapProbeFailure, linuxBackend, probeLinux, srtFilesystem } from '../src/environments/confined/srt.js'
+import { sealedPolicy } from '../src/environments/confined/sealed/policy.js'
+import { sealedCa } from '../src/environments/confined/sealed/proxy.js'
+import { bwrapProbeFailure, linuxBackend, probeLinux, sealedRelayScript, serverSocat, srtFilesystem } from '../src/environments/confined/srt.js'
 import { devcontainerConfigOf } from '../src/environments/devcontainer/tools.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
 import { workspaceScope } from './environment-support.js'
@@ -490,4 +492,60 @@ test('srt, hors dépôt : pas de `git init` pour l’agent, et le `.git` posé r
   await environment.close()
   assert.equal(existsSync(join(loose, '.git')), false, 'le `.git` vide est retiré')
   assert.equal(existsSync(join(loose, 'fichier')), true)
+})
+
+test('srt, sealed (#630) : la commande composée coupe le réseau et lance le relais devant le CLI', { skip: process.platform !== 'linux' && 'Linux seulement' }, async () => {
+  const plan = { toolchain: { pathEntries: [], readableDirs: [], symlinks: [] }, readable: [], writable: [], protected: [], homeLinks: [], env: {}, placeholders: [] }
+  const dirs = { root: tmpdir(), home: tmpdir(), tmp: tmpdir() }
+  const sealed = { socket: join(tmpdir(), 'egress', 'proxy.sock'), dir: join(tmpdir(), 'egress'), socat: '/usr/bin/socat', port: 3128 }
+  const wrapped = await linuxBackend.wrap(plan, dirs, { command: 'echo', args: ['a'], env: {} }, [], sealed)
+  linuxBackend.done()
+  const line = wrapped.args[1]!
+  assert.ok(line.includes('--unshare-net'), 'plus aucune interface hors de la boucle locale')
+  // Aucun pont de srt : il n'est jamais initialisé, seul notre relais mène dehors.
+  assert.ok(!line.includes('claude-http-'), 'pas de pont de srt')
+  assert.ok(line.includes('TCP4-LISTEN:3128,bind=127.0.0.1'), 'le relais écoute sur la boucle locale du bac à sable')
+  assert.match(line, /UNIX-CONNECT:\S*proxy\.sock/u, 'et mène au socket du proxy')
+  assert.match(sealedRelayScript(sealed), / 0100007F:0C38 00000000:0000 0A/u)
+})
+
+const socat = serverSocat()
+
+test('srt, sealed pour de vrai (#630, #632) : réseau ouvert pendant la préparation, puis seulement le proxy', { skip: (!bwrapUsable || !socat) && 'bwrap ou socat indisponible ici' }, async (t) => {
+  const { worktree } = await repoWithWorktree(t)
+  const server = createServer((request, response) => response.end(`pong ${request.url}`))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const port = (server.address() as AddressInfo).port
+  const dataDir = await mkdtemp(join(tmpdir(), 'solera-sealed-ca-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const policy = sealedPolicy({ agent: 'claude', mcp: { host: '127.0.0.1', port } })
+  const environment = new ConfinedEnvironment(linuxBackend, workspaceScope(worktree), undefined, { policy, ca: sealedCa(dataDir), socat: socat! })
+  t.after(() => environment.close())
+  assert.deepEqual(environment.environment, { toolchain: 'machine', profile: 'sealed' })
+  const sh = async (script: string) => {
+    const result = await environment.exec({ command: 'sh', args: ['-c', script], cwd: worktree, timeoutMs: 20_000 })
+    return { ...result, stdout: result.stdout.trim() }
+  }
+  await assert.rejects(sh('true'), /has not been opened/u)
+  await environment.open!()
+
+  // Préparation : le réseau de l'hôte, comme `workspace`.
+  const before = await sh(`curl -s --noproxy '*' http://127.0.0.1:${port}/install`)
+  assert.equal(before.stdout, 'pong /install', `préparation : ${before.stderr}`)
+
+  await environment.seal!()
+  assert.match((await sh('echo $HTTPS_PROXY')).stdout, /^http:\/\/127\.0\.0\.1:3128$/u)
+  // Le MCP de Solera, par le proxy, au chemin près.
+  const mcp = await sh(`curl -s http://127.0.0.1:${port}/api/v1/mcp`)
+  assert.equal(mcp.stdout, 'pong /api/v1/mcp', `MCP par le proxy : ${mcp.stderr}`)
+  assert.equal((await sh(`curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/api/v1/health`)).stdout, '403')
+  // Sans le proxy, plus rien : la boucle locale du bac à sable n'est pas celle de l'hôte.
+  assert.notEqual((await sh(`curl -s --max-time 5 --noproxy '*' http://127.0.0.1:${port}/api/v1/mcp`)).code, 0, 'pas de réseau direct')
+  // Un hôte hors liste : refusé par le proxy, en HTTP comme en HTTPS (CONNECT).
+  assert.equal((await sh(`curl -s -o /dev/null -w '%{http_code}' http://example.org/`)).stdout, '403')
+  assert.notEqual((await sh('curl -s --max-time 10 https://example.org/')).code, 0, 'CONNECT refusé')
+  // La CA de la session est lisible ; la clé, non.
+  assert.equal((await sh('test -r "$NODE_EXTRA_CA_CERTS" && test -r "$SSL_CERT_FILE"')).code, 0)
+  assert.notEqual((await sh(`cat ${join(dataDir, 'sealed-ca', 'ca.key')}`)).code, 0, 'la clé de la CA est cachée')
 })

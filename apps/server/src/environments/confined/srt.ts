@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { release } from 'node:os'
 import { SandboxManager, type FilesystemPathEntry, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
 import { shellQuote } from '../../platform/shells.js'
-import type { Backend, Launch, PrivateDirs, Unavailable } from './backend.js'
+import type { Backend, Launch, PrivateDirs, SealedLaunch, Unavailable } from './backend.js'
 import type { ConfinementPlan } from './plan.js'
 import { isWithin, realPathOf } from './paths.js'
 import { runProbe } from './probe.js'
@@ -196,15 +196,46 @@ function commandLine(launch: Launch): string {
   return `exec ${[launch.command, ...launch.args].map(shellQuote).join(' ')}`
 }
 
+/**
+ * Le relais d'un lancement `sealed`, devant sa commande : socat écoute sur la boucle
+ * locale du bac à sable (le seul réseau qu'il ait) et mène au socket du proxy de la
+ * session. On attend qu'il écoute, trois secondes au plus, pour que la première requête
+ * du CLI ne tombe pas dans le vide. Il meurt avec le bac à sable.
+ */
+export function sealedRelayScript(sealed: SealedLaunch): string {
+  const listening = ` 0100007F:${sealed.port.toString(16).toUpperCase().padStart(4, '0')} 00000000:0000 0A`
+  return [
+    `${shellQuote(sealed.socat)} TCP4-LISTEN:${String(sealed.port)},bind=127.0.0.1,fork,reuseaddr,backlog=4096 UNIX-CONNECT:${shellQuote(sealed.socket)} >/dev/null 2>&1 &`,
+    `_solera_i=0; while [ "$_solera_i" -lt 100 ] && ! grep -q ${shellQuote(listening)} /proc/net/tcp 2>/dev/null; do sleep 0.03; _solera_i=$((_solera_i + 1)); done; unset _solera_i`,
+  ].join('\n')
+}
+
+/** Le socat du serveur, que le relais d'une session `sealed` lance ; null s'il manque. */
+export function serverSocat(): string | null {
+  return onServerPath('socat')
+}
+
+/** Le relais d'une session `sealed` peut-il démarrer ? Null : oui. */
+export function probeSealedRelay(): Unavailable | null {
+  return serverSocat() ? null : { code: 'confinement_socat_missing', fix: installCommand('socat') }
+}
+
 function srtBackend(name: Backend['name'], systemDirs: () => string[], deniedRoots: readonly string[]): Backend {
   return {
     name,
     coveredRoots: name === 'bwrap' ? LINUX_SYSTEM_DIRS : MACOS_SYSTEM_DIRS,
     deniedRoots,
-    async wrap(plan, dirs, launch, extraReadable) {
+    async wrap(plan, dirs, launch, extraReadable, sealed) {
       configureOnce()
-      const filesystem = srtFilesystem({ plan, dirs, extraReadable, systemDirs: systemDirs(), deniedRoots })
-      const wrapped = await SandboxManager.wrapWithSandbox(commandLine(launch), 'sh', { filesystem })
+      const readable = sealed ? [...extraReadable, sealed.dir, sealed.socat] : extraReadable
+      const filesystem = srtFilesystem({ plan, dirs, extraReadable: readable, systemDirs: systemDirs(), deniedRoots })
+      // `sealed` : une liste vide, sans proxy de srt (jamais `initialize()`), donne à bwrap
+      // `--unshare-net` sans aucun pont. Le seul chemin vers dehors est notre relais.
+      const command = sealed ? `${sealedRelayScript(sealed)}\n${commandLine(launch)}` : commandLine(launch)
+      const custom = sealed
+        ? ({ filesystem, network: { allowedDomains: [], deniedDomains: [] } } as unknown as Partial<SandboxRuntimeConfig>)
+        : { filesystem }
+      const wrapped = await SandboxManager.wrapWithSandbox(command, 'sh', custom)
       return {
         command: '/bin/sh',
         args: ['-c', `exec ${wrapped}`],
@@ -252,9 +283,10 @@ function distroIds(): string[] {
   return [field('ID'), ...field('ID_LIKE').split(/\s+/u)].map((id) => id.toLowerCase()).filter(Boolean)
 }
 
-function installCommand(): string {
+function installCommand(pkg = 'bubblewrap'): string {
   const ids = distroIds()
-  return INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))?.command ?? 'bubblewrap'
+  const command = INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))?.command
+  return command ? command.replace(/bubblewrap$/u, pkg) : pkg
 }
 
 /**

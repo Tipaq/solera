@@ -43,6 +43,7 @@ la version et les garanties du moteur qui l'a lancée (D3).
 | `docker-session` v1 | `devcontainer` | Linux, WSL, macOS | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
 | `pod-project` v1 | `devcontainer` | Kubernetes | le dossier du projet | ceux de l'utilisateur | ouvert | vivent avec le conteneur du projet | aucune | oui | — | — |
 | `pod-session` v1 | `devcontainer` | Kubernetes | son seul worktree | le seul compte du CLI | ouvert | meurent avec la session | aucune | oui | oui | — |
+| `bwrap-sealed` v1 | `machine` | Linux, WSL | son seul worktree | le seul compte du CLI | par proxy filtrant | meurent avec la session | filtrée | oui | oui | oui |
 
 <!-- fin: garanties -->
 
@@ -68,7 +69,7 @@ manifeste qui convient l'emporte.
 | `devcontainer.open` | `docker-project` | `docker-project` | `docker-project` | refus `devcontainer_windows` | `pod-project` |
 | `machine.workspace` | `bwrap` | `bwrap` | `seatbelt` | refus `confinement_platform` | refus `machine_in_cluster` |
 | `devcontainer.workspace` | `docker-session` | `docker-session` | `docker-session` | refus `devcontainer_windows` | `pod-session` |
-| `machine.sealed` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` |
+| `machine.sealed` | `bwrap-sealed` | `bwrap-sealed` | refus `sealed_platform` | refus `confinement_platform` | refus `machine_in_cluster` |
 | `devcontainer.sealed` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` | refus `profile_unavailable` |
 
 <!-- fin: resolution -->

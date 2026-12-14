@@ -16,24 +16,50 @@ const PLATFORMS: Record<string, Omit<PlatformFacts, 'nativeConfinement' | 'devco
 /**
  * Ce que chaque plateforme fait de chaque demande, pour un projet qui a un dev container
  * et une machine où le confinement natif démarre. `pod:` : un moteur de pod, qui ne
- * porte que Claude. `sealed` n'a aucun moteur tant que #412 n'est pas livrée.
+ * porte que Claude. `sealed` : sur l'hôte, Linux et WSL (#630) ; pas encore macOS, ni
+ * Docker ni les pods (#631).
  */
 const EXPECTED: Record<string, Record<string, string>> = {
-  linux: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'docker-project', 'devcontainer.workspace': 'docker-session' },
-  wsl: { 'machine.open': 'process', 'machine.workspace': 'bwrap', 'devcontainer.open': 'docker-project', 'devcontainer.workspace': 'docker-session' },
-  macos: { 'machine.open': 'process', 'machine.workspace': 'seatbelt', 'devcontainer.open': 'docker-project', 'devcontainer.workspace': 'docker-session' },
+  linux: {
+    'machine.open': 'process',
+    'machine.workspace': 'bwrap',
+    'machine.sealed': 'bwrap-sealed',
+    'devcontainer.open': 'docker-project',
+    'devcontainer.workspace': 'docker-session',
+    'devcontainer.sealed': '!profile_unavailable',
+  },
+  wsl: {
+    'machine.open': 'process',
+    'machine.workspace': 'bwrap',
+    'machine.sealed': 'bwrap-sealed',
+    'devcontainer.open': 'docker-project',
+    'devcontainer.workspace': 'docker-session',
+    'devcontainer.sealed': '!profile_unavailable',
+  },
+  macos: {
+    'machine.open': 'process',
+    'machine.workspace': 'seatbelt',
+    'machine.sealed': '!sealed_platform',
+    'devcontainer.open': 'docker-project',
+    'devcontainer.workspace': 'docker-session',
+    'devcontainer.sealed': '!profile_unavailable',
+  },
   windows: {
     'machine.open': 'process',
     'machine.workspace': '!confinement_platform',
+    'machine.sealed': '!confinement_platform',
     'devcontainer.open': '!devcontainer_windows',
     'devcontainer.workspace': '!devcontainer_windows',
+    'devcontainer.sealed': '!profile_unavailable',
   },
   // Rien ne tourne dans le pod de Solera (#408).
   k8s: {
     'machine.open': '!machine_in_cluster',
     'machine.workspace': '!machine_in_cluster',
+    'machine.sealed': '!machine_in_cluster',
     'devcontainer.open': 'pod:pod-project',
     'devcontainer.workspace': 'pod:pod-session',
+    'devcontainer.sealed': '!profile_unavailable',
   },
 }
 
@@ -57,7 +83,7 @@ test('resolve: toute la matrice plateforme × CLI × chaîne d\'outils × profil
       for (const toolchain of toolchainSchema.options) {
         for (const profile of isolationProfileSchema.options) {
           const key = `${toolchain}.${profile}`
-          let expected = profile === 'sealed' ? '!profile_unavailable' : EXPECTED[platform]![key]!
+          let expected = EXPECTED[platform]![key]!
           if (expected.startsWith('pod:')) expected = agent === 'claude' ? expected.slice(4) : '!pod_agent_unsupported'
           assert.equal(outcome(key, facts(platform), agent), expected, `${platform} × ${agent} × ${key}`)
         }

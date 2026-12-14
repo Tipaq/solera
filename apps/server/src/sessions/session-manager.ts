@@ -97,6 +97,9 @@ import type { RunnerHostSnapshot, RunnerHosts } from '../runner-hosts/registry.j
 import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
+import { endpointOf } from '../environments/confined/sealed/policy.js'
+import { sealedCa, type SealedCa } from '../environments/confined/sealed/proxy.js'
+import { currentOs } from '../environments/engines.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments, THREADS_POD_PROJECT } from '../environments/kubernetes/pods.js'
@@ -161,6 +164,12 @@ interface ManagedRunner {
 
 /** Le temps laissé à chaque runner par « Arrêter » de l'app de bureau, avant d'arrêter son hôte. */
 const STOP_EVERYTHING_RUNNER_MS = 10_000
+
+/** Le plus long qu'une commande de préparation `sealed` peut prendre (#412). */
+const SEALED_PREPARE_TIMEOUT_MS = 15 * 60 * 1000
+
+/** Les dernières lignes de la commande de préparation, montrées dans le fil. */
+const SEALED_PREPARE_LOG_LINES = 40
 
 /** Fenêtre de déduplication des envois (invariant I5). Voir sendMessage(). */
 const DEDUPE_TTL_MS = 5 * 60 * 1000
@@ -295,7 +304,16 @@ export class SessionManager {
         ...grokAccounts.store.list(userId).map((account) => grokAccounts.homes.path(account.id)),
       ],
     }
-    this.environments = new Environments(db, new Devcontainers(config.paths, accounts, config.server), nativeConfinement, pods)
+    let ca: SealedCa | null = null
+    this.environments = new Environments(
+      db,
+      new Devcontainers(config.paths, accounts, config.server),
+      nativeConfinement,
+      pods,
+      currentOs(),
+      // Lue ou créée au premier besoin : la plupart des instances n'ouvrent jamais de session `sealed`.
+      () => (ca ??= sealedCa(config.paths.data)),
+    )
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
       (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
@@ -794,7 +812,8 @@ export class SessionManager {
       this.confinedScope(conversation, { cwd, accountEnv, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }),
     )
     try {
-      await this.openEnvironment(conversation, cli.environment)
+      // Le temps d'un fork, sans commande de préparation : rien de ce qu'elle installe ne sert ici.
+      await this.openEnvironment(conversation, cli.environment, { prepare: false })
       const binary = this.requireCli(conversation, cli.environment)
       return await adapter.fork(
         {
@@ -1298,15 +1317,23 @@ export class SessionManager {
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
     if (!isConfined(environmentOf(conversation))) return undefined
-    const secrets = conversation.projectId
-      ? this.db.select({ names: projects.agentSecrets }).from(projects).where(eq(projects.id, conversation.projectId)).get()?.names
+    const project = conversation.projectId
+      ? this.db
+          .select({ names: projects.agentSecrets, sealedDomains: projects.sealedDomains })
+          .from(projects)
+          .where(eq(projects.id, conversation.projectId))
+          .get()
       : undefined
-    return sessionScope({
+    const scope = sessionScope({
       agent: conversation.agent,
       transcripts: claudeTranscripts(this.config.paths, conversation),
-      secrets: agentSecrets(secrets ?? [], process.env),
+      secrets: agentSecrets(project?.names ?? [], process.env),
       ...input,
     })
+    if (conversation.profile !== 'sealed') return scope
+    // Le MCP tel que le CLI le joint de l'hôte : le proxy de la session tourne sur l'hôte.
+    const mcp = endpointOf(soleraUrlForAgents(this.config.server))
+    return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [] } }
   }
 
   /**
@@ -1879,16 +1906,57 @@ export class SessionManager {
    * à elle d'une session confinée dans un dev container (#145). Son journal passe dans
    * le fil comme celui du conteneur du projet.
    */
-  private async openEnvironment(conversation: ConversationRow, environment: EnvironmentProvider): Promise<void> {
+  private async openEnvironment(
+    conversation: ConversationRow,
+    environment: EnvironmentProvider,
+    { prepare = true }: { prepare?: boolean } = {},
+  ): Promise<void> {
     if (!environment.open) return
     const notices = this.startupNotices(conversation.id, 'devcontainer_confined_starting')
     try {
       await this.environments.open(environment, notices.onLog)
+      if (environment.seal) {
+        if (prepare) await this.runSealedPreparation(conversation, environment, notices.onLog)
+        await environment.seal()
+      }
       notices.ready()
     } catch (err) {
       notices.failed(err)
       throw err
     }
+  }
+
+  /**
+   * La commande de préparation du projet d'une session `sealed` (#412), réseau ouvert,
+   * dans le bac à sable de la session, avant que son CLI démarre : `pnpm install`. Une
+   * fois par session, à son premier démarrage, jamais à une reprise : elle exécuterait
+   * alors, réseau ouvert, ce que l'agent a pu écrire dans le dépôt (un script de
+   * `package.json`). Un échec refuse le démarrage, avec ce que la commande a dit.
+   */
+  private async runSealedPreparation(conversation: ConversationRow, environment: EnvironmentProvider, onLog: (line: string) => void) {
+    if (conversation.sealedPreparedAt || !conversation.projectId) return
+    const command = this.db
+      .select({ command: projects.sealedPrepareCommand })
+      .from(projects)
+      .where(eq(projects.id, conversation.projectId))
+      .get()?.command
+    if (command) {
+      onLog(`$ ${command}`)
+      const result = await environment.exec({
+        command: '/bin/sh',
+        args: ['-c', command],
+        cwd: this.resolveCwd(conversation),
+        timeoutMs: SEALED_PREPARE_TIMEOUT_MS,
+      })
+      for (const line of `${result.stdout}${result.stderr}`.split('\n').slice(-SEALED_PREPARE_LOG_LINES)) if (line) onLog(line)
+      if (result.code !== 0) {
+        throw new HttpError(409, 'sealed_prepare_failed', 'The preparation command of this project failed (exit {code}): {command}', {
+          code: String(result.code),
+          command,
+        })
+      }
+    }
+    this.db.update(conversations).set({ sealedPreparedAt: Date.now() }).where(eq(conversations.id, conversation.id)).run()
   }
 
   /**

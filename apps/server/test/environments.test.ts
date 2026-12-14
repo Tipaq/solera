@@ -151,7 +151,12 @@ test("le SIGKILL que le SDK envoie après un SIGTERM resté sans effet tue le CL
 test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a un ; un autre est refusé avec son code", async (t) => {
   const { db } = await database(t)
   const environments = new Environments(db)
-  assert.deepEqual(environments.choices('project'), hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT] : [MACHINE_ENVIRONMENT])
+  // `sealed` sur l'hôte : Linux et WSL seulement, pas encore macOS (#412).
+  const sealedHere = process.platform === 'linux' ? [{ toolchain: 'machine', profile: 'sealed' }] : []
+  assert.deepEqual(
+    environments.choices('project'),
+    hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, ...sealedHere] : [MACHINE_ENVIRONMENT],
+  )
   assert.equal(environments.provider(MACHINE_ENVIRONMENT), hostEnvironment)
   assert.throws(() => environments.provider(DEVCONTAINER), (err: EnvironmentUnavailableError) =>
     err.code === 'devcontainer_missing' && err.statusCode === 409 && err.params?.environment === 'devcontainer.open')
@@ -326,6 +331,8 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     suggested: null,
     autonomousConfined: false,
     agentSecrets: [],
+    sealedDomains: [],
+    sealedPrepareCommand: null,
     // Hors d'un cluster, pas de pod : le réglage de sa mémoire se cache, et se refuse.
     podMemory: null,
   })

@@ -178,6 +178,9 @@ export function clientEnv(proxyUrl: string, trust: TrustFiles): Record<string, s
     https_proxy: proxyUrl,
     NO_PROXY: '',
     no_proxy: '',
+    // Le SOCKS d'un proxy d'entreprise, gardé de l'hôte : injoignable, et à ne pas suivre.
+    ALL_PROXY: '',
+    all_proxy: '',
     NODE_EXTRA_CA_CERTS: trust.ca,
     SSL_CERT_FILE: trust.bundle,
     CURL_CA_BUNDLE: trust.bundle,

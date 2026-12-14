@@ -178,6 +178,7 @@ export function registerClaudeSessionRoutes(
       agent: 'claude',
       ...environmentColumns(environment),
       ...NO_ENGINE,
+      sealedPreparedAt: null,
       agentSessionId: sessionId,
       forkedFromId: null,
       handoffFromId: null,

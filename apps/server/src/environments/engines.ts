@@ -20,6 +20,7 @@ export type EngineId =
   | 'docker-session'
   | 'pod-project'
   | 'pod-session'
+  | 'bwrap-sealed'
 
 /**
  * Le module qui porte un moteur (D7) : le découpage en modules activés par config viendra
@@ -44,6 +45,11 @@ export interface PlatformFacts {
   devcontainer: boolean
   /** Le confinement natif (srt sur bwrap ou seatbelt) démarre-t-il ? Null : oui ; sinon pourquoi. */
   nativeConfinement(): Unavailable | null
+  /**
+   * Le relais réseau d'une session `sealed` sur l'hôte (socat, que bwrap lance dans le
+   * bac à sable) est-il là ? Null ou absent : oui ; sinon pourquoi.
+   */
+  sealedRelay?(): Unavailable | null
 }
 
 export interface ResolveRequest {
@@ -61,6 +67,8 @@ export interface Refusal {
   params?: Record<string, string>
 }
 
+export type EngineLauncher = 'process' | 'native' | 'project-container' | 'session-container'
+
 export interface Engine {
   id: EngineId
   /** Change quand ce que fait le moteur change : une conversation garde la version qui l'a lancée (D3). */
@@ -70,6 +78,12 @@ export interface Engine {
   guarantees: EngineGuarantees
   /** Le serveur doit démarrer quelque chose (`Environments.prepare`) avant d'y lancer une session. */
   prepares: boolean
+  /**
+   * Qui lance ses processus (#707) : un processus nu, le confinement natif, le conteneur
+   * ou le pod du projet, ou celui de la session. `Environments` en tire le fournisseur,
+   * sans connaître les moteurs un par un.
+   */
+  launcher: EngineLauncher
   /** Le moteur existe-t-il sur cette plateforme ? */
   runsOn(platform: PlatformFacts): boolean
   /** Ce qui l'empêche, ici, de lancer cette session ; null s'il le peut. */
@@ -88,6 +102,8 @@ const OPEN_ON_HOST: EngineGuarantees = { files: 'host', credentials: 'user', net
 const PROJECT_CONTAINER: EngineGuarantees = { files: 'project', credentials: 'user', network: 'open', processes: 'project', host: 'none' }
 /** Un conteneur ou un pod à la session, son seul worktree monté. */
 const SESSION_CONTAINER: EngineGuarantees = { files: 'worktree', credentials: 'agent', network: 'open', processes: 'session', host: 'none' }
+/** Le même, son réseau par le proxy de la session (#412). */
+const SEALED: Pick<EngineGuarantees, 'network'> = { network: 'proxied' }
 
 /** Le nom d'un CLI, tel qu'un message de refus le donne. */
 export const AGENT_NAMES: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok', opencode: 'OpenCode' }
@@ -118,6 +134,11 @@ function nativeRefusal(platform: PlatformFacts): Refusal | null {
   return unavailable ? confinementRefusal(unavailable) : null
 }
 
+function sealedRelayRefusal(platform: PlatformFacts): Refusal | null {
+  const unavailable = platform.sealedRelay?.() ?? null
+  return unavailable ? confinementRefusal(unavailable) : null
+}
+
 /** Le refus d'une session confinée : pourquoi, et la commande qui y remédie. */
 export function confinementRefusal(unavailable: Unavailable): Refusal {
   return {
@@ -143,6 +164,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'core',
     guarantees: OPEN_ON_HOST,
     prepares: false,
+    launcher: 'process',
     runsOn: (platform) => !platform.cluster,
     refuse: () => null,
   },
@@ -154,6 +176,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'native-confinement',
     guarantees: { files: 'worktree', credentials: 'agent', network: 'open', processes: 'session', host: 'filtered' },
     prepares: false,
+    launcher: 'native',
     runsOn: (platform) => (platform.os === 'linux' || platform.os === 'wsl') && !platform.cluster,
     refuse: (_request, platform) => nativeRefusal(platform),
   },
@@ -167,6 +190,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'native-confinement',
     guarantees: { files: 'worktree', credentials: 'agent', network: 'open', processes: 'detached', host: 'filtered' },
     prepares: false,
+    launcher: 'native',
     runsOn: (platform) => platform.os === 'macos' && !platform.cluster,
     refuse: (_request, platform) => nativeRefusal(platform),
   },
@@ -177,6 +201,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'docker',
     guarantees: PROJECT_CONTAINER,
     prepares: true,
+    launcher: 'project-container',
     runsOn: dockerRunsOn,
     refuse: (_request, platform) => needsDevcontainer(platform),
   },
@@ -187,6 +212,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'docker',
     guarantees: SESSION_CONTAINER,
     prepares: true,
+    launcher: 'session-container',
     runsOn: dockerRunsOn,
     refuse: (_request, platform) => needsDevcontainer(platform),
   },
@@ -197,6 +223,7 @@ export const ENGINES: readonly Engine[] = [
     module: 'kubernetes',
     guarantees: PROJECT_CONTAINER,
     prepares: true,
+    launcher: 'project-container',
     runsOn: (platform) => platform.cluster,
     refuse: (request, platform) => needsDevcontainer(platform) ?? onlyClaudeInPods(request),
   },
@@ -207,9 +234,24 @@ export const ENGINES: readonly Engine[] = [
     module: 'kubernetes',
     guarantees: SESSION_CONTAINER,
     prepares: true,
+    launcher: 'session-container',
     runsOn: (platform) => platform.cluster,
     refuse: (request, platform) => needsDevcontainer(platform) ?? onlyClaudeInPods(request),
   },
+  {
+    // Après bwrap : une session `workspace` n'a pas à passer par un proxy. Pas encore
+    // sous macOS : seatbelt n'a pas de relais vers un proxy propre à la session.
+    id: 'bwrap-sealed',
+    version: 1,
+    toolchain: 'machine',
+    module: 'native-confinement',
+    guarantees: { files: 'worktree', credentials: 'agent', processes: 'session', host: 'filtered', ...SEALED },
+    prepares: false,
+    launcher: 'native',
+    runsOn: (platform) => (platform.os === 'linux' || platform.os === 'wsl') && !platform.cluster,
+    refuse: (_request, platform) => nativeRefusal(platform) ?? sealedRelayRefusal(platform),
+  },
+
 ]
 
 /** Le système du serveur ; WSL se reconnaît à son noyau. */
