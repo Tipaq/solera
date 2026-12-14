@@ -17,7 +17,7 @@ import {
   SquareKanban,
   Trash2,
 } from 'lucide-react'
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import type { CardDto, ConversationDto, ProjectDto } from '@solera/protocol'
 import { ConfirmDialog, IconButton, Menu, MenuItem, MenuSeparator, MenuSub, cx } from '@solera/ui'
@@ -43,6 +43,7 @@ import {
 import { ProjectAvatar } from '../ProjectAvatar'
 import { SessionStateDot } from '../sessions/SessionState'
 import { ConversationLine } from './ConversationLine'
+import { useRowMenus } from './row-menu'
 
 /*
  * La colonne à la manière de Claude (#352) : quatre entrées en haut (Nouvelle session,
@@ -130,6 +131,7 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const [shut, setShut] = useState<Set<string>>(new Set())
   const [opened, setOpened] = useState<Set<string>>(new Set())
+  const cardMenus = useRowMenus()
   const toggleShut = (key: string, value: boolean) => setShut((current) => { const next = new Set(current); if (value) next.add(key); else next.delete(key); return next })
   const toggle = (key: string) => setShut((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next })
 
@@ -191,8 +193,9 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
   }
   /** Une ligne d'en-tête (projet, carte, « Sans carte ») au gabarit des sessions. */
   // `bare` : sans la case du chevron, l'icône tombe sur la colonne d'icônes des sessions (les épinglées).
-  const head = ({ key, depth, open, leaf = false, bare = false, icon, title, aside, onToggle }: { key: string; depth: number; open: boolean; leaf?: boolean; bare?: boolean; icon?: ReactNode; title: ReactNode; aside?: ReactNode; onToggle: () => void }) => (
-    <div key={key} className="group/head flex h-8 items-center rounded-md pr-0.5 text-xs text-ink-soft hover:bg-surface-high hover:text-ink pointer-coarse:pr-0" style={{ paddingLeft: 10 + depth * INDENT }}>
+  // `onContextMenu` : le clic droit sur l'en-tête d'une carte ouvre son ⋯ (`row-menu`).
+  const head = ({ key, depth, open, leaf = false, bare = false, icon, title, aside, onToggle, onContextMenu }: { key: string; depth: number; open: boolean; leaf?: boolean; bare?: boolean; icon?: ReactNode; title: ReactNode; aside?: ReactNode; onToggle: () => void; onContextMenu?: (event: MouseEvent<HTMLElement>) => void }) => (
+    <div key={key} onContextMenu={onContextMenu} className="group/head flex h-8 items-center rounded-md pr-0.5 text-xs text-ink-soft hover:bg-surface-high hover:text-ink pointer-coarse:pr-0" style={{ paddingLeft: 10 + depth * INDENT }}>
       {bare ? null : leaf ? <span className="size-4 shrink-0" /> : (
         <button type="button" onClick={onToggle} aria-label={t(open ? 'sidebar.fold' : 'sidebar.unfold')} className="flex size-4 shrink-0 items-center justify-center text-ink-faint hover:text-ink">
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -246,7 +249,8 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
             // Cartes seules : rien à distinguer, pas d'icône.
             icon: sessionsShown ? cardIcon : undefined,
             title: card ? cardTitle(card) : <span className="truncate">{title}</span>,
-            aside: card ? <CardAside card={card} sessions={all} count={sessionsShown ? all.length : null} onNavigate={onNavigate} /> : undefined,
+            aside: card ? <CardAside card={card} sessions={all} count={sessionsShown ? all.length : null} menu={cardMenus.of(key)} onNavigate={onNavigate} /> : undefined,
+            onContextMenu: card ? cardMenus.of(key).onContextMenu : undefined,
           })}
           {open && !leaf ? branch(level, <>{/* Ses sessions d'abord, puis ses sous-cartes. */}{sessionsShown ? own.map((entry) => line(entry, level + 1)) : null}{kids.map((child) => cardNode(child.id, level + 1))}</>) : null}
         </li>
@@ -354,7 +358,7 @@ export function SessionsList({ conversations, projects, onNavigate }: { conversa
               const sessions = conversations.filter((entry) => entry.card?.id === card.id && !entry.archivedAt)
               return (
                 <li key={`pin:${card.id}`}>
-                  {head({ key: `pin:${card.id}`, depth: 0, open: false, bare: true, onToggle: () => undefined, icon: cardIcon, title: cardTitle(card), aside: <CardAside card={card} sessions={sessions} count={sessions.length} onNavigate={onNavigate} /> })}
+                  {head({ key: `pin:${card.id}`, depth: 0, open: false, bare: true, onToggle: () => undefined, icon: cardIcon, title: cardTitle(card), aside: <CardAside card={card} sessions={sessions} count={sessions.length} menu={cardMenus.of(`pin:${card.id}`)} onNavigate={onNavigate} />, onContextMenu: cardMenus.of(`pin:${card.id}`).onContextMenu })}
                 </li>
               )
             })}
@@ -414,7 +418,7 @@ const CARD_COLUMNS = ['todo', 'in_progress', 'review', 'done'] as const
  * La case de droite d'une carte, comme celle d'une session : ses pastilles (ce qui tourne,
  * attend ou a échoué parmi ses sessions), sinon son nombre de sessions ; au survol, le ⋯.
  */
-function CardAside({ card, sessions, count, onNavigate }: { card: CardDto; sessions: ConversationDto[]; count: number | null; onNavigate: () => void }) {
+function CardAside({ card, sessions, count, menu, onNavigate }: { card: CardDto; sessions: ConversationDto[]; count: number | null; menu: { open: boolean; onOpenChange: (open: boolean) => void }; onNavigate: () => void }) {
   const t = useTranslate()
   const navigate = useNavigate()
   const move = useMoveCard()
@@ -431,7 +435,7 @@ function CardAside({ card, sessions, count, onNavigate }: { card: CardDto; sessi
         {demanding ? <SessionStateDot state={demanding} labelled={false} /> : null}
         {!running && !demanding && count !== null ? <span className="tabular-nums text-ink-faint">{count}</span> : null}
       </span>
-      <Menu trigger={<IconButton label={t('sidebar.card.actions', { number: card.number })} size="sm" className="opacity-0 focus-visible:opacity-100 group-hover/head:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"><MoreHorizontal size={14} /></IconButton>}>
+      <Menu open={menu.open} onOpenChange={menu.onOpenChange} trigger={<IconButton label={t('sidebar.card.actions', { number: card.number })} size="sm" className="opacity-0 focus-visible:opacity-100 group-hover/head:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"><MoreHorizontal size={14} /></IconButton>}>
         <MenuItem icon={<ArrowUpRight size={14} />} onSelect={() => go(`/cartes/${card.projectId}/${card.number}`)}>{t('sidebar.card.open')}</MenuItem>
         <MenuItem icon={<Play size={14} />} onSelect={() => go(newSessionHref(card.projectId, { card: card.id }))}>{t('sidebar.card.newSession')}</MenuItem>
         <MenuItem icon={<Pin size={14} />} onSelect={() => pin.mutate({ id: card.id, projectId: card.projectId, pinned: !card.pinned })}>{t(card.pinned ? 'sidebar.card.unpin' : 'sidebar.card.pin')}</MenuItem>

@@ -1,8 +1,8 @@
-import { BookOpen, FileText, Link2, PanelRight, Plus } from 'lucide-react'
+import { BookOpen, FileText, Link2, ListFilter, PanelRight, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Badge, Button, EmptyState, IconButton, cx } from '@solera/ui'
-import { HeaderBand } from '../components/HeaderBand'
+import { Badge, Button, EmptyState, IconButton, Menu, MenuItem, cx } from '@solera/ui'
+import { vaultNoteFilterSchema } from '@solera/protocol'
 import { NoteEditor, type NoteTarget } from '../components/vault/NoteEditor'
 import { VaultPanel } from '../components/vault/VaultPanel'
 import { ApiRequestError } from '../lib/api'
@@ -12,6 +12,8 @@ import { openSettings } from '../lib/settings-dialog'
 import { useCanOpenSection } from '../components/settings/sections'
 import { setVaultPanelTab } from '../lib/vault-panel'
 import {
+  VAULT_LIST_LABELS,
+  noteHref,
   useCreateNote,
   useSaveNote,
   useVaultNoteContent,
@@ -20,6 +22,7 @@ import {
   useVaultNotes,
   useVaultState,
   useVaultTree,
+  vaultBrowseHref,
 } from '../lib/vault'
 
 /**
@@ -49,13 +52,12 @@ import {
  */
 const SAVE_AFTER_MS = 1200
 
-export function VaultPage({ embedded = false }: {
-  /**
-   * Dans l'onglet Savoir de la Bibliothèque, sous la bande de celle-ci : la page n'en
-   * ajoute pas une seconde (#473), la ligne de la note devient une simple rangée.
-   */
-  embedded?: boolean
-} = {}) {
+/**
+ * L'onglet Savoir de la Bibliothèque, sous la bande de celle-ci : la page n'en ajoute pas
+ * une seconde (#473), la ligne de la note est une simple rangée. La note ouverte est le
+ * reste de l'adresse (`/bibliotheque/savoir/<chemin>`, #474).
+ */
+export function VaultPage() {
   const t = useTranslate()
   const navigate = useNavigate()
   const params = useParams()
@@ -86,7 +88,7 @@ export function VaultPage({ embedded = false }: {
   const panelLayout = usePanelLayout()
 
   const openNote = useCallback(
-    (path: string) => navigate(`/vault/note/${path.split('/').map(encodeURIComponent).join('/')}`),
+    (path: string) => navigate(noteHref(path)),
     [navigate],
   )
 
@@ -115,7 +117,7 @@ export function VaultPage({ embedded = false }: {
 
   if (state?.configured !== true) {
     return (
-      <Frame embedded={embedded}>
+      <Frame>
         <EmptyState
           icon={<BookOpen size={22} />}
           title={t('vault.page.unconfigured.title')}
@@ -134,7 +136,7 @@ export function VaultPage({ embedded = false }: {
 
   if (!state.exists) {
     return (
-      <Frame embedded={embedded}>
+      <Frame>
         <EmptyState
           icon={<BookOpen size={22} />}
           title={t('vault.page.missing.title')}
@@ -153,7 +155,7 @@ export function VaultPage({ embedded = false }: {
 
   if (note === null) {
     return (
-      <Frame embedded={embedded}>
+      <Frame>
         <EmptyState
           icon={<FileText size={22} />}
           title={t('vault.page.empty.title')}
@@ -175,9 +177,9 @@ export function VaultPage({ embedded = false }: {
   return (
     <div ref={panelLayout.containerRef} className="relative flex h-full overflow-clip">
       <div className="flex h-full min-w-0 flex-1 flex-col">
-        <NoteBar embedded={embedded}>
+        <NoteBar>
           <FileText size={16} className="shrink-0 text-ink-faint" />
-          <NoteHeading embedded={embedded}>
+          <NoteHeading>
             {/* Le dossier avant le titre : c'est lui qui portera le droit, et une note
                 sans dossier est une ébauche — l'absence se lit donc aussi. */}
             {facts && facts.note.folder.length > 0 ? (
@@ -208,6 +210,23 @@ export function VaultPage({ embedded = false }: {
           ) : null}
 
           <SaveState pending={save.isPending} error={save.error} />
+
+          {/* Les listes de ménage : la colonne du lieu Savoir les tenait, partie avec
+              elle (#474). Le menu nomme les cinq et mène à *Parcourir*. */}
+          <Menu
+            align="end"
+            trigger={
+              <Button size="sm" variant="ghost" icon={<ListFilter size={16} />} aria-label={t('vault.browse.title')}>
+                <span className="hidden sm:inline">{t('vault.browse.title')}</span>
+              </Button>
+            }
+          >
+            {vaultNoteFilterSchema.options.map((entry) => (
+              <MenuItem key={entry} onSelect={() => navigate(vaultBrowseHref(entry))}>
+                {t(VAULT_LIST_LABELS[entry])}
+              </MenuItem>
+            ))}
+          </Menu>
 
           <IconButton
             label={panel.open ? t('conversation.panel.close') : t('conversation.panel.open')}
@@ -351,31 +370,16 @@ function SaveState({ pending, error }: { pending: boolean; error: unknown }) {
   )
 }
 
-/** La ligne de la note : la bande de la page, ou une rangée sous celle de la Bibliothèque. */
-function NoteBar({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
-  if (!embedded) return <HeaderBand>{children}</HeaderBand>
+/** La ligne de la note, une rangée sous la bande de la Bibliothèque. */
+function NoteBar({ children }: { children: React.ReactNode }) {
   return <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-4 md:px-6">{children}</div>
 }
 
-function NoteHeading({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
-  const Heading = embedded ? 'h2' : 'h1'
-  return <Heading className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate text-sm font-medium">{children}</Heading>
+function NoteHeading({ children }: { children: React.ReactNode }) {
+  return <h2 className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate text-sm font-medium">{children}</h2>
 }
 
-/**
- * Les états vides gardent la bande : sans elle, la page n'a plus de titre ni de retour.
- * Dans la Bibliothèque, c'est la sienne qui en tient lieu.
- */
-function Frame({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
-  const t = useTranslate()
-  if (embedded) return <div className="flex h-full min-h-0 flex-col">{children}</div>
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <HeaderBand>
-        <BookOpen size={16} className="shrink-0 text-ink-faint" />
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{t('shell.place.knowledge')}</h1>
-      </HeaderBand>
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-    </div>
-  )
+/** Les états vides, sous la bande de la Bibliothèque qui leur tient lieu de titre. */
+function Frame({ children }: { children: React.ReactNode }) {
+  return <div className="flex h-full min-h-0 flex-col">{children}</div>
 }

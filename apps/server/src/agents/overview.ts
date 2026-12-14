@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gt, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import { cardIssues, cardReviews, cards, conversations, projectImages, projects, worktrees, type Db } from '@solera/db'
-import { sessionReference, type SplitMode } from '@solera/protocol'
+import { sessionReference } from '@solera/protocol'
 import { parentBranchOf } from '../cards/parent-branch.js'
 import { ago } from '../text.js'
 
@@ -178,7 +178,7 @@ function cardBriefing(db: Db, input: OverviewInput): string | null {
 function splitBriefing(db: Db, input: OverviewInput): string | null {
   if (!input.soleraMcp) return null
   const row = db
-    .select({ purpose: conversations.purpose, splitCardId: conversations.splitCardId, splitMode: conversations.splitMode })
+    .select({ purpose: conversations.purpose, splitCardId: conversations.splitCardId })
     .from(conversations)
     .where(eq(conversations.id, input.conversationId))
     .get()
@@ -192,7 +192,7 @@ function splitBriefing(db: Db, input: OverviewInput): string | null {
         .get()
     : undefined
   // Une carte de premier niveau se prépare avec le skill ; une enfant se découpe en sous-cartes.
-  if (start && start.parentId === null) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions')
+  if (start && start.parentId === null) return refineBriefing(db, input.projectId, start)
   return [
     `Cette conversation sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
       start
@@ -222,15 +222,12 @@ function refineBriefing(
   db: Db,
   projectId: string,
   card: { number: number; title: string },
-  mode: SplitMode,
 ): string {
   const cap = db.select({ cap: projects.cap }).from(projects).where(eq(projects.id, projectId)).get()?.cap
   return [
     `Cette session **prépare la carte #${card.number} « ${card.title} »** jusqu'à ses étapes, sans écrire de code : suis le skill \`prepare-card\`. La page de la carte suit son état, ses questions et son brouillon.`,
     cap ? `Cap du projet, la direction que le découpage doit servir : « ${cap} »` : null,
-    mode === 'direct'
-      ? "Mode **découpage direct** : l'utilisateur a demandé de découper sur son brief. Ne pose une question que sur un point vraiment ouvert, une seule."
-      : "Mode **questions d'abord** : pose ce qui te manque avant de découper.",
+    "Pose ce qui te manque avant de découper.",
     "Tes questions passent par l'outil de question de ton CLI, **toutes à la fois** et 4 au plus, chacune avec ta proposition par défaut, puis attends les réponses : c'est ce qui les montre sur la page de la carte, où l'on y répond. Ne les écris pas dans ta réponse.",
     `Dépose le découpage avec \`propose_cards\` et \`parent: ${card.number}\`, jamais \`create_card\` : c'est le clic de l'utilisateur qui crée. Une correction se redépose entière.`,
     // L'ajout (#185) devient des cartes : les sous-tâches en cases, l'autre rangement

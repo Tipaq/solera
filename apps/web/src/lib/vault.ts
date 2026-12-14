@@ -11,6 +11,7 @@ import type {
   VaultWriteNoteDto,
 } from '@solera/protocol'
 import { api } from './api'
+import type { MessageKey } from './i18n'
 
 /**
  * L'index du vault, côté interface.
@@ -161,7 +162,26 @@ export function useKeepConversationAsNote() {
   })
 }
 
-/** L'adresse d'une note dans l'interface. */
-export function notePath(note: Pick<VaultNoteDto, 'path'>): string {
-  return `/vault/note/${note.path.split('/').map(encodeURIComponent).join('/')}`
+/**
+ * L'adresse d'une note dans l'interface : l'onglet Savoir de la Bibliothèque (#474).
+ * Ouvrir une note ne fait pas quitter la Bibliothèque, d'où l'on vient.
+ */
+export function noteHref(path: string): string {
+  return `/bibliotheque/savoir/${path.split('/').map(encodeURIComponent).join('/')}`
 }
+
+export function notePath(note: Pick<VaultNoteDto, 'path'>): string {
+  return noteHref(note.path)
+}
+
+/** Les listes de *Parcourir*, dans l'ordre de l'index. */
+export const VAULT_LIST_LABELS: Record<VaultNoteFilter, MessageKey> = {
+  all: 'vault.browse.filter.all',
+  drafts: 'vault.browse.filter.drafts',
+  orphans: 'vault.browse.filter.orphans',
+  crossroads: 'vault.browse.filter.crossroads',
+  broken: 'vault.browse.filter.broken',
+}
+
+export const vaultBrowseHref = (filter: VaultNoteFilter) =>
+  filter === 'all' ? '/vault/parcourir' : `/vault/parcourir?liste=${filter}`

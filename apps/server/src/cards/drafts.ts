@@ -1,5 +1,5 @@
-import { and, eq } from 'drizzle-orm'
-import { cards, writeTransaction, type CardRow, type Db } from '@solera/db'
+import { and, eq, isNull } from 'drizzle-orm'
+import { cards, conversations, writeTransaction, type CardRow, type Db } from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   DRAFT_DESCRIPTION_MAX,
@@ -218,6 +218,12 @@ export function createDraftCards(
         { dueAt: draft.parent.dueAt, conversationId },
       )
       note(parent.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
+      // Un découpage parti de rien devient celui de sa parente neuve (#474) : la session se
+      // retrouve parmi les sessions de la carte, et un brouillon suivant y range ses cartes.
+      db.update(conversations)
+        .set({ splitCardId: parent.id })
+        .where(and(eq(conversations.id, conversationId), eq(conversations.purpose, 'split'), isNull(conversations.splitCardId)))
+        .run()
     }
 
     const byKey = new Map<string, CardRow>()

@@ -1020,10 +1020,9 @@ export const conversations = sqliteTable(
      */
     splitCardId: text('split_card_id'),
     /**
-     * Comment la session d'affinage d'un jalon s'y prend (#184) : `questions`, poser ce
-     * qui manque avant de découper, ou `direct`, découper sur le brief. Stocké pour la
-     * même raison que `purpose` : le briefing le redit à chaque démarrage, et la page du
-     * jalon le montre. NULL hors découpage.
+     * Le mode de l'affinage d'un jalon (#184), `questions` ou `direct`. L'affinage est
+     * retiré (#474) : plus rien ne l'écrit ni ne le lit, la colonne reste sans migration
+     * et ne reçoit que NULL.
      */
     splitMode: text('split_mode', { enum: ['questions', 'direct'] }),
     userId: text('user_id')
