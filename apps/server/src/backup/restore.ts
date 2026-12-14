@@ -1,12 +1,14 @@
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { chmod, copyFile, cp, rename, rm } from 'node:fs/promises'
+import { rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import { openForeignDatabase } from '@solera/db'
+import { errorMessage } from '../text.js'
 import {
   BACKUP_ENTRIES,
   backupStamp,
+  copyEntry,
   DATABASE_ENTRY,
   flushingWhile,
   readManifest,
@@ -74,14 +76,7 @@ export async function restoreBackup(
       const from = join(backupDir, entry)
       if (!existsSync(from)) continue
       const target = path(paths)
-      await replace(target, async () => {
-        if (kind === 'dir') {
-          await cp(from, target, { recursive: true, preserveTimestamps: true })
-        } else {
-          await copyFile(from, target)
-          await chmod(target, 0o600)
-        }
-      })
+      await replace(target, () => copyEntry(kind, from, target))
     }
   } catch (err) {
     await rm(incoming, { force: true })
@@ -103,7 +98,7 @@ interface Replaced {
  * mis de côté, pour le remettre à la main.
  */
 async function rollBack(replaced: Replaced[], cause: unknown): Promise<Error> {
-  const reason = cause instanceof Error ? cause.message : String(cause)
+  const reason = errorMessage(cause)
   const left: string[] = []
   let failure: unknown = null
   for (const { target, aside } of [...replaced].reverse()) {
@@ -118,7 +113,7 @@ async function rollBack(replaced: Replaced[], cause: unknown): Promise<Error> {
   if (failure === null) {
     return new Error(`La restauration a échoué : ${reason}. L'instance est revenue à son état d'avant.`, { cause })
   }
-  const detail = failure instanceof Error ? failure.message : String(failure)
+  const detail = errorMessage(failure)
   return new Error(
     `La restauration a échoué : ${reason}. Le retour arrière aussi (${detail}) : ` +
       `remets à la main, service arrêté, ce qui a été mis de côté :\n${left.map((line) => `  ${line}`).join('\n')}`,

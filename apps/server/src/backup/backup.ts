@@ -1,5 +1,6 @@
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { chmod, copyFile, cp, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { chmod, copyFile, cp, link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ import { Worker } from 'node:worker_threads'
 import { createGzip } from 'node:zlib'
 import { z } from 'zod'
 import type { Paths } from '../config.js'
+import { errorMessage } from '../text.js'
 import { CURRENT_VERSION } from '../update/version.js'
 
 /**
@@ -64,7 +66,7 @@ export async function readManifest(file: string): Promise<BackupManifest> {
   try {
     raw = JSON.parse(await readFile(file, 'utf8'))
   } catch (err) {
-    throw new Error(`${file} est illisible : ${err instanceof Error ? err.message : String(err)}`)
+    throw new Error(`${file} est illisible : ${errorMessage(err)}`)
   }
   const parsed = manifestSchema.safeParse(raw)
   if (!parsed.success) {
@@ -149,15 +151,8 @@ async function takeBackupLocked(
     for (const { entry, kind, path } of BACKUP_ENTRIES) {
       const from = path(paths)
       if (!existsSync(from)) continue
-      const target = join(partial, entry)
-      if (kind === 'dir') {
-        await cp(from, target, { recursive: true, preserveTimestamps: true })
-        contents.push(`${entry}/`)
-      } else {
-        await copyFile(from, target)
-        await chmod(target, 0o600)
-        contents.push(entry)
-      }
+      await copyEntry(kind, from, join(partial, entry))
+      contents.push(kind === 'dir' ? `${entry}/` : entry)
     }
 
     const manifest: BackupManifest = {
@@ -177,6 +172,16 @@ async function takeBackupLocked(
   return { dir, bytes: await sizeOf(dir), pruned }
 }
 
+/** Copie une entrée de `BACKUP_ENTRIES`, dans un sens ou dans l'autre ; un secret reste en 0600. */
+export async function copyEntry(kind: 'dir' | 'secret', from: string, to: string): Promise<void> {
+  if (kind === 'dir') {
+    await cp(from, to, { recursive: true, preserveTimestamps: true })
+  } else {
+    await copyFile(from, to)
+    await chmod(to, 0o600)
+  }
+}
+
 /** Efface les sauvegardes au-delà des `keep` plus récentes, et rend leurs noms. */
 export async function pruneBackups(root: string, keep: number): Promise<string[]> {
   const all = await listBackups(root)
@@ -189,33 +194,31 @@ export async function pruneBackups(root: string, keep: number): Promise<string[]
  * Tient le verrou `.lock` de `root` le temps de `work`. Sans lui, un `backup.js` lancé
  * pendant le passage de la nuit effaçait son `.partial`, et l'autre échouait.
  *
- * Le verrou porte la machine et le pid qui le tiennent : celui d'un processus mort sur
- * cette machine, ou pris il y a plus de six heures, est repris.
+ * Le verrou porte la machine, le pid et l'heure de celui qui le tient. Il naît complet :
+ * écrit à part, puis lié sous son nom, ce qui échoue s'il existe déjà. Celui d'un
+ * processus mort sur cette machine, ou pris il y a plus de six heures, est repris ; un
+ * verrou illisible compte par son âge sur le disque.
  */
 export async function withBackupLock<T>(root: string, work: () => Promise<T>): Promise<T> {
   const file = join(root, LOCK)
-  const holder: LockHolder = { host: hostname(), pid: process.pid, since: new Date().toISOString() }
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await writeFile(file, JSON.stringify(holder), { flag: 'wx' })
-      break
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) {
-        throw new Error(`Impossible de prendre le verrou ${file} : ${err instanceof Error ? err.message : String(err)}`)
-      }
-      const other = await readLock(file)
-      if (other && !isStale(other)) {
-        throw new Error(
-          `Une sauvegarde est déjà en cours dans ${root} (pid ${other.pid} sur ${other.host}, depuis ${other.since}).`,
-        )
-      }
-      await rm(file, { force: true })
+  const mine: LockHolder = { host: hostname(), pid: process.pid, since: new Date().toISOString() }
+  for (let attempt = 0; !(await tryLock(file, mine)); attempt++) {
+    const other = await readLock(file)
+    if (other === 'gone') continue
+    if (attempt > 2 || !isStale(other)) {
+      const who = other.holder ? `pid ${other.holder.pid} sur ${other.holder.host}, depuis ${other.holder.since}` : file
+      throw new Error(`Une sauvegarde est déjà en cours dans ${root} (${who}).`)
     }
+    await takeOver(file)
   }
   try {
     return await work()
   } finally {
-    await rm(file, { force: true })
+    // Seulement s'il est encore à nous : un autre a pu le reprendre, nous croyant morts.
+    const still = await readLock(file)
+    if (still !== 'gone' && still.holder?.pid === mine.pid && still.holder.since === mine.since) {
+      await rm(file, { force: true })
+    }
   }
 }
 
@@ -225,28 +228,78 @@ interface LockHolder {
   since: string
 }
 
-async function readLock(file: string): Promise<LockHolder | null> {
-  try {
-    const raw = JSON.parse(await readFile(file, 'utf8')) as Partial<LockHolder>
-    if (typeof raw.host === 'string' && typeof raw.pid === 'number' && typeof raw.since === 'string') {
-      return raw as LockHolder
-    }
-  } catch {
-    // Illisible : un verrou écrit à moitié, par un processus tué au milieu.
-  }
-  return null
+/** Ce que porte le verrou en place ; `holder` est `null` s'il est illisible. */
+interface LockState {
+  holder: LockHolder | null
+  mtimeMs: number
 }
 
-function isStale(holder: LockHolder): boolean {
-  const since = Date.parse(holder.since)
+async function tryLock(file: string, mine: LockHolder): Promise<boolean> {
+  const tmp = `${file}.${process.pid}.${randomUUID()}`
+  await writeFile(tmp, JSON.stringify(mine))
+  try {
+    await link(tmp, file)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw new Error(`Impossible de prendre le verrou ${file} : ${errorMessage(err)}`)
+  } finally {
+    await rm(tmp, { force: true })
+  }
+}
+
+async function readLock(file: string): Promise<LockState | 'gone'> {
+  let mtimeMs: number
+  let text: string
+  try {
+    mtimeMs = (await stat(file)).mtimeMs
+    text = await readFile(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'gone'
+    throw err
+  }
+  try {
+    const raw = JSON.parse(text) as Partial<LockHolder>
+    if (typeof raw.host === 'string' && typeof raw.pid === 'number' && typeof raw.since === 'string') {
+      return { holder: raw as LockHolder, mtimeMs }
+    }
+  } catch {
+    // Illisible : on en juge par son âge.
+  }
+  return { holder: null, mtimeMs }
+}
+
+function isStale({ holder, mtimeMs }: LockState): boolean {
+  const since = holder ? Date.parse(holder.since) : mtimeMs
   // L'âge vaut aussi pour cette machine : un conteneur relancé reprend souvent le même pid.
   if (Number.isNaN(since) || Date.now() - since > LOCK_STALE_MS) return true
-  if (holder.host !== hostname()) return false
+  if (!holder || holder.host !== hostname()) return false
   try {
     process.kill(holder.pid, 0)
     return false
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+}
+
+/**
+ * Écarte un verrou jugé abandonné, par un renommage plutôt qu'un effacement : de deux
+ * preneurs, un seul l'obtient. Si ce qui a été écarté est en fait le verrou tout neuf
+ * d'un autre preneur, il est remis en place.
+ */
+async function takeOver(file: string): Promise<void> {
+  const aside = `${file}.abandonne.${randomUUID()}`
+  try {
+    await rename(file, aside)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw err
+  }
+  try {
+    const moved = await readLock(aside)
+    if (moved !== 'gone' && !isStale(moved)) await link(aside, file).catch(() => {})
+  } finally {
+    await rm(aside, { force: true })
   }
 }
 

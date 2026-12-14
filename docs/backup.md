@@ -21,8 +21,10 @@ A folder only gets its final name once complete: it is written as `<name>.partia
 the next run removes a leftover `.partial`. A run holds the `.lock` file of the backups
 folder from start to end: a second run started meanwhile (`backup.js` during the nightly
 one) stops with `Une sauvegarde est déjà en cours` instead of removing the first one's
-`.partial`. A lock left by a killed run is taken over: its process is gone, or it is more
-than six hours old.
+`.partial`. A lock left by a killed run is taken over once its process is gone on the
+same machine, or once it is more than six hours old. In Kubernetes the pod's name, hence
+its hostname, changes when it is recreated: a lock left by a killed pod waits the six
+hours, or remove `.lock` by hand once sure no backup runs.
 
 Not in it, on purpose:
 

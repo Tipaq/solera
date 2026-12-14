@@ -150,4 +150,12 @@ test('deux passages ne se marchent pas dessus, et un verrou abandonné se repren
   writeFileSync(join(backups, '.lock'), JSON.stringify(dead))
   await takeBackup(paths, backups, { keep: 3, now: new Date('2026-12-15T03:30:00Z') })
   assert.equal((await listBackups(backups)).length, 2)
+  assert.deepEqual(readdirSync(backups).filter((n) => n.startsWith('.lock')), [])
+
+  // Un verrou vide, celui d'un passage qui vient de le créer : on ne le lui prend pas.
+  writeFileSync(join(backups, '.lock'), '')
+  mkdirSync(join(backups, '2026-12-16T03-30-00Z.partial'))
+  await assert.rejects(takeBackup(paths, backups, { keep: 3, now: new Date('2026-12-16T03:31:00Z') }), /déjà en cours/)
+  assert.ok(existsSync(join(backups, '2026-12-16T03-30-00Z.partial')))
+  assert.ok(existsSync(join(backups, '.lock')))
 })
