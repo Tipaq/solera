@@ -323,7 +323,8 @@ export class EnvironmentInventory {
       return projectId && !isConfinedPod(pod) ? [[projectId, pod] as const] : []
     }))
     const entries: ScannedEnvironment[] = []
-    for (const project of this.sources.projects()) {
+    // Le pod partagé des sessions hors projet (#408) se pilote comme celui d'un projet (#731).
+    for (const project of [...this.sources.projects(), pods.threads]) {
       const solera = pods.status(project.id)
       const pod = byProject.get(project.id) ?? null
       if (!pod && !solera.starting && !solera.failure) continue
