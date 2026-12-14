@@ -13,8 +13,11 @@ export interface RunnerHostBoot {
   orphanMs: number
 }
 
-/** Lance un hôte de runner ; un test en passe un qui tourne dans le process. */
-export type RunnerHostLauncher = (key: string, boot: RunnerHostBoot) => void
+/**
+ * Lance un hôte de runner et rend son pid s'il tourne sur cette machine ; un test en
+ * passe un qui tourne dans le process.
+ */
+export type RunnerHostLauncher = (key: string, boot: RunnerHostBoot) => number | undefined
 
 /**
  * Le point d'entrée de l'hôte : à côté de ce fichier en développement, dans
@@ -47,6 +50,7 @@ export function detachedLauncher(logDir: string): RunnerHostLauncher {
       })
       child.stdin?.end(JSON.stringify(boot))
       child.unref()
+      return child.pid
     } finally {
       closeSync(log)
     }

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import websocket from '@fastify/websocket'
 import Fastify from 'fastify'
@@ -16,7 +19,7 @@ import { hostEnvironment } from '../src/environments/host.js'
 import { HttpError } from '../src/http/errors.js'
 import { RunnerHost, type RunnerFactory } from '../src/runner-host/host.js'
 import { MemorySpool } from '../src/runner-host/spool.js'
-import type { RunnerHostBoot } from '../src/runner-hosts/launcher.js'
+import { detachedLauncher, type RunnerHostBoot } from '../src/runner-hosts/launcher.js'
 import { RunnerHosts } from '../src/runner-hosts/registry.js'
 import type { RemoteRunner } from '../src/runner-hosts/remote-runner.js'
 
@@ -168,6 +171,7 @@ async function harness(t: TestContext, options: { protocol?: number; lostAfterMs
       }
       hostsStarted.push(host)
       host.connect()
+      return undefined
     },
   })
   hosts.register(app)
@@ -337,4 +341,45 @@ test('un hôte qui ne revient pas emporte ses runners, et le suivant est relanc�
   assert.equal(seen.events.at(-1)?.event.type, 'session.ended')
   await h.hosts.createRunner('machine', serverContext('conv-2').ctx, false)
   assert.equal(h.hostsStarted.length, 2)
+})
+
+test('le vrai process de l’hôte démarre détaché, lit son jeton sur stdin et se connecte', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'solera-runner-host-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const app = Fastify()
+  await app.register(websocket)
+  let url = ''
+  let pid: number | undefined
+  const launch = detachedLauncher(dir)
+  const hosts = new RunnerHosts({
+    connectUrl: () => url,
+    spoolDir: dir,
+    orphanMs: 60_000,
+    connectTimeoutMs: 20_000,
+    launch: (key, boot) => (pid = launch(key, boot)),
+  })
+  hosts.register(app)
+  await app.listen({ port: 0, host: '127.0.0.1' })
+  const address = app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no address')
+  url = `ws://127.0.0.1:${address.port}${RUNNER_CONNECT_PATH}`
+  t.after(async () => {
+    if (pid) process.kill(pid, 'SIGTERM')
+    await app.close()
+  })
+
+  // Un CLI introuvable : le vrai runner de Claude tourne dans l'hôte, et sa panne
+  // arrive ici par le protocole, validée comme tout le reste.
+  const { ctx, seen } = serverContext('conv-1')
+  const runner = await hosts.createRunner('machine', { ...ctx, binary: join(dir, 'pas-de-cli'), cwd: dir }, false)
+  assert.ok(pid)
+  await runner.start()
+  await runner.send('bonjour', [], [], [])
+  await until(() => seen.statuses.includes('error'), 'panne du CLI relayée', 10_000)
+  const failure = seen.events.find((entry) => entry.event.type === 'error')?.event
+  assert.equal(failure?.type === 'error' && failure.code, 'runner_failed')
+  assert.match(failure?.type === 'error' ? failure.message : '', /pas-de-cli/)
+  const log = await readFile(join(dir, 'machine.log'), 'utf8')
+  assert.match(log, /démarrage, serveur ws:/)
+  assert.doesNotMatch(log, /solera_runner_/, 'le jeton ne doit pas finir dans le log')
 })
