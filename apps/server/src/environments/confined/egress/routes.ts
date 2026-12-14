@@ -28,12 +28,13 @@ export class CredentialRoutes {
 
   /**
    * `baseUrl` : le serveur vu des pods, l'adresse du port des agents par son Service ;
-   * pour Docker, l'adresse du serveur que les agents joignent, vue de l'hôte.
-   * `unserved` : pourquoi aucune passerelle ne se joint tant que rien ne sert ces chemins.
+   * pour Docker, l'adresse du serveur que les agents joignent, vue de l'hôte, lue à la
+   * première passerelle. `unserved` : pourquoi aucune passerelle ne se joint tant que
+   * rien ne sert ces chemins.
    */
   constructor(
-    private readonly baseUrl: string,
-    private readonly unserved = "Solera's agent port is off (server.agent_port): a pod cannot reach the credential gateway.",
+    private readonly baseUrl: string | (() => string),
+    private readonly unserved: string,
   ) {}
 
   /** Un serveur sert désormais ces chemins : sans lui, aucune passerelle ne se joint. */
@@ -66,7 +67,7 @@ export class CredentialRoutes {
     const id = randomBytes(24).toString('base64url')
     this.relays.set(id, relay)
     return {
-      url: `${this.baseUrl}${CREDENTIAL_GATEWAY_PATH}/${id}`,
+      url: `${typeof this.baseUrl === 'string' ? this.baseUrl : this.baseUrl()}${CREDENTIAL_GATEWAY_PATH}/${id}`,
       sentinel: relay.sentinel,
       close: () => {
         if (this.relays.get(id) !== relay) return

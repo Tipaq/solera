@@ -99,7 +99,7 @@ export class Devcontainers implements ProjectContainers {
     private readonly server: Pick<Config['server'], 'host' | 'port' | 'agentUrl'> = { host: '127.0.0.1', port: 0, agentUrl: '' },
   ) {
     this.credentials = new CredentialRoutes(
-      soleraUrlForAgents(server),
+      () => soleraUrlForAgents(this.server),
       'The Solera server is not listening yet: a container cannot reach the credential gateway.',
     )
   }

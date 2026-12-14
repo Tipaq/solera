@@ -32,8 +32,8 @@ async function echoUpstream(t: TestContext) {
 async function agentPort(t: TestContext) {
   const app = Fastify()
   await app.ready()
-  const routes = new CredentialRoutes('http://placeholder')
-  const server = await listenForAgents(app, '127.0.0.1', 0, routes)
+  const routes = new CredentialRoutes('http://placeholder', 'agent port off')
+  const server = await listenForAgents(app, '127.0.0.1', 0, [routes])
   t.after(async () => {
     server.close()
     await app.close()
@@ -45,7 +45,7 @@ async function agentPort(t: TestContext) {
 const local = (url: string, origin: string) => origin + new URL(url).pathname
 
 test('pods : sans port des agents, aucune passerelle ne s’ouvre', () => {
-  const routes = new CredentialRoutes('http://solera.solera.svc:7518')
+  const routes = new CredentialRoutes('http://solera.solera.svc:7518', 'agent port off')
   assert.throws(() => routes.open({ upstream: 'https://api.anthropic.com', credential: REAL, sentinelPrefix: 'sk-ant-oat01-' }), /agent port/)
 })
 
@@ -124,7 +124,7 @@ test('pods : le pod de session ne reçoit que la sentinelle, la même à chaque 
 
 test('pods : une passerelle qui ne s’ouvre pas refuse le lancement, jamais fait avec le jeton', async () => {
   // Port des agents éteint, puis serveur sans passerelles pour les pods.
-  for (const routes of [new CredentialRoutes('http://solera.solera.svc:7518'), null]) {
+  for (const routes of [new CredentialRoutes('http://solera.solera.svc:7518', 'agent port off'), null]) {
     const { pod, spawned } = ephemeral(routes)
     await pod.open()
     assert.throws(
