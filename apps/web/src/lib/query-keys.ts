@@ -67,7 +67,6 @@ export const queryKeys = {
   },
   cardNotes: (cardId: Part) => ['card-notes', cardId],
   cardAttachments: (cardId: Part) => ['card-attachments', cardId],
-  cardRefinement: (cardId: Part) => ['card-refinement', cardId],
   cardIssueComments: (cardId: Part) => ['card-issue-comments', cardId],
   cardMentions: (projectId: Part, query: Part) => ['card-mentions', projectId, query],
   cardSearch: (query: Part) => ['card-search', query],

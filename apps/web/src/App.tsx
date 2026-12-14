@@ -5,6 +5,7 @@ import { AppearanceSync } from './lib/appearance-sync'
 import { visibleSections } from './components/settings/sections'
 import { LEGACY_SETTINGS_SECTIONS, openSettings, useSettingsDialog } from './lib/settings-dialog'
 import { useInstance } from './lib/instance'
+import { noteHref } from './lib/vault'
 import { useCurrentUser } from './lib/session'
 import { useProjects } from './lib/projects'
 import { useUserSettings } from './lib/user-settings'
@@ -40,7 +41,6 @@ const SkillEditorPage = lazy(() =>
  *
  * Même raison et même geste que pour le panneau du Travail, chargé à part lui aussi.
  */
-const VaultPage = lazy(() => import('./routes/VaultPage').then((m) => ({ default: m.VaultPage })))
 const VaultBrowsePage = lazy(() =>
   import('./routes/VaultBrowsePage').then((m) => ({ default: m.VaultBrowsePage })),
 )
@@ -131,6 +131,12 @@ function ProjectPageRedirect({ to = '' }: { to?: string }) {
   const [params] = useSearchParams()
   const card = number ?? params.get('fiche')
   return <Navigate to={`/cartes/${projectId}${card ? `/${card}` : to}`} replace />
+}
+
+/** L'ancienne adresse d'une note mène à l'onglet Savoir de la Bibliothèque (#474). */
+function VaultNoteRedirect() {
+  const path = useParams()['*'] ?? ''
+  return <Navigate to={path ? noteHref(path) : '/bibliotheque/savoir'} replace />
 }
 
 /**
@@ -237,7 +243,8 @@ export function App() {
           <Route path="/cartes/:projectId/reglages" element={<Deferred><ProjectSettingsView /></Deferred>} />
           <Route path="/cartes/:projectId/:number" element={<Deferred><CardPage /></Deferred>} />
           <Route path="/bibliotheque" element={<Deferred><LibraryPage /></Deferred>} />
-          <Route path="/bibliotheque/:tab" element={<Deferred><LibraryPage /></Deferred>} />
+          {/* Le reste de l'adresse est la note ouverte de l'onglet Savoir (#474). */}
+          <Route path="/bibliotheque/:tab/*" element={<Deferred><LibraryPage /></Deferred>} />
           {/* Les anciennes pages, fondues dans la Bibliothèque. */}
           <Route path="/sessions" element={<SessionsRedirect />} />
           <Route path="/schedules" element={<Navigate to="/bibliotheque/actions" replace />} />
@@ -246,8 +253,8 @@ export function App() {
               Pas de voile d'attente : la page arrive quand son code est là, plutôt que
               de faire clignoter un écran vide entre deux notes. */}
           <Route path="/vault/parcourir" element={<Suspense fallback={null}><VaultBrowsePage /></Suspense>} />
-          <Route path="/vault/note/*" element={<Suspense fallback={null}><VaultPage /></Suspense>} />
-          <Route path="/vault" element={<Suspense fallback={null}><VaultPage /></Suspense>} />
+          <Route path="/vault/note/*" element={<VaultNoteRedirect />} />
+          <Route path="/vault" element={<Navigate to="/bibliotheque/savoir" replace />} />
           <Route path="/services" element={<Deferred><ServicesPage /></Deferred>} />
           {/* Les anciennes vues d'un projet, qui ont circulé : elles mènent à sa page, ou à
               la carte, à l'onglet ou aux paramètres qui les ont reprises. */}

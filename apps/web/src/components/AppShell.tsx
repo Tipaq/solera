@@ -61,13 +61,12 @@ export function AppShell() {
   const projectsRoute = useMatch('/projects')
   const portfolioRoute = useMatch('/projects/*')
   const vaultRoute = useMatch('/vault/*')
-  const vaultRootRoute = useMatch('/vault')
   const cardsRoute = useMatch('/cartes/*')
   const libraryRoute = useMatch('/bibliotheque/*')
   const contextualHeader = Boolean(
     conversationRoute || freeConversationRoute || servicesRoute
     || projectRoute || projectRootRoute || projectsRoute || portfolioRoute
-    || vaultRoute || vaultRootRoute || cardsRoute || libraryRoute,
+    || vaultRoute || cardsRoute || libraryRoute,
   )
   const navInactive = wide ? hidden : !navOpen
   useVisualViewport()

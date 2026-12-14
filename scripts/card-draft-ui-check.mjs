@@ -16,11 +16,10 @@ import { mcp } from './checks/mcp.mjs'
 
 // Le découpage en cartes (#70) de bout en bout, avec les vrais composants et la vraie
 // API, dans une base temporaire : le brouillon de conversation en mode « découper »
-// (`?split=`, et l'affinage d'un jalon pré-rempli par `?prompt=`), une session de
-// découpage qui dépose un brouillon par le vrai serveur MCP, le bloc dans le fil et dans
+// (`?split=`), une session de découpage qui dépose un brouillon par le vrai serveur MCP, le bloc dans le fil et dans
 // l'Activité de la colonne, sa correction (renommer, retirer une carte, retirer un lien),
 // puis « Créer » : les cartes existent par l'API, et la page carte du jalon
-// (`/cartes/:id/:n`) les montre en étapes. La session tourne sur le faux CLI Claude : il
+// (`/cartes/:id/:n`) les montre en étapes, avec la session de découpage parmi ses sessions. La session tourne sur le faux CLI Claude : il
 // lui donne son jeton MCP, et le message rendu à la session ne fait que jouer un tour.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
@@ -105,14 +104,6 @@ try {
   await page.getByText(/Dicte en vrac/).waitFor()
   await page.screenshot({ animations: 'disabled', path: join(shots, 'split-draft-page.png') })
 
-  // L'affinage d'un jalon (#195) : ce brouillon ouvert sur la carte, son premier message
-  // pré-rempli par `?prompt=` (l'appel du skill, puis le brief).
-  const milestoneCard = db.prepare('SELECT id, number FROM cards WHERE project_id = ? ORDER BY number LIMIT 1').get(project.id)
-  const brief = `/prepare-card #${milestoneCard.number} --split\n\nLe brief du jalon, pré-rempli.`
-  await page.goto(`${base}/p/${project.id}/c/new?split=${milestoneCard.id}&mode=direct&prompt=${encodeURIComponent(brief)}`)
-  // Le composer porte le texte, sans l'envoyer.
-  await page.waitForFunction((text) => [...document.querySelectorAll('textarea')].some((field) => field.value === text), brief)
-
   // La session de découpage, puis son brouillon, déposé par le vrai serveur MCP : depuis
   // #365, une ligne écrite à la main dans `agent_requests` n'est plus traitée.
   // La conversation écrite à la main : la route la créerait en résolvant les défauts du
@@ -192,6 +183,9 @@ try {
   await page.goto(`${base}/cartes/${project.id}/${milestone.number}`)
   await page.getByRole('heading', { level: 1 }).getByText('Le mode hors ligne', { exact: true }).waitFor()
   for (const title of children) await page.getByText(title, { exact: true }).first().waitFor()
+  // La session de découpage est devenue celle du jalon créé : elle figure parmi ses sessions (#474).
+  await page.getByRole('link', { name: /Découper : le mode hors ligne/ }).waitFor()
+  assert.equal(db.prepare('SELECT split_card_id AS splitCardId FROM conversations WHERE id = ?').get(session).splitCardId, milestone.id)
   await page.screenshot({ animations: 'disabled', path: join(shots, 'milestone-page.png') })
 
   db.close()

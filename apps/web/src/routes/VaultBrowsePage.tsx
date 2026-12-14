@@ -2,12 +2,12 @@ import { BookOpen, ChevronRight, FileText, ListFilter, Plus } from 'lucide-react
 import { useMemo, useState } from 'react'
 import { NavLink, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, EmptyState, Menu, MenuCheckboxItem, cx } from '@solera/ui'
-import { vaultNoteFilterSchema, type VaultNoteDto, type VaultNoteFilter } from '@solera/protocol'
+import { vaultNoteFilterSchema, type VaultNoteDto } from '@solera/protocol'
 import { HeaderBand } from '../components/HeaderBand'
 import { useParamWriter } from '../lib/address'
 import { formatAge } from '../lib/format'
 import { useTranslate, type MessageKey, pluralOf } from '../lib/i18n'
-import { useCreateNote, useVaultNotes, useVaultState } from '../lib/vault'
+import { VAULT_LIST_LABELS, noteHref, useCreateNote, useVaultNotes, useVaultState } from '../lib/vault'
 
 /**
  * *Parcourir* : le vault en colonnes qu'on trie, pour **ranger**.
@@ -20,14 +20,6 @@ import { useCreateNote, useVaultNotes, useVaultState } from '../lib/vault'
  * texte, donc exact. C'est aussi pourquoi la page peut trier côté navigateur — les
  * colonnes viennent déjà toutes de la même requête.
  */
-
-const FILTER_LABELS: Record<VaultNoteFilter, MessageKey> = {
-  all: 'vault.browse.filter.all',
-  drafts: 'vault.browse.filter.drafts',
-  orphans: 'vault.browse.filter.orphans',
-  crossroads: 'vault.browse.filter.crossroads',
-  broken: 'vault.browse.filter.broken',
-}
 
 type SortKey = 'title' | 'folder' | 'incoming' | 'words' | 'modifiedAt'
 
@@ -66,14 +58,14 @@ export function VaultBrowsePage() {
   }, [notes, sort])
 
   const openNote = (path: string) =>
-    navigate(`/vault/note/${path.split('/').map(encodeURIComponent).join('/')}`)
+    navigate(noteHref(path))
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <HeaderBand>
         <BookOpen size={16} className="shrink-0 text-ink-faint" />
         <h1 className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium">
-          <NavLink to="/vault" className="shrink-0 text-ink-faint hover:text-ink">
+          <NavLink to="/bibliotheque/savoir" className="shrink-0 text-ink-faint hover:text-ink">
             {t('shell.place.knowledge')}
           </NavLink>
           <ChevronRight size={13} className="shrink-0 text-ink-faint" />
@@ -83,12 +75,13 @@ export function VaultBrowsePage() {
           </span>
         </h1>
 
-        {/* « Filtrer » et non un sélecteur : les cinq listes sont celles de la colonne,
-            et le menu les nomme en entier là où un champ les tronquerait. */}
+        {/* « Filtrer » et non un sélecteur : les cinq listes sont celles du menu
+            « Parcourir » de l'onglet Savoir, et le menu les nomme en entier là où un
+            champ les tronquerait. */}
         <Menu
           trigger={
             <Button size="sm" variant="ghost" icon={<ListFilter size={16} />}>
-              <span className="hidden sm:inline">{t(FILTER_LABELS[filter])}</span>
+              <span className="hidden sm:inline">{t(VAULT_LIST_LABELS[filter])}</span>
             </Button>
           }
         >
@@ -103,7 +96,7 @@ export function VaultBrowsePage() {
                 }, { replace: true })
               }
             >
-              {t(FILTER_LABELS[entry])}
+              {t(VAULT_LIST_LABELS[entry])}
             </MenuCheckboxItem>
           ))}
         </Menu>
