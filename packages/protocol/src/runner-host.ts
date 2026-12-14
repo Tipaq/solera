@@ -17,7 +17,7 @@ import { mcpServerSchema } from './mcp.js'
  * serveur accepte cette version et la précédente (`RUNNER_PROTOCOL_MIN`), et la CI fait
  * tourner un hôte de la version N-1 contre le serveur N.
  */
-export const RUNNER_PROTOCOL_VERSION = 1
+export const RUNNER_PROTOCOL_VERSION = 2
 export const RUNNER_PROTOCOL_MIN = Math.max(1, RUNNER_PROTOCOL_VERSION - 1)
 
 /** Le chemin de la connexion, sur l'adresse que les agents joignent déjà. */
@@ -181,6 +181,71 @@ export const RUNNER_FEATURES = {
   log: 'log',
 } as const
 
+/**
+ * L'API de processus de l'hôte (v2, #637) : l'hôte d'un pod ou d'un conteneur lance et
+ * possède tous les processus de son environnement (terminaux, services, actions,
+ * sondes), pas seulement les CLI de ses runners. Le serveur choisit l'identifiant de
+ * chaque processus ; les flux voyagent en base64, la sortie d'un pseudo-terminal en
+ * texte déjà décodé.
+ *
+ * Ces messages ne passent pas par le spool : un processus qui n'est pas un runner ne
+ * survit pas à son serveur. L'hôte garde leur sortie le temps d'une coupure courte, et
+ * les tue au-delà du délai de grâce.
+ */
+export const RUNNER_PROCESS_PROTOCOL = 2
+
+/** Taille d'un morceau de flux, encodé, au-delà de laquelle le message est refusé. */
+export const RUNNER_PROCESS_CHUNK_MAX = 1_048_576
+
+const processIdSchema = z.string().min(1).max(64)
+const processChunkSchema = z.string().max(RUNNER_PROCESS_CHUNK_MAX)
+/** Un nom de signal POSIX ; l'hôte refuse ceux que son système ne connaît pas. */
+const signalSchema = z.string().regex(/^SIG[A-Z0-9]+$/)
+
+/** Ce que le serveur demande à l'hôte pour un processus. */
+const processServerMessages = [
+  z.object({
+    t: z.literal('process.spawn'),
+    id: processIdSchema,
+    command: z.string().min(1),
+    args: z.array(z.string()),
+    /** Chemin vu de l'environnement ; absent : le dossier de l'hôte. */
+    cwd: z.string().optional(),
+    /** Ajouté à l'environnement de l'hôte, qui le complète. */
+    env: z.record(z.string(), z.string()).optional(),
+    /** Présent : un pseudo-terminal, dont la sortie arrive en `process.data`. */
+    pty: z.object({ name: z.string(), cols: z.number().int().positive(), rows: z.number().int().positive() }).optional(),
+  }),
+  /** Des octets pour son entrée ; pour un pseudo-terminal, du texte en UTF-8. */
+  z.object({ t: z.literal('process.stdin'), id: processIdSchema, data: processChunkSchema }),
+  z.object({ t: z.literal('process.end'), id: processIdSchema }),
+  z.object({ t: z.literal('process.resize'), id: processIdSchema, cols: z.number().int().positive(), rows: z.number().int().positive() }),
+  /**
+   * Un signal au groupe du processus. SIGTERM et SIGHUP sont suivis de SIGKILL au groupe
+   * entier s'il vit encore après le délai de l'hôte : ce que faisait `reap.ts`.
+   */
+  z.object({ t: z.literal('process.kill'), id: processIdSchema, signal: signalSchema }),
+  /**
+   * Des processus que le serveur ne connaît pas (un serveur redémarré, un `kill` pendant
+   * une coupure) : à tuer comme par `process.kill`, sans plus rien en rendre.
+   */
+  z.object({ t: z.literal('process.release'), ids: z.array(processIdSchema) }),
+] as const
+
+/** Ce que l'hôte rend d'un processus. */
+const processHostMessages = [
+  z.object({ t: z.literal('process.output'), id: processIdSchema, stream: z.enum(['stdout', 'stderr']), data: processChunkSchema }),
+  z.object({ t: z.literal('process.data'), id: processIdSchema, data: processChunkSchema }),
+  /** Sa fin, après toute sa sortie. `error` : il n'a pas démarré (introuvable, dossier absent). */
+  z.object({
+    t: z.literal('process.exit'),
+    id: processIdSchema,
+    code: z.number().int().nullable(),
+    signal: signalSchema.nullable(),
+    error: z.string().max(4096).optional(),
+  }),
+] as const
+
 /** Taille d'une ligne de log au-delà de laquelle le serveur coupe l'hôte ; l'hôte tronque bien avant. */
 export const RUNNER_LOG_LINE_MAX = 4096
 /** Lignes par message `log`. */
@@ -211,6 +276,8 @@ export const runnerHostMessageSchema = z.discriminatedUnion('t', [
     version: z.string(),
     /** Les conversations dont l'hôte porte encore un runner : à rattacher. */
     conversations: z.array(z.string()),
+    /** v2 : les processus qu'il porte encore ; le serveur relâche ceux qu'il ne connaît pas. */
+    processes: z.array(processIdSchema).optional(),
   }),
   z.object({ t: z.literal('event'), seq: z.number().int().positive(), conversationId: z.string(), event: runnerEventSchema }),
   /** La réponse à un `call` : `error` présent si la méthode a échoué, `value` sinon. */
@@ -225,6 +292,7 @@ export const runnerHostMessageSchema = z.discriminatedUnion('t', [
     lines: z.array(runnerLogLineSchema).max(RUNNER_LOG_BATCH_MAX),
     dropped: z.number().int().nonnegative().max(RUNNER_LOG_DROPPED_MAX),
   }),
+  ...processHostMessages,
 ])
 export type RunnerHostMessage = z.infer<typeof runnerHostMessageSchema>
 
@@ -241,5 +309,6 @@ export const runnerServerMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('call'), id: z.number().int(), conversationId: z.string(), call: runnerCallSchema }),
   /** Conversations que le serveur ne rattache pas : leurs runners sont à arrêter. */
   z.object({ t: z.literal('release'), conversations: z.array(z.string()) }),
+  ...processServerMessages,
 ])
 export type RunnerServerMessage = z.infer<typeof runnerServerMessageSchema>

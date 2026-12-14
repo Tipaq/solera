@@ -202,6 +202,9 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: 1.9.0
         version: 1.9.0(zod@3.25.76)
+      '@homebridge/node-pty-prebuilt-multiarch':
+        specifier: 0.15.0
+        version: 0.15.0
       '@types/node':
         specifier: ^22.10.7
         version: 22.20.1
@@ -2063,6 +2066,10 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@homebridge/node-pty-prebuilt-multiarch@0.15.0':
+    resolution: {integrity: sha512-kzcNCO8Ak4ozf3CV5Hynu3hnDdgRTYCZUYINs6uODH//a3AwSW9uMc/TVuGtpz+39sh9gPKIQdnKNX+t20fRtg==}
+    engines: {node: '>=20.0.0'}
 
   '@hono/node-server@1.19.15':
     resolution: {integrity: sha512-Za2ai6TLdKjUvnur+eenO6nuYYipVAEhyCAdaV8IRvmU9kK8crOZUSYvIXn72E4f8fJqyAbpcJuTsYYmZp9Deg==}
@@ -8877,6 +8884,10 @@ snapshots:
       react-dom: 19.2.8(react@19.2.8)
 
   '@floating-ui/utils@0.2.12': {}
+
+  '@homebridge/node-pty-prebuilt-multiarch@0.15.0':
+    dependencies:
+      node-addon-api: 8.9.2
 
   '@hono/node-server@1.19.15(hono@4.12.32)':
     dependencies:

@@ -20,11 +20,11 @@ On décide qu'un **hôte de runner**, un process Node à part, porte les runners
 
 - **Un hôte par environnement actif** (D4) : sur une machine, un hôte pour toutes les sessions non confinées de l'hôte. Une session confinée aura son hôte dédié, confiné par srt (#415) ; les conteneurs et les pods auront le leur (#416). Tant qu'un environnement n'est pas porté, ses runners restent dans le serveur, comme avant.
 - **Le serveur lance l'hôte détaché** (`setsid`, sa propre sortie dans un fichier de log), et lui passe son jeton par stdin, jamais par l'argv ni l'environnement. L'hôte survit donc à la fin du serveur. Sous une unité systemd, il prend son propre scope (`systemd-run --user --scope`), hors du groupe de contrôle du service ; sous launchd, sa propre session suffit, launchd ne tuant que le groupe de process du job. Le mode d'arrêt du service ne change pas : les autres enfants du serveur (terminaux, services, serveurs de dev) meurent avec lui, comme avant. Un hôte déjà vivant est réutilisé : le serveur ne lance un hôte que s'il n'en a aucun de connecté pour cet environnement.
-- **Le bundle** : un fichier JavaScript construit avec ses dépendances, et le Node qui le lance. Sur l'hôte, c'est le Node du serveur ; dans un conteneur, un Node à lui, monté en lecture seule comme les CLI (environ 80 Mo, mesuré dans le plan).
+- **Le bundle** : un fichier JavaScript construit avec ses dépendances, et le Node qui le lance. Sur l'hôte, c'est le Node du serveur ; dans un conteneur, un Node à lui, monté en lecture seule comme les CLI (environ 80 Mo, mesuré dans le plan). Voir « Le bundle dans un pod ou un conteneur ».
 
 ## La connexion
 
-- **L'hôte appelle le serveur**, par WebSocket sur `GET /api/v1/runners/connect`, sur le port principal pour l'hôte de la machine, qui tourne à côté du serveur. Le port des agents (#716) ne sert que le MCP en HTTP : les hôtes des pods (#416) devront y ajouter cette route et le WebSocket. Le serveur n'a jamais à joindre l'hôte : rien à ouvrir dans un pod, rien à retrouver après un redémarrage. Un serveur qui revient voit ses hôtes revenir, l'hôte réessayant avec un délai croissant plafonné.
+- **L'hôte appelle le serveur**, par WebSocket sur `GET /api/v1/runners/connect`, sur le port principal pour l'hôte de la machine, qui tourne à côté du serveur. Les hôtes des pods et des conteneurs passent par le port des agents (#716), qui sert le MCP en HTTP et cette seule route en WebSocket, sans les en-têtes de proxy ; `connectUrl` reçoit la clé de l'hôte pour choisir l'adresse. Le serveur n'a jamais à joindre l'hôte : rien à ouvrir dans un pod, rien à retrouver après un redémarrage. Un serveur qui revient voit ses hôtes revenir, l'hôte réessayant avec un délai croissant plafonné.
 - **Protocole versionné** : un entier `RUNNER_PROTOCOL_VERSION` dans `@solera/protocol`. L'hôte l'annonce dans son `hello`, le serveur accepte sa version et la précédente, et refuse les autres avec un code qui dit laquelle il attend. La CI fait tourner un hôte de la version N-1 contre le serveur N.
 - **Tout ce qui arrive est validé** par zod, événements compris (`soleraEventSchema`). Un message invalide coupe la connexion de l'hôte et se journalise ; il n'est jamais écrit à moitié.
 
@@ -50,9 +50,35 @@ On décide qu'un **hôte de runner**, un process Node à part, porte les runners
 - **Orphelin et inactif**, il s'arrête seul : sans serveur depuis longtemps (24 h par défaut) et sans tour en cours. Un tour en cours le garde vivant, son spool attend le serveur.
 - L'arrêt du serveur n'arrête plus les hôtes. Les arrêter tous reste un geste explicite (D14 pour l'app desktop).
 
+## L'API de processus (protocole v2, #637)
+
+Dans un pod ou un conteneur, l'hôte porte **tous** les processus de l'environnement, pas seulement les CLI de ses runners : terminaux, services, actions, connexions, sondes. Ils passaient par un `exec` de l'API (ou `docker exec`) par processus, et un script (`reap.ts`) les tuait par un fichier pid ; des processus survivaient à leur WebSocket.
+
+- **Les messages** : le serveur demande `process.spawn` (commande, arguments, dossier, environnement ajouté à celui de l'hôte, et `pty` pour un pseudo-terminal), `process.stdin`, `process.end`, `process.resize`, `process.kill` et `process.release` ; l'hôte rend `process.output` (stdout et stderr, en base64), `process.data` (la sortie d'un pseudo-terminal, en texte) et `process.exit`, après toute la sortie. Le serveur choisit l'identifiant de chaque processus (un UUID). Tout est validé par zod, avec une borne par morceau de flux.
+- **Côté serveur, `RelayedEnvironment`** (`environments/relayed.ts`) est un `EnvironmentProvider` dont `spawn` et `spawnPty` passent par `RunnerHosts.processRelay(clé)`. `exec`, `copyIn` et `copyOut` sont composés au-dessus de `spawn` : une sonde est un processus dont on attend la fin, une copie un `tar` de chaque côté. Un environnement (pod #652, Docker #653) n'a à fournir que ses chemins, l'adresse du serveur, ses CLI et, au besoin, la commande telle qu'elle y tourne (`launchSpec`).
+- **Tuer** : chaque processus est en tête de son groupe (détaché, ou chef de session de son pseudo-terminal). `process.kill` signale le groupe ; SIGTERM et SIGHUP envoient les deux, puis SIGKILL au groupe s'il vit encore après 3 s, même si son chef est sorti. L'hôte fait ce que faisait `reap.ts`, parce qu'il est leur parent.
+- **Version** : `RUNNER_PROTOCOL_VERSION` passe à 2 ; le serveur accepte encore la 1 pour l'hôte de la machine, et refuse un processus à un hôte v1 (`runner_host_outdated`). Le `hello` d'un hôte v2 annonce les processus qu'il porte.
+
+## Le cycle de vie des processus
+
+- Les processus ne passent **pas par le spool** : ils ne survivent pas au serveur qui les a lancés. Seuls les runners survivent à un redémarrage.
+- **Coupure courte** : l'hôte garde la sortie et la fin de chaque processus dans une file bornée (1 Mio par processus, la fin toujours), et les rend après le `welcome`. Le serveur garde ses processus tant que l'hôte revient dans `lostAfterMs` ; la frappe envoyée pendant la coupure est perdue.
+- **Au `hello`**, le serveur relâche (`process.release`) ce que l'hôte annonce et qu'il ne connaît pas : un serveur redémarré, ou un `kill` reçu pendant la coupure, que le serveur a tenu pour fini aussitôt. Ce que le serveur attend et que l'hôte n'annonce plus est fini, en erreur.
+- **Sans serveur** au-delà du délai de grâce (`processGraceMs`, passé au boot, égal au `lostAfterMs` du serveur, 30 s par défaut), l'hôte tue tous ses processus qui ne sont pas des runners. Le serveur, au même délai, tient l'hôte pour perdu et finit les siens en erreur.
+
+## Le bundle dans un pod ou un conteneur (#637)
+
+- **Node** : la version du serveur (`RUNNER_NODE_VERSION`), le build officiel Linux de nodejs.org pour glibc, celui d'unofficial-builds.nodejs.org pour musl (Alpine), en x64 et arm64. Téléchargé au premier besoin, vérifié contre le `SHASUMS256.txt` de sa distribution avant toute extraction, extrait à côté puis renommé, sans npm ni en-têtes.
+- **Le bundle** `dist/runner-host/` est copié à côté, une copie par version de Solera et par empreinte du point d'entrée : un serveur mis à jour n'écrase pas le bundle qu'un hôte encore vivant exécute.
+- **Où** : sous `<données>/container-agents/` (`node/<version>-linux-<arch>[-musl]/`, `runner-host/<version>-<empreinte>/`), que pods et conteneurs montent déjà en lecture seule à `/opt/solera/agents`. `RunnerBundle.ensure(cible)` rend les deux chemins vus de l'intérieur.
+- **Les pseudo-terminaux** : esbuild n'embarque pas un module natif. Dans le bundle, chaque `import 'node-pty'` passe par `runner-host/pty.ts`, et le build copie sous `pty/<cible>/` le paquet `@homebridge/node-pty-prebuilt-multiarch` avec le module N-API de chaque cible Linux (indépendant de la version de Node), rangé là où son chargeur le cherche d'abord : il ne distingue pas musl de glibc seul. Un hôte lancé avec `bundledPty` au boot prend ce module ; celui de la machine garde le `node-pty` de ses `node_modules`.
+
 Écartés :
 
 - **Couper sous l'adaptateur** (le serveur garde l'adaptateur, l'hôte ne porte que le process du CLI) : le SDK de Claude ne se rattache pas à un CLI vivant.
 - **Le serveur qui joint l'hôte** : il faudrait retrouver chaque hôte après un redémarrage, et ouvrir un port dans chaque conteneur et chaque pod.
 - **Un hôte par conversation partout** : 80 Mo par session au lieu de 80 Mo par environnement. Gardé pour les seules sessions confinées, où l'hôte porte le bac à sable.
 - **Acquitter avant d'écrire au journal** : un plantage entre les deux perdrait l'événement.
+- **Un `exec` par processus dans le pod, gardé à côté de l'hôte** : un flux coupé ne tue rien, et le nettoyage par fichier pid ne voit pas les enfants d'un processus.
+- **`exec` et la copie comme messages du protocole** : composés au-dessus de `spawn`, ils n'ajoutent rien que l'hôte saurait mieux faire, et le protocole reste plus petit.
+- **Compiler node-pty pour chaque cible** : il faudrait un compilateur dans chaque image, ou un module par version de Node ; les prébuilds N-API servent toutes les versions.

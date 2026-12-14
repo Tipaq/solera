@@ -11,6 +11,16 @@ export interface RunnerHostBoot {
   /** Où l'hôte garde son spool. */
   spoolDir: string
   orphanMs: number
+  /**
+   * Sans serveur depuis ce délai, l'hôte tue ses processus qui ne sont pas des runners
+   * (#637) ; 30 s par défaut.
+   */
+  processGraceMs?: number
+  /**
+   * Vrai pour un hôte lancé dans un pod ou un conteneur : il charge le module de
+   * pseudo-terminal de son bundle plutôt qu'un `node-pty` trouvé sur place (#637).
+   */
+  bundledPty?: boolean
 }
 
 /**

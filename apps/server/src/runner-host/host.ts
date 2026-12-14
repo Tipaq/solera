@@ -15,6 +15,7 @@ import { HttpError } from '../http/errors.js'
 import { errorMessage } from '../text.js'
 import { HostedContext } from './context.js'
 import { LogRelay, parseStderr, type LogLevel, type LogRelayOptions } from './log-relay.js'
+import { HostProcesses } from './processes.js'
 import type { Spool } from './spool.js'
 
 export type RunnerFactory = (kind: AgentKind, ctx: RunnerContext) => AgentRunner | Promise<AgentRunner>
@@ -48,6 +49,14 @@ export interface RunnerHostOptions {
   orphanMs?: number
   /** Toutes les combien l'hôte se demande s'il est orphelin. */
   orphanCheckMs?: number
+  /**
+   * Sans serveur depuis ce délai, l'hôte tue les processus qui ne sont pas des runners
+   * (#637) : le serveur qui les avait lancés les tient pour perdus. 30 s par défaut, le
+   * délai au bout duquel le serveur tient l'hôte pour perdu (`lostAfterMs`).
+   */
+  processGraceMs?: number
+  /** Le délai entre SIGTERM et SIGKILL au groupe d'un processus. */
+  killAfterMs?: number
   now?: () => number
 }
 
@@ -86,8 +95,17 @@ export class RunnerHost {
 
   private readonly relay: LogRelay
 
+  /** Les processus qui ne sont pas des runners : terminaux, services, sondes (#637). */
+  readonly processes: HostProcesses
+  private graceTimer: NodeJS.Timeout | null = null
+
   constructor(private readonly options: RunnerHostOptions) {
     this.relay = new LogRelay({ ...options.logRelay, send: (lines, dropped) => this.send({ t: 'log', lines, dropped }) })
+    this.processes = new HostProcesses({
+      send: (message) => this.send(message),
+      killAfterMs: options.killAfterMs,
+      log: (line) => this.log(line, 'warn'),
+    })
     this.retryMs = options.retry?.initialMs ?? 500
     this.orphanSince = this.now()
     if (options.orphanMs !== undefined) {
@@ -140,7 +158,13 @@ export class RunnerHost {
     } as unknown as string[])
     this.socket = socket
     socket.addEventListener('open', () => {
-      this.send({ t: 'hello', protocol: RUNNER_PROTOCOL_VERSION, version: this.options.version, conversations: this.conversations() })
+      this.send({
+        t: 'hello',
+        protocol: RUNNER_PROTOCOL_VERSION,
+        version: this.options.version,
+        conversations: this.conversations(),
+        processes: this.processes.ids(),
+      })
     })
     socket.addEventListener('message', (message) => {
       void this.receive(String(message.data))
@@ -155,6 +179,8 @@ export class RunnerHost {
     this.closed = true
     if (this.retryTimer) clearTimeout(this.retryTimer)
     if (this.orphanTimer) clearInterval(this.orphanTimer)
+    if (this.graceTimer) clearTimeout(this.graceTimer)
+    this.processes.releaseAll()
     await Promise.all([...this.runners.keys()].map((id) => this.stopRunner(id)))
     // Les dernières lignes, dont celles de l'arrêt, avant de couper.
     this.relay.flush()
@@ -165,8 +191,17 @@ export class RunnerHost {
   private onClose(socket: WebSocket, code: number, reason: string): void {
     if (this.socket !== socket) return
     this.socket = null
-    if (this.welcomed) this.orphanSince = this.now()
+    if (this.welcomed) {
+      this.orphanSince = this.now()
+      this.graceTimer ??= setTimeout(() => {
+        this.graceTimer = null
+        if (this.processes.size > 0) this.log(`sans serveur depuis ${this.options.processGraceMs ?? 30_000} ms, ses processus sont tués`)
+        this.processes.releaseAll()
+      }, this.options.processGraceMs ?? 30_000)
+      this.graceTimer.unref()
+    }
     this.welcomed = false
+    this.processes.offline()
     this.relay.setOpen(false)
     if (this.closed) return
     if (code === RUNNER_CLOSE.unauthorized || code === RUNNER_CLOSE.unsupportedProtocol || code === RUNNER_CLOSE.replaced) {
@@ -197,6 +232,8 @@ export class RunnerHost {
       case 'welcome': {
         this.welcomed = true
         this.orphanSince = null
+        if (this.graceTimer) clearTimeout(this.graceTimer)
+        this.graceTimer = null
         this.retryMs = this.options.retry?.initialMs ?? 500
         this.options.spool.ack(message.ackedSeq)
         for (const entry of this.options.spool.after(message.ackedSeq)) {
@@ -209,6 +246,9 @@ export class RunnerHost {
         }
         // Un serveur plus ancien couperait la connexion sur un message `log` (#668).
         this.relay.setOpen(message.features?.includes(RUNNER_FEATURES.log) ?? false)
+        // La sortie des processus gardée pendant la coupure ; le serveur a déjà relâché,
+        // avant son `welcome`, ceux qu'il ne connaît plus.
+        this.processes.online()
         return
       }
       case 'ack':
@@ -216,6 +256,14 @@ export class RunnerHost {
         return
       case 'release':
         await Promise.all(message.conversations.map((id) => this.stopRunner(id)))
+        return
+      case 'process.spawn':
+      case 'process.stdin':
+      case 'process.end':
+      case 'process.resize':
+      case 'process.kill':
+      case 'process.release':
+        this.processes.receive(message)
         return
       case 'call': {
         try {
