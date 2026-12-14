@@ -74,6 +74,12 @@ export function newSentinel(prefix: string): string {
   return `${prefix}solera-sentinel-${randomBytes(32).toString('base64url')}`
 }
 
+/** Vrai pour une sentinelle que `newSentinel(prefix)` a pu tirer. */
+export function isSentinel(value: string, prefix: string): boolean {
+  if (!value.startsWith(`${prefix}solera-sentinel-`)) return false
+  return /^[\w-]{43}$/u.test(value.slice(`${prefix}solera-sentinel-`.length))
+}
+
 /**
  * Le jeton à la place de la sentinelle, quand l'en-tête la porte exactement ; null sinon,
  * et l'en-tête est alors retiré.

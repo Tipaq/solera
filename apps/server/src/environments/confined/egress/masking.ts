@@ -55,11 +55,14 @@ export function codexMaskedCredential(sentinel: string): MaskedCredential {
     variable: CODEX_API_KEY_VARIABLE,
     baseUrlVariable: 'SOLERA_CODEX_BASE_URL',
     upstream: 'https://api.openai.com',
-    sentinelPrefix: 'sk-proj-',
+    sentinelPrefix: CODEX_SENTINEL_PREFIX,
     sentinel,
     baseUrlArgs: ['-c', 'openai_base_url="{url}/v1"'],
   }
 }
+
+/** Le préfixe de la sentinelle de Codex : celui d'une clé de projet, que l'API route comme elle. */
+export const CODEX_SENTINEL_PREFIX = 'sk-proj-'
 
 /** La variable où Solera passe la clé d'API d'un compte Codex à masquer. */
 export const CODEX_API_KEY_VARIABLE = 'SOLERA_CODEX_API_KEY'

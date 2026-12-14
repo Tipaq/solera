@@ -56,7 +56,10 @@ export class CredentialRoutes {
       for (const router of routers) router.call(server, incoming, outgoing)
     })
     // Les WebSockets du serveur ont leurs écouteurs, qui fermeraient celui d'une
-    // passerelle : il reçoit le refus de la passerelle (426), les autres passent.
+    // passerelle : il reçoit le refus de la passerelle (426), les autres passent. Seuls
+    // les écouteurs déjà posés passent derrière ce filtre : un écouteur ajouté ensuite
+    // (le relais des design systems, à `onReady`) doit reprendre celui-ci derrière son
+    // propre aiguillage, comme il le fait, sans quoi une passerelle n'y aurait plus son 426.
     const upgrades = server.listeners('upgrade') as Array<(incoming: IncomingMessage, socket: Duplex, head: Buffer) => void>
     if (upgrades.length > 0) {
       server.removeAllListeners('upgrade')

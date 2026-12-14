@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { openDatabase, runMigrations } from '@solera/db'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
-import { injected, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
+import { injected, isSentinel, newSentinel, startCredentialGateway, upstreamHeaders } from '../src/environments/confined/egress/gateway.js'
 import { claudeMaskedCredential, codexMaskedCredential, MaskedCredentials, type MaskedCredential } from '../src/environments/confined/egress/masking.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
 import { CodexAccountHomes } from '../src/codex-accounts/homes.js'
@@ -63,6 +63,9 @@ test('passerelle : le jeton n’est posé qu’à la place de la sentinelle, tou
   assert.equal(injected('Bearer s', 's', 'r'), 'Bearer r')
   assert.equal(injected('Bearer autre', 's', 'r'), null)
   assert.equal(injected('Bearer s-et-plus', 's', 'r'), null)
+  assert.ok(isSentinel(newSentinel('sk-proj-'), 'sk-proj-'))
+  assert.equal(isSentinel(newSentinel('sk-proj-'), 'sk-ant-'), false)
+  assert.equal(isSentinel('sk-proj-solera-sentinel-', 'sk-proj-'), false)
   const headers = upstreamHeaders(
     {
       authorization: 'Bearer s',

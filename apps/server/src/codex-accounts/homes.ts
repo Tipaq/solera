@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { newSentinel } from '../environments/confined/egress/gateway.js'
+import { isSentinel, newSentinel } from '../environments/confined/egress/gateway.js'
+import { CODEX_SENTINEL_PREFIX } from '../environments/confined/egress/masking.js'
 import { bringNewest, dropLinks, keepConversations, mirrorPersonal, type Mirrored } from '../platform/account-home.js'
 
 /**
@@ -37,10 +38,6 @@ const MIRRORED: Mirrored[] = [
   { name: 'skills', kind: 'dir', skip: ['.system'] },
 ]
 
-/** La sentinelle d'un home masqué : le préfixe d'une clé de projet, que l'API route comme elle. */
-const SENTINEL_PREFIX = 'sk-proj-'
-const SENTINEL = /^sk-proj-solera-sentinel-[\w-]{43}$/u
-
 function readJson(path: string): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
@@ -53,7 +50,7 @@ function readJson(path: string): Record<string, unknown> | null {
 /** La sentinelle d'un home masqué, par son chemin ; null s'il n'en porte pas une que Solera a tirée. */
 export function maskedSentinelOf(home: string): string | null {
   const key = readJson(join(home, 'auth.json'))?.OPENAI_API_KEY
-  return typeof key === 'string' && SENTINEL.test(key) ? key : null
+  return typeof key === 'string' && isSentinel(key, CODEX_SENTINEL_PREFIX) ? key : null
 }
 
 /** Le fichier d'un thread sous `root`, ou null. */
@@ -141,7 +138,7 @@ export class CodexAccountHomes {
     mirrorPersonal(userCodexHome(), home, MIRRORED)
     const known = this.maskedSentinel(accountId)
     if (known) return { home, sentinel: known }
-    const sentinel = newSentinel(SENTINEL_PREFIX)
+    const sentinel = newSentinel(CODEX_SENTINEL_PREFIX)
     const auth = join(home, 'auth.json')
     const tmp = `${auth}.solera-${String(process.pid)}`
     writeFileSync(tmp, `${JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: sentinel }, null, 2)}\n`, { mode: 0o600 })
