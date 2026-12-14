@@ -20,7 +20,8 @@ import { removeOnExit } from './checks/cleanup.mjs'
 // Le parcours général de l'interface, avec les vrais composants et la vraie API, dans une
 // base temporaire. Aucun CLI n'est activé. Il couvre :
 // - la page carte (`/cartes/:id/:n`) : titre et description édités en place, ce que
-//   l'API garde, les notes et les sessions ; au téléphone, Infos et son menu d'état ;
+//   l'API garde, un envoi refusé qui garde la saisie, les notes et les sessions ; au
+//   téléphone, Infos et son menu d'état ;
 // - la page du projet au téléphone et le focus de la navigation cachée ;
 // - le panneau du projet, appelé par la palette : focus, éditeur, IDE, image, média,
 //   téléchargements (`checks/*.mjs`) ;
@@ -151,6 +152,40 @@ try {
   assert.equal((await readCard()).description, `${edited}\n`)
   assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('solera.cardDraft:')).length), 0)
 
+  // Un envoi refusé ne perd rien : le champ se rouvre avec ce qui avait été saisi et le
+  // dit ; sortir à nouveau réessaie, Échap renonce (#471).
+  const endpoint = `**/api/cards/${card.id}`
+  const refuseWrites = (route) => route.request().method() === 'PATCH'
+    ? route.fulfill({ status: 500, json: { error: { code: 'ui_test_failure', message: 'Simulated write failure' } } })
+    : route.continue()
+  const saveFailed = page.getByRole('alert').filter({ hasText: 'Enregistrement impossible' })
+  const refused = `${edited}\n\nUne ligne que le serveur refuse d’abord.`
+  await page.route(endpoint, refuseWrites)
+  await page.getByTitle('Cliquer pour modifier', { exact: true }).click()
+  await description.fill(refused)
+  await page.getByRole('heading', { name: 'Description', exact: true }).click()
+  await saveFailed.waitFor()
+  assert.equal(await description.inputValue(), refused, 'Un envoi refusé garde la description saisie')
+  await page.unroute(endpoint)
+  const retried = patched()
+  await page.getByRole('heading', { name: 'Description', exact: true }).click()
+  await retried
+  await page.getByText('Une ligne que le serveur refuse d’abord.', { exact: true }).waitFor()
+  await saveFailed.waitFor({ state: 'detached' })
+  assert.equal((await readCard()).description, `${refused}\n`)
+
+  await page.route(endpoint, refuseWrites)
+  await heading.getByTitle('Cliquer pour renommer').click()
+  await titleField.fill('Un titre refusé')
+  await page.keyboard.press('Enter')
+  await saveFailed.waitFor()
+  assert.equal(await titleField.inputValue(), 'Un titre refusé', 'Un envoi refusé garde le titre saisi')
+  await page.keyboard.press('Escape')
+  await saveFailed.waitFor({ state: 'detached' })
+  await heading.getByText(renamed, { exact: true }).waitFor()
+  await page.unroute(endpoint)
+  assert.equal((await readCard()).title, renamed)
+
   // Les notes se lisent ici, la plus récente d'abord, repliées sur leur première ligne.
   for (const body of ['Une première note, plus ancienne.', 'Une note récente.\n\nSon détail ne se lit qu’ouverte.']) {
     assert.ok((await context.request.post(`${base}/api/cards/${card.id}/notes`, { data: { body } })).ok())
@@ -174,7 +209,7 @@ try {
   await page.getByPlaceholder(`Que doit faire la session sur #${card.number} ?`).waitFor()
   await page.getByRole('main').locator(`a[href$="/c/${latestSession.id}"]`).click()
   await page.waitForURL(`**/c/${latestSession.id}`)
-  console.log('OK : page carte, titre et description en place (Échap, enregistrement, API), notes, sessions.')
+  console.log('OK : page carte, titre et description en place (Échap, enregistrement, envoi refusé, API), notes, sessions.')
 
   // Au téléphone, la page du projet ne déborde pas, et la navigation cachée est inerte :
   // le focus y entre, y reste et revient au bouton qui l'a ouverte.
