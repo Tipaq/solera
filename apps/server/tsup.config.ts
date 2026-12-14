@@ -24,6 +24,8 @@ export default defineConfig({
     'src/cli/search-reindex.ts',
     'src/cli/repoint.ts',
     'src/cli/import-instance.ts',
+    'src/cli/backup.ts',
+    'src/cli/restore-backup.ts',
     // Chargé par `new Worker` à côté du bundle principal : voir `web-reader.ts`.
     'src/web-reader-worker.ts',
   ],

@@ -17,6 +17,14 @@ pty_idle_timeout_min = 60
 [retention]
 archived_events_days = 90
 
+[backup]
+# La base, la mémoire et les clés, chaque nuit : voir docs/backup.md.
+# dir vide = backups/ dans le dossier de données, sur le même disque que la base.
+enabled = true
+dir = ""
+schedule = "30 3 * * *"
+keep = 7
+
 [agents.claude]
 binary = "claude"
 enabled = true
