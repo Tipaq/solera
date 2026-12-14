@@ -13,6 +13,7 @@ import { hostEnvironment } from '../src/environments/host.js'
 import type { ProcessExit } from '../src/environments/process.js'
 import { RelayedEnvironment } from '../src/environments/relayed.js'
 import { RunnerHost } from '../src/runner-host/host.js'
+import { HostProcesses } from '../src/runner-host/processes.js'
 import { MemorySpool } from '../src/runner-host/spool.js'
 import { RunnerHosts, type HostProcessRelay } from '../src/runner-hosts/registry.js'
 
@@ -260,4 +261,39 @@ test("un hôte v1 n'a pas d'API de processus : le lancement échoue franchement"
   const exit = await environment.spawn({ command: '/bin/true', args: [] }).exit
   assert.equal(exit.code, null)
   assert.match(String(exit.error?.message), /too old to run processes/)
+})
+
+test('un kill perdu sur une connexion à moitié morte : relâché au retour de l’hôte', async (t) => {
+  const { environment, dir, hosts } = await harness(t)
+  const pidFile = join(dir, 'half-dead.pid')
+  const child = environment.spawn({ command: '/bin/sh', args: ['-c', `echo $$ > ${pidFile}; exec sleep 30`] })
+  const pid = await readPid(pidFile)
+  const record = (
+    hosts as unknown as { hosts: Map<string, { link: { send(message: { t: string }): void; socket: { terminate(): void } } | null }> }
+  ).hosts.get('pod:test')!
+  const link = record.link!
+  // Le socket est mort sans que TCP l'ait dit : le `kill` part dans le vide.
+  const send = link.send.bind(link)
+  link.send = (message) => {
+    if (message.t !== 'process.kill') send(message)
+  }
+  child.kill()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(alive(pid), true)
+  link.socket.terminate()
+  assert.deepEqual(await child.exit, { code: null, signal: 'SIGTERM' })
+  await until(() => !alive(pid), 'killed once the host is back')
+})
+
+test('une sortie qui déborde la file pendant une coupure : plus rien n’est gardé, et sa fin le dit', async () => {
+  const sent: { t: string; data?: string; error?: string }[] = []
+  const processes = new HostProcesses({ send: (message) => (sent.push(message), true), bufferBytes: 1_000 })
+  processes.receive({ t: 'process.spawn', id: 'p', command: '/bin/sh', args: ['-c', 'head -c 3000 /dev/zero; sleep 0.2; echo fin'] })
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  processes.online()
+  const exit = sent.find((message) => message.t === 'process.exit')
+  assert.match(String(exit?.error), /Output lost/)
+  // Le petit « fin » d'après le débordement n'est pas passé non plus : pas de sortie à trous.
+  const output = sent.filter((message) => message.t === 'process.output').map((message) => Buffer.from(message.data!, 'base64').toString())
+  assert.equal(output.join('').includes('fin'), false)
 })

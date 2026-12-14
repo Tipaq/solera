@@ -24,7 +24,7 @@ On décide qu'un **hôte de runner**, un process Node à part, porte les runners
 
 ## La connexion
 
-- **L'hôte appelle le serveur**, par WebSocket sur `GET /api/v1/runners/connect`, sur le port principal pour l'hôte de la machine, qui tourne à côté du serveur. Les hôtes des pods et des conteneurs passent par le port des agents (#716), qui sert le MCP en HTTP et cette seule route en WebSocket, sans les en-têtes de proxy ; `connectUrl` reçoit la clé de l'hôte pour choisir l'adresse. Le serveur n'a jamais à joindre l'hôte : rien à ouvrir dans un pod, rien à retrouver après un redémarrage. Un serveur qui revient voit ses hôtes revenir, l'hôte réessayant avec un délai croissant plafonné.
+- **L'hôte appelle le serveur**, par WebSocket sur `GET /api/v1/runners/connect`, sur le port principal pour l'hôte de la machine, qui tourne à côté du serveur. Les hôtes des pods et des conteneurs passent par le port des agents (#716), qui sert le MCP en HTTP et cette seule route en WebSocket, sans les en-têtes de proxy . `connectUrl` reçoit la clé de l'hôte : celui de la machine garde le port principal, ceux des pods et des conteneurs y prendront le port des agents (#652, #653). Le serveur n'a jamais à joindre l'hôte : rien à ouvrir dans un pod, rien à retrouver après un redémarrage. Un serveur qui revient voit ses hôtes revenir, l'hôte réessayant avec un délai croissant plafonné.
 - **Protocole versionné** : un entier `RUNNER_PROTOCOL_VERSION` dans `@solera/protocol`. L'hôte l'annonce dans son `hello`, le serveur accepte sa version et la précédente, et refuse les autres avec un code qui dit laquelle il attend. La CI fait tourner un hôte de la version N-1 contre le serveur N.
 - **Tout ce qui arrive est validé** par zod, événements compris (`soleraEventSchema`). Un message invalide coupe la connexion de l'hôte et se journalise ; il n'est jamais écrit à moitié.
 
@@ -62,8 +62,8 @@ Dans un pod ou un conteneur, l'hôte porte **tous** les processus de l'environne
 ## Le cycle de vie des processus
 
 - Les processus ne passent **pas par le spool** : ils ne survivent pas au serveur qui les a lancés. Seuls les runners survivent à un redémarrage.
-- **Coupure courte** : l'hôte garde la sortie et la fin de chaque processus dans une file bornée (1 Mio par processus, la fin toujours), et les rend après le `welcome`. Le serveur garde ses processus tant que l'hôte revient dans `lostAfterMs` ; la frappe envoyée pendant la coupure est perdue.
-- **Au `hello`**, le serveur relâche (`process.release`) ce que l'hôte annonce et qu'il ne connaît pas : un serveur redémarré, ou un `kill` reçu pendant la coupure, que le serveur a tenu pour fini aussitôt. Ce que le serveur attend et que l'hôte n'annonce plus est fini, en erreur.
+- **Coupure courte** : l'hôte garde la sortie et la fin de chaque processus dans une file bornée (1 Mio par processus, la fin toujours), et les rend après le `welcome`. Au premier débordement, il ne garde plus rien de sa sortie, et sa fin porte une erreur : une sortie à trous passerait pour complète. Le serveur garde ses processus tant que l'hôte revient dans `lostAfterMs` ; la frappe envoyée pendant la coupure est perdue.
+- **Au `hello`**, le serveur relâche (`process.release`) ce que l'hôte annonce et qu'il ne connaît pas (un serveur redémarré, un `kill` reçu pendant la coupure, que le serveur a tenu pour fini aussitôt), et ce dont le `kill` était parti sans réponse, peut-être perdu sur une connexion à moitié morte. Ce que le serveur attend et que l'hôte n'annonce plus est fini, en erreur.
 - **Sans serveur** au-delà du délai de grâce (`processGraceMs`, passé au boot, égal au `lostAfterMs` du serveur, 30 s par défaut), l'hôte tue tous ses processus qui ne sont pas des runners. Le serveur, au même délai, tient l'hôte pour perdu et finit les siens en erreur.
 
 ## Le bundle dans un pod ou un conteneur (#637)

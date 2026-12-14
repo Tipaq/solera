@@ -180,6 +180,11 @@ interface HostRecord {
   protocol: number
   /** Ses processus qui ne sont pas des runners, par identifiant (#637). */
   processes: Map<string, HostProcessSink>
+  /**
+   * Ceux dont un `kill` est parti sans réponse encore : sur une connexion à moitié morte,
+   * il a pu se perdre. Au `hello` suivant, l'hôte qui les annonce encore les relâche.
+   */
+  killing: Map<string, NodeJS.Signals>
 }
 
 /**
@@ -312,6 +317,7 @@ export class RunnerHosts {
       kill: (signal) => {
         if (!host.processes.has(id)) return
         if (host.link) {
+          host.killing.set(id, signal)
           host.link.send({ t: 'process.kill', id, signal })
           return
         }
@@ -414,6 +420,7 @@ export class RunnerHosts {
       logs: null,
       protocol: 0,
       processes: new Map(),
+      killing: new Map(),
     }
   }
 
@@ -587,6 +594,7 @@ export class RunnerHosts {
           const sink = host.processes.get(message.id)
           if (!sink) return
           host.processes.delete(message.id)
+          host.killing.delete(message.id)
           sink.exit({
             code: message.code,
             signal: message.signal as NodeJS.Signals | null,
@@ -615,12 +623,17 @@ export class RunnerHosts {
    */
   private reconcileProcesses(host: HostRecord, link: HostLink, held: string[] | undefined): void {
     const holding = new Set(held ?? [])
-    const unknown = [...holding].filter((id) => !host.processes.has(id))
-    if (unknown.length > 0) link.send({ t: 'process.release', ids: unknown })
+    // Un `kill` parti avant la coupure a pu se perdre : relâché, il est tué de nouveau.
+    const release = [...holding].filter((id) => !host.processes.has(id) || host.killing.has(id))
+    if (release.length > 0) link.send({ t: 'process.release', ids: release })
     for (const [id, sink] of [...host.processes]) {
-      if (holding.has(id)) continue
+      const signal = host.killing.get(id)
+      if (holding.has(id) && signal === undefined) continue
       host.processes.delete(id)
-      sink.exit({ code: null, signal: null, error: new Error('The runner host lost this process.') })
+      host.killing.delete(id)
+      sink.exit(
+        signal === undefined ? { code: null, signal: null, error: new Error('The runner host lost this process.') } : { code: null, signal },
+      )
     }
   }
 
@@ -688,6 +701,7 @@ export class RunnerHosts {
     if (host.link) return
     if (this.hosts.get(host.key) === host) this.hosts.delete(host.key)
     this.options.log?.(`hôte de runner ${host.key} perdu avec ${host.conversations.size} session(s)`)
+    host.killing.clear()
     for (const [id, sink] of [...host.processes]) {
       host.processes.delete(id)
       sink.exit({ code: null, signal: null, error: new Error('The runner host of this environment stopped answering.') })

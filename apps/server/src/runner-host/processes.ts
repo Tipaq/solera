@@ -1,5 +1,6 @@
 import { spawn as spawnChild, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { constants } from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
 import { spawn as spawnPty, type IPty } from 'node-pty'
 import { RUNNER_PROCESS_CHUNK_MAX, type RunnerHostMessage, type RunnerServerMessage } from '@solera/protocol'
 import { signalName } from '../environments/process.js'
@@ -29,6 +30,10 @@ interface HostedProcess {
   queued: number
   /** Relâché par le serveur, ou tué faute de serveur : on n'en rend plus rien. */
   released: boolean
+  /** Sa sortie a débordé la file pendant une coupure : la suite n'est plus gardée, sa fin le dit. */
+  truncated: boolean
+  /** L'entrée d'un pseudo-terminal arrive en morceaux d'octets, coupés n'importe où. */
+  input: StringDecoder | null
 }
 
 /** Le temps laissé aux flux d'un processus sorti pour se vider, quand un petit-enfant les tient. */
@@ -82,7 +87,10 @@ export class HostProcesses {
         const hosted = this.live(message.id)
         if (!hosted) return
         const data = Buffer.from(message.data, 'base64')
-        if (hosted.pty) hosted.pty.write(data.toString('utf8'))
+        if (hosted.pty) {
+          const text = (hosted.input ??= new StringDecoder('utf8')).write(data)
+          if (text) hosted.pty.write(text)
+        }
         else hosted.child?.stdin.write(data)
         return
       }
@@ -140,6 +148,8 @@ export class HostProcesses {
       queue: [],
       queued: 0,
       released: false,
+      truncated: false,
+      input: null,
     }
     this.processes.set(message.id, hosted)
     const env = { ...process.env, ...message.env }
@@ -227,12 +237,13 @@ export class HostProcesses {
       this.processes.delete(hosted.id)
       return
     }
+    const error = exit.error ?? (hosted.truncated ? 'Output lost: the runner host was cut from the server and its buffer overflowed.' : undefined)
     this.report(hosted, {
       t: 'process.exit',
       id: hosted.id,
       code: exit.code,
       signal: exit.signal,
-      ...(exit.error ? { error: exit.error.slice(0, 4096) } : {}),
+      ...(error ? { error: error.slice(0, 4096) } : {}),
     })
   }
 
@@ -244,8 +255,14 @@ export class HostProcesses {
       return
     }
     if (report.t !== 'process.exit') {
+      // Une sortie à trous serait pire qu'une sortie coupée : au premier débordement, plus
+      // rien n'est gardé, et sa fin dira qu'elle est incomplète.
+      if (hosted.truncated) return
       const size = report.data.length
-      if (hosted.queued + size > (this.options.bufferBytes ?? 1_048_576)) return
+      if (hosted.queued + size > (this.options.bufferBytes ?? 1_048_576)) {
+        hosted.truncated = true
+        return
+      }
       hosted.queued += size
     }
     hosted.queue.push(report)

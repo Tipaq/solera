@@ -14,6 +14,12 @@ import { AGENTS_MOUNT, type LinuxTarget } from './agents.js'
 const run = promisify(execFile)
 
 /**
+ * Les préparations en cours, par dossier du cache, communes à toutes les instances : deux
+ * environnements qui démarrent ensemble partagent le même téléchargement.
+ */
+const inFlight = new Map<string, Promise<void>>()
+
+/**
  * La version de Node que Solera apporte dans les pods et les conteneurs pour y faire
  * tourner l'hôte de runner : celle du serveur (`Dockerfile`), pour que le bundle y
  * tourne comme chez lui.
@@ -65,7 +71,6 @@ export interface RunnerBundleOptions {
  * pas le bundle qu'un hôte encore vivant exécute.
  */
 export class RunnerBundle {
-  private readonly inFlight = new Map<string, Promise<void>>()
   private bundleKey: string | null = null
 
   constructor(
@@ -125,10 +130,11 @@ export class RunnerBundle {
 
   /** Deux sessions qui demandent la même entrée ensemble partagent son travail. */
   private once(entry: string, work: () => Promise<void>): Promise<void> {
-    let pending = this.inFlight.get(entry)
+    const key = join(this.root, entry)
+    let pending = inFlight.get(key)
     if (!pending) {
-      pending = work().finally(() => this.inFlight.delete(entry))
-      this.inFlight.set(entry, pending)
+      pending = work().finally(() => inFlight.delete(key))
+      inFlight.set(key, pending)
     }
     return pending
   }
@@ -164,7 +170,11 @@ export class RunnerBundle {
     })
   }
 
-  /** Remplit un dossier à côté, puis le renomme en `entry` une fois complet. */
+  /**
+   * Remplit un dossier à côté, puis le renomme en `entry` une fois complet. Une entrée
+   * arrivée entre-temps (un autre serveur, un autre process) est gardée telle quelle : un
+   * hôte l'exécute peut-être déjà, et elle a le même contenu.
+   */
   private async staged(entry: string, fill: (staging: string) => Promise<void>): Promise<void> {
     await mkdir(this.root, { recursive: true })
     const staging = await mkdtemp(join(this.root, '.staging-'))
@@ -172,8 +182,17 @@ export class RunnerBundle {
       await fill(staging)
       const final = join(this.root, entry)
       await mkdir(dirname(final), { recursive: true })
-      await rm(final, { recursive: true, force: true })
-      await rename(staging, final)
+      if (existsSync(final)) {
+        await rm(staging, { recursive: true, force: true })
+        return
+      }
+      try {
+        await rename(staging, final)
+      } catch (err) {
+        // Arrivée entre la vérification et le renommage : la sienne vaut la nôtre.
+        if (!existsSync(final)) throw err
+        await rm(staging, { recursive: true, force: true })
+      }
     } catch (err) {
       await rm(staging, { recursive: true, force: true })
       throw err

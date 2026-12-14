@@ -99,6 +99,23 @@ test('Node et bundle rangés sous la racine montée, vus de /opt/solera/agents, 
   assert.deepEqual(readdirSync(f.root).filter((name) => name.startsWith('.staging-')), [])
 })
 
+test('deux instances sur le même cache : un seul téléchargement, une entrée déjà là est gardée', async (t) => {
+  const f = await fixture(t)
+  const target = { arch: 'x64' as const, musl: false }
+  const [a, b] = await Promise.all([f.bundle().ensureNode(target), f.bundle().ensureNode(target)])
+  assert.equal(a, b)
+  assert.equal(f.requests.filter((url) => url.endsWith('.tar.gz')).length, 1)
+  // Un autre serveur a rangé l'entrée pendant notre préparation : la sienne reste.
+  const marker = join(f.root, 'node', `${RUNNER_NODE_VERSION}-linux-x64`, 'marker')
+  await writeFile(marker, 'vivant')
+  const other = f.bundle() as unknown as { staged(entry: string, fill: (staging: string) => Promise<void>): Promise<void> }
+  await other.staged(`node/${RUNNER_NODE_VERSION}-linux-x64`, async (staging) => {
+    await writeFile(join(staging, 'autre'), 'x')
+  })
+  assert.equal(await readFile(marker, 'utf8'), 'vivant')
+  assert.deepEqual(readdirSync(f.root).filter((name) => name.startsWith('.staging-')), [])
+})
+
 test('musl : le Node d’unofficial-builds, dans son propre dossier', async (t) => {
   const f = await fixture(t)
   const node = await f.bundle().ensureNode({ arch: 'arm64', musl: true })
