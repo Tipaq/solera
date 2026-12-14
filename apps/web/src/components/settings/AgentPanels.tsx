@@ -63,7 +63,7 @@ function Pending() {
 const MASKING_SCOPE: Record<AgentKind, MessageKey> = {
   claude: 'settings.agents.masking.scope.claude',
   codex: 'settings.agents.masking.scope.codex',
-  grok: 'settings.agents.masking.scope.refused',
+  grok: 'settings.agents.masking.scope.grok',
   opencode: 'settings.agents.masking.scope.opencode',
 }
 

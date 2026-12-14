@@ -17,6 +17,13 @@ export interface MaskedCredential {
    * les arguments à ajouter à son lancement, `{url}` remplacé par l'URL de la passerelle.
    */
   baseUrlArgs?: string[]
+  /** Le chemin que le CLI attend au bout de l'URL de sa variable (`/v1` pour Grok). */
+  baseUrlPath?: string
+}
+
+/** L'URL d'API que reçoit la variable du CLI : celle de la passerelle, et son chemin. */
+export function baseUrlValue(entry: MaskedCredential, url: string): string {
+  return `${url}${entry.baseUrlPath ?? ''}`
 }
 
 /** Les arguments qui donnent au CLI l'URL de sa passerelle ; aucun s'il la lit dans sa variable. */
@@ -68,6 +75,30 @@ export const CODEX_SENTINEL_PREFIX = 'sk-proj-'
 export const CODEX_API_KEY_VARIABLE = 'SOLERA_CODEX_API_KEY'
 
 /**
+ * La clé d'API d'un compte Grok à masquer (#679). Grok la lit dans l'`auth.json` de son
+ * home : le home masqué du compte n'y porte que `sentinel`, et la vraie clé passe par une
+ * variable de Solera, que le masquage remplace par la sentinelle et que Grok ignore.
+ * L'URL de la passerelle lui arrive par `GROK_XAI_API_BASE_URL`, qui mène toutes ses
+ * requêtes, catalogue compris, vers elle (sondé sur 1.0.62).
+ */
+export function grokMaskedCredential(sentinel: string): MaskedCredential {
+  return {
+    variable: GROK_API_KEY_VARIABLE,
+    baseUrlVariable: 'GROK_XAI_API_BASE_URL',
+    baseUrlPath: '/v1',
+    upstream: 'https://api.x.ai',
+    sentinelPrefix: GROK_SENTINEL_PREFIX,
+    sentinel,
+  }
+}
+
+/** Le préfixe de la sentinelle de Grok : celui d'une clé d'API de xAI. */
+export const GROK_SENTINEL_PREFIX = 'xai-'
+
+/** La variable où Solera passe la clé d'API d'un compte Grok à masquer. */
+export const GROK_API_KEY_VARIABLE = 'SOLERA_GROK_API_KEY'
+
+/**
  * Les passerelles d'un bac à sable, une par jeton masqué, ouvertes au premier lancement
  * qui le porte et fermées avec lui. Tous les lancements d'une session reçoivent la même
  * sentinelle.
@@ -94,7 +125,7 @@ export class MaskedCredentials {
       if (!credential) continue
       const gateway = await this.gatewayFor(entry, credential)
       env[entry.variable] = gateway.sentinel
-      env[entry.baseUrlVariable] = gateway.url
+      env[entry.baseUrlVariable] = baseUrlValue(entry, gateway.url)
       args.push(...baseUrlArguments(entry, gateway.url))
     }
     return args

@@ -29,6 +29,23 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
  * récente (`bringNewest`).
  */
 
+/** Un fichier JSON qui porte un objet, ou null : absent, illisible ou d'une autre forme. */
+export function readJsonObject(path: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** Écrit `value` en JSON dans `path`, lisible du seul propriétaire, sans fichier à moitié écrit. */
+export function writePrivateJson(path: string, value: unknown): void {
+  const tmp = `${path}.solera-${String(process.pid)}`
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+  renameSync(tmp, path)
+}
+
 /** Ce que l'on recopie du home de l'utilisateur, et comment. */
 export interface Mirrored {
   name: string

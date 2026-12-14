@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isSentinel, newSentinel } from '../environments/confined/egress/gateway.js'
 import { CODEX_SENTINEL_PREFIX } from '../environments/confined/egress/masking.js'
-import { bringNewest, dropLinks, keepConversations, mirrorPersonal, type Mirrored } from '../platform/account-home.js'
+import { bringNewest, dropLinks, keepConversations, mirrorPersonal, readJsonObject, writePrivateJson, type Mirrored } from '../platform/account-home.js'
 
 /**
  * Le `CODEX_HOME` d'un compte de Solera, voir `platform/account-home.ts`.
@@ -38,18 +38,9 @@ const MIRRORED: Mirrored[] = [
   { name: 'skills', kind: 'dir', skip: ['.system'] },
 ]
 
-function readJson(path: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
-
 /** La sentinelle d'un home masqué, par son chemin ; null s'il n'en porte pas une que Solera a tirée. */
 export function maskedSentinelOf(home: string): string | null {
-  const key = readJson(join(home, 'auth.json'))?.OPENAI_API_KEY
+  const key = readJsonObject(join(home, 'auth.json'))?.OPENAI_API_KEY
   return typeof key === 'string' && isSentinel(key, CODEX_SENTINEL_PREFIX) ? key : null
 }
 
@@ -115,7 +106,7 @@ export class CodexAccountHomes {
    * `auth.json` porte aussi une clé échangée.
    */
   apiKey(accountId: string): string | null {
-    const auth = readJson(join(this.path(accountId), 'auth.json'))
+    const auth = readJsonObject(join(this.path(accountId), 'auth.json'))
     if (!auth || auth.auth_mode !== 'apikey') return null
     return typeof auth.OPENAI_API_KEY === 'string' && auth.OPENAI_API_KEY ? auth.OPENAI_API_KEY : null
   }
@@ -139,10 +130,7 @@ export class CodexAccountHomes {
     const known = this.maskedSentinel(accountId)
     if (known) return { home, sentinel: known }
     const sentinel = newSentinel(CODEX_SENTINEL_PREFIX)
-    const auth = join(home, 'auth.json')
-    const tmp = `${auth}.solera-${String(process.pid)}`
-    writeFileSync(tmp, `${JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: sentinel }, null, 2)}\n`, { mode: 0o600 })
-    renameSync(tmp, auth)
+    writePrivateJson(join(home, 'auth.json'), { auth_mode: 'apikey', OPENAI_API_KEY: sentinel })
     return { home, sentinel }
   }
 

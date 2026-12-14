@@ -8,22 +8,24 @@ import { readGrokBilling } from '../agents/grok/billing.js'
 import { GROK_ISOLATION_ENV, grokProbe } from '../agents/grok/launch.js'
 import { agentProcessEnv } from '../agents/process-env.js'
 import type { Process } from '../environments/process.js'
-import { userGrokHome, type GrokAccountHomes } from './homes.js'
+import { writePrivateJson } from '../platform/account-home.js'
+import { apiKeyAuth, userGrokHome, type GrokAccountHomes } from './homes.js'
 import type { GrokAccountStore } from './store.js'
 
 /**
  * Connexion d'un compte Grok supplémentaire, par Grok lancé dans son home.
  *
  * Tout passe par Grok : c'est lui qui mène l'échange avec xAI, écrit `auth.json` dans le
- * home du compte et le rafraîchira ensuite. Solera ne voit ni jeton ni clé après coup.
+ * home du compte et le rafraîchira ensuite. Solera ne garde ni jeton ni clé après coup.
  *
  * Par code d'appareil, `grok login --device-auth` (sondé sur 1.0.62) : sans terminal, il
  * écrit l'URL `https://accounts.x.ai/oauth2/device?user_code=…` et le code, attend la
  * confirmation, puis « ✓ Signed in as <courriel> » et rend 0. Le flux navigateur est
  * écarté pour la même raison que chez Codex : son retour vise le serveur, injoignable.
  *
- * Par clé API, la méthode ACP `xai.api_key` : Grok lit `XAI_API_KEY` et l'enregistre dans
- * l'`auth.json` du home (`store_api_key` dans ses sources).
+ * Par clé API, la méthode ACP `xai.api_key` : Grok lit `XAI_API_KEY` et l'accepte. Ses
+ * sources l'écrivent dans l'`auth.json` du home (`store_api_key`), mais 1.0.62 ne le fait
+ * plus pour une clé reçue par variable : Solera l'y écrit alors sous la même forme.
  *
  * Le code d'appareil connecte aussi Grok lui-même, dans le home des sessions sans compte
  * (`$GROK_HOME`, à défaut `~/.grok`) : `grok login` y est lancé sans `GROK_HOME` imposé.
@@ -167,7 +169,7 @@ export class GrokLoginService {
     return this.status(accountId)
   }
 
-  /** Par clé API : Grok l'écrit dans l'`auth.json` du home, et répond tout de suite. */
+  /** Par clé API : Grok l'accepte, et elle va dans l'`auth.json` du home. */
   async loginWithApiKey(accountId: string, apiKey: string): Promise<void> {
     await this.cancel(accountId)
     const home = this.homes.ensure(accountId)
@@ -178,9 +180,9 @@ export class GrokLoginService {
     } finally {
       client.close()
     }
-    if (!this.homes.connected(accountId)) {
-      throw new Error("Grok a accepté la clé sans l'enregistrer dans le home du compte.")
-    }
+    // Grok 1.0.62 n'écrit pas une clé qu'il a reçue par `XAI_API_KEY` : Solera la range
+    // alors lui-même, sous la forme que Grok écrit et relit (#679).
+    if (!this.homes.connected(accountId)) writePrivateJson(join(home, 'auth.json'), apiKeyAuth(apiKey))
     this.store.setIdentity(accountId, { authMode: 'apiKey', email: null, plan: null })
     this.outcomes.set(accountId, { state: 'done' })
   }
@@ -230,6 +232,7 @@ export class GrokLoginService {
     // de côté avant qu'il disparaisse, pour qu'un fil se reprenne encore sur un autre.
     this.homes.keepConversations(accountId, ownerId)
     await rm(this.homes.path(accountId), { recursive: true, force: true })
+    await rm(this.homes.masked(accountId), { recursive: true, force: true })
   }
 
   async closeAll(): Promise<void> {

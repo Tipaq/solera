@@ -6,7 +6,8 @@ import { gitIdentityEnv } from '../../git/exec.js'
 import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { maskedSentinelOf } from '../../codex-accounts/homes.js'
-import { claudeMaskedCredential, CODEX_API_KEY_VARIABLE, codexMaskedCredential } from './egress/masking.js'
+import { maskedGrokSentinelOf } from '../../grok-accounts/homes.js'
+import { claudeMaskedCredential, CODEX_API_KEY_VARIABLE, codexMaskedCredential, GROK_API_KEY_VARIABLE, grokMaskedCredential } from './egress/masking.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
 import { assertNoRunLaterLink } from './run-later.js'
@@ -72,25 +73,33 @@ function refuse(code: string, agent: AgentKind, message: string): never {
   throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
 }
 
+/** Ce que le masquage demande à chaque CLI à home de compte. */
+const MASKED_ACCOUNTS = {
+  codex: { variable: CODEX_API_KEY_VARIABLE, login: 'ChatGPT', sentinelOf: maskedSentinelOf, credential: codexMaskedCredential },
+  grok: { variable: GROK_API_KEY_VARIABLE, login: 'grok.com', sentinelOf: maskedGrokSentinelOf, credential: grokMaskedCredential },
+}
+
 /**
- * Le jeton masqué d'un compte Codex ou Grok, ou le refus. Codex : une clé d'API, que
+ * Le jeton masqué d'un compte Codex ou Grok, ou le refus : une clé d'API, que
  * `accountEnv` passe avec le home masqué du compte, dont l'`auth.json` ne porte que la
- * sentinelle (#678). Une connexion ChatGPT, qui rafraîchit son jeton, ne se masque pas.
- * Grok : pas encore (#679).
+ * sentinelle (#678, #679). Une connexion ChatGPT ou grok.com, qui rafraîchit son jeton,
+ * ne se masque pas.
  */
 function maskedAccount(agent: 'codex' | 'grok', home: string, accountEnv: Record<string, string>) {
-  if (agent === 'grok') {
-    refuse('credential_masking_unsupported', agent, 'Credential masking is on for {agent}, and its accounts cannot be masked yet: the session is refused rather than run with its token in the clear.')
+  const masked = MASKED_ACCOUNTS[agent]
+  if (!accountEnv[masked.variable]) {
+    throw new EnvironmentUnavailableError(
+      MACHINE_WORKSPACE_ENVIRONMENT,
+      'Credential masking is on for {agent}, and this account signs in with {login}, whose token refreshes and cannot be masked: the session is refused rather than run with its token in the clear.',
+      { code: 'credential_masking_refreshing_account', params: { agent: AGENT_NAMES[agent], login: masked.login } },
+    )
   }
-  if (!accountEnv[CODEX_API_KEY_VARIABLE]) {
-    refuse('credential_masking_refreshing_account', agent, 'Credential masking is on for {agent}, and this account signs in with ChatGPT, whose token refreshes and cannot be masked: the session is refused rather than run with its token in the clear.')
-  }
-  const sentinel = maskedSentinelOf(home)
+  const sentinel = masked.sentinelOf(home)
   if (!sentinel) {
     const detail = `the masked home ${home} holds no sentinel`
     throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, detail, { code: 'credential_masking_failed', params: { detail } })
   }
-  return codexMaskedCredential(sentinel)
+  return masked.credential(sentinel)
 }
 
 /**
@@ -103,12 +112,12 @@ function maskedAccount(agent: 'codex' | 'grok', home: string, accountEnv: Record
  *   les lisent là) ; les consignes et les skills de l'utilisateur sont lisibles.
  * - Codex et Grok : le home du compte, monté en écriture (le CLI y rafraîchit sa
  *   connexion et y écrit ses fils), et lui seul (#139) ; jeton masqué, le home masqué
- *   du compte Codex, sans la vraie clé (#678).
+ *   du compte, sans la vraie clé (#678, #679).
  * - OpenCode : pas encore de compte isolé, donc pas de confinement.
  *
- * Masquage actif (D12, #423) : le jeton de Claude et la clé d'API de Codex passent par
- * une passerelle, et un compte qui ne se masque pas (une connexion ChatGPT, Grok) est
- * refusé, jamais lancé avec son jeton.
+ * Masquage actif (D12, #423) : le jeton de Claude et la clé d'API de Codex et de Grok
+ * passent par une passerelle, et un compte qui ne se masque pas (une connexion ChatGPT
+ * ou grok.com) est refusé, jamais lancé avec son jeton.
  */
 export function sessionScope(input: SessionScopeInput): ConfinementScope {
   const { agent, accountEnv } = input
@@ -147,7 +156,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     }
     // La clé passée par `accountEnv` se masque même si la bascule s'est éteinte depuis :
     // elle n'entre jamais en clair dans le bac à sable.
-    if (input.masking || accountEnv[CODEX_API_KEY_VARIABLE]) masked.push(maskedAccount(agent, home, accountEnv))
+    if (input.masking || accountEnv[MASKED_ACCOUNTS[agent].variable]) masked.push(maskedAccount(agent, home, accountEnv))
     writable.push(home)
   }
   return {

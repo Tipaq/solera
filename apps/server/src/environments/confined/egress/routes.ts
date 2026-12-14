@@ -4,7 +4,7 @@ import type { Duplex } from 'node:stream'
 import type { ExecutionEnvironment } from '@solera/protocol'
 import { EnvironmentUnavailableError } from '../../provider.js'
 import { credentialRelay, injected, refuseUpgradeSocket, type CredentialRelay } from './gateway.js'
-import { baseUrlArguments, type MaskedCredential } from './masking.js'
+import { baseUrlArguments, baseUrlValue, type MaskedCredential } from './masking.js'
 
 /** Le chemin des passerelles sur le port des agents : `<préfixe>/<id>/v1/messages`. */
 export const CREDENTIAL_GATEWAY_PATH = '/api/v1/credential-gateway'
@@ -171,7 +171,7 @@ export class RoutedCredentials {
       const gateway = this.gatewayFor(entry, credential)
       const url = this.reach(gateway.url)
       env[entry.variable] = gateway.sentinel
-      env[entry.baseUrlVariable] = url
+      env[entry.baseUrlVariable] = baseUrlValue(entry, url)
       args.push(...baseUrlArguments(entry, url))
     }
     return args
