@@ -73,7 +73,12 @@ test('lancement : session, modèle par défaut, inventaire MCP, commandes et cor
     edit: 'ask', bash: 'ask',
     external_directory: { '/extra/**': 'allow', '/lib/global/**': 'allow', '/attachments/**': 'allow', '/memory/**': 'allow' },
   })
-  assert.deepEqual(launch.config.mcp, { declared: { type: 'local', command: ['node', 'server.mjs'], environment: { KEY: 'v' }, enabled: true } })
+  // Les serveurs MCP ne passent pas par l'environnement, lisible dans
+  // `/proc/<pid>/environ` (#708) : ils sont envoyés une fois le serveur en écoute.
+  assert.equal(launch.config.mcp, undefined)
+  assert.deepEqual((await f.records()).filter((record) => record.path === '/mcp' && record.method === 'POST').map((record) => record.body), [
+    { name: 'declared', config: { type: 'local', command: ['node', 'server.mjs'], environment: { KEY: 'v' }, enabled: true } },
+  ])
   assert.deepEqual(launch.config.skills, { paths: ['/lib/global/skills'] })
   assert.equal(launch.config.autoupdate, false)
 
@@ -285,6 +290,21 @@ test('reprise : la session existante est rouverte, une session disparue fait éc
   transport.onClose(() => runner.stop())
   await assert.rejects(runner.start(), /Session not found/)
   assert.equal(state.events.length, 0)
+})
+
+test('serveurs MCP : renvoyés après une instance jetée, un refus rapporté sans emporter les autres', async (t) => {
+  const server = (name: string): McpServer => ({ id: name, name, enabled: true, createdAt: 0, updatedAt: 0,
+    transport: { type: 'http', url: 'http://127.0.0.1:1/mcp', headers: { Authorization: 'Bearer jeton' } } })
+  const f = await runnerFixture(t, { resolveMcpServers: () => ({ servers: [server('refused'), server('declared')], failures: [] }) })
+  const posted = async () => (await f.records()).filter((record) => record.path === '/mcp' && record.method === 'POST').map((record) => record.body.name).sort()
+  assert.deepEqual(await posted(), ['declared', 'refused'])
+
+  await until(() => f.count('mcp.updated') > 0)
+  assert.deepEqual(f.events.find((event) => event.type === 'mcp.updated')?.servers?.[0],
+    { name: 'refused', state: 'failed', tools: [], error: 'refus du faux serveur', external: false })
+
+  await f.runner.reloadSkillLibrary()
+  assert.deepEqual(await posted(), ['declared', 'declared', 'refused', 'refused'])
 })
 
 test('bibliothèque de skills : l\'instance est rechargée au repos, le flux rebranché', async (t) => {

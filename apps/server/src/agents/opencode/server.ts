@@ -5,6 +5,7 @@ import type { Config, Event } from '@solera/opencode-bindings'
 import type { EnvironmentProvider } from '../../environments/provider.js'
 import { assertSupportedOpencode } from './version-guard.js'
 import { StderrTail } from '../stderr-tail.js'
+import { errorMessage } from '../../text.js'
 
 /**
  * Un `opencode serve` et le client HTTP qui lui parle.
@@ -40,8 +41,12 @@ export interface OpencodeServerOptions {
   env?: NodeJS.ProcessEnv
   /**
    * Configuration injectée par `OPENCODE_CONFIG_CONTENT`, fusionnée par-dessus celle du
-   * poste. C'est le seul canal par conversation : `POST /mcp` et le reste agissent sur
-   * l'instance entière, et rien n'est écrit dans les fichiers de l'utilisateur.
+   * poste, sans que rien soit écrit dans les fichiers de l'utilisateur. Un serveur par
+   * conversation : ce qui agit sur l'instance entière n'agit que sur elle.
+   *
+   * Sauf `mcp`, qui part par `POST /mcp` une fois le serveur en écoute : ses en-têtes et
+   * son environnement portent des jetons, et l'environnement d'un process se lit dans
+   * `/proc/<pid>/environ` par tout process du même uid (#708).
    */
   config: Config
   /** Événements du flux. Absent, le flux n'est pas ouvert : une sonde n'en a pas besoin. */
@@ -65,6 +70,8 @@ export class OpencodeServer {
   /** Rebranchement demandé par `reloadInstance`, à résoudre au premier événement reçu. */
   private restart: (() => void) | null = null
   private readonly stderrTail = new StderrTail()
+  /** Les serveurs MCP qu'opencode a refusés au dernier envoi, avec la raison. */
+  private mcpRefusals: Array<{ name: string, error: string }> = []
 
   private constructor(
     private readonly child: ChildProcessWithoutNullStreams,
@@ -91,13 +98,14 @@ export class OpencodeServer {
     await assertSupportedOpencode(options.environment, options.binary)
     const password = randomBytes(24).toString('hex')
     const port = await freePort()
+    const { mcp: _mcp, ...launch } = options.config
     const child = options.environment.spawn({
       command: options.binary,
       args: ['serve', '--port', String(port), '--hostname', '127.0.0.1'],
       cwd: options.cwd,
       env: {
         ...(options.env ?? process.env),
-        OPENCODE_CONFIG_CONTENT: JSON.stringify(options.config),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(launch),
         OPENCODE_SERVER_PASSWORD: password,
       },
     })
@@ -128,15 +136,34 @@ export class OpencodeServer {
     child.on('exit', (code) => server.fail(code))
     child.on('error', () => server.fail(null))
 
-    if (options.onEvent) {
-      try {
-        await server.openStream()
-      } catch (err) {
-        server.close()
-        throw err
-      }
+    try {
+      if (options.onEvent) await server.openStream()
+      await server.addMcpServers()
+    } catch (err) {
+      server.close()
+      throw err
     }
     return server
+  }
+
+  /** Les serveurs MCP refusés au dernier envoi, à joindre à l'inventaire de `GET /mcp`. */
+  get refusedMcpServers(): ReadonlyArray<{ name: string, error: string }> {
+    return this.mcpRefusals
+  }
+
+  /**
+   * Envoie les serveurs MCP de la configuration (`POST /mcp`), en parallèle : chaque
+   * envoi attend la connexion, et des serveurs qui pendent ne coûtent ainsi qu'un délai
+   * au lieu d'un par serveur. En mémoire
+   * seulement : opencode n'en écrit rien, et une instance jetée les oublie, d'où le
+   * nouvel envoi après `reloadInstance`. Un refus n'emporte ni les autres ni la session.
+   */
+  private async addMcpServers(): Promise<void> {
+    const entries = Object.entries(this.options.config.mcp ?? {})
+    const results = await Promise.allSettled(entries.map(([name, config]) => this.post('/mcp', { name, config })))
+    if (this.closed) throw new Error('Le serveur opencode est fermé.')
+    this.mcpRefusals = results.flatMap((result, index) =>
+      result.status === 'rejected' ? [{ name: entries[index]![0], error: errorMessage(result.reason) }] : [])
   }
 
   private fail(code: number | null): void {
@@ -216,15 +243,18 @@ export class OpencodeServer {
    * Sondé : le flux ouvert reste branché à l'instance jetée et ne dit plus rien, sans
    * se fermer. Il est donc coupé et rebranché ici, et la main n'est rendue qu'à son
    * premier événement, comme au lancement. À n'appeler qu'au repos : un tour en cours
-   * partirait avec l'instance.
+   * partirait avec l'instance. Les serveurs MCP envoyés à part partent avec elle : ils
+   * sont renvoyés.
    */
   async reloadInstance(): Promise<void> {
     await this.post('/instance/dispose')
-    if (!this.options.onEvent || this.closed) return
-    await new Promise<void>((resolve) => {
-      this.restart = resolve
-      this.connection.abort()
-    })
+    if (this.options.onEvent && !this.closed) {
+      await new Promise<void>((resolve) => {
+        this.restart = resolve
+        this.connection.abort()
+      })
+    }
+    if (!this.closed) await this.addMcpServers()
   }
 
   /** Trames SSE : des lignes `data:` closes par une ligne vide. Le reste est ignoré. */

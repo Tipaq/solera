@@ -67,6 +67,9 @@ const server = createServer((request, response) => {
       streams.clear()
       return json(response, 200, true)
     }
+    if (route === 'POST /mcp' && body.name === 'refused') {
+      return json(response, 400, { name: 'BadRequestError', data: { message: 'refus du faux serveur' } })
+    }
     if (route === 'GET /config') return json(response, 200, {})
     if (route === 'GET /mcp') return json(response, 200, { declared: { status: 'connected' }, stray: { status: 'failed', error: 'boom' } })
     if (route === 'GET /command') {

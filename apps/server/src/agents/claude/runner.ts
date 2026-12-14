@@ -279,11 +279,11 @@ export class ClaudeRunner implements AgentRunner {
           ...library.additionalDirectories,
         ],
         plugins: library.plugins,
-        // Transmis en mémoire, à chaque lancement. Rien n'en est écrit dans
-        // `~/.claude.json` : une conversation reprise dans le CLI natif n'aura donc pas
-        // ces serveurs, ce qui est le prix de ne pas toucher aux fichiers de
-        // l'utilisateur. Relevé par sonde, ce n'est pas déductible de la documentation.
-        mcpServers: this.appliedMcpServers,
+        // Aucun serveur au lancement : le SDK les passerait dans l'argv
+        // (`--mcp-config`), que tout processus du même uid lit dans `ps`, jeton du
+        // serveur intégré compris (#708). Ils partent juste après par le canal de
+        // contrôle, voir plus bas.
+        mcpServers: {},
         strictMcpConfig: config.strictMcp,
         // Nommer sa session ne demande pas d'accord : le geste ne touche qu'un titre que
         // l'utilisateur n'a pas choisi, et le daemon protège le sien. Seul cet outil du
@@ -338,10 +338,43 @@ export class ClaudeRunner implements AgentRunner {
     // Même raison pour les boucles, qui meurent elles aussi avec le process. Le hook
     // les rétablira à la fin du premier tour si le CLI en a restauré à la reprise.
     this.ctx.emit({ type: 'loops.updated', loops: [] })
-    void this.publishMcpStatus()
 
     // Consommé en tâche de fond : le runner survit à la requête HTTP qui l'a créé.
     void this.consume()
+
+    void this.sendLaunchMcpServers(this.session).then(() => this.publishMcpStatus())
+  }
+
+  /**
+   * Les serveurs MCP de la session, par le canal de contrôle (stdin) plutôt que par
+   * l'argv : leurs en-têtes et leur environnement portent des jetons.
+   *
+   * Pas attendu par `start` : le CLI lit stdin dans l'ordre et ne prend le premier
+   * message qu'une fois la requête finie, serveurs connectés et outils listés. Sondé
+   * avec le CLI 2.1.301, y compris avec un serveur lent ; c'était déjà le cas avec
+   * `--mcp-config`. Un serveur qui ne répond pas retient ce premier tour 30 s, comme
+   * avant.
+   *
+   * Transmis en mémoire : rien n'en est écrit dans `~/.claude.json`, une conversation
+   * reprise dans le CLI natif n'aura donc pas ces serveurs, ce qui est le prix de ne pas
+   * toucher aux fichiers de l'utilisateur.
+   *
+   * Un échec n'empêche pas la session : un CLI mort au lancement est rapporté par
+   * `consume`, avec un meilleur diagnostic que ce refus. Les serveurs passent alors en
+   * échec dans l'inventaire.
+   */
+  private async sendLaunchMcpServers(session: Query): Promise<void> {
+    const servers = this.appliedMcpServers
+    if (Object.keys(servers).length === 0) return
+    try {
+      await session.setMcpServers(servers)
+    } catch (err) {
+      const error = errorMessage(err)
+      process.stderr.write(`[claude ${this.conversationId}] serveurs MCP non transmis : ${error}\n`)
+      // Rien n'a été reçu : le prochain `applyConfig` doit les renvoyer.
+      this.appliedMcpServers = {}
+      this.mcpFailures = [...this.mcpFailures, ...failedStatuses(Object.keys(servers).map((name) => ({ name, error })))]
+    }
   }
 
   private async consume(): Promise<void> {

@@ -265,6 +265,11 @@ appeler le MCP au nom d'une autre session. Codex et Grok reçoivent la config pa
 règle (ils ne portent plus que la sentinelle) ; d'ici là, passer la config de Claude par
 un fichier lisible du seul CLI.
 
+Corrigé par #708 sans fichier (un fichier `0600` reste lisible du même uid) : Claude
+reçoit ses serveurs par le canal de contrôle (`setMcpServers`, sur stdin), OpenCode par
+`POST /mcp` une fois en écoute. Ni l'argv ni l'environnement du CLI ne portent plus de
+jeton ; un serveur MCP stdio reçoit toujours ses secrets par son propre environnement.
+
 ## Credential masking (#605)
 
 **Le mécanisme marche ; l'essai bout en bout avec le vrai jeton de Claude reste à faire,
