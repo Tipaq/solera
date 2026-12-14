@@ -234,9 +234,8 @@ export interface CardDto {
   /** La PR de cette branche vers la branche par défaut, une fois ouverte (#187). */
   branchPr: CardBranchPrDto | null
   /**
-   * La session d'affinage de la carte (#184) — la conversation `split` non archivée la
-   * plus récente qui la découpe —, ou `null` tant qu'aucune n'a été lancée. Le détail
-   * (questions, brouillon) se lit par `GET /api/cards/:id/refinement`.
+   * La session de découpage de la carte (#184) — la conversation `split` non archivée la
+   * plus récente qui la découpe —, ou `null` tant qu'aucune n'a été lancée.
    */
   refinement: CardRefinementDto | null
   /** `null` : venue de l'extérieur et pas encore acceptée. Elle ne lance pas de session. */

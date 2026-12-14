@@ -429,9 +429,6 @@ export function registerConversationRoutes(
       if (body.purpose !== 'split') throw badRequest('split_card_without_purpose', 'splitCardId only goes with purpose "split".')
       assertCardInProject(ctx, body.splitCardId, id)
     }
-    if (body.splitMode && body.purpose !== 'split') {
-      throw badRequest('split_mode_without_purpose', 'splitMode only goes with purpose "split".')
-    }
 
     // Les `CLI_DEFAULT` sont remplacés par ce que le CLI annonce, avant d'écrire en
     // base : la conversation garde ensuite une configuration explicite et stable.
@@ -447,7 +444,6 @@ export function registerConversationRoutes(
       cardId: body.cardId,
       purpose: body.purpose,
       splitCardId: body.splitCardId,
-      splitMode: body.splitMode,
       title: body.title,
       environment: body.environment,
       origin: null,
@@ -661,7 +657,6 @@ export function registerConversationRoutes(
       cardId: source.cardId,
       purpose: source.purpose,
       splitCardId: source.splitCardId,
-      splitMode: source.splitMode,
       title: body.title ?? source.title,
       // Le même monde que l'original : la suite poursuit le même travail.
       environment: environmentOf(source),

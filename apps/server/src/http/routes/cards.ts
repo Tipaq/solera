@@ -85,9 +85,12 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     if (rows.length === 0) return []
     const ids = rows.map((row) => row.id)
 
+    // Les sessions de la carte, et celles qui la découpent (#474) : une session de
+    // découpage ne la *traite* pas (`splitCardId`, pas `cardId`), mais c'est sur la carte
+    // qu'on la cherche, parmi ses sessions.
     const attached = ctx.db
       .select({
-        cardId: conversations.cardId,
+        cardId: sql<string | null>`coalesce(${conversations.cardId}, ${conversations.splitCardId})`,
         id: conversations.id,
         title: conversations.title,
         agent: conversations.agent,
@@ -100,7 +103,12 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       })
       .from(conversations)
       .leftJoin(worktrees, eq(worktrees.id, conversations.worktreeId))
-      .where(inArray(conversations.cardId, ids))
+      .where(
+        or(
+          inArray(conversations.cardId, ids),
+          and(isNull(conversations.cardId), eq(conversations.purpose, 'split'), inArray(conversations.splitCardId, ids)),
+        ),
+      )
       .orderBy(conversations.createdAt)
       .all()
 

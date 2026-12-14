@@ -44,7 +44,7 @@ export function LibraryPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === 'savoir' ? (
-          <VaultPage embedded />
+          <VaultPage />
         ) : tab === 'actions' ? (
           <ActionsView scope={{ all: true }} />
         ) : tab === 'artefacts' ? (

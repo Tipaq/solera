@@ -113,25 +113,29 @@ export interface SubtaskMigrationReport {
   attached: number
   /** Cases promues laissées en puce : la carte a disparu, ou vit déjà ailleurs. */
   kept: number
+  /** Cartes terminées ou abandonnées dont les cases restent telles quelles. */
+  skipped: number
 }
 
-/**
- * Les cartes dont les cases migrent. Toutes pour l'instant ; c'est ici qu'un filtre se
- * poserait (les seules cartes ouvertes, par exemple, les cases des fermées restant en
- * liste simple).
- */
-function migrates(card: Pick<CardRow, 'column' | 'description'>): boolean {
+function hasCases(card: Pick<CardRow, 'description'>): boolean {
   return caseLines(card.description.split('\n')).length > 0
+}
+
+/** Les cartes dont les cases migrent : les seules ouvertes (#475). */
+function migrates(card: Pick<CardRow, 'column' | 'description'>): boolean {
+  return !CARD_CLOSED_COLUMNS.includes(card.column) && hasCases(card)
 }
 
 /**
  * Les sous-tâches en cases `- [ ]` deviennent des sous-cartes (#450).
  *
  * Une étape d'une carte est désormais une carte enfant : la case cochée devient une
- * sous-carte terminée, la case vide une sous-carte à faire (abandonnée sous une carte
- * déjà fermée, pour ne pas ramener sur le board un reste que personne n'a fait), et la
- * case déjà promue (`- [ ] #N`) rattache #N à la carte d'où elle venait. Les lignes
- * quittent la description, et la section `## Sous-tâches` avec elles si elle est vide.
+ * sous-carte terminée, la case vide une sous-carte à faire, et la case déjà promue
+ * (`- [ ] #N`) rattache #N à la carte d'où elle venait. Les lignes quittent la
+ * description, et la section `## Sous-tâches` avec elles si elle est vide.
+ *
+ * Seules les cartes ouvertes migrent (#475) : une carte terminée ou abandonnée garde ses
+ * cases telles quelles, sans sous-carte ni note, et le rapport la compte en `skipped`.
  *
  * Une carte promue naissait sœur de son origine (#71) : on ne la rattache que si elle
  * est encore sans parente ou sous celle de son origine. Rangée ailleurs depuis, elle y
@@ -151,10 +155,13 @@ export function migrateSubtasksToCards(db: Db): SubtaskMigrationReport | null {
   const done = db.select().from(appSettings).where(eq(appSettings.key, MARKER)).get()
   if (done) return null
 
-  const report: SubtaskMigrationReport = { cards: 0, created: 0, attached: 0, kept: 0 }
+  const report: SubtaskMigrationReport = { cards: 0, created: 0, attached: 0, kept: 0, skipped: 0 }
   const candidates = db.select({ id: cards.id, column: cards.column, description: cards.description }).from(cards).all()
   for (const candidate of candidates) {
-    if (!migrates(candidate)) continue
+    if (!migrates(candidate)) {
+      if (hasCases(candidate)) report.skipped += 1
+      continue
+    }
     const touched = migrateCard(db, candidate.id)
     if (!touched) continue
     report.cards += 1
@@ -175,10 +182,8 @@ function migrateCard(db: Db, cardId: string): { created: number; attached: numbe
     const card = tx.select().from(cards).where(eq(cards.id, cardId)).get()
     if (!card || !migrates(card)) return null
     const cases = caseLines(card.description.split('\n'))
-    if (cases.length === 0) return null
 
     const now = Date.now()
-    const closed = CARD_CLOSED_COLUMNS.includes(card.column)
     const created: CardRow[] = []
     const attached: number[] = []
     const elsewhere: number[] = []
@@ -205,7 +210,7 @@ function migrateCard(db: Db, cardId: string): { created: number; attached: numbe
       }
       if (!entry.label) continue
 
-      const column: CardColumn = entry.checked ? 'done' : closed ? 'abandoned' : 'todo'
+      const column: CardColumn = entry.checked ? 'done' : 'todo'
       const [highest] = tx.select({ number: max(cards.number) }).from(cards).where(eq(cards.projectId, card.projectId)).all()
       const [last] = tx
         .select({ position: max(cards.position) })

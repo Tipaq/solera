@@ -532,7 +532,7 @@ export const fr: Catalog = {
   'composer.dictate.failed': 'La transcription a échoué.',
   'composer.dictate.unconfigured.title': "La dictée n'est pas configurée",
   'composer.dictate.unconfigured.body':
-    "Cette instance n'a pas encore de fournisseur de transcription. Branche-en un depuis les Paramètres de dictée.",
+    "Cette instance n'a pas encore de fournisseur de transcription. Branche-en un depuis les paramètres de dictée.",
   'composer.dictate.unconfigured.action': 'Ouvrir les Paramètres',
   'composer.dictate.unconfigured.dismiss': 'Compris',
   'composer.dictate.unconfigured.askAdmin':
@@ -954,7 +954,7 @@ export const fr: Catalog = {
   // Dictée
   'stt.section.description': 'Dicter les prompts par une API de transcription au format OpenAI',
   'stt.adminOnly.title': 'Administrateurs uniquement',
-  'stt.adminOnly.description': "Les Paramètres de dictée valent pour tous les comptes de l'instance.",
+  'stt.adminOnly.description': "Les paramètres de dictée valent pour tous les comptes de l'instance.",
   'stt.provider.title': 'Fournisseur',
   'stt.baseUrl.label': "URL de base de l'API",
   'stt.baseUrl.hint':
