@@ -1,0 +1,1 @@
+CREATE INDEX `idx_events_type` ON `events` (`type`,`conversation_id`,`seq`);
