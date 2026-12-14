@@ -93,7 +93,11 @@ async function boot(): Promise<void> {
     logDir: dirname(logFile),
     isAppUrl,
     confirmQuit: decideQuit,
+    beginQuit: () => {
+      leaving = true
+    },
     abandonQuit: () => {
+      leaving = false
       quitDecision = null
     },
     stopServer,

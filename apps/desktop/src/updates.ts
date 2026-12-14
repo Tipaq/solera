@@ -23,7 +23,12 @@ export interface UpdateOptions {
    * l'utilisateur a annulé et la version reste prête.
    */
   confirmQuit(): Promise<boolean>
-  /** L'installation n'est pas partie : la réponse de `confirmQuit` ne vaut plus. */
+  /**
+   * Juste avant l'installeur : les fenêtres doivent se fermer pour de bon, et non se
+   * cacher dans la barre système. L'updater de macOS les ferme avant `before-quit`.
+   */
+  beginQuit(): void
+  /** L'installation n'est pas partie : `beginQuit` et la réponse de `confirmQuit` ne valent plus. */
   abandonQuit(): void
   stopServer(): Promise<void>
   /** Relance le serveur quand l'installation n'a pas pu partir après son arrêt. */
@@ -75,6 +80,7 @@ export function setupUpdates(options: UpdateOptions): void {
     if (process.platform === 'win32') await options.stopServer()
     // Relancée par l'updater, la nouvelle AppImage trouverait l'ancienne encore là, et son
     // verrou d'instance unique : Electron, lui, attend que celle-ci soit sortie.
+    options.beginQuit()
     const installed = updater.install(true, appImage === undefined)
     if (!installed) {
       options.abandonQuit()
