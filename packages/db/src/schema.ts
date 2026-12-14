@@ -1,4 +1,4 @@
-import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, ConfinedServices, EnvironmentWhere, GitForge, InstructionsMode, IssueProvider, IssuePush, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode } from '@solera/protocol'
+import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, ConfinedServices, EngineGuarantees, GitForge, InstructionsMode, IssueProvider, IssuePush, IsolationProfile, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode, Toolchain } from '@solera/protocol'
 import { sql } from 'drizzle-orm'
 import {
   blob,
@@ -90,13 +90,13 @@ export const projects = sqliteTable(
      */
     turnCheckpoints: integer('turn_checkpoints', { mode: 'boolean' }).notNull().default(true),
     /**
-     * L'environnement d'exécution par défaut des sessions du projet (ADR 0001) : où
-     * tourne leur CLI, et confiné ou non. Une session le recopie à sa création et le
-     * garde ensuite ; un terminal ouvert hors session le prend. L'hôte non confiné pour
-     * un projet qui n'a rien réglé, comme avant la notion.
+     * L'environnement d'exécution par défaut des sessions du projet (ADR 0001, D1) : sa
+     * chaîne d'outils et son profil d'isolation. Une session le recopie à sa création et
+     * le garde ensuite ; un terminal ouvert hors session le prend. La machine, `open`,
+     * pour un projet qui n'a rien réglé, comme avant la notion.
      */
-    environmentWhere: text('environment_where').$type<EnvironmentWhere>().notNull().default('host'),
-    environmentConfined: integer('environment_confined', { mode: 'boolean' }).notNull().default(false),
+    toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
+    profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
     /**
      * Les services docker-compose du dev container pour le conteneur d'une session
      * confinée (#145) : ceux du projet, partagés, ou une copie par session.
@@ -108,6 +108,12 @@ export const projects = sqliteTable(
      * (#146) ? Faux : elles prennent l'environnement du projet, comme les autres.
      */
     autonomousConfined: integer('autonomous_confined', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * Les variables d'environnement du serveur qu'une session confinée de ce projet voit
+     * (#403), par leur nom : un `GH_TOKEN`, une clé d'API. Vide par défaut : le nettoyage
+     * d'environnement retire tout le reste.
+     */
+    agentSecrets: text('agent_secrets', { mode: 'json' }).$type<string[]>().notNull().default([]),
     /**
      * La mémoire du pod du projet dans Kubernetes (#310), en octets : tous ses conteneurs
      * ensemble, le dev container et ses services. Null : la limite par défaut du chart.
@@ -1044,13 +1050,22 @@ export const conversations = sqliteTable(
     // la colonne, et une divergence entre les deux listes ne peut plus s'installer.
     agent: text('agent').$type<AgentKind>().notNull(),
     /**
-     * L'environnement d'exécution de la session, figé à sa création : celui du projet
-     * par défaut, ou celui choisi en l'ouvrant. Ne change plus ensuite, parce qu'un
+     * L'environnement d'exécution de la session (D1), figé à sa création : celui du
+     * projet par défaut, ou celui choisi en l'ouvrant. Ne change plus ensuite, parce qu'un
      * historique natif et des processus vivants n'ont pas de sens hors du monde où ils
      * sont nés. Ses terminaux le suivent.
      */
-    environmentWhere: text('environment_where').$type<EnvironmentWhere>().notNull().default('host'),
-    environmentConfined: integer('environment_confined', { mode: 'boolean' }).notNull().default(false),
+    toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
+    profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
+    /**
+     * Le moteur qui l'a lancée la dernière fois (D3) : son id, sa version et ses
+     * garanties, écrits à sa création puis à chaque démarrage. Null avant le premier
+     * passage par le résolveur. Le moteur peut changer d'un démarrage à l'autre (une
+     * mise à jour, un déménagement vers le cluster) ; le profil, lui, reste tenu.
+     */
+    engineId: text('engine_id'),
+    engineVersion: integer('engine_version'),
+    engineGuarantees: text('engine_guarantees', { mode: 'json' }).$type<EngineGuarantees>(),
     /** Identifiant natif du CLI, pour `--resume` ou `thread/resume`. */
     agentSessionId: text('agent_session_id'),
     /**

@@ -69,9 +69,39 @@ Set `image.variant=""` for the plain image, which only has Node, npm and git.
 API (update check), the agent APIs and the browsers' Web Push endpoints. A strict
 NetworkPolicy will break CLI installation.
 
-**Solera does not do TLS.** Terminate it at the ingress. The server runs with
-`trustProxy`, so it trusts `X-Forwarded-*` headers: do not expose the Service
-directly.
+**Solera does not do TLS.** Terminate it at the ingress. Solera trusts the
+`X-Forwarded-*` headers only from known proxies, set by the `trustedProxies`
+value (the `SOLERA_TRUSTED_PROXIES` variable). The chart's default,
+`loopback,10.42.0.0/16`, trusts k3s's pod CIDR, where the ingress controller's
+pods live, so the client's real address reaches the login rate limit. Set your
+cluster's pod CIDR if it differs, or a hop count (`"1"`):
+
+```yaml
+trustedProxies: "loopback,10.244.0.0/16"
+```
+
+Every pod shares that CIDR: one reaching the Service directly could write its own
+`X-Forwarded-For` and dodge the login limit. `networkPolicy.enabled` admits on
+Solera's port only the ingress (`networkPolicy.ingressFrom`, k3s's Traefik by
+default) and, with `environments.enabled`, the pods of `environments.namespace`,
+which reach Solera's MCP server through the Service. It leaves egress alone. Your
+CNI must enforce NetworkPolicies (k3s's does):
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: tailscale
+```
+
+The project and session pods stay able to write that header, since they must reach
+the MCP server on the same port.
+
+If the ingress controller runs with `hostNetwork` behind an external load
+balancer, check that the balancer's address is trusted too, or the login limit
+counts every client as one.
 
 **Back up `<data>/secret.key` along with the database.** That AES-256-GCM key
 encrypts stored secrets and git credentials; losing it makes them unreadable even
@@ -89,6 +119,7 @@ with an intact database. The PVCs the chart creates carry
 | `storage.home.enabled` | `true` | the whole HOME |
 | `storage.home.size` | `2Gi` | 10Gi or more if agents install runtimes with mise |
 | `storage.workspace.enabled` | `true` | your git repositories |
+| `storage.backups.enabled` | `false` | scheduled backups on their own volume; off: in the data volume |
 | `automountServiceAccountToken` | `false` | forced on by `environments.enabled` |
 | `serviceAccount.name` | `""` | the account Solera calls the Kubernetes API with |
 | `environments.enabled` | `false` | dev containers as pods in `environments.namespace` |
@@ -98,6 +129,7 @@ with an intact database. The PVCs the chart creates carry
 | `config` | `""` | contents of `config.toml` |
 | `resources.limits.memory` | `3Gi` | ~110 MB daemon + 400–500 MB per session |
 | `ingress.className` | `""` | the cluster's default IngressClass |
+| `networkPolicy.enabled` | `false` | Solera's port reserved to the ingress and the environment pods |
 
 Behind an ingress, set `publicUrl` in `config`: without it, absolute links are
 derived from the `Host` header.
@@ -158,6 +190,14 @@ the account, ingress to the pods from the operator's namespace, and the tag in t
 `tagOwners` of the tailnet ACL, owned by the operator's tag (`"tag:solera-dev":
 ["tag:k8s-operator"]`), with an ACL rule that opens it to the devices that preview
 (their ports, or `*`). A device outside that rule is refused.
+
+## Backups
+
+Solera backs up its database, the agents' memory and its keys every night at 3:30,
+keeping the last 7 (`[backup]` in `config`). Without `storage.backups`, they land in the
+data volume: enough to undo a mistake, not to survive the loss of the disk. Put
+`storage.backups.storageClass` on another disk. Restoring is described in
+[Backups](../../../docs/backup.md#restore-in-a-kubernetes-pod).
 
 ## Move an existing instance in
 

@@ -1,12 +1,12 @@
 import { Container, Monitor, ShieldCheck } from 'lucide-react'
-import { environmentKey, environmentServiceId, type ExecutionEnvironment } from '@solera/protocol'
+import { environmentKey, environmentServiceId, isConfined, type ExecutionEnvironment } from '@solera/protocol'
 import { Link } from 'react-router-dom'
 import { Select, Tooltip, cx } from '@solera/ui'
 import { useTranslate } from '../lib/i18n'
 
 /**
- * L'environnement d'exécution d'une session : où tournent son CLI et ses terminaux, et
- * s'ils y sont confinés (ADR 0001). Le choisir, et le montrer.
+ * L'environnement d'exécution d'une session : sa chaîne d'outils, et son profil
+ * d'isolation (ADR 0001, D1). Le choisir, et le montrer.
  */
 
 /** La clé de son libellé ; `.hint` ajouté, celle de sa ligne d'aide. */
@@ -15,8 +15,8 @@ export function labelKey(environment: ExecutionEnvironment) {
 }
 
 export function EnvironmentIcon({ environment, size }: { environment: ExecutionEnvironment; size: number }) {
-  if (environment.confined) return <ShieldCheck size={size} />
-  return environment.where === 'host' ? <Monitor size={size} /> : <Container size={size} />
+  if (isConfined(environment)) return <ShieldCheck size={size} />
+  return environment.toolchain === 'machine' ? <Monitor size={size} /> : <Container size={size} />
 }
 
 /**
@@ -75,9 +75,9 @@ export function environmentServicesPath(
   session: { id: string; projectId: string | null },
 ): string | null {
   const id =
-    environment.where === 'devcontainer' && !environment.confined && session.projectId
+    environment.toolchain === 'devcontainer' && !isConfined(environment) && session.projectId
       ? environmentServiceId({ kind: 'devcontainer', projectId: session.projectId })
-      : environment.confined
+      : isConfined(environment)
         ? environmentServiceId({ kind: 'sandbox', conversationId: session.id })
         : null
   if (!id) return null

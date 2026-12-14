@@ -5,16 +5,18 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { HOST_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import { anchorArgs, bwrapBackend, bwrapProbeFailure, probeBwrap } from '../src/environments/confined/bwrap.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
+import { assertNoRunLaterLink } from '../src/environments/confined/run-later.js'
 import { gitMounts } from '../src/environments/confined/git.js'
 import { hostToolchain, installRootOf } from '../src/environments/confined/paths.js'
-import { confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
-import { sessionScope, terminalScope } from '../src/environments/confined/scope.js'
+import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
+import { sessionScope } from '../src/environments/confined/scope.js'
 import { seatbeltPolicy } from '../src/environments/confined/seatbelt.js'
 import { devcontainerConfigOf } from '../src/environments/devcontainer/tools.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
+import { workspaceScope } from './environment-support.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
 
@@ -59,7 +61,10 @@ test('git : un worktree n’écrit que ses objets, ses refs, ses journaux et son
   // Un sous-dossier de dépôt n'en reçoit pas : la portée le refuse.
   await mkdir(join(repo, 'sous'))
   assert.deepEqual(gitMounts(join(repo, 'sous')), { readable: [], writable: [], protected: [] })
-  assert.throws(() => terminalScope(join(repo, 'sous')), (err: unknown) =>
+  const codexHome = await mkdtemp(join(tmpdir(), 'solera-codex-'))
+  t.after(() => rm(codexHome, { recursive: true, force: true }))
+  const scope = { agent: 'codex' as const, workTrees: [], accountEnv: { CODEX_HOME: codexHome }, memoryDir: null, skillRoots: [], prototypesDir: null }
+  assert.throws(() => sessionScope({ ...scope, cwd: join(repo, 'sous') }), (err: unknown) =>
     err instanceof EnvironmentUnavailableError && err.code === 'confinement_subfolder')
 })
 
@@ -74,7 +79,7 @@ test('git : `config.worktree` est créé vide, pour qu’un agent ne puisse pas 
 test('plan : le dossier de travail inscriptible, le dossier commun lisible, ce qui redirige git protégé', async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
   const plan = confinementPlan({
-    scope: { ...terminalScope(worktree), readable: [join(worktree, 'a-l-interieur'), '/absent'] },
+    scope: { ...workspaceScope(worktree), readable: [join(worktree, 'a-l-interieur'), '/absent'] },
     path: '/usr/bin',
     home: homedir(),
     coveredRoots: ['/usr'],
@@ -94,8 +99,8 @@ test('exécutés plus tard : protégés, posés vides quand ils manquent, retir�
   const { worktree } = await repoWithWorktree(t)
   await mkdir(join(worktree, '.vscode'))
   await writeFile(join(worktree, '.vscode', 'tasks.json'), '{}')
-  const first = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
-  const second = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
+  const first = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
+  const second = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
   t.after(() => Promise.all([first.close(), second.close()]))
   const plan = first.planFor('/usr/bin')
   for (const name of RUN_LATER) assert.ok(plan.protected.includes(join(worktree, name)), name)
@@ -118,7 +123,7 @@ test('exécutés plus tard : protégés, posés vides quand ils manquent, retir�
 test('exécutés plus tard : un lien symbolique refusé, l’emplacement d’un serveur mort repris', async (t) => {
   const { worktree } = await repoWithWorktree(t)
   await symlink(join(worktree, 'ailleurs'), join(worktree, '.claude'))
-  assert.throws(() => terminalScope(worktree), (err: unknown) =>
+  assert.throws(() => assertNoRunLaterLink(worktree), (err: unknown) =>
     err instanceof EnvironmentUnavailableError && err.code === 'confinement_run_later_link')
   await rm(join(worktree, '.claude'))
 
@@ -126,7 +131,7 @@ test('exécutés plus tard : un lien symbolique refusé, l’emplacement d’un 
   // `.vscode` vide peut être à l'utilisateur.
   await mkdir(join(worktree, '.mcp.json'))
   await mkdir(join(worktree, '.vscode'))
-  const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
+  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
   const plan = environment.planFor('/usr/bin')
   assert.ok(plan.placeholders.includes(join(worktree, '.mcp.json')))
   assert.ok(!plan.placeholders.includes(join(worktree, '.vscode')))
@@ -139,8 +144,8 @@ test('exécutés plus tard : un lien symbolique refusé, l’emplacement d’un 
 test('hors dépôt : le `.git` vide est tenu par chaque confinement ouvert', async (t) => {
   const loose = await realpath(await mkdtemp(join(tmpdir(), 'solera-loose-')))
   t.after(() => rm(loose, { recursive: true, force: true }))
-  const first = new ConfinedEnvironment(bwrapBackend, terminalScope(loose))
-  const second = new ConfinedEnvironment(bwrapBackend, terminalScope(loose))
+  const first = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
+  const second = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
   t.after(() => Promise.all([first.close(), second.close()]))
   assert.ok(first.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
   assert.ok(second.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
@@ -152,7 +157,7 @@ test('hors dépôt : le `.git` vide est tenu par chaque confinement ouvert', asy
 
   // Celui d'un serveur mort est repris, et part avec le confinement suivant.
   await writeFile(join(loose, '.git'), '')
-  const third = new ConfinedEnvironment(bwrapBackend, terminalScope(loose))
+  const third = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
   assert.ok(third.planFor('/usr/bin').placeholders.includes(join(loose, '.git')))
   await third.close()
   assert.equal(existsSync(join(loose, '.git')), false)
@@ -217,6 +222,18 @@ test("variables : ce que Solera ajoute passe, l'environnement du serveur et ses 
   assert.deepEqual(confinedEnv(undefined, host, {}), { LANG: 'fr_FR.UTF-8', LC_ALL: 'C' })
 })
 
+test('secrets (#403) : vide par défaut, seuls ceux que le projet nomme passent le nettoyage', () => {
+  const host = { PATH: '/usr/bin', HOME: '/home/tim', GH_TOKEN: 'gh', NPM_TOKEN: 'npm', SSH_AUTH_SOCK: '/run/ssh', ANTHROPIC_API_KEY: 'k', SOLERA_X: 's' }
+  assert.deepEqual(agentSecrets([], host), {})
+  // Une variable absente de l'hôte ne passe pas, ni une réservée (elle mène à l'hôte, ou
+  // Solera la pose lui-même), même nommée.
+  const secrets = agentSecrets(['GH_TOKEN', 'ABSENT', 'SSH_AUTH_SOCK', 'HOME', 'PATH', 'ANTHROPIC_API_KEY', 'SOLERA_X'], host)
+  assert.deepEqual(secrets, { GH_TOKEN: 'gh' })
+  // Posés dans la portée, ils traversent `confinedEnv` ; le reste du serveur, non.
+  assert.deepEqual(confinedEnv(host, host, secrets), { GH_TOKEN: 'gh' })
+  assert.deepEqual(confinedEnv(host, host, agentSecrets([], host)), {})
+})
+
 test('bwrap : chaque dossier entre un fichier protégé et sa racine inscriptible est ancré', () => {
   assert.deepEqual(anchorArgs(['/r'], ['/r/.git/worktrees/w/commondir', '/r/.git/hooks']), [
     '--bind', '/r/.git', '/r/.git',
@@ -257,13 +274,21 @@ test('portée de session : un compte est exigé, OpenCode refusé, les transcrip
   const { worktree } = await repoWithWorktree(t)
   const base = { cwd: worktree, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }
   const refusal = (code: string) => (err: unknown) =>
-    err instanceof EnvironmentUnavailableError && err.code === code && err.params?.environment === 'host.confined'
+    err instanceof EnvironmentUnavailableError && err.code === code && err.params?.environment === 'machine.workspace'
   assert.throws(() => sessionScope({ ...base, agent: 'opencode', accountEnv: {} }), refusal('confinement_agent_unsupported'))
   assert.throws(() => sessionScope({ ...base, agent: 'claude', accountEnv: {} }), refusal('confinement_account_required'))
   assert.throws(() => sessionScope({ ...base, agent: 'codex', accountEnv: {} }), refusal('confinement_account_required'))
 
   const codex = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/data/codex-accounts/a' } })
   assert.ok(codex.writable.includes('/data/codex-accounts/a'))
+  // Les secrets du projet (#403) rejoignent les variables de la portée ; l'identité git prime.
+  // Le compte de la session est passé à part, par la requête : un secret du même nom
+  // ne le remplace pas.
+  const withSecrets = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/a', OPENAI_API_KEY: 'compte' }, secrets: { GH_TOKEN: 'gh', GIT_CONFIG_COUNT: 'x', OPENAI_API_KEY: 'serveur' } })
+  assert.equal(withSecrets.env.GH_TOKEN, 'gh')
+  assert.equal(withSecrets.env.GIT_CONFIG_COUNT, '2')
+  assert.equal(withSecrets.env.OPENAI_API_KEY, undefined)
+  assert.equal(codex.env.GH_TOKEN, undefined)
 
   const claudeDir = await mkdtemp(join(tmpdir(), 'solera-claude-config-'))
   t.after(() => rm(claudeDir, { recursive: true, force: true }))
@@ -287,9 +312,9 @@ const bwrapUsable = process.platform === 'linux' && (await probeBwrap()) === nul
 
 test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre, et tout tuer à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
-  const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(worktree))
+  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(worktree))
   t.after(() => environment.close())
-  assert.deepEqual(environment.environment, HOST_CONFINED_ENVIRONMENT)
+  assert.deepEqual(environment.environment, MACHINE_WORKSPACE_ENVIRONMENT)
   const sh = async (script: string) => {
     const result = await environment.exec({ command: 'sh', args: ['-c', script], cwd: worktree, timeoutMs: 20_000 })
     return { ...result, stdout: result.stdout.trim() }
@@ -359,7 +384,7 @@ test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre
 test('bwrap, hors dépôt : pas de `git init` pour l’agent, et le `.git` posé repart à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const loose = await realpath(await mkdtemp(join(homedir(), '.solera-confinement-test-')))
   t.after(() => rm(loose, { recursive: true, force: true }))
-  const environment = new ConfinedEnvironment(bwrapBackend, terminalScope(loose))
+  const environment = new ConfinedEnvironment(bwrapBackend, workspaceScope(loose))
   t.after(() => environment.close())
   const result = await environment.exec({
     command: 'sh',

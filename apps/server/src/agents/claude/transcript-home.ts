@@ -1,7 +1,9 @@
 import { join } from 'node:path'
 import type { ConversationRow } from '@solera/db'
+import { isConfined } from '@solera/protocol'
 import type { Paths } from '../../config.js'
 import { containerPathOf } from '../../environments/devcontainer/paths.js'
+import { environmentOf } from '../../environments/environments.js'
 import { confinesInPods } from '../../environments/kubernetes/spec.js'
 import { hostTranscripts, type TranscriptHome } from './transcript.js'
 
@@ -24,11 +26,12 @@ export function containerClaudeHome(paths: Paths, userId: string): string {
  */
 export function claudeTranscripts(
   paths: Paths,
-  conversation: Pick<ConversationRow, 'environmentWhere' | 'environmentConfined' | 'userId'>,
+  conversation: Pick<ConversationRow, 'toolchain' | 'profile' | 'userId'>,
   env: NodeJS.ProcessEnv = process.env,
 ): TranscriptHome {
-  const inPod = conversation.environmentConfined && confinesInPods(env)[conversation.environmentWhere === 'devcontainer' ? 'devcontainer' : 'host']
-  if (!inPod && (conversation.environmentWhere !== 'devcontainer' || conversation.environmentConfined)) return hostTranscripts()
+  const confined = isConfined(environmentOf(conversation))
+  const inPod = confined && confinesInPods(env)[conversation.toolchain === 'devcontainer' ? 'devcontainer' : 'host']
+  if (!inPod && (conversation.toolchain !== 'devcontainer' || confined)) return hostTranscripts()
   return {
     configDir: containerClaudeHome(paths, conversation.userId),
     cwdInside: (cwd) => containerPathOf(cwd) ?? cwd,

@@ -4,10 +4,9 @@ import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
 import { claudeTranscripts } from '../src/agents/claude/transcript-home.js'
-import { terminalScope } from '../src/environments/confined/scope.js'
 import { AGENTS_MOUNT } from '../src/environments/devcontainer/agents.js'
 import { ephemeralPlan } from '../src/environments/devcontainer/ephemeral.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
@@ -16,6 +15,7 @@ import { confinedMounts } from '../src/environments/kubernetes/confined.js'
 import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { isConfinedPod, PodEnvironments, podSettingsOf, type ContainerStatus, type PodObject } from '../src/environments/kubernetes/pods.js'
 import { podManifest } from '../src/environments/kubernetes/spec.js'
+import { workspaceScope } from './environment-support.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
 
@@ -39,7 +39,7 @@ function volumes() {
 test("le pod confiné monte son worktree, et git en liste blanche, chaque dossier à son chemin et dans son volume", (t) => {
   const v = volumes()
   t.after(v.cleanup)
-  const mounts = confinedMounts(ephemeralPlan(terminalScope(v.tree)), { workspaceDir: v.workspaceDir, dataDir: v.dataDir }, v.agentsRoot)
+  const mounts = confinedMounts(ephemeralPlan(workspaceScope(v.tree)), { workspaceDir: v.workspaceDir, dataDir: v.dataDir }, v.agentsRoot)
   const admin = join(v.repo, '.git', 'worktrees', 'tree')
   const at = (mount: { subPath: string; mountPath: string; readOnly: boolean }) => [mount.subPath, mount.mountPath, mount.readOnly ? 'ro' : 'rw']
   assert.deepEqual(mounts.data.map(at).sort(), [
@@ -70,7 +70,7 @@ test("le pod confiné monte son worktree, et git en liste blanche, chaque dossie
 test("un dossier inscriptible hors des volumes, ou hors de la liste blanche des données, refuse la session ; un lisible est laissé de côté", (t) => {
   const v = volumes()
   t.after(v.cleanup)
-  const plan = ephemeralPlan(terminalScope(v.tree))
+  const plan = ephemeralPlan(workspaceScope(v.tree))
   const refused = (writable: string) =>
     assert.throws(
       () => confinedMounts({ ...plan, writable: [...plan.writable, writable] }, { workspaceDir: v.workspaceDir, dataDir: v.dataDir }, v.agentsRoot),
@@ -126,8 +126,8 @@ test("l'hôte confiné ne passe par un pod que si Solera connaît son image, et 
   assert.equal(podSettingsOf(cluster, { port: 7517 })?.hostImage, null)
   assert.equal(podSettingsOf({ ...cluster, SOLERA_ENVS_HOST_IMAGE: 'ghcr.io/tipaq/solera:1' }, { port: 7517 })?.hostImage, 'ghcr.io/tipaq/solera:1')
   const paths = { data: '/data', containerHomes: '/data/container-homes' } as Paths
-  const confinedHost = { environmentWhere: 'host', environmentConfined: true, userId: 'u1' } as const
-  const confinedContainer = { environmentWhere: 'devcontainer', environmentConfined: true, userId: 'u1' } as const
+  const confinedHost = { toolchain: 'machine', profile: 'workspace', userId: 'u1' } as const
+  const confinedContainer = { toolchain: 'devcontainer', profile: 'workspace', userId: 'u1' } as const
   assert.equal(claudeTranscripts(paths, confinedHost, cluster).configDir.startsWith('/data/'), false)
   assert.equal(claudeTranscripts(paths, confinedHost, { ...cluster, SOLERA_ENVS_HOST_IMAGE: 'x' }).configDir, '/data/container-homes/u1/claude')
   assert.equal(claudeTranscripts(paths, confinedContainer, cluster).configDir, '/data/container-homes/u1/claude')
@@ -169,8 +169,8 @@ function fakeExec(answer: (command: string[], stdin: string) => { stdout?: strin
 test("une variable qui mène à l'hôte ne passe pas dans un pod confiné, même posée par Solera", async () => {
   const { exec, calls } = fakeExec(() => ({ code: 0 }))
   const pod: RunningPod = { name: 'p', namespace: 'solera-envs', workspace: '/w', loginShell: '/bin/sh', env: {}, agents: new Map(), soleraUrl: 'http://solera.solera.svc:7517' }
-  const environment = new PodEnvironment(pod, { exec } as unknown as KubeApi, {}, DEVCONTAINER_CONFINED_ENVIRONMENT)
-  assert.deepEqual(environment.environment, DEVCONTAINER_CONFINED_ENVIRONMENT)
+  const environment = new PodEnvironment(pod, { exec } as unknown as KubeApi, {}, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
+  assert.deepEqual(environment.environment, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   await environment.exec({ command: 'true', args: [], env: { CLAUDE_CONFIG_DIR: '/home/node/.claude', SSH_AUTH_SOCK: '/s', TOKEN: 't' }, timeoutMs: 5_000 })
   assert.match(calls[0]!.stdin, /TOKEN='t'/)
   assert.doesNotMatch(calls[0]!.stdin, /CLAUDE_CONFIG_DIR|SSH_AUTH_SOCK/)
@@ -209,7 +209,7 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
     },
   } as unknown as KubeApi
   const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_HOST_IMAGE: 'solera:1' }, { port: 7517 })!
-  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths)
+  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths, () => [])
   return { pods, created, deleted, calls }
 }
 
@@ -217,13 +217,13 @@ test("le pod d'un terminal confiné démarre, voit ses montages, et disparaît �
   const v = volumes()
   t.after(v.cleanup)
   const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
-  const provider = cluster.pods.hostConfined(null, terminalScope(v.tree))
+  const provider = cluster.pods.hostConfined(null, workspaceScope(v.tree))
   await provider.open()
   const [manifest] = cluster.created as { metadata: { name: string; labels: Record<string, string> }; spec: { containers: { image: string }[] } }[]
   assert.equal(manifest!.spec.containers[0]!.image, 'solera:1')
   assert.ok(manifest!.metadata.labels['solera.dev/confined'])
   assert.equal(provider.podName, manifest!.metadata.name)
-  assert.deepEqual(provider.environment, HOST_CONFINED_ENVIRONMENT)
+  assert.deepEqual(provider.environment, MACHINE_WORKSPACE_ENVIRONMENT)
   // Un terminal n'apporte aucun CLI : rien à sonder ni à télécharger.
   assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('uname -m')))
   await provider.close()
@@ -235,7 +235,7 @@ test("un montage qui n'est pas le dossier que Solera a vérifié supprime le pod
   t.after(v.cleanup)
   // Le worktree a été remplacé par un lien vers la racine du volume entre la vérification et le montage.
   const cluster = fakeCluster(v, (path) => String(lstatSync(path === v.tree ? v.dataDir : path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
-  const provider = cluster.pods.hostConfined(null, terminalScope(v.tree))
+  const provider = cluster.pods.hostConfined(null, workspaceScope(v.tree))
   await assert.rejects(provider.open(), (err: unknown) => err instanceof ContainerRefusal && err.code === 'devcontainer_unconfined')
   assert.equal(cluster.deleted.length, 1)
   assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('getent passwd')), 'rien ne doit tourner après la vérification')
@@ -274,7 +274,7 @@ test("une session confinée en copie a ses propres services dans son pod : des v
   const project = { id: 'p1', workspacePath: v.repo, confinedServices: 'copy' as const }
   await cluster.pods.prepare(project, { cwd: v.tree }, true)
   const lines: string[] = []
-  const provider = cluster.pods.ephemeral(project, terminalScope(v.tree))
+  const provider = cluster.pods.ephemeral(project, workspaceScope(v.tree))
   await provider.open((line) => lines.push(line))
   const [manifest] = cluster.created as ConfinedManifest[]
   const { spec } = manifest!
@@ -310,7 +310,7 @@ test("une session confinée sur les services partagés du projet prend sa copie 
   for (const project of [{ id: 'p1', workspacePath: v.repo }, { id: 'p1', workspacePath: v.repo, confinedServices: 'shared' as const }]) {
     await cluster.pods.prepare(project, { cwd: v.tree }, true)
     const lines: string[] = []
-    const provider = cluster.pods.ephemeral(project, terminalScope(v.tree))
+    const provider = cluster.pods.ephemeral(project, workspaceScope(v.tree))
     await provider.open((line) => lines.push(line))
     assert.ok(lines.some((line) => line.includes('shared docker-compose services cannot be reached from a confined pod')))
     await provider.close()
@@ -329,7 +329,7 @@ test("sans docker-compose, le réglage des services ne change rien au pod confin
   mkdirSync(join(v.repo, '.devcontainer'))
   writeFileSync(join(v.repo, '.devcontainer', 'devcontainer.json'), JSON.stringify({ image: 'node:22' }))
   const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
-  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, terminalScope(v.tree))
+  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, workspaceScope(v.tree))
   await provider.open()
   const [manifest] = cluster.created as ConfinedManifest[]
   assert.deepEqual(manifest!.spec.containers.map((container) => container.name), ['dev'])
@@ -346,7 +346,7 @@ test("un service de la copie qui sort au démarrage refuse la session et supprim
     { name: 'svc-db', state: { terminated: { exitCode: 1, reason: 'Error' } } },
     { name: 'svc-cache', state: { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } } },
   ])
-  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo, confinedServices: 'copy' }, terminalScope(v.tree))
+  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo, confinedServices: 'copy' }, workspaceScope(v.tree))
   await assert.rejects(
     provider.open(),
     (err: unknown) => err instanceof ContainerRefusal && err.message.includes('the docker-compose service db: exited with code 1 (Error)'),

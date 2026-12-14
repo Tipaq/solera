@@ -8,10 +8,11 @@ import {
   createProjectBodySchema,
   MAX_PROJECT_IMAGE_BYTES,
   EMPTY_CONFIG_LAYER,
+  isConfined,
   layerWithFullConfig,
   DEVCONTAINER_ENVIRONMENT,
-  HOST_CONFINED_ENVIRONMENT,
-  HOST_ENVIRONMENT,
+  MACHINE_WORKSPACE_ENVIRONMENT,
+  MACHINE_ENVIRONMENT,
   patchConfigLayer,
   sameEnvironment,
   resolveAgentConfig,
@@ -56,7 +57,7 @@ import { SkillLibrary } from '../../skill-library/store.js'
 import { assertFreeDestination, assertUsableWorkspace, createProject, insertProject } from '../../projects/create.js'
 import { assertDesignSystemDir } from '../../design-system/path.js'
 import { Environments, environmentColumns, environmentOf } from '../../environments/environments.js'
-import { hasNativeConfinement } from '../../environments/confined/native.js'
+import { isReservedVariable } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
 import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
@@ -329,6 +330,17 @@ export function registerProjectRoutes(
       }
       patch.autonomousConfined = body.autonomousConfined
     }
+    if (body.agentSecrets !== undefined) {
+      // Les variables du serveur sont les secrets de l'instance : seul un admin choisit
+      // celles qu'un agent voit.
+      if (!user.isAdmin) throw forbidden('agent_secrets_admin_only', 'Only an administrator can choose the secrets agents see.')
+      const reserved = body.agentSecrets.find(isReservedVariable)
+      if (reserved) {
+        throw new HttpError(400, 'agent_secret_reserved', '{name} is set by Solera or leads to the host: it cannot be shared with agents.', { name: reserved })
+      }
+      // Vaut au prochain lancement du CLI : un runner déjà lancé garde son environnement.
+      patch.agentSecrets = [...new Set(body.agentSecrets)].sort()
+    }
     if (body.podMemoryLimit !== undefined) {
       const pods = environments.pods
       if (!pods) throw new HttpError(409, 'pod_memory_outside_cluster', 'This server does not run in Kubernetes: a project has no pod memory to set.')
@@ -359,13 +371,14 @@ export function registerProjectRoutes(
     const project = await loadVisibleProject(id, user.id)
     const current = environmentOf(project)
     const suggested =
-      sameEnvironment(current, HOST_ENVIRONMENT) && environments.hasDevcontainer(id) ? DEVCONTAINER_ENVIRONMENT : null
+      sameEnvironment(current, MACHINE_ENVIRONMENT) && environments.hasDevcontainer(id) ? DEVCONTAINER_ENVIRONMENT : null
     const pods = environments.pods
     return {
       default: current,
       choices: environments.choices(id),
       suggested,
       autonomousConfined: project.autonomousConfined,
+      agentSecrets: project.agentSecrets,
       podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
     }
   })
@@ -423,8 +436,10 @@ export function registerProjectRoutes(
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
     }
     await managed.remove(id)
-    if (project.environmentWhere === 'devcontainer' && !devcontainerConfigOf(project.workspacePath)) {
-      const host = project.environmentConfined && hasNativeConfinement() ? HOST_CONFINED_ENVIRONMENT : HOST_ENVIRONMENT
+    if (project.toolchain === 'devcontainer' && !devcontainerConfigOf(project.workspacePath)) {
+      // Le réglage du projet revient à la machine, confinée s'il l'était et si ce serveur sait la confiner.
+      const confinable = environments.choices(id).some((choice) => sameEnvironment(choice, MACHINE_WORKSPACE_ENVIRONMENT))
+      const host = isConfined(environmentOf(project)) && confinable ? MACHINE_WORKSPACE_ENVIRONMENT : MACHINE_ENVIRONMENT
       await ctx.db.update(projects).set(environmentColumns(host)).where(eq(projects.id, id))
     }
     return { ok: true }

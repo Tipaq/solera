@@ -1,9 +1,10 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn as spawnProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer, type AddressInfo } from 'node:net'
 import { posix, win32 } from 'node:path'
-import { spawn as spawnPty, type IPty } from 'node-pty'
-import type { ExecutionEnvironment } from '@solera/protocol'
+import { spawn as spawnPty } from 'node-pty'
+import { DEVCONTAINER_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { childProcess, ptyProcess, type Process, type PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import { reapScript } from '../reap.js'
 import { containerPathOf, hostPathOf } from './paths.js'
@@ -80,7 +81,7 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'pwsh', 'pow
  * n'arrête jamais le conteneur de lui-même.
  */
 export class DevcontainerEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = { where: 'devcontainer', confined: false }
+  readonly environment: ExecutionEnvironment = DEVCONTAINER_ENVIRONMENT
 
   constructor(
     private readonly container: RunningContainer,
@@ -94,7 +95,7 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
     return this.container.id
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     const { args, env, pidFile } = this.dockerExec(request, false)
     const child = spawnProcess(this.docker, args, {
       env,
@@ -104,10 +105,10 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
     })
     // Tuer le client `docker exec` ne tue pas ce qu'il a lancé dans le conteneur.
     child.once('exit', () => this.reap(pidFile, this.command(request.command)))
-    return child
+    return childProcess(child)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     const { args, env, pidFile } = this.dockerExec(request, true)
     const pty = spawnPty(this.docker, args, {
       name: request.name,
@@ -116,13 +117,7 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
       env: env as Record<string, string>,
     })
     pty.onExit(() => this.reap(pidFile, this.command(request.command)))
-    const signal = request.signal
-    if (signal) {
-      const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
-    }
-    return pty
+    return ptyProcess(pty, request.signal)
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {

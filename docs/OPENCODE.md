@@ -49,6 +49,14 @@ configuration. Solera les injecte par `OPENCODE_CONFIG_CONTENT`, fusionné par-d
 l'`opencode.json` du poste sans y écrire. En changer relance donc le serveur de la
 conversation, qui reprend sa session (elles vivent dans la base d'opencode).
 
+Sauf les serveurs MCP : leurs en-têtes et leur environnement portent des jetons, et
+l'environnement d'un process se lit dans `/proc/<pid>/environ` par tout process du même
+uid (#708). `OpencodeServer` les envoie un par un par `POST /mcp` une fois le serveur en
+écoute, en mémoire seulement. `POST /instance/dispose` les oublie : ils sont renvoyés
+après chaque rechargement. Un serveur refusé passe en `failed` dans l'inventaire, avec
+la raison, sans emporter les autres ni la session. Changer de serveurs relance toujours
+le serveur de la conversation.
+
 Modèle (`fournisseur/modèle`), variante et agent primaire partent avec chaque message et
 se changent à chaud.
 
@@ -56,7 +64,7 @@ se changent à chaud.
 |---|---|
 | Modifications, commandes, accès web | `permission.edit`, `.bash`, `.webfetch` : `ask`, `allow`, `deny`, ou rien (la règle du poste) |
 | Dossiers ouverts à l'agent (`extraDirectories` : réglages, worktrees, prototypes, mémoire, pièces jointes) et skills | `permission.external_directory`, un motif `dossier/**` en `allow` chacun |
-| Serveurs MCP du registre, serveur de Solera | `mcp.<nom>`, `local` ou `remote` ; `timeout: 180000` pour le serveur de Solera (voir plus bas) |
+| Serveurs MCP du registre, serveur de Solera | `POST /mcp` après le lancement (pas `OPENCODE_CONFIG_CONTENT`), `local` ou `remote` ; `timeout: 180000` pour le serveur de Solera (voir plus bas) |
 | Bibliothèque de skills | `skills.paths` ; ils apparaissent parmi les commandes en `/` |
 | Consignes tenues dans SOLERA.md | `system` de chaque message ; `OPENCODE_DISABLE_PROJECT_CONFIG=1` masque `AGENTS.md` et `CLAUDE.md` du dépôt |
 

@@ -1,7 +1,7 @@
 import { ArrowUp, Sparkles, Check, ChevronDown, FolderTree, GitBranch, IdCard, Plus } from 'lucide-react'
 import { useCallback, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { cardBranchName, environmentKey, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type ProjectDto } from '@solera/protocol'
+import { cardBranchName, environmentKey, isConfined, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type ProjectDto } from '@solera/protocol'
 import { IconButton, Menu, MenuItem, cx } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../AgentIcon'
 import { ModelControl } from '../chat/ModelControl'
@@ -91,7 +91,8 @@ export function SessionLauncher({
   const knownTarget = typeof target === 'function' ? null : target
   const [worktreeId, setWorktreeId] = useState<string | null>(knownTarget?.worktreeId ?? null)
 
-  const confined = (environment ?? environments?.default)?.confined ?? false
+  const current = environment ?? environments?.default
+  const confined = current ? isConfined(current) : false
   const defaults = useMemo(() => {
     const inherited = withSoleraAccount(inheritedConfigFor(agent, userSettings, project), readyAccounts[agent], lastUsedAccount(conversations, agent))
     return confined ? unattendedConfig(inherited) : inherited

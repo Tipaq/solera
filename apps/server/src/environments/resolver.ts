@@ -1,0 +1,40 @@
+import { confinementRefusal, ENGINES, satisfies, type Engine, type PlatformFacts, type Refusal, type ResolveRequest } from './engines.js'
+
+export type Resolution = { engine: Engine } | { refusal: Refusal }
+
+/**
+ * Le moteur d'une session (D2) : le premier, dans l'ordre de préférence, qui tient son
+ * profil sur sa chaîne d'outils et qui peut la lancer ici. Sinon un refus qui dit
+ * pourquoi : jamais un moteur plus faible à la place.
+ */
+export function resolve(request: ResolveRequest, platform: PlatformFacts, engines: readonly Engine[] = ENGINES): Resolution {
+  const keeping = engines.filter((engine) => engine.toolchain === request.toolchain && satisfies(engine.guarantees, request.profile))
+  if (keeping.length === 0) {
+    return {
+      refusal: {
+        code: 'profile_unavailable',
+        message: `No engine of this server guarantees the ${request.profile} profile on the ${request.toolchain} toolchain yet.`,
+        params: { profile: request.profile },
+      },
+    }
+  }
+  const here = keeping.filter((engine) => request.modules.has(engine.module) && engine.runsOn(platform))
+  if (here.length === 0) return { refusal: platformRefusal(request) }
+  let first: Refusal | null = null
+  for (const engine of here) {
+    const refusal = engine.refuse(request, platform)
+    if (refusal === null) return { engine }
+    first ??= refusal
+  }
+  return { refusal: first! }
+}
+
+function platformRefusal(request: ResolveRequest): Refusal {
+  if (request.toolchain === 'machine' && request.profile !== 'open') {
+    return confinementRefusal({ code: 'confinement_platform' })
+  }
+  return {
+    code: 'environment_unavailable',
+    message: `The ${request.toolchain}.${request.profile} environment is not available on this server.`,
+  }
+}

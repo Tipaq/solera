@@ -32,7 +32,7 @@ import { devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
 
 /** Ce qu'un lancement attend du conteneur. */
 export interface ContainerNeed {
-  /** L'agent d'une session : son CLI Linux, à la version de l'hôte. Absent pour un terminal. */
+  /** L'agent d'une session : son CLI Linux, à la version de l'hôte. Absent pour un terminal, qui n'est jamais confiné (D11). */
   agent?: { kind: AgentKind; binary: string; version: string }
   /** Le dossier où le lancement travaille, sur l'hôte. */
   cwd: string
@@ -40,6 +40,19 @@ export interface ContainerNeed {
   onLog?: (line: string) => void
   /** L'utilisateur de la session : un pod d'environnement monte son home de CLI (ADR 0002). */
   userId?: string
+  /** Le `CODEX_HOME` ou `GROK_HOME` de la session, sur l'hôte : le dev container doit le monter. */
+  accountHome?: string
+}
+
+/**
+ * Ce qu'un dev container montre des comptes du serveur : les utilisateurs de ses sessions
+ * et les homes de leurs comptes Codex et Grok. Rien des autres utilisateurs (#705).
+ */
+export interface ContainerAccounts {
+  /** Les utilisateurs des sessions non archivées et non confinées du projet dans son dev container. */
+  usersOf(projectId: string): string[]
+  /** Les homes des comptes Codex et Grok d'un utilisateur, sur l'hôte. */
+  accountHomesOf(userId: string): string[]
 }
 
 interface Project {
@@ -71,9 +84,12 @@ export class Devcontainers implements ProjectContainers {
   private swept: Promise<void> | null = null
   private lazy: { tools: DevcontainerTools; agents: ContainerAgents } | null = null
   private managedStore: ManagedDevcontainers | null = null
+  /** Ce que le conteneur de chaque projet monte, chemins vus de l'intérieur. */
+  private readonly mountTargets = new Map<string, Set<string>>()
 
   constructor(
     private readonly paths: Paths,
+    private readonly accounts: ContainerAccounts,
     /**
      * Où le serveur écoute : un conteneur ne joint la boucle locale de l'hôte que par
      * Docker Desktop, qui la relaie derrière `host.docker.internal`.
@@ -139,13 +155,20 @@ export class Devcontainers implements ProjectContainers {
         `${project.workspacePath} has no .devcontainer/devcontainer.json, and Solera keeps none for it: create one from the project settings to run it in a dev container.`,
       )
     }
-    const container = await this.ensureRunning(project, need.onLog ?? (() => undefined))
+    const container = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
     // Une session confinée ne prend que l'image du conteneur du projet : peu importe qui l'a démarré.
     if (!confined && (need.agent || need.cwd !== project.workspacePath)) {
       if (!container.solerasMounts) {
         throw new ContainerRefusal(
           'devcontainer_foreign',
           `The dev container ${container.id.slice(0, 12)} was started outside Solera (by VS Code, for instance), without the mounts Solera needs for agent sessions and worktrees. Remove it (\`docker rm -f ${container.id.slice(0, 12)}\`) and Solera will recreate it with them; VS Code will attach to that one.`,
+        )
+      }
+      const needed = [...(need.userId ? [join(this.paths.containerHomes, need.userId)] : []), ...(need.accountHome ? [need.accountHome] : [])]
+      if (unmounted(this.mountTargets.get(project.id) ?? new Set(), needed).length > 0) {
+        throw new ContainerRefusal(
+          'devcontainer_failed',
+          'The dev container of this project was started before your first session in it, or before you added this account, and does not mount its folder: rebuild it from Services.',
         )
       }
     }
@@ -211,7 +234,7 @@ export class Devcontainers implements ProjectContainers {
   }
 
   /**
-   * Le conteneur d'une session ou d'un terminal confiné (#145), à démarrer par son
+   * Le conteneur d'une session confinée (#145), à démarrer par son
    * `open` : sur l'image du conteneur du projet, que `prepare(…, true)` a démarré.
    */
   ephemeral(project: ContainerProject, scope: ConfinementScope): EphemeralContainer {
@@ -236,19 +259,24 @@ export class Devcontainers implements ProjectContainers {
     return new DevcontainerEnvironment(container, this.tools.docker())
   }
 
-  private ensureRunning(project: Project, onLog: (line: string) => void): Promise<RunningContainer> {
+  private ensureRunning(project: Project, onLog: (line: string) => void, userId?: string): Promise<RunningContainer> {
     return this.startups.ensure(
       project.id,
       async (known) => (await this.tools.inspect(known.id))?.running ?? false,
-      () => this.start(project, onLog),
+      () => this.start(project, onLog, false, userId),
     )
   }
 
-  private start(project: Project, onLog: (line: string) => void, rebuild = false): Promise<RunningContainer> {
-    return this.startups.journaled(project.id, onLog, (log) => this.startContainer(project, log, rebuild))
+  private start(project: Project, onLog: (line: string) => void, rebuild = false, userId?: string): Promise<RunningContainer> {
+    return this.startups.journaled(project.id, onLog, (log) => this.startContainer(project, log, rebuild, userId))
   }
 
-  private async startContainer(project: Project, onLog: (line: string) => void, rebuild: boolean): Promise<RunningContainer> {
+  private async startContainer(
+    project: Project,
+    onLog: (line: string) => void,
+    rebuild: boolean,
+    userId: string | undefined,
+  ): Promise<RunningContainer> {
     try {
       this.tools.docker()
       await this.tools.assertDockerRunning()
@@ -267,9 +295,11 @@ export class Devcontainers implements ProjectContainers {
       const configPath = config?.managed ? config.path : undefined
       const { workspaceFolder, configuration } = await this.tools.readConfiguration(project.workspacePath, configPath)
       this.configurations.set(project.id, { configuration, path: config?.path ?? null })
-      const mounts = await this.mounts(project, workspaceFolder)
+      const mounts = await this.mounts(project, workspaceFolder, userId)
       const up = await this.tools.up(project.workspacePath, mounts, onLog, rebuild, configPath)
       const info = await this.tools.inspect(up.containerId)
+      // Ceux du conteneur, pas ceux demandés : `up` réutilise tel quel un conteneur déjà créé.
+      this.mountTargets.set(project.id, new Set(info?.mountTargets ?? []))
       const container: RunningContainer = {
         id: up.containerId,
         user: up.remoteUser,
@@ -363,9 +393,10 @@ export class Devcontainers implements ProjectContainers {
   /**
    * Ce que Solera monte dans un conteneur qu'il crée, chacun au chemin que
    * `containerPathOf` lui donne : le même que sur l'hôte, `/mnt/c/…` sous Windows natif.
-   * Non confiné : l'agent n'y voit rien qu'une session sur l'hôte ne lise déjà.
+   * Non confiné : l'agent n'y voit rien qu'une session sur l'hôte ne lise déjà, sauf les
+   * comptes des autres utilisateurs du serveur, qui n'y sont pas (#705).
    */
-  private async mounts(project: Project, workspaceFolder: string | null): Promise<Mount[]> {
+  private async mounts(project: Project, workspaceFolder: string | null, userId: string | undefined): Promise<Mount[]> {
     const same = [
       project.workspacePath,
       join(this.paths.worktrees, project.id),
@@ -373,9 +404,7 @@ export class Devcontainers implements ProjectContainers {
       this.paths.memory,
       this.paths.skillLibrary,
       this.paths.prototypes,
-      this.paths.codexAccounts,
-      this.paths.grokAccounts,
-      this.paths.containerHomes,
+      ...accountDirs(this.paths, this.accounts, project.id, userId),
     ]
     for (const dir of [...same, this.agents.root]) await mkdir(dir, { recursive: true })
     const mounts: Mount[] = [{ source: this.agents.root, target: AGENTS_MOUNT }]
@@ -666,4 +695,26 @@ export function parseEnv(output: string): Record<string, string> {
     if (match && !PROBE_ONLY.has(match[1]!)) env[match[1]!] = match[2]!
   }
   return env
+}
+
+/**
+ * Les dossiers de comptes qu'un dev container monte : le home de CLI de chacun des
+ * utilisateurs de ses sessions et de celui qui le démarre, et les homes de leurs comptes
+ * Codex et Grok. Pas ceux des autres utilisateurs du serveur (#705).
+ */
+export function accountDirs(
+  paths: Pick<Paths, 'containerHomes'>,
+  accounts: ContainerAccounts,
+  projectId: string,
+  userId: string | undefined,
+): string[] {
+  const users = [...new Set([...accounts.usersOf(projectId), ...(userId ? [userId] : [])])].filter((name) =>
+    /^[A-Za-z0-9_-]+$/.test(name),
+  )
+  return [...new Set(users.flatMap((user) => [join(paths.containerHomes, user), ...accounts.accountHomesOf(user)]))]
+}
+
+/** Ceux de `dirs`, sur l'hôte, que le conteneur ne monte pas parmi `targets`. */
+export function unmounted(targets: Set<string>, dirs: string[]): string[] {
+  return dirs.filter((dir) => !targets.has(containerPathOf(dir) ?? dir))
 }

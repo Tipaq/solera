@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT, HOST_ENVIRONMENT, type ProjectDevcontainerDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT, MACHINE_ENVIRONMENT, type ProjectDevcontainerDto } from '@solera/protocol'
 import type { AttachmentStore } from '../src/attachments/store.js'
 import type { CloneJobs } from '../src/clone-jobs.js'
 import { dataPaths, type Config, type Paths } from '../src/config.js'
@@ -18,7 +18,15 @@ import { registerErrorHandler } from '../src/http/errors.js'
 import { registerProjectRoutes } from '../src/http/routes/projects.js'
 import type { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { AGENTS_MOUNT, ContainerAgents, linuxPackage } from '../src/environments/devcontainer/agents.js'
-import { Devcontainers, parseEnv, targetArch, unreachableAdvice } from '../src/environments/devcontainer/containers.js'
+import {
+  accountDirs,
+  Devcontainers,
+  parseEnv,
+  targetArch,
+  unmounted,
+  unreachableAdvice,
+  type ContainerAccounts,
+} from '../src/environments/devcontainer/containers.js'
 import { DevcontainerEnvironment, type RunningContainer } from '../src/environments/devcontainer/environment.js'
 import {
   assertDevcontainerJson,
@@ -29,6 +37,8 @@ import {
 } from '../src/environments/devcontainer/managed.js'
 import { DevcontainerTools, hostAddressOf, parseUpResult } from '../src/environments/devcontainer/tools.js'
 import { Environments } from '../src/environments/environments.js'
+
+const NO_ACCOUNTS: ContainerAccounts = { usersOf: () => [], accountHomesOf: () => [] }
 
 async function tempDir(t: TestContext, prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix))
@@ -71,8 +81,8 @@ function container(overrides: Partial<RunningContainer> = {}): RunningContainer 
   }
 }
 
-function exited(child: { once(event: 'exit', listener: () => void): unknown }): Promise<void> {
-  return new Promise((resolve) => child.once('exit', () => resolve()))
+function exited(child: { exit: Promise<unknown> }): Promise<void> {
+  return child.exit.then(() => undefined)
 }
 
 test("un CLI se lance dans le conteneur par docker exec, sous l'utilisateur du devcontainer.json, dans son dossier", async (t) => {
@@ -129,14 +139,14 @@ test("un terminal ouvre le shell de connexion du conteneur, pas celui de l'hôte
   const fake = await fakeDocker(t)
   const environment = new DevcontainerEnvironment(container(), fake.docker, { PATH: process.env.PATH })
   const pty = environment.spawnPty({ command: '/usr/bin/zsh', args: [], cwd: '/home/me/project', name: 'xterm-256color', cols: 80, rows: 24 })
-  await new Promise<void>((resolve) => pty.onExit(() => resolve()))
+  await pty.exit
   const [args] = await fake.calls()
   assert.ok(args)
   assert.deepEqual(args.slice(0, 3), ['exec', '-i', '-t'])
   assert.deepEqual(args.slice(-2), ['/bin/bash', '-l'])
 
   const action = environment.spawnPty({ command: '/usr/bin/zsh', args: ['-lc', 'pnpm test'], name: 'xterm', cols: 80, rows: 24 })
-  await new Promise<void>((resolve) => action.onExit(() => resolve()))
+  await action.exit
   const calls = await fake.calls()
   const run = calls.find((call) => call.includes('pnpm test'))
   assert.ok(run)
@@ -294,23 +304,23 @@ test("le dev container n'est proposé qu'à un projet qui a un devcontainer.json
   const workspace = join(dir, 'workspace')
   await mkdir(workspace)
   db.insert(projects).values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1 }).run()
-  const environments = new Environments(db, new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths))
+  const environments = new Environments(db, new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS))
 
   assert.equal(environments.hasDevcontainer('p'), false)
   assert.equal(environments.choices('p').some((choice) => choice.where === 'devcontainer'), false)
-  await assert.rejects(environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT), { code: 'environment_unavailable' })
+  await assert.rejects(environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT), { code: 'devcontainer_missing' })
 
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   assert.equal(environments.hasDevcontainer('p'), true)
   // Le dev container, et sa version confinée : un conteneur à la session (#145).
-  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT])
+  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT])
   await environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT)
-  await environments.assertAvailable('p', DEVCONTAINER_CONFINED_ENVIRONMENT)
+  await environments.assertAvailable('p', DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   // L'hôte ne se prépare pas, il n'a rien à démarrer.
-  await environments.prepare(HOST_ENVIRONMENT, 'p', { cwd: workspace })
+  await environments.prepare(MACHINE_ENVIRONMENT, 'p', { cwd: workspace })
   // Un fil libre n'a pas de dev container.
-  await assert.rejects(environments.prepare(DEVCONTAINER_ENVIRONMENT, null, { cwd: dir }), { code: 'environment_unavailable' })
+  await assert.rejects(environments.prepare(DEVCONTAINER_ENVIRONMENT, null, { cwd: dir }), { code: 'devcontainer_missing' })
 })
 
 async function projectDatabase(t: TestContext) {
@@ -327,14 +337,14 @@ async function projectDatabase(t: TestContext) {
 
 test('un projet sans .devcontainer a le dev container que Solera lui garde, et celui du dépôt prévaut', async (t) => {
   const { dir, db, workspace } = await projectDatabase(t)
-  const devcontainers = new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths)
+  const devcontainers = new Devcontainers({ ...dataPaths(dir), agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS)
   const environments = new Environments(db, devcontainers)
   const project = { id: 'p', workspacePath: workspace }
 
   assert.equal(environments.hasDevcontainer('p'), false)
   await devcontainers.managed.write('p', defaultDevcontainerJson('Mon projet', workspace))
   assert.equal(environments.hasDevcontainer('p'), true)
-  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT])
+  assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_WORKSPACE_ENVIRONMENT])
   const managed = devcontainers.configOf(project)
   assert.equal(managed?.managed, true)
   assert.ok(managed.path.startsWith(join(dir, 'devcontainers', 'p')), 'hors du dépôt, dans les données de Solera')
@@ -407,13 +417,51 @@ test('les réglages du projet créent, lisent et retirent le devcontainer.json g
   assert.equal((await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>().managed, empty.template)
   assert.deepEqual(await readdir(workspace), ['go.mod'], 'rien dans le projet')
 
-  db.update(projects).set({ environmentWhere: 'devcontainer' }).run()
+  db.update(projects).set({ toolchain: 'devcontainer' }).run()
   const removed = await app.inject({ method: 'DELETE', url: '/api/projects/p/devcontainer' })
   assert.equal(removed.statusCode, 200, removed.body)
   assert.equal((await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>().managed, null)
-  assert.equal(db.select().from(projects).get()?.environmentWhere, 'host')
+  assert.equal(db.select().from(projects).get()?.toolchain, 'machine')
 
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   assert.equal((await app.inject({ url: '/api/projects/p/devcontainer' })).json<ProjectDevcontainerDto>().repository, join('.devcontainer', 'devcontainer.json'))
+})
+
+test("un dev container ne monte ni le home ni les comptes Codex et Grok d'un autre utilisateur (#705)", () => {
+  const paths = { containerHomes: '/data/container-homes' }
+  const homes: Record<string, string[]> = {
+    alice: ['/data/codex-accounts/a1', '/data/grok-accounts/a2'],
+    bob: ['/data/codex-accounts/b1', '/data/grok-accounts/b2'],
+    carol: ['/data/codex-accounts/c1'],
+  }
+  // Bob a ses comptes sur ce serveur, mais aucune session dans ce projet.
+  const accounts: ContainerAccounts = {
+    usersOf: (projectId) => (projectId === 'p1' ? ['alice'] : ['bob']),
+    accountHomesOf: (userId) => homes[userId] ?? [],
+  }
+  const dirs = accountDirs(paths, accounts, 'p1', 'carol')
+  assert.deepEqual(dirs.sort(), [
+    '/data/codex-accounts/a1',
+    '/data/codex-accounts/c1',
+    '/data/container-homes/alice',
+    '/data/container-homes/carol',
+    '/data/grok-accounts/a2',
+  ])
+  assert.ok(!dirs.some((dir) => ['/data/container-homes/bob', ...homes.bob!].includes(dir)), 'rien de Bob')
+  // Pas de racine entière, ni de nom qui sortirait du dossier des homes.
+  assert.ok(!dirs.includes('/data/container-homes') && !dirs.includes('/data/codex-accounts'))
+  assert.deepEqual(accountDirs(paths, { ...accounts, usersOf: () => ['../x', 'alice'] }, 'p1', undefined), [
+    '/data/container-homes/alice',
+    ...homes.alice!,
+  ])
+})
+
+test("une session refuse un dev container qui ne monte pas son home ou celui de son compte : il date d'avant elle", () => {
+  const targets = new Set(['/data/container-homes/alice', '/data/codex-accounts/a1'])
+  assert.deepEqual(unmounted(targets, ['/data/container-homes/alice', '/data/codex-accounts/a1']), [])
+  assert.deepEqual(unmounted(targets, ['/data/container-homes/carol']), ['/data/container-homes/carol'])
+  assert.deepEqual(unmounted(targets, ['/data/codex-accounts/a3']), ['/data/codex-accounts/a3'])
+  // Un conteneur d'avant #705, qui montait toute la racine, se reconstruit.
+  assert.deepEqual(unmounted(new Set(['/data/container-homes']), ['/data/container-homes/alice']), ['/data/container-homes/alice'])
 })

@@ -1,10 +1,60 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
 import { cronScheduleSchema } from '@solera/protocol'
+
+/** Les plages nommées que comprend `proxy-addr`, sur lequel Fastify s'appuie. */
+const PROXY_PRESETS = new Set(['loopback', 'linklocal', 'uniquelocal'])
+
+/**
+ * Les proxys dont Solera croit les en-têtes `X-Forwarded-*` par défaut : la boucle locale
+ * seule, d'où proxifient un nginx sur la même machine et Tailscale Serve. Pas les réseaux
+ * privés : une machine du réseau local, ou un pod du cluster, y écrirait elle-même
+ * l'adresse que compte la limite de connexion. Le chart Helm ajoute le CIDR des pods,
+ * où vit l'ingress (`trustedProxies`).
+ */
+const DEFAULT_TRUSTED_PROXIES = ['loopback']
+
+/** Une plage nommée, une adresse, ou une adresse suivie de `/préfixe` ou `/masque`. */
+function isTrustedProxyEntry(entry: string): boolean {
+  if (PROXY_PRESETS.has(entry)) return true
+  const [address = '', range, ...rest] = entry.split('/')
+  const family = isIP(address)
+  if (!family || rest.length > 0) return false
+  if (range === undefined) return true
+  if (/^\d+$/.test(range)) return Number(range) <= (family === 4 ? 32 : 128)
+  return isIP(range) === family
+}
+
+const trustedProxiesSchema = z.union([
+  z.number().int().min(0),
+  z.array(
+    z.string().refine(isTrustedProxyEntry, (entry) => ({
+      message: `adresse de proxy invalide : ${entry}`,
+    })),
+  ),
+])
+
+/**
+ * Lit `SOLERA_TRUSTED_PROXIES` : un nombre de sauts (`1`), ou une liste séparée par des
+ * virgules (`loopback,10.42.0.0/16`). Absente, le défaut.
+ */
+export function parseTrustedProxies(raw: string | undefined): number | string[] {
+  if (raw === undefined) return [...DEFAULT_TRUSTED_PROXIES]
+  const trimmed = raw.trim()
+  const value = /^\d+$/.test(trimmed)
+    ? Number(trimmed)
+    : trimmed.split(',').map((entry) => entry.trim()).filter(Boolean)
+  const parsed = trustedProxiesSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new Error(`SOLERA_TRUSTED_PROXIES invalide : ${parsed.error.issues.map((i) => i.message).join(', ')}`)
+  }
+  return parsed.data
+}
 
 const configSchema = z.object({
   server: z
@@ -29,6 +79,16 @@ const configSchema = z.object({
        * déduction se trompe : un proxy devant, un nom à préférer.
        */
       agentUrl: z.string().default(''),
+      /**
+       * Les proxys dont les en-têtes `X-Forwarded-For`, `-Proto` et `-Host` sont crus :
+       * une liste d'adresses, de plages CIDR ou de noms (`loopback`, `linklocal`,
+       * `uniquelocal`), ou un nombre de sauts à croire en partant du socket.
+       *
+       * L'adresse du client en dépend, et avec elle la limite de tentatives de connexion :
+       * croire tout le monde laisserait un client écrire lui-même l'adresse comptée, et
+       * la changer à chaque essai. Une liste vide ne croit personne.
+       */
+      trustedProxies: trustedProxiesSchema.default(DEFAULT_TRUSTED_PROXIES),
     })
     .default({}),
   limits: z
@@ -57,6 +117,25 @@ const configSchema = z.object({
        * autres ménages pour ne pas se retrouver à quatre sur l'unique rédacteur SQLite.
        */
       autoArchiveSchedule: cronScheduleSchema.default('45 4 * * *'),
+    })
+    .default({}),
+  backup: z
+    .object({
+      /**
+       * Sauvegarde planifiée de la base, de la mémoire et des clés : `backup/backup.ts`.
+       * Vrai par défaut : une instance sans sauvegarde ne le découvre qu'en la perdant.
+       */
+      enabled: z.boolean().default(true),
+      /**
+       * Où les écrire. Vide : `backups/` dans le dossier de données, qui protège d'une
+       * fausse manœuvre ou d'une base abîmée, pas de la perte du disque. Un autre
+       * disque vaut mieux. `SOLERA_BACKUP_DIR` l'emporte, pour le chart Helm.
+       */
+      dir: z.string().default(''),
+      /** Au petit matin, avant les ménages de 4 h, qui écrivent dans la base. */
+      schedule: cronScheduleSchema.default('30 3 * * *'),
+      /** Combien en garder ; les plus anciennes s'effacent après chaque sauvegarde réussie. */
+      keep: z.number().int().min(1).default(7),
     })
     .default({}),
   mcp: z
@@ -348,6 +427,10 @@ export function loadConfig(): Config {
     config.server.port = port
   }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
+  if (process.env.SOLERA_BACKUP_DIR) config.backup.dir = process.env.SOLERA_BACKUP_DIR
+  if (process.env.SOLERA_TRUSTED_PROXIES !== undefined) {
+    config.server.trustedProxies = parseTrustedProxies(process.env.SOLERA_TRUSTED_PROXIES)
+  }
 
   const paths = resolvePaths()
   return {
@@ -355,4 +438,9 @@ export function loadConfig(): Config {
     paths,
     sessionCookie: `solera_session_${createHash('sha256').update(paths.data).digest('hex').slice(0, 8)}`,
   }
+}
+
+/** Le dossier des sauvegardes : celui de la configuration, à défaut `backups/` dans les données. */
+export function backupRoot(config: Pick<Config, 'backup' | 'paths'>): string {
+  return config.backup.dir || join(config.paths.data, 'backups')
 }

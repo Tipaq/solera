@@ -1,10 +1,9 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
-import type { IPty } from 'node-pty'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { releasePlaceholders } from '../confined/placeholders.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
+import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import { ContainerRefusal } from './refusal.js'
 import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
@@ -13,7 +12,7 @@ import { containerPathOf, hostPathOf } from './paths.js'
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
 export interface EphemeralSpec {
   projectId: string
-  /** Ce que la session ou le terminal voit de l'hôte : ses seuls dossiers. */
+  /** Ce que la session voit de l'hôte : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, à son chemin de l'hôte : le `workspaceFolder` du conteneur. */
   cwd: string
@@ -46,11 +45,11 @@ export interface EphemeralLauncher {
  * identifiants de la session. `close` le supprime, avec la copie de ses services
  * docker-compose s'il en a une.
  *
- * Une instance par propriétaire, comme le bac à sable natif : le runner d'une session,
- * un terminal. `open` le démarre ; rien ne s'y lance avant.
+ * Une instance par session, comme le bac à sable natif : son runner, et les commandes
+ * que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
  */
 export class EphemeralContainer implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = DEVCONTAINER_CONFINED_ENVIRONMENT
+  readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT
   private started: StartedEphemeral | null = null
   private inner: DevcontainerEnvironment | null = null
   private opening: Promise<void> | null = null
@@ -74,11 +73,11 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.opening
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     return this.ready().spawn(request)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     return this.ready().spawnPty(request)
   }
 

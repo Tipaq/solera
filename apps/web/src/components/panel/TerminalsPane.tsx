@@ -109,6 +109,12 @@ export const TerminalsPane = memo(function TerminalsPane({
         </PanelNotice>
       ) : null}
 
+      {/* D11 : depuis une session ou un projet confinés, le terminal de l'utilisateur
+          tourne en son nom, hors du bac à sable ; la commande de l'agent, dedans. */}
+      {activeTerminal?.runsAs ? (
+        <PanelNotice tone="caution">{t(activeTerminal.runsAs === 'user' ? 'terminal.runsAs.user' : 'terminal.runsAs.agent')}</PanelNotice>
+      ) : null}
+
       {isPending ? (
         <PanelLoading>{t('terminal.loading')}</PanelLoading>
       ) : null}

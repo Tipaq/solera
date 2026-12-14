@@ -203,6 +203,10 @@ de passerelle stdio.
   les serveurs résolus pour décider d'une relance.
 - En mémoire seulement. Il est révoqué à l'arrêt du runner ; un redémarrage du serveur
   les emporte tous.
+- Jamais dans l'argv ni dans l'environnement du CLI : tous les agents tournent sous le
+  même uid, et `ps` ou `/proc/<pid>/environ` le livreraient à une autre session (#708).
+  Claude reçoit ses serveurs par `setMcpServers` (canal de contrôle, stdin), OpenCode par
+  `POST /mcp`, Codex et Grok par JSON-RPC (`thread/start`, `session/new`).
 - L'adresse vient de `soleraUrlForAgents` (`instance/agent-url.ts`) : la boucle locale
   quand le serveur écoute partout, son adresse d'écoute sinon, ou `server.agent_url`
   (`SOLERA_AGENT_URL`) pour l'imposer. Un CLI dans un conteneur aura besoin de

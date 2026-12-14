@@ -111,11 +111,11 @@ test('le SDK lit et forke une session de conteneur par le dossier de son transcr
 
 test("une session de dev container non confinée lit le dossier de Claude que Solera lui monte (#154)", () => {
   const paths = dataPaths('/data') as Paths
-  const conversation = { environmentWhere: 'devcontainer', environmentConfined: false, userId: 'u' } as const
+  const conversation = { toolchain: 'devcontainer', profile: 'open', userId: 'u' } as const
   const home = claudeTranscripts(paths, conversation)
   assert.equal(home.configDir, join('/data', 'container-homes', 'u', 'claude'))
   assert.equal(home.searchById, true)
   // Confinée, son dossier de l'hôte lui est relié : elle reste sur les transcripts de l'hôte.
-  assert.equal(claudeTranscripts(paths, { ...conversation, environmentConfined: true }).searchById, undefined)
-  assert.equal(claudeTranscripts(paths, { ...conversation, environmentWhere: 'host' }).searchById, undefined)
+  assert.equal(claudeTranscripts(paths, { ...conversation, profile: 'workspace' }).searchById, undefined)
+  assert.equal(claudeTranscripts(paths, { ...conversation, toolchain: 'machine' }).searchById, undefined)
 })

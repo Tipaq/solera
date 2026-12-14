@@ -1,12 +1,11 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
-import type { IPty } from 'node-pty'
 import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
 import { releasePlaceholders } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import type { ContainerProject } from '../project-containers.js'
+import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
 import type { PodEnvironment } from './environment.js'
 import { subPathOf, type VolumeMount } from './spec.js'
@@ -87,17 +86,17 @@ export function confinedMounts(
 /** Ce que les pods d'environnement lisent d'un projet : le projet commun aux deux moteurs. */
 export type PodProject = ContainerProject
 
-/** Ce qu'il faut pour créer le pod d'une session ou d'un terminal confiné. */
+/** Ce qu'il faut pour créer le pod d'une session confinée. */
 export interface EphemeralPodSpec {
   /** Le confinement demandé : l'hôte confiné (au lieu de bwrap) ou le dev container confiné. */
   environment: ExecutionEnvironment
   /** Null pour un fil hors projet, confiné sur l'hôte. */
   project: PodProject | null
-  /** Ce que la session ou le terminal voit de Solera : ses seuls dossiers. */
+  /** Ce que la session voit de Solera : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, au même chemin que dans Solera. */
   cwd: string
-  /** Le CLI de la session, apporté à l'ouverture ; null pour un terminal. */
+  /** Le CLI de la session, apporté à l'ouverture ; null quand le moteur ne l'a pas noté. */
   agent: { kind: AgentKind; binary: string; version: string } | null
 }
 
@@ -117,8 +116,8 @@ export interface EphemeralPodLauncher {
  * la session, ni jeton de compte de service, ni rien de la racine de `solera-data`.
  * `close` le supprime ; un serveur redémarré supprime ceux qu'il a laissés.
  *
- * Une instance par propriétaire, comme le conteneur éphémère de Docker : le runner d'une
- * session, un terminal. `open` le démarre ; rien ne s'y lance avant.
+ * Une instance par session, comme le conteneur éphémère de Docker : son runner, et les
+ * commandes que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
  */
 export class EphemeralPod implements EnvironmentProvider {
   private inner: PodEnvironment | null = null
@@ -146,11 +145,11 @@ export class EphemeralPod implements EnvironmentProvider {
     return this.opening
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
+  spawn(request: SpawnRequest): Process {
     return this.ready().spawn(request)
   }
 
-  spawnPty(request: PtyRequest): IPty {
+  spawnPty(request: PtyRequest): PtyProcess {
     return this.ready().spawnPty(request)
   }
 

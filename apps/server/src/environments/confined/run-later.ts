@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { HOST_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { realPathOf } from './paths.js'
 import { holdPlaceholder } from './placeholders.js'
@@ -56,7 +56,7 @@ export function assertNoRunLaterLink(dir: string): void {
       continue
     }
     if (!link) continue
-    throw new EnvironmentUnavailableError(HOST_CONFINED_ENVIRONMENT, `${name} is a symbolic link: a confined session cannot protect it.`, {
+    throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, `${name} is a symbolic link: a confined session cannot protect it.`, {
       code: 'confinement_run_later_link',
       params: { path: name },
     })

@@ -1,6 +1,6 @@
 import { Bot, ChevronLeft, FileCode, FileText, GitCompare, Globe, SquareTerminal, X, Zap } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentKind, ExecutionEnvironment } from '@solera/protocol'
+import { isConfined, type AgentKind, type ExecutionEnvironment } from '@solera/protocol'
 import type { BackgroundWork } from '../../lib/background'
 import type { EditTurn, TurnCheckpoint } from '../../lib/chat-fold'
 import { openTab, useEditorTabs } from '../../lib/editor-tabs'
@@ -148,8 +148,8 @@ export const SidePanel = memo(function SidePanel({
   const projectEnvironment = useProjectEnvironments(hasWeb && !environment ? (projectId ?? undefined) : undefined).data?.default
   // Une session confinée a son propre conteneur (#145), dont les ports ne sont pas ceux du projet.
   const sessionEnvironment = environment ?? projectEnvironment
-  const inContainer = sessionEnvironment?.where === 'devcontainer'
-  const confined = sessionEnvironment?.confined ?? false
+  const inContainer = sessionEnvironment?.toolchain === 'devcontainer'
+  const confined = sessionEnvironment ? isConfined(sessionEnvironment) : false
   // Mémorisé : la vue *Web* est mémoïsée, un objet neuf à chaque rendu la referait.
   const containerPorts = useMemo<PortsSource | null>(() => {
     if (!inContainer) return null

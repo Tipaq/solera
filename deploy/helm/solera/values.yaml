@@ -95,6 +95,19 @@ storage:
     size: 20Gi
     existingClaim: ""
 
+  # Les sauvegardes planifiées de la base, de la mémoire et des clés (docs/backup.md),
+  # montées en /home/node/backups. Désactivé : elles vont dans `backups/` du volume
+  # data, ce qui protège d'une fausse manœuvre ou d'une base abîmée, pas de la perte du
+  # disque. Donne-lui une StorageClass sur un autre disque que celle de data. Compte
+  # `keep` fois la base compressée (le quart de sa taille, environ), plus la mémoire.
+  # L'heure et le nombre gardé se règlent dans `config`, section [backup].
+  backups:
+    enabled: false
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi
+    existingClaim: ""
+
 # --- Configuration applicative -------------------------------------------------
 # Rendu dans un ConfigMap et passé via SOLERA_CONFIG. Laisse vide pour t'en
 # remettre aux valeurs par défaut du serveur.
@@ -107,6 +120,40 @@ config: ""
   #
   #   [retention]
   #   archived_events_days = 90
+
+# Proxys dont les en-têtes X-Forwarded-* sont crus : adresses, plages CIDR, noms
+# (loopback, linklocal, uniquelocal) séparés par des virgules, ou un nombre de sauts.
+# Le défaut croit l'ingress de k3s, dont les pods sont en 10.42.0.0/16 : sans lui,
+# la limite de tentatives de connexion compterait tous les clients comme un seul.
+# Mets ici le CIDR des pods de ton cluster s'il diffère. Un client qui joint le
+# Service depuis ce CIDR peut écrire son X-Forwarded-For : `networkPolicy` ci-dessous
+# réserve le port à l'ingress.
+trustedProxies: "loopback,10.42.0.0/16"
+
+# Une NetworkPolicy qui n'admet sur le port de Solera que l'ingress, et les pods de
+# `environments.namespace` quand les environnements sont activés : ils joignent le
+# MCP de Solera par son Service. L'egress n'est pas touché. Il faut un CNI qui
+# applique les NetworkPolicy (celui de k3s le fait). Les sondes du kubelet partent
+# du nœud, que les CNI courants laissent passer.
+networkPolicy:
+  enabled: false
+  # Qui est l'ingress, en sources de NetworkPolicy (`from`). Le défaut est le
+  # Traefik de k3s. Pour l'opérateur Tailscale :
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: tailscale
+  # Un contrôleur en hostNetwork arrive avec l'adresse du nœud : décris-le par un
+  # `ipBlock`.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  # D'autres sources admises, une sonde de supervision par exemple. Chacune peut
+  # écrire son X-Forwarded-For si son adresse est dans trustedProxies.
+  extraFrom: []
 
 # debug | info | warn | error
 logLevel: info

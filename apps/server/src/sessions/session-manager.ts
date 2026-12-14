@@ -17,6 +17,7 @@ import {
   allowsRequest,
   DEVCONTAINER_ENVIRONMENT,
   diffAgentConfig,
+  isConfined,
   parseAgentConfig,
   PREFERRED_CLI_RELEASES,
   RESUMES_FROM_OTHER_DIRECTORY,
@@ -83,10 +84,10 @@ import {
 } from '../checkpoints.js'
 import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
-import type { ConfinementScope } from '../environments/confined/plan.js'
+import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
-import { Environments, environmentOf, podUsersOf } from '../environments/environments.js'
+import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
@@ -277,7 +278,14 @@ export class SessionManager {
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
     const pods = PodEnvironments.inCluster(config.paths, config.server, (projectId) => podUsersOf(db, projectId))
-    this.environments = new Environments(db, new Devcontainers(config.paths, config.server), nativeConfinement, pods)
+    const accounts = {
+      usersOf: (projectId: string) => podUsersOf(db, projectId),
+      accountHomesOf: (userId: string) => [
+        ...codexAccounts.store.list(userId).map((account) => codexAccounts.homes.path(account.id)),
+        ...grokAccounts.store.list(userId).map((account) => grokAccounts.homes.path(account.id)),
+      ],
+    }
+    this.environments = new Environments(db, new Devcontainers(config.paths, accounts, config.server), nativeConfinement, pods)
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
       (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
@@ -1062,6 +1070,14 @@ export class SessionManager {
     return { [side.variable]: home }
   }
 
+  /** Le home du compte Codex ou Grok sur lequel la session partira, sur l'hôte ; rien pour un autre agent. */
+  private accountHomeOf(conversation: ConversationRow, config: AgentConfig): string | undefined {
+    if (config.agent !== 'codex' && config.agent !== 'grok') return undefined
+    const account = this.soleraAccount(conversation.userId, config.agent, config.account).account
+    if (!account) return undefined
+    return (config.agent === 'codex' ? this.codexAccounts : this.grokAccounts).homes.path(account.id)
+  }
+
   /**
    * Le compte Codex ou Grok sur lequel une session part : celui que la conversation
    * désigne s'il est connecté, sinon le premier compte connecté de l'utilisateur.
@@ -1107,9 +1123,16 @@ export class SessionManager {
     conversation: ConversationRow,
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
-    return conversation.environmentConfined
-      ? sessionScope({ agent: conversation.agent, transcripts: claudeTranscripts(this.config.paths, conversation), ...input })
+    if (!isConfined(environmentOf(conversation))) return undefined
+    const secrets = conversation.projectId
+      ? this.db.select({ names: projects.agentSecrets }).from(projects).where(eq(projects.id, conversation.projectId)).get()?.names
       : undefined
+    return sessionScope({
+      agent: conversation.agent,
+      transcripts: claudeTranscripts(this.config.paths, conversation),
+      secrets: agentSecrets(secrets ?? [], process.env),
+      ...input,
+    })
   }
 
   /**
@@ -1154,7 +1177,15 @@ export class SessionManager {
     const adapter = this.registry.adapter(conversation.agent)
     // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
     // `prepareEnvironment` pour cette conversation seulement.
-    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId, this.preparedAgents.get(conversation.id))
+    const { provider: environment, engine } = this.environments.launch(
+      environmentOf(conversation),
+      scope,
+      conversation.projectId,
+      this.preparedAgents.get(conversation.id),
+    )
+    // Le moteur qui la lance, gardé sur la conversation (D3) : il peut changer d'un
+    // démarrage à l'autre, le profil qu'elle a demandé reste tenu.
+    this.db.update(conversations).set(engineColumns(engine)).where(eq(conversations.id, conversation.id)).run()
     // Résolu ici, une seule fois, plutôt que dans chaque runner : Codex passe cette
     // valeur à `spawn`, qui consulte le PATH mais ignore le préfixe où Solera installe
     // les CLI qu'il gère. Un runner qui recevrait le nom nu manquerait donc les
@@ -1179,7 +1210,7 @@ export class SessionManager {
     if (found) return found
     // Un nom nu sur l'hôte se cherche dans le préfixe géré puis le PATH, et s'installe
     // depuis l'interface ; un chemin réglé, ou un conteneur, désigne un endroit précis.
-    if (environment.environment.where === 'host' && !isAbsolute(adapter.binary)) {
+    if (environment.environment.toolchain === 'machine' && !isAbsolute(adapter.binary)) {
       throw conflict(
         'agent_cli_not_found',
         'The {agent} CLI cannot be found: "{binary}" is neither in {managedDir} nor on the PATH of the Solera service. Install it from Settings › Agents.',
@@ -1290,7 +1321,7 @@ export class SessionManager {
         // Confinée, elle tourne sans demandes d'autorisation (#146) : Claude Code refuse
         // `bypassPermissions` à root, l'utilisateur de bien des dev containers, sauf à
         // se savoir dans un bac à sable.
-        ...(conversation.environmentConfined && conversation.agent === 'claude' ? { IS_SANDBOX: '1' } : {}),
+        ...(isConfined(environmentOf(conversation)) && conversation.agent === 'claude' ? { IS_SANDBOX: '1' } : {}),
         ...accountEnvInside(accountEnv, launcher.environment),
         // Confinée, la session a son propre conteneur : la portée lui donne l'identité git
         // et ses transcripts, rien de partagé avec les autres.
@@ -1582,7 +1613,7 @@ export class SessionManager {
   /** Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Null sur l'hôte ou sous Docker. */
   private podOf(conversation: ConversationRow): string | null {
     const pods = this.environments.pods
-    if (!pods || conversation.projectId === null || environmentOf(conversation).where !== 'devcontainer') return null
+    if (!pods || conversation.projectId === null || conversation.toolchain !== 'devcontainer') return null
     return pods.status(conversation.projectId).podName
   }
 
@@ -1629,13 +1660,13 @@ export class SessionManager {
   private async prepareEnvironment(conversation: ConversationRow): Promise<void> {
     const environment = environmentOf(conversation)
     // Sondé ici, sans bloquer le serveur, pour que `sessionCli` n'ait plus qu'à le lire.
-    await this.environments.assertConfinable(environment)
+    await this.environments.assertNativeConfinement(environment, conversation.projectId)
     // Le dev container, et dans le cluster l'hôte confiné, qui tourne dans un pod (#312).
-    if (!this.environments.needsPreparation(environment)) return
+    if (!this.environments.needsPreparation(environment, conversation.projectId)) return
     const config = parseAgentConfig(conversation.config)
     // Le conteneur n'a pas la connexion du terminal de l'hôte : seul le jeton d'un
     // compte de Solera y traverse. Confinée sur l'hôte, la portée le dit elle-même.
-    if (environment.where === 'devcontainer' && config.agent === 'claude' && !config.account) {
+    if (environment.toolchain === 'devcontainer' && config.agent === 'claude' && !config.account) {
       throw new HttpError(
         409,
         'devcontainer_claude_account',
@@ -1655,6 +1686,7 @@ export class SessionManager {
         cwd: this.resolveCwd(conversation),
         onLog: notices.onLog,
         userId: conversation.userId,
+        accountHome: this.accountHomeOf(conversation, config),
       })
       notices.ready()
     } catch (err) {
@@ -1746,7 +1778,7 @@ export class SessionManager {
     this.refuseMissingCwd(fresh)
     // Sur l'hôte, confiné ou non, le CLI se cherche déjà ici, comme le fera son
     // environnement. Un conteneur ne le connaît qu'une fois préparé, ou ouvert.
-    if (environmentOf(fresh).where === 'host') this.requireCli(fresh, hostEnvironment)
+    if (fresh.toolchain === 'machine') this.requireCli(fresh, hostEnvironment)
     this.refuseWithoutAccount(fresh)
     await this.prepareEnvironment(fresh)
     await this.makeRoom(fresh)

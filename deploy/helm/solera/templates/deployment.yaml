@@ -99,8 +99,15 @@ spec:
               value: "0.0.0.0"
             - name: SOLERA_PORT
               value: "7517"
+            # Les proxys dont X-Forwarded-For est cru : l'ingress du cluster, pas un client.
+            - name: SOLERA_TRUSTED_PROXIES
+              value: {{ .Values.trustedProxies | quote }}
             - name: SOLERA_DATA_DIR
               value: /home/node/.local/share/solera
+            {{- if .Values.storage.backups.enabled }}
+            - name: SOLERA_BACKUP_DIR
+              value: /home/node/backups
+            {{- end }}
             - name: SOLERA_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
             {{- if .Values.config }}
@@ -173,6 +180,10 @@ spec:
             - name: workspace
               mountPath: /home/node/workspace
             {{- end }}
+            {{- if .Values.storage.backups.enabled }}
+            - name: backups
+              mountPath: /home/node/backups
+            {{- end }}
             {{- if .Values.config }}
             - name: config
               mountPath: /etc/solera
@@ -193,6 +204,11 @@ spec:
         - name: workspace
           persistentVolumeClaim:
             claimName: {{ include "solera.claimName" (dict "ctx" . "vol" "workspace") }}
+        {{- end }}
+        {{- if .Values.storage.backups.enabled }}
+        - name: backups
+          persistentVolumeClaim:
+            claimName: {{ include "solera.claimName" (dict "ctx" . "vol" "backups") }}
         {{- end }}
         {{- if .Values.config }}
         - name: config

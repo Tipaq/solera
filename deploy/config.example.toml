@@ -6,6 +6,11 @@
 [server]
 host = "127.0.0.1"
 port = 7517
+# Proxys dont les en-têtes X-Forwarded-* sont crus : adresses, plages CIDR, noms
+# (loopback, linklocal, uniquelocal) ou un nombre de sauts. Le défaut ne croit qu'un
+# proxy sur la même machine (nginx, Tailscale Serve) ; ajoute l'adresse de ton proxy
+# s'il tourne ailleurs. Variable d'environnement : SOLERA_TRUSTED_PROXIES.
+trusted_proxies = ["loopback"]
 
 [limits]
 # Pas de nombre de sessions à régler : Solera en accepte une de plus tant que la
@@ -16,6 +21,14 @@ pty_idle_timeout_min = 60
 
 [retention]
 archived_events_days = 90
+
+[backup]
+# La base, la mémoire et les clés, chaque nuit : voir docs/backup.md.
+# dir vide = backups/ dans le dossier de données, sur le même disque que la base.
+enabled = true
+dir = ""
+schedule = "30 3 * * *"
+keep = 7
 
 [agents.claude]
 binary = "claude"

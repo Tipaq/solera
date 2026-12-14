@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { HOST_CONFINED_ENVIRONMENT, type AgentKind } from '@solera/protocol'
+import { MACHINE_WORKSPACE_ENVIRONMENT, type AgentKind } from '@solera/protocol'
 import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../../agents/claude/transcript.js'
 import { gitIdentityEnv } from '../../git/exec.js'
 import { containerPathOf } from '../devcontainer/paths.js'
+import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
@@ -34,17 +35,10 @@ function gitEnv(cwd: string): Record<string, string> {
 function assertConfinable(cwd: string): void {
   if (existsSync(join(cwd, '.git')) || !enclosingRepo(cwd)) return
   throw new EnvironmentUnavailableError(
-    HOST_CONFINED_ENVIRONMENT,
+    MACHINE_WORKSPACE_ENVIRONMENT,
     'A confined session cannot run in a subfolder of a git repository.',
     { code: 'confinement_subfolder' },
   )
-}
-
-/** Un terminal confiné : son dossier, rien d'autre. */
-export function terminalScope(cwd: string): ConfinementScope {
-  assertConfinable(cwd)
-  assertNoRunLaterLink(cwd)
-  return { workspaces: [cwd], writable: [], readable: [], homeLinks: [], env: gitEnv(cwd) }
 }
 
 export interface SessionScopeInput {
@@ -59,15 +53,20 @@ export interface SessionScopeInput {
   prototypesDir: string | null
   /** Où vivent les transcripts de Claude : ceux de l'hôte, ou dans le cluster ceux du volume de données (#312). */
   transcripts?: TranscriptHome
+  /** Les secrets que le projet laisse voir à ses agents (#403), déjà lus de l'hôte par `agentSecrets`. */
+  secrets?: Record<string, string>
+}
+
+function withoutKeys(env: Record<string, string>, taken: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !(key in taken)))
 }
 
 /** Ce que Claude lit de l'utilisateur dans `~/.claude`, sans connexion ni secret. */
 const CLAUDE_USER_FILES = ['CLAUDE.md', 'skills', 'agents', 'commands', 'output-styles']
 
-const AGENT_NAMES: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok', opencode: 'OpenCode' }
 
 function refuse(code: string, agent: AgentKind, message: string): never {
-  throw new EnvironmentUnavailableError(HOST_CONFINED_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
+  throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })
 }
 
 /**
@@ -124,6 +123,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     writable,
     readable,
     homeLinks,
-    env: gitEnv(input.cwd),
+    // Sous ce que Solera pose : le compte de la session et l'identité git priment.
+    env: { ...withoutKeys(input.secrets ?? {}, accountEnv), ...gitEnv(input.cwd) },
   }
 }

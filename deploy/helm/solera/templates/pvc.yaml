@@ -1,4 +1,4 @@
-{{- range $vol := list "data" "home" "workspace" }}
+{{- range $vol := list "data" "home" "workspace" "backups" }}
 {{- $cfg := index $.Values.storage $vol }}
 {{- if and $cfg.enabled (not $cfg.existingClaim) }}
 ---

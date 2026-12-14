@@ -9,8 +9,9 @@ import { BUILTIN_MCP_SERVER_ID, BUILTIN_MCP_TOOL_TIMEOUT_SEC } from '../mcp-buil
  * opencode ne règle rien par session : permissions, serveurs MCP et dossiers de skills
  * se lisent dans sa configuration, au lancement. Solera les pose donc dans
  * `OPENCODE_CONFIG_CONTENT`, qui se fusionne par-dessus l'`opencode.json` de
- * l'utilisateur sans y toucher. La contrepartie est qu'en changer relance le serveur,
- * ce que `sameLaunchConfig` sert à décider.
+ * l'utilisateur sans y toucher, sauf les serveurs MCP que `OpencodeServer` envoie à part
+ * pour garder leurs jetons hors de l'environnement. La contrepartie est qu'en changer
+ * relance le serveur, ce que `sameLaunchConfig` sert à décider.
  */
 
 export interface LaunchInputs {

@@ -1,0 +1,76 @@
+name: CLI de nuit
+
+# Les quatre vrais CLI, à la version que Solera vise (`PREFERRED_CLI_RELEASES`), joués
+# par leurs runners : une édition sous permission, puis une reprise (carte #420). La CI
+# des PR ne parle qu'à de faux binaires ; ce workflow vérifie que leur relevé tient.
+#
+# Identifiants, en secrets du dépôt :
+# - CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) ou ANTHROPIC_API_KEY ;
+# - OPENAI_API_KEY, passé à `codex login --with-api-key` ;
+# - XAI_API_KEY pour Grok.
+# OpenCode joue son modèle gratuit et n'en demande aucun. Un CLI sans son secret est
+# sauté avec un avertissement plutôt qu'en échec : le rouge reste réservé aux ruptures.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  live:
+    name: ${{ matrix.cli }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cli: [claude, codex, opencode, grok]
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+    steps:
+      - name: Identifiants présents
+        id: secrets
+        run: |
+          case "${{ matrix.cli }}" in
+            claude) present="${CLAUDE_CODE_OAUTH_TOKEN}${ANTHROPIC_API_KEY}" ;;
+            codex) present="$OPENAI_API_KEY" ;;
+            grok) present="$XAI_API_KEY" ;;
+            *) present=free ;;
+          esac
+          if [ -n "$present" ]; then echo "run=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning title=${{ matrix.cli }}::Secret absent, CLI sauté."; echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.secrets.outputs.run == 'true'
+        uses: actions/checkout@v4
+      - if: steps.secrets.outputs.run == 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.secrets.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.secrets.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: CLI à la version épinglée
+        if: steps.secrets.outputs.run == 'true'
+        working-directory: apps/server
+        run: npm install --global "$(pnpm exec tsx src/cli/live-check.ts --pin ${{ matrix.cli }})"
+      # Le bac à sable workspace-write de Codex passe par des espaces de noms non
+      # privilégiés, que l'AppArmor d'Ubuntu 24.04 refuse par défaut.
+      - if: steps.secrets.outputs.run == 'true' && matrix.cli == 'codex'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Connexion de Codex
+        if: steps.secrets.outputs.run == 'true' && matrix.cli == 'codex'
+        run: printenv OPENAI_API_KEY | codex login --with-api-key
+      - name: Deux tours réels
+        if: steps.secrets.outputs.run == 'true'
+        working-directory: apps/server
+        run: pnpm cli:live ${{ matrix.cli }}

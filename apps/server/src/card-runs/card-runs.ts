@@ -24,6 +24,7 @@ import {
   type AgentConfig,
   CARD_CLOSED_COLUMNS,
   type ConversationStatus,
+  isConfined,
   type LaunchCardRunCardBody,
   type CardRunBlockReason,
   type CardRunBlockerDto,
@@ -229,7 +230,7 @@ export class CardRuns {
           .run()
       }
     })
-    const confined = environment.confined ? ', confinées et sans demandes d\'autorisation' : ''
+    const confined = isConfined(environment) ? ', confinées et sans demandes d\'autorisation' : ''
     this.note(
       parent.id,
       userId,
@@ -318,7 +319,7 @@ export class CardRuns {
     }
     if (environment) {
       patch.confined = body.confined ?? null
-      const how = environment.confined ? 'confinées, sans demandes d\'autorisation' : 'non confinées'
+      const how = isConfined(environment) ? 'confinées, sans demandes d\'autorisation' : 'non confinées'
       this.note(
         run.cardId,
         userId,

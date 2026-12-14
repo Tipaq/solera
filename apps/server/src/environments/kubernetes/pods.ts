@@ -5,7 +5,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, HOST_CONFINED_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -14,6 +14,7 @@ import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
 import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import { podAgentRefusal } from '../engines.js'
 import { ProjectStartups, type ProjectContainers } from '../project-containers.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
 import type { ConfinementScope } from '../confined/plan.js'
@@ -185,7 +186,7 @@ export class PodEnvironments implements ProjectContainers {
      * Les utilisateurs des sessions non confinées d'un projet dans son dev container : les
      * seuls dont son pod monte le home de CLI, avec celui qui le démarre (#398).
      */
-    private readonly usersOf: (projectId: string) => string[] = () => [],
+    private readonly usersOf: (projectId: string) => string[],
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
     this.previews = settings.previewTag ? new PodPreviews(api, settings.namespace, this.instance, settings.previewTag) : null
@@ -284,22 +285,22 @@ export class PodEnvironments implements ProjectContainers {
     return this.settings.hostImage !== null
   }
 
-  /** Avant une session ou un terminal confiné sur l'hôte : refuse un agent que les pods ne portent pas. */
+  /** Avant une session confinée sur l'hôte : refuse un agent que les pods ne portent pas. */
   prepareHostConfined(need: ContainerNeed): void {
     refuseOtherAgents(need)
   }
 
   /**
-   * Le pod d'une session ou d'un terminal confiné dans le dev container (#312), à
+   * Le pod d'une session confinée dans le dev container (#312), à
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
   ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return this.confinedPod(DEVCONTAINER_CONFINED_ENVIRONMENT, project, scope, agent)
+    return this.confinedPod(DEVCONTAINER_WORKSPACE_ENVIRONMENT, project, scope, agent)
   }
 
-  /** Le pod d'une session ou d'un terminal confiné sur l'hôte (#312), sur l'image de Solera. */
+  /** Le pod d'une session confinée sur l'hôte (#312), sur l'image de Solera. */
   hostConfined(project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return this.confinedPod(HOST_CONFINED_ENVIRONMENT, project, scope, agent)
+    return this.confinedPod(MACHINE_WORKSPACE_ENVIRONMENT, project, scope, agent)
   }
 
   private confinedPod(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
@@ -582,7 +583,7 @@ export class PodEnvironments implements ProjectContainers {
     const project = spec.project
     let devcontainer: PodDevcontainer
     let services: PodServices | null = null
-    if (spec.environment.where === 'devcontainer') {
+    if (spec.environment.toolchain === 'devcontainer') {
       if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
       const read = await this.devcontainerOf(project)
       devcontainer = read.devcontainer
@@ -934,17 +935,10 @@ export class PodEnvironments implements ProjectContainers {
   }
 }
 
-/**
- * Les pods ne portent encore que Claude : Codex et Grok gardent leurs comptes dans un
- * dossier qu'un pod ne monte pas, OpenCode n'a pas de compte isolé.
- */
+/** Le résolveur refuse déjà ces CLI (`podAgentRefusal`) ; ceci garde un appel direct. */
 function refuseOtherAgents(need: ContainerNeed): void {
-  if (need.agent && need.agent.kind !== 'claude') {
-    throw new ContainerRefusal(
-      'devcontainer_failed',
-      `Only Claude sessions run in a Kubernetes pod for now: the ${need.agent.kind} CLI keeps its accounts in a folder the pod does not mount yet.`,
-    )
-  }
+  const refusal = podAgentRefusal(need.agent?.kind ?? null)
+  if (refusal) throw new ContainerRefusal('pod_agent_unsupported', refusal.message, refusal.params)
 }
 
 /** Le pod tourne et son conteneur est prêt. */
@@ -1048,7 +1042,7 @@ export function mountedHomes(pod: PodObject): Set<string> {
   return homes
 }
 
-/** Le pod d'une session ou d'un terminal confiné (#312), pas celui d'un projet. */
+/** Le pod d'une session confinée (#312), pas celui d'un projet. */
 export function isConfinedPod(pod: PodObject): boolean {
   return pod.metadata.labels?.[CONFINED_LABEL] !== undefined
 }
