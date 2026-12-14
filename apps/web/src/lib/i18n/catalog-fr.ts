@@ -4346,7 +4346,7 @@ export const fr: Catalog = {
   "agentLogin.retry": "Recommencer",
   "settings.agents.accounts.title": "Comptes",
   "settings.agents.masking.title": "Jeton masqué dans les sessions confinées",
-  "settings.agents.masking.description": "Pour les sessions confinées, sur cette machine (srt) comme dans les pods du cluster. L'agent ne voit qu'une sentinelle, et Solera pose le vrai jeton vers la seule API du CLI. Les dev containers de Docker n'en tiennent pas encore compte.",
+  "settings.agents.masking.description": "Pour les sessions confinées : sur cette machine (srt), dans leur conteneur Docker comme dans les pods du cluster. L'agent ne voit qu'une sentinelle, et Solera pose le vrai jeton vers la seule API du CLI.",
   "settings.agents.masking.switch": "Masquer le jeton de {label}",
   "settings.agents.masking.scope.claude": "Couvre le jeton et la clé d'API des comptes Claude de Solera.",
   "settings.agents.masking.scope.refused": "Les comptes {label} ne se masquent pas encore : allumé, une session confinée {label} est refusée plutôt que lancée avec son jeton en clair.",

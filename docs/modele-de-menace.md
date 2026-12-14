@@ -112,6 +112,9 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   des agents que la NetworkPolicy lui ouvre déjà (`confined/egress/routes.ts`). Ce port
   est commun aux pods : une requête sans la sentinelle exacte de sa passerelle est
   refusée sans rien relayer. Le port des agents éteint, la session est refusée.
+  Le conteneur éphémère d'une session confinée sous Docker (#739) fait de même : sa
+  passerelle est servie par le serveur principal, devant son routeur, à l'adresse où le
+  conteneur joint déjà le MCP. Un serveur qui n'écoute pas encore refuse la session.
   Couvert aujourd'hui : les comptes Claude de Solera. Codex et Grok sont refusés tant
   que la bascule est allumée (#678, #679), et OpenCode ne tourne pas confiné.
 - **Le MCP de Solera** se joint par HTTP, avec un jeton limité au projet, à la
@@ -157,10 +160,13 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   une session confinée. Un bandeau le dit.
 - **Une session `open` garde les identifiants de l'hôte**, donc `gh` et le force push.
   Le broker de push ne la borne que si elle passe par lui (#417).
-- **Le masquage du jeton ne vaut que sous srt et dans les pods de session.** Les
-  sessions non confinées du pod d'un projet et les dev containers de Docker reçoivent
-  encore le jeton en clair, même bascule allumée. Un pod de session peut aussi joindre
-  l'API directement : il n'y emporte que la sentinelle, qu'elle refuse.
+- **Le masquage du jeton ne vaut que pour les sessions confinées** (srt, conteneur
+  éphémère de Docker, pod de session). Les sessions non confinées, dans le dev container
+  ou le pod d'un projet, reçoivent encore le jeton en clair, même bascule allumée. Un
+  conteneur ou un pod de session peut aussi joindre l'API directement : il n'y emporte
+  que la sentinelle, qu'elle refuse. Les passerelles de Docker se servent sur le port de
+  l'interface : une requête qui ne porte pas la sentinelle exacte de la sienne n'obtient
+  rien.
 - **Le `home` privé d'une session confinée s'efface à sa fin**, mais ses transcripts
   Claude survivent. Une session non confinée du même dossier peut reprendre un
   historique que l'agent confiné a réécrit.

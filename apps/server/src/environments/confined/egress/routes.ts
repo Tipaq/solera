@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { ExecutionEnvironment } from '@solera/protocol'
+import { EnvironmentUnavailableError } from '../../provider.js'
 import { credentialRelay, injected, type CredentialRelay } from './gateway.js'
 import type { MaskedCredential } from './masking.js'
 
@@ -7,7 +9,8 @@ import type { MaskedCredential } from './masking.js'
 export const CREDENTIAL_GATEWAY_PATH = '/api/v1/credential-gateway'
 
 /**
- * Les passerelles de jetons des pods de session (D12 dans le cluster, #737).
+ * Les passerelles de jetons des pods de session (D12 dans le cluster, #737) et des
+ * conteneurs éphémères de Docker (#739).
  *
  * Sous srt, chaque passerelle écoute sur la boucle locale de l'hôte (`gateway.ts`). Un
  * pod, lui, ne joint du serveur que le port des agents, le seul que la NetworkPolicy
@@ -23,22 +26,42 @@ export class CredentialRoutes {
   private readonly relays = new Map<string, CredentialRelay>()
   private served = false
 
-  /** `baseUrl` : le serveur vu des pods, l'adresse du port des agents par son Service. */
-  constructor(private readonly baseUrl: string) {}
+  /**
+   * `baseUrl` : le serveur vu des pods, l'adresse du port des agents par son Service ;
+   * pour Docker, l'adresse du serveur que les agents joignent, vue de l'hôte.
+   * `unserved` : pourquoi aucune passerelle ne se joint tant que rien ne sert ces chemins.
+   */
+  constructor(
+    private readonly baseUrl: string,
+    private readonly unserved = "Solera's agent port is off (server.agent_port): a pod cannot reach the credential gateway.",
+  ) {}
 
-  /** Le port des agents sert désormais ces chemins : sans lui, un pod ne joindrait aucune passerelle. */
+  /** Un serveur sert désormais ces chemins : sans lui, aucune passerelle ne se joint. */
   markServed(): void {
     this.served = true
   }
 
   /**
-   * Ouvre une passerelle vers `upstream` pour `credential`. Lève quand le port des agents
-   * ne la sert pas : la session est alors refusée, pas lancée avec son jeton.
+   * Sert ces chemins sur `server` avant son propre routeur, et le marque servi : le
+   * serveur principal, que les conteneurs de Docker joignent (#739). Hors du routeur,
+   * comme sur le port des agents : la requête est relayée telle quelle.
+   */
+  serveOn(server: Server): void {
+    const routers = server.listeners('request') as Array<(incoming: IncomingMessage, outgoing: ServerResponse) => void>
+    server.removeAllListeners('request')
+    server.on('request', (incoming: IncomingMessage, outgoing: ServerResponse) => {
+      if (this.handle(incoming, outgoing)) return
+      for (const router of routers) router.call(server, incoming, outgoing)
+    })
+    this.markServed()
+  }
+
+  /**
+   * Ouvre une passerelle vers `upstream` pour `credential`. Lève quand rien ne la sert :
+   * la session est alors refusée, pas lancée avec son jeton.
    */
   open(options: { upstream: string; credential: string; sentinelPrefix: string }): { url: string; sentinel: string; close(): void } {
-    if (!this.served) {
-      throw new Error("Solera's agent port is off (server.agent_port): a pod cannot reach the credential gateway.")
-    }
+    if (!this.served) throw new Error(this.unserved)
     const relay = credentialRelay(options)
     const id = randomBytes(24).toString('base64url')
     this.relays.set(id, relay)
@@ -81,10 +104,10 @@ function carriesSentinel(incoming: IncomingMessage, sentinel: string): boolean {
 }
 
 /**
- * Les jetons masqués d'un pod de session, sur le modèle de `MaskedCredentials` : une
- * passerelle par jeton, ouverte au premier lancement qui le porte, la même sentinelle
- * pour tous les lancements de la session, fermées avec le pod. Synchrone : un pod lance
- * ses processus sans attendre.
+ * Les jetons masqués d'un pod ou d'un conteneur de session, sur le modèle de
+ * `MaskedCredentials` : une passerelle par jeton, ouverte au premier lancement qui le
+ * porte, la même sentinelle pour tous les lancements de la session, fermées avec lui.
+ * Synchrone : un pod lance ses processus sans attendre.
  */
 export class RoutedCredentials {
   private readonly gateways = new Map<string, { credential: string; gateway: ReturnType<CredentialRoutes['open']> }>()
@@ -93,7 +116,25 @@ export class RoutedCredentials {
   constructor(
     private readonly masked: readonly MaskedCredential[],
     private readonly routes: CredentialRoutes | null,
+    /** L'URL d'une passerelle, vue de là où l'agent tourne. */
+    private readonly reach: (url: string) => string = (url) => url,
   ) {}
+
+  /**
+   * La requête, ses jetons masqués remplacés par leur sentinelle. Une passerelle qu'on
+   * ne peut pas ouvrir refuse le lancement, jamais fait avec le jeton en clair.
+   */
+  request<T extends { env?: NodeJS.ProcessEnv }>(request: T, environment: ExecutionEnvironment): T {
+    if (!request.env) return request
+    const env = { ...request.env }
+    try {
+      this.apply(env)
+    } catch (err) {
+      const detail = (err as Error).message
+      throw new EnvironmentUnavailableError(environment, detail, { code: 'credential_masking_failed', params: { detail } })
+    }
+    return { ...request, env }
+  }
 
   /** Remplace dans `env` chaque jeton masqué par sa sentinelle, et pose l'URL de sa passerelle. Lève sinon. */
   apply(env: NodeJS.ProcessEnv): void {
@@ -102,7 +143,7 @@ export class RoutedCredentials {
       if (!credential) continue
       const gateway = this.gatewayFor(entry, credential)
       env[entry.variable] = gateway.sentinel
-      env[entry.baseUrlVariable] = gateway.url
+      env[entry.baseUrlVariable] = this.reach(gateway.url)
     }
   }
 
@@ -113,8 +154,8 @@ export class RoutedCredentials {
   }
 
   private gatewayFor(entry: MaskedCredential, credential: string): ReturnType<CredentialRoutes['open']> {
-    if (this.closed) throw new Error('This confined pod is closed.')
-    if (!this.routes) throw new Error('This server has no credential gateway for pods.')
+    if (this.closed) throw new Error('This confined environment is closed.')
+    if (!this.routes) throw new Error('This server has no credential gateway for this environment.')
     const known = this.gateways.get(entry.variable)
     if (known && known.credential === credential) return known.gateway
     // Un autre jeton (un compte changé) a sa passerelle ; l'ancienne ne sert plus.
