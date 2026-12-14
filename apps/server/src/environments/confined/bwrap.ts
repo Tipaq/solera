@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readlinkSync } from 'node:fs'
 import type { ConfinementPlan } from './plan.js'
 import { anchorDirs, isWithin, realPathOf } from './paths.js'
 import type { Backend, Launch, PrivateDirs, Unavailable } from './backend.js'
+import { runProbe } from './probe.js'
 
 /** Le home privé, vu de l'intérieur. */
 const BWRAP_HOME = '/home/agent'
@@ -50,19 +50,15 @@ function distroIds(): string[] {
  * lancer. Un essai réel plutôt qu'une lecture de réglages : AppArmor, un noyau sans
  * espaces de noms et un `bwrap` absent se voient tous à l'usage.
  */
-export function probeBwrap(): Unavailable | null {
-  const result = spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-pid', '--dev', '/dev', '--proc', '/proc', 'true'], {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    encoding: 'utf8',
-    timeout: 30_000,
-  })
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+export async function probeBwrap(): Promise<Unavailable | null> {
+  const result = await runProbe('bwrap', ['--ro-bind', '/', '/', '--unshare-pid', '--dev', '/dev', '--proc', '/proc', 'true'])
+  if (result.error?.code === 'ENOENT') {
     const ids = distroIds()
     const known = INSTALL_COMMANDS.find((entry) => entry.ids.some((id) => ids.includes(id)))
     return { code: 'confinement_bwrap_missing', fix: known?.command ?? 'bubblewrap' }
   }
   if (result.status === 0) return null
-  const stderr = (result.stderr ?? '').trim()
+  const stderr = result.stderr.trim()
   // Le profil AppArmor ne sert que si c'est AppArmor qui refuse : un noyau où les
   // espaces de noms sont coupés autrement (`unprivileged_userns_clone`,
   // `max_user_namespaces`) tombe dans le cas général, avec ce que bwrap a dit.

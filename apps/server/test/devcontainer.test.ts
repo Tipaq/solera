@@ -298,15 +298,15 @@ test("le dev container n'est proposé qu'à un projet qui a un devcontainer.json
 
   assert.equal(environments.hasDevcontainer('p'), false)
   assert.equal(environments.choices('p').some((choice) => choice.where === 'devcontainer'), false)
-  assert.throws(() => environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT), { code: 'environment_unavailable' })
+  await assert.rejects(environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT), { code: 'environment_unavailable' })
 
   await mkdir(join(workspace, '.devcontainer'))
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   assert.equal(environments.hasDevcontainer('p'), true)
   // Le dev container, et sa version confinée : un conteneur à la session (#145).
   assert.deepEqual(environments.choices('p').slice(-2), [DEVCONTAINER_ENVIRONMENT, DEVCONTAINER_CONFINED_ENVIRONMENT])
-  environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT)
-  environments.assertAvailable('p', DEVCONTAINER_CONFINED_ENVIRONMENT)
+  await environments.assertAvailable('p', DEVCONTAINER_ENVIRONMENT)
+  await environments.assertAvailable('p', DEVCONTAINER_CONFINED_ENVIRONMENT)
   // L'hôte ne se prépare pas, il n'a rien à démarrer.
   await environments.prepare(HOST_ENVIRONMENT, 'p', { cwd: workspace })
   // Un fil libre n'a pas de dev container.

@@ -200,7 +200,7 @@ test('portée de session : un compte est exigé, OpenCode refusé, les transcrip
   assert.ok(!claude.readable.some((path) => path.endsWith('.credentials.json')))
 })
 
-const bwrapUsable = process.platform === 'linux' && probeBwrap() === null
+const bwrapUsable = process.platform === 'linux' && (await probeBwrap()) === null
 
 test('bwrap, pour de vrai : écrire et commiter dans le worktree, rien d’autre, et tout tuer à la fermeture', { skip: !bwrapUsable && 'bwrap indisponible ici' }, async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)

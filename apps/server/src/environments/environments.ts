@@ -52,7 +52,7 @@ export class Environments {
     /** Absent (tests, serveur sans dossier de données) : pas de dev container. */
     readonly devcontainers: Devcontainers | null = null,
     /** La sonde du confinement natif ; un test la remplace pour ne pas dépendre de bwrap. */
-    private readonly confinement: () => NativeConfinement = nativeConfinement,
+    private readonly confinement: () => Promise<NativeConfinement> | NativeConfinement = nativeConfinement,
     /**
      * Dans un cluster Kubernetes, le moteur des dev containers : un pod par projet
      * (ADR 0002), et un pod éphémère par session confinée (#312), dev container ou hôte.
@@ -60,6 +60,21 @@ export class Environments {
      */
     readonly pods: PodEnvironments | null = null,
   ) {}
+
+  /** La dernière réponse de la sonde, que `provider` lit sans relancer d'essai. */
+  private native: NativeConfinement | null = null
+
+  /**
+   * Avant de lancer quoi que ce soit dans l'hôte confiné par bwrap ou Seatbelt : sonde le
+   * confinement natif, sans bloquer le serveur, et refuse avec la raison s'il manque.
+   * Sans effet pour les autres environnements, et pour l'hôte confiné dans un pod.
+   */
+  async assertConfinable(environment: ExecutionEnvironment): Promise<void> {
+    if (!sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) || this.confinesHostInPod()) return
+    const native = await this.confinement()
+    this.native = native
+    if ('unavailable' in native) refuseConfinement(native.unavailable)
+  }
 
   /** Le moteur des dev containers de ce serveur : les pods dans un cluster, Docker ailleurs. */
   get containers(): ProjectContainers | null {
@@ -136,7 +151,7 @@ export class Environments {
    * Refuse un environnement que ce serveur ne sait pas lancer, avant qu'on l'enregistre :
    * une session ne retombe jamais en silence sur un autre.
    */
-  assertAvailable(projectId: string | null, environment: ExecutionEnvironment): void {
+  async assertAvailable(projectId: string | null, environment: ExecutionEnvironment): Promise<void> {
     if (!this.choices(projectId).some((choice) => sameEnvironment(choice, environment))) {
       if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT)) refuseConfinement({ code: 'confinement_platform' })
       throw new EnvironmentUnavailableError(
@@ -144,14 +159,12 @@ export class Environments {
         `The ${environmentKey(environment)} environment is not available on this server yet.`,
       )
     }
-    if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && !this.confinesHostInPod()) {
-      const native = this.confinement()
-      if ('unavailable' in native) refuseConfinement(native.unavailable)
-    }
+    await this.assertConfinable(environment)
   }
 
   /**
    * Le fournisseur d'un environnement. Lève si ce serveur ne sait pas y lancer.
+   * L'hôte confiné par bwrap ou Seatbelt demande d'avoir passé `assertConfinable`.
    *
    * Un environnement confiné demande sa portée (`scope`) : ce que la session ou le
    * terminal doit voir de l'hôte. Son fournisseur est à lui seul, et le propriétaire le
@@ -178,7 +191,7 @@ export class Environments {
       return this.pods!.hostConfined(project, scope, agent)
     }
     if (sameEnvironment(environment, HOST_CONFINED_ENVIRONMENT) && scope) {
-      const native = this.confinement()
+      const native = this.native ?? { unavailable: { code: 'confinement_failed', detail: 'confinement not probed yet' } }
       if ('unavailable' in native) refuseConfinement(native.unavailable)
       return new ConfinedEnvironment(native.backend, scope)
     }
@@ -232,6 +245,7 @@ export class Environments {
    */
   async forTerminal(projectId: string, conversationId: string | null, cwd: string): Promise<EnvironmentProvider> {
     const environment = this.terminalEnvironment(projectId, conversationId)
+    await this.assertConfinable(environment)
     const provider = this.provider(environment, environment.confined ? terminalScope(cwd) : undefined, projectId)
     try {
       await provider.open?.()

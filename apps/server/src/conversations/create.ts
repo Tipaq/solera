@@ -116,7 +116,7 @@ export async function createConversation(
   // Refusé à la création plutôt qu'au premier lancement : un fil qui ne pourra jamais
   // démarrer ne doit pas apparaître dans la liste, que l'environnement soit choisi ou
   // hérité du projet.
-  sessions.environments.assertAvailable(input.projectId, environment)
+  await sessions.environments.assertAvailable(input.projectId, environment)
   const row: ConversationRow = {
     id: randomUUID(),
     projectId: input.projectId,
