@@ -95,6 +95,7 @@ import type { RunnerHostSnapshot, RunnerHosts } from '../runner-hosts/registry.j
 import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
@@ -976,7 +977,11 @@ export class SessionManager {
       runners: [...this.runners.values()].map((managed) => ({
         status: managed.status,
         environment: managed.environment.environment,
-        pod: managed.environment instanceof PodEnvironment ? managed.environment.podName : null,
+        // Le pod du projet, ou celui d'une session confinée (#408) : les deux se mesurent.
+        pod:
+          managed.environment instanceof PodEnvironment || managed.environment instanceof EphemeralPod
+            ? managed.environment.podName
+            : null,
       })),
       hosts: this.runnerHosts?.snapshot() ?? [],
     }
