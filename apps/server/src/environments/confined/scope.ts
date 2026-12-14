@@ -4,6 +4,7 @@ import { MACHINE_WORKSPACE_ENVIRONMENT, type AgentKind } from '@solera/protocol'
 import { transcriptFolderName, transcriptPath, type TranscriptHome } from '../../agents/claude/transcript.js'
 import { gitIdentityEnv } from '../../git/exec.js'
 import { containerPathOf } from '../devcontainer/paths.js'
+import { AGENT_NAMES } from '../engines.js'
 import { EnvironmentUnavailableError } from '../provider.js'
 import { enclosingRepo } from './git.js'
 import type { ConfinementScope } from './plan.js'
@@ -68,7 +69,6 @@ function withoutKeys(env: Record<string, string>, taken: Record<string, string>)
 /** Ce que Claude lit de l'utilisateur dans `~/.claude`, sans connexion ni secret. */
 const CLAUDE_USER_FILES = ['CLAUDE.md', 'skills', 'agents', 'commands', 'output-styles']
 
-const AGENT_NAMES: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', grok: 'Grok', opencode: 'OpenCode' }
 
 function refuse(code: string, agent: AgentKind, message: string): never {
   throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, message, { code, params: { agent: AGENT_NAMES[agent] } })

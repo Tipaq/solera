@@ -4022,6 +4022,7 @@ export const fr: Catalog = {
   'error.devcontainer_arch': "Architecture du dev container non prise en charge. {detail}",
   'error.devcontainer_paths': "Ces dossiers ne s'ouvrent pas dans le dev container. {detail}",
   'error.devcontainer_prebuild': "Ce dev container doit être construit avant de tourner dans le cluster. {detail}",
+  'error.pod_agent_unsupported': "{agent} ne tourne pas encore dans un pod Kubernetes : le pod ne monte pas le dossier où il garde ses comptes. Lance cette session avec Claude.",
   'error.devcontainer_invalid': "Ce devcontainer.json ne se lit pas : {detail}",
   'project.devcontainer.title': "Dev container",
   'project.devcontainer.repository': "Ce projet a son propre dev container ({path}) : Solera le lit et n'en garde pas d'autre.",

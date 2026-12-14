@@ -14,6 +14,7 @@ import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
 import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import { podAgentRefusal } from '../engines.js'
 import { ProjectStartups, type ProjectContainers } from '../project-containers.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
 import type { ConfinementScope } from '../confined/plan.js'
@@ -934,17 +935,10 @@ export class PodEnvironments implements ProjectContainers {
   }
 }
 
-/**
- * Les pods ne portent encore que Claude : Codex et Grok gardent leurs comptes dans un
- * dossier qu'un pod ne monte pas, OpenCode n'a pas de compte isolé.
- */
+/** Le résolveur refuse déjà ces CLI (`podAgentRefusal`) ; ceci garde un appel direct. */
 function refuseOtherAgents(need: ContainerNeed): void {
-  if (need.agent && need.agent.kind !== 'claude') {
-    throw new ContainerRefusal(
-      'devcontainer_failed',
-      `Only Claude sessions run in a Kubernetes pod for now: the ${need.agent.kind} CLI keeps its accounts in a folder the pod does not mount yet.`,
-    )
-  }
+  const refusal = podAgentRefusal(need.agent?.kind ?? null)
+  if (refusal) throw new ContainerRefusal('pod_agent_unsupported', refusal.message, refusal.params)
 }
 
 /** Le pod tourne et son conteneur est prêt. */
