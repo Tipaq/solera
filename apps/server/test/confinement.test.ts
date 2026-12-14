@@ -422,12 +422,14 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
   assert.notEqual((await sh(`cat ${join(other, 'secret')}`)).code, 0, 'un autre dossier de l’hôte est caché')
   // Le tmp de srt, commun à tous les bacs à sable, n'est pas une voie entre sessions.
   await mkdir('/tmp/claude', { recursive: true }).catch(() => undefined)
-  // Caché sous un tmpfs propre au bac à sable : ce qu'il y écrit ne sort pas de lui.
+  // srt le remonte toujours depuis l'hôte (un chemin à lui, codé en dur) : il reste
+  // lisible, mais rien ne s'y écrit, ni fichier neuf ni fichier existant.
   await writeFile('/tmp/claude/solera-confinement-test-hote', 'hote').catch(() => undefined)
   t.after(() => rm('/tmp/claude/solera-confinement-test-hote', { force: true }))
-  assert.notEqual((await sh('cat /tmp/claude/solera-confinement-test-hote')).code, 0, '/tmp/claude de l’hôte caché')
-  await sh('echo x > /tmp/claude/solera-confinement-test')
-  assert.equal(existsSync('/tmp/claude/solera-confinement-test'), false, '/tmp/claude de l’hôte jamais écrit')
+  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test')).code, 0, '/tmp/claude refusé en écriture')
+  assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test-hote')).code, 0, 'un fichier de l’hôte non plus')
+  assert.equal(existsSync('/tmp/claude/solera-confinement-test'), false)
+  assert.equal(await readFile('/tmp/claude/solera-confinement-test-hote', 'utf8'), 'hote')
 
   // Le réseau de l'hôte, boucle locale comprise : c'est par elle que passe le MCP de
   // Solera. srt le filtrerait si on l'initialisait ; ce test le fige ouvert.

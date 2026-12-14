@@ -60,7 +60,9 @@ export interface SrtFilesystemInput {
 /**
  * Le tmp que srt rend toujours inscriptible pour ses propres usages (son
  * `SANDBOX_OWN_WRITE_PATHS`), commun à tous les bacs à sable de la machine : une session
- * y écrirait ce qu'une autre lit. Caché et refusé ; le tmp de la session est `TMPDIR`.
+ * y écrirait ce qu'une autre lit. Refusé en écriture ; le tmp de la session est `TMPDIR`.
+ * Sous macOS, le refus de lecture le cache aussi. Sous Linux, srt le remonte depuis
+ * l'hôte par-dessus tout refus de lecture : il y reste lisible, en lecture seule.
  */
 const SRT_SHARED_DIRS = ['/tmp/claude', '/private/tmp/claude']
 
