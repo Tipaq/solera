@@ -14,7 +14,7 @@ import { gitMounts } from '../src/environments/confined/git.js'
 import { hostToolchain, installRootOf, isWithin } from '../src/environments/confined/paths.js'
 import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
 import { sessionScope } from '../src/environments/confined/scope.js'
-import { bwrapProbeFailure, linuxBackend, probeLinux, srtFilesystem } from '../src/environments/confined/srt.js'
+import { bwrapProbeFailure, hideSharedTmp, linuxBackend, probeLinux, srtFilesystem } from '../src/environments/confined/srt.js'
 import { devcontainerConfigOf } from '../src/environments/devcontainer/tools.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
 import { workspaceScope } from './environment-support.js'
@@ -298,6 +298,7 @@ test('srt (#647, #648) : git et ce que l’hôte exécutera plus tard refusés e
 test('srt : la commande composée garde le réseau de l’hôte et tient l’arbre dans un espace de PID', { skip: process.platform !== 'linux' && 'Linux seulement' }, async () => {
   const plan = { toolchain: { pathEntries: [], readableDirs: [], symlinks: [] }, readable: [], writable: [], protected: [], homeLinks: [], env: {}, placeholders: [] }
   const dirs = { root: tmpdir(), home: tmpdir(), tmp: tmpdir() }
+  await mkdir('/tmp/claude', { recursive: true }).catch(() => undefined)
   const wrapped = await linuxBackend.wrap(plan, dirs, { command: 'echo', args: ['a b', "c'd"], env: {} }, [])
   linuxBackend.done()
   assert.equal(wrapped.command, '/bin/sh')
@@ -308,6 +309,22 @@ test('srt : la commande composée garde le réseau de l’hôte et tient l’arb
   assert.ok(!line.includes('--unshare-net'), 'le réseau reste celui de l’hôte')
   assert.ok(!line.includes('apply-seccomp'), 'pas de filtre des sockets Unix')
   for (const flag of ['--ro-bind / /', '--unshare-pid', '--die-with-parent', '--new-session']) assert.ok(line.includes(flag), flag)
+  // Le tmp commun de srt, recouvert après tous ses montages (#735).
+  assert.ok(line.includes(' --tmpfs /tmp/claude --remount-ro /tmp/claude -- '), line)
+})
+
+test('srt (#735) : /tmp/claude recouvert juste avant la fin des options de bwrap, montages en ligne ou par fichier', () => {
+  const cover = '--tmpfs /tmp/claude --remount-ro /tmp/claude'
+  assert.equal(
+    hideSharedTmp("/usr/bin/bwrap --ro-bind / / --bind '/w/a -- b' '/w/a -- b' --tmpfs /tmp/claude --bind /tmp/claude /tmp/claude --dev /dev -- /usr/bin/sh -c 'exec echo -- '\"'\"'x'\"'\"''"),
+    `/usr/bin/bwrap --ro-bind / / --bind '/w/a -- b' '/w/a -- b' --tmpfs /tmp/claude --bind /tmp/claude /tmp/claude --dev /dev ${cover} -- /usr/bin/sh -c 'exec echo -- '"'"'x'"'"''`,
+  )
+  assert.equal(
+    hideSharedTmp(`/bin/sh -c 'exec 3<"$1" && shift && exec "$@"' srt-args /proc/self/fd/9 bwrap --new-session --args 3 --dev /dev -- /usr/bin/sh -c ''`),
+    `/bin/sh -c 'exec 3<"$1" && shift && exec "$@"' srt-args /proc/self/fd/9 bwrap --new-session --args 3 --dev /dev ${cover} -- /usr/bin/sh -c ''`,
+  )
+  assert.equal(hideSharedTmp('bwrap --setenv X -- --dev /dev -- sh -c x'), `bwrap --setenv X -- --dev /dev ${cover} -- sh -c x`, 'une valeur `--` ne clôt rien')
+  assert.throws(() => hideSharedTmp('bwrap --ro-bind / / sh'), /no end of bwrap options/u)
 })
 
 test('bwrap : un bubblewrap sans `--disable-userns` refusé, AppArmor reconnu', () => {
@@ -431,10 +448,11 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
   assert.notEqual((await sh(`cat ${join(other, 'secret')}`)).code, 0, 'un autre dossier de l’hôte est caché')
   // Le tmp de srt, commun à tous les bacs à sable, n'est pas une voie entre sessions.
   await mkdir('/tmp/claude', { recursive: true }).catch(() => undefined)
-  // srt le remonte toujours depuis l'hôte (un chemin à lui, codé en dur) : il reste
-  // lisible, mais rien ne s'y écrit, ni fichier neuf ni fichier existant.
+  // srt le remonte toujours depuis l'hôte (un chemin à lui, codé en dur) ; recouvert
+  // après lui (#735), rien ne s'y lit ni ne s'y écrit, ni fichier neuf ni fichier existant.
   await writeFile('/tmp/claude/solera-confinement-test-hote', 'hote').catch(() => undefined)
   t.after(() => rm('/tmp/claude/solera-confinement-test-hote', { force: true }))
+  assert.notEqual((await sh('cat /tmp/claude/solera-confinement-test-hote')).code, 0, '/tmp/claude de l’hôte caché')
   assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test')).code, 0, '/tmp/claude refusé en écriture')
   assert.notEqual((await sh('echo x > /tmp/claude/solera-confinement-test-hote')).code, 0, 'un fichier de l’hôte non plus')
   assert.equal(existsSync('/tmp/claude/solera-confinement-test'), false)
