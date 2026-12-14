@@ -10,7 +10,7 @@ import { anchorArgs, bwrapBackend, probeBwrap } from '../src/environments/confin
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import { gitMounts } from '../src/environments/confined/git.js'
 import { hostToolchain, installRootOf } from '../src/environments/confined/paths.js'
-import { confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
+import { agentSecrets, confinedEnv, confinementPlan } from '../src/environments/confined/plan.js'
 import { sessionScope, terminalScope } from '../src/environments/confined/scope.js'
 import { seatbeltPolicy } from '../src/environments/confined/seatbelt.js'
 import { EnvironmentUnavailableError } from '../src/environments/provider.js'
@@ -146,6 +146,17 @@ test("variables : ce que Solera ajoute passe, l'environnement du serveur et ses 
   assert.deepEqual(confinedEnv(undefined, host, {}), { LANG: 'fr_FR.UTF-8', LC_ALL: 'C' })
 })
 
+test('secrets (#403) : vide par défaut, seuls ceux que le projet nomme passent le nettoyage', () => {
+  const host = { PATH: '/usr/bin', GH_TOKEN: 'gh', NPM_TOKEN: 'npm', SSH_AUTH_SOCK: '/run/ssh' }
+  assert.deepEqual(agentSecrets([], host), {})
+  // Une variable absente de l'hôte ne passe pas, ni une qui y mène, même nommée.
+  const secrets = agentSecrets(['GH_TOKEN', 'ABSENT', 'SSH_AUTH_SOCK'], host)
+  assert.deepEqual(secrets, { GH_TOKEN: 'gh' })
+  // Posés dans la portée, ils traversent `confinedEnv` ; le reste du serveur, non.
+  assert.deepEqual(confinedEnv(host, host, secrets), { GH_TOKEN: 'gh' })
+  assert.deepEqual(confinedEnv(host, host, agentSecrets([], host)), {})
+})
+
 test('bwrap : chaque dossier entre un fichier protégé et sa racine inscriptible est ancré', () => {
   assert.deepEqual(anchorArgs(['/r'], ['/r/.git/worktrees/w/commondir', '/r/.git/hooks']), [
     '--bind', '/r/.git', '/r/.git',
@@ -181,6 +192,11 @@ test('portée de session : un compte est exigé, OpenCode refusé, les transcrip
 
   const codex = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/data/codex-accounts/a' } })
   assert.ok(codex.writable.includes('/data/codex-accounts/a'))
+  // Les secrets du projet (#403) rejoignent les variables de la portée ; l'identité git prime.
+  const withSecrets = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/a' }, secrets: { GH_TOKEN: 'gh', GIT_CONFIG_COUNT: 'x' } })
+  assert.equal(withSecrets.env.GH_TOKEN, 'gh')
+  assert.equal(withSecrets.env.GIT_CONFIG_COUNT, '2')
+  assert.equal(codex.env.GH_TOKEN, undefined)
 
   const claudeDir = await mkdtemp(join(tmpdir(), 'solera-claude-config-'))
   t.after(() => rm(claudeDir, { recursive: true, force: true }))

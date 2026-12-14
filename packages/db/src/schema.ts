@@ -109,6 +109,12 @@ export const projects = sqliteTable(
      */
     autonomousConfined: integer('autonomous_confined', { mode: 'boolean' }).notNull().default(false),
     /**
+     * Les variables d'environnement du serveur qu'une session confinée de ce projet voit
+     * (#403), par leur nom : un `GH_TOKEN`, une clé d'API. Vide par défaut : le nettoyage
+     * d'environnement retire tout le reste.
+     */
+    agentSecrets: text('agent_secrets', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    /**
      * La mémoire du pod du projet dans Kubernetes (#310), en octets : tous ses conteneurs
      * ensemble, le dev container et ses services. Null : la limite par défaut du chart.
      * Sans effet hors d'un cluster, où le dev container tourne sous Docker.

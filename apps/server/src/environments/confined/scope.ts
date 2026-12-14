@@ -57,6 +57,8 @@ export interface SessionScopeInput {
   prototypesDir: string | null
   /** Où vivent les transcripts de Claude : ceux de l'hôte, ou dans le cluster ceux du volume de données (#312). */
   transcripts?: TranscriptHome
+  /** Les secrets que le projet laisse voir à ses agents (#403), déjà lus de l'hôte par `agentSecrets`. */
+  secrets?: Record<string, string>
 }
 
 /** Ce que Claude lit de l'utilisateur dans `~/.claude`, sans connexion ni secret. */
@@ -121,6 +123,6 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     writable,
     readable,
     homeLinks,
-    env: gitEnv(input.cwd),
+    env: { ...input.secrets, ...gitEnv(input.cwd) },
   }
 }

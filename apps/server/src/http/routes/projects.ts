@@ -57,6 +57,7 @@ import { SkillLibrary } from '../../skill-library/store.js'
 import { assertFreeDestination, assertUsableWorkspace, createProject, insertProject } from '../../projects/create.js'
 import { assertDesignSystemDir } from '../../design-system/path.js'
 import { Environments, environmentColumns, environmentOf } from '../../environments/environments.js'
+import { isHostBinding } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
 import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
@@ -329,6 +330,14 @@ export function registerProjectRoutes(
       }
       patch.autonomousConfined = body.autonomousConfined
     }
+    if (body.agentSecrets !== undefined) {
+      const binding = body.agentSecrets.find(isHostBinding)
+      if (binding) {
+        throw new HttpError(400, 'agent_secret_host_binding', '{name} leads to the host: a confined agent never sees it.', { name: binding })
+      }
+      // Vaut au prochain lancement du CLI : un runner déjà lancé garde son environnement.
+      patch.agentSecrets = [...new Set(body.agentSecrets)].sort()
+    }
     if (body.podMemoryLimit !== undefined) {
       const pods = environments.pods
       if (!pods) throw new HttpError(409, 'pod_memory_outside_cluster', 'This server does not run in Kubernetes: a project has no pod memory to set.')
@@ -366,6 +375,7 @@ export function registerProjectRoutes(
       choices: environments.choices(id),
       suggested,
       autonomousConfined: project.autonomousConfined,
+      agentSecrets: project.agentSecrets,
       podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
     }
   })

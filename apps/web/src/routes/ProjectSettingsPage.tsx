@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { PROJECT_CAP_MAX, type ConfinedServices, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
+import { AGENT_SECRETS_MAX, PROJECT_CAP_MAX, type ConfinedServices, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
 import { Banner, Button, EmptyState, SaveBar, SegmentedControl, Select, Switch } from '@solera/ui'
 import { AutonomousConfinementSelect, EnvironmentSelect } from '../components/Environment'
 import { InstructionsPanel } from '../components/instructions/InstructionsPanel'
@@ -118,7 +118,7 @@ function useSettingsDraft(project: ProjectDto) {
     },
     busy: update.isPending,
     error: update.error instanceof ApiRequestError ? update.error.message : null,
-    problem: problem ? t(`projectSettings.problem.${problem}` as MessageKey, { max: String(PROJECT_CAP_MAX) }) : null,
+    problem: problem ? t(`projectSettings.problem.${problem}` as MessageKey, { max: String(problem === 'secretsTooMany' ? AGENT_SECRETS_MAX : PROJECT_CAP_MAX) }) : null,
     // Des gestes restés au brouillon gardent la barre : le retour d'avant ne ressort pas après.
     notice: count > 0 ? null : notice,
     environments,
@@ -228,6 +228,14 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
           keywords: keywords('projectSettings.item.autonomous.keywords'), changed: isChanged('autonomousConfined'),
           render: () => (
             <AutonomousConfinementSelect hideLabel value={draft.autonomousConfined ?? false} onChange={(value) => set('autonomousConfined', Boolean(value))} />
+          ),
+        } satisfies SettingItem,
+        {
+          id: 'agentSecrets', category: 'general', group: execution, kind: 'row', disabled: !owner,
+          label: t('projectSettings.item.agentSecrets.label'), help: t('projectSettings.item.agentSecrets.help'),
+          keywords: keywords('projectSettings.item.agentSecrets.keywords'), changed: isChanged('agentSecrets'),
+          render: () => (
+            <SettingInput label={t('projectSettings.item.agentSecrets.label')} value={draft.agentSecrets ?? ''} onChange={(value) => set('agentSecrets', value)} />
           ),
         } satisfies SettingItem]
       : []),

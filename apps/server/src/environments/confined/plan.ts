@@ -119,6 +119,26 @@ const HOST_BINDINGS = new Set([
   'CLAUDE_CONFIG_DIR',
 ])
 
+/** Une variable que la liste des secrets d'un projet ne peut pas ouvrir : elle mène à l'hôte. */
+export function isHostBinding(name: string): boolean {
+  return HOST_BINDINGS.has(name)
+}
+
+/**
+ * Les secrets qu'un projet laisse voir à ses sessions confinées (#403) : les variables de
+ * l'hôte nommées dans sa liste, vide par défaut. Une variable absente de l'hôte ne passe
+ * pas, ni une qui mène à l'hôte, même nommée. Posées dans `ConfinementScope.env`, elles
+ * passent le nettoyage d'environnement de chaque moteur confiné.
+ */
+export function agentSecrets(names: readonly string[], host: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const name of names) {
+    const value = host[name]
+    if (value !== undefined && !HOST_BINDINGS.has(name)) env[name] = value
+  }
+  return env
+}
+
 /** Sans les variables qui mènent à l'hôte : ce qu'un pod confiné reçoit de Solera (#312). */
 export function withoutHostBindings(env: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !HOST_BINDINGS.has(key)))

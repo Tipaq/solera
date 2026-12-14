@@ -273,12 +273,25 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     choices: new Environments(db).choices('project'),
     suggested: null,
     autonomousConfined: false,
+    agentSecrets: [],
     // Hors d'un cluster, pas de pod : le réglage de sa mémoire se cache, et se refuse.
     podMemory: null,
   })
   const podMemory = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { podMemoryLimit: 2 * 1024 ** 3 } })
   assert.equal(podMemory.statusCode, 409)
   assert.equal(podMemory.json<{ error: { code: string } }>().error.code, 'pod_memory_outside_cluster')
+
+  // La liste des secrets (#403) : gardée sans doublon et triée ; une variable qui mène à
+  // l'hôte, ou un nom qui n'en est pas un, est refusé.
+  const secrets = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: ['NPM_TOKEN', 'GH_TOKEN', 'NPM_TOKEN'] } })
+  assert.equal(secrets.statusCode, 200, secrets.body)
+  assert.deepEqual(db.select().from(projects).get()?.agentSecrets, ['GH_TOKEN', 'NPM_TOKEN'])
+  const socket = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: ['SSH_AUTH_SOCK'] } })
+  assert.equal(socket.statusCode, 400)
+  assert.equal(socket.json<{ error: { code: string } }>().error.code, 'agent_secret_host_binding')
+  const badName = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { agentSecrets: ['1A=b'] } })
+  assert.equal(badName.statusCode, 400)
+  assert.deepEqual(db.select().from(projects).get()?.agentSecrets, ['GH_TOKEN', 'NPM_TOKEN'])
 
   const host = await app.inject({ method: 'PATCH', url: '/api/projects/project', payload: { environment: MACHINE_ENVIRONMENT } })
   assert.equal(host.statusCode, 200, host.body)
