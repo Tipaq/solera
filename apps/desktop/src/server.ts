@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { appendFileSync, closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Readable } from 'node:stream'
-import { KILL_SCRIPT, launchArgs, scriptArgs } from './wsl'
+import { KILL_SCRIPT, PURGE_SCRIPT, launchArgs, scriptArgs } from './wsl'
 
 export interface ServerOptions {
   /** Le Node embarqué, celui sous lequel l'arbre d'exécution a été installé et vérifié. */
@@ -31,6 +31,11 @@ export interface RunningServer {
   ready: Promise<Handshake>
   onExit(listener: (code: number | null) => void): void
   stop(): Promise<void>
+  /**
+   * Après `stop`, pour *Arrêter* (D14) : tue sans condition le groupe du serveur, où
+   * restent les process que ses CLI ont lancés, et rend vrai s'il est vide.
+   */
+  purge(): Promise<boolean>
 }
 
 /** Au-delà, le journal repart d'un fichier neuf, l'ancien gardé à côté. */
@@ -80,7 +85,7 @@ export function startServer(options: ServerOptions): RunningServer {
   // Le serveur a sa propre copie du descripteur ; la nôtre ne servirait qu'à fuir.
   closeSync(log)
 
-  return supervise(child, child.stdio[3] as Readable, () => killTree(child.pid))
+  return supervise(child, child.stdio[3] as Readable, () => killTree(child.pid), () => purgeGroup(child.pid))
 }
 
 export interface WslServerOptions {
@@ -130,7 +135,16 @@ export function startWslServer(options: WslServerOptions): RunningServer {
     })
     killTree(child.pid)
   }
-  return supervise(child, child.stdout as Readable, kill, toLog)
+  const purge = async () => {
+    const result = spawnSync('wsl.exe', scriptArgs(options.distribution, []), {
+      input: PURGE_SCRIPT,
+      encoding: 'utf8',
+      timeout: 10_000,
+      windowsHide: true,
+    })
+    return result.stdout?.trim() === 'gone'
+  }
+  return supervise(child, child.stdout as Readable, kill, purge, toLog)
 }
 
 /**
@@ -138,7 +152,13 @@ export function startWslServer(options: WslServerOptions): RunningServer {
  * processus. L'échange est la première ligne JSON qui porte un port, une session et un
  * cookie ; les autres lignes du canal vont à `other`, jamais celle-là, qui porte la session.
  */
-function supervise(child: ChildProcess, channel: Readable, kill: () => void, other: (line: string) => void = () => {}): RunningServer {
+function supervise(
+  child: ChildProcess,
+  channel: Readable,
+  kill: () => void,
+  purge: () => Promise<boolean>,
+  other: (line: string) => void = () => {},
+): RunningServer {
   let exited = false
   child.once('exit', () => {
     exited = true
@@ -194,6 +214,7 @@ function supervise(child: ChildProcess, channel: Readable, kill: () => void, oth
         child.stdin?.end()
       })
     },
+    purge,
   }
 }
 
@@ -226,6 +247,31 @@ function killTree(pid: number | undefined): void {
     process.kill(-pid, 'SIGKILL')
   } catch {
     // Groupe déjà vide : le serveur et ses enfants sont partis d'eux-mêmes.
+  }
+}
+
+/**
+ * Le groupe du serveur, tué sans condition puis attendu deux secondes au plus : vrai
+ * quand il est vide. Les terminaux, chacun dans sa session, n'en font pas partie : ils
+ * se ferment avec le serveur, leur maître.
+ */
+export async function purgeGroup(pid: number | undefined): Promise<boolean> {
+  if (pid === undefined) return true
+  killTree(pid)
+  const deadline = Date.now() + 2_000
+  while (groupAlive(pid)) {
+    if (Date.now() > deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return true
+}
+
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 

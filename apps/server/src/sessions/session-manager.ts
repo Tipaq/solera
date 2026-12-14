@@ -980,6 +980,15 @@ export class SessionManager {
     return this.queues.get(conversationId)?.length ?? 0
   }
 
+  /**
+   * Vrai si la session travaille : un tour, une sollicitation ouverte, un travail de
+   * fond ou une boucle. Le délai d'inactivité l'épargne (`reapIfIdle`), et l'app de
+   * bureau demande avant de quitter (`activity`).
+   */
+  private isWorking(conversationId: string, managed: ManagedRunner): boolean {
+    return this.isBusy(conversationId) || managed.background > 0 || managed.loops > 0
+  }
+
   /** Vrai si un message envoyé maintenant n'atteindrait pas le CLI immédiatement. */
   private isBusy(conversationId: string): boolean {
     const status = this.runners.get(conversationId)?.status
@@ -2241,7 +2250,7 @@ export class SessionManager {
     const managed = this.runners.get(conversationId)
     if (!managed) return
 
-    if (this.isBusy(conversationId) || managed.background > 0 || managed.loops > 0) {
+    if (this.isWorking(conversationId, managed)) {
       this.armIdleTimer(conversationId, managed)
       return
     }
@@ -2892,7 +2901,7 @@ export class SessionManager {
     let working = 0
     let survivors = 0
     for (const [conversationId, managed] of this.runners) {
-      if (!this.isBusy(conversationId) && managed.background === 0 && managed.loops === 0) continue
+      if (!this.isWorking(conversationId, managed)) continue
       working++
       if (this.runnerHosts && managed.runner instanceof RemoteRunner) survivors++
     }

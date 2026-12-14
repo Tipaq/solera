@@ -115,9 +115,13 @@ test('« Arrêter » arrête chaque runner, puis les hôtes de runner', async (t
   assert.deepEqual(h.sessions.activity(), { working: 0, survivors: 0 })
 })
 
-/** Un hôte de runner factice : un groupe de process détaché, avec un enfant. */
-function fakeHost(script: string): number {
-  const child = spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' })
+/**
+ * Un hôte de runner factice : un groupe de process détaché, avec un enfant. `name` est
+ * son `$0`, que sa ligne de commande porte : un pid repris par un autre programme ne
+ * dit pas `runner-host`.
+ */
+function fakeHost(script: string, name = 'runner-host'): number {
+  const child = spawn('sh', ['-c', script, name], { detached: true, stdio: 'ignore' })
   child.unref()
   return child.pid!
 }
@@ -131,19 +135,21 @@ function groupAlive(pid: number): boolean {
   }
 }
 
-test("l'arrêt des hôtes emporte leur groupe entier, même sourd à SIGTERM, et oublie les hôtes partis", async (t) => {
+test("l'arrêt des hôtes emporte leur groupe entier, même sourd à SIGTERM, épargne un pid repris, et oublie les hôtes", async (t) => {
   if (process.platform === 'win32') return t.skip('le serveur ne tourne pas sous Windows')
   const { db, dir } = await database(t)
   const polite = fakeHost('sleep 30 & wait')
   const deaf = fakeHost('trap "" TERM; sleep 30 & wait')
+  const stranger = fakeHost('sleep 30 & wait', 'autre-programme')
   t.after(() => {
-    for (const pid of [polite, deaf]) if (groupAlive(pid)) process.kill(-pid, 'SIGKILL')
+    for (const pid of [polite, deaf, stranger]) if (groupAlive(pid)) process.kill(-pid, 'SIGKILL')
   })
   // Le temps que `sh` pose son piège avant le signal.
   await new Promise((resolve) => setTimeout(resolve, 200))
   db.insert(runnerHosts).values([
     { key: 'machine', tokenHash: 'a', pid: polite, createdAt: 1 },
     { key: 'confinee', tokenHash: 'b', pid: deaf, createdAt: 1 },
+    { key: 'ancien', tokenHash: 'c', pid: stranger, createdAt: 1 },
   ]).run()
   const hosts = new RunnerHosts({
     db,
@@ -159,5 +165,6 @@ test("l'arrêt des hôtes emporte leur groupe entier, même sourd à SIGTERM, et
   assert.deepEqual(remaining, [])
   assert.equal(groupAlive(polite), false)
   assert.equal(groupAlive(deaf), false)
+  if (process.platform === 'linux') assert.equal(groupAlive(stranger), true, 'un pid repris par un autre programme est épargné')
   assert.deepEqual(db.select().from(runnerHosts).all(), [])
 })

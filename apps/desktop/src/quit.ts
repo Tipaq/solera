@@ -10,22 +10,30 @@ export interface ServerAccess {
   cookie: string
 }
 
+/**
+ * La réponse : *Arrêter* tout (`stop`), ou quitter en laissant ce qui survit au serveur
+ * (`leave`, qui vaut aussi quand rien ne travaille). Null : l'app reste ouverte.
+ */
+export type QuitDecision = 'stop' | 'leave'
+
 /** Assez pour un serveur occupé, pas assez pour qu'un serveur figé retienne l'app. */
 const ACTIVITY_TIMEOUT_MS = 5_000
-/** Les runners ont 10 s chacun, puis les hôtes 6 s (`stopEverything`, côté serveur). */
+/** Les runners ont 10 s, en parallèle, puis les hôtes 6 s (`stopEverything`, côté serveur). */
 const STOP_TIMEOUT_MS = 60_000
 
 /**
  * Demande, avant de quitter, ce qu'il faut faire des agents qui travaillent encore :
- * *Arrêter*, *Laisser finir* ou *Annuler* (D14). Rend vrai si l'app peut quitter.
+ * *Arrêter*, *Laisser finir* ou *Annuler* (D14). Avec *Arrêter*, les runners et les
+ * hôtes de runner sont déjà arrêtés au retour ; reste à l'app de vider le groupe du
+ * serveur une fois celui-ci arrêté (`RunningServer.purge`).
  *
  * Sans agent au travail, rien n'est demandé. Un serveur qui ne répond pas ne dit pas qui
  * travaille : l'app quitte comme avant, et l'arrêt du serveur range ce qu'il porte.
  */
-export async function confirmQuit(access: ServerAccess, logFile: string): Promise<boolean> {
+export async function confirmQuit(access: ServerAccess, logFile: string): Promise<QuitDecision | null> {
   const activity = await call<DesktopActivity>(access, 'GET', '/api/desktop/activity', ACTIVITY_TIMEOUT_MS).catch(() => null)
   const choices = activity && quitChoices(activity)
-  if (!activity || !choices) return true
+  if (!activity || !choices) return 'leave'
 
   const { response } = await dialog.showMessageBox({
     type: 'question',
@@ -38,9 +46,9 @@ export async function confirmQuit(access: ServerAccess, logFile: string): Promis
     noLink: true,
   })
   const choice = choices[response] ?? 'cancel'
-  if (choice === 'cancel') return false
-  if (choice === 'letFinish') return true
-  return stopAgents(access, logFile)
+  if (choice === 'cancel') return null
+  if (choice === 'letFinish') return 'leave'
+  return (await stopAgents(access, logFile)) ? 'stop' : null
 }
 
 function quitDetail(activity: DesktopActivity, choices: QuitChoice[]): string {

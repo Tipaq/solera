@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import { eq } from 'drizzle-orm'
@@ -183,7 +184,7 @@ export class RunnerHosts {
   async terminateAll(graceMs = 5_000): Promise<number[]> {
     this.close()
     const rows = this.options.db.select().from(runnerHosts).all()
-    let pids = rows.flatMap((row) => (row.pid !== null && groupAlive(row.pid) ? [row.pid] : []))
+    let pids = rows.flatMap((row) => (row.pid !== null && groupAlive(row.pid) && isRunnerHost(row.pid) ? [row.pid] : []))
     for (const pid of pids) signalGroup(pid, 'SIGTERM')
     pids = await waitForGroups(pids, graceMs)
     for (const pid of pids) signalGroup(pid, 'SIGKILL')
@@ -565,6 +566,21 @@ function groupAlive(pid: number): boolean {
     // Pas de groupe à ce numéro : l'hôte seul, s'il n'a pas pris le sien.
     return alive(pid)
   }
+}
+
+/**
+ * Faux quand le pid gardé en base a été repris par un autre programme : sa ligne de
+ * commande ne lance plus l'hôte. Sans `/proc` (macOS), on ne peut pas le lire, et on
+ * fait confiance à la base.
+ */
+function isRunnerHost(pid: number): boolean {
+  let cmdline: string
+  try {
+    cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+  } catch {
+    return !existsSync('/proc/self')
+  }
+  return cmdline.includes('runner-host')
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {

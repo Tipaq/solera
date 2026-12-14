@@ -18,6 +18,13 @@ export interface UpdateOptions {
   logDir: string
   /** Seule l'interface de l'app pilote la mise à jour. */
   isAppUrl(url: string): boolean
+  /**
+   * Demande quoi faire des agents qui travaillent (D14), avant que rien ne parte : faux,
+   * l'utilisateur a annulé et la version reste prête.
+   */
+  confirmQuit(): Promise<boolean>
+  /** L'installation n'est pas partie : la réponse de `confirmQuit` ne vaut plus. */
+  abandonQuit(): void
   stopServer(): Promise<void>
   /** Relance le serveur quand l'installation n'a pas pu partir après son arrêt. */
   restartServer(): Promise<void>
@@ -59,7 +66,9 @@ export function setupUpdates(options: UpdateOptions): void {
 
   const install = async () => {
     if (!updater || state.status !== 'ready') return
-    publish({ status: 'installing', version: state.version })
+    const { version } = state
+    if (!(await options.confirmQuit())) return
+    publish({ status: 'installing', version })
     const appImage = updater instanceof AppImageUpdater ? process.env.APPIMAGE : undefined
     // L'installeur Windows ferme l'app une seconde après son lancement : le serveur, dans
     // WSL, doit avoir rangé ses sessions avant.
@@ -68,6 +77,7 @@ export function setupUpdates(options: UpdateOptions): void {
     // verrou d'instance unique : Electron, lui, attend que celle-ci soit sortie.
     const installed = updater.install(true, appImage === undefined)
     if (!installed) {
+      options.abandonQuit()
       if (process.platform === 'win32') await options.restartServer()
       return
     }

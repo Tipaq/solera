@@ -3,8 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { spawn } from 'node:child_process'
 import { readPreferences, writePreferences } from '../src/preferences'
 import { quitChoices } from '../src/quit-prompt'
+import { purgeGroup } from '../src/server'
 
 describe('quitChoices', () => {
   it('ne demande rien quand aucun agent ne travaille', () => {
@@ -35,5 +37,14 @@ describe('preferences', () => {
 
     writeFileSync(file, '{ pas du json')
     assert.deepEqual(readPreferences(file), { quitOnWindowClose: false, trayNoticeShown: false })
+  })
+})
+
+describe('purgeGroup', () => {
+  it("vide le groupe du serveur, enfants laissés par les CLI compris, et le vérifie", { skip: process.platform === 'win32' }, async () => {
+    const child = spawn('sh', ['-c', 'trap "" TERM; sleep 30 & sleep 30 & wait'], { detached: true, stdio: 'ignore' })
+    child.unref()
+    assert.equal(await purgeGroup(child.pid), true)
+    assert.throws(() => process.kill(-child.pid!, 0))
   })
 })

@@ -2,7 +2,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { BrowserWindow, app, dialog, session, shell, type Tray } from 'electron'
 import { stablePort } from './port'
 import { readPreferences, writePreferences } from './preferences'
-import { confirmQuit, type ServerAccess } from './quit'
+import { confirmQuit, type QuitDecision } from './quit'
 import { startServer, type RunningServer } from './server'
 import { loginShellEnv, pathKey } from './shell-env'
 import { text } from './texts'
@@ -34,6 +34,11 @@ let cookie = ''
 let quitting = false
 /** La demande de quitter en cours, le temps que l'utilisateur réponde et que le serveur s'arrête. */
 let quitRequest: Promise<void> | null = null
+/**
+ * La réponse déjà donnée sur les agents au travail : la mise à jour la demande avant
+ * d'installer, et `before-quit` ne la redemande pas ensuite.
+ */
+let quitDecision: QuitDecision | null = null
 /** L'app quitte pour de bon : ses fenêtres se ferment au lieu de se cacher. */
 let leaving = false
 let tray: Tray | null = null
@@ -87,6 +92,10 @@ async function boot(): Promise<void> {
     userData,
     logDir: dirname(logFile),
     isAppUrl,
+    confirmQuit: decideQuit,
+    abandonQuit: () => {
+      quitDecision = null
+    },
     stopServer,
     restartServer: async () => {
       if (startServerProcess) await relaunchServer(startServerProcess)
@@ -188,11 +197,32 @@ async function relaunchServer(start: () => RunningServer): Promise<void> {
   }
 }
 
-/** Arrête le serveur sans quitter l'app, et sans que son arrêt passe pour une panne. */
+/**
+ * Arrête le serveur sans quitter l'app, et sans que son arrêt passe pour une panne. Sur
+ * *Arrêter*, vide ensuite son groupe de process, et dit ce qui y reste.
+ */
 async function stopServer(): Promise<void> {
   const running = server
   server = null
-  await running?.stop()
+  if (!running) return
+  await running.stop()
+  if (quitDecision !== 'stop' || (await running.purge())) return
+  await dialog.showMessageBox({
+    type: 'warning',
+    message: text('purgeLeftovers'),
+    detail: text('purgeLeftoversDetail', { log: logFile }),
+    buttons: [text('ok')],
+  })
+}
+
+/**
+ * Ce qu'il faut faire des agents qui travaillent, demandé une fois avant de quitter
+ * (`quit.ts`). Vrai si l'app peut quitter.
+ */
+async function decideQuit(): Promise<boolean> {
+  if (quitDecision || !server) return true
+  quitDecision = await confirmQuit({ origin, cookie }, logFile).catch((): QuitDecision => 'leave')
+  return quitDecision !== null
 }
 
 function openWindow(): void {
@@ -314,15 +344,11 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   if (quitRequest) return
-  const access: ServerAccess = { origin, cookie }
-  quitRequest = confirmQuit(access, logFile)
-    .catch(() => true)
+  quitRequest = decideQuit()
     .then(async (confirmed) => {
       if (!confirmed) return
       quitting = true
-      const running = server
-      server = null
-      await running?.stop()
+      await stopServer()
       app.quit()
     })
     .finally(() => {
