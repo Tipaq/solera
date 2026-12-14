@@ -119,6 +119,50 @@ const HOST_BINDINGS = new Set([
   'CLAUDE_CONFIG_DIR',
 ])
 
+/**
+ * Les variables que Solera pose lui-même à un processus confiné, ou que le système lit
+ * pour se charger : un secret du même nom remplacerait le compte de la session ou le home
+ * du conteneur par la valeur du serveur.
+ */
+const SOLERA_VARIABLES = new Set([
+  'HOME',
+  'PATH',
+  'TMPDIR',
+  'SHELL',
+  'USER',
+  'LOGNAME',
+  'PWD',
+  'NODE_OPTIONS',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_BASE_URL',
+  'CODEX_HOME',
+  'GROK_HOME',
+])
+const SOLERA_PREFIXES = ['SOLERA_', 'CLAUDE_', 'GIT_', 'LD_', 'DYLD_', 'LC_']
+
+/**
+ * Une variable que la liste des secrets d'un projet ne peut pas ouvrir : elle mène à
+ * l'hôte (`HOST_BINDINGS`), ou Solera la pose lui-même.
+ */
+export function isReservedVariable(name: string): boolean {
+  return HOST_BINDINGS.has(name) || SOLERA_VARIABLES.has(name) || SOLERA_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
+
+/**
+ * Les secrets qu'un projet laisse voir à ses sessions confinées (#403) : les variables de
+ * l'hôte nommées dans sa liste, vide par défaut. Une variable absente de l'hôte ne passe
+ * pas, ni une réservée, même nommée. Posées dans `ConfinementScope.env`, elles passent le
+ * nettoyage d'environnement de chaque moteur confiné.
+ */
+export function agentSecrets(names: readonly string[], host: NodeJS.ProcessEnv): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const name of names) {
+    const value = host[name]
+    if (value !== undefined && !isReservedVariable(name)) env[name] = value
+  }
+  return env
+}
+
 /** Sans les variables qui mènent à l'hôte : ce qu'un pod confiné reçoit de Solera (#312). */
 export function withoutHostBindings(env: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !HOST_BINDINGS.has(key)))

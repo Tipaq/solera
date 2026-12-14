@@ -25,6 +25,8 @@ const environments: ProjectEnvironmentsDto = {
   choices: [MACHINE_ENVIRONMENT, DEVCONTAINER_ENVIRONMENT],
   suggested: null,
   autonomousConfined: false,
+  agentSecrets: ['GH_TOKEN'],
+  podMemory: null,
 }
 
 const devcontainer = { repository: null, managed: null, template: '{}', compose: true, confinedServices: 'shared' } as ProjectDevcontainerDto
@@ -78,4 +80,15 @@ test('brouillon : ce qui empêche d’enregistrer', () => {
   assert.equal(draftProblem(draftOf(base, { workspacePath: '' })), 'pathEmpty')
   assert.equal(draftProblem(draftOf(base, { cap: 'x'.repeat(281) })), 'capTooLong')
   assert.equal(draftProblem(draftOf(base, { cap: 'x'.repeat(280) })), null)
+})
+
+test('secrets (#403) : une liste tapée, comparée et envoyée comme le serveur la garde', () => {
+  const base = settingsBaseOf(project, environments)
+  assert.equal(base.agentSecrets, 'GH_TOKEN')
+  // L'ordre, les virgules et les doublons ne sont pas une modification.
+  assert.deepEqual(changedFields(base, { agentSecrets: ' GH_TOKEN, GH_TOKEN ' }), [])
+  assert.deepEqual(settingsPatchOf(base, { agentSecrets: 'NPM_TOKEN, GH_TOKEN' }), { agentSecrets: ['GH_TOKEN', 'NPM_TOKEN'] })
+  assert.deepEqual(settingsPatchOf(base, { agentSecrets: '' }), { agentSecrets: [] })
+  assert.equal(draftProblem(draftOf(base, { agentSecrets: 'GH_TOKEN 1BAD' })), 'secretInvalid')
+  assert.equal(draftProblem(draftOf(base, { agentSecrets: 'A B' })), null)
 })
