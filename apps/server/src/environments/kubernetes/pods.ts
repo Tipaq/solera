@@ -12,6 +12,7 @@ import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
 import { managedDevcontainers, parseEnv, privateDir, sessionUsers, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
+import { devcontainerTrust, type DevcontainerTrust } from '../devcontainer/trust.js'
 import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 import { podAgentRefusal } from '../engines.js'
@@ -174,6 +175,7 @@ export class PodEnvironments implements ProjectContainers {
   private readonly homes = new Map<string, Set<string>>()
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
+  private trustStore: DevcontainerTrust | null = null
   private managedStore: ManagedDevcontainers | null = null
   /** Combien de temps attendre qu'un pod supprimé disparaisse avant d'effacer ses données ; réduit par les tests. */
   deleteTimeoutMs = 60_000
@@ -213,6 +215,12 @@ export class PodEnvironments implements ProjectContainers {
     return this.managedStore
   }
 
+  /** La confiance donnée au `devcontainer.json` du dépôt de chaque projet (#402). */
+  get trust(): DevcontainerTrust {
+    this.trustStore ??= devcontainerTrust(this.paths)
+    return this.trustStore
+  }
+
   /** Ce qui distingue cette instance de Solera d'une autre dans le même namespace. */
   private get instance(): string {
     return createHash('sha256').update(this.paths.data).digest('hex').slice(0, 8)
@@ -247,6 +255,8 @@ export class PodEnvironments implements ProjectContainers {
    */
   async prepare(project: Project, need: ContainerNeed, confined: boolean): Promise<void> {
     refuseOtherAgents(need)
+    // Avant tout, pod déjà démarré compris : un `devcontainer.json` changé redemande.
+    this.trust.assertTrusted(project)
     if (confined) {
       // Le pod de la session démarre à l'`open` de son fournisseur : ici, on vérifie
       // seulement que le `devcontainer.json` donne une image qu'il sait démarrer.
@@ -369,6 +379,8 @@ export class PodEnvironments implements ProjectContainers {
    * nouvelle image ou un nouvel utilisateur. Long, suivi dans Services.
    */
   restart(project: Project): Promise<RunningPod> {
+    // Avant de supprimer le pod : un refus le laisse tourner tel qu'il est.
+    this.trust.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is already starting.', async () => {
       this.forget(project.id)
       await this.delete(this.podName(project.id))
@@ -406,6 +418,7 @@ export class PodEnvironments implements ProjectContainers {
    * est recréé. Refusé pendant un démarrage, comme l'arrêt.
    */
   resetServiceData(project: Project): Promise<RunningPod> {
+    this.trust.assertTrusted(project)
     return this.startups.replace(project.id, 'This pod is starting: reset its data once it has started.', async () => {
       this.forget(project.id)
       await this.eraseServiceData(project.id)
@@ -479,6 +492,7 @@ export class PodEnvironments implements ProjectContainers {
   private async devcontainerOf(project: Project): Promise<{ configuration: unknown; compose: DevcontainerCompose | null; devcontainer: PodDevcontainer }> {
     const configPath = this.configPathOf(project)
     if (!configPath) throw new ContainerRefusal('devcontainer_missing', `${project.workspacePath} has no devcontainer.json.`)
+    this.trust.assertTrusted(project)
     let configuration: unknown
     try {
       configuration = JSON.parse(stripJsonc(readFileSync(configPath, 'utf8')))

@@ -11,6 +11,8 @@ export class ContainerRefusal extends Error {
       | 'devcontainer_arch'
       | 'devcontainer_unconfined'
       | 'devcontainer_paths'
+      /** Le `devcontainer.json` du dépôt n'a pas la confiance du propriétaire, ou a changé depuis (#402). */
+      | 'devcontainer_untrusted'
       /** Fournisseur « pod » : une image à construire, que le cluster ne construit pas (ADR 0002). */
       | 'devcontainer_prebuild'
       /** Un CLI que les pods ne portent pas encore (#312). */

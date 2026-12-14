@@ -72,6 +72,16 @@ export function useSetProjectDevcontainer(projectId: string) {
   })
 }
 
+/** Fait confiance au `devcontainer.json` du dépôt, tel que son empreinte `hash` le désigne (#402). */
+export function useTrustProjectDevcontainer(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (hash: string) => api.post<{ ok: true }>(`/api/projects/${projectId}/devcontainer/trust`, { hash }),
+    // Refusée parce que les fichiers ont changé : la relecture montre les nouveaux.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.devcontainer(projectId) }),
+  })
+}
+
 /** Un dossier déjà là (`workspacePath`), ou un dossier à créer dans `parentDir`. */
 export type CreateProjectInput = (
   | { name: string; workspacePath: string; visibility: 'private' | 'shared' }

@@ -209,8 +209,14 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
     },
   } as unknown as KubeApi
   const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_HOST_IMAGE: 'solera:1' }, { port: 7517 })!
-  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths, () => [])
+  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents'), devcontainerTrust: join(v.dataDir, 'devcontainer-trust') } as Paths, () => [])
   return { pods, created, deleted, calls }
+}
+
+/** Le propriétaire fait confiance au `devcontainer.json` du dépôt, tel qu'il est (#402). */
+async function trustRepo(pods: PodEnvironments, workspacePath: string): Promise<void> {
+  const project = { id: 'p1', workspacePath }
+  assert.ok(await pods.trust.trust(project, pods.trust.state(project)!.hash, 'owner'))
 }
 
 test("le pod d'un terminal confiné démarre, voit ses montages, et disparaît à sa fermeture", async (t) => {
@@ -271,6 +277,7 @@ test("une session confinée en copie a ses propres services dans son pod : des v
     // Ponctuel : sorti sans erreur, il a fait son travail.
     { name: 'svc-cache', state: { terminated: { exitCode: 0, reason: 'Completed' } } },
   ])
+  await trustRepo(cluster.pods, v.repo)
   const project = { id: 'p1', workspacePath: v.repo, confinedServices: 'copy' as const }
   await cluster.pods.prepare(project, { cwd: v.tree }, true)
   const lines: string[] = []
@@ -306,6 +313,7 @@ test("une session confinée sur les services partagés du projet prend sa copie 
     { name: 'svc-db', state: running },
     { name: 'svc-cache', state: running },
   ])
+  await trustRepo(cluster.pods, v.repo)
   // Le défaut d'un projet, puis le réglage écrit : les services partagés.
   for (const project of [{ id: 'p1', workspacePath: v.repo }, { id: 'p1', workspacePath: v.repo, confinedServices: 'shared' as const }]) {
     await cluster.pods.prepare(project, { cwd: v.tree }, true)
@@ -329,6 +337,7 @@ test("sans docker-compose, le réglage des services ne change rien au pod confin
   mkdirSync(join(v.repo, '.devcontainer'))
   writeFileSync(join(v.repo, '.devcontainer', 'devcontainer.json'), JSON.stringify({ image: 'node:22' }))
   const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
+  await trustRepo(cluster.pods, v.repo)
   const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, workspaceScope(v.tree))
   await provider.open()
   const [manifest] = cluster.created as ConfinedManifest[]
@@ -346,6 +355,7 @@ test("un service de la copie qui sort au démarrage refuse la session et supprim
     { name: 'svc-db', state: { terminated: { exitCode: 1, reason: 'Error' } } },
     { name: 'svc-cache', state: { running: { startedAt: new Date(Date.now() - 60_000).toISOString() } } },
   ])
+  await trustRepo(cluster.pods, v.repo)
   const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo, confinedServices: 'copy' }, workspaceScope(v.tree))
   await assert.rejects(
     provider.open(),

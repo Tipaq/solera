@@ -421,10 +421,17 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
         memory: join(data, 'memory'),
         attachments: join(data, 'attachments'),
         skillLibrary: join(data, 'skill-library'),
+        devcontainerTrust: join(data, 'devcontainer-trust'),
       } as Paths,
       (projectId) => (projectId === 'p1' ? ['alice'] : ['bob']),
     )
-    await assert.rejects(pods.prepare({ id: 'p1', workspacePath }, { cwd: workspacePath, userId: 'carol' }, false), /disappeared/)
+    const project = { id: 'p1', workspacePath }
+    // Sans la confiance du propriétaire, rien n'est créé (#402).
+    await assert.rejects(pods.prepare(project, { cwd: workspacePath, userId: 'carol' }, false), { code: 'devcontainer_untrusted' })
+    assert.equal(created, null)
+    assert.throws(() => pods.restart(project), { code: 'devcontainer_untrusted' })
+    assert.ok(await pods.trust.trust(project, pods.trust.state(project)!.hash, 'alice'))
+    await assert.rejects(pods.prepare(project, { cwd: workspacePath, userId: 'carol' }, false), /disappeared/)
     assert.ok(created, 'le pod doit avoir été créé')
     const homes = mountedHomes(created)
     assert.deepEqual([...homes].sort(), ['alice', 'carol'])

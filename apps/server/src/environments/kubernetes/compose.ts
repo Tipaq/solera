@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, isAbsolute, posix, resolve } from 'node:path'
 import { parse } from 'yaml'
-import { composeFilesOf } from '../devcontainer/containers.js'
+import { composeFilesOf } from '../devcontainer/tools.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
 
 /**
