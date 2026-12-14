@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -59,7 +58,7 @@ import { assertDesignSystemDir } from '../../design-system/path.js'
 import { Environments, environmentColumns, environmentOf } from '../../environments/environments.js'
 import { isReservedVariable } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
-import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
+import { defaultDevcontainerJson, InvalidDevcontainerError } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
 import { listCandidates, prototypesOfDesignSystem } from '../../design-system/storybooks.js'
 
@@ -317,7 +316,6 @@ export function registerProjectRoutes(
       Object.assign(patch, environmentColumns(body.environment))
     }
 
-    if (body.confinedServices !== undefined) patch.confinedServices = body.confinedServices
     if (body.cap !== undefined) patch.cap = body.cap
     if (body.autonomousConfined !== undefined) {
       // Comme l'environnement du projet : un réglage que ce serveur ne sait pas tenir
@@ -400,8 +398,6 @@ export function registerProjectRoutes(
       repository: own ? relative(project.workspacePath, own) : null,
       managed: kept,
       template: defaultDevcontainerJson(project.name, project.workspacePath, environments.pods !== null),
-      compose: usesCompose(own ? readFileSync(own, 'utf8') : kept),
-      confinedServices: project.confinedServices,
     }
   })
 

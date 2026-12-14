@@ -585,13 +585,10 @@ export class PodEnvironments implements ProjectContainers {
     const project = spec.project
     const read = await this.devcontainerOf(project)
     const devcontainer = read.devcontainer
-    // Une copie des services à la session (#380) : des volumes vides, rien du projet ni
-    // de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun port. Ceux du
-    // pod du projet lui sont injoignables (la NetworkPolicy de `solera-envs` n'ouvre pas
-    // un pod à l'autre) : le réglage « partagés » prend aussi la copie, et le dit.
-    if (read.compose && (project.confinedServices ?? 'shared') === 'shared') {
-      log("The project's shared docker-compose services cannot be reached from a confined pod: this session gets its own copy of them.")
-    }
+    // Toujours une copie des services à la session (#380, #409) : des volumes vides, rien
+    // du projet ni de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun
+    // port, et ceux du pod du projet lui sont injoignables (la NetworkPolicy de
+    // `solera-envs` n'ouvre pas un pod à l'autre).
     const services = this.servicesOf(read.compose, 'copy', project, { ...devcontainer, forwardPorts: [] }, log)
     // La limite du projet (#310) vaut aussi pour chacun de ses pods confinés, services
     // compris ; la réservation reste celle du chart, que le quota de solera-envs compte

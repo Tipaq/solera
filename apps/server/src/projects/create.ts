@@ -115,7 +115,6 @@ export async function insertProject(
     designSystemPath: null,
     cap: null,
     turnCheckpoints: true,
-    confinedServices: 'shared',
     autonomousConfined: false,
     agentSecrets: [],
     podMemoryLimit: null,

@@ -76,14 +76,6 @@ export function isConfined(environment: ExecutionEnvironment): boolean {
   return environment.profile !== 'open'
 }
 
-/**
- * Les services docker-compose du dev container (une base de données…), pour le
- * conteneur d'une session confinée : ceux du projet, partagés, ou une copie à elle,
- * supprimée avec elle (#145). Un réglage du projet.
- */
-export const confinedServicesSchema = z.enum(['shared', 'copy'])
-export type ConfinedServices = z.infer<typeof confinedServicesSchema>
-
 export function sameEnvironment(a: ExecutionEnvironment, b: ExecutionEnvironment): boolean {
   return a.toolchain === b.toolchain && a.profile === b.profile
 }
@@ -150,10 +142,6 @@ export interface ProjectDevcontainerDto {
   managed: string | null
   /** Le modèle de départ : l'image de base avec git, et les features de la stack détectée. */
   template: string
-  /** Le dev container passe par docker-compose : le réglage des services a un objet. */
-  compose: boolean
-  /** Les services docker-compose que voit le conteneur d'une session confinée (#145). */
-  confinedServices: ConfinedServices
 }
 
 /** Écrire le `devcontainer.json` que Solera garde : du JSON avec commentaires (JSONC). */

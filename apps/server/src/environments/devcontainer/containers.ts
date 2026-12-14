@@ -223,7 +223,6 @@ export class Devcontainers implements ProjectContainers {
       projectId: project.id,
       plan: ephemeralPlan(scope),
       cwd: scope.workspaces[0]!,
-      services: project.confinedServices ?? 'shared',
     })
   }
 
@@ -414,7 +413,9 @@ export class Devcontainers implements ProjectContainers {
   /**
    * Démarre le conteneur d'une session confinée : l'image du conteneur du projet, sa
    * configuration sans ce qui construit ni ce qui ouvre l'hôte, les seuls montages de la
-   * session, le réseau des services docker-compose (partagés ou copiés). Refusé s'il
+   * session, et sa propre copie des services docker-compose (#409). Il ne rejoint jamais
+   * le réseau du projet, ni celui de l'hôte : le réseau de sa copie, ou à défaut le pont
+   * par défaut de Docker, où rien du projet n'est joignable par son nom. Refusé s'il
    * montre quand même un dossier de l'hôte (une feature qui monte le socket de Docker)
    * ou tourne en mode privilégié.
    */
@@ -435,14 +436,12 @@ export class Devcontainers implements ProjectContainers {
     const dir = join(this.paths.ephemeral, id)
     try {
       const runArgs = ['--label', `${INSTANCE_LABEL}=${this.instance}`, '--label', `${PID_LABEL}=${process.pid}`]
-      const network = project.networks[0]
-      if (project.networkMode === 'host') {
-        runArgs.push('--network=host')
-      } else if (composeProject && network && spec.services === 'copy' && config.path) {
-        composeCopy = await this.copyServices(config.configuration, config.path, copyName, dir, onLog)
-        runArgs.push(`--network=${composeCopy ? copiedNetwork(network, composeProject, copyName) : network}`)
-      } else if (network && network !== 'bridge') {
-        runArgs.push(`--network=${network}`)
+      if (composeProject && config.path) {
+        const copy = await this.copyServices(config.configuration, config.path, copyName, dir, onLog)
+        if (copy) {
+          composeCopy = copyName
+          runArgs.push(`--network=${copiedNetwork(project.networks[0], composeProject, copyName, copy.networks)}`)
+        }
       }
       const mounts = ephemeralMounts(spec.plan, spec.cwd, { source: this.agents.root, target: AGENTS_MOUNT })
       const override = ephemeralConfig({
@@ -486,7 +485,7 @@ export class Devcontainers implements ProjectContainers {
       await ports.start()
       return { label: id, container, composeCopy, ports }
     } catch (err) {
-      await this.removeEphemeral({ label: id, ports, composeCopy: composeCopy ?? (spec.services === 'copy' ? copyName : null) })
+      await this.removeEphemeral({ label: id, ports, composeCopy: composeCopy ?? (composeProject ? copyName : null) })
       if (err instanceof ContainerRefusal) throw err
       throw new ContainerRefusal('devcontainer_failed', (err as Error).message)
     } finally {
@@ -499,7 +498,8 @@ export class Devcontainers implements ProjectContainers {
    * un projet docker-compose à la session : ses conteneurs, son réseau et ses volumes
    * lui appartiennent. Lancée depuis la configuration résolue et réécrite
    * (`copiedCompose`) : ni ports publiés ni nom fixe, qui heurteraient les services du
-   * projet, ni dossier de l'hôte partagé avec eux. Null quand il n'y a rien à copier.
+   * projet, ni dossier de l'hôte partagé avec eux, ni réseau externe qui les
+   * rejoindrait. Rend les réseaux de ses conteneurs ; null quand il n'y a rien à copier.
    */
   private async copyServices(
     configuration: unknown,
@@ -507,7 +507,7 @@ export class Devcontainers implements ProjectContainers {
     copyName: string,
     dir: string,
     onLog: (line: string) => void,
-  ): Promise<string | null> {
+  ): Promise<{ networks: string[] } | null> {
     const files = composeFilesOf(configuration, configPath)
     if (files.length === 0) return null
     const resolved = JSON.parse(
@@ -518,6 +518,7 @@ export class Devcontainers implements ProjectContainers {
     ) as unknown
     const { service, runServices } = (configuration ?? {}) as { service?: unknown; runServices?: unknown }
     const copy = copiedCompose(resolved, {
+      copy: copyName,
       exclude: typeof service === 'string' ? service : null,
       only: Array.isArray(runServices) ? runServices.filter((name): name is string => typeof name === 'string') : null,
     })
@@ -527,17 +528,19 @@ export class Devcontainers implements ProjectContainers {
     await mkdir(dir, { recursive: true })
     await writeFile(file, JSON.stringify(copy.config, null, 2))
     await this.tools.compose(['-p', copyName, '--project-directory', dirname(files[0]!), '-f', file, 'up', '-d', ...copy.services])
+    const networks = new Set<string>()
     for (const { id } of await this.tools.labelled(`com.docker.compose.project=${copyName}`, 'com.docker.compose.service')) {
       const started = await this.tools.describe(id)
+      for (const network of started?.networks ?? []) networks.add(network)
       const issues = started ? unconfinedParts(started, []) : []
       if (issues.length > 0) {
         throw new ContainerRefusal(
           'devcontainer_unconfined',
-          `A copied docker-compose service would open the host (${issues.join('; ')}). Share the project's services instead, in the project settings.`,
+          `A copied docker-compose service would open the host (${issues.join('; ')}). Run this session unconfined.`,
         )
       }
     }
-    return copyName
+    return { networks: [...networks] }
   }
 
   /** Les liens du home de la session vers ce qui est monté de l'hôte : les transcripts de Claude, ses consignes. */
