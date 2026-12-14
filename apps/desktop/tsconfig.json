@@ -6,5 +6,5 @@
     "noEmit": true,
     "declaration": false
   },
-  "include": ["src", "tsup.config.ts"]
+  "include": ["src", "test", "tsup.config.ts"]
 }

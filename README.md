@@ -167,7 +167,7 @@ Solera comes in two editions, built from the same server and interface:
 | Package | Download |
 |---|---|
 | macOS, Apple Silicon | [Solera-mac-arm64.dmg](https://github.com/Tipaq/solera/releases/latest/download/Solera-mac-arm64.dmg) |
-| Windows | [Solera-win-x64.exe](https://github.com/Tipaq/solera/releases/latest/download/Solera-win-x64.exe) |
+| Windows (with WSL 2) | [Solera-win-x64.exe](https://github.com/Tipaq/solera/releases/latest/download/Solera-win-x64.exe) |
 | Debian, Ubuntu | [x64 `.deb`](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-amd64.deb) · [arm64 `.deb`](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-arm64.deb) |
 | Other Linux | [x64 AppImage](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-x86_64.AppImage) · [arm64 AppImage](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-arm64.AppImage) |
 
