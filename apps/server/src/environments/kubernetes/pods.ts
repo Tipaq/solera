@@ -9,7 +9,7 @@ import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, type
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
-import { managedDevcontainers, parseEnv, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
+import { managedDevcontainers, parseEnv, sessionUsers, targetArch, type ContainerNeed } from '../devcontainer/containers.js'
 import { binaryName } from '../devcontainer/environment.js'
 import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.js'
 import { portsConfigOf } from '../devcontainer/ports.js'
@@ -508,7 +508,7 @@ export class PodEnvironments implements ProjectContainers {
       existing = null
     }
     if (!existing) {
-      const homes = this.homesFor(project.id, userId)
+      const homes = sessionUsers(this.usersOf, project.id, userId)
       const services = this.servicesOf(compose, 'shared', project, devcontainer, log)
       const manifest = podManifest({
         name,
@@ -895,15 +895,6 @@ export class PodEnvironments implements ProjectContainers {
     ]
   }
 
-  /**
-   * Les utilisateurs dont le pod monte le home de CLI, en lecture-écriture : ceux des
-   * sessions du projet qui tournent dans son pod, et celui qui le démarre. Pas les
-   * autres comptes du serveur : leurs identifiants n'ont rien à faire dans ce pod (#398).
-   */
-  private homesFor(projectId: string, userId: string | undefined): string[] {
-    const users = [...this.usersOf(projectId), ...(userId ? [userId] : [])]
-    return [...new Set(users.filter((name) => /^[A-Za-z0-9_-]+$/.test(name)))]
-  }
 
   private get(name: string): Promise<PodObject | null> {
     return this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${name}`, undefined, { missingOk: true })
