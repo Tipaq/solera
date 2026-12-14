@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { openDatabase, projects } from '@solera/db'
+import { eq } from 'drizzle-orm'
 import { UNKNOWN_AUTH } from './agents/auth.js'
 import { createAgentRegistry } from './agents/registry.js'
 import { purgeIdempotencyKeys } from './auth/api-tokens.js'
@@ -139,10 +140,12 @@ async function main(): Promise<void> {
   const actions = new ActionRunner(db, config, terminals, sessions.environments, undefined, (id) => sessions.runnerEnvironment(id))
   // Un pod de projet sans session ni terminal s'arrête au bout de son délai (#741). Les
   // actions et les services lancés par l'utilisateur y tournent dans un terminal.
-  sessions.environments.pods?.stopWhenIdle((podName) => {
-    const inPod = (environment: unknown) => environment instanceof PodEnvironment && environment.podName === podName
-    return sessions.liveEnvironments().some((session) => inPod(session.environment)) || terminals.live().some((terminal) => inPod(terminal.environment))
-  })
+  sessions.environments.pods?.stopWhenIdle(
+    (podName) =>
+      sessions.liveEnvironments().some((session) => PodEnvironment.runsIn(session.environment, podName)) ||
+      terminals.live().some((terminal) => PodEnvironment.runsIn(terminal.environment, podName)),
+    (projectId) => db.select({ workspacePath: projects.workspacePath }).from(projects).where(eq(projects.id, projectId)).get()?.workspacePath ?? null,
+  )
   // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
   if (sessions.environments.pods) {
     const left = await leaveTheHost(db, config.paths, (conversation) => {

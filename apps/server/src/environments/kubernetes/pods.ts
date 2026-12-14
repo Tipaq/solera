@@ -416,17 +416,17 @@ export class PodEnvironments implements ProjectContainers {
    * démarrage en cours, ni quelqu'un branché sur leur aperçu tailnet. Les pods des
    * sessions confinées partent déjà avec leur session. Sans délai réglé, rien.
    */
-  stopWhenIdle(inUse: (podName: string) => boolean, everyMs = 30_000): () => void {
+  stopWhenIdle(inUse: (podName: string) => boolean, workspaceOf: (projectId: string) => string | null, everyMs = 30_000): () => void {
     if (!this.idle.enabled) return () => undefined
     const timer = setInterval(() => {
-      void this.sweepIdle(inUse).catch((err: unknown) => console.warn('[environments] relevé de l\'inactivité des pods impossible :', err))
+      void this.sweepIdle(inUse, workspaceOf).catch((err: unknown) => console.warn('[environments] relevé de l\'inactivité des pods impossible :', err))
     }, everyMs)
     timer.unref()
     return () => clearInterval(timer)
   }
 
   /** Un relevé de l'inactivité : arrête les pods dont le délai est écoulé, et rend leurs projets. */
-  async sweepIdle(inUse: (podName: string) => boolean): Promise<string[]> {
+  async sweepIdle(inUse: (podName: string) => boolean, workspaceOf: (projectId: string) => string | null = () => null): Promise<string[]> {
     if (this.idleSweeping) return []
     this.idleSweeping = true
     try {
@@ -437,24 +437,28 @@ export class PodEnvironments implements ProjectContainers {
         const projectId = projectOfPod(pod)
         if (!projectId || pod.metadata.name !== this.podName(projectId)) continue
         seen.add(projectId)
+        // Un pod retrouvé par un serveur redémarré : son aperçu se suit dès maintenant, pas
+        // à la prochaine session. Si son `devcontainer.json` ne se lit plus, un Service
+        // d'aperçu en place le garde, faute de savoir si quelqu'un s'en sert.
+        const unwatched = !(await this.adoptPreview(pod, projectId, workspaceOf))
         const usedAt = this.previews?.usedAt(projectId)
         if (usedAt) this.idle.touch(projectId, usedAt)
-        const busy = this.startups.isStarting(projectId) || this.idleStopping.has(projectId) || inUse(pod.metadata.name)
+        const busy = this.startups.isStarting(projectId) || this.idleStopping.has(projectId) || inUse(pod.metadata.name) || unwatched
         if (this.idle.observe(projectId, busy)) due.push({ projectId, name: pod.metadata.name })
       }
       this.idle.keepOnly(seen)
       // Sans `await` entre la décision et l'oubli : un démarrage qui arrive après trouve
       // le pod oublié, et attend sa suppression avant d'en recréer un.
-      const stops = due.map(({ projectId, name }) => {
+      // Les relevés d'aperçu ont attendu l'API : un usage arrivé depuis la décision l'annule.
+      const stops = due.filter(({ projectId }) => this.idle.due(projectId) && !this.startups.isStarting(projectId)).map(({ projectId, name }) => {
         this.forget(projectId)
         this.idle.markStopped(projectId)
         const stopping = this.delete(name).finally(() => this.idleStopping.delete(projectId))
         this.idleStopping.set(projectId, stopping)
         console.info(`[environments] pod ${name} arrêté après ${this.settings.idleMinutes} min sans usage`)
-        return stopping
+        return stopping.then(() => ({ projectId }))
       })
-      await Promise.all(stops)
-      return due.map(({ projectId }) => projectId)
+      return (await Promise.all(stops)).map((stop) => stop.projectId)
     } finally {
       this.idleSweeping = false
     }
@@ -465,7 +469,42 @@ export class PodEnvironments implements ProjectContainers {
    * rien ne s'en sert d'ici là, et quand il s'est arrêté faute d'usage.
    */
   idleStatus(projectId: string): { stopsAt: number | null; stoppedAt: number | null } {
-    return { stopsAt: this.idle.stopsAt(projectId), stoppedAt: this.idle.stoppedAt(projectId) }
+    // Quelqu'un est sur l'aperçu : rien ne s'annonce, son délai repart à chaque relevé.
+    const stopsAt = this.previews?.inUse(projectId) ? null : this.idle.stopsAt(projectId)
+    return { stopsAt, stoppedAt: this.idle.stoppedAt(projectId) }
+  }
+
+  /**
+   * Suit l'aperçu d'un pod qui tourne sans que ce serveur l'ait démarré. Rend faux quand
+   * son usage reste inconnu : le `devcontainer.json` ne se lit plus et un Service
+   * d'aperçu est en place. Vrai sans aperçu, ou déjà suivi.
+   */
+  private async adoptPreview(pod: PodObject, projectId: string, workspaceOf: (projectId: string) => string | null): Promise<boolean> {
+    if (!this.previews || this.previews.watching(projectId) || this.startups.isStarting(projectId)) return true
+    const name = pod.metadata.name
+    const uid = pod.metadata.uid
+    const workspacePath = projectId === THREADS_POD_PROJECT ? this.paths.threads : workspaceOf(projectId)
+    if (podReady(pod) && uid && workspacePath) {
+      try {
+        const { configuration, compose } = await this.devcontainerOf({ id: projectId, workspacePath })
+        this.watchPreview({ id: projectId, workspacePath }, { name, uid }, configuration, compose)
+        return true
+      } catch {
+        // Retombe sur le Service.
+      }
+    }
+    const service = await this.api.request('GET', `/api/v1/namespaces/${this.namespace}/services/${name}`, undefined, { missingOk: true })
+    return !service
+  }
+
+  private watchPreview(project: Project, pod: { name: string; uid: string }, configuration: unknown, compose: DevcontainerCompose | null): void {
+    this.previews?.watch({
+      projectId: project.id,
+      workspacePath: project.workspacePath,
+      pod,
+      ports: podPortsConfig(portsConfigOf(configuration), compose),
+      readSockets: () => this.sockets(pod.name),
+    })
   }
 
   /**
@@ -683,13 +722,7 @@ export class PodEnvironments implements ProjectContainers {
     if (this.previews && uid) {
       // Vite refuse un nom d'hôte qu'il ne connaît pas : celui du tailnet en est un.
       pod.env[VITE_ALLOWED_HOSTS] ??= '.ts.net'
-      this.previews.watch({
-        projectId: project.id,
-        workspacePath: project.workspacePath,
-        pod: { name, uid },
-        ports: podPortsConfig(portsConfigOf(configuration), compose),
-        readSockets: () => this.sockets(name),
-      })
+      this.watchPreview(project, { name, uid }, configuration, compose)
     }
     return pod
   }

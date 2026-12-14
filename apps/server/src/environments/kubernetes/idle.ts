@@ -51,6 +51,12 @@ export class IdleStops {
     return now - last >= this.delayMs
   }
 
+  /** Le délai du pod du projet est-il écoulé, sans rien relever ? Un usage arrivé depuis le relevé le repousse. */
+  due(projectId: string): boolean {
+    const last = this.lastActive.get(projectId)
+    return this.enabled && last !== undefined && this.now() - last >= this.delayMs
+  }
+
   /** Quand le pod s'arrêtera si rien ne s'en sert d'ici là ; null sans délai, ou avant son premier relevé. */
   stopsAt(projectId: string): number | null {
     const last = this.lastActive.get(projectId)

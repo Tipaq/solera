@@ -137,6 +137,8 @@ interface Watch {
   failure: string | null
   /** Le dernier relevé où quelqu'un, hors du pod, était branché sur un port publié (#741). */
   usedAt: number | null
+  /** Le dernier relevé voyait-il quelqu'un branché ? */
+  usedNow: boolean
 }
 
 /**
@@ -161,7 +163,7 @@ export class PodPreviews {
     const known = this.watches.get(target.projectId)
     if (known?.target.pod.uid === target.pod.uid) return
     this.unwatch(target.projectId)
-    const watch: Watch = { target, timer: null, stopped: false, applied: [], loopbackOnly: [], detected: new Set(), host: null, failure: null, usedAt: null }
+    const watch: Watch = { target, timer: null, stopped: false, applied: [], loopbackOnly: [], detected: new Set(), host: null, failure: null, usedAt: null, usedNow: false }
     this.watches.set(target.projectId, watch)
     void this.tick(watch)
   }
@@ -204,6 +206,16 @@ export class PodPreviews {
     )
   }
 
+  /** Le pod du projet est-il suivi ? Un serveur redémarré ne suit les pods qu'il retrouve qu'une fois adoptés. */
+  watching(projectId: string): boolean {
+    return this.watches.has(projectId)
+  }
+
+  /** Le dernier relevé de l'aperçu du pod d'un projet voyait-il quelqu'un branché dessus ? */
+  inUse(projectId: string): boolean {
+    return this.watches.get(projectId)?.usedNow ?? false
+  }
+
   /** Le dernier moment où l'aperçu du pod d'un projet servait quelqu'un ; null s'il n'a servi personne. */
   usedAt(projectId: string): number | null {
     return this.watches.get(projectId)?.usedAt ?? null
@@ -226,7 +238,8 @@ export class PodPreviews {
     const sockets = await target.readSockets()
     const { published, loopbackOnly, detected } = previewPorts(target.ports, sockets)
     if (watch.stopped) return
-    if (externalConnections(sockets, watch.applied) > 0) watch.usedAt = Date.now()
+    watch.usedNow = externalConnections(sockets, watch.applied) > 0
+    if (watch.usedNow) watch.usedAt = Date.now()
     watch.loopbackOnly = loopbackOnly
     watch.detected = detected
     const name = target.pod.name

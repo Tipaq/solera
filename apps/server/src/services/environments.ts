@@ -335,7 +335,7 @@ export class EnvironmentInventory {
       // Arrêté faute d'usage, il reste dans la liste pour le dire (#741).
       if (!pod && !solera.starting && !solera.failure && idle.stoppedAt === null) continue
       const name = pod?.metadata.name ?? pods.podName(project.id)
-      const matches = (environment: EnvironmentProvider) => environment instanceof PodEnvironment && environment.podName === name
+      const matches = (environment: EnvironmentProvider) => PodEnvironment.runsIn(environment, name)
       const { state, error } = podState(pod, solera)
       const entry: ScannedEnvironment = {
         id: environmentServiceId({ kind: 'devcontainer', projectId: project.id }),

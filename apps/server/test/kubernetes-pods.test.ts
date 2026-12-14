@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -556,17 +557,18 @@ test("le pod des fils sans projet monte leurs dossiers et leur mémoire depuis s
 })
 
 /** Un `PodEnvironments` dont le namespace porte les pods `listed`, et qui note ses suppressions. */
-function idlePods(data: string, listed: () => PodObject[], idleMinutes: number) {
+function idlePods(data: string, listed: () => PodObject[], idleMinutes: number, settings: Partial<PodSettings> = {}, services: string[] = []) {
   const deleted: string[] = []
   const api = {
     request: async (method: string, path: string) => {
       if (method === 'DELETE') deleted.push(path.split('/').pop()!)
+      if (method === 'GET' && path.includes('/services/')) return services.includes(path.split('/').pop()!) ? { metadata: { name: path.split('/').pop() } } : null
       // Un pod supprimé n'est plus listé.
       if (method === 'GET' && path.includes('/pods?')) return { items: listed().filter((pod) => !deleted.includes(pod.metadata.name)) }
       return null
     },
   } as unknown as KubeApi
-  const pods = new PodEnvironments(api, { ...POD_SETTINGS, idleMinutes }, { data, containerAgents: join(data, 'container-agents') } as Paths, () => [])
+  const pods = new PodEnvironments(api, { ...POD_SETTINGS, idleMinutes, ...settings }, { data, containerAgents: join(data, 'container-agents') } as Paths, () => [])
   return { pods, deleted }
 }
 
@@ -612,6 +614,24 @@ test("sans délai réglé, aucun pod ne s'arrête de lui-même (#741)", async ()
     assert.deepEqual(await pods.sweepIdle(() => false), [])
     assert.deepEqual(fixture.deleted, [])
     assert.deepEqual(pods.idleStatus('p1'), { stopsAt: null, stoppedAt: null })
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
+})
+
+test("un pod retrouvé dont l'aperçu ne se suit pas encore n'est pas arrêté tant que son Service tailnet existe (#741)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-idle-'))
+  try {
+    // Le nom d'un pod ne dépend que du dossier de données et du projet.
+    const name = (projectId: string) => podNameOf(createHash('sha256').update(data).digest('hex').slice(0, 8), projectId)
+    const podOf = (projectId: string): PodObject => ({ metadata: { name: name(projectId), labels: { 'solera.dev/project': projectId } } })
+    // Aucun devcontainer.json ne se lit : seul le Service d'aperçu de p1 dit qu'on s'en sert peut-être.
+    const { pods, deleted } = idlePods(data, () => [podOf('p1'), podOf('p2')], 0.0005, { previewTag: 'tag:solera-dev' }, [name('p1')])
+    const sweep = () => pods.sweepIdle(() => false, () => null)
+    await sweep()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(await sweep(), ['p2'])
+    assert.deepEqual(deleted, [name('p2')])
   } finally {
     rmSync(data, { recursive: true, force: true })
   }
