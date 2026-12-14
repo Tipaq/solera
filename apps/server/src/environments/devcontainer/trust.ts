@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse as parseYaml } from 'yaml'
@@ -29,6 +29,9 @@ import { composeFilesOf, devcontainerConfigOf } from './tools.js'
 
 /** Au-delà, le dossier `.devcontainer/` est refusé plutôt que lu en entier. */
 const MAX_FILES = 2000
+
+/** Au-delà, un fichier est refusé plutôt que lu : la lecture bloque le serveur le temps qu'elle dure. */
+const MAX_FILE_BYTES = 16 * 1024 * 1024
 
 /** Ce qui, dans un `devcontainer.json`, s'exécute sur l'hôte ou l'ouvre au conteneur. */
 const HOST_KEYS = ['initializeCommand', 'runArgs', 'privileged', 'capAdd', 'securityOpt', 'mounts', 'workspaceMount'] as const
@@ -127,8 +130,9 @@ export function devcontainerFingerprint(workspace: string, configPath: string): 
   const files = new Set<string>([configPath])
   let configuration: unknown = null
   try {
-    configuration = JSON.parse(stripJsonc(readFileSync(configPath, 'utf8')))
-  } catch {
+    configuration = JSON.parse(stripJsonc(readRegular(configPath)?.toString('utf8') ?? ''))
+  } catch (err) {
+    if (err instanceof ContainerRefusal) throw err
     // Illisible : seul son texte compte.
   }
   const compose = composeFilesOf(configuration, configPath)
@@ -149,12 +153,32 @@ export function devcontainerFingerprint(workspace: string, configPath: string): 
   return { hash: hash.digest('hex'), files: ordered.map(shown), hostEntries: [...hostEntriesOf(configuration), ...composeEntries] }
 }
 
+/**
+ * Ce qui identifie un fichier dans l'empreinte : le SHA-256 de son contenu s'il est
+ * régulier. Un lien qui ne mène pas à un fichier régulier compte par sa cible, un
+ * périphérique, une FIFO ou une socket par son type : les lire bloquerait le serveur
+ * (`/dev/zero` ne finit jamais).
+ */
 function contentHash(file: string): string {
-  try {
-    return createHash('sha256').update(readFileSync(file)).digest('hex')
-  } catch {
-    return 'missing'
+  const content = readRegular(file)
+  if (content) return createHash('sha256').update(content).digest('hex')
+  const link = lstatSync(file, { throwIfNoEntry: false })
+  if (!link) return 'missing'
+  if (link.isSymbolicLink()) return `link:${readlinkSync(file)}`
+  return link.isDirectory() ? 'directory' : 'special'
+}
+
+/**
+ * Le contenu d'un fichier régulier, lien suivi ; null pour tout le reste. Au-delà de
+ * `MAX_FILE_BYTES`, refusé : la lecture est synchrone, sur le chemin de chaque démarrage.
+ */
+function readRegular(file: string): Buffer | null {
+  const stats = statSync(file, { throwIfNoEntry: false })
+  if (!stats?.isFile()) return null
+  if (stats.size > MAX_FILE_BYTES) {
+    throw new ContainerRefusal('devcontainer_failed', `${file} is larger than ${MAX_FILE_BYTES / 1024 / 1024} MiB: Solera does not read it to ask for trust.`)
   }
+  return readFileSync(file)
 }
 
 /** Ce qui, dans un service docker-compose, ouvre l'hôte au conteneur. */
@@ -175,8 +199,10 @@ function composeClosure(roots: string[], files: Set<string>): { key: string; val
     seen.add(file)
     files.add(file)
     let document: unknown
+    const content = readRegular(file)
+    if (!content) continue
     try {
-      document = parseYaml(readFileSync(file, 'utf8'))
+      document = parseYaml(content.toString('utf8'))
     } catch {
       continue
     }
