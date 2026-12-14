@@ -673,6 +673,13 @@
       "when": 1797276327871,
       "tag": "0099_sessions_autonomes_d15",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1797277816070,
+      "tag": "0100_reseau_sealed",
+      "breakpoints": true
     }
   ]
 }

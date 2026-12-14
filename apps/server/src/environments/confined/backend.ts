@@ -25,11 +25,28 @@ export interface Unavailable {
     | 'confinement_userns_blocked'
     | 'confinement_macos_too_old'
     | 'confinement_seatbelt_nested'
+    | 'confinement_socat_missing'
     | 'confinement_failed'
   /** La commande à lancer, ou le paquet à installer. */
   fix?: string
   /** Ce que l'outil a dit. */
   detail?: string
+}
+
+/**
+ * Le réseau d'un lancement `sealed` (#412) : aucune interface hors de la boucle locale,
+ * et un relais (socat) qui y sert le proxy de la session, joint par un socket Unix de
+ * l'hôte monté en lecture seule.
+ */
+export interface SealedLaunch {
+  /** Le socket Unix de l'hôte qui mène au proxy de la session. */
+  socket: string
+  /** Le dossier lisible qui porte ce socket et les fichiers de confiance. */
+  dir: string
+  /** Le chemin absolu de socat sur l'hôte. */
+  socat: string
+  /** Le port de la boucle locale du bac à sable où le relais écoute. */
+  port: number
 }
 
 /**
@@ -53,6 +70,8 @@ export interface Backend {
     dirs: PrivateDirs,
     launch: Launch,
     extraReadable: readonly string[],
+    /** Absent : le réseau de l'hôte, partagé (`workspace`). */
+    sealed?: SealedLaunch,
   ): Promise<{ command: string; args: string[]; detached: boolean }>
   /** Après la fin de chaque lancement, réussi ou non. */
   done(): void

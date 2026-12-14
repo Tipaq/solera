@@ -1,5 +1,6 @@
 import { execFile, spawn as spawnProcess, type ChildProcess, type ChildProcessWithoutNullStreams, type StdioOptions } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { connect, createServer, type Server } from 'node:net'
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -7,13 +8,35 @@ import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@soler
 import { resolveBinary } from '../../agents/cli-binary.js'
 import { deferredProcess, type Process, type PtyProcess } from '../process.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SharedAttachment, type SpawnRequest } from '../provider.js'
-import type { Backend, Launch, PrivateDirs } from './backend.js'
+import type { Backend, Launch, PrivateDirs, SealedLaunch } from './backend.js'
 import { MaskedCredentials } from './egress/masking.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
 import { executableRoot, realPathOf } from './paths.js'
 import { releasePlaceholders } from './placeholders.js'
+import { endpointOf, sealedPolicy, type SealedPolicyInput } from './sealed/policy.js'
+import { clientEnv, startSealedProxy, writeTrustFiles, type SealedCa, type SealedProxy } from './sealed/proxy.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
+
+/** Le port de la boucle locale du bac à sable où écoute le relais d'une session `sealed`. */
+const SEALED_RELAY_PORT = 3128
+
+/** Ce qu'il faut à une session `sealed` sur l'hôte (#412) : sa politique, la CA de l'instance, socat. */
+export interface SealedNetwork {
+  /** Ce que la session joint, sans la passerelle de jetons, que `seal` ajoute. */
+  policy: SealedPolicyInput
+  ca: SealedCa
+  socat: string
+}
+
+/**
+ * Où en est le réseau d'une session `sealed` : ouvert pendant la préparation, puis par le
+ * proxy de la session, démarré au `seal`.
+ */
+type SealedState =
+  | { phase: 'preparing' }
+  | { phase: 'sealed'; proxy: SealedProxy; relay: Server; launch: SealedLaunch; env: Record<string, string> }
+  | { phase: 'closed' }
 
 /** Un processus lancé dans le bac à sable, et de quoi le tuer avec tout ce qu'il a lancé. */
 interface Tracked {
@@ -34,8 +57,14 @@ interface Tracked {
  * c'est la fin de la session.
  */
 export class ConfinedEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = MACHINE_WORKSPACE_ENVIRONMENT
+  readonly environment: ExecutionEnvironment
   private dirs: PrivateDirs | null = null
+  /** Le réseau d'une session `sealed`, une fois ouvert ; null pour `workspace`. */
+  private sealedState: SealedState | null = null
+  /** Pourquoi le proxy d'une session `sealed` s'est arrêté sans qu'on le ferme. */
+  private broken: string | null = null
+  readonly open?: (onLog?: (line: string) => void) => Promise<void>
+  readonly seal?: (credentials?: Record<string, string>) => Promise<void>
   private readonly plans = new Map<string, ConfinementPlan>()
   private readonly live = new Set<Tracked>()
   private closed = false
@@ -45,8 +74,81 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     private readonly backend: Backend,
     private readonly scope: ConfinementScope,
     private readonly host: { env: NodeJS.ProcessEnv; home: string } = { env: process.env, home: homedir() },
+    /** Absent : le réseau de l'hôte, partagé (`workspace`). */
+    private readonly sealed: SealedNetwork | null = null,
   ) {
     this.masked = new MaskedCredentials(scope.masked ?? [])
+    this.environment = sealed ? { toolchain: 'machine', profile: 'sealed' } : MACHINE_WORKSPACE_ENVIRONMENT
+    if (sealed) {
+      this.open = async () => {
+        this.sealedState ??= { phase: 'preparing' }
+      }
+      this.seal = (credentials) => this.startSealed(sealed, credentials ?? {})
+    }
+  }
+
+  /**
+   * Ferme le réseau : démarre le proxy de la session et son relais, un socket Unix dans
+   * le dossier privé, lisible du bac à sable mais pas inscriptible, que chaque connexion
+   * relie au port du proxy sur la boucle locale de l'hôte. Les fichiers de confiance
+   * vivent à côté. Les passerelles de jetons (D12) démarrent d'abord, depuis
+   * `credentials` (le compte de la session) : la liste du proxy, figée, doit tenir leur port.
+   */
+  private async startSealed(sealed: SealedNetwork, credentials: Record<string, string>): Promise<void> {
+    if (this.sealedState?.phase !== 'preparing') throw new Error('This sealed environment has not been opened.')
+    const gateways = { ...credentials }
+    await this.masked.apply(gateways)
+    const local = (this.scope.masked ?? []).flatMap((entry) => (gateways[entry.baseUrlVariable] ? [endpointOf(gateways[entry.baseUrlVariable]!)] : []))
+    const policy = sealedPolicy({ ...sealed.policy, local: [...(sealed.policy.local ?? []), ...local] })
+    const dir = join(this.privateDirs().root, 'egress')
+    mkdirSync(dir, { recursive: true, mode: 0o755 })
+    const trust = writeTrustFiles(dir, sealed.ca)
+    const proxy = await startSealedProxy({ policy, listen: { host: '127.0.0.1' }, ca: sealed.ca })
+    const socket = join(dir, 'proxy.sock')
+    const relay = createServer((client) => {
+      const upstream = connect(proxy.port, proxy.host)
+      client.pipe(upstream).pipe(client)
+      const end = () => {
+        client.destroy()
+        upstream.destroy()
+      }
+      client.once('error', end)
+      upstream.once('error', end)
+      client.once('close', end)
+      upstream.once('close', end)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        relay.once('error', reject)
+        relay.listen(socket, () => {
+          relay.off('error', reject)
+          resolve()
+        })
+      })
+    } catch (err) {
+      await proxy.close()
+      throw err
+    }
+    if (this.closed) {
+      relay.close()
+      await proxy.close()
+      throw new Error('This confined environment is closed.')
+    }
+    const proxyUrl = `http://127.0.0.1:${String(SEALED_RELAY_PORT)}`
+    this.sealedState = {
+      phase: 'sealed',
+      proxy,
+      relay,
+      launch: { socket, dir, socat: sealed.socat, port: SEALED_RELAY_PORT },
+      env: clientEnv(proxyUrl, trust),
+    }
+    // Un proxy qui s'arrête seul laisserait la session sans réseau, en silence : tout ce
+    // qu'elle a lancé meurt, et plus rien ne démarre.
+    void proxy.closed.then((why) => {
+      if (this.closed) return
+      this.broken = `the proxy of this sealed session stopped (${why})`
+      for (const tracked of this.live) tracked.kill()
+    })
   }
 
   spawn(request: SpawnRequest): Process {
@@ -167,6 +269,12 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     for (const pid of await descendantsOf(roots)) killQuietly(pid)
     for (const tracked of this.live) tracked.kill()
     this.live.clear()
+    const state = this.sealedState
+    this.sealedState = { phase: 'closed' }
+    if (state?.phase === 'sealed') {
+      state.relay.close()
+      await state.proxy.close()
+    }
     await this.masked.close()
     if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
     this.dirs = null
@@ -209,6 +317,10 @@ export class ConfinedEnvironment implements EnvironmentProvider {
 
   private async wrap(request: SpawnRequest) {
     if (this.closed) throw new Error('This confined environment is closed.')
+    if (this.broken) throw new Error(`This confined environment cannot launch anything: ${this.broken}.`)
+    if (this.sealed && !this.sealedState) throw new Error('This sealed environment has not been opened.')
+    const state = this.sealedState?.phase === 'sealed' ? this.sealedState : null
+    if (this.sealedState?.phase === 'closed') throw new Error('This confined environment is closed.')
     const dirs = this.privateDirs()
     const requestedPath = request.env?.PATH ?? this.host.env.PATH ?? ''
     const plan = this.planFor(requestedPath)
@@ -217,6 +329,8 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       PATH: plan.toolchain.pathEntries.length > 0 ? plan.toolchain.pathEntries.join(':') : '/usr/local/bin:/usr/bin:/bin',
       HOME: dirs.home,
       TMPDIR: dirs.tmp,
+      // Après la préparation : tout passe par le proxy de la session, plus par celui de l'hôte.
+      ...state?.env,
     })
     // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
     try {
@@ -234,7 +348,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     // bac à sable ne montre pas, seule sa cible y est.
     const command = (request.command.startsWith('/') && realPathOf(request.command)) || request.command
     const launch: Launch = { command, args: request.args, cwd: request.cwd, env }
-    const wrapped = await this.backend.wrap(plan, dirs, launch, extraReadable)
+    const wrapped = await this.backend.wrap(plan, dirs, launch, extraReadable, state?.launch)
     // Fermé pendant que srt composait la commande : rien ne démarre plus.
     if (this.closed) {
       this.backend.done()

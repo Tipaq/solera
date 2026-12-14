@@ -14,9 +14,14 @@ metadata:
   labels:
     {{- include "solera.labels" . | nindent 4 }}
 rules:
+  # patch : le label réseau d'un pod `sealed`, qui passe de `preparing` à `sealed` (#412).
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch", "create", "delete"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  # La NetworkPolicy de chaque pod `sealed`, qui n'ouvre que le port du proxy de sa session (#412).
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "delete"]
   # create : l'exec en SPDY comme en WebSocket depuis Kubernetes 1.35. get : les
   # clients plus anciens qui ouvrent le WebSocket par un GET ; rien de plus que create.
   - apiGroups: [""]

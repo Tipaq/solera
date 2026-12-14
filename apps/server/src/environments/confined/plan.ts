@@ -3,6 +3,7 @@ import { gitMounts } from './git.js'
 import { hostToolchain, isWithin, outermost, realPathOf, type HostToolchain } from './paths.js'
 import { runLaterMounts } from './run-later.js'
 import type { MaskedCredential } from './egress/masking.js'
+import type { SealedPolicyInput } from './sealed/policy.js'
 
 /**
  * Ce qu'une session confinée doit voir de l'hôte, au-delà de la chaîne
@@ -32,6 +33,12 @@ export interface ConfinementScope {
    * de Docker n'en tient pas encore compte.
    */
   masked?: MaskedCredential[]
+  /**
+   * Ce que la session peut joindre si son profil est `sealed` (#412) : son CLI, le MCP
+   * de Solera, les domaines du projet. Ignoré pour `workspace` ; sans lui, une session
+   * `sealed` est refusée.
+   */
+  network?: SealedPolicyInput
 }
 
 /** Ce que le fournisseur monte, tout en chemins réels de l'hôte. */

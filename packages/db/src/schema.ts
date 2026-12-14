@@ -104,6 +104,17 @@ export const projects = sqliteTable(
      */
     agentSecrets: text('agent_secrets', { mode: 'json' }).$type<string[]>().notNull().default([]),
     /**
+     * Les domaines qu'une session `sealed` de ce projet peut joindre en plus de l'API de
+     * son CLI et du MCP de Solera (#412) : `pypi.org`, `*.example.com`. Vide par défaut.
+     */
+    sealedDomains: text('sealed_domains', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    /**
+     * Une commande que la phase de préparation d'une session `sealed` lance, réseau
+     * ouvert, avant que l'agent démarre (#412) : `pnpm install`. Une fois par session, à
+     * son premier démarrage. Null : rien.
+     */
+    sealedPrepareCommand: text('sealed_prepare_command'),
+    /**
      * La mémoire du pod du projet dans Kubernetes (#310), en octets : tous ses conteneurs
      * ensemble, le dev container et ses services. Null : la limite par défaut du chart.
      * Sans effet hors d'un cluster, où le dev container tourne sous Docker.
@@ -1081,6 +1092,12 @@ export const conversations = sqliteTable(
     engineId: text('engine_id'),
     engineVersion: integer('engine_version'),
     engineGuarantees: text('engine_guarantees', { mode: 'json' }).$type<EngineGuarantees>(),
+    /**
+     * Quand la phase de préparation d'une session `sealed` a lancé la commande du projet
+     * (#412). Elle ne la relance jamais : réseau ouvert, elle exécuterait ce que l'agent a
+     * pu écrire dans le dépôt depuis (un script de `package.json`). Null : pas encore.
+     */
+    sealedPreparedAt: timestamp('sealed_prepared_at'),
     /** Identifiant natif du CLI, pour `--resume` ou `thread/resume`. */
     agentSessionId: text('agent_session_id'),
     /**

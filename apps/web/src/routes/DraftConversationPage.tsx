@@ -469,6 +469,7 @@ export function DraftConversationPage() {
               // cinquième élément d'une liste par un CLI qui ne connaissait pas la carte.
               initialText={card ? `${t('draft.card.prompt', { number: card.number })} ` : ''}
               config={effective}
+              profile={current?.profile}
               // Rien n'est encore lancé : aucun CLI n'a d'inventaire MCP ni de compétences à
               // rapporter ; ils arriveront au premier tour. Les commandes en `/`, elles, se
               // lisent sans session là où le CLI le permet (`draftCommands`). Le composer

@@ -133,6 +133,7 @@ export async function createConversation(
   const engine = await sessions.environments.assertAvailable(input.projectId, environment, { kind: input.agent })
   const row: ConversationRow = {
     id: randomUUID(),
+    sealedPreparedAt: null,
     projectId: input.projectId,
     worktreeId: input.worktreeId,
     cardId: input.cardId,

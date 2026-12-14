@@ -8,7 +8,9 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
 import {
+  allowsBypass,
   autonomousConfig,
+  permissionsForProfile,
   autonomousEnvironment,
   isBypassConfig,
   DEFAULT_CLAUDE_CONFIG,
@@ -162,7 +164,12 @@ test("le SIGKILL que le SDK envoie après un SIGTERM resté sans effet tue le CL
 test("environnements : l'hôte, et l'hôte confiné là où la plateforme en a un ; un autre est refusé avec son code", async (t) => {
   const { db } = await database(t)
   const environments = new Environments(db)
-  assert.deepEqual(environments.choices('project'), hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT] : [MACHINE_ENVIRONMENT])
+  // `sealed` sur l'hôte : Linux et WSL seulement, pas encore macOS (#412).
+  const sealedHere = process.platform === 'linux' ? [{ toolchain: 'machine', profile: 'sealed' }] : []
+  assert.deepEqual(
+    environments.choices('project'),
+    hasNativeConfinement() ? [MACHINE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, ...sealedHere] : [MACHINE_ENVIRONMENT],
+  )
   assert.equal(environments.provider(MACHINE_ENVIRONMENT), hostEnvironment)
   assert.throws(() => environments.provider(DEVCONTAINER), (err: EnvironmentUnavailableError) =>
     err.code === 'devcontainer_missing' && err.statusCode === 409 && err.params?.environment === 'devcontainer.open')
@@ -304,7 +311,8 @@ test("D15 : une tâche est confinée par défaut, une session déléguée tourne
   const person = await createConversation(db, sessions, { ...input, config: { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'auto' } })
   db.update(projects).set({ defaultConfig: layer({ permissionMode: 'bypassPermissions' }) }).run()
   assert.equal((resolveConversationConfig(db, inherits) as ClaudeConfig).permissionMode, 'auto')
-  assert.equal((resolveConversationConfig(db, person) as ClaudeConfig).permissionMode, 'bypassPermissions', 'une session ouverte par une personne suit son projet')
+  // Une session ouverte par une personne suit son projet, sauf le bypass, réservé à `sealed` (#633).
+  assert.equal((resolveConversationConfig(db, person) as ClaudeConfig).permissionMode, 'auto', 'pas de bypass hors de sealed')
   db.update(projects).set({ defaultConfig: null }).run()
   // Une session que l'utilisateur ouvre lui-même garde l'environnement du projet, et n'est pas autonome.
   const opened = await createConversation(db, sessions, input)
@@ -375,6 +383,8 @@ test('projet : lire ses environnements, régler le sien, refuser ce qui ne se la
     choices: new Environments(db).choices('project'),
     suggested: null,
     agentSecrets: [],
+    sealedDomains: [],
+    sealedPrepareCommand: null,
     // Hors d'un cluster, pas de pod : le réglage de sa mémoire se cache, et se refuse.
     podMemory: null,
   })
@@ -606,4 +616,21 @@ test('le pod d’un projet ne connaît que les utilisateurs de ses sessions dans
   // Le pod des fils : ceux des fils sans projet (#408).
   session('t1', 'bob', { projectId: null })
   assert.deepEqual(podUsersOf(db, 'threads'), ['bob'])
+})
+
+test('#633 : sauter les demandes exige sealed ; ailleurs, l’auto mode, et Codex garde srt pour bac à sable en workspace', () => {
+  const claude = { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'bypassPermissions' as const }
+  assert.equal((permissionsForProfile(claude, 'sealed') as ClaudeConfig).permissionMode, 'bypassPermissions')
+  assert.equal((permissionsForProfile(claude, 'workspace') as ClaudeConfig).permissionMode, 'auto')
+  assert.equal((permissionsForProfile(claude, 'open') as ClaudeConfig).permissionMode, 'auto')
+  const grok = { ...DEFAULT_GROK_CONFIG, permissionMode: 'bypassPermissions' as const }
+  assert.equal((permissionsForProfile(grok, 'open') as GrokConfig).permissionMode, 'auto')
+  const codex = { ...DEFAULT_CODEX_CONFIG, askForApproval: 'never' as const, sandbox: 'danger-full-access' as const }
+  assert.equal((permissionsForProfile(codex, 'workspace') as CodexConfig).sandbox, 'danger-full-access')
+  assert.equal((permissionsForProfile(codex, 'open') as CodexConfig).sandbox, 'workspace-write')
+  // Un mode qui demande reste tel quel.
+  const manual = { ...DEFAULT_CLAUDE_CONFIG, permissionMode: 'manual' as const }
+  assert.equal(permissionsForProfile(manual, 'open'), manual)
+  assert.equal(allowsBypass('sealed'), true)
+  assert.equal(allowsBypass('workspace'), false)
 })

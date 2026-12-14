@@ -11,7 +11,7 @@ import { mcpServerNameSchema, mcpTransportSchema, type McpServer } from './mcp.j
 import { projectInstructionsModeSchema, type InstructionsMode } from './instructions.js'
 import { configLayerPatchSchema, type ConfigLayer, type ConfigOverrides } from './config-layers.js'
 import { MAX_SKILLS_PER_MESSAGE } from './skills.js'
-import { executionEnvironmentSchema, POD_MEMORY_MIN, AGENT_SECRET_NAME, AGENT_SECRETS_MAX, type EngineResolutionDto, type ExecutionEnvironment } from './environments.js'
+import { executionEnvironmentSchema, POD_MEMORY_MIN, AGENT_SECRET_NAME, AGENT_SECRETS_MAX, isSealedDomain, SEALED_DOMAINS_MAX, SEALED_PREPARE_COMMAND_MAX, type EngineResolutionDto, type ExecutionEnvironment } from './environments.js'
 
 export const conversationStatusSchema = z.enum([
   'idle',
@@ -177,6 +177,15 @@ export const updateProjectBodySchema = z
     environment: executionEnvironmentSchema,
     /** Les variables du serveur que ses sessions confinées voient, par leur nom (#403). */
     agentSecrets: z.array(z.string().regex(AGENT_SECRET_NAME)).max(AGENT_SECRETS_MAX),
+    /** Les domaines que ses sessions `sealed` joignent en plus de l'API de leur CLI (#412). */
+    sealedDomains: z.array(z.string().trim().toLowerCase().refine(isSealedDomain)).max(SEALED_DOMAINS_MAX),
+    /** La commande de préparation de ses sessions `sealed` ; vide ou `null` la retire. */
+    sealedPrepareCommand: z
+      .string()
+      .trim()
+      .max(SEALED_PREPARE_COMMAND_MAX)
+      .nullable()
+      .transform((command) => command || null),
     /**
      * La mémoire du pod du projet dans Kubernetes, en octets (#310) ; `null` revient au
      * défaut. Le plafond, celui du namespace, se vérifie côté serveur.

@@ -24,13 +24,15 @@ import { KubeApi, KubeError } from './api.js'
 import { devcontainerComposeOf, type DevcontainerCompose } from './compose.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
 import { backgroundStep, enterStep, silentLog, type StartupLog } from '../startup-log.js'
-import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject } from './confined.js'
+import { confinedMounts, EphemeralPod, type EphemeralPodLauncher, type EphemeralPodSpec, type PodProject, type SealedPodNetwork } from './confined.js'
 import { PodEnvironment, type RunningPod } from './environment.js'
 import { IdleStops, idleMinutesOf } from '../idle.js'
 import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
   CONFINED_LABEL,
+  NETWORK_LABEL,
+  sealedEgressPolicy,
   devMemoryOf,
   INSTANCE_LABEL,
   githubRepositoryOf,
@@ -98,6 +100,18 @@ export interface PodSettings {
    * s'arrête (#741) ; 0 : jamais.
    */
   idleMinutes: number
+  /**
+   * Où écoutent les proxys des pods `sealed` (#412) : l'IP du pod de Solera, la plage de
+   * ports que la NetworkPolicy des pods scellés ouvre, et le port des agents, qu'elle
+   * ferme. Null : le chart ne les pose pas, et `sealed` est refusé dans ce cluster.
+   */
+  sealed: {
+    host: string
+    ports: { from: number; to: number }
+    agentPort: number
+    /** Le pod de Solera, tel qu'une NetworkPolicy le désigne : son namespace et ses labels. */
+    solera: { namespace: string; labels: Record<string, string> }
+  } | null
 }
 
 /**
@@ -117,7 +131,28 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
     defaultImage: env.SOLERA_ENVS_DEFAULT_IMAGE || null,
     idleMinutes: idleMinutesOf(env.SOLERA_ENVS_IDLE_MINUTES),
+    sealed: sealedSettingsOf(env),
   }
+}
+
+/**
+ * `SOLERA_POD_IP`, `SOLERA_ENVS_SEALED_PORTS` (`7600-7699`) et `SOLERA_ENVS_SOLERA_SELECTOR`
+ * (`clé=valeur,…`, les labels du pod de Solera), que le chart pose ; null s'il en manque.
+ */
+function sealedSettingsOf(env: NodeJS.ProcessEnv): PodSettings['sealed'] {
+  const range = /^(\d+)-(\d+)$/u.exec(env.SOLERA_ENVS_SEALED_PORTS ?? '')
+  const agentPort = Number(env.SOLERA_AGENT_PORT)
+  const labels = Object.fromEntries(
+    (env.SOLERA_ENVS_SOLERA_SELECTOR ?? '')
+      .split(',')
+      .map((pair) => pair.split('='))
+      .filter((pair): pair is [string, string] => pair.length === 2 && pair[0] !== '' && pair[1] !== ''),
+  )
+  const namespace = env.SOLERA_NAMESPACE || KubeApi.ownNamespace()
+  if (!env.SOLERA_POD_IP || !range || !agentPort || Object.keys(labels).length === 0 || !namespace) return null
+  const ports = { from: Number(range[1]), to: Number(range[2]) }
+  if (ports.from < 1 || ports.to > 65535 || ports.from > ports.to) return null
+  return { host: env.SOLERA_POD_IP, ports, agentPort, solera: { namespace, labels } }
 }
 
 /** La mémoire des pods selon le chart ; une valeur illisible prend son défaut, et la limite ne dépasse pas le plafond. */
@@ -210,7 +245,7 @@ export class PodEnvironments implements ProjectContainers {
 
   constructor(
     private readonly api: KubeApi,
-    private readonly settings: PodSettings,
+    readonly settings: PodSettings,
     private readonly paths: Paths,
     /**
      * Les utilisateurs des sessions non confinées d'un projet dans son dev container : les
@@ -349,7 +384,7 @@ export class PodEnvironments implements ProjectContainers {
    * Le pod d'une session confinée dans le dev container (#312), à
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
-  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
+  ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent'], sealed?: SealedPodNetwork): EphemeralPod {
     return new EphemeralPod(
       this.ephemeralLauncher,
       {
@@ -358,6 +393,7 @@ export class PodEnvironments implements ProjectContainers {
         plan: ephemeralPlan(scope),
         cwd: scope.workspaces[0]!,
         masked: scope.masked ?? [],
+        ...(sealed ? { sealed } : {}),
       },
       this.credentials,
     )
@@ -366,6 +402,36 @@ export class PodEnvironments implements ProjectContainers {
   private readonly ephemeralLauncher: EphemeralPodLauncher = {
     start: (spec, onLog) => this.startEphemeral(spec, onLog),
     remove: (podName) => this.removeEphemeral(podName),
+    seal: (podName, port) => this.sealEphemeral(podName, port),
+  }
+
+  /**
+   * Scelle un pod `sealed` (#412) : sa NetworkPolicy à lui, qui n'ouvre que le port du
+   * proxy de sa session dans le pod de Solera, puis le label qui le fait sortir de la
+   * NetworkPolicy commune. Celle des pods scellés ne laisse rien sortir : un pod scellé
+   * ne joint donc pas le proxy d'une autre session.
+   */
+  private async sealEphemeral(podName: string, port: number): Promise<void> {
+    const solera = this.settings.sealed?.solera
+    if (!solera) throw new ContainerRefusal('sealed_not_enforced', 'This cluster does not set what a sealed pod needs (environments.sealedProxyPorts in the chart).')
+    try {
+      const pod = await this.api.request<PodObject>('GET', `/api/v1/namespaces/${this.namespace}/pods/${podName}`)
+      const confined = pod?.metadata.labels?.[CONFINED_LABEL]
+      if (!confined) throw new ContainerRefusal('sealed_not_enforced', `${podName} is not a confined pod.`)
+      await this.api.request('POST', `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies`, sealedEgressPolicy({
+        name: podName,
+        namespace: this.namespace,
+        instance: this.instance,
+        confined,
+        solera,
+        port,
+      }))
+      const patch = { metadata: { labels: { [NETWORK_LABEL]: 'sealed' } } }
+      await this.api.request('PATCH', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, patch, { contentType: 'application/merge-patch+json' })
+    } catch (err) {
+      if (err instanceof ContainerRefusal) throw err
+      throw new ContainerRefusal('devcontainer_failed', kubeMessage(err))
+    }
   }
 
   /**
@@ -378,6 +444,14 @@ export class PodEnvironments implements ProjectContainers {
     const list = await this.api.request<{ items: PodObject[] }>('GET', `/api/v1/namespaces/${this.namespace}/pods?labelSelector=${selector}`)
     const orphans = list?.items ?? []
     await Promise.all(orphans.map((pod) => this.removeEphemeral(pod.metadata.name)))
+    // Les NetworkPolicy des pods scellés qu'il a laissées, pod parti ou non.
+    if (this.settings.sealed) {
+      const policies = await this.api.request<{ items: { metadata: { name: string } }[] }>(
+        'GET',
+        `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies?labelSelector=${encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)}`,
+      )
+      await Promise.all((policies?.items ?? []).map((policy) => this.removeSealedPolicy(policy.metadata.name)))
+    }
     return orphans.length
   }
 
@@ -791,6 +865,7 @@ export class PodEnvironments implements ProjectContainers {
       memory,
       workingDir: spec.cwd,
       confined: id,
+      sealed: spec.sealed !== undefined,
       services,
     })
     await this.assertRestricted()
@@ -867,6 +942,12 @@ export class PodEnvironments implements ProjectContainers {
   /** Supprime un pod confiné, sans attendre qu'il ait disparu : son nom ne resservira pas. */
   private async removeEphemeral(podName: string): Promise<void> {
     await this.api.request('DELETE', `/api/v1/namespaces/${this.namespace}/pods/${podName}`, undefined, { missingOk: true })
+    if (this.settings.sealed) await this.removeSealedPolicy(podName)
+  }
+
+  /** La NetworkPolicy d'un pod scellé, qui porte son nom ; rien si elle n'existe pas. */
+  private async removeSealedPolicy(name: string): Promise<void> {
+    await this.api.request('DELETE', `/apis/networking.k8s.io/v1/namespaces/${this.namespace}/networkpolicies/${name}`, undefined, { missingOk: true })
   }
 
   /**

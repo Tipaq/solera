@@ -780,6 +780,31 @@ export function isBypassConfig(config: AgentConfig): boolean {
 }
 
 /**
+ * Sauter les demandes de permission exige `sealed` (D10, #633) : hors d'une session
+ * scellée, le bypass de Claude et de Grok devient l'auto mode, où un classifieur tranche
+ * chaque appel. Codex garde `never` et `danger-full-access` dans un confinement, où srt
+ * l'enferme (D15) ; hors confinement, il retrouve son bac à sable. Appliqué à chaque
+ * calcul de la configuration d'un fil : un niveau hérité passé en bypass n'y échappe pas.
+ */
+export function permissionsForProfile(config: AgentConfig, profile: 'open' | 'workspace' | 'sealed'): AgentConfig {
+  if (profile === 'sealed' || !isBypassConfig(config)) return config
+  switch (config.agent) {
+    case 'claude':
+    case 'grok':
+      return { ...config, permissionMode: 'auto' }
+    case 'codex':
+      return profile === 'workspace' ? config : { ...config, sandbox: 'workspace-write' }
+    case 'opencode':
+      return config
+  }
+}
+
+/** Un mode qui saute les demandes est-il proposé dans ce profil (#633) ? */
+export function allowsBypass(profile: 'open' | 'workspace' | 'sealed'): boolean {
+  return profile === 'sealed'
+}
+
+/**
  * Les garde-fous de `from` (mode, approbation, bac à sable) posés sur `config` : ce que
  * reprend un brouillon qui quitte un environnement confiné, pour ne pas garder le mode
  * sans autorisation hors du confinement.

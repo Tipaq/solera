@@ -330,6 +330,14 @@ export function registerProjectRoutes(
       // Vaut au prochain lancement du CLI : un runner déjà lancé garde son environnement.
       patch.agentSecrets = [...new Set(body.agentSecrets)].sort()
     }
+    if (body.sealedDomains !== undefined || body.sealedPrepareCommand !== undefined) {
+      // Ce qu'une session `sealed` peut joindre, et ce qu'elle lance réseau ouvert : la
+      // frontière même du profil, qu'un admin seul déplace.
+      if (!user.isAdmin) throw forbidden('sealed_network_admin_only', 'Only an administrator can choose what a sealed session reaches.')
+      // Vaut au prochain lancement du CLI, et pour la commande, aux sessions pas encore préparées.
+      if (body.sealedDomains !== undefined) patch.sealedDomains = [...new Set(body.sealedDomains)].sort()
+      if (body.sealedPrepareCommand !== undefined) patch.sealedPrepareCommand = body.sealedPrepareCommand
+    }
     if (body.podMemoryLimit !== undefined) {
       const pods = environments.pods
       if (!pods) throw new HttpError(409, 'pod_memory_outside_cluster', 'This server does not run in Kubernetes: a project has no pod memory to set.')
@@ -367,6 +375,8 @@ export function registerProjectRoutes(
       choices: environments.choices(id),
       suggested,
       agentSecrets: project.agentSecrets,
+      sealedDomains: project.sealedDomains,
+      sealedPrepareCommand: project.sealedPrepareCommand,
       podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
     }
   })

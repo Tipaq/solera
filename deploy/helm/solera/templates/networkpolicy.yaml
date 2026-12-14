@@ -51,5 +51,17 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+    # Les proxys des sessions `sealed` (#412), pour leurs seuls pods.
+    - ports:
+        - port: {{ .Values.environments.sealedProxyPorts.from }}
+          endPort: {{ .Values.environments.sealedProxyPorts.to }}
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+          podSelector:
+            matchLabels:
+              solera.dev/network: sealed
     {{- end }}
 {{- end }}

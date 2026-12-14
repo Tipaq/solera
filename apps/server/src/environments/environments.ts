@@ -15,6 +15,9 @@ import {
   type Toolchain,
 } from '@solera/protocol'
 import { ConfinedEnvironment } from './confined/confined.js'
+import { sealedPolicy } from './confined/sealed/policy.js'
+import type { SealedCa, TrustFiles } from './confined/sealed/proxy.js'
+import { probeSealedRelay, serverSocat } from './confined/srt.js'
 import { nativeConfinement, type NativeConfinement } from './confined/native.js'
 import type { ConfinementScope } from './confined/plan.js'
 import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
@@ -98,6 +101,11 @@ export class Environments {
     readonly pods: PodEnvironments | null = null,
     /** Le système du serveur ; un test le remplace pour parcourir les plateformes. */
     private readonly os: ResolverOs = currentOs(),
+    /**
+     * La CA de terminaison TLS des sessions `sealed` (#412), lue ou créée au premier
+     * besoin ; absente (tests, serveur sans dossier de données) : pas de `sealed`.
+     */
+    private readonly sealedCa: (() => { ca: SealedCa; trust: TrustFiles }) | null = null,
   ) {}
 
   /** La dernière réponse de la sonde, que `provider` lit sans relancer d'essai. */
@@ -136,6 +144,11 @@ export class Environments {
         if (!probe) return null
         const native = this.native ?? NOT_PROBED
         return 'unavailable' in native ? native.unavailable : null
+      },
+      // Sur un hôte, socat ; dans un cluster, les réglages des proxys que le chart pose.
+      sealedRelay: () => {
+        if (this.pods) return this.pods.settings?.sealed ? null : { code: 'confinement_failed', detail: 'the chart does not set environments.sealed for sealed pods' }
+        return probe ? probeSealedRelay() : null
       },
     }
   }
@@ -303,24 +316,54 @@ export class Environments {
     agent: ContainerNeed['agent'] | undefined,
   ): EnvironmentProvider | null {
     const project = this.containerProjectFor(projectId)
-    switch (engine.id) {
+    switch (engine.launcher) {
       case 'process':
         return hostEnvironment
-      case 'bwrap':
-      case 'seatbelt': {
+      case 'native': {
         if (!scope) return null
         const native = this.native ?? NOT_PROBED
-        if ('unavailable' in native) throw refused(MACHINE_WORKSPACE_ENVIRONMENT, confinementRefusal(native.unavailable))
-        return new ConfinedEnvironment(native.backend, scope)
+        const environment: ExecutionEnvironment = { toolchain: 'machine', profile: engine.guarantees.network === 'proxied' ? 'sealed' : 'workspace' }
+        if ('unavailable' in native) throw refused(environment, confinementRefusal(native.unavailable))
+        if (engine.guarantees.network === 'open') return new ConfinedEnvironment(native.backend, scope)
+        return new ConfinedEnvironment(native.backend, scope, undefined, this.sealedNetwork(environment, scope))
       }
       // Préparé d'abord par `prepare`, qui l'a démarré : ici, on ne fait que le désigner.
-      case 'docker-project':
-      case 'pod-project':
+      case 'project-container':
         return project ? this.containers!.provider(project.id) : null
       // Un fil sans projet n'est jamais confiné : `createConversation` le refuse.
-      case 'docker-session':
-      case 'pod-session':
-        return projectId && project && scope ? this.containers!.ephemeral(project, scope, agent) : null
+      case 'session-container': {
+        if (!projectId || !project || !scope) return null
+        if (engine.guarantees.network === 'open') return this.containers!.ephemeral(project, scope, agent)
+        return this.pods!.ephemeral(project, scope, agent, this.sealedPodNetwork(scope))
+      }
+    }
+  }
+
+  /** Ce qu'il faut au réseau d'une session `sealed` sur l'hôte ; lève ce qui manque, avec la raison. */
+  private sealedNetwork(environment: ExecutionEnvironment, scope: ConfinementScope) {
+    const socat = serverSocat()
+    if (!socat) throw refused(environment, confinementRefusal(probeSealedRelay()!))
+    if (!scope.network || !this.sealedCa) {
+      throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
+    }
+    return { policy: scope.network, ca: this.sealedCa().ca, socat }
+  }
+
+  /** Ce qu'il faut au réseau d'un pod `sealed` (#412) ; lève ce qui manque, avec la raison. */
+  private sealedPodNetwork(scope: ConfinementScope) {
+    const environment: ExecutionEnvironment = { toolchain: 'devcontainer', profile: 'sealed' }
+    const settings = this.pods?.settings?.sealed
+    if (!scope.network || !this.sealedCa || !settings) {
+      throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
+    }
+    const { ca, trust } = this.sealedCa()
+    return {
+      policy: sealedPolicy(scope.network),
+      ca,
+      trust,
+      listen: { host: settings.host, ports: settings.ports },
+      mcp: scope.network.mcp,
+      probe: { host: settings.host, port: settings.agentPort },
     }
   }
 
@@ -371,6 +414,15 @@ export class Environments {
   async open(provider: EnvironmentProvider, onLog?: StartupLog): Promise<void> {
     try {
       await provider.open?.(onLog)
+    } catch (err) {
+      throw unavailable(provider.environment, err)
+    }
+  }
+
+  /** Ferme le réseau d'une session `sealed` (#412) ; un refus de son pod remonte avec son code. */
+  async seal(provider: EnvironmentProvider, credentials?: Record<string, string>): Promise<void> {
+    try {
+      await provider.seal?.(credentials)
     } catch (err) {
       throw unavailable(provider.environment, err)
     }

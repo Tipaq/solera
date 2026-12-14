@@ -3,6 +3,7 @@ import { claudeAccounts, codexAccounts, conversations, grokAccounts, projects, t
 import { claudeAccountOrder } from '../claude-accounts/store.js'
 import {
   autonomousConfig,
+  permissionsForProfile,
   EMPTY_CONFIG_LAYER,
   isConfined,
   diffAgentConfig,
@@ -173,8 +174,10 @@ export function resolveConversationConfig(
     inheritedLayers(db, row).map((named) => named.layer),
     readOverrides(row),
   )
-  if (!row.autonomous) return config
-  return autonomousConfig(config, isConfined({ toolchain: row.toolchain, profile: row.profile }), row.scheduleId === null ? 'delegated' : 'task')
+  // Sauter les demandes exige `sealed` (#633), seule ou non.
+  if (!row.autonomous) return permissionsForProfile(config, row.profile)
+  const autonomous = autonomousConfig(config, isConfined({ toolchain: row.toolchain, profile: row.profile }), row.scheduleId === null ? 'delegated' : 'task')
+  return permissionsForProfile(autonomous, row.profile)
 }
 
 /**

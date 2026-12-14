@@ -143,6 +143,18 @@ spec:
               value: {{ .Values.environments.namespace | quote }}
             - name: SOLERA_ENVS_SOLERA_URL
               value: "http://{{ include "solera.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.agentPort }}"
+            # Les proxys des pods `sealed` écoutent sur l'IP de ce pod, dans cette plage (#412).
+            - name: SOLERA_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: SOLERA_ENVS_SEALED_PORTS
+              value: "{{ .Values.environments.sealedProxyPorts.from }}-{{ .Values.environments.sealedProxyPorts.to }}"
+            # Ce pod, tel que la NetworkPolicy d'un pod scellé le désigne.
+            - name: SOLERA_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: SOLERA_ENVS_SOLERA_SELECTOR
+              value: "app.kubernetes.io/name={{ include "solera.name" . }},app.kubernetes.io/instance={{ .Release.Name }}"
             - name: SOLERA_ENVS_WORKSPACE_DIR
               value: /home/node/workspace
             - name: SOLERA_ENVS_MEMORY_REQUEST
