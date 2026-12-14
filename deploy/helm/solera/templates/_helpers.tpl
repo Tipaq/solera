@@ -48,13 +48,16 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{/* Image du conteneur : le tag donné tel quel, sinon appVersion suivi de la
-     variante (`0.22.0-workstation`). */}}
+{{/* Image du conteneur : le tag donné tel quel, sinon appVersion. */}}
 {{- define "solera.image" -}}
-{{- $tag := .Values.image.tag -}}
-{{- if not $tag -}}
-{{- $tag = .Chart.AppVersion -}}
-{{- with .Values.image.variant }}{{ $tag = printf "%s-%s" $tag . }}{{ end -}}
+{{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) -}}
 {{- end -}}
-{{- printf "%s:%s" .Values.image.repository $tag -}}
+
+{{/* Image des pods d'environnement sans devcontainer.json : la valeur donnée, sinon
+     la variante `workstation` de la version du serveur (`0.22.0-workstation`) ;
+     `latest` et `workstation` mènent au tag `workstation`, que la release publie. */}}
+{{- define "solera.envsDefaultImage" -}}
+{{- $tag := .Values.image.tag | default .Chart.AppVersion | trimSuffix "-workstation" -}}
+{{- $variant := ternary "workstation" (printf "%s-workstation" $tag) (has $tag (list "latest" "workstation")) -}}
+{{- .Values.environments.defaultImage | default (printf "%s:%s" .Values.image.repository $variant) -}}
 {{- end -}}

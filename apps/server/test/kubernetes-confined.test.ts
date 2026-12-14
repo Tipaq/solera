@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
 import { claudeTranscripts } from '../src/agents/claude/transcript-home.js'
 import { AGENTS_MOUNT } from '../src/environments/devcontainer/agents.js'
@@ -121,15 +121,12 @@ test("le pod confiné ne redémarre pas, se reconnaît à son label, et ne monte
   assert.equal(isConfinedPod(manifest as unknown as PodObject), true)
 })
 
-test("l'hôte confiné ne passe par un pod que si Solera connaît son image, et ses transcripts vont alors sur le volume de données", () => {
+test("l'image par défaut des pods vient du chart, et les transcripts d'une session confinée vont sur le volume de données", () => {
   const cluster = { KUBERNETES_SERVICE_HOST: '10.43.0.1' }
-  assert.equal(podSettingsOf(cluster, { port: 7517 })?.hostImage, null)
-  assert.equal(podSettingsOf({ ...cluster, SOLERA_ENVS_HOST_IMAGE: 'ghcr.io/tipaq/solera:1' }, { port: 7517 })?.hostImage, 'ghcr.io/tipaq/solera:1')
+  assert.equal(podSettingsOf(cluster, { port: 7517 })?.defaultImage, null)
+  assert.equal(podSettingsOf({ ...cluster, SOLERA_ENVS_DEFAULT_IMAGE: 'ghcr.io/tipaq/solera:1-workstation' }, { port: 7517 })?.defaultImage, 'ghcr.io/tipaq/solera:1-workstation')
   const paths = { data: '/data', containerHomes: '/data/container-homes' } as Paths
-  const confinedHost = { toolchain: 'machine', profile: 'workspace', userId: 'u1' } as const
   const confinedContainer = { toolchain: 'devcontainer', profile: 'workspace', userId: 'u1' } as const
-  assert.equal(claudeTranscripts(paths, confinedHost, cluster).configDir.startsWith('/data/'), false)
-  assert.equal(claudeTranscripts(paths, confinedHost, { ...cluster, SOLERA_ENVS_HOST_IMAGE: 'x' }).configDir, '/data/container-homes/u1/claude')
   assert.equal(claudeTranscripts(paths, confinedContainer, cluster).configDir, '/data/container-homes/u1/claude')
   assert.equal(claudeTranscripts(paths, confinedContainer, { ...cluster, SOLERA_ENVS: 'off' }).configDir.startsWith('/data/'), false)
 })
@@ -208,22 +205,22 @@ function fakeCluster(v: ReturnType<typeof volumes>, inodeOf: (path: string) => s
       }
     },
   } as unknown as KubeApi
-  const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_HOST_IMAGE: 'solera:1' }, { port: 7517 })!
-  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents') } as Paths, () => [])
+  const settings = podSettingsOf({ KUBERNETES_SERVICE_HOST: '10.43.0.1', SOLERA_ENVS_WORKSPACE_DIR: v.workspaceDir, SOLERA_ENVS_DEFAULT_IMAGE: 'solera:1-workstation' }, { port: 7517 })!
+  const pods = new PodEnvironments(api, settings, { data: v.dataDir, containerAgents: join(v.dataDir, 'container-agents'), devcontainers: join(v.dataDir, 'devcontainers') } as Paths, () => [])
   return { pods, created, deleted, calls }
 }
 
-test("le pod d'un terminal confiné démarre, voit ses montages, et disparaît à sa fermeture", async (t) => {
+test("le pod d'un terminal confiné démarre, sur l'image par défaut sans devcontainer.json, voit ses montages, et disparaît à sa fermeture", async (t) => {
   const v = volumes()
   t.after(v.cleanup)
   const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
-  const provider = cluster.pods.hostConfined(null, workspaceScope(v.tree))
+  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, workspaceScope(v.tree))
   await provider.open()
   const [manifest] = cluster.created as { metadata: { name: string; labels: Record<string, string> }; spec: { containers: { image: string }[] } }[]
-  assert.equal(manifest!.spec.containers[0]!.image, 'solera:1')
+  assert.equal(manifest!.spec.containers[0]!.image, 'solera:1-workstation')
   assert.ok(manifest!.metadata.labels['solera.dev/confined'])
   assert.equal(provider.podName, manifest!.metadata.name)
-  assert.deepEqual(provider.environment, MACHINE_WORKSPACE_ENVIRONMENT)
+  assert.deepEqual(provider.environment, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
   // Un terminal n'apporte aucun CLI : rien à sonder ni à télécharger.
   assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('uname -m')))
   await provider.close()
@@ -235,7 +232,7 @@ test("un montage qui n'est pas le dossier que Solera a vérifié supprime le pod
   t.after(v.cleanup)
   // Le worktree a été remplacé par un lien vers la racine du volume entre la vérification et le montage.
   const cluster = fakeCluster(v, (path) => String(lstatSync(path === v.tree ? v.dataDir : path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
-  const provider = cluster.pods.hostConfined(null, workspaceScope(v.tree))
+  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, workspaceScope(v.tree))
   await assert.rejects(provider.open(), (err: unknown) => err instanceof ContainerRefusal && err.code === 'devcontainer_unconfined')
   assert.equal(cluster.deleted.length, 1)
   assert.ok(!cluster.calls.some((call) => call.options.command.join(' ').includes('getent passwd')), 'rien ne doit tourner après la vérification')

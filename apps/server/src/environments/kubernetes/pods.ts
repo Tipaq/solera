@@ -5,7 +5,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ForwardedPortDto } from '@solera/protocol'
 import type { Config, Paths } from '../../config.js'
 import { cgroupMemoryOf } from '../../platform/memory.js'
 import { AGENTS_MOUNT, ContainerAgents } from '../devcontainer/agents.js'
@@ -27,7 +27,6 @@ import { PodPreviews, VITE_ALLOWED_HOSTS } from './preview.js'
 import {
   bytesOfQuantity,
   CONFINED_LABEL,
-  confinesInPods,
   devMemoryOf,
   INSTANCE_LABEL,
   githubRepositoryOf,
@@ -45,6 +44,7 @@ import {
   type ServiceContainerInfo,
   PROJECT_LABEL,
   resolveContainerEnv,
+  runsInPods,
   subPathOf,
   type PodDevcontainer,
   type PodServices,
@@ -55,6 +55,13 @@ import {
 
 const run = promisify(execFile)
 type Project = PodProject
+
+/**
+ * Le pseudo-projet des fils sans projet (#408) : un pod partagé par ceux de l'instance,
+ * sur l'image par défaut, qui monte `threads/` et la mémoire des fils depuis `solera-data`.
+ * Une instance est à une personne (D6) : ses fils n'ont rien à se cacher.
+ */
+export const THREADS_POD_PROJECT = 'threads'
 
 /** Les réglages propres au cluster, lus de l'environnement du serveur, que le chart pose. */
 export interface PodSettings {
@@ -77,11 +84,11 @@ export interface PodSettings {
    */
   previewTag: string | null
   /**
-   * L'image de Solera, celle des pods d'une session confinée sur l'hôte (#312) : bwrap
-   * n'a pas d'espaces de noms utilisateur dans le cluster. Null : l'hôte confiné reste
-   * à bwrap.
+   * L'image des pods d'un projet sans `devcontainer.json` (#408), que le chart pose :
+   * l'image `workstation`, avec les outils de développement courants. Null : un tel
+   * projet est refusé, et dit de créer son `devcontainer.json`.
    */
-  hostImage: string | null
+  defaultImage: string | null
 }
 
 /**
@@ -90,7 +97,7 @@ export interface PodSettings {
  * moteur des dev containers.
  */
 export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['server'], 'port'>): PodSettings | null {
-  if (!confinesInPods(env).devcontainer) return null
+  if (!runsInPods(env)) return null
   return {
     namespace: env.SOLERA_ENVS_NAMESPACE || 'solera-envs',
     soleraUrl: (env.SOLERA_ENVS_SOLERA_URL || `http://solera.${KubeApi.ownNamespace() ?? 'solera'}.svc:${server.port}`).replace(/\/+$/, ''),
@@ -99,7 +106,7 @@ export function podSettingsOf(env: NodeJS.ProcessEnv, server: Pick<Config['serve
     dataClaim: 'solera-data',
     memory: podMemorySettingsOf(env),
     previewTag: env.SOLERA_ENVS_PREVIEW_TAG || null,
-    hostImage: confinesInPods(env).host ? env.SOLERA_ENVS_HOST_IMAGE! : null,
+    defaultImage: env.SOLERA_ENVS_DEFAULT_IMAGE || null,
   }
 }
 
@@ -232,13 +239,21 @@ export class PodEnvironments implements ProjectContainers {
     return Math.min(project.memoryLimit ?? this.settings.memory.limit, this.settings.memory.max)
   }
 
-  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui de Solera ? */
+  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui de Solera, ou à défaut l'image par défaut des pods ? */
   available(project: Project): boolean {
-    return this.configPathOf(project) !== null
+    return this.configPathOf(project) !== null || this.settings.defaultImage !== null
   }
 
   private configPathOf(project: Project): string | null {
+    // Le pod des fils prend toujours l'image par défaut : un `devcontainer.json` posé par
+    // un agent dans `threads/` ne le change pas.
+    if (project.id === THREADS_POD_PROJECT) return null
     return devcontainerConfigOf(project.workspacePath) ?? this.managed.configOf(project.id)
+  }
+
+  /** Le pseudo-projet des fils sans projet : leur dossier commun, dans `solera-data`. */
+  get threads(): Project {
+    return { id: THREADS_POD_PROJECT, workspacePath: this.paths.threads }
   }
 
   /**
@@ -256,7 +271,7 @@ export class PodEnvironments implements ProjectContainers {
     if (!this.available(project)) {
       throw new ContainerRefusal(
         'devcontainer_missing',
-        `${project.workspacePath} has no .devcontainer/devcontainer.json, and Solera keeps none for it: create one from the project settings to run it in a pod.`,
+        `${project.workspacePath} has no .devcontainer/devcontainer.json, Solera keeps none for it, and this cluster has no default image: create one from the project settings to run it in a pod.`,
       )
     }
     const pod = await this.ensureRunning(project, need.onLog ?? (() => undefined), need.userId)
@@ -280,32 +295,12 @@ export class PodEnvironments implements ProjectContainers {
     }
   }
 
-  /** L'hôte confiné passe par un pod plutôt que par bwrap : Solera connaît son image. */
-  get confinesHost(): boolean {
-    return this.settings.hostImage !== null
-  }
-
-  /** Avant une session confinée sur l'hôte : refuse un agent que les pods ne portent pas. */
-  prepareHostConfined(need: ContainerNeed): void {
-    refuseOtherAgents(need)
-  }
-
   /**
    * Le pod d'une session confinée dans le dev container (#312), à
    * démarrer par son `open` : sur l'image du dev container du projet.
    */
   ephemeral(project: Project, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return this.confinedPod(DEVCONTAINER_WORKSPACE_ENVIRONMENT, project, scope, agent)
-  }
-
-  /** Le pod d'une session confinée sur l'hôte (#312), sur l'image de Solera. */
-  hostConfined(project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
-    return this.confinedPod(MACHINE_WORKSPACE_ENVIRONMENT, project, scope, agent)
-  }
-
-  private confinedPod(environment: ExecutionEnvironment, project: Project | null, scope: ConfinementScope, agent?: ContainerNeed['agent']): EphemeralPod {
     return new EphemeralPod(this.ephemeralLauncher, {
-      environment,
       project,
       agent: agent ?? null,
       plan: ephemeralPlan(scope),
@@ -475,10 +470,17 @@ export class PodEnvironments implements ProjectContainers {
     )
   }
 
-  /** Le `devcontainer.json` du projet, lu, et ce qu'un pod en prend. Lève s'il manque ou ne se lit pas. */
+  /**
+   * Le `devcontainer.json` du projet, lu, et ce qu'un pod en prend ; sans lui, l'image par
+   * défaut des pods. Lève s'il manque sans image par défaut, ou s'il ne se lit pas.
+   */
   private async devcontainerOf(project: Project): Promise<{ configuration: unknown; compose: DevcontainerCompose | null; devcontainer: PodDevcontainer }> {
     const configPath = this.configPathOf(project)
-    if (!configPath) throw new ContainerRefusal('devcontainer_missing', `${project.workspacePath} has no devcontainer.json.`)
+    if (!configPath) {
+      if (!this.settings.defaultImage) throw new ContainerRefusal('devcontainer_missing', `${project.workspacePath} has no devcontainer.json.`)
+      const configuration = { image: this.settings.defaultImage }
+      return { configuration, compose: null, devcontainer: podDevcontainerOf(configuration, project.workspacePath, { managed: true, githubRepository: null }) }
+    }
     let configuration: unknown
     try {
       configuration = JSON.parse(stripJsonc(readFileSync(configPath, 'utf8')))
@@ -516,7 +518,7 @@ export class PodEnvironments implements ProjectContainers {
         projectId: project.id,
         instance: this.instance,
         devcontainer,
-        workspace: { claim: this.settings.workspaceClaim, mounts: [this.workspaceMount(project)] },
+        workspace: { claim: this.settings.workspaceClaim, mounts: project.id === THREADS_POD_PROJECT ? [] : [this.workspaceMount(project)] },
         data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
         memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
         services,
@@ -581,26 +583,17 @@ export class PodEnvironments implements ProjectContainers {
    */
   private async startEphemeral(spec: EphemeralPodSpec, log: (line: string) => void): Promise<PodEnvironment> {
     const project = spec.project
-    let devcontainer: PodDevcontainer
-    let services: PodServices | null = null
-    if (spec.environment.toolchain === 'devcontainer') {
-      if (!project) throw new ContainerRefusal('devcontainer_failed', 'Only a project session can run in a dev container.')
-      const read = await this.devcontainerOf(project)
-      devcontainer = read.devcontainer
-      // Toujours une copie des services à la session (#380, #409) : des volumes vides, rien
-      // du projet ni de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun
-      // port, et ceux du pod du projet lui sont injoignables (la NetworkPolicy de
-      // `solera-envs` n'ouvre pas un pod à l'autre).
-      services = this.servicesOf(read.compose, 'copy', project, { ...devcontainer, forwardPorts: [] }, log)
-    } else {
-      if (!this.settings.hostImage) throw new ContainerRefusal('devcontainer_failed', "Solera does not know its own image: it cannot confine on the host in this cluster.")
-      devcontainer = { image: this.settings.hostImage, user: null, containerEnv: {}, remoteEnv: {}, forwardPorts: [], prebuilt: false }
-    }
+    const read = await this.devcontainerOf(project)
+    const devcontainer = read.devcontainer
+    // Toujours une copie des services à la session (#380, #409) : des volumes vides, rien
+    // du projet ni de `solera-data`, perdus avec le pod. Le pod confiné ne publie aucun
+    // port, et ceux du pod du projet lui sont injoignables (la NetworkPolicy de
+    // `solera-envs` n'ouvre pas un pod à l'autre).
+    const services = this.servicesOf(read.compose, 'copy', project, { ...devcontainer, forwardPorts: [] }, log)
     // La limite du projet (#310) vaut aussi pour chacun de ses pods confinés, services
     // compris ; la réservation reste celle du chart, que le quota de solera-envs compte
     // pod par pod.
-    const budget = project ? this.memoryBudgetOf(project) : Math.min(this.settings.memory.limit, this.settings.memory.max)
-    const memory = devMemoryOf(budget, services?.memoryLimits ?? [], this.settings.memory.request)
+    const memory = devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request)
     const mounts = confinedMounts(spec.plan, { workspaceDir: this.settings.workspaceDir, dataDir: this.paths.data }, this.agents.root)
     for (const path of mounts.skipped) log(`Not mounted in the confined pod: ${path}`)
     await mkdir(this.agents.root, { recursive: true })
@@ -617,7 +610,7 @@ export class PodEnvironments implements ProjectContainers {
     const manifest = podManifest({
       name,
       namespace: this.namespace,
-      projectId: project?.id ?? null,
+      projectId: project.id,
       instance: this.instance,
       devcontainer: { ...devcontainer, forwardPorts: [] },
       workspace: { claim: this.settings.workspaceClaim, mounts: mounts.workspace },
@@ -659,7 +652,7 @@ export class PodEnvironments implements ProjectContainers {
         })
         pod.agents.set(binaryName(agent.binary), inside)
       }
-      return new PodEnvironment(pod, this.api, process.env, spec.environment)
+      return new PodEnvironment(pod, this.api, process.env, DEVCONTAINER_WORKSPACE_ENVIRONMENT)
     } catch (err) {
       await this.removeEphemeral(name).catch(() => undefined)
       if (err instanceof ContainerRefusal) throw err
@@ -873,10 +866,10 @@ export class PodEnvironments implements ProjectContainers {
    */
   private async dataMounts(project: Project, homes: string[]): Promise<VolumeMount[]> {
     const data = this.paths.data
-    const writable = [
-      join(this.paths.worktrees, project.id),
-      join(this.paths.memory, 'projects', project.id),
-    ]
+    const writable =
+      project.id === THREADS_POD_PROJECT
+        ? [this.paths.threads, join(this.paths.memory, 'threads')]
+        : [join(this.paths.worktrees, project.id), join(this.paths.memory, 'projects', project.id)]
     const accounts = homes.map((userId) => join(this.paths.containerHomes, userId))
     const readOnly = [this.paths.attachments, this.paths.skillLibrary]
     for (const dir of [...writable, ...readOnly, this.agents.root]) await mkdir(dir, { recursive: true })

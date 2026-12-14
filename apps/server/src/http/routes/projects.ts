@@ -423,6 +423,7 @@ export function registerProjectRoutes(
    * `devcontainer.json` à lui, revient à l'hôte : un défaut qu'on ne sait plus lancer
    * ferait échouer chaque session ouverte ensuite. Confiné, il le reste là où la
    * plateforme sait confiner : le retrait ne relâche pas le confinement en silence.
+   * Dans un cluster, il reste au dev container, sur l'image par défaut des pods (#408).
    */
   app.delete('/api/projects/:id/devcontainer', async (request) => {
     const user = requireUser(request)
@@ -432,7 +433,7 @@ export function registerProjectRoutes(
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
     }
     await managed.remove(id)
-    if (project.toolchain === 'devcontainer' && !devcontainerConfigOf(project.workspacePath)) {
+    if (project.toolchain === 'devcontainer' && !devcontainerConfigOf(project.workspacePath) && !environments.pods) {
       // Le réglage du projet revient à la machine, confinée s'il l'était et si ce serveur sait la confiner.
       const confinable = environments.choices(id).some((choice) => sameEnvironment(choice, MACHINE_WORKSPACE_ENVIRONMENT))
       const host = isConfined(environmentOf(project)) && confinable ? MACHINE_WORKSPACE_ENVIRONMENT : MACHINE_ENVIRONMENT

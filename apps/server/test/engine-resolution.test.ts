@@ -57,7 +57,7 @@ test('D3 : le lancement d\'une session écrit sur sa conversation le moteur rete
 })
 
 test('D3 : l\'API rend le moteur que la conversation garde, null avant le résolveur', () => {
-  const pod = ENGINES.find((engine) => engine.id === 'pod-machine')!
-  assert.deepEqual(engineOf(engineColumns(pod)), { id: 'pod-machine', version: 1, guarantees: pod.guarantees })
+  const pod = ENGINES.find((engine) => engine.id === 'pod-session')!
+  assert.deepEqual(engineOf(engineColumns(pod)), { id: 'pod-session', version: 1, guarantees: pod.guarantees })
   assert.equal(engineOf(NO_ENGINE), null)
 })
