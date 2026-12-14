@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -161,10 +161,32 @@ describe('migrate.sh', () => {
     return source
   }
 
+  /**
+   * Le serveur qu'install.sh a posé, réduit à un `repoint.js` qui note ce qu'il reçoit dans
+   * la copie et sort avec le code demandé.
+   */
+  function installedServer(exitCode = 0): string {
+    const home = scratch('home')
+    mkdirSync(join(home, 'node/22/bin'), { recursive: true })
+    symlinkSync(process.execPath, join(home, 'node/22/bin/node'))
+    mkdirSync(join(home, `server/${VERSION}/server/cli`), { recursive: true })
+    writeFileSync(
+      join(home, `server/${VERSION}/server/cli/repoint.js`),
+      `const { writeFileSync } = require('node:fs')
+writeFileSync(process.env.SOLERA_DATA_DIR + '/repoint.json', JSON.stringify({
+  args: process.argv.slice(2), profile: process.env.SOLERA_PROFILE, config: process.env.SOLERA_CONFIG,
+}))
+console.log('report on stdout')
+process.exit(${exitCode})
+`,
+    )
+    return home
+  }
+
   it('copies the database, its secrets and conversations, not the worktrees, and leaves the original', () => {
     const source = windowsApp()
-    const home = scratch('home')
-    const result = runScript('migrate.sh', [source], { SOLERA_DESKTOP_HOME: home })
+    const home = installedServer()
+    const result = runScript('migrate.sh', [source, VERSION], { SOLERA_DESKTOP_HOME: home })
     assert.equal(result.code, 0, result.stderr)
     assert.equal(result.stdout.trim(), 'migrated')
     assert.equal(readFileSync(join(home, 'data/solera.db-wal'), 'utf8'), 'wal')
@@ -175,19 +197,49 @@ describe('migrate.sh', () => {
     assert.ok(existsSync(join(source, 'data/solera.db')))
   })
 
+  it('repoints the copy: the app folder to the copy, each drive to its mount', () => {
+    const source = windowsApp()
+    const home = installedServer()
+    const result = runScript('migrate.sh', [source, VERSION], { SOLERA_DESKTOP_HOME: home })
+    assert.equal(result.code, 0, result.stderr)
+    const call = JSON.parse(readFileSync(join(home, 'data/repoint.json'), 'utf8')) as { args: string[]; profile: string; config: string }
+    assert.equal(call.profile, 'desktop')
+    assert.equal(call.config, join(home, 'config.toml'))
+    assert.deepEqual(call.args.slice(0, 4), ['--solera-only', '--force', '--map', `${source}=${home}`])
+    assert.ok(call.args.includes('C:=/mnt/c'))
+    assert.ok(call.args.includes('Z:=/mnt/z'))
+    // La sortie standard ne porte que le verdict.
+    assert.equal(result.stdout.trim(), 'migrated')
+  })
+
+  it('leaves no database when the repointing fails, so the next launch tries again', () => {
+    const home = installedServer(2)
+    const result = runScript('migrate.sh', [windowsApp(), VERSION], { SOLERA_DESKTOP_HOME: home })
+    assert.equal(result.code, 2)
+    assert.equal(existsSync(join(home, 'data/solera.db')), false)
+    assert.equal(existsSync(join(home, 'data.staging')), false)
+  })
+
+  it('takes projects it cannot find as a warning, not a failure', () => {
+    const home = installedServer(1)
+    const result = runScript('migrate.sh', [windowsApp(), VERSION], { SOLERA_DESKTOP_HOME: home })
+    assert.equal(result.code, 0, result.stderr)
+    assert.equal(result.stdout.trim(), 'migrated')
+  })
+
   it('does nothing when the distribution already has a database', () => {
-    const home = scratch('home')
+    const home = installedServer()
     mkdirSync(join(home, 'data'), { recursive: true })
     writeFileSync(join(home, 'data/solera.db'), 'mine')
-    const result = runScript('migrate.sh', [windowsApp()], { SOLERA_DESKTOP_HOME: home })
+    const result = runScript('migrate.sh', [windowsApp(), VERSION], { SOLERA_DESKTOP_HOME: home })
     assert.equal(result.stdout.trim(), 'skipped')
     assert.equal(readFileSync(join(home, 'data/solera.db'), 'utf8'), 'mine')
   })
 
   it('fills a data folder left by a launch without a database', () => {
-    const home = scratch('home')
+    const home = installedServer()
     mkdirSync(join(home, 'data/logs'), { recursive: true })
-    const result = runScript('migrate.sh', [windowsApp()], { SOLERA_DESKTOP_HOME: home })
+    const result = runScript('migrate.sh', [windowsApp(), VERSION], { SOLERA_DESKTOP_HOME: home })
     assert.equal(result.stdout.trim(), 'migrated')
     assert.equal(readFileSync(join(home, 'data/solera.db'), 'utf8'), 'db')
     assert.ok(existsSync(join(home, 'data/logs')))

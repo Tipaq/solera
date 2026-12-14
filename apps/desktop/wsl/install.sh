@@ -49,7 +49,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 MISSING=0
 
-# fetch URL DEST — le fichier apporté par l'app s'il y est, sinon le réseau.
+# fetch URL DEST — le fichier apporté par l'app s'il y est, sinon le réseau. Un réseau
+# filtré laisse souvent la connexion pendre sans la refuser : sans délai, l'app resterait
+# des minutes sur « Préparation… » avant de télécharger côté Windows.
 fetch() {
   name="${1##*/}"
   if [ -n "$ARCHIVES" ] && [ -f "$ARCHIVES/$name" ]; then
@@ -57,9 +59,9 @@ fetch() {
     return 0
   fi
   if command -v curl >/dev/null; then
-    curl -fsSL --retry 2 -o "$2" "$1" 2>/dev/null && return 0
+    curl -fsSL --connect-timeout 10 --retry 2 -o "$2" "$1" 2>/dev/null && return 0
   elif command -v wget >/dev/null; then
-    wget -q -O "$2" "$1" && return 0
+    wget -q --connect-timeout=10 --tries=3 -O "$2" "$1" && return 0
   fi
   echo "missing $1"
   MISSING=1

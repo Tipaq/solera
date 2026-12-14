@@ -70,9 +70,11 @@ way (`wsl --set-version <distribution> 2`).
 - **Coming from an older version**, whose server ran on Windows: on the first launch,
   the app copies its database, secrets, conversations, memory and settings from
   `%LOCALAPPDATA%\Solera` into the distribution, once, and leaves the original where
-  it is. Projects keep their `C:\…` folders, which the Linux server cannot open:
-  clone them again inside the distribution, or add them from there. Worktrees are not
-  copied.
+  it is. The Windows paths it recorded are then repointed: attachments, memory and
+  agent accounts to their copies in the distribution, projects to the same folders
+  through `/mnt/c` (`C:\dev\p` becomes `/mnt/c/dev/p`). Those projects keep working,
+  but slowly: clone them again inside the distribution when you can. Worktrees are not
+  copied, nor are the Windows repositories touched.
 
 To try a build that has no release (`0.0.0-dev`), set `SOLERA_DESKTOP_WSL_ARCHIVES` to
 a Windows folder holding `solera-v<version>-linux-x64.tar.gz` and its `SHA256SUMS`

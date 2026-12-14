@@ -41,17 +41,67 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Normalise les correspondances : sans barre finale, la plus longue d'abord. */
+/** Un chemin Windows absolu : une lettre de lecteur, seule ou suivie d'un chemin. */
+const WINDOWS_PATH = /^[A-Za-z]:(?:[\\/]|$)/
+
+/** Normalise les correspondances : sans séparateur final, la plus longue d'abord. */
 function normalizeMappings(mappings: PathMapping[]): PathMapping[] {
-  const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
+  const trim = (p: string) => {
+    if (WINDOWS_PATH.test(p)) return p.replace(/[\\/]+$/, '')
+    return p.length > 1 ? p.replace(/\/+$/, '') : p
+  }
   const out = mappings.map((m) => ({ from: trim(m.from), to: trim(m.to) }))
   for (const m of out) {
-    if (!m.from.startsWith('/') || !m.to.startsWith('/')) {
+    if (!(m.from.startsWith('/') || WINDOWS_PATH.test(m.from)) || !m.to.startsWith('/')) {
       throw new Error(`Chemins absolus attendus : ${m.from} → ${m.to}`)
     }
     if (m.from === '/') throw new Error('Repointer la racine entière réécrirait tout chemin')
   }
   return out.sort((a, b) => b.from.length - a.from.length)
+}
+
+/**
+ * Les séparateurs d'un chemin Windows, tels qu'ils s'écrivent : la barre oblique inverse
+ * doublée d'un texte JSON ou TOML, la simple, et la barre oblique de Node ou de git. Un
+ * même chemin n'en mêle pas deux ; la doublée est essayée d'abord, sans quoi `C:\\x` se
+ * lirait comme `C:` suivi d'un nom vide.
+ */
+const WINDOWS_SEPARATORS = ['\\\\', '\\', '/']
+/** Un caractère de nom de fichier Windows : ni séparateur, ni réservé, ni guillemet. */
+const WINDOWS_NAME_CHAR = `[^\\\\/:*?"'<>|\\x00-\\x1f]`
+
+/**
+ * Remplace, en une passe, les préfixes Windows d'un texte par leur cible Linux, et passe
+ * aux barres obliques le reste du chemin. La lettre de lecteur et les noms sont comparés
+ * sans casse, comme Windows le fait.
+ *
+ * La suite du chemin court jusqu'au premier caractère qui ne peut pas être dans un nom ;
+ * elle peut prendre des espaces (`C:\Users\Tim P\x`). Seuls ses séparateurs changent :
+ * prendre un mot de trop ne coûte rien. Une lettre de lecteur seule ne vaut que suivie
+ * d'un séparateur, pour laisser « C: » dans une phrase.
+ */
+function windowsRewriter(mappings: PathMapping[]): ((text: string) => string) | undefined {
+  const alternatives = mappings.flatMap((m) =>
+    WINDOWS_SEPARATORS.map((sep) => {
+      const parts = m.from.split(/[\\/]+/)
+      const sepPattern = escapeRegExp(sep)
+      const prefix = parts.map(escapeRegExp).join(sepPattern)
+      const end = parts.length === 1 ? `(?=${sepPattern})` : `(?![A-Za-z0-9._ -])`
+      return {
+        pattern: `(${prefix}${end}(?:${sepPattern}${WINDOWS_NAME_CHAR}*)*)`,
+        prefixLength: parts.join(sep).length,
+        sep,
+        to: m.to,
+      }
+    }),
+  )
+  if (alternatives.length === 0) return undefined
+  const pattern = new RegExp(`(?<![A-Za-z0-9])(?:${alternatives.map((a) => a.pattern).join('|')})`, 'gi')
+  return (text) =>
+    text.replace(pattern, (match, ...groups: unknown[]) => {
+      const alt = alternatives[groups.findIndex((g) => typeof g === 'string')]!
+      return alt.to + match.slice(alt.prefixLength).split(alt.sep).join('/')
+    })
 }
 
 /**
@@ -65,11 +115,13 @@ function normalizeMappings(mappings: PathMapping[]): PathMapping[] {
 export function createRewriter(mappings: PathMapping[]): (text: string) => string {
   const normalized = normalizeMappings(mappings)
   if (normalized.length === 0) return (text) => text
-  const byPath = new Map(normalized.map((m) => [m.from, m.to]))
-  const pathPattern = new RegExp(
-    `(${normalized.map((m) => escapeRegExp(m.from)).join('|')})(?![A-Za-z0-9._-])`,
-    'g',
-  )
+  const posix = normalized.filter((m) => m.from.startsWith('/'))
+  const byPath = new Map(posix.map((m) => [m.from, m.to]))
+  const pathPattern =
+    posix.length > 0
+      ? new RegExp(`(${posix.map((m) => escapeRegExp(m.from)).join('|')})(?![A-Za-z0-9._-])`, 'g')
+      : undefined
+  const rewriteWindows = windowsRewriter(normalized.filter((m) => !m.from.startsWith('/')))
   const bySlug = new Map(normalized.map((m) => [transcriptFolderName(m.from), transcriptFolderName(m.to)]))
   // Le slug n'a plus de séparateur : un tiret peut être un `/` comme un `-` d'origine.
   // On ne le réécrit donc que derrière `projects/`, là où Claude le pose.
@@ -79,9 +131,9 @@ export function createRewriter(mappings: PathMapping[]): (text: string) => strin
   )
   return (text) => {
     if (!text) return text
-    return text
-      .replace(pathPattern, (match) => byPath.get(match) ?? match)
-      .replace(slugPattern, (_m, lead: string, slug: string) => lead + (bySlug.get(slug) ?? slug))
+    let out = pathPattern ? text.replace(pathPattern, (match) => byPath.get(match) ?? match) : text
+    if (rewriteWindows) out = rewriteWindows(out)
+    return out.replace(slugPattern, (_m, lead: string, slug: string) => lead + (bySlug.get(slug) ?? slug))
   }
 }
 
@@ -89,7 +141,13 @@ export function createRewriter(mappings: PathMapping[]): (text: string) => strin
 function likeNeedles(mappings: PathMapping[]): string[] {
   const needles = new Set<string>()
   for (const m of normalizeMappings(mappings)) {
-    needles.add(m.from)
+    if (m.from.startsWith('/')) needles.add(m.from)
+    else {
+      // Windows ne tient pas compte de la casse : la lettre de lecteur seule repère le
+      // chemin, le réécrivain trie ensuite.
+      needles.add(`${m.from[0]!.toUpperCase()}:`)
+      needles.add(`${m.from[0]!.toLowerCase()}:`)
+    }
     needles.add(transcriptFolderName(m.from))
   }
   return [...needles]
@@ -414,9 +472,13 @@ export interface RelocationTargets {
 const TEXT_FILE = /\.(json|jsonl|toml|md|txt|ya?ml)$/i
 const SQLITE_FILE = /\.(sqlite|db)$/i
 
-/** Les homes du CLI Claude : celui de l'utilisateur, et un par compte supplémentaire. */
-export function claudeHomes(targets: Pick<RelocationTargets, 'home' | 'paths'>): string[] {
-  return [join(targets.home, '.claude'), ...subdirs(targets.paths.claudeAccounts)]
+/**
+ * Les homes du CLI Claude : celui de l'utilisateur, et un par compte supplémentaire. Avec
+ * `soleraOnly`, ceux des comptes seulement, qui vivent dans les données de Solera.
+ */
+export function claudeHomes(targets: Pick<RelocationTargets, 'home' | 'paths'>, options: { soleraOnly?: boolean } = {}): string[] {
+  const accounts = subdirs(targets.paths.claudeAccounts)
+  return options.soleraOnly ? accounts : [join(targets.home, '.claude'), ...accounts]
 }
 
 /**
@@ -425,11 +487,16 @@ export function claudeHomes(targets: Pick<RelocationTargets, 'home' | 'paths'>):
  *
  * L'ordre compte : la base d'abord, parce que c'est elle qui donne les nouveaux chemins
  * des dépôts et des worktrees à réparer.
+ *
+ * `soleraOnly` s'en tient à ce que Solera a copié : sa base, ses fichiers et les homes des
+ * comptes CLI rangés dans ses données. Ni les CLI du home de l'utilisateur, ni les dépôts :
+ * c'est le cas des données d'une app Windows recopiées dans WSL, dont les projets restent
+ * sous `/mnt/c` et servent encore à Windows.
  */
 export function relocateInstance(
   targets: RelocationTargets,
   mappings: PathMapping[],
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; soleraOnly?: boolean } = {},
 ): RewriteReport {
   const { sqlite, paths, home, xdgDataHome } = targets
   const dry = { dryRun: options.dryRun }
@@ -443,18 +510,20 @@ export function relocateInstance(
   }
 
   // Les homes des CLI : celui par défaut, et un par compte supplémentaire.
-  const codexHomes = [join(home, '.codex'), ...subdirs(paths.codexAccounts)]
-  const grokHomes = [join(home, '.grok'), ...subdirs(paths.grokAccounts)]
-  for (const dir of claudeHomes(targets)) {
+  const soleraOnly = options.soleraOnly === true
+  const codexHomes = [...(soleraOnly ? [] : [join(home, '.codex')]), ...subdirs(paths.codexAccounts)]
+  const grokHomes = [...(soleraOnly ? [] : [join(home, '.grok')]), ...subdirs(paths.grokAccounts)]
+  for (const dir of claudeHomes(targets, { soleraOnly })) {
     reports.push(renameClaudeProjectDirs(dir, mappings, dry))
     reports.push(rewriteTree(join(dir, 'projects'), mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
     reports.push(rewriteTree(join(dir, 'settings.json'), mappings, dry))
   }
-  reports.push(rewriteTree(join(home, '.claude.json'), mappings, dry))
+  if (!soleraOnly) reports.push(rewriteTree(join(home, '.claude.json'), mappings, dry))
   for (const dir of [...codexHomes, ...grokHomes]) {
     reports.push(rewriteTree(dir, mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
     reports.push(rewriteSqliteFiles(dir, mappings, dry))
   }
+  if (soleraOnly) return mergeReports(...reports)
   reports.push(rewriteSqliteFiles(join(xdgDataHome, 'opencode'), mappings, dry))
 
   // Git : la config et les liens de chaque dépôt, puis `worktree repair` pour finir.

@@ -19,6 +19,11 @@ import { soleraAnswers } from '../relocate/server-running.js'
  *
  *   node server/cli/repoint.js --map /home/ancien=/home/nouveau [--map …] [--dry-run]
  *   node server/cli/repoint.js --map /home/ancien=/home/nouveau --check
+ *   node server/cli/repoint.js --map 'C:\Users\a\AppData\Local\Solera=/home/a/solera' --solera-only
+ *
+ * `--solera-only` ne touche qu'aux données de Solera, pas aux CLI du home ni aux dépôts
+ * (voir `relocateInstance`) : l'app de bureau s'en sert pour les données Windows qu'elle
+ * recopie dans WSL.
  *
  * Service arrêté : le serveur tient la base ouverte et réécrirait derrière nous.
  */
@@ -29,6 +34,7 @@ async function main(): Promise<number> {
       'dry-run': { type: 'boolean', default: false },
       check: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      'solera-only': { type: 'boolean', default: false },
     },
   })
 
@@ -56,6 +62,7 @@ async function main(): Promise<number> {
       xdgDataHome: process.env.XDG_DATA_HOME || join(home, '.local/share'),
     }
 
+    const soleraOnly = values['solera-only']
     if (!values.check) {
       const dryRun = values['dry-run']
       if (!dryRun) {
@@ -66,7 +73,7 @@ async function main(): Promise<number> {
         // Une base venue d'une version plus ancienne prend d'abord le schéma de celle-ci.
         runPendingMigrations(db, migrationsFolder())
       }
-      const report = relocateInstance(targets, mappings, { dryRun })
+      const report = relocateInstance(targets, mappings, { dryRun, soleraOnly })
       console.log(dryRun ? '\nÀ blanc, rien n’est écrit. Serait réécrit :' : '\nRéécrit :')
       const of = (kind: string) => report.changes.filter((c) => c.kind === kind)
       for (const c of of('colonne')) console.log(`  ${c.target} : ${c.count}`)
@@ -77,7 +84,7 @@ async function main(): Promise<number> {
       if (dryRun) return 0
     }
 
-    const check = checkRelocation(sqlite, mappings, { claudeHomes: claudeHomes(targets) })
+    const check = checkRelocation(sqlite, mappings, { claudeHomes: claudeHomes(targets, { soleraOnly }) })
     return printCheck(check) ? 0 : 1
   } finally {
     sqlite.close()

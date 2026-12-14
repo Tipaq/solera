@@ -92,7 +92,7 @@ export async function prepareWslServer(options: WslSetupOptions): Promise<(() =>
   // Le serveur d'avant WSL2 rangeait ses données sous Windows, dans ce même dossier.
   if (!settings.migratedTo && existsSync(join(options.userData, 'data', 'solera.db'))) {
     options.status.show(text('wslMigrating', { distribution: name }))
-    await migrateWindowsData(runWsl, name, script(options.scripts, 'migrate.sh'), options.userData)
+    await migrateWindowsData(runWsl, name, script(options.scripts, 'migrate.sh'), options.userData, version)
     writeWslSettings(settingsFile, { migratedTo: name })
   }
 
