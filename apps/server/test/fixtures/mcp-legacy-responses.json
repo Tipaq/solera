@@ -447,6 +447,10 @@
       "type": "integer",
       "description": "Durée au-delà de laquelle un tir est interrompu. 30 par défaut."
      },
+     "reply_timeout_minutes": {
+      "type": "integer",
+      "description": "Délai au-delà duquel une demande de permission ou une question restée sans réponse est refusée, et le tir arrêté. 15 par défaut, jamais plus que max_duration_minutes."
+     },
      "overlap": {
       "type": "string",
       "enum": [
@@ -1358,6 +1362,10 @@
      "max_duration_minutes": {
       "type": "integer",
       "description": "Durée au-delà de laquelle un tir est interrompu. 30 par défaut."
+     },
+     "reply_timeout_minutes": {
+      "type": "integer",
+      "description": "Délai au-delà duquel une demande de permission ou une question restée sans réponse est refusée, et le tir arrêté. 15 par défaut, jamais plus que max_duration_minutes."
      },
      "overlap": {
       "type": "string",
@@ -2292,7 +2300,7 @@
     "isError": true
    },
    {
-    "text": "Tâche planifiée « Veille » créée, id <id>.\nCadence : motif cron `0 9 * * 1`, et à la demande. Prochain tir : <date> <heure> (heure du serveur).\nChaque tir ouvre une session neuve : CLI claude, modèle default, effort medium, 30 min au plus, à la racine du projet.\nSes tirs sont confinés, en auto mode : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.\nL'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
+    "text": "Tâche planifiée « Veille » créée, id <id>.\nCadence : motif cron `0 9 * * 1`, et à la demande. Prochain tir : <date> <heure> (heure du serveur).\nChaque tir ouvre une session neuve : CLI claude, modèle default, effort medium, 30 min au plus, une demande restée 15 min sans réponse refusée et le tir arrêté, à la racine du projet.\nSes tirs sont confinés, en auto mode : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.\nL'utilisateur la retrouve dans la vue Planification du projet, où il peut la modifier, la mettre en pause, la lancer tout de suite ou la supprimer. Ses tirs n'apparaissent pas dans la liste des sessions mais sous la tâche.",
     "isError": false
    },
    {

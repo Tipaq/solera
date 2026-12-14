@@ -21,6 +21,19 @@ export const MIN_SCHEDULE_DURATION_MINUTES = 1
 export const MAX_SCHEDULE_DURATION_MINUTES = 24 * 60
 /** Assez pour un audit, trop peu pour qu'un agent égaré coûte une nuit. */
 export const DEFAULT_SCHEDULE_DURATION_MINUTES = 30
+/**
+ * Délai de refus d'une session autonome (D15, #687) : une demande restée sans réponse
+ * au-delà est refusée, et le run s'arrête. Réglable par tâche, plafonné par sa durée
+ * maximale ; une session déléguée (pilotage, `start_session`, revue) prend le défaut.
+ */
+export const DEFAULT_REPLY_TIMEOUT_MINUTES = 15
+export const MIN_REPLY_TIMEOUT_MINUTES = 1
+export const MAX_REPLY_TIMEOUT_MINUTES = MAX_SCHEDULE_DURATION_MINUTES
+
+/** Le délai de refus d'un tir : celui de sa tâche, jamais au-delà de sa durée maximale. */
+export function effectiveReplyTimeoutMinutes(task: { replyTimeoutMinutes: number; maxDurationMinutes: number }): number {
+  return Math.min(task.replyTimeoutMinutes, task.maxDurationMinutes)
+}
 
 export const MAX_SCHEDULE_NAME_CHARS = 120
 /** Même plafond qu'une mission de `start_session` : au-delà, un fichier que le prompt cite. */
@@ -161,6 +174,13 @@ export const createScheduledTaskBodySchema = z.object({
     .min(MIN_SCHEDULE_DURATION_MINUTES)
     .max(MAX_SCHEDULE_DURATION_MINUTES)
     .default(DEFAULT_SCHEDULE_DURATION_MINUTES),
+  /** Une demande sans réponse au-delà est refusée et le tir s'arrête ; plafonné par `maxDurationMinutes`. */
+  replyTimeoutMinutes: z
+    .number()
+    .int()
+    .min(MIN_REPLY_TIMEOUT_MINUTES)
+    .max(MAX_REPLY_TIMEOUT_MINUTES)
+    .default(DEFAULT_REPLY_TIMEOUT_MINUTES),
   enabled: z.boolean().default(true),
   checkScript: checkScriptSchema.default(null),
   checkTimeoutSeconds: checkTimeoutSchema.default(DEFAULT_CHECK_TIMEOUT_SECONDS),
@@ -193,6 +213,11 @@ export const updateScheduledTaskBodySchema = z
       .int()
       .min(MIN_SCHEDULE_DURATION_MINUTES)
       .max(MAX_SCHEDULE_DURATION_MINUTES),
+    replyTimeoutMinutes: z
+      .number()
+      .int()
+      .min(MIN_REPLY_TIMEOUT_MINUTES)
+      .max(MAX_REPLY_TIMEOUT_MINUTES),
     enabled: z.boolean(),
     checkScript: checkScriptSchema,
     checkTimeoutSeconds: checkTimeoutSchema,
@@ -297,6 +322,8 @@ export interface ScheduledTaskDto {
   /** Tirs confinés ou non (#146) ; null : le réglage du projet. */
   confined: boolean | null
   maxDurationMinutes: number
+  /** Délai de refus d'une demande sans réponse ; plafonné au tir par `maxDurationMinutes`. */
+  replyTimeoutMinutes: number
   enabled: boolean
   lastRunAt: number | null
   /** Null quand plus rien n'est prévu : en pause, sans cadence, ou ponctuelle déjà tirée. */

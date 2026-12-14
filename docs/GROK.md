@@ -57,8 +57,10 @@ Les permissions à chaud passent par la notification `_x.ai/yolo_mode_changed`
 le mode retenu (seul le mode de session, `plan` ou `default`, revient par
 `current_mode_update`). Là où Claude arrête une session seule dont l'init n'est pas en
 `auto`, une session Grok seule ne peut donc pas refuser d'avance un auto mode que Grok
-n'accorderait pas. Si Grok retombait sur ses demandes, la demande resterait sans réponse,
-et c'est le délai de refus des demandes sans réponse (#687) qui arrêterait le tir.
+n'accorderait pas. Si Grok retombait sur ses demandes, c'est le délai de refus qui
+tranche (#687, `sessions/reply-timeouts.ts`) : la première demande restée sans réponse est
+refusée au bout du délai de la tâche (15 min par défaut) ou de 15 min pour une session
+déléguée, et le run s'arrête.
 
 ## Comportements relevés
 

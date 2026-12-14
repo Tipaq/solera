@@ -22,6 +22,10 @@ import {
 import {
   DEFAULT_CHECK_TIMEOUT_SECONDS,
   DEFAULT_SCHEDULE_DURATION_MINUTES,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
+  MAX_REPLY_TIMEOUT_MINUTES,
+  MIN_REPLY_TIMEOUT_MINUTES,
+  effectiveReplyTimeoutMinutes,
   MAX_CHECK_SCRIPT_CHARS,
   MAX_CHECK_TIMEOUT_SECONDS,
   MIN_CHECK_TIMEOUT_SECONDS,
@@ -1296,6 +1300,17 @@ export class AgentRequests {
         `\`max_duration_minutes\` est un entier entre ${MIN_SCHEDULE_DURATION_MINUTES} et ${MAX_SCHEDULE_DURATION_MINUTES}.`,
       )
     }
+    const replyTimeoutMinutes = payload.reply_timeout_minutes ?? DEFAULT_REPLY_TIMEOUT_MINUTES
+    if (
+      typeof replyTimeoutMinutes !== 'number' ||
+      !Number.isInteger(replyTimeoutMinutes) ||
+      replyTimeoutMinutes < MIN_REPLY_TIMEOUT_MINUTES ||
+      replyTimeoutMinutes > MAX_REPLY_TIMEOUT_MINUTES
+    ) {
+      throw new Refusal(
+        `\`reply_timeout_minutes\` est un entier entre ${MIN_REPLY_TIMEOUT_MINUTES} et ${MAX_REPLY_TIMEOUT_MINUTES}.`,
+      )
+    }
     const overlap = payload.overlap ?? 'skip'
     if (overlap !== 'skip' && overlap !== 'wait') {
       throw new Refusal('`overlap` vaut `skip` (sauter le tir) ou `wait` (attendre la fin du précédent).')
@@ -1338,6 +1353,7 @@ export class AgentRequests {
         worktreeMode: worktreeMode.data,
         overlapPolicy: overlap,
         maxDurationMinutes,
+        replyTimeoutMinutes,
         enabled: true,
         checkScript: checkScript.data,
         checkTimeoutSeconds: checkTimeout.data,
@@ -1349,7 +1365,7 @@ export class AgentRequests {
       cadence
         ? `Cadence : ${describeCadence(cadence)}${onDemand ? ', et à la demande' : ''}. Prochain tir : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur).`
         : "Sans cadence : elle ne part qu'à la demande, d'un clic dans l'interface.",
-      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
+      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, une demande restée ${effectiveReplyTimeoutMinutes(task)} min sans réponse refusée et le tir arrêté, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
       `Ses tirs sont confinés, ${agent === 'codex' ? 'Codex sans demande, sous le confinement de Solera' : 'en auto mode'} : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.`,
       task.checkScript
         ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
