@@ -6,6 +6,7 @@ import { runnerHostConversations, runnerHosts, writeTransaction, type Db } from 
 import {
   RUNNER_CLOSE,
   RUNNER_CONNECT_PATH,
+  RUNNER_FEATURES,
   RUNNER_PROTOCOL_MIN,
   RUNNER_PROTOCOL_VERSION,
   RUNNER_TOKEN_PREFIX,
@@ -19,6 +20,7 @@ import type { RunnerContext } from '../agents/types.js'
 import { HttpError } from '../http/errors.js'
 import { errorMessage } from '../text.js'
 import type { RunnerHostLauncher } from './launcher.js'
+import { LogIntake, type RelayedLogSink } from './log-intake.js'
 import { RemoteRunner, type RunnerHostChannel } from './remote-runner.js'
 
 export interface RunnerHostsOptions {
@@ -37,6 +39,8 @@ export interface RunnerHostsOptions {
   /** Le délai pendant lequel les événements reçus s'accumulent avant d'être écrits ensemble. */
   commitDelayMs?: number
   log?: (line: string) => void
+  /** Où réécrire les lignes de log que les hôtes relaient : le journal du serveur par défaut. */
+  relayedLog?: RelayedLogSink
 }
 
 /** Un appel en vol vers l'hôte. */
@@ -332,6 +336,7 @@ export class RunnerHosts {
   private attach(host: HostRecord, socket: WebSocket): void {
     const link = new HostLink(socket)
     let greeted = false
+    let logs: LogIntake | null = null
     const reject = (reason: string) => {
       this.options.log?.(`hôte de runner ${host.key} coupé : ${reason}`)
       socket.close(RUNNER_CLOSE.invalidMessage, reason.slice(0, 120))
@@ -356,6 +361,7 @@ export class RunnerHosts {
           return
         }
         greeted = true
+        logs = new LogIntake({ key: host.key, version: message.version }, this.options.relayedLog)
         // Un hôte qui revient remplace sa connexion précédente, peut-être morte sans
         // que TCP l'ait encore dit.
         if (host.link && host.link !== link) {
@@ -396,7 +402,7 @@ export class RunnerHosts {
           for (const id of orphans) host.released.add(id)
           link.send({ t: 'release', conversations: orphans })
         }
-        link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq })
+        link.send({ t: 'welcome', protocol: RUNNER_PROTOCOL_VERSION, ackedSeq: host.ackedSeq, features: [RUNNER_FEATURES.log] })
         for (const waiter of host.waiters.splice(0)) waiter()
         return
       }
@@ -424,6 +430,9 @@ export class RunnerHosts {
           this.scheduleCommit(host)
           return
         }
+        case 'log':
+          logs?.receive(message, (conversationId) => host.conversations.has(conversationId))
+          return
       }
     })
 

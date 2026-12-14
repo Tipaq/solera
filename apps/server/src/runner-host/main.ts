@@ -16,7 +16,7 @@ async function readBoot(): Promise<RunnerHostBoot> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as RunnerHostBoot
 }
 
-const log = (line: string) => process.stdout.write(`${new Date().toISOString()} [runner-host ${process.pid}] ${line}\n`)
+const write = (line: string) => process.stdout.write(`${new Date().toISOString()} [runner-host ${process.pid}] ${line}\n`)
 
 const boot = await readBoot()
 const spool = openSpool(boot.spoolDir)
@@ -27,18 +27,30 @@ const host = new RunnerHost({
   environment: hostEnvironment,
   createRunner,
   spool,
-  log,
+  log: write,
   orphanMs: boot.orphanMs,
   onExit: (reason) => {
-    log(`fin : ${reason}`)
+    host.log(`fin : ${reason}`)
     spool.close()
     process.exit(0)
   },
 })
 
+// Les runners relaient la stderr de leurs CLI sur celle de l'hôte (`json-rpc-stdio.ts`) :
+// elle reste dans le fichier de log, et part aussi au serveur (#668).
+const stderrWrite = process.stderr.write.bind(process.stderr) as (...args: unknown[]) => boolean
+process.stderr.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+  try {
+    host.relayStderr(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+  } catch {
+    // Le relais ne doit jamais empêcher l'écriture locale.
+  }
+  return stderrWrite(chunk, ...rest)
+}) as typeof process.stderr.write
+
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
-    log(`${signal} reçu, arrêt des runners`)
+    host.log(`${signal} reçu, arrêt des runners`)
     void host.close(signal).finally(() => {
       spool.close()
       process.exit(0)
@@ -46,5 +58,5 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   })
 }
 
-log(`démarrage, serveur ${boot.url}`)
+host.log(`démarrage, serveur ${boot.url}`)
 host.connect()

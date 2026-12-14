@@ -170,6 +170,34 @@ export const runnerErrorSchema = z.object({
 })
 export type RunnerError = z.infer<typeof runnerErrorSchema>
 
+/**
+ * Les capacités qu'un serveur annonce dans son `welcome`, au-delà de la version du
+ * protocole. Un hôte n'envoie un message facultatif que si le serveur l'a annoncé : un
+ * serveur plus ancien couperait la connexion sur un message qu'il ne connaît pas, et un
+ * hôte plus ancien ignore la liste.
+ */
+export const RUNNER_FEATURES = {
+  /** Le serveur reçoit les messages `log` et les réécrit dans son journal (#668). */
+  log: 'log',
+} as const
+
+/** Taille d'une ligne de log au-delà de laquelle le serveur coupe l'hôte ; l'hôte tronque bien avant. */
+export const RUNNER_LOG_LINE_MAX = 4096
+/** Lignes par message `log`. */
+export const RUNNER_LOG_BATCH_MAX = 200
+
+/** Une ligne que l'hôte a écrite dans son fichier de log, relayée au serveur. */
+export const runnerLogLineSchema = z.object({
+  /** L'heure de l'hôte, en millisecondes. */
+  at: z.number(),
+  level: z.enum(['info', 'warn', 'error']),
+  /** `host` pour l'hôte lui-même, sinon le label du CLI qui a écrit sur stderr. */
+  source: z.string().min(1).max(64),
+  conversationId: z.string().max(128).optional(),
+  text: z.string().max(RUNNER_LOG_LINE_MAX),
+})
+export type RunnerLogLine = z.infer<typeof runnerLogLineSchema>
+
 export const runnerHostMessageSchema = z.discriminatedUnion('t', [
   z.object({
     t: z.literal('hello'),
@@ -182,12 +210,28 @@ export const runnerHostMessageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('event'), seq: z.number().int().positive(), conversationId: z.string(), event: runnerEventSchema }),
   /** La réponse à un `call` : `error` présent si la méthode a échoué, `value` sinon. */
   z.object({ t: z.literal('result'), id: z.number().int(), value: z.unknown().optional(), error: runnerErrorSchema.optional() }),
+  /**
+   * Des lignes de log de l'hôte, hors spool : perdues si la connexion tombe. `dropped`
+   * compte celles que l'hôte a jetées depuis le message précédent (tampon plein, débit).
+   * Seulement si le serveur a annoncé `RUNNER_FEATURES.log`.
+   */
+  z.object({
+    t: z.literal('log'),
+    lines: z.array(runnerLogLineSchema).max(RUNNER_LOG_BATCH_MAX),
+    dropped: z.number().int().nonnegative(),
+  }),
 ])
 export type RunnerHostMessage = z.infer<typeof runnerHostMessageSchema>
 
 export const runnerServerMessageSchema = z.discriminatedUnion('t', [
   /** `ackedSeq` : la dernière séquence écrite au journal ; l'hôte renvoie le reste. */
-  z.object({ t: z.literal('welcome'), protocol: z.number().int(), ackedSeq: z.number().int() }),
+  z.object({
+    t: z.literal('welcome'),
+    protocol: z.number().int(),
+    ackedSeq: z.number().int(),
+    /** Voir `RUNNER_FEATURES` ; absent chez un serveur qui n'en a aucune. */
+    features: z.array(z.string()).optional(),
+  }),
   z.object({ t: z.literal('ack'), seq: z.number().int() }),
   z.object({ t: z.literal('call'), id: z.number().int(), conversationId: z.string(), call: runnerCallSchema }),
   /** Conversations que le serveur ne rattache pas : leurs runners sont à arrêter. */
