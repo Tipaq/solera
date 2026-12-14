@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
 import { cronScheduleSchema } from '@solera/protocol'
+import { DEFAULT_IDLE_MINUTES } from './environments/idle.js'
 
 /** Les plages nommées que comprend `proxy-addr`, sur lequel Fastify s'appuie. */
 const PROXY_PRESETS = new Set(['loopback', 'linklocal', 'uniquelocal'])
@@ -234,6 +235,17 @@ const configSchema = z.object({
        * s'arrête seul.
        */
       orphanHours: z.number().positive().default(24),
+    })
+    .default({}),
+  devcontainers: z
+    .object({
+      /**
+       * Minutes sans session, terminal, aperçu ouvert ni VS Code au bout desquelles
+       * Solera arrête le dev container Docker d'un projet, ses services docker-compose
+       * avec (#744) ; la session suivante le relance. Zéro : jamais. Dans un cluster,
+       * c'est le chart qui règle les pods (`environments.idleMinutes`).
+       */
+      idleMinutes: z.number().min(0).default(DEFAULT_IDLE_MINUTES),
     })
     .default({}),
   skills: z

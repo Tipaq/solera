@@ -18,8 +18,8 @@ import {
   parseDockerPs,
   parseDockerStats,
   sandboxUsage,
-  vscodeIn,
 } from '../src/services/environments.js'
+import { vscodeIn } from '../src/environments/devcontainer/running.js'
 
 test('les tailles de Docker : décimales pour le disque, binaires pour la mémoire', () => {
   assert.equal(parseBytes('73.7kB'), 73_700)
@@ -119,6 +119,7 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   const devcontainers = {
     status: (projectId: string) => ({ starting: false, containerId: null, failure: projectId === 'p1' ? 'docker absent' : null }),
     forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
   } as unknown as Devcontainers
   const inventory = new EnvironmentInventory({
     sessions: {

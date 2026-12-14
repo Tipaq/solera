@@ -2,7 +2,7 @@ import { posix } from 'node:path'
 import type { ForwardedPortDto } from '@solera/protocol'
 import { attributesFor, boundSockets, type PortsConfig } from '../devcontainer/ports.js'
 import { KubeError, type KubeApi } from './api.js'
-import { externalConnections } from './idle.js'
+import { externalConnections } from '../idle.js'
 import { INSTANCE_LABEL, MANAGED_BY_LABEL, PROJECT_LABEL } from './spec.js'
 
 /** Le rythme de la détection, comme pour le dev container Docker : un `pnpm dev` doit apparaître sans attendre. */

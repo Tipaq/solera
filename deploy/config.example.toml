@@ -41,6 +41,12 @@ host = false
 # Sans serveur depuis tant d'heures et sans rien qui travaille, l'hôte s'arrête seul.
 orphan_hours = 24
 
+[devcontainers]
+# Hors cluster : le dev container Docker d'un projet s'arrête après tant de minutes sans
+# session, terminal, aperçu ouvert ni VS Code, ses services docker-compose avec. La
+# session suivante le relance. 0 = jamais.
+idle_minutes = 30
+
 [agents.claude]
 binary = "claude"
 enabled = true

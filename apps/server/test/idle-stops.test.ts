@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { externalConnections, IdleStops, idleMinutesOf } from '../src/environments/kubernetes/idle.js'
+import { externalConnections, IdleStops, idleMinutesOf } from '../src/environments/idle.js'
 
 test("le délai d'inactivité se lit du chart : 30 min par défaut, 0 l'éteint (#741)", () => {
   assert.equal(idleMinutesOf(undefined), 30)

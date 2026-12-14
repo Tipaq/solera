@@ -92,6 +92,11 @@ export class DevcontainerEnvironment implements EnvironmentProvider {
     return this.container.id
   }
 
+  /** L'environnement d'une session ou d'un terminal tourne-t-il dans ce conteneur ? `id` peut être court, comme `docker ps` l'écrit. */
+  static runsIn(environment: unknown, id: string): boolean {
+    return environment instanceof DevcontainerEnvironment && id !== '' && environment.containerId.startsWith(id)
+  }
+
   spawn(request: SpawnRequest): Process {
     const { args, env, pidFile } = this.dockerExec(request, false)
     const child = spawnProcess(this.docker, args, {

@@ -63,6 +63,7 @@ import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.j
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
 import { leaveTheHost } from './environments/kubernetes/leave-host.js'
+import { DevcontainerEnvironment } from './environments/devcontainer/environment.js'
 import { PodEnvironment } from './environments/kubernetes/environment.js'
 import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
@@ -146,6 +147,15 @@ async function main(): Promise<void> {
       terminals.live().some((terminal) => PodEnvironment.runsIn(terminal.environment, podName)),
     (projectId) => db.select({ workspacePath: projects.workspacePath }).from(projects).where(eq(projects.id, projectId)).get()?.workspacePath ?? null,
   )
+  // Hors cluster, de même pour le dev container Docker d'un projet (#744).
+  if (!sessions.environments.pods) {
+    sessions.environments.devcontainers?.stopWhenIdle(
+      (containerId) =>
+        sessions.liveEnvironments().some((session) => DevcontainerEnvironment.runsIn(session.environment, containerId)) ||
+        terminals.live().some((terminal) => DevcontainerEnvironment.runsIn(terminal.environment, containerId)),
+      () => db.select({ id: projects.id, workspacePath: projects.workspacePath }).from(projects).all(),
+    )
+  }
   // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
   if (sessions.environments.pods) {
     const left = await leaveTheHost(db, config.paths, (conversation) => {
