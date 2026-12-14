@@ -1,6 +1,6 @@
-import { and, count, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gt, isNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import { cardIssues, cardReviews, cards, conversations, projectImages, projects, worktrees, type Db } from '@solera/db'
-import { sessionReference, type SplitMode } from '@solera/protocol'
+import { sessionReference } from '@solera/protocol'
 import { parentBranchOf } from '../cards/parent-branch.js'
 import { ago } from '../text.js'
 
@@ -96,7 +96,7 @@ function describe(row: Row, now: number): string {
 }
 
 /**
- * La carte que cette conversation traite, et ce qui l'a précédée dessus.
+ * La carte que cette session traite, et ce qui l'a précédée dessus.
  *
  * C'est la partie de l'aperçu qui parle du travail demandé plutôt que de son voisinage,
  * et la seule qui manquait vraiment : un agent qui reprend un chantier à la quatrième
@@ -126,9 +126,15 @@ function cardBriefing(db: Db, input: OverviewInput): string | null {
     .all()
 
   const previous = before?.total ?? 0
+  const [steps] = db
+    .select({ total: count() })
+    .from(cards)
+    .where(and(eq(cards.parentId, card.id), notInArray(cards.column, ['done', 'abandoned'])))
+    .all()
+  const openSteps = steps?.total ?? 0
   const clarifying = card.column === 'todo' && card.toClarifySince !== null
   const lines = [
-    `Cette conversation traite la carte #${card.number} « ${card.title} », ${clarifying ? 'à préciser' : COLUMN_WORDS[card.column]}.`,
+    `Cette session traite la carte #${card.number} « ${card.title} », ${clarifying ? 'à préciser' : COLUMN_WORDS[card.column]}.`,
   ]
 
   if (card.issueUrl) {
@@ -153,6 +159,7 @@ function cardBriefing(db: Db, input: OverviewInput): string | null {
     )
     if (clarifying) lines.push(RESUME_CLARIFICATION)
     else if (OPEN_COLUMNS.has(card.column)) lines.push(CLARIFY_FIRST)
+    if (openSteps > 0 && OPEN_COLUMNS.has(card.column)) lines.push(stepsBriefing(openSteps))
   }
 
   return lines.join(' ')
@@ -171,7 +178,7 @@ function cardBriefing(db: Db, input: OverviewInput): string | null {
 function splitBriefing(db: Db, input: OverviewInput): string | null {
   if (!input.soleraMcp) return null
   const row = db
-    .select({ purpose: conversations.purpose, splitCardId: conversations.splitCardId, splitMode: conversations.splitMode })
+    .select({ purpose: conversations.purpose, splitCardId: conversations.splitCardId })
     .from(conversations)
     .where(eq(conversations.id, input.conversationId))
     .get()
@@ -179,58 +186,53 @@ function splitBriefing(db: Db, input: OverviewInput): string | null {
 
   const start = row.splitCardId
     ? db
-        .select({ number: cards.number, title: cards.title, milestone: cards.milestone })
+        .select({ number: cards.number, title: cards.title, parentId: cards.parentId })
         .from(cards)
         .where(eq(cards.id, row.splitCardId))
         .get()
     : undefined
-  if (start?.milestone) return refineBriefing(db, input.projectId, start, row.splitMode ?? 'questions', input.cardFiling)
+  // Une carte de premier niveau se prépare avec le skill ; une enfant se découpe en sous-cartes.
+  if (start && start.parentId === null) return refineBriefing(db, input.projectId, start)
   return [
-    `Cette conversation sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
+    `Cette session sert à **découper un chantier en cartes**, pas à écrire du code : l'utilisateur dicte en vrac — des idées, des bugs, une fonctionnalité — et tu en fais un brouillon qu'il validera.${
       start
         ? ` Le découpage part de la carte #${start.number} « ${start.title} » : lis-la avec \`read_card\`, et les cartes du brouillon seront ses enfants.`
         : ''
     }`,
-    "1. Lis le board (`list_cards`, puis `read_card` sur les cartes proches) pour ne pas doubler ce qui existe, et le code concerné, pour que tes cartes nomment les bons fichiers. Ne modifie aucun fichier.",
-    "2. S'il te manque de quoi découper, pose tes questions dans ta réponse, toutes à la fois, et termine ton tour. Ne demande pas ce que le code ou le board te disent déjà.",
-    `3. Dépose le brouillon avec \`propose_cards\`${start ? '' : " : une parente neuve (`milestone`) pour un chantier qui en vaut la peine, ou une carte existante (`parent`)"}. Une carte est le travail d'une session et d'une PR ; les petits pas vont en sous-tâches. Chaque description se comprend sans ce fil. Les dépendances entre cartes du brouillon passent par \`after\`, celles envers des cartes existantes par \`blocked_by\`, et une carte proche qui existe déjà se cite dans \`related\` plutôt que de se recréer.`,
+    "1. Lis les cartes du projet (`list_cards`, puis `read_card` sur les plus proches) pour ne pas doubler ce qui existe, et le code concerné, pour que tes cartes nomment les bons fichiers. Ne modifie aucun fichier.",
+    "2. S'il te manque de quoi découper, pose tes questions dans ta réponse, toutes à la fois, et termine ton tour. Ne demande pas ce que le code ou les cartes te disent déjà.",
+    `3. Dépose le brouillon avec \`propose_cards\`${start ? '' : " : une parente neuve (`new_parent`) pour un chantier qui en vaut la peine, ou une carte existante (`parent`)"}. Une carte est une étape : une session et une PR si elle le mérite, un petit pas que la session de la parente fera elle-même sinon. Chaque description se comprend sans cette session. Les dépendances entre cartes du brouillon passent par \`after\`, celles envers des cartes existantes par \`blocked_by\`, et une carte proche qui existe déjà se cite dans \`related\` plutôt que de se recréer.`,
     "4. Écris comme ce projet écrit ses cartes : lis-en deux ou trois récentes du même genre et reprends leur forme — leurs sections, leur ton, ce qu'elles disent de ce qui est tranché et de ce qui reste ouvert.",
-    "L'utilisateur corrige le brouillon dans le bloc, ou te le dit dans le fil : dans ce cas, redépose-le **entier** avec `propose_cards`, il remplace le précédent. Ne crée pas les cartes toi-même avec `create_card` : c'est son clic « Créer » qui les crée, et tu en recevras les numéros.",
+    "L'utilisateur corrige le brouillon dans le bloc, ou te le dit dans la session : dans ce cas, redépose-le **entier** avec `propose_cards`, il remplace le précédent. Ne crée pas les cartes toi-même avec `create_card` : c'est son clic « Créer » qui les crée, et tu en recevras les numéros.",
   ].join('\n')
 }
 
 /**
- * L'affinage d'un jalon (#184) : le découpage d'une carte drapeautée, ouvert depuis sa
- * page. La méthode est celle du skill `affiner-un-jalon`, que le premier message invoque ;
- * cette consigne en redit l'essentiel à chaque démarrage, parce qu'une reprise ne relit
- * pas le premier message et qu'un CLI peut ne pas avoir le skill sous la main.
+ * La préparation d'une carte (#184, #453) : le découpage d'une carte de premier niveau,
+ * ouvert depuis sa page. La méthode est celle du skill `prepare-card`, que le premier
+ * message invoque ; cette consigne en redit l'essentiel à chaque démarrage, parce qu'une
+ * reprise ne relit pas le premier message et qu'un CLI peut ne pas avoir le skill sous la
+ * main.
  *
- * Deux écarts avec le découpage ordinaire, et c'est pour eux que la page du jalon existe :
- * les questions passent par l'outil de question du CLI, pour devenir des demandes que la
- * page montre et auxquelles on répond sur place, au lieu d'un texte qui finit le tour ;
- * et la parente du brouillon est toujours le jalon.
+ * Deux écarts avec le découpage ordinaire : les questions passent par l'outil de question
+ * du CLI, pour devenir des demandes que la page montre et auxquelles on répond sur place,
+ * au lieu d'un texte qui finit le tour ; et la parente du brouillon est toujours la carte.
  */
 function refineBriefing(
   db: Db,
   projectId: string,
-  milestone: { number: number; title: string },
-  mode: SplitMode,
-  cardFiling: boolean,
+  card: { number: number; title: string },
 ): string {
   const cap = db.select({ cap: projects.cap }).from(projects).where(eq(projects.id, projectId)).get()?.cap
   return [
-    `Cette conversation **affine le jalon #${milestone.number} « ${milestone.title} »** jusqu'à un découpage en cartes, sans écrire de code : suis le skill \`affiner-un-jalon\`. La page du jalon suit son état, ses questions et son brouillon.`,
+    `Cette session **prépare la carte #${card.number} « ${card.title} »** jusqu'à ses étapes, sans écrire de code : suis le skill \`prepare-card\`. La page de la carte suit son état, ses questions et son brouillon.`,
     cap ? `Cap du projet, la direction que le découpage doit servir : « ${cap} »` : null,
-    mode === 'direct'
-      ? "Mode **découpage direct** : l'utilisateur a demandé de découper sur son brief. Ne pose une question que sur un point vraiment ouvert, une seule."
-      : "Mode **questions d'abord** : pose ce qui te manque avant de découper.",
-    "Tes questions passent par l'outil de question de ton CLI, **toutes à la fois** et 4 au plus, chacune avec ta proposition par défaut, puis attends les réponses : c'est ce qui les montre sur la page du jalon, où l'on y répond. Ne les écris pas dans ta réponse.",
-    `Dépose le découpage avec \`propose_cards\` et \`parent: ${milestone.number}\`, jamais \`create_card\` : c'est le clic de l'utilisateur qui crée. Une correction se redépose entière.`,
-    // L'ajout au jalon (#185) : sans le rangement de carte, `update_cards` ne propose
-    // rien sur une autre carte, et l'ajout ne peut que devenir des cartes.
-    cardFiling
-      ? "Un message « Ajout au jalon : … » se range en sous-tâches d'une carte existante qui en parle déjà (`update_cards` avec `subtasks.add` et `reason`), sinon en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche)."
-      : "Un message « Ajout au jalon : … » se range en nouvelles cartes (`propose_cards`, `blocked_by` la carte la plus proche).",
+    "Pose ce qui te manque avant de découper.",
+    "Tes questions passent par l'outil de question de ton CLI, **toutes à la fois** et 4 au plus, chacune avec ta proposition par défaut, puis attends les réponses : c'est ce qui les montre sur la page de la carte, où l'on y répond. Ne les écris pas dans ta réponse.",
+    `Dépose le découpage avec \`propose_cards\` et \`parent: ${card.number}\`, jamais \`create_card\` : c'est le clic de l'utilisateur qui crée. Une correction se redépose entière.`,
+    // L'ajout (#185) devient des cartes : les sous-tâches en cases, l'autre rangement
+    // d'avant, sont des sous-cartes depuis #450.
+    "Un message « Ajout à la carte : … » se range en nouvelles étapes (`propose_cards`, `blocked_by` l'étape la plus proche).",
   ]
     .filter((line) => line !== null)
     .join('\n')
@@ -277,14 +279,26 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
     : 'Ne fusionne jamais la PR toi-même.'
   // La clôture (#69) passe par la famille `cardFiling` : sans elle, l'agent n'a pas l'outil.
   const close = input.cardFiling
-    ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses conversations, la tienne comprise, et retire ton worktree."
+    ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses sessions, la tienne comprise, et retire ton worktree."
     : ''
   return `Si tu livres du code pour cette carte, livre-le par une PR : commite dans ta branche, pousse-la, ouvre la PR ${target}, puis appelle \`request_review\` avec son numéro. Une session de revue la relit dans ton arbre ; tant qu'elle relit, n'y écris rien. Son verdict t'arrive en message : corrige, pousse et rappelle \`request_review\` jusqu'au vert. ${end}${close}`
 }
 
 /** Ce qu'un agent fait seul sur sa carte (#66), dit dans les deux cas du briefing. */
 const OWN_CARD_GESTURES =
-  "Tu ranges toi-même ta carte avec `update_cards`, qui l'applique sans demander : `column` « à préciser » quand tu attends des réponses, « en cours » quand tu travailles, « à vérifier » quand ton travail attend une relecture. Coche ses sous-tâches à mesure (`subtasks`), et si le cahier des charges change en route, complète sa description (`append_description`), sans réécrire ce qui précède. Promeus en carte sœur avec `create_card` et `from_subtask` la sous-tâche qui se révèle trop grosse pour ta session."
+  "Tu ranges toi-même ta carte avec `update_cards`, qui l'applique sans demander : `column` « à préciser » quand tu attends des réponses, « en cours » quand tu travailles, « à vérifier » quand ton travail attend une relecture. Si le cahier des charges change en route, complète sa description (`append_description`), sans réécrire ce qui précède. Une étape de ta carte est une carte enfant (`create_card` avec `parent`), pas une case de sa description."
+
+/**
+ * Les étapes d'une carte (#453) : ses cartes enfants, qui n'impliquent pas une session.
+ *
+ * Dit dès qu'une session prend une carte qui en a d'ouvertes, parce que c'est à elle de
+ * les répartir : une étape lancée à part pour rien coûte une session, un worktree et une
+ * revue ; une grosse étape faite en passant noie sa PR dans celle de la mère. Celle qui a
+ * déjà sa session n'est plus à elle, et `update_cards` le refuse (`cards/steps.ts`).
+ */
+function stepsBriefing(open: number): string {
+  return `Elle a ${open} étape(s) ouverte(s), ses cartes enfants, que \`read_card\` liste avec leurs sessions. Avant de t'y mettre, juge chacune : celle qui mérite son propre travail — une PR à elle, un sujet qui se relit à part, du temps — reçoit une session dédiée, que tu lances avec \`start_session\` et \`card\` ; les petites, tu les fais toi-même dans ta branche et tu les termines avec \`update_cards\` (\`card\` et \`column: "done"\`), sans leur ouvrir de session. Une étape qui a déjà sa session est à elle : n'y touche pas.`
+}
 
 /**
  * La clarification avant le code (#67).
@@ -300,7 +314,7 @@ const OWN_CARD_GESTURES =
  * de cadrer le travail.
  */
 const CLARIFY_FIRST =
-  "Avant d'écrire du code, lis la carte puis le code qu'elle concerne, pour juger si elle dit assez pour travailler et pour poser des questions précises plutôt que génériques. Si elle suffit, travaille. Sinon, mets-la « à préciser » avec `update_cards`, pose tes questions dans ta réponse, laisse-les aussi en note avec `add_card_note` pour qu'on les voie depuis le board, et termine ton tour sans écrire de code : la réponse viendra dans ce fil. Avec elle, ramène la carte « en cours », et si le cahier des charges a changé, complète sa description (`append_description`)."
+  "Avant d'écrire du code, lis la carte puis le code qu'elle concerne, pour juger si elle dit assez pour travailler et pour poser des questions précises plutôt que génériques. Si elle suffit, travaille. Sinon, mets-la « à préciser » avec `update_cards`, pose tes questions dans ta réponse, laisse-les aussi en note avec `add_card_note` pour qu'on les voie depuis l'onglet Cartes, et termine ton tour sans écrire de code : la réponse viendra dans cette session. Avec elle, ramène la carte « en cours », et si le cahier des charges a changé, complète sa description (`append_description`)."
 
 /**
  * La reprise d'une carte laissée « à préciser » : une session précédente a posé des
@@ -454,7 +468,7 @@ export function projectOverview(db: Db, input: OverviewInput): string | null {
 
   if (input.soleraMcp) {
     parts.push(
-      'Les outils du serveur `solera` donnent la suite : `search_history` et `read_conversation` pour ce qui a été décidé avant, `list_sessions` et `find_file_edits` pour ce que les autres font en ce moment, `send_session_message` pour prévenir l\'une d\'elles ou lui poser une question quand ça ne peut pas attendre l\'utilisateur, et avec `to: "all"` toutes celles qui travaillent avant un geste qui les touche, `notify_when_done` pour être relancé quand elle aura fini plutôt que de la surveiller, `list_cards` et `read_card` pour le travail que ce projet s\'est donné, `create_card` pour y noter ce qui sort de ton sujet, `start_session` pour confier un travail à une nouvelle session quand l\'utilisateur le demande, `list_worktrees` et `create_worktree` pour travailler dans un arbre à l\'écart des autres plutôt que par `git worktree add`, que Solera ne verrait pas, `schedule_task` pour planifier un travail récurrent ou différé qui survit à cette session, `list_actions` et `register_action` pour les boutons du projet qui lancent d\'un clic un serveur, des tests ou un script.',
+      'Les outils du serveur `solera` donnent la suite : `search_history` et `read_conversation` pour ce qui a été décidé avant, `list_sessions` et `find_file_edits` pour ce que les autres font en ce moment, `send_session_message` pour prévenir l\'une d\'elles ou lui poser une question quand ça ne peut pas attendre l\'utilisateur, et avec `to: "all"` toutes celles qui travaillent avant un geste qui les touche, `notify_when_done` pour être relancé quand elle aura fini plutôt que de la surveiller, `list_cards` et `read_card` pour le travail que ce projet s\'est donné, `create_card` pour y noter ce qui sort de ton sujet, `start_session` pour confier un travail à une nouvelle session quand l\'utilisateur le demande ou qu\'une étape de ta carte le mérite, `list_worktrees` et `create_worktree` pour travailler dans un arbre à l\'écart des autres plutôt que par `git worktree add`, que Solera ne verrait pas, `schedule_task` pour planifier un travail récurrent ou différé qui survit à cette session, `list_actions` et `register_action` pour les boutons du projet qui lancent d\'un clic un serveur, des tests ou un script.',
     )
     parts.push(
       "Pour citer une de ces sessions, dans ta réponse comme dans un message, écris `session:<id>` : l'interface en fait un lien qui porte son titre, et `read_conversation` accepte cette forme. La citer ne prévient pas son agent.",

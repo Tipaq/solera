@@ -28,15 +28,11 @@ import {
   cardRelationKindSchema,
   createCardBodySchema,
   createCardNoteBodySchema,
-  toggleSubtask,
-  toggleSubtaskBodySchema,
-  promoteSubtaskBodySchema,
-  parseSubtasks,
   updateCardBodySchema,
   type CardConversationDto,
   type CardDto,
   type CardLinkDto,
-  type MilestoneLinkDto,
+  type ParentCardLinkDto,
   type CardNoteDto,
   type CardSearchDto,
 } from '@solera/protocol'
@@ -44,12 +40,10 @@ import { createCard, syncCardReferences } from '../../cards/create.js'
 import { addCardBlock, removeCardBlock } from '../../cards/blocks.js'
 import { addCardNote } from '../../cards/notes.js'
 import { addCardRelation, removeCardRelation } from '../../cards/relations.js'
-import { promoteSubtask } from '../../cards/promote.js'
 import { recordCardMove } from '../../cards/moves.js'
 import { readRefinements } from '../../cards/refinement.js'
 import { queueIssueRefusal, toCardIssueDto } from '../../issues/links.js'
 import {
-  assertMilestoneChoice,
   hasChildren,
   resolveParent,
   setCardParent,
@@ -91,9 +85,13 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     if (rows.length === 0) return []
     const ids = rows.map((row) => row.id)
 
+    // Les sessions de la carte, et celles qui la découpent (#474) : une session de
+    // découpage ne la *traite* pas (`splitCardId`, pas `cardId`), mais c'est sur la carte
+    // qu'on la cherche, parmi ses sessions.
     const attached = ctx.db
       .select({
-        cardId: conversations.cardId,
+        cardId: sql<string | null>`coalesce(${conversations.cardId}, ${conversations.splitCardId})`,
+        ownCardId: conversations.cardId,
         id: conversations.id,
         title: conversations.title,
         agent: conversations.agent,
@@ -106,7 +104,12 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       })
       .from(conversations)
       .leftJoin(worktrees, eq(worktrees.id, conversations.worktreeId))
-      .where(inArray(conversations.cardId, ids))
+      .where(
+        or(
+          inArray(conversations.cardId, ids),
+          and(isNull(conversations.cardId), eq(conversations.purpose, 'split'), inArray(conversations.splitCardId, ids)),
+        ),
+      )
       .orderBy(conversations.createdAt)
       .all()
 
@@ -124,6 +127,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
         worktreeName: row.worktreeName,
         archivedAt: row.archivedAt,
         createdAt: row.createdAt,
+        split: row.ownCardId === null,
       })
       sessions.set(row.cardId, list)
     }
@@ -332,7 +336,6 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       position: row.position,
       dueAt: row.dueAt,
       parent: row.parentId ? (parents.get(row.parentId) ?? null) : null,
-      milestone: row.milestone,
       children: offspring.get(row.id) ?? [],
       branch: row.branch,
       branchPr:
@@ -348,6 +351,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       refinement: refinements.get(row.id) ?? null,
       acceptedAt: row.acceptedAt,
       toClarifySince: row.toClarifySince,
+      pinned: row.pinned,
       createdBy: row.createdBy,
       createdByName: authors.get(row.createdBy) ?? '',
       createdAt: row.createdAt,
@@ -384,7 +388,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
       .select()
       .from(cards)
       .where(eq(cards.projectId, id))
-      .orderBy(cards.position, cards.number)
+      .orderBy(desc(cards.pinned), cards.position, cards.number)
       .all()
 
     return buildDtos(id, rows)
@@ -476,8 +480,8 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     const body = createCardBodySchema.parse(request.body)
     requireVisibleProject(ctx.db, id, user.id)
 
-    const { parentId, dueAt, milestone, ...fields } = body
-    const row = createCard(ctx.db, id, user.id, fields, { parentId, dueAt, milestone })
+    const { parentId, dueAt, ...fields } = body
+    const row = createCard(ctx.db, id, user.id, fields, { parentId, dueAt })
     return reply.status(201).send(readCard(row.id, id))
   })
 
@@ -490,14 +494,12 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     // Le rattachement se vérifie avant toute écriture : un cycle refusé ne doit pas
     // laisser derrière lui un titre à moitié enregistré.
     if (body.parentId) resolveParent(ctx.db, card, body.parentId)
-    if (body.milestone !== undefined) {
-      assertMilestoneChoice(ctx.db, id, body.milestone, body.parentId !== undefined ? body.parentId : card.parentId)
-    }
 
     const patch: Partial<typeof cards.$inferInsert> = {}
     if (body.title !== undefined) patch.title = body.title
     if (body.description !== undefined) patch.description = body.description
     if (body.dueAt !== undefined) patch.dueAt = body.dueAt
+    if (body.pinned !== undefined) patch.pinned = body.pinned
     if (body.column !== undefined && body.column !== card.column) {
       patch.column = body.column
       // Changer de colonne depuis le détail place la carte en fin de la nouvelle,
@@ -511,20 +513,19 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
     }
 
     if (Object.keys(patch).length > 0) {
-      patch.updatedAt = Date.now()
+      // Épingler range la liste de celui qui regarde ; ce n'est pas une modification de la
+      // carte, comme `conversations.pinned`.
+      if (Object.keys(patch).some((key) => key !== 'pinned')) patch.updatedAt = Date.now()
       ctx.db.update(cards).set(patch).where(eq(cards.id, id)).run()
     }
     if (patch.column) {
       recordCardMove(ctx.db, { cardId: id, from: card.column, to: patch.column, userId: user.id })
     }
     if (body.parentId !== undefined) setCardParent(ctx.db, card, body.parentId, { userId: user.id })
-    // Après la parente, qui pose ou lève le drapeau d'office : le choix dit ici l'emporte.
-    if (body.milestone !== undefined) {
-      ctx.db.update(cards).set({ milestone: body.milestone, updatedAt: Date.now() }).where(eq(cards.id, id)).run()
-    }
     // Une parente ouverte ne garde pas une colonne choisie à la main : la rouvrir, ou la
-    // poser ailleurs qu'en fermé, revient à la colonne que ses enfants disent. La fermer
-    // reste un geste, celui que `parentCloseProposed` propose.
+    // poser ailleurs qu'en fermé, revient à la colonne que ses enfants disent, sauf
+    // « à vérifier » et les exceptions de `syncParentColumn`. La fermer reste un geste,
+    // celui que `parentCloseProposed` propose.
     if (patch.column) syncOwnColumn(id, user.id)
     if (body.toClarify !== undefined) setToClarify(ctx.db, id, body.toClarify, { userId: user.id })
     if (body.description !== undefined) syncCardReferences(ctx.db, card, body.description)
@@ -741,61 +742,6 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext, store:
 
     return readCard(id, card.projectId)
   })
-
-  /**
-   * Coche ou décoche une sous-tâche, c'est-à-dire réécrit une ligne de la description.
-   *
-   * Une route à part plutôt qu'un `PATCH description` : le client n'envoie pas le texte
-   * entier, donc il n'écrase pas ce qu'une autre session vient d'écrire. Le serveur
-   * relit la description, vérifie que la n-ième case dit toujours ce que le clic
-   * visait, et ne retouche que le caractère entre crochets. Si les deux ne concordent
-   * plus, il refuse en 409 : la page affichée est périmée, et c'est elle qu'il faut
-   * recharger, pas la description qu'il faut deviner.
-   */
-  app.post('/api/cards/:id/subtasks', async (request) => {
-    const user = requireUser(request)
-    const { id } = request.params as { id: string }
-    const body = toggleSubtaskBodySchema.parse(request.body)
-    const { card } = loadCard(id, user.id)
-
-    const current = parseSubtasks(card.description)[body.index]
-    if (!current || current.label !== body.label.trim()) {
-      throw conflict('card_subtask_moved', 'The description changed since this list was shown.')
-    }
-    // Une sous-tâche promue suit sa carte (#71) : la cocher à la main la ferait mentir.
-    if (current.card !== null) {
-      throw conflict('card_subtask_promoted', 'This subtask follows card #{number}.', { number: current.card })
-    }
-    if (current.checked === body.checked) return readCard(id, card.projectId)
-
-    const description = toggleSubtask(card.description, body.index, body.checked)
-    if (description === null) {
-      throw conflict('card_subtask_moved', 'The description changed since this list was shown.')
-    }
-
-    ctx.db.update(cards).set({ description, updatedAt: Date.now() }).where(eq(cards.id, id)).run()
-    // Les références ne changent pas en cochant une case, mais la description est la
-    // source des backlinks : la resynchroniser ici garde un seul chemin d'écriture.
-    syncCardReferences(ctx.db, card, description)
-
-    return readCard(id, card.projectId)
-  })
-
-  /**
-   * Promeut une sous-tâche en carte (#71) : une sœur de celle-ci, et la ligne devient
-   * `- [ ] #N libellé`. Rend la carte d'origine, dont la description a changé ; la
-   * nouvelle se lit dans la ligne, et le board la montre au rechargement de sa liste.
-   */
-  app.post('/api/cards/:id/subtasks/promote', async (request, reply) => {
-    const user = requireUser(request)
-    const { id } = request.params as { id: string }
-    const body = promoteSubtaskBodySchema.parse(request.body)
-    const { card } = loadCard(id, user.id)
-
-    const created = promoteSubtask(ctx.db, card, body, { userId: user.id })
-
-    return reply.status(201).send({ card: readCard(id, card.projectId), created: readCard(created.id, card.projectId) })
-  })
 }
 
 /**
@@ -862,8 +808,8 @@ export function assertCardAccepted(ctx: AppContext, cardId: string): void {
 }
 
 /**
- * La carte d'une conversation, pour la puce qui ramène au board depuis le fil, et son
- * jalon : la parente de cette carte (#163), ou pour une session d'affinage la carte
+ * La carte d'une conversation, pour la puce qui ramène au board depuis le fil, et sa
+ * carte mère : la parente de cette carte (#163), ou pour une session d'affinage la carte
  * qu'elle découpe (#184), qui n'est pas sa carte.
  */
 export function readConversationLinks(
@@ -875,48 +821,48 @@ export function readConversationLinks(
     const row = ctx.db
       .select(CONVERSATION_LINKS)
       .from(cards)
-      .leftJoin(milestoneCards, eq(milestoneCards.id, cards.parentId))
+      .leftJoin(parentCards, eq(parentCards.id, cards.parentId))
       .where(eq(cards.id, cardId))
       .get()
-    return row ? { card: row.card, milestone: row.milestone } : NO_LINKS
+    return row ? { card: row.card, parentCard: row.parentCard } : NO_LINKS
   }
   if (!splitCardId) return NO_LINKS
-  const milestone = ctx.db
+  const parentCard = ctx.db
     .select({ id: cards.id, number: cards.number, title: cards.title })
     .from(cards)
-    .where(and(eq(cards.id, splitCardId), eq(cards.milestone, true)))
+    .where(eq(cards.id, splitCardId))
     .get()
-  return { card: null, milestone: milestone ?? null }
+  return { card: null, parentCard: parentCard ?? null }
 }
 
 /**
- * La parente d'une carte, jointe une seconde fois : le jalon d'une conversation. Les
- * routes de liste la joignent après la carte par `MILESTONE_OF_CONVERSATION`,
+ * La parente d'une carte, jointe une seconde fois : la carte mère d'une conversation.
+ * Les routes de liste la joignent après la carte par `PARENT_CARD_OF_CONVERSATION`,
  * `readConversationLinks` pour un fil.
  */
-export const milestoneCards = alias(cards, 'milestone')
+export const parentCards = alias(cards, 'parent_card')
 
 /**
- * La condition de jointure du jalon d'une conversation, après `cards` sur sa carte : la
- * parente de sa carte, ou pour une session sans carte le jalon que sa session
- * d'affinage découpe. Un découpage parti d'une carte qui n'est pas un jalon n'en a pas.
+ * La condition de jointure de la carte mère d'une conversation, après `cards` sur sa
+ * carte : la parente de sa carte, ou pour une session sans carte la carte que sa session
+ * d'affinage découpe.
  */
-export const MILESTONE_OF_CONVERSATION = or(
-  eq(milestoneCards.id, cards.parentId),
-  and(isNull(conversations.cardId), eq(milestoneCards.id, conversations.splitCardId), eq(milestoneCards.milestone, true)),
+export const PARENT_CARD_OF_CONVERSATION = or(
+  eq(parentCards.id, cards.parentId),
+  and(isNull(conversations.cardId), eq(parentCards.id, conversations.splitCardId)),
 )!
 
-/** Les colonnes de `ConversationLinks`, pour une requête qui joint `cards` puis `milestoneCards`. */
+/** Les colonnes de `ConversationLinks`, pour une requête qui joint `cards` puis `parentCards`. */
 export const CONVERSATION_LINKS = {
   card: { id: cards.id, number: cards.number, title: cards.title, column: cards.column },
-  milestone: { id: milestoneCards.id, number: milestoneCards.number, title: milestoneCards.title },
+  parentCard: { id: parentCards.id, number: parentCards.number, title: parentCards.title },
 }
 
 /** Ce qu'une conversation montre de son rattachement au board. */
 export interface ConversationLinks {
   card: CardLinkDto | null
-  milestone: MilestoneLinkDto | null
+  parentCard: ParentCardLinkDto | null
 }
 
-export const NO_LINKS: ConversationLinks = { card: null, milestone: null }
+export const NO_LINKS: ConversationLinks = { card: null, parentCard: null }
 

@@ -1,7 +1,7 @@
-import { and, eq } from 'drizzle-orm'
-import { cards, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
+import { and, eq, isNull, notExists } from 'drizzle-orm'
+import { cardReviews, cards, conversations, writeTransaction, type CardRow, type Db, type Tx } from '@solera/db'
 import { CARD_CLOSED_COLUMNS, deriveParentColumn } from '@solera/protocol'
-import { badRequest, conflict, notFound, type HttpError } from '../http/errors.js'
+import { badRequest, conflict, notFound } from '../http/errors.js'
 import { recordCardMove } from './moves.js'
 
 /**
@@ -26,6 +26,14 @@ const MAX_DEPTH = 64
  *
  * Une parente fermée n'est plus touchée : c'est une personne qui l'a fermée, et un
  * enfant rouvert ne défait pas ce verdict.
+ *
+ * Depuis le tout-cartes (#448), une mère a souvent sa propre session, qui traite elle-même
+ * les petites étapes et range sa carte comme une autre. Les enfants ne la contredisent
+ * donc qu'en avançant :
+ * - « à vérifier » n'est pas touchée : c'est la session de la mère, ou une personne, qui
+ *   l'y a posée (sa PR est ouverte), et une étape terminée ne la fait pas reculer ;
+ * - « en cours » ne retombe en « à faire » que si la mère n'a pas de session à elle :
+ *   la sienne travaille, même quand aucune étape n'a encore bougé.
  */
 export function syncParentColumn(
   db: Db | Tx,
@@ -35,12 +43,13 @@ export function syncParentColumn(
 ): void {
   if (!parentId || depth > MAX_DEPTH) return
   const parent = db.select({ id: cards.id, column: cards.column }).from(cards).where(eq(cards.id, parentId)).get()
-  if (!parent || CARD_CLOSED_COLUMNS.includes(parent.column)) return
+  if (!parent || CARD_CLOSED_COLUMNS.includes(parent.column) || parent.column === 'review') return
   const children = db.select({ column: cards.column }).from(cards).where(eq(cards.parentId, parentId)).all()
   // Une carte qui n'a plus d'enfant redevient une feuille : sa colonne lui appartient.
   if (children.length === 0) return
   const derived = deriveParentColumn(children.map((child) => child.column))
   if (derived === parent.column) return
+  if (derived === 'todo' && hasOwnSession(db, parent.id)) return
   const at = by.at ?? Date.now()
   const moved = db
     .update(cards)
@@ -64,13 +73,18 @@ export function resolveParent(db: Db | Tx, card: Pick<CardRow, 'id' | 'projectId
     .where(and(eq(cards.id, parentId), eq(cards.projectId, card.projectId)))
     .get()
   if (!parent) throw notFound('card_not_found', 'Card not found.')
-  // On remonte depuis la future parente : si l'on croise la carte, elle en descend.
-  let cursor: string | null = parent.parentId
+  if (descendsFrom(db, parent, card.id)) throw conflict('card_parent_cycle', 'This card is an ancestor of the chosen parent.')
+  return parent.id
+}
+
+/** Vrai si `card` descend de `ancestorId`, à n'importe quelle profondeur. */
+export function descendsFrom(db: Db | Tx, card: Pick<CardRow, 'parentId'>, ancestorId: string): boolean {
+  let cursor = card.parentId
   for (let depth = 0; cursor && depth <= MAX_DEPTH; depth += 1) {
-    if (cursor === card.id) throw conflict('card_parent_cycle', 'This card is an ancestor of the chosen parent.')
+    if (cursor === ancestorId) return true
     cursor = db.select({ parentId: cards.parentId }).from(cards).where(eq(cards.id, cursor)).get()?.parentId ?? null
   }
-  return parent.id
+  return false
 }
 
 /**
@@ -103,46 +117,33 @@ export function writeCardParent(
   tx.update(cards).set({ parentId: next, updatedAt: at }).where(eq(cards.id, card.id)).run()
   syncParentColumn(tx, card.parentId, { ...by, at })
   syncParentColumn(tx, next, { ...by, at })
-  syncMilestoneFlag(tx, card.id)
-  syncMilestoneFlag(tx, next)
-}
-
-/** Le refus de cocher « jalon » sur une carte qui a, ou aura, une parente. */
-export function milestoneChildConflict(): HttpError {
-  return conflict('card_milestone_child', 'A card filed under a parent cannot be a milestone.')
 }
 
 /**
- * Vérifie qu'une personne peut cocher ou décocher « jalon », la carte ayant `parentAfter`
- * pour parente une fois son geste appliqué : se détacher et devenir un jalon va d'un
- * tenant. À appeler avant toute écriture, pour qu'un refus ne laisse rien derrière lui.
+ * Une session non archivée qui traite la carte elle-même, pas l'une de ses enfants. La
+ * session qui relit une PR est rattachée à la carte de l'auteur (`reviews/reviews.ts`)
+ * sans la traiter : elle ne compte pas.
  */
-export function assertMilestoneChoice(db: Db | Tx, cardId: string, milestone: boolean, parentAfter: string | null): void {
-  if (milestone && parentAfter !== null) throw milestoneChildConflict()
-  // Une carte de premier niveau qui a des enfants est un jalon d'office : rien à décocher.
-  if (!milestone && parentAfter === null && hasChildren(db, cardId)) {
-    throw conflict('card_milestone_has_children', 'A card with children is a milestone.')
-  }
+export function hasOwnSession(db: Db | Tx, cardId: string): boolean {
+  return (
+    db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.cardId, cardId), isNull(conversations.archivedAt), notReviewer(db, conversations.id)))
+      .get() !== undefined
+  )
 }
 
-/**
- * Tient le drapeau « jalon » d'une carte après un changement de son arbre.
- *
- * Levé quand elle a une parente : une carte rangée dans un jalon n'en est pas un. Posé
- * quand, sans parente, elle a des enfants : c'est le premier enfant qui fait le jalon,
- * et le drapeau reste quand on les détache, pour qu'un jalon vidé demeure une idée de
- * jalon. Jamais levé ici sur une carte sans parente : c'est une personne qui décoche.
- */
-export function syncMilestoneFlag(db: Db | Tx, cardId: string | null): void {
-  if (!cardId) return
-  const card = db
-    .select({ parentId: cards.parentId, milestone: cards.milestone })
-    .from(cards)
-    .where(eq(cards.id, cardId))
-    .get()
-  if (!card) return
-  const flagged = card.parentId === null && (card.milestone || hasChildren(db, cardId))
-  if (flagged !== card.milestone) db.update(cards).set({ milestone: flagged }).where(eq(cards.id, cardId)).run()
+/** Vrai si la conversation relit une PR (`card_reviews`). */
+export function isReviewer(db: Db | Tx, conversationId: string): boolean {
+  return (
+    db.select({ id: cardReviews.id }).from(cardReviews).where(eq(cardReviews.reviewerConversationId, conversationId)).get() !==
+    undefined
+  )
+}
+
+function notReviewer(db: Db | Tx, conversationId: typeof conversations.id) {
+  return notExists(db.select({ id: cardReviews.id }).from(cardReviews).where(eq(cardReviews.reviewerConversationId, conversationId)))
 }
 
 export function hasChildren(db: Db | Tx, cardId: string): boolean {

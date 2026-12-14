@@ -66,11 +66,6 @@ function cardState(card: CardState): string {
   return column
 }
 
-/** Une carte drapeautée : un jalon, ou, sans enfant, l'idée d'un jalon à affiner. */
-const milestoneLabel = (hasChildren: boolean) => (hasChildren ? 'jalon' : 'idée de jalon')
-
-const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-
 /** La carte que traite la conversation, s'il y en a une. */
 function currentCardNumber(db: Db, conversationId: string): number | null {
   return (
@@ -84,7 +79,8 @@ interface BoardRow extends CardState {
   title: string
   description: string | null
   dueAt: number | null
-  milestone: number
+  /** 0 ou 1 : la requête est en SQL brut. */
+  pinned: number
   parentNumber: number | null
   parentTitle: string | null
   sessions: number
@@ -99,7 +95,7 @@ function listCards(db: Db, projectId: string, column: string | null): BoardRow[]
   return db.all<BoardRow>(sql`
     SELECT c.number AS number, c.title AS title, c.column AS "column", c.description AS description,
            c.due_at AS dueAt, c.accepted_at AS acceptedAt, c.to_clarify_since AS toClarifySince,
-           c.milestone AS milestone, m.number AS parentNumber, m.title AS parentTitle,
+           c.pinned AS pinned, m.number AS parentNumber, m.title AS parentTitle,
            (SELECT COUNT(*) FROM conversations AS v WHERE v.card_id = c.id) AS sessions,
            (SELECT COUNT(*) FROM cards AS k WHERE k.parent_id = c.id) AS children
     FROM cards AS c
@@ -107,7 +103,7 @@ function listCards(db: Db, projectId: string, column: string | null): BoardRow[]
     WHERE c.project_id = ${projectId}
       AND (${column} IS NULL OR c.column = ${column})
     ORDER BY CASE c.column WHEN 'todo' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'review' THEN 2 WHEN 'done' THEN 3 ELSE 4 END,
-             c.position
+             c.pinned DESC, c.position
     LIMIT ${CARD_LIMIT + 1}`)
 }
 
@@ -117,18 +113,18 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
   if (shown.length === 0) {
     return column
       ? `Aucune carte dans la colonne « ${columnLabel(column)} » de ce projet.`
-      : "Ce projet n'a aucune carte. Le board est vide, ce qui ne veut pas dire qu'il n'y a rien à faire : tout n'y est pas forcément décrit."
+      : "Ce projet n'a aucune carte, ce qui ne veut pas dire qu'il n'y a rien à faire : tout n'y est pas forcément décrit."
   }
   const lines = shown.map((row) => {
     const excerpt = (row.description ?? '').trim().replace(/\s+/g, ' ')
     const summary = excerpt ? `\n  ${excerpt.length > CARD_EXCERPT_CHARS ? `${excerpt.slice(0, CARD_EXCERPT_CHARS)}...` : excerpt}` : ''
     const sessions = row.sessions > 0 ? `, ${row.sessions} session(s)` : ''
-    const self = row.number === mine ? ' <- celle de cette conversation' : ''
+    const self = row.number === mine ? ' <- celle de cette session' : ''
+    const pinned = row.pinned ? ', épinglée' : ''
     const due = row.dueAt ? `, échéance ${dueDate(row.dueAt)}` : ''
     const parent = row.parentNumber ? `, enfant de #${row.parentNumber} « ${row.parentTitle} »` : ''
     const children = row.children > 0 ? `, ${row.children} enfant(s)` : ''
-    const milestone = row.milestone ? `, ${milestoneLabel(row.children > 0)}` : ''
-    return `- #${row.number} [${cardState(row)}] ${row.title}${milestone}${due}${parent}${children}${sessions}${self}${summary}`
+    return `- #${row.number} [${cardState(row)}] ${row.title}${pinned}${due}${parent}${children}${sessions}${self}${summary}`
   })
   const head = `${shown.length} carte(s)${column ? ` en « ${columnLabel(column)} »` : ''} :`
   const tail = truncated ? `\n\n${rows.length - CARD_LIMIT} carte(s) de plus ne sont pas rendues. Filtrer par colonne pour voir le reste.` : ''
@@ -138,13 +134,13 @@ function renderCards(rows: BoardRow[], column: string | null, mine: number | nul
 export const listCardsTool = defineTool({
   name: 'list_cards',
   description:
-    "Liste le board de ce projet : les cartes, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un chantier, distinct des conversations qui l'exécutent : elle leur survit et en porte plusieurs. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, si c'est un jalon et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
+    "Liste les cartes de ce projet, c'est-à-dire le travail à faire, en cours, à vérifier ou terminé. Une carte est un travail, distinct des sessions qui l'exécutent : elle leur survit et en porte plusieurs. Elle se découpe en cartes enfants, ses étapes, à n'importe quelle profondeur. Appelle cet outil avant d'ouvrir un sujet neuf, pour vérifier que ce qu'on te demande n'est pas déjà décrit dans une carte, et quand l'utilisateur cite une carte par son numéro (`#12`). Rend un résumé par carte — son échéance, sa parente, son nombre d'enfants et de sessions, et son état dans « à faire » (non acceptée, à préciser) compris —, pas les descriptions entières : utiliser read_card ensuite pour en lire une.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     // Annoncée fermée ; une valeur inconnue rend tout le board, comme avant le portage.
     column: listedAs(
-      z.string().describe("Ne rendre que cette colonne. Omettre pour tout le board, terminé et abandonné compris."),
+      z.string().describe("Ne rendre que cette colonne. Omettre pour toutes les cartes, terminé et abandonné compris."),
       { type: 'string', enum: ['todo', 'in_progress', 'review', 'done', 'abandoned'] },
     ).optional(),
   }),
@@ -185,7 +181,6 @@ interface CardRow extends CardState {
   title: string
   description: string
   dueAt: number | null
-  milestone: number
   parentNumber: number | null
   parentTitle: string | null
   parentColumn: string | null
@@ -197,7 +192,7 @@ interface CardRow extends CardState {
 function readCard(db: Db, projectId: string, number: number) {
   const card = db.get<CardRow>(sql`
     SELECT c.id, c.number, c.title, c.column AS "column", c.description, c.due_at AS dueAt,
-           c.accepted_at AS acceptedAt, c.to_clarify_since AS toClarifySince, c.milestone AS milestone,
+           c.accepted_at AS acceptedAt, c.to_clarify_since AS toClarifySince,
            m.number AS parentNumber, m.title AS parentTitle, m.column AS parentColumn, m.due_at AS parentDueAt,
            i.url AS issueUrl, i.state AS issueState
     FROM cards AS c
@@ -214,7 +209,12 @@ function readCard(db: Db, projectId: string, number: number) {
              v.background_count AS background, v.loop_count AS loops, v.updated_at AS updatedAt, w.name AS worktree
       FROM conversations AS v LEFT JOIN worktrees AS w ON w.id = v.worktree_id
       WHERE v.card_id = ${id} ORDER BY v.created_at LIMIT ${CARD_LIST_LIMIT}`),
-    children: links(sql`SELECT number, title, "column" FROM cards WHERE parent_id = ${id} ORDER BY number`),
+    // Le nombre de sessions de chaque étape : c'est ce qui dit à la session mère si une
+    // étape a déjà la sienne, ou si elle peut la faire elle-même (`cards/steps.ts`).
+    children: db.all<Link & { sessions: number }>(sql`
+      SELECT k.number AS number, k.title AS title, k.column AS "column",
+             (SELECT COUNT(*) FROM conversations AS v WHERE v.card_id = k.id) AS sessions
+      FROM cards AS k WHERE k.parent_id = ${id} ORDER BY k.number LIMIT ${CARD_LIST_LIMIT}`),
     references: links(sql`
       SELECT t.number AS number, t.title AS title, t.column AS "column"
       FROM card_refs AS r JOIN cards AS t ON t.id = r.target_id WHERE r.source_id = ${id} ORDER BY t.number`),
@@ -275,13 +275,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
     )
   }
   if (card.toClarifySince) head.push(`À préciser depuis ${ago(card.toClarifySince)} : des questions attendent une réponse avant le code.`)
-  if (card.milestone) {
-    head.push(
-      card.children.length > 0
-        ? `${capitalized(milestoneLabel(true))} : ses enfants livrent dans sa branche, et sa colonne se déduit de la leur.`
-        : `${capitalized(milestoneLabel(false))} : pas encore d'enfant, elle attend d'être affinée et découpée en cartes.`,
-    )
-  }
+  if (card.children.length > 0) head.push('Carte mère : ses enfants livrent dans sa branche, et sa colonne se déduit de la leur.')
   if (card.dueAt) head.push(`Échéance : ${dueDate(card.dueAt)}.`)
   if (card.parentNumber) {
     const when = card.parentDueAt ? `, pour le ${dueDate(card.parentDueAt)}` : ''
@@ -291,7 +285,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
     // La colonne d'une parente suit ses enfants : le dire évite qu'un agent la déplace à la main.
     head.push(
       `Enfants (la colonne de cette carte se déduit de la leur) :\n${card.children
-        .map((child) => `- #${child.number} [${columnLabel(child.column)}] ${child.title}`)
+        .map((child) => `- #${child.number} [${columnLabel(child.column)}] ${child.title}${child.sessions > 0 ? `, ${child.sessions} session(s)` : ''}`)
         .join('\n')}`,
     )
   }
@@ -321,7 +315,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
       const who = note.userName
         ? note.userName
         : note.conversationId === conversationId
-          ? 'cette conversation'
+          ? 'cette session'
           : `session ${note.agent ?? '?'}${note.conversationTitle ? ` « ${note.conversationTitle} »` : ''}`
       return `[${who}, ${ago(note.createdAt)}]\n${note.body}`
     })
@@ -342,7 +336,7 @@ function renderCard(card: FullCard, conversationId: string, seen: (path: string)
 export const readCardTool = defineTool({
   name: 'read_card',
   description:
-    "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges, complètes la description et coches les sous-tâches seul (update_cards), ou en promeus une en carte sœur (create_card avec from_subtask) ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : update_cards en dépose la demande, qu'un clic tranche.",
+    "Lit une carte de ce projet en entier : sa description, son échéance, sa carte parente et ses enfants, ses pièces jointes avec leurs chemins locaux, la colonne où elle est posée, les sessions qui l'ont déjà traitée, les cartes qui la bloquent ou qu'elle bloque, celles qui lui sont liées ou en sont des doublons, et celles qui la citent. Appelle cet outil quand une carte t'est assignée ou citée, avant de commencer : la description dit ce qui est attendu, les sessions passées disent ce qui a déjà été tenté, et une carte bloquée par une autre ne s'ouvre pas avant elle. Sur ta propre carte, tu ranges et complètes la description seul (update_cards), et tu ranges jusqu'à « terminé » ses étapes qui n'ont pas de session à elles ; sur n'importe quelle carte, tu poses les liens « liée à » et « doublon de » (relate_cards). L'échéance, la parente, les blocages et la colonne d'une carte existante sont, eux, le choix d'une personne : update_cards en dépose la demande, qu'un clic tranche.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({

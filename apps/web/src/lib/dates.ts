@@ -63,3 +63,15 @@ export function dayFromInput(value: string): number | null {
   const ts = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime()
   return Number.isNaN(ts) ? null : ts
 }
+
+/**
+ * Ancienneté courte d'une ligne de liste (« il y a 5 min », « il y a 3 h », « il y a
+ * 2 j ») : des minutes sous l'heure, des heures jusqu'à deux jours, des jours ensuite.
+ */
+export function shortAgo(ts: number, now = Date.now()): string {
+  const format = new Intl.RelativeTimeFormat(locale(), { style: 'short' })
+  const minutes = (now - ts) / 60_000
+  if (minutes < 60) return format.format(-Math.max(1, Math.round(minutes)), 'minute')
+  if (minutes < 60 * 48) return format.format(-Math.round(minutes / 60), 'hour')
+  return format.format(-Math.round(minutes / 1440), 'day')
+}

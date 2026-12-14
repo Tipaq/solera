@@ -44,11 +44,11 @@ export type StaleReason =
 
 /** Les mêmes, rédigés pour le modèle. */
 const STALE_WORDS: Record<StaleReason, string> = {
-  conversation_archived: 'le fil a été archivé',
-  conversation_deleted: "le fil n'existe plus",
-  project_changed: 'le fil a changé de projet depuis la demande',
+  conversation_archived: 'la session a été archivée',
+  conversation_deleted: "la session n'existe plus",
+  project_changed: 'la session a changé de projet depuis la demande',
   option_disabled: "l'option qui permettait cette demande a été coupée entre-temps",
-  background_running: 'un travail de fond tourne dans le fil, et le déplacement le couperait',
+  background_running: 'un travail de fond tourne dans la session, et le déplacement le couperait',
 }
 
 /** Le fil qu'un `move_conversation` déplace : celui que l'agent a nommé, ou le sien. */
@@ -222,15 +222,15 @@ export function describeCardFilingOutcome(
       .join(' ')
   }
   if (decision === 'refused') {
-    return "Ta proposition de changement de cartes a été refusée par l'utilisateur. Rien n'a changé sur le board ; ne la redépose pas sans qu'il le demande."
+    return "Ta proposition de changement de cartes a été refusée par l'utilisateur. Rien n'a changé sur les cartes ; ne la redépose pas sans qu'il le demande."
   }
-  return `Ta proposition de changement de cartes n'est plus applicable : ${because(reason)}. Rien n'a changé sur le board.`
+  return `Ta proposition de changement de cartes n'est plus applicable : ${because(reason)}. Rien n'a changé sur les cartes.`
 }
 
 /** L'issue d'un `propose_cards` qui n'a rien créé ; une création, elle, relance. */
 export function describeDraftOutcome(decision: 'refused' | 'impossible', reason: string | null): string {
   if (decision === 'refused') {
-    return "Ton brouillon de cartes a été refusé : rien n'a été créé. Si l'utilisateur dit pourquoi dans le fil, tu le liras."
+    return "Ton brouillon de cartes a été refusé : rien n'a été créé. Si l'utilisateur dit pourquoi dans la session, tu le liras."
   }
   return `Ton brouillon de cartes n'est plus applicable : ${because(reason)}. Rien n'a été créé.`
 }

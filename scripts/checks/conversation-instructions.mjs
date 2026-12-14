@@ -15,6 +15,4 @@ export async function checkConversationInstructions({ page, context, base, proje
   await page.goto(`${base}/p/${project.id}/c/${hero.id}`)
   assert.ok((await instructions).ok())
   console.log('OK : l’objet des fichiers de consignes est chargé à l’ouverture d’une conversation.')
-
-  await page.goto(`${base}/p/${project.id}/board`)
 }

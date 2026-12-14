@@ -3,7 +3,10 @@ import {
   fuzzyTokens,
   matchFields,
   type FuzzyField,
+  SEARCH_MIN_QUERY,
   type PaletteCatalogDto,
+  type PaletteContentDto,
+  type PaletteContentScope,
   type PaletteFilesDto,
 } from '@solera/protocol'
 import { api } from './api'
@@ -48,6 +51,59 @@ export function usePaletteFiles(query: string, conversationId: string | null) {
     staleTime: 15_000,
   })
   return { ...result, data: settled.length > 0 ? result.data : undefined }
+}
+
+/**
+ * Où la palette a été ouverte, pour le périmètre de la recherche dans le contenu : la
+ * session sous les yeux (et le dossier de son worktree s'il en a un), ou le projet.
+ */
+export interface ContentContext {
+  conversationId: string | null
+  /** Le projet de la session, ou celui de la page. */
+  projectId: string | null
+  /** La session travaille dans un worktree : la racine du projet est un autre dossier. */
+  inWorktree: boolean
+  /** Son worktree a disparu : il n'y a plus de dossier de session où chercher. */
+  worktreeGone: boolean
+}
+
+/**
+ * Les périmètres qu'offre la pastille, du plus étroit au plus large (#462).
+ *
+ * Une session cherche d'abord dans son dossier ; la racine de son projet ne s'ajoute que
+ * si elle en diffère, c'est-à-dire si la session est en worktree. Une page de projet
+ * cherche dans ce projet. Tous les projets ferment toujours la liste. Un fil libre n'a
+ * pas de dossier : il ne lui reste que tous les projets. Une session dont le worktree a
+ * disparu non plus : elle commence à la racine de son projet.
+ */
+export function contentScopes(context: ContentContext): PaletteContentScope[] {
+  const scopes: PaletteContentScope[] = []
+  const session = Boolean(context.conversationId && context.projectId && !context.worktreeGone)
+  if (session) scopes.push('session')
+  if (context.projectId && (!session || context.inWorktree)) scopes.push('project')
+  scopes.push('all')
+  return scopes
+}
+
+/** Recherche dans le contenu des fichiers, sur un périmètre. */
+export function usePaletteContent(query: string, scope: PaletteContentScope, context: ContentContext) {
+  const settled = useDebounced(query.trim())
+  const enabled = settled.length >= SEARCH_MIN_QUERY
+
+  const result = useQuery({
+    queryKey: queryKeys.palette.content(settled, scope, context.conversationId, context.projectId),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ q: settled, scope })
+      if (context.conversationId) params.set('conversationId', context.conversationId)
+      if (context.projectId) params.set('projectId', context.projectId)
+      // Le signal coupe la requête d'une frappe dépassée, et le serveur cesse de lire.
+      return api.get<PaletteContentDto>(`/api/palette/content?${params}`, signal)
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
+  })
+  return { ...result, data: enabled ? result.data : undefined }
 }
 
 /**

@@ -65,9 +65,7 @@ export function CardDraftPrompt({
     setBusy(true)
     setError(null)
     try {
-      // Les lignes vides du champ de sous-tâches ne sont que de la saisie en cours.
-      const clean = { ...draft, cards: draft.cards.map((card) => ({ ...card, subtasks: card.subtasks.map((line) => line.trim()).filter(Boolean) })) }
-      await decideCardDraft(conversationId, item.id, decision === 'created' ? { decision, draft: clean } : { decision })
+      await decideCardDraft(conversationId, item.id, decision === 'created' ? { decision, draft } : { decision })
       onDecided?.(decision === 'created' ? 'accepted' : 'refused')
     } catch (err) {
       // La clôture viendra du serveur, par le journal : on n'anticipe pas l'état ici.
@@ -160,11 +158,6 @@ export function CardDraftPrompt({
                     ) : (
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{card.title}</span>
                     )}
-                    {card.subtasks.some((line) => line.trim()) ? (
-                      <span className="shrink-0 text-meta text-ink-faint">
-                        {t(`cardDraft.card.subtasks.${pluralOf(card.subtasks.filter((line) => line.trim()).length)}`, { count: String(card.subtasks.filter((line) => line.trim()).length) })}
-                      </span>
-                    ) : null}
                     {editable && shown.cards.length > 1 ? (
                       <IconButton label={t('cardDraft.card.remove')} onClick={() => setDraft((current) => withoutDraftCard(current, card.key))}>
                         <X size={14} />
@@ -175,35 +168,15 @@ export function CardDraftPrompt({
                   {expanded ? (
                     <div className="mt-2 flex flex-col gap-2 pl-7">
                       {editable ? (
-                        <>
-                          <textarea
-                            aria-label={t('cardDraft.card.description')}
-                            className={cx(INPUT, 'min-h-28 resize-y leading-relaxed')}
-                            value={card.description}
-                            onChange={(event) => update(card.key, { description: event.target.value })}
-                          />
-                          <textarea
-                            aria-label={t('cardDraft.card.subtasksField')}
-                            placeholder={t('cardDraft.card.subtasksHint')}
-                            className={cx(INPUT, 'min-h-16 resize-y')}
-                            value={card.subtasks.join('\n')}
-                            onChange={(event) =>
-                              update(card.key, { subtasks: event.target.value.split('\n') })
-                            }
-                          />
-                        </>
-                      ) : (
-                        <>
-                          {card.description ? <p className="whitespace-pre-wrap text-ink-soft">{card.description}</p> : null}
-                          {card.subtasks.length > 0 ? (
-                            <ul className="list-disc pl-4 text-ink-soft">
-                              {card.subtasks.map((subtask) => (
-                                <li key={subtask}>{subtask}</li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </>
-                      )}
+                        <textarea
+                          aria-label={t('cardDraft.card.description')}
+                          className={cx(INPUT, 'min-h-28 resize-y leading-relaxed')}
+                          value={card.description}
+                          onChange={(event) => update(card.key, { description: event.target.value })}
+                        />
+                      ) : card.description ? (
+                        <p className="whitespace-pre-wrap text-ink-soft">{card.description}</p>
+                      ) : null}
                     </div>
                   ) : null}
 

@@ -21,6 +21,7 @@ import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, u
 import { conversationPath } from '../lib/conversation-route'
 import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad'
 import { useTranslate, type MessageKey } from '../lib/i18n'
+import { projectPageHref } from '../lib/hrefs'
 
 type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId' | 'conversationTitle' | 'origin'>
 
@@ -290,7 +291,7 @@ function Attribution({ entry }: { entry: Attributed }) {
   const t = useTranslate()
   return (
     <span className="flex min-w-0 items-center gap-x-1.5">
-      {entry.projectId ? <Link to={`/p/${entry.projectId}`} className="shrink-0 font-medium text-ink-soft hover:text-accent">{entry.projectName}</Link>
+      {entry.projectId ? <Link to={projectPageHref(entry.projectId)} className="shrink-0 font-medium text-ink-soft hover:text-accent">{entry.projectName}</Link>
         : <span className="shrink-0">{t(entry.conversationId ? 'services.noProject' : 'services.unknownOrigin')}</span>}
       {entry.conversationId ? (
         <>
@@ -619,7 +620,7 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
             meta={[
               <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
               environment.projectId
-                ? <Link to={`/p/${environment.projectId}`} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
+                ? <Link to={projectPageHref(environment.projectId)} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
                 : null,
               environment.startedAt !== null && environment.state === 'running'
                 ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,

@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import multipart from '@fastify/multipart'
 import { asc, eq } from 'drizzle-orm'
-import { cardMoves, cards, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
-import { parseSubtasks, promoteSubtaskLine, syncPromotedSubtasks, toggleSubtask, type CardDto } from '@solera/protocol'
+import { cardMoves, cardReviews, cards, conversations, openDatabase, projects, runMigrations, users } from '@solera/db'
+import type { CardDto } from '@solera/protocol'
 import { projectOverview } from '../src/agents/overview.js'
 import { AttachmentStore } from '../src/attachments/store.js'
 import { advanceCardOnLaunch, createCard } from '../src/cards/create.js'
@@ -69,11 +69,9 @@ test('échéance et parente : posées, relues, et détachées sans toucher à la
     column: 'todo',
   })
 
-  // Son premier enfant fait de la parente un jalon, d'office.
   const board: CardDto[] = (await app.inject('/api/projects/project/cards')).json()
   const read = board.find((row) => row.id === parent.id)
   assert.equal(read?.parent, null)
-  assert.equal(read?.milestone, true)
   assert.deepEqual(read?.children.map((child) => child.id), [card.id])
 
   const detached = await app.inject({
@@ -147,9 +145,16 @@ test('colonne déduite : en cours dès qu\'un enfant démarre, jamais terminée 
   await patch(b.id, { column: 'done' })
   assert.equal(await column(middle.id), 'in_progress', 'tous les enfants livrés : la clôture est proposée, pas faite')
 
-  // Une parente ouverte ne garde pas une colonne choisie à la main.
-  await patch(middle.id, { column: 'review' })
+  // Une parente ouverte ne garde pas une colonne choisie à la main…
+  await patch(middle.id, { column: 'todo' })
   assert.equal(await column(middle.id), 'in_progress')
+  // … sauf « à vérifier » (#451) : sa PR est ouverte, et un enfant qui bouge ne la fait
+  // pas reculer.
+  await patch(middle.id, { column: 'review' })
+  assert.equal(await column(middle.id), 'review')
+  await patch(a.id, { column: 'in_progress' })
+  assert.equal(await column(middle.id), 'review')
+  await patch(a.id, { column: 'done' })
 
   // Fermée par une personne, elle ne se rouvre pas seule quand un enfant bouge.
   await patch(middle.id, { column: 'done' })
@@ -158,7 +163,73 @@ test('colonne déduite : en cours dès qu\'un enfant démarre, jamais terminée 
   // Rouverte, elle reprend ce que ses enfants disent.
   await patch(middle.id, { column: 'todo' })
   assert.equal(await column(middle.id), 'in_progress')
+})
 
+test('colonne de la mère : avec sa propre session, elle ne retombe pas en « à faire » (#451)', async (t) => {
+  const { app, db, create } = await harness(t)
+  const mother = await create('Mère')
+  const step = await create('Étape')
+  const patch = (id: string, payload: object) => app.inject({ method: 'PATCH', url: `/api/cards/${id}`, payload })
+  const column = (id: string) => db.select({ column: cards.column }).from(cards).where(eq(cards.id, id)).get()?.column
+
+  await patch(step.id, { parentId: mother.id })
+  await patch(step.id, { column: 'in_progress' })
+  assert.equal(column(mother.id), 'in_progress')
+  // Sans session à elle, la mère suit ses enfants dans les deux sens.
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'todo')
+
+  // Sa session la met en cours : une étape neuve, toute « à faire », ne la fait pas reculer.
+  db.insert(conversations).values({
+    id: 'lead', projectId: 'project', userId: 'owner', title: 'Mère', agent: 'claude', config: '{}', status: 'running',
+    cardId: mother.id, createdAt: 1, updatedAt: 1,
+  }).run()
+  await patch(mother.id, { column: 'in_progress' })
+  assert.equal(column(mother.id), 'in_progress')
+  createCard(db, 'project', 'owner', { title: 'Étape 2', description: '', column: 'todo' }, { parentId: mother.id })
+  await patch(step.id, { column: 'in_progress' })
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'in_progress')
+
+  // Archivée, la session ne la retient plus.
+  db.update(conversations).set({ archivedAt: 2 }).where(eq(conversations.id, 'lead')).run()
+  await patch(step.id, { column: 'in_progress' })
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'todo')
+
+  // La session qui relit sa PR est rattachée à la mère sans la traiter : elle ne la
+  // retient pas non plus (#468).
+  db.insert(conversations).values({
+    id: 'reviewer', projectId: 'project', userId: 'owner', title: 'Revue', agent: 'claude', config: '{}', status: 'running',
+    cardId: mother.id, createdAt: 1, updatedAt: 1,
+  }).run()
+  db.insert(cardReviews).values({
+    id: 'review', projectId: 'project', cardId: mother.id, authorConversationId: 'lead', reviewerConversationId: 'reviewer',
+    prNumber: 1, prUrl: 'https://example.test/pr/1', branch: 'feat/mere', base: 'main', headSha: 'abc', createdAt: 1, updatedAt: 1,
+  }).run()
+  await patch(step.id, { column: 'in_progress' })
+  await patch(step.id, { column: 'todo' })
+  assert.equal(column(mother.id), 'todo')
+})
+
+test('épingle : posée et levée par la fiche, en tête de la liste', async (t) => {
+  const { app, create } = await harness(t)
+  const first = await create('Première')
+  const second = await create('Seconde')
+  assert.equal(second.pinned, false)
+  const list = async () => ((await app.inject('/api/projects/project/cards')).json() as CardDto[]).map((card) => card.id)
+  assert.deepEqual(await list(), [first.id, second.id])
+
+  const pinned = await app.inject({ method: 'PATCH', url: `/api/cards/${second.id}`, payload: { pinned: true } })
+  assert.equal(pinned.statusCode, 200, pinned.body)
+  assert.equal(pinned.json().pinned, true)
+  assert.deepEqual(await list(), [second.id, first.id])
+
+  await app.inject({ method: 'PATCH', url: `/api/cards/${second.id}`, payload: { pinned: false } })
+  assert.deepEqual(await list(), [first.id, second.id])
+
+  // Épingler ne modifie pas la carte : sa date reste celle de sa dernière vraie modification.
+  assert.equal(pinned.json().updatedAt, second.updatedAt)
 })
 
 test('à préciser : ramène en « à faire », et s\'efface dès que la carte en sort', async (t) => {
@@ -364,117 +435,13 @@ test('liens informatifs : « liée à » se lit des deux bouts, « doublon de »
   assert.equal(cleared.json().duplicateOf, null)
 })
 
-test('sous-tâches : cochées par leur rang, refusées quand la description a bougé', async (t) => {
+test('sous-tâches : plus de cases à cocher ni à promouvoir, les routes sont retirées', async (t) => {
   const { app, create } = await harness(t)
-  const description = [
-    '- [ ] Écrire la migration',
-    '- [x] Lire le document de décision',
-    '',
-    '```sh',
-    '- [ ] ceci est un exemple, pas une tâche',
-    '```',
-  ].join('\n')
-  const card = await create('Les champs de carte', description)
-
-  // Le bloc de code ne compte pas : le rendu ne lui met pas de case, et le n-ième clic
-  // doit tomber sur la n-ième ligne cochable.
-  assert.equal(parseSubtasks(description).length, 2)
-
-  const checked = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${card.id}/subtasks`,
-    payload: { index: 0, checked: true, label: 'Écrire la migration' },
-  })
-  assert.equal(checked.statusCode, 200, checked.body)
-  assert.match(checked.json().description, /- \[x\] Écrire la migration/)
-  assert.match(checked.json().description, /- \[ \] ceci est un exemple/, 'le bloc de code est intact')
-
-  const stale = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${card.id}/subtasks`,
-    payload: { index: 1, checked: false, label: 'Un libellé que personne n’a affiché' },
-  })
-  assert.equal(stale.statusCode, 409, 'une description changée fait refuser, pas deviner')
-
-  const absent = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${card.id}/subtasks`,
-    payload: { index: 9, checked: true, label: 'Rien' },
-  })
-  assert.equal(absent.statusCode, 409)
-
-  // Décocher repasse par le même chemin et ne retouche que le caractère entre crochets.
-  assert.equal(
-    toggleSubtask('  - [x] fait', 0, false),
-    '  - [ ] fait',
-  )
-})
-
-test('promouvoir une sous-tâche : une sœur, la ligne en #N, et sa case qui suit la fermeture de #N', async (t) => {
-  const { app, db, create } = await harness(t)
-  const parent = await create('Le jalon')
-  const origin = await create('La carte d’origine', '- [ ] Lire\n- [ ] Écrire le moteur')
-  await app.inject({ method: 'PATCH', url: `/api/cards/${origin.id}`, payload: { parentId: parent.id } })
-
-  const stale = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks/promote`,
-    payload: { index: 1, label: 'Un autre libellé' },
-  })
-  assert.equal(stale.statusCode, 409, stale.body)
-
-  const promoted = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks/promote`,
-    payload: { index: 1, label: 'Écrire le moteur' },
-  })
-  assert.equal(promoted.statusCode, 201, promoted.body)
-  const { card, created } = promoted.json() as { card: CardDto; created: CardDto }
-  assert.equal(created.title, 'Écrire le moteur')
-  assert.equal(created.parent?.id, parent.id)
-  assert.equal(card.description, `- [ ] Lire\n- [ ] #${created.number} Écrire le moteur`)
-  assert.deepEqual(card.blockedBy.map((link) => link.id), [created.id])
-  assert.equal(parseSubtasks(card.description)[1]?.card, created.number)
-
-  const again = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks/promote`,
-    payload: { index: 1, label: `#${created.number} Écrire le moteur` },
-  })
-  assert.equal(again.statusCode, 409)
-  const manual = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${origin.id}/subtasks`,
-    payload: { index: 1, checked: true, label: `#${created.number} Écrire le moteur` },
-  })
-  assert.equal(manual.statusCode, 409, 'la case d’une sous-tâche promue suit sa carte')
-
-  const description = () => db.select().from(cards).where(eq(cards.id, origin.id)).get()?.description
-  const move = async (column: string) => {
-    const response = await app.inject({ method: 'PATCH', url: `/api/cards/${created.id}`, payload: { column } })
-    assert.equal(response.statusCode, 200, response.body)
+  const card = await create('Les champs de carte', '- [ ] Une ligne restée du markdown')
+  for (const url of [`/api/cards/${card.id}/subtasks`, `/api/cards/${card.id}/subtasks/promote`]) {
+    const response = await app.inject({ method: 'POST', url, payload: { index: 0, checked: true, label: 'Une ligne restée du markdown' } })
+    assert.equal(response.statusCode, 404, url)
   }
-  await move('review')
-  assert.match(description() ?? '', /- \[ \] #\d+ Écrire/, '« à vérifier » n’est pas fini')
-  await move('done')
-  assert.match(description() ?? '', /- \[x\] #\d+ Écrire/)
-  await move('in_progress')
-  assert.match(description() ?? '', /- \[ \] #\d+ Écrire/, 'rouverte, la case se décoche')
-  await move('abandoned')
-  assert.match(description() ?? '', /- \[x\] #\d+ Écrire/, 'abandonnée compte comme fermée')
-
-  // Sans parente, la sœur n'en a pas non plus ; et une citation en prose ne bouge pas.
-  const alone = await create('Seule', '- [ ] Voir #1\n- [ ] #1 déjà là')
-  assert.equal(syncPromotedSubtasks(alone.description, 1, true), '- [ ] Voir #1\n- [x] #1 déjà là')
-  assert.equal(promoteSubtaskLine('  * [ ] Une ligne', 0, 7), '  * [ ] #7 Une ligne')
-  const solo = await app.inject({
-    method: 'POST',
-    url: `/api/cards/${alone.id}/subtasks/promote`,
-    payload: { index: 0, label: 'Voir #1', title: 'Voir la une', blocks: false },
-  })
-  assert.equal(solo.statusCode, 201, solo.body)
-  assert.equal((solo.json() as { created: CardDto }).created.parent, null)
-  assert.equal((solo.json() as { created: CardDto }).created.title, 'Voir la une')
 })
 
 test('card_moves : le menu de la carte et le lancement d\'une session écrivent une ligne', async (t) => {
@@ -526,4 +493,30 @@ test('columnSince : le dernier arrivage dans la colonne, que la retouche du titr
   assert.equal(renamed.statusCode, 200, renamed.body)
   assert.ok(renamed.json().updatedAt > arrival!.movedAt)
   assert.equal(renamed.json().columnSince, arrival?.movedAt)
+})
+
+test('étapes : le briefing demande de juger chacune dès qu’une carte en a d’ouvertes (#453)', async (t) => {
+  const { app, db, create } = await harness(t)
+  const card = await create('Mère')
+  const briefing = () =>
+    projectOverview(db, { projectId: 'project', conversationId: 'session', soleraMcp: true, cardFiling: false }) ?? ''
+  db.insert(conversations).values({
+    id: 'session', projectId: 'project', userId: 'owner', title: 'Sur la mère', agent: 'claude', config: '{}',
+    status: 'running', cardId: card.id, createdAt: 1, updatedAt: 1,
+  }).run()
+  assert.doesNotMatch(briefing(), /étape\(s\) ouverte\(s\)/, 'sans enfant, rien à juger')
+
+  const step = await create('Petite étape')
+  const done = await create('Étape finie')
+  for (const child of [step, done]) {
+    await app.inject({ method: 'PATCH', url: `/api/cards/${child.id}`, payload: { parentId: card.id } })
+  }
+  await app.inject({ method: 'PATCH', url: `/api/cards/${done.id}`, payload: { column: 'done' } })
+  assert.match(briefing(), /Elle a 1 étape\(s\) ouverte\(s\)/)
+  assert.match(briefing(), /`start_session` et `card`/)
+  assert.match(briefing(), /`column: "done"`/)
+
+  // En relecture, plus rien à répartir.
+  db.update(cards).set({ column: 'review' }).where(eq(cards.id, card.id)).run()
+  assert.doesNotMatch(briefing(), /étape\(s\) ouverte\(s\)/)
 })

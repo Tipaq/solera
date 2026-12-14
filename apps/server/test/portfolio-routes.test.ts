@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { openDatabase, projects, runMigrations, users, type ProjectRow } from '@solera/db'
-import type { MilestoneRunDto, PortfolioMilestoneRunsDto, PortfolioPullRequestsDto, PortfolioWorktreeStatusDto, ProjectPullRequestListDto, WorktreeStatusListDto } from '@solera/protocol'
+import type { CardRunDto, PortfolioCardRunsDto, PortfolioPullRequestsDto, PortfolioWorktreeStatusDto, ProjectPullRequestListDto, WorktreeStatusListDto } from '@solera/protocol'
 import { registerErrorHandler } from '../src/http/errors.js'
-import { registerMilestoneRoutes } from '../src/http/routes/milestones.js'
+import { registerCardRunRoutes } from '../src/http/routes/card-runs.js'
 import { registerPullRequestRoutes } from '../src/http/routes/pull-requests.js'
 import { registerWorktreeRoutes } from '../src/http/routes/worktrees.js'
-import type { MilestoneRuns } from '../src/milestones/milestone-runs.js'
+import type { CardRuns } from '../src/card-runs/card-runs.js'
 import type { ProjectPullRequests } from '../src/reviews/pull-requests.js'
 import type { WorktreeStatusService } from '../src/worktrees/status-service.js'
 
@@ -80,9 +80,9 @@ async function harness(t: TestContext) {
   // Un jalon lancé dans chaque projet, sauf `plain` : la route ne garde que ceux qu'on voit.
   const milestones = {
     activeRuns: (projectId: string) => (projectId === 'plain' ? [] : [{ id: `run-${projectId}`, projectId }]),
-    read: (run: { id: string }) => ({ id: run.id, state: 'running' }) as MilestoneRunDto,
-  } as unknown as MilestoneRuns
-  registerMilestoneRoutes(app, { db, config: {} } as never, milestones)
+    read: (run: { id: string }) => ({ id: run.id, state: 'running' }) as CardRunDto,
+  } as unknown as CardRuns
+  registerCardRunRoutes(app, { db, config: {} } as never, milestones)
   t.after(() => app.close())
 
   const read = async <T>(url: string) => {
@@ -102,7 +102,7 @@ test('les arbres du portefeuille : les projets visibles et non archivés, sans c
 
 test('les jalons lancés du portefeuille : ceux des projets visibles et non archivés, d’une requête', async (t) => {
   const { read } = await harness(t)
-  const { status, body } = await read<PortfolioMilestoneRunsDto>('/api/milestones/active')
+  const { status, body } = await read<PortfolioCardRunsDto>('/api/card-runs/active')
   assert.equal(status, 200)
   assert.deepEqual(Object.keys(body.projects).sort(), ['broken', 'mine', 'shared'], 'un projet sans jalon lancé n’y figure pas')
   assert.deepEqual(body.projects.mine?.map((run) => run.id), ['run-mine'])

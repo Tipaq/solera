@@ -47,10 +47,8 @@ export const createCardBodySchema = z.object({
   column: cardColumnSchema.default('todo'),
   /** La parente, pour découper une carte : lui ajouter un enfant. */
   parentId: z.string().uuid().optional(),
-  /** L'échéance, en minuit local du jour : un jalon se crée daté d'un seul appel. */
+  /** L'échéance, en minuit local du jour : une carte se crée datée d'un seul appel. */
   dueAt: z.number().int().nullable().optional(),
-  /** Le drapeau « jalon ». Refusé avec une parente : une enfant n'en est pas un. */
-  milestone: z.boolean().optional(),
 })
 
 export const updateCardBodySchema = z
@@ -70,12 +68,8 @@ export const updateCardBodySchema = z
      * c'est un état de cette colonne, pas une colonne de plus.
      */
     toClarify: z.boolean(),
-    /**
-     * Coche ou décoche le drapeau « jalon ». Le cocher sur une carte qui garde une
-     * parente est refusé (409 `card_milestone_child`), le décocher sur une carte de
-     * premier niveau qui a des enfants aussi (409 `card_milestone_has_children`).
-     */
-    milestone: z.boolean(),
+    /** Épingle la carte en tête des listes, ou la désépingle. */
+    pinned: z.boolean(),
   })
   .partial()
 
@@ -97,7 +91,9 @@ export const acceptCardBodySchema = z.object({
  * ses enfants qui ont des PR.
  *
  * Ne s'applique qu'à une parente encore ouverte ; une fois fermée, elle ne se rouvre
- * pas seule parce qu'un enfant a bougé.
+ * pas seule parce qu'un enfant a bougé. Le serveur ne l'impose pas non plus à une mère
+ * « à vérifier », ni ne fait retomber en « à faire » une mère qui a sa propre session
+ * (`syncParentColumn`, `apps/server/src/cards/tree.ts`).
  */
 export function deriveParentColumn(children: readonly CardColumn[]): CardColumn {
   return children.some((column) => column !== 'todo' && column !== 'abandoned') ? 'in_progress' : 'todo'
@@ -144,35 +140,6 @@ export const cardRelationBodySchema = z.object({
   targetId: z.string().uuid(),
 })
 
-/**
- * Coche ou décoche la n-ième sous-tâche de la description.
- *
- * `label` voyage avec l'indice et n'est pas décoratif : la description a pu changer
- * entre l'affichage et le clic, et réécrire la n-ième case sans vérifier ce qu'elle dit
- * cocherait une autre ligne que celle qu'on a vue. Le serveur refuse quand les deux ne
- * concordent plus, plutôt que d'écrire au hasard.
- */
-export const toggleSubtaskBodySchema = z.object({
-  index: z.number().int().min(0),
-  checked: z.boolean(),
-  label: z.string().max(DESCRIPTION_MAX),
-})
-
-/**
- * Promeut la n-ième sous-tâche en carte (#71) : une sœur de la carte d'origine, sous la
- * même parente, et la ligne devient `- [ ] #N libellé`.
- *
- * `index` et `label` se vérifient comme pour cocher. `title` remplace le libellé quand
- * il ne fait pas un bon titre ; `blocks` pose « la nouvelle bloque l'origine », proposé
- * par défaut puisque l'origine attendait cette sous-tâche.
- */
-export const promoteSubtaskBodySchema = z.object({
-  index: z.number().int().min(0),
-  label: z.string().max(DESCRIPTION_MAX),
-  title: z.string().trim().min(1).max(TITLE_MAX).optional(),
-  blocks: z.boolean().default(true),
-})
-
 /** Une carte vue depuis une autre : de quoi rendre une puce `#12` sans second appel. */
 export interface CardLinkDto {
   id: string
@@ -212,6 +179,12 @@ export interface CardConversationDto {
   worktreeName: string | null
   archivedAt: number | null
   createdAt: number
+  /**
+   * Une session qui découpe la carte (`splitCardId`) sans la traiter (#474) : listée
+   * parmi ses sessions, elle ne compte ni pour son état ni pour la session qu'ouvre un
+   * clic sur la carte.
+   */
+  split: boolean
 }
 
 const NOTE_MAX = 8_000
@@ -252,15 +225,8 @@ export interface CardDto {
   position: number
   /** Échéance choisie, `null` tant que personne n'en a posé — et c'est la norme. */
   dueAt: number | null
-  /** La carte parente : une carte qui en a une n'est jamais un jalon. */
+  /** La carte parente. */
   parent: CardLinkDto | null
-  /**
-   * Le drapeau « jalon » : coché à la main, ou posé d'office quand une carte de premier
-   * niveau reçoit son premier enfant, et gardé ensuite. Il suffit à dire si une carte est
-   * un jalon : jamais vrai sur une carte qui a une parente, toujours vrai sur une carte de
-   * premier niveau qui a des enfants. Sans enfant, il fait une idée de jalon.
-   */
-  milestone: boolean
   /**
    * Les enfants directs, par numéro. Une carte qui en a sert de regroupement : le
    * kanban ne la montre pas, et sa colonne se déduit d'eux (`deriveParentColumn`).
@@ -274,15 +240,16 @@ export interface CardDto {
   /** La PR de cette branche vers la branche par défaut, une fois ouverte (#187). */
   branchPr: CardBranchPrDto | null
   /**
-   * La session d'affinage de la carte (#184) — la conversation `split` non archivée la
-   * plus récente qui la découpe —, ou `null` tant qu'aucune n'a été lancée. Le détail
-   * (questions, brouillon) se lit par `GET /api/cards/:id/refinement`.
+   * La session de découpage de la carte (#184) — la conversation `split` non archivée la
+   * plus récente qui la découpe —, ou `null` tant qu'aucune n'a été lancée.
    */
   refinement: CardRefinementDto | null
   /** `null` : venue de l'extérieur et pas encore acceptée. Elle ne lance pas de session. */
   acceptedAt: number | null
   /** « À préciser » depuis cette date, ou `null`. Ne se pose qu'en « à faire ». */
   toClarifySince: number | null
+  /** Épinglée : en tête des listes, avant le rang dans la colonne. */
+  pinned: boolean
   createdBy: string
   createdByName: string
   createdAt: number
@@ -370,152 +337,6 @@ export function cardReferenceRanges(text: string): { start: number; end: number;
 }
 
 /**
- * Une case à cocher écrite dans la description, telle que la barre d'avancement et le
- * panneau la voient.
- *
- * Il n'y a pas de table : une sous-tâche est une ligne `- [ ]` du markdown, et cocher
- * réécrit cette ligne. On évite ainsi un troisième endroit où un travail se décrit, à
- * côté de la description et des notes — au prix d'un ordre qui suit le texte et d'une
- * écriture sur la description à chaque clic.
- */
-export interface CardSubtask {
-  /** Rang dans le document, à partir de 0 : c'est l'adresse d'une sous-tâche. */
-  index: number
-  checked: boolean
-  /** Le texte après la case, tel qu'il est écrit — markdown non rendu. */
-  label: string
-  /**
-   * La carte vers laquelle la sous-tâche a été promue (#71), quand la ligne s'ouvre sur
-   * `#N`. Sa case suit alors la carte et ne se coche plus à la main.
-   */
-  card: number | null
-}
-
-/** Une puce de liste portant une case, à la façon de GitHub. */
-const SUBTASK_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*)$/
-
-/** Ouverture ou fermeture d'un bloc de code clôturé. */
-const CODE_FENCE = /^\s*(?:```|~~~)/
-
-/**
- * Les sous-tâches d'un texte, dans l'ordre où elles s'y lisent.
- *
- * Les blocs de code sont sautés : un `- [ ]` dans un exemple de markdown n'est pas une
- * tâche, et le rendu ne lui met pas de case non plus. Les deux doivent compter pareil,
- * sans quoi le n-ième clic ne tomberait pas sur la n-ième ligne.
- */
-export function parseSubtasks(text: string): CardSubtask[] {
-  const found: CardSubtask[] = []
-  let inCode = false
-  for (const line of text.split('\n')) {
-    if (CODE_FENCE.test(line)) {
-      inCode = !inCode
-      continue
-    }
-    if (inCode) continue
-    const match = SUBTASK_LINE.exec(line)
-    if (!match) continue
-    const label = match[4]?.trim() ?? ''
-    found.push({ index: found.length, checked: match[2] !== ' ', label, card: promotedCard(label) })
-  }
-  return found
-}
-
-/** Une sous-tâche promue s'ouvre sur la référence de sa carte : `#12 libellé`. */
-const PROMOTED_LABEL = /^#(\d+)(?!\w)/
-
-/** Le numéro de la carte d'une sous-tâche promue, ou null pour une sous-tâche ordinaire. */
-export function promotedCard(label: string): number | null {
-  const match = PROMOTED_LABEL.exec(label)
-  const number = match ? Number(match[1]) : NaN
-  return Number.isSafeInteger(number) && number > 0 ? number : null
-}
-
-/**
- * Les lignes de sous-tâches d'un texte découpé en lignes : leur rang dans le texte et ce
- * que l'expression en a lu. Le même parcours que `parseSubtasks`, blocs de code sautés,
- * pour que le rang d'une ligne réécrite soit celui qu'on a affiché.
- */
-function* subtaskLines(lines: readonly string[]): Generator<{ line: number; match: RegExpExecArray }> {
-  let inCode = false
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? ''
-    if (CODE_FENCE.test(line)) {
-      inCode = !inCode
-      continue
-    }
-    if (inCode) continue
-    const match = SUBTASK_LINE.exec(line)
-    if (match) yield { line: i, match }
-  }
-}
-
-/**
- * Réécrit la n-ième sous-tâche en référence à la carte qui la reprend : `- [ ] #N
- * libellé`. Le libellé reste, pour qu'un agent qui lit la description brute comprenne
- * la ligne sans ouvrir #N ; la case est décochée, puisque #N vient de naître.
- *
- * Rend `null` quand l'indice n'existe plus, comme `toggleSubtask`.
- */
-export function promoteSubtaskLine(text: string, index: number, card: number): string | null {
-  const lines = text.split('\n')
-  let seen = 0
-  for (const { line, match } of subtaskLines(lines)) {
-    if (seen === index) {
-      lines[line] = `${match[1]} ${match[3]}#${card} ${match[4]?.trim() ?? ''}`.trimEnd()
-      return lines.join('\n')
-    }
-    seen += 1
-  }
-  return null
-}
-
-/**
- * Coche ou décoche toutes les sous-tâches promues vers la carte `card`. Rend le texte
- * tel quel quand aucune ne change, pour que l'appelant sache s'il y a à écrire.
- */
-export function syncPromotedSubtasks(text: string, card: number, checked: boolean): string {
-  const lines = text.split('\n')
-  let changed = false
-  for (const { line, match } of subtaskLines(lines)) {
-    if (promotedCard(match[4]?.trim() ?? '') !== card || (match[2] !== ' ') === checked) continue
-    lines[line] = `${match[1]}${checked ? 'x' : ' '}${match[3]}${match[4]}`
-    changed = true
-  }
-  return changed ? lines.join('\n') : text
-}
-
-/**
- * Réécrit une description avec la n-ième sous-tâche cochée ou décochée.
- *
- * Rend `null` quand l'indice n'existe plus : la description a changé depuis
- * l'affichage, et il vaut mieux refuser que cocher une ligne que personne n'a visée.
- * Seul le caractère entre crochets bouge — le reste de la ligne, indentation et
- * markdown compris, est rendu tel quel.
- */
-export function toggleSubtask(text: string, index: number, checked: boolean): string | null {
-  const lines = text.split('\n')
-  let seen = 0
-  let inCode = false
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? ''
-    if (CODE_FENCE.test(line)) {
-      inCode = !inCode
-      continue
-    }
-    if (inCode) continue
-    const match = SUBTASK_LINE.exec(line)
-    if (!match) continue
-    if (seen === index) {
-      lines[i] = `${match[1]}${checked ? 'x' : ' '}${match[3]}${match[4]}`
-      return lines.join('\n')
-    }
-    seen += 1
-  }
-  return null
-}
-
-/**
  * La section où un agent complète la description de sa carte (#66).
  *
  * Un agent ajoute et ne réécrit pas : ce qui précède est la consigne d'une personne, et
@@ -525,8 +346,8 @@ export function toggleSubtask(text: string, index: number, checked: boolean): st
  */
 export const CARD_PRECISIONS_HEADING = '## Précisions'
 
-/** La section où vont les sous-tâches ajoutées à une description qui n'en avait pas. */
-export const CARD_SUBTASKS_HEADING = '## Sous-tâches'
+/** Ouverture ou fermeture d'un bloc de code clôturé. */
+const CODE_FENCE = /^\s*(?:```|~~~)/
 
 /** Un titre de premier ou de second niveau, qui ferme la section en cours. */
 const SECTION_BREAK = /^#{1,2}\s/
@@ -578,58 +399,6 @@ export function appendCardPrecision(text: string, entry: { day: string; author: 
 }
 
 /**
- * Une ligne de `request_card_change` change-t-elle autre chose que les sous-tâches
- * (#185) ? Au dépôt, une ligne sans aucun changement est refusée ; au clic, une ligne dont
- * les sous-tâches sont toutes déjà là n'a plus rien à faire si elle ne portait que ça ; et
- * la page d'un jalon ne montre en ajout proposé (#196) que les lignes qui n'ajoutent que
- * des sous-tâches. Un futur champ de ligne doit y entrer.
- */
-export function changesBesidesSubtasks(line: {
-  toColumn?: unknown
-  close?: unknown
-  parent?: unknown
-  dueAt?: unknown
-  blocks?: unknown
-  unblocks?: unknown
-}): boolean {
-  return Boolean(line.toColumn || line.close || line.parent || line.dueAt || line.blocks || line.unblocks)
-}
-
-/**
- * Ajoute des sous-tâches non cochées : sous la dernière qui existe, avec sa puce et son
- * retrait, ou dans une section `CARD_SUBTASKS_HEADING` s'il n'y en a aucune.
- *
- * Un libellé tient sur une ligne : un saut de ligne y ferait une seconde ligne qui ne
- * serait plus une case.
- */
-export function appendSubtasks(text: string, labels: readonly string[]): string {
-  const clean = labels.map((label) => label.replace(/\s+/g, ' ').trim()).filter((label) => label !== '')
-  if (clean.length === 0) return text
-
-  const lines = text.split('\n')
-  let last = -1
-  let prefix = '- ['
-  let inCode = false
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? ''
-    if (CODE_FENCE.test(line)) {
-      inCode = !inCode
-      continue
-    }
-    if (inCode) continue
-    const match = SUBTASK_LINE.exec(line)
-    if (match) {
-      last = i
-      prefix = match[1] ?? prefix
-    }
-  }
-
-  if (last === -1) return appendToSection(text, CARD_SUBTASKS_HEADING, clean.map((label) => `- [ ] ${label}`).join('\n'))
-  lines.splice(last + 1, 0, ...clean.map((label) => `${prefix} ] ${label}`))
-  return lines.join('\n')
-}
-
-/**
  * Nom de branche proposé pour la première session d'une carte.
  *
  * Le numéro passe devant pour que la branche se relie à sa carte au premier coup d'œil
@@ -645,7 +414,7 @@ export function cardBranchName(number: number, title: string): string {
  * part, pour qu'elle ne se confonde pas dans `git branch` avec la branche d'une session.
  */
 export function parentBranchName(number: number, title: string): string {
-  return branchName('jalon', number, title)
+  return branchName('parent', number, title)
 }
 
 /**

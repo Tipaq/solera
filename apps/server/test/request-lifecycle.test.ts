@@ -237,7 +237,7 @@ test('un changement de cartes accordé après que le fil a changé de projet ne 
   assert.notEqual(row(change.id).resolvedAt, null)
   assert.deepEqual(db.select().from(cardMoves).all(), [])
   assert.equal(db.select().from(cards).where(eq(cards.id, one.id)).get()!.column, 'todo')
-  assert.match(outcomes().at(-1) ?? '', /n'est plus applicable : le fil a changé de projet/)
+  assert.match(outcomes().at(-1) ?? '', /n'est plus applicable : la session a changé de projet/)
 })
 
 test('l’agent apprend un refus et un accord, sans être relancé', async (t) => {

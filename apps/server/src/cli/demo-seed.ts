@@ -22,7 +22,6 @@ import {
   scheduledTasks,
 } from '@solera/db'
 import { hashPassword } from '../auth/passwords.js'
-import { syncMilestoneFlag } from '../cards/tree.js'
 import { loadConfig } from '../config.js'
 import { migrationsFolder, runPendingMigrations } from '../migrations.js'
 
@@ -677,13 +676,13 @@ async function main(): Promise<void> {
     { number: 8, title: 'Switch to Vite 6', column: 'done', position: 1, description: 'Migration went through with no config change beyond the plugin bump.' },
     { number: 9, title: 'Android home-screen widget', column: 'abandoned', position: 0, description: 'Superseded by the PWA shortcut work; keeping the notes for reference.' },
     /*
-      Deux cartes-jalons : des cartes de premier niveau qui ont des enfants, désignés
-      par `milestoneOf` plus bas, et que leur drapeau « jalon » distingue (#183). Sans elles, la chronologie et le
-      jalon courant de l'Aperçu n'auraient rien à montrer, et les suites qui les
-      couvrent ne vérifieraient qu'un état vide.
+      Deux cartes mères : des cartes de premier niveau qui ont des enfants, désignés
+      par `parentOf` plus bas. Sans elles, la chronologie et le run courant de l'Aperçu
+      n'auraient rien à montrer, et les suites qui les couvrent ne vérifieraient qu'un
+      état vide.
     */
-    { number: 11, title: 'v1.2 — offline et radar', column: 'in_progress', position: 1, description: 'Ce que la version 1.2 recouvre : le cache hors ligne et les performances du radar.' },
-    { number: 12, title: 'v1.1 — la mise en route', column: 'done', position: 2, description: 'Premier jet livré : accueil, choix de ville, unités.' },
+    { number: 11, title: 'v1.2 — offline and radar', column: 'in_progress', position: 1, description: 'What release 1.2 covers: the offline cache and radar performance.' },
+    { number: 12, title: 'v1.1 — getting started', column: 'done', position: 2, description: 'First pass shipped: home screen, city picker, units.' },
     // Une issue entrée de l'extérieur, que personne n'a encore triée (`incoming`).
     { number: 13, title: 'Forecast shows yesterday after midnight', column: 'todo', position: 5, description: 'Reported on the issue tracker: between midnight and 1am the forecast still shows the previous day.' },
   ] as const
@@ -708,7 +707,7 @@ async function main(): Promise<void> {
   ])
 
   /** La parente de chaque carte. Les autres n'en ont pas. */
-  const milestoneOf = new Map<number, number>([
+  const parentOf = new Map<number, number>([
     [2, 11],
     [4, 11],
     [10, 11],
@@ -737,15 +736,13 @@ async function main(): Promise<void> {
     })
   }
   /* La désignation vient après la boucle : elle pointe sur des cartes que la boucle est
-     en train de créer, et l'ordre des lignes ne garantit pas qu'un jalon précède ce
-     qu'il recouvre. */
-  for (const [number, milestone] of milestoneOf) {
+     en train de créer, et l'ordre des lignes ne garantit pas qu'une mère précède ses
+     enfants. */
+  for (const [number, parent] of parentOf) {
     await db
       .update(cards)
-      .set({ parentId: cardIds.get(milestone)! })
+      .set({ parentId: cardIds.get(parent)! })
       .where(eq(cards.id, cardIds.get(number)!))
-    // Écrite à la main plutôt que par `writeCardParent` : le drapeau se pose donc ici.
-    syncMilestoneFlag(db, cardIds.get(milestone)!)
   }
   // Le backlink de la description de la carte 10, qui cite #2.
   await db.insert(cardRefs).values({ sourceId: cardIds.get(10)!, targetId: cardIds.get(2)! })
@@ -778,7 +775,7 @@ async function main(): Promise<void> {
     { number: 3, title: 'Rate limiting', column: 'done', position: 0, description: '60 requests per minute per API key, 429 with Retry-After beyond.' },
     // Un jalon **sans date** : le portefeuille doit savoir dire « pas de date » plutôt
     // que de laisser la ligne muette, et c'est le seul endroit qui le montre.
-    { number: 4, title: 'v2 — le client généré', column: 'todo', position: 2, description: 'Ce que la version 2 recouvre, quand la spec sera publiée.' },
+    { number: 4, title: 'v2 — the generated client', column: 'todo', position: 2, description: 'What version 2 covers, once the spec is published.' },
   ] as const
   const atlasIds = new Map<number, string>()
   for (const row of atlasCardRows) {
@@ -802,7 +799,6 @@ async function main(): Promise<void> {
     .update(cards)
     .set({ parentId: atlasIds.get(4)! })
     .where(eq(cards.id, atlasIds.get(1)!))
-  syncMilestoneFlag(db, atlasIds.get(4)!)
 
   // ---- Conversations ----------------------------------------------------------
 

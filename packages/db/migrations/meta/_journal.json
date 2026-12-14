@@ -610,6 +610,20 @@
       "when": 1796317369723,
       "tag": "0090_memoire_du_pod",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "6",
+      "when": 1797189717311,
+      "tag": "0091_sans_drapeau_jalon",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1797196429415,
+      "tag": "0092_carte_epinglee",
+      "breakpoints": true
     }
   ]
 }

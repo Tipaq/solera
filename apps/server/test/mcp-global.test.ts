@@ -284,14 +284,14 @@ test('list_sessions sans projet couvre tous les projets du compte et ses fils li
   assert.match(all, /projet Alpha, racine du projet/)
   assert.match(all, /projet Beta api/)
   assert.match(all, /attend une réponse/)
-  assert.match(all, /fil libre/)
+  assert.match(all, /session libre/)
 
   const one = (await call('list_sessions', { project: 'gamma' })).text
   assert.match(one, /Session g/)
   assert.doesNotMatch(one, /Session a/)
 
   // Un jeton borné à des projets ne voit pas les fils libres.
-  assert.doesNotMatch((await client('owner', ['gamma', 'alpha']).call('list_sessions', {})).text, /fil libre/)
+  assert.doesNotMatch((await client('owner', ['gamma', 'alpha']).call('list_sessions', {})).text, /session libre/)
 })
 
 test('read_conversation pose l’état en tête, sollicitation comprise, et se lit dans un projet partagé', async (t) => {

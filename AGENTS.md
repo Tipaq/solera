@@ -361,8 +361,8 @@ pnpm check:affected                  # typecheck et tests des paquets touchés, 
 pnpm check:affected --base origin/x  # si la base devinée n'est pas la bonne
 ```
 
-La base devinée est `origin/main` ou la branche de jalon dont la branche s'écarte le
-moins. Le non commité compte. Puis, au plus, **la** suite d'interface de ce qu'on a
+La base devinée est `origin/main` ou la branche de carte mère (`parent/…`, ou `jalon/…`
+pour les plus anciennes) dont la branche s'écarte le moins. Le non commité compte. Puis, au plus, **la** suite d'interface de ce qu'on a
 touché (`pnpm test:<nom>-ui`), jamais la batterie : la CI lance toutes les suites
 (`ui-batch`), plus le typecheck, les tests, le lint et le build.
 

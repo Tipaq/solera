@@ -11,18 +11,19 @@ import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// L'avancement des worktrees sur la démo : vrai serveur, vrai git, base temporaire.
+// L'état des worktrees sur la démo : vrai serveur, vrai git, base temporaire.
 // La démo porte deux arbres créés par Solera (« offline cache », non commité ; « radar
-// prefetch », commité non fusionné) ; on y ajoute au shell un arbre externe fusionné et
-// un arbre introuvable, comme les agents en laissent derrière eux.
+// prefetch », commité non fusionné) ; on y ajoute au shell deux arbres fusionnés et un
+// arbre introuvable, comme les agents en laissent derrière eux. On vérifie les états
+// calculés par l'API, l'onglet Worktrees de la page projet (groupes, filtres, recherche,
+// menu, nettoyage d'un arbre livré et son refus quand l'arbre a bougé), l'arbre d'une
+// carte dans le panneau Infos de sa page, et l'onglet au téléphone.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
 const data = removeOnExit(await mkdtemp(join(tmpdir(), 'solera-worktree-check-')))
 // Les captures restent après la suite, à côté de la base temporaire et non dedans.
 const shots = join(tmpdir(), 'solera-worktrees-shots')
-// Les lignes de worktree, une capture par bloc et par densité (#384).
-const lineShots = join(root, 'docs/audits/2026-12-03-ligne-de-worktree')
 const processes = []
 let browser
 
@@ -90,7 +91,7 @@ try {
   git(squashed, 'commit', '-m', 'Fix a typo')
   git(repoRoot, 'merge', '--squash', 'fix/squashed-typo')
   git(repoRoot, 'commit', '-m', 'Fix a typo (squashed)')
-  // Un second arbre fusionné, que « À décider » ne doit pas proposer de nettoyer.
+  // Un second arbre fusionné, par une vraie fusion.
   const docs = join(data, 'external', 'nimbus-docs')
   git(repoRoot, 'worktree', 'add', '-b', 'docs/readme', docs, 'main')
   await writeFile(join(docs, 'NOTES.md'), 'notes\n')
@@ -133,134 +134,135 @@ try {
   assert.ok(desktop.status.worktrees.find((tree) => tree.name === 'feat/offline-cache').conversations.length > 0)
   console.log('OK : états calculés sur la démo.')
 
-  // « À décider » est réservé à ce qu'un agent demande : une fusion n'y propose plus de
-  // nettoyer l'arbre, qui reste dans Travail.
   const { page, errors, project } = desktop
-  await page.goto(`${base}/p/${project.id}/board`)
-  await page.getByRole('heading', { level: 1 }).first().waitFor()
-  await page.waitForTimeout(500)
-  assert.equal(await page.getByText(/est fusionnée et propre : nettoyer \?/).count(), 0, 'Aucune proposition de nettoyage')
-  assert.ok(existsSync(docs), "L'arbre fusionné reste en place")
-  console.log('OK : une fusion ne propose rien dans « À décider ».')
+  const tab = `${base}/cartes/${project.id}?onglet=worktrees`
+  // Une ligne d'arbre : la seule à porter le nom de sa branche en police fixe.
+  const rowOf = (name) => page.locator('div[class~="group/row"]').filter({ has: page.getByText(name, { exact: true }) })
+  // Un titre de groupe et un filtre portent parfois le même mot : le filtre a `aria-pressed`.
+  const group = (title) => page.locator('button:not([aria-pressed])').filter({ hasText: new RegExp(`^${title}\\s*\\d+$`) })
+  const label = (locator) => locator.evaluate((node) => node.textContent.replace(/\s+/g, ' ').trim())
 
-  // Le nettoyage de Travail (#177, `projet.md` T-1.5, T-12) : un arbre créé par Solera et
-  // fusionné, et une branche fusionnée sans arbre, partent d'un seul dialogue. Les arbres
-  // créés au shell ne se nettoient pas d'ici (T-6.2 : « désactivé pour un arbre externe »).
-  const created = await (await page.request.post(`${base}/api/projects/${project.id}/worktrees`, { data: { name: 'fix/solera-merged', baseRef: 'main' } })).json()
-  assert.ok(created.path, JSON.stringify(created))
-  await writeFile(join(created.path, 'MERGED.md'), 'merged\n')
-  git(created.path, 'add', '-A')
-  git(created.path, 'commit', '-m', 'Merged from a Solera tree')
-  git(repoRoot, 'merge', '--no-ff', 'fix/solera-merged', '-m', 'Merge fix/solera-merged')
-  git(repoRoot, 'branch', 'chore/old-merged', 'main~1')
-  const fresh = await (await page.request.get(`${base}/api/projects/${project.id}/worktrees/status`)).json()
-  const mergedBranches = fresh.branches.filter((entry) => entry.merged && !entry.remoteOnly).map((entry) => entry.name)
-  assert.ok(mergedBranches.includes('chore/old-merged'), `branches fusionnées : ${mergedBranches}`)
-  const total = 1 + mergedBranches.length
+  // L'onglet Worktrees : ce qui demande de l'attention déplié, le fusionné replié.
+  await page.goto(tab)
+  await page.getByRole('navigation', { name: 'Vues du projet', exact: true }).getByRole('button', { name: 'Worktrees', exact: true }).and(page.locator('[aria-current="page"]')).waitFor()
+  await rowOf('feat/offline-cache').waitFor()
+  assert.equal(await label(group('Non commité')), 'Non commité 1')
+  assert.equal(await label(group('Commits hors base')), 'Commits hors base 1')
+  assert.equal(await label(group('Introuvables ou illisibles')), 'Introuvables ou illisibles 1')
+  assert.equal(await label(group('Fusionnés ou vides, à nettoyer')), 'Fusionnés ou vides, à nettoyer 2')
+  assert.equal(await rowOf('docs/readme').count(), 0, 'Le groupe fusionné est replié')
+  // Chaque ligne dit son état git et sa carte.
+  const offline = rowOf('feat/offline-cache')
+  await offline.getByText(/^\d+ fichiers? non commités?$/).waitFor()
+  await offline.getByRole('link', { name: /^#\d+$/ }).waitFor()
+  await rowOf('feat/radar-prefetch').getByText(/^\d+ commits? hors base, sans PR$/).waitFor()
+  await rowOf('feat/gone').getByText('introuvable', { exact: true }).waitFor()
+  await rowOf('feat/gone').getByText('sans carte', { exact: true }).waitFor()
+  await page.screenshot({ path: join(shots, 'worktrees-tab-desktop.png') })
 
-  await page.goto(`${base}/p/${project.id}/travail?vue=tableau`)
-  const table = page.getByRole('region', { name: 'Les arbres et les branches du projet', exact: true })
-  await table.waitFor()
-  const lineOf = (name) => page.locator('li[data-tree-line]').filter({ has: page.getByRole('button', { name, exact: true }) })
-  await lineOf('feat/offline-cache').waitFor()
-  // Un arbre externe : son nettoyage est montré, éteint.
-  const cleanupToggle = page.getByRole('button', { name: /arbres? (fusionnés?|à nettoyer)/ }).first()
-  if ((await cleanupToggle.getAttribute('aria-expanded')) === 'false') await cleanupToggle.click()
-  await lineOf('docs/readme').getByRole('button', { name: 'Gestes sur docs/readme', exact: true }).click()
-  assert.ok(await page.getByRole('menuitem', { name: 'Nettoyer l’arbre', exact: true }).isDisabled(), 'Un arbre externe ne se nettoie pas d’ici')
+  // Les filtres portent leur compte et ne gardent que leurs lignes ; la recherche aussi,
+  // et elles déplient le groupe replié.
+  const filter = (name) => page.locator('button[aria-pressed]').filter({ hasText: new RegExp(`^${name}\\s*\\d+$`) })
+  assert.equal(await label(filter('Non commité')), 'Non commité 1')
+  assert.equal(await label(filter('À nettoyer')), 'À nettoyer 2')
+  await filter('Non commité').click()
+  await rowOf('feat/radar-prefetch').waitFor({ state: 'detached' })
+  assert.equal(await page.locator('div[class~="group/row"]').count(), 1)
+  await filter('Non commité').click()
+  await filter('À nettoyer').click()
+  await rowOf('docs/readme').waitFor()
+  await rowOf('fix/squashed-typo').waitFor()
+  assert.equal(await page.locator('div[class~="group/row"]').count(), 2)
+  await filter('À nettoyer').click()
+  const search = page.getByRole('textbox', { name: 'Chercher une branche, #carte…', exact: true })
+  await search.fill('radar')
+  await rowOf('feat/offline-cache').waitFor({ state: 'detached' })
+  assert.equal(await page.locator('div[class~="group/row"]').count(), 1)
+  await search.fill('zzz')
+  await page.getByText('Aucun worktree ne correspond.', { exact: true }).waitFor()
+  await search.fill('')
+
+  // Le ⋯ d'un arbre non commité : reprendre, lancer, aller à la carte ; pas de nettoyage,
+  // réservé à un arbre livré.
+  await offline.hover()
+  await offline.getByRole('button', { name: 'Actions sur feat/offline-cache', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Reprendre la dernière session', exact: true }).waitFor()
+  await page.getByRole('menuitem', { name: 'Nouvelle session dans cet arbre', exact: true }).waitFor()
+  await page.getByRole('menuitem', { name: /^Ouvrir la carte #\d+$/ }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: 'Nettoyer l\'arbre et sa branche', exact: true }).count(), 0)
   await page.keyboard.press('Escape')
-  await page.screenshot({ path: join(shots, 'travail-tableau-desktop.png') })
-  await mkdir(join(lineShots, 'ordinateur'), { recursive: true })
-  await table.screenshot({ path: join(lineShots, 'ordinateur/1-travail-tableau-pleine.png') })
+  assert.deepEqual(errors, [])
+  console.log('OK : onglet Worktrees, groupes, états, filtres, recherche et menu.')
 
-  // « Nettoyer · N » : l'arbre fusionné de Solera et les branches fusionnées, ensemble.
-  await page.getByRole('button', { name: `Nettoyer · ${total}`, exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Nettoyer', exact: true })
-  await dialog.getByText('Worktrees fusionnés · 1', { exact: true }).waitFor()
-  await dialog.getByText(`Branches fusionnées · ${mergedBranches.length}`, { exact: true }).waitFor()
-  await dialog.getByText('Tout est déjà dans main : rien ne se perd.', { exact: true }).waitFor()
-  const confirm = dialog.getByRole('button', { name: new RegExp(`^Supprimer 1 arbre et ${mergedBranches.length} branches?$`) })
-  await confirm.waitFor()
-  // La place se dit « jusqu’à » : node_modules partage ses fichiers avec le store de pnpm (#166).
-  await dialog.getByText(/^Libère jusqu’à .+\.$/).waitFor()
-  await dialog.screenshot({ path: join(shots, 'cleanup-dialog.png') })
-  // Décocher une section la retire du bouton ; « Rien de coché » quand il ne reste rien.
-  await dialog.getByRole('checkbox', { name: /^Branches fusionnées/ }).uncheck()
-  await dialog.getByRole('button', { name: 'Supprimer 1 arbre', exact: true }).waitFor()
-  await dialog.getByRole('checkbox', { name: /^Worktrees fusionnés/ }).uncheck()
-  await dialog.getByRole('button', { name: 'Rien de coché', exact: true }).waitFor()
-  await dialog.getByRole('checkbox', { name: /^Worktrees fusionnés/ }).check()
-  await dialog.getByRole('checkbox', { name: /^Branches fusionnées/ }).check()
-  await confirm.click()
-  await dialog.waitFor({ state: 'hidden' })
-  // L'arbre part ; les branches, le serveur les garde tant qu'un agent travaille dans le
-  // dépôt (la démo en a un à la racine), et le retour le dit avec son titre (T-13.3).
-  const notice = page.locator('[role="status"] p')
-  await notice.waitFor()
-  const said = await notice.innerText()
-  assert.match(said, /^1 arbre supprimé, jusqu’à .+ libérés\. Un agent travaille dans ce répertoire \([^{}]+\)\./, said)
-  await lineOf('fix/solera-merged').waitFor({ state: 'detached' })
+  // Nettoyer un arbre livré, créé par Solera et fusionné. Le serveur relit l'arbre et
+  // refuse s'il a bougé depuis qu'on l'a proposé : l'erreur reste dans la confirmation.
+  // Deux arbres : l'un bouge entre la proposition et la confirmation, l'autre part.
+  const mergedTree = async (name) => {
+    const tree = await (await page.request.post(`${base}/api/projects/${project.id}/worktrees`, { data: { name, baseRef: 'main' } })).json()
+    assert.ok(tree.path, JSON.stringify(tree))
+    await writeFile(join(tree.path, `${name.replace('/', '-')}.md`), 'merged\n')
+    git(tree.path, 'add', '-A')
+    git(tree.path, 'commit', '-m', `Work on ${name}`)
+    git(repoRoot, 'merge', '--no-ff', name, '-m', `Merge ${name}`)
+    return tree
+  }
+  const late = await mergedTree('fix/solera-late')
+  const created = await mergedTree('fix/solera-merged')
+  await page.reload()
+  await group('Fusionnés ou vides, à nettoyer').click()
+  const openClean = async (name) => {
+    const row = rowOf(name)
+    await row.hover()
+    await row.getByRole('button', { name: `Actions sur ${name}`, exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Nettoyer l\'arbre et sa branche', exact: true }).click()
+    const dialog = page.getByRole('alertdialog', { name: `Nettoyer ${name} ?`, exact: true }).or(page.getByRole('dialog', { name: `Nettoyer ${name} ?`, exact: true }))
+    await dialog.waitFor()
+    return dialog
+  }
+  let confirm = await openClean('fix/solera-late')
+  await writeFile(join(late.path, 'LATE.md'), 'late\n')
+  await confirm.getByRole('button', { name: 'Nettoyer', exact: true }).click()
+  await confirm.locator('p.text-critical').waitFor()
+  assert.ok(existsSync(late.path), 'Un arbre qui a bougé reste en place')
+  await page.screenshot({ path: join(shots, 'worktrees-clean-refused.png') })
+  await confirm.getByRole('button', { name: 'Annuler', exact: true }).click()
+  await confirm.waitFor({ state: 'hidden' })
+  // La liste relue le range dans le non commité.
+  await group('Non commité').filter({ hasText: /\s2$/ }).waitFor()
+
+  confirm = await openClean('fix/solera-merged')
+  assert.equal(await confirm.locator('p.text-critical').count(), 0, 'L’erreur d’un autre arbre est oubliée')
+  await confirm.getByRole('button', { name: 'Nettoyer', exact: true }).click()
+  await confirm.waitFor({ state: 'hidden' })
+  await rowOf('fix/solera-merged').waitFor({ state: 'detached' })
   assert.ok(!existsSync(created.path), 'Le dossier est retiré')
   assert.equal(git(repoRoot, 'branch', '--list', 'fix/solera-merged'), '', 'Sa branche est supprimée')
-  assert.notEqual(git(repoRoot, 'branch', '--list', 'chore/old-merged'), '', 'La branche refusée reste')
-  assert.ok(existsSync(docs), 'Un arbre externe reste')
-  await page.getByRole('button', { name: `Nettoyer · ${mergedBranches.length}`, exact: true }).waitFor()
+  assert.ok(existsSync(docs), 'Les autres arbres restent')
   assert.deepEqual(errors, [])
-  console.log('OK : « Nettoyer · N », un dialogue pour les arbres et les branches.')
+  console.log('OK : nettoyer un arbre livré, refusé s’il a bougé, puis fait.')
 
-  // Un arbre habité et non commité, par son menu : le plan dit la perte et la session
-  // archivée. La session de la démo y attend une réponse, ce qui retient l'arbre : le
-  // plan est d'abord rendu sans elle. Puis il reçoit deux sessions de la racine qui y
-  // ont écrit, dont une au travail, qui retient l'arbre à son tour.
-  let busyPlan = false
-  const planRoute = '**/api/projects/*/worktrees/cleanup?*'
-  await page.route(planRoute, async (route) => {
-    const response = await route.fetch()
-    const plan = await response.json()
-    plan.busy = []
-    if (busyPlan) {
-      plan.restarted = [
-        { id: 'root-1', title: 'Plan the release', running: false },
-        { id: 'root-2', title: 'Orchestrate the agents', running: true },
-      ]
-      plan.busy = [{ id: 'root-2', title: 'Orchestrate the agents' }]
-    }
-    await route.fulfill({ response, json: plan })
-  })
-  const offline = lineOf('feat/offline-cache')
-  await offline.getByRole('button', { name: 'Gestes sur feat/offline-cache', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Nettoyer l’arbre', exact: true }).click()
-  await dialog.getByText('Worktrees · 1', { exact: true }).waitFor()
-  await dialog.getByText('feat/offline-cache : du travail non commité serait perdu.', { exact: true }).waitFor()
-  await dialog.getByText(/^Sa session est archivée : /).waitFor()
-  await dialog.getByRole('checkbox', { name: /^Passer en Terminé : #\d+/ }).waitFor()
-  await dialog.getByRole('button', { name: /^Supprimer 1 arbre/ }).waitFor()
-  await dialog.screenshot({ path: join(shots, 'cleanup-dialog-dirty.png') })
-  await dialog.getByRole('button', { name: 'Annuler', exact: true }).click()
-  await dialog.waitFor({ state: 'hidden' })
-
-  busyPlan = true
-  await offline.getByRole('button', { name: 'Gestes sur feat/offline-cache', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Nettoyer l’arbre', exact: true }).click()
-  await dialog.getByText('feat/offline-cache : Orchestrate the agents y travaille, l’arbre reste jusqu’à la fin de son tour.', { exact: true }).waitFor()
-  assert.ok(await dialog.getByRole('button', { name: 'En attente de la session', exact: true }).isDisabled(), 'Une session au travail retient le nettoyage')
-  await dialog.getByRole('button', { name: 'Annuler', exact: true }).click()
-  await dialog.waitFor({ state: 'hidden' })
-  await page.unroute(planRoute)
+  // La page carte dit l'arbre de sa carte dans le panneau Infos ; le lien de la ligne y mène.
+  await page.goto(tab)
+  await offline.getByRole('link', { name: /^#\d+$/ }).click()
+  await page.waitForURL(/\/cartes\/[^/]+\/\d+$/)
+  const infos = page.getByRole('complementary', { name: 'Infos', exact: true })
+  await infos.getByText('feat/offline-cache', { exact: true }).waitFor()
+  await infos.getByText(/^\d+ non commités?( · |$)/).waitFor()
+  await infos.screenshot({ path: join(shots, 'card-infos-branch.png') })
   assert.deepEqual(errors, [])
-  console.log('OK : le plan réel d’un arbre non commité, et l’arbre retenu par une session au travail.')
+  console.log('OK : l’arbre d’une carte sur sa page.')
 
-  // Téléphone : le tableau devient des cartes, rien ne déborde.
+  // Téléphone : l'onglet tient dans la largeur, rien ne déborde.
   const phone = await session({ width: 390, height: 844 }, true)
-  await phone.page.goto(`${base}/p/${project.id}/travail?vue=tableau`)
-  await phone.page.getByRole('region', { name: 'Les arbres et les branches du projet', exact: true }).waitFor()
+  await phone.page.goto(`${base}/cartes/${project.id}?onglet=worktrees`)
+  await phone.page.getByText('feat/offline-cache', { exact: true }).waitFor()
   await delay(600)
+  const overflow = await phone.page.evaluate(() => [...document.querySelectorAll('div[class~="group/row"]')].filter((row) => row.getBoundingClientRect().right > innerWidth + 0.5).length)
+  assert.equal(overflow, 0, 'Une ligne d’arbre déborde au téléphone')
   assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Pas de défilement horizontal au téléphone')
-  await phone.page.screenshot({ path: join(shots, 'travail-tableau-phone.png') })
-  await mkdir(join(lineShots, 'telephone'), { recursive: true })
-  await phone.page.getByRole('region', { name: 'Les arbres et les branches du projet', exact: true }).screenshot({ path: join(lineShots, 'telephone/1-travail-tableau-pleine.png') })
+  await phone.page.screenshot({ path: join(shots, 'worktrees-tab-phone.png') })
   assert.deepEqual(phone.errors, [])
-  console.log('OK : Tableau au téléphone.')
+  console.log('OK : onglet Worktrees au téléphone.')
   console.log(`Captures : ${shots}`)
 } finally {
   await browser?.close()

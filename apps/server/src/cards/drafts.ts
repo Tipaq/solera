@@ -1,14 +1,11 @@
-import { and, eq } from 'drizzle-orm'
-import { cards, writeTransaction, type CardRow, type Db } from '@solera/db'
+import { and, eq, isNull } from 'drizzle-orm'
+import { cards, conversations, writeTransaction, type CardRow, type Db } from '@solera/db'
 import {
   CARD_CLOSED_COLUMNS,
   DRAFT_DESCRIPTION_MAX,
   DRAFT_LINKS_MAX,
-  DRAFT_SUBTASK_MAX,
-  DRAFT_SUBTASKS_MAX,
   DRAFT_TITLE_MAX,
   MAX_DRAFT_CARDS,
-  appendSubtasks,
   cardDraftProblems,
   type CardDraft,
   type CardDraftCard,
@@ -56,7 +53,7 @@ function text(value: unknown, field: string, max: number): string {
 function list<T>(value: unknown, field: string, check: (item: unknown) => item is T, what: string): T[] {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value) || !value.every(check)) throw new Refusal(`Le champ \`${field}\` est une liste ${what}.`)
-  if (value.length > DRAFT_LINKS_MAX && field !== 'subtasks') {
+  if (value.length > DRAFT_LINKS_MAX) {
     throw new Refusal(`Trop d'éléments dans \`${field}\` (${DRAFT_LINKS_MAX} au plus).`)
   }
   return [...new Set(value)]
@@ -99,23 +96,23 @@ export function readAgentDraft(
   }
   if (rawCards.length > MAX_DRAFT_CARDS) {
     throw new Refusal(
-      `Trop de cartes dans un brouillon (${rawCards.length}, ${MAX_DRAFT_CARDS} au plus). Découpe en plusieurs parentes, ou regroupe les petits pas en sous-tâches.`,
+      `Trop de cartes dans un brouillon (${rawCards.length}, ${MAX_DRAFT_CARDS} au plus). Découpe en plusieurs parentes.`,
     )
   }
 
-  if (payload.parent !== undefined && payload.milestone !== undefined) {
-    throw new Refusal('Donne `parent` (une carte existante) ou `milestone` (une parente neuve), pas les deux.')
+  if (payload.parent !== undefined && payload.new_parent !== undefined) {
+    throw new Refusal('Donne `parent` (une carte existante) ou `new_parent` (une parente neuve), pas les deux.')
   }
   let parent: CardDraftParent | null = null
-  if (payload.milestone !== undefined && payload.milestone !== null) {
-    const milestone = (payload.milestone ?? {}) as Record<string, unknown>
-    const title = text(milestone.title, 'milestone.title', DRAFT_TITLE_MAX)
-    if (!title) throw new Refusal('Le champ `milestone.title` est requis : le nom du jalon.')
+  if (payload.new_parent !== undefined && payload.new_parent !== null) {
+    const fresh = (payload.new_parent ?? {}) as Record<string, unknown>
+    const title = text(fresh.title, 'new_parent.title', DRAFT_TITLE_MAX)
+    if (!title) throw new Refusal('Le champ `new_parent.title` est requis : le titre de la carte parente.')
     parent = {
       kind: 'new',
       title,
-      description: text(milestone.description, 'milestone.description', DRAFT_DESCRIPTION_MAX),
-      dueAt: milestone.due === undefined || milestone.due === null || milestone.due === '' ? null : parseDay(milestone.due),
+      description: text(fresh.description, 'new_parent.description', DRAFT_DESCRIPTION_MAX),
+      dueAt: fresh.due === undefined || fresh.due === null || fresh.due === '' ? null : parseDay(fresh.due),
     }
   } else if (payload.parent !== undefined && payload.parent !== null && payload.parent !== 0) {
     if (!Number.isInteger(payload.parent)) throw new Refusal('Le paramètre `parent` est le numéro de la carte parente, sans le `#`.')
@@ -133,14 +130,6 @@ export function readAgentDraft(
     const key = card.key === undefined ? String(index + 1) : text(card.key, `cards[${index}].key`, 40)
     if (!key) throw new Refusal(`La clé de ${position} est vide.`)
 
-    const subtasks = list(card.subtasks, 'subtasks', isString, 'de libellés')
-      .map((label) => label.replace(/\s+/g, ' ').trim())
-      .filter((label) => label !== '')
-    if (subtasks.length > DRAFT_SUBTASKS_MAX) throw new Refusal(`Trop de sous-tâches pour ${position} (${DRAFT_SUBTASKS_MAX} au plus).`)
-    if (subtasks.some((label) => label.length > DRAFT_SUBTASK_MAX)) {
-      throw new Refusal(`Une sous-tâche tient en une ligne (${DRAFT_SUBTASK_MAX} caractères au plus).`)
-    }
-
     const existing = (field: string) =>
       list(card[field], field, isInteger, 'de numéros de carte, sans le `#`').map((number) => ref(cardIn(db, projectId, number)))
 
@@ -148,7 +137,6 @@ export function readAgentDraft(
       key,
       title,
       description: text(card.description, `cards[${index}].description`, DRAFT_DESCRIPTION_MAX),
-      subtasks,
       after: list(card.after, 'after', isString, 'de clés du brouillon'),
       blockedBy: existing('blocked_by'),
       related: existing('related'),
@@ -165,7 +153,7 @@ function openParent(db: Db, projectId: string, number: number): CardRow {
   const card = cardIn(db, projectId, number)
   // Des enfants sous une carte close ne la rouvriraient pas : c'est une personne qui rouvre.
   if (CARD_CLOSED_COLUMNS.includes(card.column)) {
-    throw new Refusal(`Refusé : la carte #${card.number} est close. Choisis une parente ouverte, ou propose un jalon neuf avec \`milestone\`.`)
+    throw new Refusal(`Refusé : la carte #${card.number} est close. Choisis une parente ouverte, ou propose une parente neuve avec \`new_parent\`.`)
   }
   return card
 }
@@ -175,7 +163,7 @@ function parseDay(value: unknown): number {
   const match = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null
   const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null
   if (!date || Number.isNaN(date.getTime()) || date.getDate() !== Number(match![3])) {
-    throw new Refusal('Le champ `milestone.due` est une date au format AAAA-MM-JJ, par exemple 2026-11-15.')
+    throw new Refusal('Le champ `new_parent.due` est une date au format AAAA-MM-JJ, par exemple 2026-11-15.')
   }
   return date.getTime()
 }
@@ -188,7 +176,7 @@ export interface DraftCreation {
 
 /**
  * Crée le brouillon tel que la personne l'a validé, en une transaction : la parente
- * neuve s'il y en a une, les cartes sous elle, leurs sous-tâches, leurs liens « bloque »
+ * neuve s'il y en a une, les cartes sous elle, leurs liens « bloque »
  * et leurs liens « liée à ». Un brouillon à moitié écrit laisserait sur le board des
  * cartes sans leurs dépendances, qu'on lancerait dans le mauvais ordre.
  *
@@ -214,11 +202,6 @@ export function createDraftCards(
       throw badRequest('card_draft_parent_closed', 'The parent card is gone or closed.')
     }
   }
-  for (const card of draft.cards) {
-    if (appendSubtasks(card.description.trim(), card.subtasks).length > DRAFT_DESCRIPTION_MAX) {
-      throw badRequest('card_draft_too_long', 'A card description is too long.')
-    }
-  }
 
   const note = (cardId: string, body: string) =>
     addCardNote(db, { cardId, conversationId, body })
@@ -232,9 +215,15 @@ export function createDraftCards(
         projectId,
         userId,
         { title: draft.parent.title.trim(), description: draft.parent.description.trim(), column: 'todo' },
-        { dueAt: draft.parent.dueAt, milestone: true, conversationId },
+        { dueAt: draft.parent.dueAt, conversationId },
       )
-      note(parent.id, 'Jalon ouvert par le découpage de cette session, validé dans le fil.')
+      note(parent.id, 'Carte ouverte par le découpage validé dans cette session.')
+      // Un découpage parti de rien devient celui de sa parente neuve (#474) : la session se
+      // retrouve parmi les sessions de la carte, et un brouillon suivant y range ses cartes.
+      db.update(conversations)
+        .set({ splitCardId: parent.id })
+        .where(and(eq(conversations.id, conversationId), eq(conversations.purpose, 'split'), isNull(conversations.splitCardId)))
+        .run()
     }
 
     const byKey = new Map<string, CardRow>()
@@ -244,12 +233,12 @@ export function createDraftCards(
         db,
         projectId,
         userId,
-        { title: card.title.trim(), description: appendSubtasks(card.description.trim(), card.subtasks), column: 'todo' },
+        { title: card.title.trim(), description: card.description.trim(), column: 'todo' },
         { parentId: parent?.id ?? null, conversationId },
       )
       byKey.set(card.key, row)
       created.push({ key: card.key, cardId: row.id, number: row.number, title: row.title })
-      note(row.id, 'Carte ouverte par le découpage de cette session, validé dans le fil.')
+      note(row.id, 'Carte ouverte par le découpage validé dans cette session.')
     }
 
     for (const card of draft.cards) {

@@ -5,7 +5,8 @@ import { useCurrentUser } from './session'
 import { storage } from './storage'
 
 const storageKey = (userId: string) => `solera.lastContext:${userId}`
-const contextPattern = /^\/p\/([\w-]+)\/(board|c\/([\w-]+))(?:\?[^#]*)?$/
+/** Un fil d'un projet, la page d'un projet ou celle d'une de ses cartes ; pas ses réglages. */
+const contextPattern = /^\/(?:p\/([\w-]+)\/c\/([\w-]+)|cartes\/([\w-]+)(?:\/\d+)?)(?:\?[^#]*)?$/
 /** Les fils libres, qui n'ont pas de projet dans leur chemin. */
 const freePattern = /^\/c\/([\w-]+)(?:\?[^#]*)?$/
 
@@ -21,9 +22,13 @@ function accessible(path: string, projects: ProjectDto[], conversations: Convers
     )
   }
   const match = contextPattern.exec(path)
-  if (!match || !projects.some((project) => project.id === match[1])) return false
-  return match[2] === 'board' || match[3] === 'new' || conversations.some(
-    (conversation) => conversation.id === match[3] && conversation.projectId === match[1],
+  if (!match) return false
+  const [, threadProject, conversationId, pageProject] = match
+  // Une carte disparue depuis, la page carte le dit elle-même : seul le projet compte.
+  if (pageProject) return projects.some((project) => project.id === pageProject)
+  if (!projects.some((project) => project.id === threadProject)) return false
+  return conversationId === 'new' || conversations.some(
+    (conversation) => conversation.id === conversationId && conversation.projectId === threadProject,
   )
 }
 

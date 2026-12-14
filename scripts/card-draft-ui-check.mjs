@@ -15,12 +15,12 @@ import { writeFakeClaude } from './checks/fake-clis.mjs'
 import { mcp } from './checks/mcp.mjs'
 
 // Le découpage en cartes (#70) de bout en bout, avec les vrais composants et la vraie
-// API, dans une base temporaire : l'entrée du board ouvre le brouillon de conversation
-// en mode « découper », une session de découpage dépose un brouillon par le vrai serveur
-// MCP, le bloc apparaît dans le fil et dans l'Activité de la colonne, on
-// le corrige (renommer, retirer une carte, retirer un lien), et « Créer » pose les cartes
-// sur le board. La session tourne sur le faux CLI Claude : il lui donne son jeton MCP, et
-// le message rendu à la session ne fait que jouer un tour.
+// API, dans une base temporaire : le brouillon de conversation en mode « découper »
+// (`?split=`), une session de découpage qui dépose un brouillon par le vrai serveur MCP, le bloc dans le fil et dans
+// l'Activité de la colonne, sa correction (renommer, retirer une carte, retirer un lien),
+// puis « Créer » : les cartes existent par l'API, et la page carte du jalon
+// (`/cartes/:id/:n`) les montre en étapes, avec la session de découpage parmi ses sessions. La session tourne sur le faux CLI Claude : il
+// lui donne son jeton MCP, et le message rendu à la session ne fait que jouer un tour.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -96,26 +96,17 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
 
-  // Le brouillon en mode « découper » : à la racine, sans arbre. Ses entrées ont quitté la
-  // rangée du board (#160), puis la palette et la fiche d'une carte (#180) : le découpage
-  // passe par « idée : » et la page d'un jalon, l'adresse reste.
+  // Le brouillon en mode « découper » : à la racine, sans arbre. Plus aucun bouton n'y mène
+  // depuis la refonte tout-cartes (#448) ; le découpage passe par « idée : », l'adresse reste.
   await page.goto(`${base}/p/${project.id}/c/new?split=new`)
   await page.getByText('Découper en cartes', { exact: true }).first().waitFor()
   assert.equal(new URL(page.url()).searchParams.get('split'), 'new')
   await page.getByText(/Dicte en vrac/).waitFor()
   await page.screenshot({ animations: 'disabled', path: join(shots, 'split-draft-page.png') })
 
-  // L'affinage d'un jalon (#195) : la page du jalon ouvre ce brouillon sur la carte, son
-  // premier message pré-rempli par `?prompt=` (l'appel du skill, puis le brief).
-  const milestoneCard = db.prepare('SELECT id, number FROM cards WHERE project_id = ? ORDER BY number LIMIT 1').get(project.id)
-  const brief = `/affiner-un-jalon #${milestoneCard.number} --decouper\n\nLe brief du jalon, pré-rempli.`
-  await page.goto(`${base}/p/${project.id}/c/new?split=${milestoneCard.id}&mode=direct&prompt=${encodeURIComponent(brief)}`)
-  // Le composer porte le texte, sans l'envoyer.
-  await page.waitForFunction((text) => [...document.querySelectorAll('textarea')].some((field) => field.value === text), brief)
-
   // La session de découpage, puis son brouillon, déposé par le vrai serveur MCP : depuis
   // #365, une ligne écrite à la main dans `agent_requests` n'est plus traitée.
-  // La conversation écrite à la main : la route la créerait en résolvant les défauts du
+  // La session écrite à la main : la route la créerait en résolvant les défauts du
   // CLI, que le faux ne donne pas. La configuration est celle du protocole, pour que le
   // fil se lise comme un vrai.
   const sessionConfig = execFileSync(
@@ -130,9 +121,9 @@ try {
      VALUES (?, ?, ?, 'Découper : le mode hors ligne', 'claude', ?, 'idle', 'split', ?, ?)`,
   ).run(session, project.id, project.ownerId, sessionConfig, now, now)
   const proposed = await mcp(env, session, 'propose_cards', {
-      milestone: { title: 'Le mode hors ligne', description: 'Ouvrir l’application sans réseau, et rattraper en revenant.' },
+      new_parent: { title: 'Le mode hors ligne', description: 'Ouvrir l’application sans réseau, et rattraper en revenant.' },
       cards: [
-        { key: 'cache', title: 'Mettre les prévisions en cache', description: 'Le service worker garde les sept derniers jours.', subtasks: ['La stratégie de cache', 'La purge'], related: [neighbour.number] },
+        { key: 'cache', title: 'Mettre les prévisions en cache', description: 'Le service worker garde les sept derniers jours.', related: [neighbour.number] },
         { key: 'banner', title: 'Le bandeau hors ligne', after: ['cache'] },
         { key: 'sync', title: 'Rattraper au retour du réseau', after: ['cache'] },
         { key: 'doc', title: 'Une page de doc de trop', after: ['banner'] },
@@ -147,7 +138,7 @@ try {
   // « À décider » a laissé sa place à l'Activité de la colonne (#121). À cette hauteur
   // elle se replie en son en-tête (#234), dont le badge signale l'attente sans un clic ;
   // la demande se lit dans la modale qu'il ouvre.
-  const header = page.getByRole('group', { name: 'Suivi des conversations', exact: true }).getByRole('button', { name: /^Activité/ })
+  const header = page.getByRole('group', { name: 'Suivi des sessions', exact: true }).getByRole('button', { name: /^Activité/ })
   await header.getByText(/^\d+ pour toi$/).waitFor({ state: 'attached' })
   await header.click()
   const overview = page.getByRole('dialog', { name: 'Activité globale', exact: true })
@@ -164,10 +155,10 @@ try {
   assert.equal(await rows.count(), 3)
   await rows.nth(2).getByRole('button', { name: /^Retirer le lien/ }).click()
   await rows.nth(0).getByRole('button', { name: 'Voir la description', exact: true }).click()
-  await block.getByRole('textbox', { name: 'Sous-tâches', exact: true }).waitFor()
+  await block.getByRole('textbox', { name: 'Description', exact: true }).waitFor()
   await block.screenshot({ animations: 'disabled', path: join(shots, 'card-draft-edited.png') })
 
-  await block.getByRole('button', { name: 'Créer le jalon et 3 cartes', exact: true }).click()
+  await block.getByRole('button', { name: 'Créer la carte mère et 3 sous-cartes', exact: true }).click()
   await block.getByText('Créé', { exact: true }).waitFor({ timeout: 10000 })
   // Le bloc montre ce qui a été créé, corrections comprises, et non le brouillon d'origine.
   await block.getByText('Brouillon de 3 cartes').waitFor()
@@ -188,9 +179,18 @@ try {
   const message = db.prepare("SELECT body FROM session_messages WHERE to_conversation_id = ? AND kind = 'cards'").get(session)
   assert.match(message?.body ?? '', /Mettre les prévisions en cache/)
 
+  // La page carte du jalon montre les cartes créées en étapes.
+  await page.goto(`${base}/cartes/${project.id}/${milestone.number}`)
+  await page.getByRole('heading', { level: 1 }).getByText('Le mode hors ligne', { exact: true }).waitFor()
+  for (const title of children) await page.getByText(title, { exact: true }).first().waitFor()
+  // La session de découpage est devenue celle du jalon créé : elle figure parmi ses sessions (#474).
+  await page.getByRole('link', { name: /Découper : le mode hors ligne/ }).waitFor()
+  assert.equal(db.prepare('SELECT split_card_id AS splitCardId FROM conversations WHERE id = ?').get(session).splitCardId, milestone.id)
+  await page.screenshot({ animations: 'disabled', path: join(shots, 'milestone-page.png') })
+
   db.close()
   assert.deepEqual(errors, [])
-  console.log(`Découpage en cartes : entrée du board, brouillon corrigé puis créé. Captures dans ${shots}`)
+  console.log(`Découpage en cartes : brouillon corrigé, créé, et ses étapes sur la page du jalon. Captures dans ${shots}`)
 } finally {
   await browser?.close()
   for (const child of processes) child.kill('SIGTERM')

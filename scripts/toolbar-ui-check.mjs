@@ -16,7 +16,8 @@ import './checks/cleanup.mjs'
  * démonstration de sa story : une seule ligne en 1280 et 390 px, même avec des puces qui
  * débordent ; recherche qui s'élargit ; « Filtrer » qui compte et reste ouvert pendant
  * qu'on coche ; « Effacer tous les filtres » ; « Affichage » et sa mémoire de vue
- * (adresse, puis projet, puis première).
+ * (adresse, puis projet, puis première). La barre est celle de la vue Actions
+ * (`ActionsView`, onglet du projet et Bibliothèque) ; sa story n'en garde que la forme.
  *
  * Les captures vont hors du dépôt (`TOOLBAR_UI_OUTPUT`, par défaut sous ~/.cache), une
  * image par bloc.
@@ -99,9 +100,9 @@ try {
     const displayName = () => display.getAttribute('aria-label')
     const action = toolbar.getByRole('button', { name: 'Carte' })
 
-    // BAR-1 / BAR-3 : une ligne de 48 px, les boutons à la hauteur de `Button size="sm"`.
+    // BAR-1 / BAR-3 : une ligne de 50 px, les boutons à la hauteur de `Button size="sm"`.
     const oneLine = async (when) => {
-      assert.equal((await box(toolbar)).height, 48, `${when} : hauteur de la barre`)
+      assert.equal((await box(toolbar)).height, 50, `${when} : hauteur de la barre`)
       const controls = await Promise.all([search.locator('xpath=..'), filter, display, action].map(box))
       assert.equal(new Set(controls.map((c) => c.center)).size, 1, `${when} : tout sur une ligne ${JSON.stringify(controls)}`)
       assert.equal(new Set(controls.map((c) => c.height)).size, 1, `${when} : hauteurs ${controls.map((c) => c.height)}`)

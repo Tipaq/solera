@@ -104,7 +104,7 @@ test('search_history et read_conversation : mêmes réponses, fil long compris',
   for (const id of ['other', 'archived', 'author', 'foreign', 'long']) indexConversation(h.db, id)
 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-  assert.match((await sameCall(author, 'search_history', { query: 'jetons' })).text, /^1 conversation\(s\) pour « jetons »/)
+  assert.match((await sameCall(author, 'search_history', { query: 'jetons' })).text, /^1 session\(s\) pour « jetons »/)
   await sameCall(author, 'search_history', { query: 'jetons "argon2' })
   await sameCall(author, 'search_history', { query: 'message', limit: 0 })
   await sameCall(author, 'search_history', { query: 'message', limit: 2.5 })
@@ -176,9 +176,9 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
 test('list_cards et read_card : mêmes réponses, liens et notes compris', async (t) => {
   const h = await harness(t)
   const day = 86_400_000
-  card(h, 2, { milestone: true, title: 'Le jalon', dueAt: Date.now() - 2 * day, column: 'in_progress' })
+  card(h, 2, { title: 'Le jalon', dueAt: Date.now() - 2 * day, column: 'in_progress' })
   card(h, 1, { column: 'in_progress', description: 'Le travail, en détail.\n\n'.repeat(20), parentId: 'card-2', dueAt: Date.now() + 3 * day })
-  card(h, 3, { acceptedAt: null, milestone: true })
+  card(h, 3, { acceptedAt: null })
   card(h, 4, { toClarifySince: Date.now() - 90 * MINUTE })
   card(h, 5, { column: 'done', description: '' })
   card(h, 6, { column: 'abandoned' })
@@ -208,7 +208,7 @@ test('list_cards et read_card : mêmes réponses, liens et notes compris', async
   }).run()
 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-  assert.match((await sameCall(author, 'list_cards', {})).text, /#1 \[en cours\] Carte 1, échéance .*, enfant de #2 « Le jalon », 3 session\(s\) <- celle de cette conversation/)
+  assert.match((await sameCall(author, 'list_cards', {})).text, /#1 \[en cours\] Carte 1, échéance .*, enfant de #2 « Le jalon », 3 session\(s\) <- celle de cette session/)
   await sameCall(author, 'list_cards', { column: 'todo' })
   await sameCall(author, 'list_cards', { column: 'review' })
   await sameCall(author, 'list_cards', { column: 'nulle-part' })

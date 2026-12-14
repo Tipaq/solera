@@ -170,20 +170,6 @@ export function usePanelWorktree(): PanelWorktree | null {
 }
 
 /**
- * Ouvre l'onglet Git du panneau sur un arbre sans session, ou sur le dossier du projet
- * (`null`) : le geste « Diff » de la racine.
- */
-export function openGitPanel(target: PanelWorktree | null): void {
-  tab = 'git'
-  subAgentId = null
-  checkpointKey = null
-  setPanelOpen(true)
-  // Après l'ouverture, qui oublie l'arbre d'un panneau ouvert sans geste.
-  worktree = target
-  for (const listener of listeners) listener()
-}
-
-/**
  * Désigne le contexte auquel appartient le panneau — l'adresse ouverte au centre.
  *
  * Appelé par la coque à chaque navigation. Le panneau sert une conversation, un board

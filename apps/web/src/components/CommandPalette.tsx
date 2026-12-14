@@ -4,6 +4,7 @@ import {
   CalendarPlus,
   ExternalLink,
   File,
+  FileSearch,
   FolderOpen,
   MessageSquare,
   MessagesSquare,
@@ -21,22 +22,32 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { SEARCH_MIN_QUERY, type ConversationDto, type FuzzyField, type ProjectActionDto } from '@solera/protocol'
+import {
+  SEARCH_MIN_QUERY,
+  type ContentMatchDto,
+  type ConversationDto,
+  type FuzzyField,
+  type PaletteContentGroupDto,
+  type PaletteContentScope,
+  type ProjectActionDto,
+} from '@solera/protocol'
+import { newActionParam } from '../lib/action-panel'
 import { actionView, describeActionState, useActions, useRunAction } from '../lib/actions'
 import { cardHref } from '../lib/card-refs'
 import { useCardSearch } from '../lib/cards'
-import { conversationPath } from '../lib/conversation-route'
+import { conversationPath, useOpenConversationId } from '../lib/conversation-route'
 import { useAllConversations } from '../lib/conversations'
-import { newSessionHref } from '../lib/hrefs'
+import { librarySessionsHref, newSessionHref, projectPageHref } from '../lib/hrefs'
+import { revealLine } from '../lib/editor-reveal'
+import { isMarkdownPath, setMarkdownView } from '../lib/markdown-view'
 import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
 import { useInstance } from '../lib/instance'
-import { newActionHref, projectActionsHref } from '../lib/portfolio-actions'
+import { NEW_PARAM } from '../lib/place'
 import { useProjects } from '../lib/projects'
 import { describeTransport, useMcpServers } from '../lib/mcp'
-import { fileFields, rankByFields, usePaletteCatalog, usePaletteFiles } from '../lib/palette'
+import { contentScopes, fileFields, rankByFields, usePaletteCatalog, usePaletteContent, usePaletteFiles } from '../lib/palette'
 import { splitExcerpt, useMessageSearch } from '../lib/search'
 import { useSchedules } from '../lib/schedules'
-import { sessionsHref } from '../lib/sessions-view'
 import { useCurrentUser } from '../lib/session'
 import { openSettings } from '../lib/settings-dialog'
 import { openTab } from '../lib/editor-tabs'
@@ -66,8 +77,12 @@ import { splitPath } from '../lib/paths'
  * C'est aussi le filet du réglage *Affichage* : un lieu décroché de la colonne reste
  * ici, et c'est ce qui autorise à le décrocher.
  *
- * Quatre préfixes vont droit à une famille, et le pied les rappelle — un raccourci
+ * Cinq préfixes vont droit à une famille, et le pied les rappelle — un raccourci
  * qu'on ne lit nulle part n'existe pas.
+ *
+ * Le contenu des fichiers s'y cherche aussi (#462), depuis que le panneau n'a plus
+ * d'onglet Recherche. Son périmètre suit la page : le dossier de la session ouverte, le
+ * projet sous les yeux, ou tous les projets ; une pastille l'affiche et l'élargit.
  */
 
 /** Les notes du vault n'existent pas encore (carte #15) : la famille est prévue, vide. */
@@ -84,6 +99,7 @@ type FamilyId =
   | 'settings'
   | 'commands'
   | 'files'
+  | 'content'
   | 'skills'
   | 'mcp'
 
@@ -92,6 +108,7 @@ const PREFIXES: { char: string; family: FamilyId; labelKey: MessageKey }[] = [
   { char: '#', family: 'cards', labelKey: 'palette.prefix.cards' },
   { char: '@', family: 'projects', labelKey: 'palette.prefix.projects' },
   { char: '/', family: 'files', labelKey: 'palette.prefix.files' },
+  { char: '?', family: 'content', labelKey: 'palette.prefix.content' },
 ]
 
 /** Au-delà, une famille repousse les suivantes sous la ligne de flottaison. */
@@ -116,6 +133,8 @@ interface Group {
   items: Item[]
   /** Nombre trouvé avant le repli, pour écrire « 4 de plus ». */
   total: number
+  /** Une remarque sous les lignes : une recherche arrêtée avant la fin. */
+  note?: string
 }
 
 export function CommandPalette({
@@ -135,6 +154,12 @@ export function CommandPalette({
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [expanded, setExpanded] = useState<FamilyId | null>(null)
+  /**
+   * Le périmètre choisi à la pastille, `null` pour celui que donne la page. Gardé par
+   * sa valeur et non par son rang : la liste des périmètres change quand la session
+   * finit de charger, et la pastille ne doit pas changer de libellé sans clic.
+   */
+  const [chosenScope, setChosenScope] = useState<PaletteContentScope | null>(null)
   const list = useRef<HTMLDivElement>(null)
 
   const prefix = PREFIXES.find((entry) => query.startsWith(entry.char)) ?? null
@@ -145,18 +170,34 @@ export function CommandPalette({
    * Le projet et la conversation sous les yeux, qui donnent leur destination aux
    * gestes et leur portée aux fichiers. Lus dans l'adresse plutôt que remontés par la
    * coque : la palette s'ouvre depuis n'importe quelle vue, et l'adresse est ce que
-   * toutes ont en commun.
+   * toutes ont en commun. `/cartes/:id` est la page du projet, `/cartes/:id/:n` celle
+   * d'une carte ; `/p/:id/…` ne porte plus que les sessions et d'anciennes vues.
    */
-  const route = /^\/p\/([^/]+)(?:\/(c\/([^/]+)|board|travail|actions))?/.exec(pathname)
-  const projectId = route?.[1] ?? null
-  const conversationId = route?.[3] && route[3] !== 'new' ? route[3] : null
+  const conversationId = useOpenConversationId() ?? null
+  const conversation = conversationId ? conversations?.find((entry) => entry.id === conversationId) : undefined
+  const place = /^\/(cartes|p)\/([^/]+)(?:\/([^/]+))?/.exec(pathname)
+  const projectId = place?.[2] ?? conversation?.projectId ?? null
+  const onProjectPage = place?.[1] === 'cartes' && place[3] === undefined
   /**
-   * Les vues qui montent le panneau, où un fichier s'ouvre sans quitter la page : la
-   * conversation, Travail et Actions. Le brouillon et le Tableau n'en ont pas, et un
-   * panneau « ouvert » qu'une vue ne monte pas resterait sans bouton pour le refermer.
+   * Les vues qui montent le panneau du projet, où un fichier s'ouvre sans quitter la
+   * page : la page du projet, et Travail et Actions tant qu'ils existent. Une session a
+   * le sien. La page d'une carte et le brouillon n'en ont pas, et un panneau « ouvert »
+   * qu'une vue ne monte pas resterait sans bouton pour le refermer.
    */
-  const onPanelView = route?.[2] === 'travail' || route?.[2] === 'actions'
+  const onPanelView = onProjectPage || (place?.[1] === 'p' && (place[3] === 'travail' || place[3] === 'actions'))
   const panelHere = conversationId !== null || onPanelView
+
+  const contentContext = useMemo(
+    () => ({
+      conversationId,
+      projectId,
+      inWorktree: Boolean(conversation?.worktreeId),
+      worktreeGone: conversation?.worktreeGone ?? false,
+    }),
+    [conversation?.worktreeGone, conversation?.worktreeId, conversationId, projectId],
+  )
+  const scopes = contentScopes(contentContext)
+  const scope = chosenScope && scopes.includes(chosenScope) ? chosenScope : (scopes[0] ?? 'all')
 
   // Un fichier se cherche dès la première lettre derrière `/` : le préfixe dit déjà ce
   // qu'on veut, et un nom de fichier se tape court.
@@ -167,6 +208,9 @@ export function CommandPalette({
     open && (!prefix || prefix.family === 'files') ? fileTerm : '',
     conversationId,
   )
+  // Le contenu se cherche derrière `?`, ou avec le reste dès que la saisie suffit.
+  const contentTerm = prefix?.family === 'content' || (!prefix && searching) ? term : ''
+  const { data: content, error: contentError, isFetching: contentFetching } = usePaletteContent(open ? contentTerm : '', scope, contentContext)
   const { data: catalog } = usePaletteCatalog(open)
   const { data: mcp } = useMcpServers()
   const { data: projectActions } = useActions()
@@ -181,6 +225,7 @@ export function CommandPalette({
       setQuery('')
       setActive(0)
       setExpanded(null)
+      setChosenScope(null)
     }
   }, [open])
 
@@ -197,6 +242,12 @@ export function CommandPalette({
     () => new Map((projects ?? []).map((project) => [project.id, project.name])),
     [projects],
   )
+  const scopeLabel =
+    scope === 'session'
+      ? t('palette.scope.session')
+      : scope === 'project'
+        ? t('palette.scope.project', { name: (projectId ? projectNames.get(projectId) : undefined) ?? '' })
+        : t('palette.scope.all')
 
   const { data: instance } = useInstance()
   const sections = useMemo(
@@ -238,7 +289,7 @@ export function CommandPalette({
         key: 'cmd-all-sessions',
         icon: <MessagesSquare size={14} />,
         label: t('palette.sessions.all'),
-        run: () => go(sessionsHref()),
+        run: () => go(librarySessionsHref()),
       },
     ]
 
@@ -248,7 +299,7 @@ export function CommandPalette({
         key: 'cmd-project-sessions',
         icon: <MessagesSquare size={14} />,
         label: t('palette.sessions.project', { name: projectName }),
-        run: () => go(sessionsHref({ project: projectId })),
+        run: () => go(projectPageHref(projectId, 'sessions')),
       })
     }
     // Une tâche se planifie dans un projet : sans projet sous les yeux, le geste n'a
@@ -259,16 +310,18 @@ export function CommandPalette({
         icon: <CalendarPlus size={14} />,
         label: t('palette.action.schedule'),
         // L'onglet Actions s'ouvre sur le choix de ce qu'on planifie.
-        run: () => go(newActionHref(projectId, 'schedule')),
-      })
-      entries.push({
-        key: 'cmd-board',
-        icon: <SquareKanban size={14} />,
-        label: t('palette.action.board'),
-        run: () => go(`/p/${projectId}/board`),
+        run: () => go(projectPageHref(projectId, 'actions', { [NEW_PARAM]: newActionParam('schedule') })),
       })
     }
-    // Le panneau de Travail et d'Actions n'a pas de bouton : on l'appelle d'ici, comme
+    if (projectId && !onProjectPage) {
+      entries.push({
+        key: 'cmd-project-page',
+        icon: <SquareKanban size={14} />,
+        label: t('palette.action.projectPage'),
+        run: () => go(projectPageHref(projectId)),
+      })
+    }
+    // Le panneau de la page du projet n'a pas de bouton : on l'appelle d'ici, comme
     // le ferait un fichier ouvert.
     if (onPanelView) {
       entries.push({
@@ -293,25 +346,25 @@ export function CommandPalette({
     })
 
     return entries
-  }, [close, go, onPanelView, projectId, projectNames, t])
+  }, [close, go, onPanelView, onProjectPage, projectId, projectNames, t])
 
   /**
-   * Rejoindre Travail d'un projet, panneau ouvert sur `tab`. L'arrivée rend au panneau
+   * Rejoindre la page d'un projet, panneau ouvert sur `tab`. L'arrivée rend au panneau
    * l'état de sa nouvelle page : c'est celui-là qu'on écrit.
    */
   const goToPanelOf = useCallback(
     (target: string, tab: PanelTab) => {
-      const travailPath = `/p/${target}/travail`
-      openPanelOnArrival(travailPath, tab)
-      navigate(travailPath)
+      const path = projectPageHref(target)
+      openPanelOnArrival(path, tab)
+      navigate(path)
     },
     [navigate],
   )
 
   /**
    * Ouvrir un fichier dans le panneau de son projet. Celui d'un autre projet, ou vu
-   * depuis une page sans panneau, fait d'abord aller à Travail de ce projet : c'est la
-   * vue de projet qui monte le panneau sans qu'il faille choisir une conversation.
+   * depuis une page sans panneau, fait d'abord aller à la page de ce projet : c'est elle
+   * qui monte le panneau sans qu'il faille choisir une session.
    */
   const openFile = useCallback(
     (fileProject: string, path: string) => {
@@ -326,6 +379,37 @@ export function CommandPalette({
       goToPanelOf(fileProject, 'files')
     },
     [close, conversationId, goToPanelOf, panelHere, projectId],
+  )
+
+  /**
+   * Ouvrir un fichier trouvé par son contenu, à la ligne. Le dossier d'une session
+   * s'ouvre dans son panneau, la racine d'un projet dans celui de sa page : le même
+   * chemin relatif y désigne deux fichiers différents quand la session est en worktree.
+   */
+  const openContent = useCallback(
+    (target: Pick<PaletteContentGroupDto, 'projectId' | 'conversationId'>, path: string, line: number) => {
+      close()
+      const panelScope = target.conversationId ?? (target.projectId ? projectScope(target.projectId) : null)
+      if (!panelScope) return
+      openTab(panelScope, path)
+      revealLine(panelScope, path, line)
+      // Une ligne ne se montre que dans la source : le rendu d'un markdown n'en a pas.
+      if (isMarkdownPath(path)) setMarkdownView('source')
+      const here = target.conversationId
+        ? target.conversationId === conversationId
+        : target.projectId === projectId && onPanelView
+      if (here) {
+        setPanelTab('files')
+        setPanelOpen(true)
+      } else if (target.conversationId) {
+        const path = conversationPath({ id: target.conversationId, projectId: target.projectId })
+        openPanelOnArrival(path, 'files')
+        navigate(path)
+      } else if (target.projectId) {
+        goToPanelOf(target.projectId, 'files')
+      }
+    },
+    [close, conversationId, goToPanelOf, navigate, onPanelView, projectId],
   )
 
   /**
@@ -383,7 +467,7 @@ export function CommandPalette({
                 key: 'c-all-results',
                 icon: <MessagesSquare size={14} />,
                 label: t(`palette.sessions.results.${pluralOf(group.total)}`, { count: group.total }),
-                run: () => go(sessionsHref({ search: term })),
+                run: () => go(librarySessionsHref(term)),
               },
             ],
           }
@@ -447,7 +531,7 @@ export function CommandPalette({
         icon: <FolderOpen size={14} />,
         label: project.name,
         meta: project.git?.branch,
-        run: () => go(`/p/${project.id}`),
+        run: () => go(projectPageHref(project.id)),
       }))
 
     /**
@@ -477,6 +561,39 @@ export function CommandPalette({
       })
     }
 
+    /**
+     * Les lignes trouvées dans le contenu, dans l'ordre du serveur : le dossier le plus
+     * proche d'abord. Une ligne par passage, son fichier et son numéro en titre.
+     */
+    const contentItems = (): Item[] =>
+      (content?.groups ?? []).flatMap((group) => {
+        const where = group.conversationId
+          ? t('palette.scope.session')
+          : group.projectId
+            ? projectNames.get(group.projectId)
+            : undefined
+        return group.files.flatMap((file) => {
+          const { dir, name } = splitPath(file.path)
+          return file.matches.map((match) => ({
+            key: `fc-${group.conversationId ?? group.projectId}-${file.path}-${match.line}`,
+            icon: <FileSearch size={14} />,
+            label: `${name}:${match.line}`,
+            meta: [where, dir].filter(Boolean).join(' · '),
+            excerpt: <MatchLine match={match} />,
+            run: () => openContent(group, file.path, match.line),
+          }))
+        })
+      })
+    // Une erreur du serveur se dit comme telle : « aucun résultat » mentirait.
+    const contentGroup = (items: Item[]): Group => ({
+      ...limit('content', items),
+      note: contentError
+        ? t('palette.content.error', { message: contentError.message })
+        : content?.truncated
+          ? t('palette.content.truncated')
+          : undefined,
+    })
+
     // Un préfixe ne veut qu'une famille, et toute la famille : le repli à trois lignes
     // n'a de sens que quand plusieurs familles se partagent la hauteur.
     if (prefix) {
@@ -487,6 +604,10 @@ export function CommandPalette({
           ? rankByFields(projectItems(), term, (item) => [{ text: item.label, weight: 1 }])
           : projectItems(),
         files: fileItems(),
+      }
+      if (prefix.family === 'content') {
+        const items = contentItems()
+        return [{ ...contentGroup(items), items, total: items.length }]
       }
       const items = only[prefix.family] ?? []
       return [{ id: prefix.family, label: t(GROUP_LABELS[prefix.family]), items, total: items.length }]
@@ -585,7 +706,7 @@ export function CommandPalette({
       label: task.name,
       // Une tâche sans projet ne se lit que sur la page Planifiées, qui les porte toutes.
       meta: task.projectId ? projectNames.get(task.projectId) : t('destination.none'),
-      run: () => go(task.projectId ? projectActionsHref(task.projectId) : '/schedules'),
+      run: () => go(task.projectId ? projectPageHref(task.projectId, 'actions') : '/bibliotheque/actions'),
     }))
 
     // Un skill global n'a pas de projet ; celui d'un projet qu'on ne voit plus (archivé
@@ -671,17 +792,20 @@ export function CommandPalette({
         ),
       ),
       limit('files', fileItems()),
+      contentGroup(contentItems()),
       limit('skills', skillItems),
       limit('mcp', mcpItems),
       limit('schedules', scheduleItems),
       limit('settings', settingsItems),
       limit('commands', byScore(commands, (item) => item.label)),
-    ].filter((group) => group.items.length > 0)
+    ].filter((group) => group.items.length > 0 || group.note !== undefined)
   }, [
     cards,
     catalog,
     close,
     commands,
+    content,
+    contentError,
     conversations,
     expanded,
     files,
@@ -689,6 +813,7 @@ export function CommandPalette({
     groupName,
     mcp,
     messages,
+    openContent,
     openFile,
     prefix,
     projectId,
@@ -759,8 +884,24 @@ export function CommandPalette({
         className="pt-safe"
         trailing={
           <>
-            {(searching && isFetching) || (fileTerm && filesFetching) ? (
+            {(searching && isFetching) || (fileTerm && filesFetching) || (contentTerm && contentFetching) ? (
               <Spinner size={16} tone="faint" />
+            ) : null}
+
+            {/* Le périmètre du contenu, qui s'élargit d'un clic et revient au plus
+                étroit après le plus large. Visible dès que le contenu se cherche : c'est
+                quand rien n'est trouvé qu'on a besoin de l'élargir. */}
+            {contentTerm ? (
+              <button
+                type="button"
+                aria-label={t('palette.scope.label', { scope: scopeLabel })}
+                title={t('palette.scope.label', { scope: scopeLabel })}
+                disabled={scopes.length < 2}
+                onClick={() => setChosenScope(scopes[(scopes.indexOf(scope) + 1) % scopes.length] ?? null)}
+                className="max-w-40 shrink-0 truncate rounded-full border border-line px-2 py-0.5 text-meta text-ink-soft enabled:hover:border-line-strong enabled:hover:text-ink"
+              >
+                {scopeLabel}
+              </button>
             ) : null}
 
             {/* Au doigt la palette occupe tout l'écran : il n'y a ni touche Échap ni
@@ -802,19 +943,22 @@ export function CommandPalette({
                 />
               )
             })}
+            {group.note ? <p className="px-2.5 pt-0.5 pb-1 text-meta text-ink-faint">{group.note}</p> : null}
           </div>
         ))}
 
-        {items.length === 0 ? (
+        {items.length === 0 && !groups.some((group) => group.note) ? (
           <EmptyLine className="justify-center px-2.5 py-6">
-            {term.length > 0 && !searching && prefix?.family !== 'files'
+            {term.length > 0 && !searching && prefix?.family === 'content'
+              ? t(`palette.content.moreChars.${pluralOf(SEARCH_MIN_QUERY - term.length)}`, { count: SEARCH_MIN_QUERY - term.length })
+              : term.length > 0 && !searching && prefix?.family !== 'files'
                 ? t(`search.empty.moreChars.${pluralOf(SEARCH_MIN_QUERY - term.length)}`, { count: SEARCH_MIN_QUERY - term.length })
                 : t('search.empty.none')}
           </EmptyLine>
         ) : null}
       </div>
 
-      {/* Un raccourci qu'on ne lit nulle part n'existe pas : les quatre préfixes
+      {/* Un raccourci qu'on ne lit nulle part n'existe pas : les cinq préfixes
           sont rappelés là où l'œil revient après avoir lu les résultats. */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 pb-safe">
         {PREFIXES.map((entry) => (
@@ -858,6 +1002,7 @@ const GROUP_LABELS: Record<FamilyId, MessageKey> = {
   settings: 'palette.group.settings',
   commands: 'palette.group.commands',
   files: 'palette.group.files',
+  content: 'palette.group.content',
   skills: 'palette.group.skills',
   mcp: 'palette.group.mcp',
 }
@@ -897,5 +1042,36 @@ function Row({
         ) : null}
       </span>
     </button>
+  )
+}
+
+/**
+ * La ligne trouvée, ses passages surlignés comme ceux d'un message. Une ligne rognée par
+ * le serveur commence par une ellipse, pour qu'on voie qu'il en manque le début.
+ */
+function MatchLine({ match }: { match: ContentMatchDto }) {
+  const parts: { text: string; hit: boolean }[] = []
+  let at = 0
+  for (const [from, to] of match.ranges) {
+    if (from > at) parts.push({ text: match.text.slice(at, from), hit: false })
+    parts.push({ text: match.text.slice(from, to), hit: true })
+    at = to
+  }
+  if (at < match.text.length) parts.push({ text: match.text.slice(at), hit: false })
+  // L'indentation ne dit rien dans une ligne de résultat, et repousse le passage hors de vue.
+  if (parts[0] && !parts[0].hit) parts[0] = { ...parts[0], text: parts[0].text.trimStart() }
+  return (
+    <span className="font-mono">
+      {match.trimmedStart ? '…' : null}
+      {parts.map((part, index) =>
+        part.hit ? (
+          <mark key={index} className="rounded bg-accent/25 px-0.5 font-medium text-ink">
+            {part.text}
+          </mark>
+        ) : (
+          <span key={index}>{part.text}</span>
+        ),
+      )}
+    </span>
   )
 }

@@ -8,7 +8,7 @@ import {
   LayoutGrid,
   ListTree,
   MessagesSquare,
-  Milestone,
+  Network,
   NotebookPen,
   PanelRight,
   ScrollText,
@@ -69,7 +69,7 @@ export function WorkStep({ nav }: StepProps) {
         <Idea icon={<SquareKanban size={16} />} title={t('onboarding.work.board')}>
           {t('onboarding.work.board.body')}
         </Idea>
-        <Idea icon={<Milestone size={16} />} title={t('onboarding.work.milestones')}>
+        <Idea icon={<Network size={16} />} title={t('onboarding.work.milestones')}>
           {t('onboarding.work.milestones.body')}
         </Idea>
         <Idea icon={<Columns3 size={16} />} title={t('onboarding.work.cards')}>

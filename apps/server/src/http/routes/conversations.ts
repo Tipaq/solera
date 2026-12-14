@@ -70,8 +70,8 @@ import {
   assertCardAccepted,
   assertCardInProject,
   CONVERSATION_LINKS,
-  milestoneCards,
-  MILESTONE_OF_CONVERSATION,
+  parentCards,
+  PARENT_CARD_OF_CONVERSATION,
   NO_LINKS,
   readConversationLinks,
   type ConversationLinks,
@@ -127,7 +127,7 @@ export function conversationToDto(
     worktreeId: row.worktreeId,
     worktreeGone,
     card: links.card,
-    milestone: links.milestone,
+    parentCard: links.parentCard,
     userId: row.userId,
     title: row.title,
     titleSetByUser: row.titleSetByUser,
@@ -259,7 +259,7 @@ export function registerConversationRoutes(
       })
       .from(conversations)
       .leftJoin(cards, eq(cards.id, conversations.cardId))
-      .leftJoin(milestoneCards, MILESTONE_OF_CONVERSATION)
+      .leftJoin(parentCards, PARENT_CARD_OF_CONVERSATION)
       .leftJoin(worktrees, eq(worktrees.id, conversations.worktreeId))
       .leftJoin(projects, eq(projects.id, conversations.projectId))
       .leftJoin(
@@ -281,7 +281,7 @@ export function registerConversationRoutes(
         row.conversation,
         user.id,
         row.lastReadSeq ?? 0,
-        { card: row.card, milestone: row.milestone },
+        { card: row.card, parentCard: row.parentCard },
         // Sans constat sur le disque : la liste ne fait pas un `stat` par fil. L'ouverture
         // du fil, l'envoi et la réconciliation des worktrees posent `removedAt`.
         row.worktreeRemovedAt !== null,
@@ -305,7 +305,7 @@ export function registerConversationRoutes(
       })
       .from(conversations)
       .leftJoin(cards, eq(cards.id, conversations.cardId))
-      .leftJoin(milestoneCards, MILESTONE_OF_CONVERSATION)
+      .leftJoin(parentCards, PARENT_CARD_OF_CONVERSATION)
       .leftJoin(worktrees, eq(worktrees.id, conversations.worktreeId))
       .leftJoin(
         conversationReads,
@@ -327,7 +327,7 @@ export function registerConversationRoutes(
         row.conversation,
         user.id,
         row.lastReadSeq ?? 0,
-        { card: row.card, milestone: row.milestone },
+        { card: row.card, parentCard: row.parentCard },
         // Sans constat sur le disque : la liste ne fait pas un `stat` par fil. L'ouverture
         // du fil, l'envoi et la réconciliation des worktrees posent `removedAt`.
         row.worktreeRemovedAt !== null,
@@ -429,9 +429,6 @@ export function registerConversationRoutes(
       if (body.purpose !== 'split') throw badRequest('split_card_without_purpose', 'splitCardId only goes with purpose "split".')
       assertCardInProject(ctx, body.splitCardId, id)
     }
-    if (body.splitMode && body.purpose !== 'split') {
-      throw badRequest('split_mode_without_purpose', 'splitMode only goes with purpose "split".')
-    }
 
     // Les `CLI_DEFAULT` sont remplacés par ce que le CLI annonce, avant d'écrire en
     // base : la conversation garde ensuite une configuration explicite et stable.
@@ -447,7 +444,6 @@ export function registerConversationRoutes(
       cardId: body.cardId,
       purpose: body.purpose,
       splitCardId: body.splitCardId,
-      splitMode: body.splitMode,
       title: body.title,
       environment: body.environment,
       origin: null,
@@ -661,7 +657,6 @@ export function registerConversationRoutes(
       cardId: source.cardId,
       purpose: source.purpose,
       splitCardId: source.splitCardId,
-      splitMode: source.splitMode,
       title: body.title ?? source.title,
       // Le même monde que l'original : la suite poursuit le même travail.
       environment: environmentOf(source),

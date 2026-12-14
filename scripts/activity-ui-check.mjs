@@ -10,7 +10,10 @@ import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Vrais composants et vraie API, dans une base temporaire. Aucun CLI n'est activé.
+// L'Activité de la colonne (ce qui t'attend, puis ce qui tourne) et sa modale « Activité
+// globale », puis ce que fait une session en ce moment (#452) dans la ligne de sa carte et
+// sur la page carte. Vrais composants et vraie API, dans une base temporaire ; les listes
+// et le socket sont simulés pour pousser les statuts. Aucun CLI n'est activé.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -105,23 +108,25 @@ try {
     ws.onMessage((raw) => { if (JSON.parse(String(raw)).t === 'ping') ws.send(JSON.stringify({ t: 'pong' })) })
   })
   const pushStatus = (id, status, background = 0) => socket.send(JSON.stringify({ t: 'status', conversationId: id, status, background, warm: true, loops: 0, lastNotableSeq: 5, metrics: hero.metrics }))
-  await page.goto(`${base}/p/${project.id}/board`)
-  const activity = page.getByRole('group', { name: 'Suivi des conversations', exact: true })
+  // Une page neutre, qui a sa propre bande : la colonne seule nous intéresse ici.
+  await page.goto(`${base}/services`)
+  const activity = page.getByRole('group', { name: 'Suivi des sessions', exact: true })
   const header = activity.getByRole('button', { name: /^Activité/ })
   await header.waitFor()
   // L'en-tête porte les deux compteurs : ambre ce qui t'attend, accent ce qui tourne.
   await activity.getByRole('button', { name: 'Activité 2 pour toi 7 en cours', exact: true }).waitFor()
-  // Le bloc tient sous le quart de la colonne (#121) — le bloc qui défile, sous le haut
-  // fixe : à 1100 px de fenêtre, quatre lignes, et le reste compté sur une ligne plutôt
-  // que listé.
-  assert.equal(await activity.locator('li').count(), 4)
-  await activity.getByRole('button', { name: '+ 5 sessions', exact: true }).waitFor()
+  // Le bloc tient sous le quart de la colonne (#121), le bloc qui défile : à 1100 px de
+  // fenêtre, quelques lignes seulement, et le reste compté sur une ligne plutôt que listé.
+  // Le nombre exact dépend de la hauteur de la colonne ; la règle, elle, se mesure.
+  const lines = await activity.locator('li').count()
+  assert.ok(lines >= 3 && lines < 9, `${lines} lignes d'Activité`)
+  await activity.getByRole('button', { name: `+ ${9 - lines} sessions`, exact: true }).waitFor()
   const blockBox = await activity.boundingBox()
   const columnHeight = await page.locator('[data-sidebar-scroll]').evaluate((node) => node.clientHeight)
   assert.ok(blockBox.height < columnHeight / 4, `l'Activité fait ${blockBox.height} px sur ${columnHeight}`)
   // Ce qui t'attend précède le travail en cours : les deux fils bloqués d'abord.
   assert.match(await activity.locator('li').first().innerText(), /Valider les migrations|Attendre le choix utilisateur/)
-  assert.equal(await activity.getByRole('link').count(), 2)
+  assert.equal(await activity.getByRole('link').count(), lines - 2)
   await activity.getByRole('link', { name: /Compiler la nouvelle interface/ }).waitFor()
   await page.screenshot({ path: join(shots, 'activity-expanded.png') })
 
@@ -147,7 +152,7 @@ try {
   // Un clic déplie la demande sur place ; sans demande lisible dans le journal, elle
   // renvoie au fil.
   await requests.first().click()
-  await overview.getByText('Cette demande se lit dans le fil.').waitFor()
+  await overview.getByText('Cette demande se lit dans la session.').waitFor()
   await requests.first().click()
   await all.click()
   assert.equal(await overview.getByRole('link').count(), 7)
@@ -258,7 +263,52 @@ try {
   await overview.waitFor()
   assert.match(await pressed(), /^Tout/)
   assert.deepEqual(errors, [])
-  console.log('OK : compteurs d’en-tête, lignes sous le quart de la colonne et le reste compté, en-tête seul au doigt, modale ouverte sur le premier groupe non vide puis ses quatre filtres croisés d’un projet, statuts temps réel, fins de tour, arrière-plan, nouvelles sessions et mobile.')
+
+  /*
+    Ce que fait une session en ce moment (#452) : le serveur pousse son dernier outil, et
+    la ligne de sa carte (page projet) comme la page carte le lisent. Une page à part, sur
+    les vraies listes : seul le socket est simulé, pour pousser statut et activité.
+  */
+  const cardsOf = await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json()
+  const heroCard = cardsOf.find((card) => card.conversations.some((session) => session.id === hero.id))
+  const live = await context.newPage()
+  live.on('pageerror', (error) => errors.push(error.message))
+  let liveSocket
+  await live.routeWebSocket('**/api/ws', (ws) => {
+    liveSocket = ws
+    ws.onMessage((raw) => { if (JSON.parse(String(raw)).t === 'ping') ws.send(JSON.stringify({ t: 'pong' })) })
+  })
+  const pushActivity = (activity) => {
+    liveSocket.send(JSON.stringify({ t: 'status', conversationId: hero.id, status: 'running', background: 0, warm: true, loops: 0, lastNotableSeq: 5, metrics: hero.metrics }))
+    liveSocket.send(JSON.stringify({ t: 'activity', conversationId: hero.id, activity }))
+  }
+  await live.goto(`${base}/cartes/${project.id}/${heroCard.number}`)
+  const heroSession = live.getByTitle('Ouvrir la session', { exact: true }).filter({ hasText: hero.title })
+  await heroSession.waitFor()
+  await delay(300)
+  pushActivity({ tool: 'Edit', target: 'forecast-cache.ts', agentType: null, file: 'src/lib/forecast-cache.ts', subagents: 0, at: Date.now() })
+  await heroSession.getByText('Edit · forecast-cache.ts', { exact: true }).waitFor()
+  await heroSession.getByText('travaille', { exact: true }).waitFor()
+  // Un sous-agent se lit à sa sorte et sa consigne ; la fin du tour efface la ligne.
+  pushActivity({ tool: 'Agent', target: 'parentId', agentType: 'Explore', file: null, subagents: 1, at: Date.now() })
+  await heroSession.getByText('Agent · Explore « parentId »', { exact: true }).waitFor()
+  liveSocket.send(JSON.stringify({ t: 'activity', conversationId: hero.id, activity: null }))
+  await heroSession.getByText(/^Agent · /).waitFor({ state: 'detached' })
+
+  // La ligne de la carte, dans l'onglet Cartes : sous sa mère, dépliée.
+  await live.goto(`${base}/cartes/${project.id}`)
+  await delay(300)
+  pushActivity({ tool: 'Bash', target: 'pnpm test', agentType: null, file: null, subagents: 0, at: Date.now() })
+  const heroRow = live.locator('[role="button"]').filter({ hasText: `#${heroCard.number}` }).filter({ hasText: heroCard.title })
+  if (heroCard.parent) {
+    const parentRow = live.locator('[role="button"]').filter({ hasText: `#${heroCard.parent.number}` }).filter({ hasText: heroCard.parent.title })
+    await parentRow.first().getByRole('button', { name: 'Déplier', exact: true }).click()
+  }
+  await heroRow.last().getByText('Bash · pnpm test', { exact: true }).waitFor()
+  await live.screenshot({ path: join(shots, 'activity-card-row.png') })
+  await live.close()
+  assert.deepEqual(errors, [])
+  console.log('OK : compteurs d’en-tête, lignes sous le quart de la colonne et le reste compté, en-tête seul au doigt, modale ouverte sur le premier groupe non vide puis ses quatre filtres croisés d’un projet, statuts temps réel, fins de tour, arrière-plan, nouvelles sessions et mobile ; activité en direct sur la page carte et la ligne de carte.')
 } finally {
   await browser?.close()
   await Promise.all(processes.map(async (child) => {

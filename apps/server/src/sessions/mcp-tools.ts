@@ -16,16 +16,16 @@ const AGENTS = ['claude', 'codex', 'opencode', 'grok'] as const
 export const startSessionTool = defineTool({
   name: 'start_session',
   description:
-    "Lance une nouvelle conversation Solera dans ce projet, que l'utilisateur suit et reprend comme les autres. Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… »), ou de traiter une carte du board à part. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça. La nouvelle session ne connaît rien de ce fil : `prompt` doit se suffire. Elle démarre avec les réglages par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.",
+    "Lance une nouvelle session Solera dans ce projet, que l'utilisateur suit et reprend comme les autres. Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça. La nouvelle session ne connaît rien de celle-ci : `prompt` doit se suffire. Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     prompt: z
       .string()
       .describe(
-        `La mission, en markdown, ${MAX_LAUNCH_PROMPT_CHARS} caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil.`,
+        `La mission, en markdown, ${MAX_LAUNCH_PROMPT_CHARS} caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ton historique.`,
       ),
-    title: z.string().describe('Titre de la conversation dans Solera. Omettre pour le laisser venir de la mission.').optional(),
+    title: z.string().describe('Titre de la session dans Solera. Omettre pour le laisser venir de la mission.').optional(),
     agent: z.enum(AGENTS).describe('CLI de la session. Omettre pour le même que le tien.').optional(),
     model: z
       .string()
@@ -53,7 +53,7 @@ export const startSessionTool = defineTool({
     confined: z
       .boolean()
       .describe(
-        "La confiner : elle n'écrit que dans son arbre, ne voit ni les identifiants de l'hôte ni les autres dépôts, et tourne sans demandes d'autorisation. Elle ne pourra donc ni pousser ni ouvrir de PR. `false` pour l'environnement du projet tel qu'il est réglé. Omettre pour le réglage du projet. Une session confinée ne lance que des sessions confinées.",
+        "La confiner : elle n'écrit que dans son arbre, ne voit ni les identifiants de l'hôte ni les autres dépôts, et tourne sans demandes d'autorisation. Elle ne pourra donc ni pousser ni ouvrir de PR. `false` pour l'environnement du projet tel qu'il est réglé. Omettre pour le paramètre du projet. Une session confinée ne lance que des sessions confinées.",
       )
       .optional(),
   }),
@@ -73,7 +73,7 @@ export const startSessionTool = defineTool({
 export const listModelsTool = defineTool({
   name: 'list_models',
   description:
-    "Liste les modèles que chaque CLI propose, avec leurs niveaux d'effort, et les réglages par défaut d'une session lancée dans ce projet. Appelle cet outil quand l'utilisateur nomme un modèle pour start_session et que tu n'es pas sûr de sa valeur.",
+    "Liste les modèles que chaque CLI propose, avec leurs niveaux d'effort, et les paramètres par défaut d'une session lancée dans ce projet. Appelle cet outil quand l'utilisateur nomme un modèle pour start_session et que tu n'es pas sûr de sa valeur.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -206,7 +206,7 @@ export const SESSION_TOOLS = [startSessionTool, listModelsTool, renameSessionToo
 export const startSessionGlobalTool = globalVariant(startSessionTool, {
   project: 'required',
   description:
-    "Lance une nouvelle conversation Solera dans un projet, que l'utilisateur suit et reprend comme les autres. La session ne connaît rien de ce qui précède : `prompt` doit se suffire. Elle démarre avec les réglages par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
+    "Lance une nouvelle session Solera dans un projet, que l'utilisateur suit et reprend comme les autres. La session ne connaît rien de ce qui précède : `prompt` doit se suffire. Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
 })
 
 export const listModelsGlobalTool = globalVariant(listModelsTool, { project: 'required' })

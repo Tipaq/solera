@@ -1,4 +1,4 @@
-import { History, SquareKanban, X } from 'lucide-react'
+import { History, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -18,7 +18,7 @@ import { Composer } from '../components/chat/Composer'
 import { HeaderBand } from '../components/HeaderBand'
 import { DraftAccount } from '../components/chat/DraftAccount'
 import { DraftAgentPicker } from '../components/chat/DraftAgentPicker'
-import { Banner, Button, IconButton, cx } from '@solera/ui'
+import { Banner, IconButton, cx } from '@solera/ui'
 import { DestinationSelect } from '../components/DestinationSelect'
 import { WorktreeSelect } from '../components/WorktreeSelect'
 import { EnvironmentSelect } from '../components/Environment'
@@ -75,7 +75,7 @@ const NO_INTERRUPT = () => {}
  * Les comptes de Solera prêts, par CLI, dans l'ordre de leur liste ; `undefined` tant
  * que la liste n'est pas là. Listes déjà en cache pour le composer.
  */
-function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
+export function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
   const { data: claude } = useClaudeAccounts()
   const { data: codex } = useDeviceAccounts('codex')
   const { data: grok } = useDeviceAccounts('grok')
@@ -90,7 +90,7 @@ function useReadyAccounts(): Record<AgentKind, string[] | undefined> {
 }
 
 /** Le compte du fil le plus récemment actif de ce CLI qui en désigne un. */
-function lastUsedAccount(conversations: ConversationDto[] | undefined, agent: AgentKind): string | null {
+export function lastUsedAccount(conversations: ConversationDto[] | undefined, agent: AgentKind): string | null {
   let latest: { at: number; account: string } | null = null
   for (const conversation of conversations ?? []) {
     if (conversation.agent !== agent) continue
@@ -109,7 +109,7 @@ function lastUsedAccount(conversations: ConversationDto[] | undefined, agent: Ag
  * du tout (#147). Un compte hérité qui existe encore l'emporte : il a été choisi dans
  * les réglages.
  */
-function withSoleraAccount(
+export function withSoleraAccount(
   config: AgentConfig,
   accounts: string[] | undefined,
   lastUsed: string | null,
@@ -195,10 +195,6 @@ export function DraftConversationPage() {
   const pickedCard = detached ? undefined : cards?.find((entry) => entry.id === requestedCard)
   const card = splitting ? undefined : pickedCard
   const splitCard = splitting ? pickedCard : undefined
-  // La session d'affinage d'un jalon (#184, #195) : `?mode=direct` découpe sans questions
-  // d'abord, `?prompt=` pré-remplit son premier message (l'appel du skill et le brief).
-  const splitMode = splitting && params.get('mode') === 'direct' ? 'direct' : null
-  const prompt = params.get('prompt') ?? ''
   /**
    * Le composer lit son texte initial une seule fois, au montage. Le rendre avant que
    * la carte soit connue le figerait sans sa mention, et la poser après n'y changerait
@@ -300,7 +296,7 @@ export function DraftConversationPage() {
       config: effective,
       worktreeId: effectiveWorktreeId,
       cardId: card?.id ?? null,
-      ...(splitting ? { purpose: 'split' as const, splitCardId: splitCard?.id ?? null, splitMode } : {}),
+      ...(splitting ? { purpose: 'split' as const, splitCardId: splitCard?.id ?? null } : {}),
       ...(chosenEnvironment ? { environment: chosenEnvironment } : {}),
       // Le titre de la carte plutôt que l'extrait du message : la conversation traite
       // un travail nommé, et le CLI n'a plus à en proposer un.
@@ -313,7 +309,7 @@ export function DraftConversationPage() {
     navigate(conversationPath({ id: created.id, projectId }), {
       replace: true,
     })
-  }, [createAsync, agent, effective, effectiveWorktreeId, card, splitting, splitCard, splitMode, chosenEnvironment, t, navigate, projectId])
+  }, [createAsync, agent, effective, effectiveWorktreeId, card, splitting, splitCard, chosenEnvironment, t, navigate, projectId])
 
   return (
     // `relative` : c'est ce conteneur qui ancre le panneau latéral, posé en absolu.
@@ -338,19 +334,6 @@ export function DraftConversationPage() {
           </div>
           <p className="truncate text-sm font-medium">{t(splitting ? 'split.draft.title' : 'draft.title')}</p>
         </div>
-        {/* Le board depuis le brouillon : c'est ici qu'on se demande sur quoi partir,
-            et la liste des cartes est la réponse. Le lien manque à cet endroit précis
-            quand on ouvre une conversation avant d'avoir choisi son chantier. */}
-        {projectId ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<SquareKanban size={14} />}
-            onClick={() => navigate(`/p/${projectId}/board`)}
-          >
-            {t('draft.board')}
-          </Button>
-        ) : null}
         {/* Pas de panneau tant que rien n'a été envoyé. Il ouvrait le workspace du
             projet avant même qu'une session existe — mais cette page ne pose qu'une
             question, « sur quoi part-on ? », et un explorateur de fichiers n'y répond
@@ -482,7 +465,7 @@ export function DraftConversationPage() {
               }
               // Une phrase et pas le seul numéro : « #5 » tout seul a déjà été lu comme le
               // cinquième élément d'une liste par un CLI qui ne connaissait pas la carte.
-              initialText={card ? `${t('draft.card.prompt', { number: card.number })} ` : prompt}
+              initialText={card ? `${t('draft.card.prompt', { number: card.number })} ` : ''}
               config={effective}
               // Rien n'est encore lancé : aucun CLI n'a d'inventaire MCP ni de compétences à
               // rapporter ; ils arriveront au premier tour. Les commandes en `/`, elles, se

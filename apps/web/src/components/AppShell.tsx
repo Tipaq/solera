@@ -53,22 +53,20 @@ export function AppShell() {
   // page — sans cette ligne il aurait deux bandes au téléphone.
   const freeConversationRoute = useMatch('/c/:conversationId')
   const servicesRoute = useMatch('/services')
-  // Les vues d'un projet partagent la bande de `ProjectLayout` : un seul `useMatch`
-  // pour toutes, là où chacune se déclarait avant.
+  // Les anciennes vues d'un projet (`/p/:id/…`), redirigées, et ses brouillons de session.
   const projectRoute = useMatch('/p/:projectId/*')
   const projectRootRoute = useMatch('/p/:projectId')
   // Les pages de lieu portent leur propre segment de bande : sans ces lignes elles en
   // auraient deux au téléphone.
   const projectsRoute = useMatch('/projects')
   const portfolioRoute = useMatch('/projects/*')
-  const plannedRoute = useMatch('/schedules')
-  const sessionsRoute = useMatch('/sessions')
   const vaultRoute = useMatch('/vault/*')
-  const vaultRootRoute = useMatch('/vault')
+  const cardsRoute = useMatch('/cartes/*')
+  const libraryRoute = useMatch('/bibliotheque/*')
   const contextualHeader = Boolean(
     conversationRoute || freeConversationRoute || servicesRoute
-    || projectRoute || projectRootRoute || projectsRoute || portfolioRoute || plannedRoute || sessionsRoute
-    || vaultRoute || vaultRootRoute,
+    || projectRoute || projectRootRoute || projectsRoute || portfolioRoute
+    || vaultRoute || cardsRoute || libraryRoute,
   )
   const navInactive = wide ? hidden : !navOpen
   useVisualViewport()

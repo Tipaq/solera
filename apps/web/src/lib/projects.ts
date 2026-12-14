@@ -24,6 +24,19 @@ export function useProjects(enabled = true) {
 }
 
 /**
+ * Les projets archivés seuls, que `/api/projects` tait : la colonne en a besoin pour
+ * nommer le groupe des sessions qui y sont restées. Demandés seulement quand il y en a.
+ */
+export function useArchivedProjects(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.projects.archived,
+    queryFn: async () => (await api.get<ProjectDto[]>('/api/projects?archived=1')).filter((project) => project.archivedAt),
+    staleTime: 60_000,
+    enabled,
+  })
+}
+
+/**
  * L'environnement par défaut d'un projet, et ceux qu'on peut y choisir. Sous la clé des
  * projets : régler le projet l'invalide avec eux.
  */

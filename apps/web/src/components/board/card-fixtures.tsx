@@ -17,7 +17,7 @@ const now = Date.UTC(2026, 9, 19, 10, 0)
 const link = (card: CardDto) => ({ id: card.id, number: card.number, title: card.title, column: card.column })
 
 function session(id: string, title: string, agent: CardConversationDto['agent'], status: CardConversationDto['status'], ago: number): CardConversationDto {
-  return { id, title, agent, status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: now - ago }
+  return { id, title, agent, status, costUsd: 0, worktreeId: null, worktreeName: null, archivedAt: null, createdAt: now - ago, split: false }
 }
 
 /**
@@ -27,7 +27,7 @@ function session(id: string, title: string, agent: CardConversationDto['agent'],
 function card(number: number, title: string, column: CardDto['column'], extra: Partial<CardDto> = {}): CardDto {
   return {
     id: `card-${number}`, projectId: PROJECT_ID, number, title, description: '', column, position: number,
-    dueAt: null, parent: null, milestone: false, children: [], branch: null, branchPr: null, refinement: null, acceptedAt: now - 3 * DAY, toClarifySince: null, createdBy: 'u1', createdByName: 'Tim', createdAt: now - 3 * DAY, updatedAt: now - DAY, columnSince: now - 2 * DAY,
+    dueAt: null, parent: null, children: [], branch: null, branchPr: null, refinement: null, acceptedAt: now - 3 * DAY, toClarifySince: null, pinned: false, createdBy: 'u1', createdByName: 'Tim', createdAt: now - 3 * DAY, updatedAt: now - DAY, columnSince: now - 2 * DAY,
     conversations: [], attachmentCount: 0, noteCount: 0, references: [], referencedBy: [], blocks: [], blockedBy: [], related: [], duplicateOf: null, duplicates: [], issue: null,
     ...extra,
   }
@@ -35,7 +35,7 @@ function card(number: number, title: string, column: CardDto['column'], extra: P
 
 export { card as fixtureCard }
 
-const parent = card(42, 'Gestion de projet', 'in_progress', { milestone: true })
+const parent = card(42, 'Gestion de projet', 'in_progress', {})
 const fils = card(21, 'Cliquer « Fils » devrait ouvrir une conversation neuve', 'todo', { toClarifySince: now - DAY })
 const gitView = card(29, 'Développer la vue Git du panneau', 'done', { columnSince: now - 2 * DAY })
 
@@ -92,7 +92,7 @@ const NOTES: CardNoteDto[] = [{
   author: { kind: 'agent', agent: 'claude', conversationId: 'c-old', conversationTitle: 'Card display dans le right panel' },
 }]
 
-const PROJECT = {
+export const PROJECT = {
   id: PROJECT_ID, name: 'Solera', image: null, workspacePath: '/srv/solera', ownerId: 'u1', ownerName: 'Tim',
   visibility: 'private', color: null, isOwner: true, position: 0, archivedAt: null, createdAt: now - 60 * DAY,
   conversationCount: 12, configLayer: { shared: {}, claude: {}, codex: {}, opencode: {}, grok: {} }, instructionsMode: null, activeTerminals: 0, git: null,

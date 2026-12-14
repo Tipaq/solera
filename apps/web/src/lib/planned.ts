@@ -1,28 +1,15 @@
 import type { ProjectDto } from '@solera/protocol'
 import {
-  DUES,
-  actionState,
-  byNextRun,
-  dueOf,
-  healthOf,
-  reviewReason,
-  scheduleTargetOf,
-  verdictRuns,
   type Automation,
-  type Due,
-  type StateTone,
   type Translate,
-  type UnifiedRun,
   type What,
 } from './automations'
-import { formatAge, formatIn } from './format'
 import type { ScheduleTarget } from './schedules'
-import { pluralOf } from './i18n'
 
 /**
- * La page globale des **Planifiées** (`actions.md` §1.J, AC-20) : ce qu'elle montre, ses
- * filtres, ses groupes, ce que dit une tuile et une ligne de la Liste. Pur :
- * `SchedulesPage` le rend, les tests le lisent seul. L'état d'une action vient de
+ * Les tâches planifiées et leur **portée** (`actions.md` §1.J, AC-20) : ce que montrait la
+ * page Planifiées, ses filtres, ses groupes, ce que dit une tuile et une ligne. Pur :
+ * `ActionsView` (la portée) et l'éditeur le lisent, les tests aussi. L'état d'une action vient de
  * `lib/automations.ts` ; ici, ce qu'y ajoute la **portée** : le projet, le Savoir,
  * l'instance ou rien.
  */
@@ -45,18 +32,6 @@ export type PlannedItem = Automation & { scope: PlannedScope }
 /** La portée d'une cible ; `projectOf` donne le projet quand on le voit. */
 export function scopeOfTarget(target: ScheduleTarget, projectOf: (id: string) => ScopeProject | null): PlannedScope {
   return target.scope === 'project' ? { kind: 'project', projectId: target.projectId, project: projectOf(target.projectId) } : { kind: target.scope }
-}
-
-/**
- * Ce que la page montre : tout ce qui a une cadence, et toute tâche hors projet, qui
- * n'a pas d'autre page. Une commande à la demande d'un projet reste dans son onglet
- * Actions.
- */
-export function plannedOf(items: readonly Automation[], projects: readonly ScopeProject[]): PlannedItem[] {
-  const byId = new Map(projects.map((project) => [project.id, project]))
-  return items
-    .filter((item) => item.schedule !== null || item.projectId === null)
-    .map((item) => ({ ...item, scope: scopeOfTarget(scheduleTargetOf(item), (id) => byId.get(id) ?? null) }))
 }
 
 export const scopeKey = (scope: PlannedScope): string => (scope.kind === 'project' ? scope.projectId : scope.kind)
@@ -102,63 +77,6 @@ export function launchWhere(scope: PlannedScope, t: Translate): string {
   return t(`planned.where.${scope.kind}`)
 }
 
-/* ------------------------------------------------------------------ filtres (PLF-2) */
-
-export type PlannedState = 'active' | 'paused' | 'failing' | 'review'
-export const PLANNED_STATES: readonly PlannedState[] = ['active', 'paused', 'failing', 'review']
-
-export type NextFilter = 'today' | 'week'
-export const NEXT_FILTERS: readonly NextFilter[] = ['today', 'week']
-
-/** « Filtrer ▾ » : OU dans un groupe, ET entre les groupes ; « Prochain passage » est exclusif. */
-export interface PlannedFilters {
-  scopes: string[]
-  what: What[]
-  state: PlannedState[]
-  next: NextFilter | null
-}
-
-export const NO_PLANNED_FILTERS: PlannedFilters = { scopes: [], what: [], state: [], next: null }
-
-/** Une tâche hors projet sans cadence n'est ni active ni en pause : elle attend un clic. */
-export function matchesPlannedState(item: Automation, state: PlannedState): boolean {
-  switch (state) {
-    case 'active':
-      return item.schedule?.enabled === true
-    case 'paused':
-      return item.schedule?.enabled === false
-    case 'failing':
-      return item.failStreak > 0
-    case 'review':
-      return item.review !== null
-  }
-}
-
-function matchesNext(item: Automation, next: NextFilter, now: number): boolean {
-  const due = dueOf(item, now)
-  return next === 'today' ? due === 'today' : due === 'today' || due === 'week'
-}
-
-export function matchesPlanned(item: PlannedItem, filters: PlannedFilters, now: number): boolean {
-  if (filters.scopes.length && !filters.scopes.includes(scopeKey(item.scope))) return false
-  if (filters.what.length && !filters.what.includes(item.what)) return false
-  if (filters.state.length && !filters.state.some((state) => matchesPlannedState(item, state))) return false
-  return filters.next === null || matchesNext(item, filters.next, now)
-}
-
-export function plannedFilterCount(filters: PlannedFilters): number {
-  return filters.scopes.length + filters.what.length + filters.state.length + (filters.next ? 1 : 0)
-}
-
-type ListGroup = 'scopes' | 'what' | 'state'
-
-/** Coche ou décoche une entrée d'un groupe à cases ; les autres ne bougent pas. */
-export function togglePlanned<G extends ListGroup>(filters: PlannedFilters, group: G, value: PlannedFilters[G][number]): PlannedFilters {
-  const list = filters[group] as PlannedFilters[G][number][]
-  const next = list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value]
-  return { ...filters, [group]: next }
-}
-
 /** « Chercher une tâche » : libellé, prompt, commande et nom de la portée (PLF-2). */
 export function matchesPlannedQuery(item: PlannedItem, query: string, t: Translate): boolean {
   const needle = query.trim().toLocaleLowerCase()
@@ -166,119 +84,6 @@ export function matchesPlannedQuery(item: PlannedItem, query: string, t: Transla
   return [item.label, item.prompt, item.command, scopeLabel(item.scope, t)].some((text) =>
     text?.toLocaleLowerCase().includes(needle),
   )
-}
-
-/** Le compte de chaque entrée de « Filtrer ▾ », sur toutes les tâches et non les filtrées. */
-export function plannedTally(items: readonly PlannedItem[]): { what: Record<What, number>; state: Record<PlannedState, number> } {
-  const count = (test: (item: PlannedItem) => boolean) => items.filter(test).length
-  return {
-    what: { agent: count((item) => item.what === 'agent'), command: count((item) => item.what === 'command') },
-    state: Object.fromEntries(PLANNED_STATES.map((state) => [state, count((item) => matchesPlannedState(item, state))])) as Record<PlannedState, number>,
-  }
-}
-
-/* ------------------------------------------------------------------ le Lanceur (PLF-4) */
-
-/** Les groupes « Par échéance » : ceux de `dueOf`, et à part ce qui n'a pas de cadence. */
-export type DueGroup = Due | 'demand'
-export const DUE_GROUPS: readonly DueGroup[] = [...DUES, 'demand']
-
-export function groupByDue(items: readonly PlannedItem[], now: number): Record<DueGroup, PlannedItem[]> {
-  const groups = Object.fromEntries(DUE_GROUPS.map((key) => [key, [] as PlannedItem[]])) as Record<DueGroup, PlannedItem[]>
-  for (const item of items) groups[item.schedule ? dueOf(item, now) : 'demand'].push(item)
-  for (const key of DUE_GROUPS) groups[key].sort(byNextRun)
-  return groups
-}
-
-/** « Par portée » : dans l'ordre des portées, chacune par prochain passage. */
-export function groupByScope(items: readonly PlannedItem[], options: readonly ScopeOption[]): (ScopeOption & { items: PlannedItem[] })[] {
-  return options.map((option) => ({
-    ...option,
-    items: items.filter((item) => scopeKey(item.scope) === option.key).sort(byNextRun),
-  }))
-}
-
-/* ------------------------------------------------------------------ la tuile (PLF-5) */
-
-/** « dernier ✓ il y a 6 h » : le dernier passage jugé, un sauté ne dit rien. */
-function lastWords(item: Automation, now: number, t: Translate): { text: string; failed: boolean } {
-  const last = verdictRuns(item.runs)[0]
-  if (!last) return { text: t('planned.tile.never'), failed: false }
-  const failed = last.status !== 'succeeded'
-  return { text: t(failed ? 'planned.tile.lastFail' : 'planned.tile.lastOk', { ago: formatAge(last.startedAt, now, t) }), failed }
-}
-
-/** L'état d'une tâche planifiée en une phrase : ce qui vient, puis ce qui s'est passé. */
-export function plannedState(item: PlannedItem, now: number, t: Translate): { tone: StateTone; text: string } {
-  // À relire et en cours : la phrase de l'onglet Actions, la même partout.
-  if (item.review || item.live) return actionState(item, now, t)
-  const last = lastWords(item, now, t)
-  if (item.failStreak >= 2) return { tone: 'fail', text: t('planned.tile.failStreak', { count: item.failStreak, last: last.text }) }
-  if (!item.schedule) return { tone: 'idle', text: t('planned.tile.demand', { last: last.text }) }
-  if (!item.schedule.enabled) return { tone: 'idle', text: t('planned.tile.paused', { last: last.text }) }
-  const { nextRunAt } = item.schedule
-  const next = nextRunAt === null ? t('planned.tile.noNext') : t('planned.tile.next', { when: formatIn(nextRunAt - now, t) })
-  return { tone: last.failed ? 'fail' : 'idle', text: t('planned.tile.upcoming', { next, last: last.text }) }
-}
-
-export type PlannedGesture = 'review' | 'session' | 'resume' | 'launch'
-
-/** Le seul geste d'une tuile : relire, rejoindre le passage en cours, reprendre, sinon lancer. */
-export function plannedGestureOf(item: Automation): PlannedGesture {
-  if (item.review) return 'review'
-  if (item.live?.kind === 'run' && item.live.conversationId) return 'session'
-  if (item.schedule?.enabled === false) return 'resume'
-  return 'launch'
-}
-
-/* ------------------------------------------------------------------ la Liste (PLF-7) */
-
-export type HealthSection = 'watch' | 'healthy' | 'paused'
-export const HEALTH_SECTIONS: readonly HealthSection[] = ['watch', 'healthy', 'paused']
-
-/** À regarder (échecs ou relecture), en pause, sinon en bonne santé. */
-export function healthSectionOf(item: Automation): HealthSection {
-  if (item.failStreak > 0 || item.review) return 'watch'
-  return item.schedule?.enabled === false ? 'paused' : 'healthy'
-}
-
-export interface HealthSummary {
-  /** Réussis sur jugés, toutes tâches confondues, sur 30 jours ; null sans aucun jugé. */
-  rate: number | null
-  failing: number
-  cost: number
-  next: number | null
-}
-
-/** Les quatre chiffres de la Liste. */
-export function healthSummary(items: readonly Automation[], costOf: (run: UnifiedRun) => number | null, now: number): HealthSummary {
-  let judged = 0
-  let succeeded = 0
-  let cost = 0
-  let next: number | null = null
-  for (const item of items) {
-    const health = healthOf(item, costOf, now)
-    judged += health.judged
-    succeeded += (health.rate ?? 0) * health.judged
-    cost += health.cost30 ?? 0
-    const at = item.schedule?.enabled ? item.schedule.nextRunAt : null
-    if (at !== null && (next === null || at < next)) next = at
-  }
-  return {
-    rate: judged ? Math.round(succeeded) / judged : null,
-    failing: items.filter((item) => item.failStreak > 0).length,
-    cost,
-    next,
-  }
-}
-
-/** Le motif sous le nom d'une ligne à regarder ; null pour une tâche en bonne santé. */
-export function healthMotive(item: Automation, now: number, t: Translate): string | null {
-  if (item.review) return item.review.kind === 'checkScript' ? t('planned.health.reviewScript') : t('automation.state.review', { reason: reviewReason(item.review, t) })
-  if (item.failStreak === 0) return null
-  const failure = healthOf(item, () => null, now).lastFailure
-  const reason = failure?.error ?? (failure?.code != null ? t('planned.health.code', { code: failure.code }) : t('planned.health.seeLastRun'))
-  return t(`planned.health.failStreak.${pluralOf(item.failStreak)}`, { count: item.failStreak, reason })
 }
 
 /* ------------------------------------------------------------------ le champ Portée (PLF-10) */

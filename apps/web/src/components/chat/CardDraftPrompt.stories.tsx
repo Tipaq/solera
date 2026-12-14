@@ -29,7 +29,6 @@ const meta = {
             key: 'api',
             title: 'Le brouillon dans le protocole et le daemon',
             description: 'Le schéma `CardDraft`, l’outil `propose_cards` et la route de validation.',
-            subtasks: ['Le schéma et le fold', 'La route de validation'],
             after: [],
             blockedBy: [{ cardId: 'k66', number: 66, title: 'Ce qu’un agent fait avec les cartes' }],
             related: [],
@@ -38,16 +37,14 @@ const meta = {
             key: 'ui',
             title: 'Le bloc éditable dans le fil',
             description: 'Renommer, retirer, décocher un lien, puis créer.',
-            subtasks: [],
             after: ['api'],
             blockedBy: [],
-            related: [{ cardId: 'k71', number: 71, title: 'Promouvoir une sous-tâche en carte' }],
+            related: [{ cardId: 'k71', number: 71, title: 'Promouvoir une étape en carte' }],
           },
           {
             key: 'entry',
             title: 'L’entrée « Découper en cartes » sur le board et dans la palette',
             description: '',
-            subtasks: [],
             after: ['api'],
             blockedBy: [],
             related: [],
@@ -61,7 +58,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Un jalon neuf et trois cartes, dont deux attendent la première. */
+/** Une carte mère neuve et trois cartes, dont deux attendent la première. */
 export const Attente: Story = {}
 
 /** Sous une carte existante, celle d'où le découpage est parti. */

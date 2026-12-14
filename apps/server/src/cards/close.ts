@@ -52,8 +52,8 @@ export interface ClosePlan {
  *   GitHub la rend au besoin ;
  * - une session qui travaille n'est ni archivée ni privée de son arbre.
  *
- * Une parente se clôt comme une feuille, et en plus supprime sa branche `jalon/…` une fois
- * sa PR vers la branche par défaut fusionnée. Ses enfants encore ouvertes ne sont closes
+ * Une parente se clôt comme une feuille, et en plus supprime sa branche `parent/…` une fois
+ * sa PR fusionnée (vers la branche par défaut, ou vers celle de sa mère). Ses enfants encore ouvertes ne sont closes
  * que si la demande les a nommées : c'est une clôture explicite, quand un point s'est
  * révélé irréalisable, et elles passent alors en « abandonné ».
  */
@@ -228,7 +228,7 @@ export class CardClosure {
     return outcome
   }
 
-  /** La branche `jalon/…` d'une parente, une fois sa PR vers la branche par défaut fusionnée. */
+  /** La branche `parent/…` (`jalon/…` avant #449) d'une parente, une fois sa PR fusionnée. */
   private async dropParentBranch(project: ProjectRow, card: CardRow, outcome: CardCloseOutcome): Promise<void> {
     const branch = card.branch!
     const pr = card.branchPrNumber !== null ? await this.readPullRequest(project, String(card.branchPrNumber)) : null
@@ -341,7 +341,7 @@ const KEPT_WORDS: Record<CardCloseKeptReason, string> = {
 export function describe(outcome: CardCloseOutcome, number: number, target: CloseTarget): string {
   const code = (names: string[]) => names.map((name) => `\`${name}\``).join(', ')
   const lines = [
-    `Carte #${number} close${target === 'abandoned' ? ' en « abandonné »' : ''} : ${outcome.archived} conversation(s) archivée(s).`,
+    `Carte #${number} close${target === 'abandoned' ? ' en « abandonné »' : ''} : ${outcome.archived} session(s) archivée(s).`,
   ]
   if (outcome.abandoned.length > 0) lines.push(`Enfants abandonnées : ${outcome.abandoned.map((n) => `#${n}`).join(', ')}.`)
   if (outcome.removed.length > 0) lines.push(`Worktree(s) retiré(s) : ${code(outcome.removed)}.`)

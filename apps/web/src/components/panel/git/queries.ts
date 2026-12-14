@@ -1,8 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
   BlameDto,
   CommitDetailDto,
-  CommitTurnDto,
   ConflictsDto,
   FileHistoryDto,
   GitStateDto,
@@ -45,6 +44,14 @@ export function graphSearch(filters: GraphFilters, limit: number): string {
   return params.toString()
 }
 
+/** Les filtres seuls, sans la taille de page : ce qui distingue deux listes. */
+function withoutLimit(search: unknown): string | null {
+  if (typeof search !== 'string') return null
+  const params = new URLSearchParams(search)
+  params.delete('limit')
+  return params.toString()
+}
+
 export function useGraph(scope: WorkspaceScope, filters: GraphFilters, limit: number) {
   const search = graphSearch(filters, limit)
   return useQuery({
@@ -52,6 +59,13 @@ export function useGraph(scope: WorkspaceScope, filters: GraphFilters, limit: nu
     queryFn: () => api.get<GraphDto>(`${workspaceApiBase(scope)}/graph?${search}`),
     staleTime: Infinity,
     refetchOnMount: 'always',
+    // La page suivante garde les lignes déjà là : sans elles, la liste se viderait, le
+    // défilement retomberait en haut et la sentinelle du bas disparaîtrait. Des filtres
+    // changés, eux, ne montrent pas les anciens résultats.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && previousQuery.queryKey[1] === scope && withoutLimit(previousQuery.queryKey[2]) === withoutLimit(search)
+        ? keepPreviousData(previous)
+        : undefined,
   })
 }
 
@@ -71,22 +85,6 @@ export function useCommitDetail(scope: WorkspaceScope, hash: string | null) {
     queryKey: queryKeys.git.commit(scope, hash),
     queryFn: () => api.get<CommitDetailDto>(`${workspaceApiBase(scope)}/commits/${hash}/detail`),
     staleTime: Infinity,
-    enabled: hash !== null,
-  })
-}
-
-/**
- * Le tour qui a produit un commit, lu dans les points de reprise : « tour N · message ».
- *
- * À part du détail parce que le serveur parcourt alors toutes les captures du dépôt.
- * Immuable comme le commit, sauf qu'un tour encore ouvert le revendiquera à sa fin :
- * une minute suffit à le voir apparaître.
- */
-export function useCommitTurn(scope: WorkspaceScope, hash: string | null) {
-  return useQuery({
-    queryKey: queryKeys.git.commitTurn(scope, hash),
-    queryFn: () => api.get<CommitTurnDto | null>(`${workspaceApiBase(scope)}/commits/${hash}/turn`),
-    staleTime: 60_000,
     enabled: hash !== null,
   })
 }

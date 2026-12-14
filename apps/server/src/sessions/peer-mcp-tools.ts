@@ -57,20 +57,20 @@ const WORKING = or(eq(conversations.status, 'running'), gt(conversations.backgro
 const BROADCAST = 'all'
 
 const NOT_FOUND = (id: string) =>
-  toolText(`Aucune conversation « ${id} » dans ce projet. Appeler list_sessions pour voir celles qui existent.`, true)
+  toolText(`Aucune session « ${id} » dans ce projet. Appeler list_sessions pour voir celles qui existent.`, true)
 
 export const sendSessionMessageTool = defineTool({
   name: 'send_session_message',
   description:
-    "Envoie un message à une autre conversation de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera. Avec `to: \"all\"`, une annonce à toutes les autres conversations de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées, et elles n'y répondent pas. Elle sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent.",
+    "Envoie un message à une autre session de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera. Avec `to: \"all\"`, une annonce à toutes les autres sessions de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées, et elles n'y répondent pas. Elle sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    to: z.string().describe('Identifiant de la conversation destinataire, tel que rendu par list_sessions, ou `all` pour une annonce.'),
+    to: z.string().describe('Identifiant de la session destinataire, tel que rendu par list_sessions, ou `all` pour une annonce.'),
     body: z
       .string()
       .describe(
-        `Texte du message, en markdown, ${MAX_PEER_MESSAGE_CHARS} caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ton fil ni ce que l'utilisateur t'a demandé. Une annonce dit ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là.`,
+        `Texte du message, en markdown, ${MAX_PEER_MESSAGE_CHARS} caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ta session ni ce que l'utilisateur t'a demandé. Une annonce dit ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là.`,
       ),
     reply_to: z
       .string()
@@ -95,12 +95,12 @@ export const sendSessionMessageTool = defineTool({
         true,
       )
     }
-    if (to === self.id) return toolText("C'est l'identifiant de cette conversation-ci.", true)
+    if (to === self.id) return toolText("C'est l'identifiant de cette session-ci.", true)
 
     const { db } = ctx.app
     const peer = peerConversation(db, self.projectId, to)
     if (!peer) return NOT_FOUND(to)
-    if (peer.archivedAt !== null) return toolText(`La conversation « ${peer.title} » est archivée : personne ne lira ce message.`, true)
+    if (peer.archivedAt !== null) return toolText(`La session « ${peer.title} » est archivée : personne ne lira ce message.`, true)
 
     // Prédit avant le dépôt : le relais, prévenu, peut remettre le message aussitôt.
     const working = peer.status === 'running' || peer.status === 'awaiting_input'
@@ -117,7 +117,7 @@ export const sendSessionMessageTool = defineTool({
           ? `votre échange compte déjà ${MAX_HOPS} allers-retours`
           : `elle a déjà été relancée ${WAKES_PER_HOUR} fois dans l'heure par d'autres sessions`
       return toolText(
-        `Message ${id} déposé pour « ${peer.title} », mais il ne la relancera pas : ${why}. Il est retenu, et son fil le montre jusqu'à ce qu'une personne le remette ou l'écarte ; il lui sera aussi remis si elle se remet à travailler. Ne compte pas sur une réponse rapide, et ne renvoie pas le message.`,
+        `Message ${id} déposé pour « ${peer.title} », mais il ne la relancera pas : ${why}. Il est retenu, et sa session le montre jusqu'à ce qu'une personne le remette ou l'écarte ; il lui sera aussi remis si elle se remet à travailler. Ne compte pas sur une réponse rapide, et ne renvoie pas le message.`,
       )
     }
     return toolText(
@@ -160,17 +160,17 @@ function broadcast(db: Db, self: { id: string; projectId: string }, body: string
 export const notifyWhenDoneTool = defineTool({
   name: 'notify_when_done',
   description:
-    "Demande à être prévenu quand une autre conversation de ce projet aura fini de travailler : plus de tour en cours, ni de travail de fond, ni de boucle. Solera te relance alors avec son état et son dernier message. Sert quand tu dépends de son travail, ou qu'elle occupe un fichier ou l'arbre dont tu as besoin : appelle cet outil puis termine ton tour, au lieu de rappeler list_sessions en boucle. La surveillance expire au bout de 24 heures.",
+    "Demande à être prévenu quand une autre session de ce projet aura fini de travailler : plus de tour en cours, ni de travail de fond, ni de boucle. Solera te relance alors avec son état et son dernier message. Sert quand tu dépends de son travail, ou qu'elle occupe un fichier ou l'arbre dont tu as besoin : appelle cet outil puis termine ton tour, au lieu de rappeler list_sessions en boucle. La surveillance expire au bout de 24 heures.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    session: z.string().describe('Identifiant de la conversation à surveiller, tel que rendu par list_sessions.'),
+    session: z.string().describe('Identifiant de la session à surveiller, tel que rendu par list_sessions.'),
   }),
   handler: (args, ctx) => {
     const self = me(ctx.caller)
     const target = args.session.trim()
     if (!target) return toolText('Le paramètre `session` est requis.', true)
-    if (target === self.id) return toolText("C'est l'identifiant de cette conversation-ci.", true)
+    if (target === self.id) return toolText("C'est l'identifiant de cette session-ci.", true)
     const { db } = ctx.app
     const peer = peerConversation(db, self.projectId, target)
     if (!peer) return NOT_FOUND(target)
@@ -233,11 +233,11 @@ function renderPeerMessages(rows: PeerRow[], self: string): string {
 export const readSessionMessagesTool = defineTool({
   name: 'read_session_messages',
   description:
-    "Relit les messages échangés entre cette conversation et les autres sessions du projet, reçus comme envoyés, avec leur état de remise. Les messages reçus arrivent d'eux-mêmes dans le fil : cet outil sert à les retrouver après une compaction, à voir si un message envoyé a été remis, ou à lire un message que Solera a retenu sans réveiller la session.",
+    "Relit les messages échangés entre cette session et les autres du projet, reçus comme envoyés, avec leur état de remise. Les messages reçus arrivent d'eux-mêmes dans la session : cet outil sert à les retrouver après une compaction, à voir si un message envoyé a été remis, ou à lire un message que Solera a retenu sans réveiller la session.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    with: z.string().describe("Ne rendre que l'échange avec cette conversation. Omettre pour tous.").optional(),
+    with: z.string().describe("Ne rendre que l'échange avec cette session. Omettre pour tous.").optional(),
   }),
   handler: (args, ctx) => {
     const self = me(ctx.caller)

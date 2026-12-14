@@ -12,7 +12,8 @@ import { launchBrowser } from './checks/browser.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
 /*
- * La vue Git du panneau — lots 1, 2 et 3 (cartes #10 et #29).
+ * La vue Git du panneau — lots 1 à 4 (cartes #10 et #29), sur la ligne d’outils allégée
+ * par #461 (ni « Git » ni la branche : l’onglet et l’en-tête de la session les portent).
  *
  * Ce que la suite vérifie et qu'une relecture ne verrait pas :
  *
@@ -247,11 +248,12 @@ try {
 
   // ─── La ligne d'outils, et le graphe à la largeur par défaut ───────────────
   await openGit(640)
-  // Plus de rail : une seule ligne porte le titre, la branche, « Affichage ▾ » et les
-  // gestes du dépôt (PGIT-1).
+  // Plus de rail : une seule ligne porte « Affichage ▾ » et les gestes du dépôt (PGIT-1).
+  // Ni « Git » ni la branche (#461) : l'onglet et l'en-tête de la session les disent.
   assert.equal(await panel.getByRole('tablist', { name: 'Vues Git' }).count(), 0, 'le rail a disparu')
-  await gitLine().getByText('Git', { exact: true }).waitFor()
-  await gitLine().getByText('feat/offline-cache', { exact: true }).waitFor()
+  await gitLine().getByRole('button', { name: 'Affichage : Graphe', exact: true }).waitFor()
+  assert.equal(await gitLine().getByText('Git', { exact: true }).count(), 0, 'la ligne ne répète pas « Git »')
+  assert.equal(await gitLine().getByText('feat/offline-cache', { exact: true }).count(), 0, 'la ligne ne répète pas la branche')
   for (const name of ['Annuler', 'Refaire', 'Tirer', 'Pousser', 'Récupérer', 'Branche', 'Remiser', 'Dépiler', 'Relire le dépôt']) {
     await gitLine().getByRole('button', { name, exact: true }).waitFor()
   }
@@ -348,7 +350,7 @@ try {
       // Les en-têtes sont mis en capitales par la feuille, pas dans le texte : on
       // compare donc ce que le DOM porte, et non ce que l'écran montre.
       .map((span) => span.textContent.trim().toUpperCase())
-      .filter((text) => ['GRAPHE', 'MESSAGE', 'FIL', 'AUTEUR', 'DATE', 'SHA'].includes(text)))
+      .filter((text) => ['GRAPHE', 'MESSAGE', 'SESSION', 'AUTEUR', 'DATE', 'SHA'].includes(text)))
 
   const wide = await columns()
   assert.deepEqual(wide.sort(), ['AUTEUR', 'DATE', 'GRAPHE', 'MESSAGE'], '40 rem : ni Sha ni Fil')
@@ -364,10 +366,9 @@ try {
   await graphHeaderClear('22 rem')
   await panel.screenshot({ animations: 'disabled', path: join(shots, 'graphe-22rem.png') })
   // Étroit, la ligne se replie au lieu de passer à la ligne : annuler et refaire
-  // attendent 22 rem de largeur utile (le panneau, marges ôtées), le titre et
-  // Récupérer 26, brancher, remiser et dépiler 38, les libellés de Tirer et Pousser 46.
+  // attendent 22 rem de largeur utile (le panneau, marges ôtées), Récupérer 26,
+  // brancher, remiser et dépiler 38, les libellés de Tirer et Pousser 46.
   await oneLine('22 rem')
-  assert.equal(await gitLine().getByText('Git', { exact: true }).isVisible(), false, '22 rem : le titre s’efface')
   for (const name of ['Récupérer', 'Annuler', 'Remiser']) {
     assert.equal(await gitLine().getByRole('button', { name, exact: true }).isVisible(), false, `22 rem : ${name} attend`)
   }
@@ -403,7 +404,7 @@ try {
   await page.setViewportSize({ width: 1920, height: 900 })
   await openGit(960)
   await panel.getByText(/^En cours — /).first().waitFor()
-  assert.deepEqual((await columns()).sort(), ['AUTEUR', 'DATE', 'FIL', 'GRAPHE', 'MESSAGE', 'SHA'], '60 rem : tout entre, Fil compris')
+  assert.deepEqual((await columns()).sort(), ['AUTEUR', 'DATE', 'GRAPHE', 'MESSAGE', 'SESSION', 'SHA'], '60 rem : tout entre, Session comprise')
   // Le fil qui a écrit un commit arrive jusqu'à l'écran : c'est ce qui justifie que
   // cette vue vive dans Solera plutôt qu'à côté.
   await panel.getByRole('button', { name: 'Add offline caching for forecasts' }).first().waitFor()
@@ -548,7 +549,7 @@ try {
   // Les deux réinitialisations sont dépliées, et non cachées dans un sous-menu.
   await panel.page().getByRole('menuitem', { name: /Réinitialiser .* — doux/ }).waitFor()
   await panel.page().getByRole('menuitem', { name: /Réinitialiser .* — dur/ }).waitFor()
-  await panel.page().getByRole('menuitem', { name: 'Ouvrir le fil qui l’a écrit' }).waitFor()
+  await panel.page().getByRole('menuitem', { name: 'Ouvrir la session qui l’a écrit' }).waitFor()
   await page.screenshot({ animations: 'disabled', path: join(shots2, 'menu-d-un-commit.png'), clip: await panel.boundingBox() })
 
   await panel.page().getByRole('menuitem', { name: /Réinitialiser .* — dur/ }).click()
@@ -705,7 +706,7 @@ try {
   // Le plan se lit du plus ancien au plus récent : c'est l'ordre dans lequel git
   // rejouera, et l'inverse du graphe.
   await panel.getByText(/^Rebaser 2 commits sur /).waitFor()
-  await panel.getByText(/les tours de ce fil sont suspendus/).waitFor()
+  await panel.getByText(/les tours de cette session sont suspendus/).waitFor()
 
   const verbs = panel.getByRole('button', { name: /^Que faire de / })
   await verbs.first().click()
@@ -820,7 +821,7 @@ try {
 
   // L'en-tête compte deux choses, et la seconde est celle que GitKraken n'a pas :
   // combien de **fils** ont touché ce fichier.
-  await panel.getByText(/^\d+ commits · \d+ fils?$/).waitFor()
+  await panel.getByText(/^\d+ commits · \d+ sessions?$/).waitFor()
   await panel.screenshot({ animations: 'disabled', path: join(shots3, 'historique-d-un-fichier.png') })
 
   await panel.getByRole('radio', { name: 'Blâme', exact: true }).click()

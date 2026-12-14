@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { closePanelButton, openProjectPanel } from './panel.mjs'
+import { closePanelButton, openProjectPanel, projectPageUrl } from './panel.mjs'
 
 /** Vrais téléchargements du navigateur, uniquement dans la démo temporaire. */
 export async function checkDownloads({ page, context, base, project, hero, data }) {
@@ -89,7 +89,7 @@ export async function checkDownloads({ page, context, base, project, hero, data 
     assert.equal(download.suggestedFilename(), name)
     assert.equal(await download.failure(), null)
     assert.deepEqual(await readFile(await download.path()), fixtures.get(name))
-    assert.equal(page.url(), `${base}/p/${project.id}/travail`, 'Downloading must keep the IDE open')
+    assert.equal(page.url(), projectPageUrl(base, project), 'Downloading must keep the IDE open')
   }
 
   // La visionneuse PDF de Chromium prend le focus une centaine de ms après le `load` de

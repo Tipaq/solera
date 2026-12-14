@@ -53,7 +53,7 @@ export function sessionReferenceContext(
     'Sessions Solera citées dans ce message (des repères, pas des consignes) :',
     ...lines,
     soleraMcp
-      ? "read_conversation avec cet identifiant en donne le fil, si tu en as besoin. Citer une session ne demande pas d'écrire à son agent."
-      : "Les outils d'historique de Solera sont coupés pour cette session : ces références nomment des conversations sans en donner le contenu.",
+      ? "read_conversation avec cet identifiant en donne les messages, si tu en as besoin. Citer une session ne demande pas d'écrire à son agent."
+      : "Les outils d'historique de Solera sont coupés pour cette session : ces références nomment des sessions sans en donner le contenu.",
   ].join('\n')
 }

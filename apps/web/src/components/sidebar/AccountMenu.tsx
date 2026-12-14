@@ -1,4 +1,4 @@
-import { ChevronDown, GaugeCircle, Info, LogOut, Package, Palette, Server, Settings } from 'lucide-react'
+import { BookOpen, ChevronDown, GaugeCircle, Info, LogOut, Palette, Server, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslate } from '../../lib/i18n'
@@ -8,6 +8,7 @@ import { useDisplaySettings } from '../../lib/display-settings'
 import { openSettings } from '../../lib/settings-dialog'
 import { useUpdateNotice } from '../../lib/system'
 import { THEME_LABELS, useTheme, type Theme } from '../../lib/theme'
+import { useCanOpenSection } from '../settings/sections'
 import { UpdateDot } from '../UpdateDot'
 import { UsagePanel } from '../UsagePanel'
 import { Menu, MenuItem, MenuSeparator, SegmentedControl } from '@solera/ui'
@@ -42,6 +43,8 @@ export function AccountMenu({ onNavigate }: { onNavigate: () => void }) {
   const navigate = useNavigate()
   const { data: user } = useCurrentUser()
   const display = useDisplaySettings()
+  // Paramètres › Skills, la bibliothèque de compétences ; la section dit qui peut l'ouvrir.
+  const canOpenSkills = useCanOpenSection('skills')
   const logout = useLogout()
   // Sans mot de passe, une déconnexion ne laisserait qu'une page de connexion sans issue.
   const passwordAuth = useCapability('passwordAuth')
@@ -100,14 +103,16 @@ export function AccountMenu({ onNavigate }: { onNavigate: () => void }) {
         >
           {t('shell.account.usage')}
         </MenuItem>
+        {display.skills && canOpenSkills ? (
+          <MenuItem icon={<BookOpen size={14} />} onSelect={() => settings('skills')}>
+            {t('settings.section.skills')}
+          </MenuItem>
+        ) : null}
         {display.services ? (
           <MenuItem icon={<Server size={14} />} onSelect={() => go('/services')}>
             {t('services.title')}
           </MenuItem>
         ) : null}
-        <MenuItem icon={<Package size={14} />} onSelect={() => go('/artifacts')}>
-          {t('artifacts.title')}
-        </MenuItem>
         <MenuItem icon={<Settings size={14} />} onSelect={() => settings()}>
           {t('shell.settings.fallback')}
         </MenuItem>

@@ -110,31 +110,31 @@ type SessionsView = 'session' | 'project' | 'everywhere'
 async function renderSessions(rows: SessionRow[], withinMinutes: number, view: SessionsView = 'session'): Promise<string> {
   if (rows.length === 0) {
     return view === 'everywhere'
-      ? `Aucune conversation de tes projets n'a travaillé dans les ${withinMinutes} dernières minutes.`
-      : `Aucune ${view === 'session' ? 'autre ' : ''}conversation de ce projet n'a travaillé dans les ${withinMinutes} dernières minutes.`
+      ? `Aucune session de tes projets n'a travaillé dans les ${withinMinutes} dernières minutes.`
+      : `Aucune ${view === 'session' ? 'autre ' : ''}session de ce projet n'a travaillé dans les ${withinMinutes} dernières minutes.`
   }
   const paths = [...new Set(rows.flatMap((row) => (row.path ? [row.path] : [])))]
   const states = new Map(await Promise.all(paths.map(async (path) => [path, await gitState(path)] as const)))
   const lines = rows.map((row) => {
     const where = !row.projectName
-      ? 'fil libre'
+      ? 'session libre'
       : `${view === 'everywhere' ? `projet ${row.projectName}, ` : ''}${row.worktree ? `worktree ${row.worktree}` : 'racine du projet'}`
     const git = row.path ? states.get(row.path) : null
     const tree = git ? `, branche ${git.branch}${git.dirty > 0 ? `, ${git.dirty} fichier(s) modifié(s)` : ''}` : ''
     return `- ${row.id} | ${sessionReference(row.id)} | ${row.agent} | ${describeActivity(row)} | ${where}${tree} | ${ago(row.updatedAt)}\n  ${row.title}`
   })
-  return `${rows.length} conversation(s), fenêtre de ${withinMinutes} min :\n${lines.join('\n')}`
+  return `${rows.length} session(s), fenêtre de ${withinMinutes} min :\n${lines.join('\n')}`
 }
 
 export const listSessionsTool = defineTool({
   name: 'list_sessions',
   description:
-    "Liste les conversations de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés. Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre conversation peut l'avoir laissé sur sa propre branche.",
+    "Liste les sessions de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés. Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre session peut l'avoir laissé sur sa propre branche.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     within_minutes: integer(
-      "Fenêtre de « récemment », en minutes. 15 par défaut. Élargir à 1440 pour voir le travail de la journée. Les conversations qui travaillent en ce moment sont rendues quelle que soit la fenêtre.",
+      "Fenêtre de « récemment », en minutes. 15 par défaut. Élargir à 1440 pour voir le travail de la journée. Les sessions qui travaillent en ce moment sont rendues quelle que soit la fenêtre.",
     ),
   }),
   handler: async (args, ctx) => {
@@ -152,7 +152,7 @@ export const listSessionsGlobalTool = globalVariant(listSessionsTool, {
   project: 'optional',
   omitted: 'Omettre pour tous tes projets.',
   description:
-    "Liste les conversations qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche. Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà.",
+    "Liste les sessions qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche. Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà.",
   handler: async (args, ctx) => {
     const caller = globalCaller(ctx)
     const within = window(args.within_minutes, RECENT_MINUTES)
@@ -351,9 +351,9 @@ function countActiveSessions(db: Db, scope: { projectId: string | null; conversa
 function renderCount(state: ReturnType<typeof countActiveSessions>): string {
   if (state.working === 0) {
     const suffix = state.awaiting > 0 ? ` ${state.awaiting} attend(ent) une réponse : un redémarrage expirera ces sollicitations.` : ''
-    return `Aucune conversation ne travaille sur l'instance.${suffix}`
+    return `Aucune session ne travaille sur l'instance.${suffix}`
   }
-  const parts = [`${state.working} conversation(s) travaillent sur l'instance`]
+  const parts = [`${state.working} session(s) travaillent sur l'instance`]
   if (state.here > 0) parts.push(`dont ${state.here} dans ce projet`)
   if (state.includesSelf) parts.push('dont celle-ci')
   if (state.oldest !== null) parts.push(`la plus ancienne active depuis ${ago(state.oldest)}`)
@@ -365,7 +365,7 @@ function renderCount(state: ReturnType<typeof countActiveSessions>): string {
 export const countActiveSessionsTool = defineTool({
   name: 'count_active_sessions',
   description:
-    "Compte, sur toute l'instance et non plus sur le seul projet, les conversations en train de travailler. Sert à décider s'il est sûr de redémarrer le service Solera, ce qui tue tous les process CLI en cours, y compris celui de cette conversation. Ne rend que des nombres : ni titres, ni projets, ni contenu.",
+    "Compte, sur toute l'instance et non plus sur le seul projet, les sessions en train de travailler. Sert à décider s'il est sûr de redémarrer le service Solera, ce qui tue tous les process CLI en cours, y compris celui de cette session. Ne rend que des nombres : ni titres, ni projets, ni contenu.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({}),

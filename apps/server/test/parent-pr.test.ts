@@ -24,7 +24,7 @@ import type { WorktreeStatusService } from '../src/worktrees/status-service.js'
  * forge, et la fusion depuis Solera. La forge est simulée : aucun `gh` ne part.
  */
 
-const BRANCH = 'jalon/6-jalon-vite'
+const BRANCH = 'parent/6-jalon-vite'
 const URL_PR = 'https://github.com/t/nimbus/pull/101'
 
 function forged(overrides: Partial<PullRequest> = {}): PullRequest {
@@ -58,7 +58,7 @@ async function harness(t: TestContext) {
   db.insert(cards)
     .values({
       id: 'parent', projectId: 'project', number: 6, title: 'Jalon vite', description: '', column: 'done', position: 0,
-      milestone: true, branch: BRANCH, branchPrNumber: 101, branchPrUrl: URL_PR, createdBy: 'owner', createdAt: 1, updatedAt: 1,
+      branch: BRANCH, branchPrNumber: 101, branchPrUrl: URL_PR, createdBy: 'owner', createdAt: 1, updatedAt: 1,
     })
     .run()
   db.insert(cards)

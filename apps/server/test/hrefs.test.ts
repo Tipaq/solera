@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { milestoneHref, newSessionHref } = await import('../../web/src/lib/hrefs.js')
+const { newSessionHref } = await import('../../web/src/lib/hrefs.js')
 const { conversationPath } = await import('../../web/src/lib/conversation-route.js')
 
 test('newSessionHref : un brouillon dans un projet, ou hors projet', () => {
@@ -20,8 +20,7 @@ test('newSessionHref : les paramètres vides ne s’écrivent pas, les autres so
   )
 })
 
-test('milestoneHref et conversationPath', () => {
-  assert.equal(milestoneHref('p1', 12), '/p/p1/timeline/12')
+test('conversationPath', () => {
   assert.equal(conversationPath({ id: 'x', projectId: 'p1' }), '/p/p1/c/x')
   assert.equal(conversationPath({ id: 'x', projectId: null }), '/c/x')
   assert.equal(conversationPath({ id: 'x' }), '/c/x')

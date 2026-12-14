@@ -18,6 +18,7 @@ const {
   runVerdict,
   stripOf,
   withPaused,
+  withTarget,
 } = await import('../../web/src/lib/action-panel.js')
 const { fromAction, fromTask, stateSentence, whenWords } = await import('../../web/src/lib/automations.js')
 const { en } = await import('../../web/src/lib/i18n/catalog-en.js')
@@ -275,4 +276,14 @@ test('withPaused : la pause se lit tout de suite dans les puces et la phrase', (
   // Sans planification, rien à mettre en pause.
   const free = fromAction(action())
   assert.equal(withPaused(free, true), free)
+})
+
+test('hors d’un projet, une création sans portée prend celle proposée ; le reste ne bouge pas', () => {
+  const target = { scope: 'project', projectId: 'p1' } as const
+  assert.deepEqual(withTarget(newActionPanel('command'), target), { mode: 'edit', seed: { preset: { what: 'command', kind: 'task' }, target }, back: null })
+  const vault = { mode: 'edit', seed: { target: { scope: 'vault' } }, back: null } as const
+  assert.equal(withTarget(vault, target), vault)
+  const detail = detailPanel('a-1')
+  assert.equal(withTarget(detail, target), detail)
+  assert.equal(withTarget(null, target), null)
 })

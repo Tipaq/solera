@@ -20,7 +20,7 @@ import {
   runMigrations,
   users,
 } from '@solera/db'
-import { appendCardPrecision, appendSubtasks, DEFAULT_CLAUDE_CONFIG, type CardColumn } from '@solera/protocol'
+import { appendCardPrecision, DEFAULT_CLAUDE_CONFIG, type CardColumn } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
 import type { Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
@@ -91,30 +91,23 @@ test('les précisions vont en fin, dans leur section, sans toucher au texte d’
   )
 })
 
-test('les sous-tâches ajoutées suivent la dernière case, avec sa puce et son retrait', () => {
-  assert.equal(appendSubtasks('Texte.\n\n  * [x] Fait\n\nFin.', ['Neuve']), 'Texte.\n\n  * [x] Fait\n  * [ ] Neuve\n\nFin.')
-  assert.equal(appendSubtasks('Texte.', ['Une', ' deux\nlignes ']), 'Texte.\n\n## Sous-tâches\n\n- [ ] Une\n- [ ] deux lignes')
-  // Un `- [ ]` dans un bloc de code n'est pas une case : on n'écrit pas à sa suite.
-  assert.equal(appendSubtasks('```\n- [ ] exemple\n```', ['Vraie']), '```\n- [ ] exemple\n```\n\n## Sous-tâches\n\n- [ ] Vraie')
-})
-
-test('create_card pose d’un coup la parente, l’échéance, les sous-tâches et les liens « bloque »', async (t) => {
+test('create_card pose d’un coup la parente, l’échéance et les liens « bloque »', async (t) => {
   const { db, own, card, call } = await harness(t)
   const later = card('todo')
   const before = card('todo')
 
   const row = await call('create_card', {
     title: 'Une étape', description: 'Voir #1.', parent: own.number, due: '2026-11-15',
-    subtasks: ['Lire', 'Écrire'], blocks: [later.number], blocked_by: [before.number],
+    blocks: [later.number], blocked_by: [before.number],
   })
   assert.equal(row.isError, false, row.text)
-  assert.match(row.text, /#4 « Une étape » créée dans « à faire » \(enfant de #1, échéance le 2026-11-15, 2 sous-tâche\(s\), bloque #2, bloquée par #3\)/)
+  assert.match(row.text, /#4 « Une étape » créée dans « à faire » \(enfant de #1, échéance le 2026-11-15, bloque #2, bloquée par #3\)/)
 
   const created = db.select().from(cards).where(eq(cards.number, 4)).get()!
   assert.equal(created.parentId, own.id)
   assert.equal(created.column, 'todo')
   assert.equal(created.dueAt, new Date(2026, 10, 15).getTime())
-  assert.equal(created.description, 'Voir #1.\n\n## Sous-tâches\n\n- [ ] Lire\n- [ ] Écrire')
+  assert.equal(created.description, 'Voir #1.')
   const links = db.select().from(cardBlocks).all().map((link) => [link.sourceId, link.targetId])
   assert.deepEqual(links.sort(), [[created.id, later.id], [before.id, created.id]].sort())
   // La référence `#1` est un backlink, comme pour une carte créée à la main.
@@ -160,58 +153,14 @@ test('append_card_description refuse sans carte, et dit comment s’en donner un
   assert.match(none.text, /link_card/)
 })
 
-test('edit_subtasks coche par libellé, ajoute sous la dernière case, et refuse un libellé inconnu', async (t) => {
-  const { own, call, read, notes } = await harness(t, { description: 'Plan :\n- [ ] Lire\n- [ ] Écrire\n\nFin.' })
-
-  const row = await call('edit_subtasks', { check: ['Lire'], add: ['Relire'] })
-  assert.equal(row.isError, false, row.text)
-  assert.equal(read(own.id).description, 'Plan :\n- [x] Lire\n- [ ] Écrire\n- [ ] Relire\n\nFin.')
-  assert.match(notes(own.id)[0]?.body ?? '', /Sous-tâches ajoutées : « Relire »/)
-
-  // Cocher seul ne laisse pas de note : la barre d'avancement le montre.
-  assert.equal((await call('edit_subtasks', { check: ['Écrire'] })).isError, false)
-  assert.equal(notes(own.id).length, 1)
-  assert.match((await call('edit_subtasks', { check: ['Écrire'] })).text, /déjà dans cet état/)
-
-  const unknown = await call('edit_subtasks', { uncheck: ['Publier'] })
-  assert.equal(unknown.isError, true)
-  assert.match(unknown.text, /Aucune sous-tâche « Publier ».*« Lire », « Écrire », « Relire »/)
-})
-
-test('promote_subtask crée une sœur sous la même parente, réécrit la ligne en #N, et la case suit #N', async (t) => {
-  const { db, own, card, call, read, notes } = await harness(t, { description: 'Plan :\n- [ ] Lire\n- [ ] Écrire le moteur\n- [x] Fait' })
-  const parent = card('in_progress')
-  db.update(cards).set({ parentId: parent.id }).where(eq(cards.id, own.id)).run()
-
-  const row = await call('promote_subtask', { subtask: 'Écrire le moteur' })
-  assert.equal(row.isError, false, row.text)
-  const created = db.select().from(cards).where(eq(cards.title, 'Écrire le moteur')).get()!
-  assert.equal(created.parentId, parent.id, 'une sœur, pas une enfant')
-  assert.equal(created.column, 'todo')
-  assert.equal(created.description, `Promue depuis une sous-tâche de #${own.number}.`)
-  assert.equal(read(own.id).description, `Plan :\n- [ ] Lire\n- [ ] #${created.number} Écrire le moteur\n- [x] Fait`)
-  assert.deepEqual(
-    db.select().from(cardBlocks).all().map((block) => [block.sourceId, block.targetId]),
-    [[created.id, own.id]],
-    'la nouvelle bloque l’origine, par défaut',
-  )
-  assert.ok(db.select().from(cardRefs).all().some((ref) => ref.sourceId === own.id && ref.targetId === created.id))
-  assert.match(notes(created.id)[0]?.body ?? '', /en promouvant une sous-tâche de #1/)
-  assert.match(notes(own.id)[0]?.body ?? '', new RegExp(`promue en carte #${created.number}`))
-
-  // La case suit #N : elle ne se coche pas à la main.
-  const manual = await call('edit_subtasks', { check: [`#${created.number} Écrire le moteur`] })
-  assert.equal(manual.isError, true)
-  assert.match(manual.text, /suit la carte/)
-
-  assert.match((await call('promote_subtask', { subtask: `#${created.number} Écrire le moteur` })).text, /déjà la carte/)
-  assert.match((await call('promote_subtask', { subtask: 'Fait' })).text, /est cochée/)
-  assert.match((await call('promote_subtask', { subtask: 'Publier' })).text, /Aucune sous-tâche « Publier »/)
-
-  const unblocked = await call('promote_subtask', { subtask: 'Lire', blocks: false, title: 'Lire le code' })
-  assert.equal(unblocked.isError, false, unblocked.text)
-  assert.equal(db.select().from(cardBlocks).all().length, 1)
-  assert.ok(db.select().from(cards).where(eq(cards.title, 'Lire le code')).get())
+test('edit_subtasks et promote_subtask ne sont plus des gestes : refusés sans rien écrire', async (t) => {
+  const { own, call, read } = await harness(t, { description: '- [ ] Lire' })
+  for (const [kind, payload] of [['edit_subtasks', { check: ['Lire'] }], ['promote_subtask', { subtask: 'Lire' }]] as const) {
+    const row = await call(kind, payload)
+    assert.equal(row.isError, true)
+    assert.match(row.text, /carte enfant/)
+  }
+  assert.equal(read(own.id).description, '- [ ] Lire')
 })
 
 test('link_card rattache une conversation lancée sans carte, et la carte démarre', async (t) => {

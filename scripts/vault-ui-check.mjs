@@ -16,9 +16,13 @@ import { removeOnExit } from './checks/cleanup.mjs'
  *
  * Les tests de `apps/server/test/vault-index.test.ts` prouvent les faits du texte ; ce
  * qu'ils ne peuvent pas prouver, c'est qu'un chemin saisi dans l'interface déclenche la
- * passe et que les comptes arrivent à l'écran. C'est tout ce que cette suite vérifie —
- * et elle le fait sur un vrai vault versionné, parce que le rattrapage par `git diff`
- * en dépend.
+ * passe et que les comptes arrivent à l'écran — sur un vrai vault versionné, parce que
+ * le rattrapage par `git diff` en dépend.
+ *
+ * Puis l'atelier, joint par l'onglet Savoir de la Bibliothèque : la dernière note
+ * ouverte d'office, l'arbre du panneau, Liens, Rapprochements et Historique, l'écriture
+ * enregistrée à la pause, un `[[lien]]` écrit puis suivi, une note créée dans un
+ * dossier, Parcourir trié, et les deux écrans au téléphone (390 px).
  *
  * Base, serveurs et vault sont jetables : aucune instance de l'utilisateur n'est
  * touchée.
@@ -179,36 +183,37 @@ try {
   assert.deepEqual(drafts.map((entry) => entry.path), ['Ébauche.md'], 'Une ébauche est une note sans dossier')
 
 
-  // ── Le lieu Savoir, la page du vault, l'éditeur et le panneau ───────────────────
+  // ── Le Savoir de la Bibliothèque, la page du vault, l'éditeur et le panneau ────
 
   // Les réglages sont une modale : tant qu'elle est ouverte, la colonne est derrière.
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'detached' })
 
-  // Le lieu est allumé par défaut : la colonne doit le porter sans rien régler.
-  await page.locator('[aria-label="Lieux"]').getByRole('button', { name: 'Savoir', exact: true }).click()
-  await page.waitForURL('**/vault')
+  // Le Savoir est un onglet de la Bibliothèque, l'entrée de la colonne (#352).
+  await page.getByRole('navigation', { name: 'Navigation' }).getByRole('button', { name: 'Bibliothèque' }).click()
+  await page.waitForURL(/\/bibliotheque/)
+  await page.getByRole('navigation', { name: 'Bibliothèque' }).getByRole('link', { name: 'Savoir', exact: true }).click()
+  await page.waitForURL('**/bibliotheque/savoir')
 
-  // La colonne dit ce qui réclame, et les comptes viennent de l'index.
-  await page.getByRole('link', { name: /^Ébauches/ }).waitFor()
-  await page.getByRole('link', { name: /^Sans lien entrant/ }).waitFor()
-  await page.getByRole('link', { name: /^Carrefours/ }).waitFor()
-  // Récentes : la porte réelle du lieu. Le degré entrant suit le titre, pour qui range.
-  await page.getByRole('link', { name: /^Disparue/ }).waitFor()
-
-  // L'atelier ouvre sur la dernière note touchée, pas sur un choix à faire.
-  await page.getByRole('heading', { level: 1 }).waitFor()
+  // L'atelier ouvre sur la dernière note touchée, pas sur un choix à faire. La ligne de la
+  // note est un titre de niveau 2, sous la bande de la Bibliothèque (#473).
+  await page.getByRole('heading', { level: 2, name: /Produit\s+Disparue/ }).waitFor()
   await page.locator('.cm-content').waitFor()
   await page.screenshot({ animations: 'disabled', path: join(shots, '06-atelier-sombre.png') })
 
-  // Une note ouverte depuis la colonne : son titre et son dossier sont dans la bande.
-  await page.getByRole('link', { name: /^Rapprochement\b/ }).first().click()
-  await page.waitForURL('**/vault/note/Produit/Rapprochement.md')
-  await page.getByRole('heading', { level: 1, name: /Produit\s+Rapprochement/ }).waitFor()
+  // Une note ouverte depuis l'arbre du panneau : son titre et son dossier sont dans la bande.
+  await page.getByRole('button', { name: 'Ouvrir le panneau', exact: true }).click()
+  await page.getByRole('button', { name: 'Notes', exact: true }).click()
+  await page.getByRole('button', { name: 'Rapprochement', exact: true }).click()
+  // La note s'ouvre dans la Bibliothèque, sans la quitter (#474).
+  await page.waitForURL('**/bibliotheque/savoir/Produit/Rapprochement.md')
+  await page.getByRole('navigation', { name: 'Bibliothèque' }).getByRole('link', { name: 'Savoir', exact: true }).waitFor()
+  await page.getByRole('heading', { level: 2, name: /Produit\s+Rapprochement/ }).waitFor()
   // Cinq notes la citent : la pastille le dit, et c'est un fait du texte.
   await page.getByText('5 liens entrants', { exact: true }).waitFor()
 
-  // Le panneau s'ouvre depuis la bande de la note, et retient son état.
+  // Une autre note est une autre page : le panneau s'y referme, et se rouvre de la bande.
+  await page.locator('[data-panel="vault"]').waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'Ouvrir le panneau', exact: true }).click()
 
   // Liens montre l'inversion exacte des liens sortants.
@@ -243,7 +248,7 @@ try {
 
   // Le lien écrit se suit d'un clic : c'est le geste qui fait du vault un atelier.
   await page.locator('.cm-vault-link').first().click()
-  await page.waitForURL('**/vault/note/Produit/Atelier.md')
+  await page.waitForURL('**/bibliotheque/savoir/Produit/Atelier.md')
 
   // Le panneau suit la page (`setPanelScope`) : une autre note est une autre page, il
   // s'y referme, et se rouvre d'un geste.
@@ -257,12 +262,16 @@ try {
   await page.getByRole('button', { name: 'Nouvelle note dans « Journal »', exact: true }).click()
   await page.getByPlaceholder('Titre de la note').fill('Note née dans l’arbre')
   await page.keyboard.press('Enter')
-  await page.waitForURL('**/vault/note/Journal/Note%20n%C3%A9e%20dans%20l%E2%80%99arbre.md')
-  await page.getByRole('heading', { level: 1, name: /Journal\s+Note née dans l’arbre/ }).waitFor()
+  await page.waitForURL('**/bibliotheque/savoir/Journal/Note%20n%C3%A9e%20dans%20l%E2%80%99arbre.md')
+  await page.getByRole('heading', { level: 2, name: /Journal\s+Note née dans l’arbre/ }).waitFor()
   await page.screenshot({ animations: 'disabled', path: join(shots, '10-panneau-arbre-sombre.png') })
 
-  // Parcourir : les colonnes qu'on trie, quand on range plutôt qu'on écrit.
-  await page.getByRole('link', { name: /^Sans lien entrant/ }).click()
+  // Parcourir : les colonnes qu'on trie, quand on range plutôt qu'on écrit. Le menu
+  // « Parcourir » de la ligne de la note nomme les cinq listes (#474).
+  await page.getByRole('button', { name: 'Parcourir', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Sans lien entrant', exact: true }).waitFor()
+  await page.screenshot({ animations: 'disabled', path: join(shots, '10b-menu-parcourir-sombre.png') })
+  await page.getByRole('menuitem', { name: 'Sans lien entrant', exact: true }).click()
   await page.waitForURL('**/vault/parcourir?liste=orphans')
   await page.getByRole('columnheader', { name: /Entrants/ }).waitFor()
   await page.getByRole('cell', { name: 'Note née dans l’arbre' }).waitFor()
@@ -285,13 +294,15 @@ try {
   await page.screenshot({ animations: 'disabled', path: join(shots, '13-parcourir-mobile-sombre.png') })
 
   // La page du vault au doigt : l'écriture occupe l'écran, le panneau le recouvre.
+  // L'ancienne adresse d'une note mène à l'onglet Savoir de la Bibliothèque (#474).
   await page.goto(`${base}/vault/note/Produit/Atelier.md`)
+  await page.waitForURL('**/bibliotheque/savoir/Produit/Atelier.md')
   await page.locator('.cm-content').waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   await page.screenshot({ animations: 'disabled', path: join(shots, '14-atelier-mobile-sombre.png') })
 
   assert.deepEqual(errors, [])
-  console.log('OK : réglage du vault, lieu Savoir, atelier, [[lien]] écrit puis suivi, panneau (Liens, Historique, arbre), création dans un dossier, Parcourir trié, et les deux écrans au doigt.')
+  console.log('OK : réglage du vault, Savoir de la Bibliothèque, atelier, [[lien]] écrit puis suivi, panneau (Liens, Historique, arbre), création dans un dossier, Parcourir trié, et les deux écrans au doigt.')
 } finally {
   await browser?.close()
   for (const child of children.reverse()) {

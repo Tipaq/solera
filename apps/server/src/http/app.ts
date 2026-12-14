@@ -69,9 +69,8 @@ import { registerAuthRoutes } from './routes/auth.js'
 import { registerAuthHooks } from './auth-hooks.js'
 import { registerClaudeSessionRoutes } from './routes/claude-sessions.js'
 import { registerCardRoutes } from './routes/cards.js'
-import { registerMilestoneRoutes } from './routes/milestones.js'
-import { registerRefinementRoutes } from './routes/refinement.js'
-import type { MilestoneRuns } from '../milestones/milestone-runs.js'
+import { registerCardRunRoutes } from './routes/card-runs.js'
+import type { CardRuns } from '../card-runs/card-runs.js'
 import { registerIssueRoutes } from './routes/issues.js'
 import { registerConversationRoutes } from './routes/conversations.js'
 import { registerSessionMessageRoutes } from './routes/session-messages.js'
@@ -140,7 +139,7 @@ export async function buildApp(
   actions: ActionRunner,
   cardClosure?: CardClosure,
   issues?: IssueSources,
-  milestones?: MilestoneRuns,
+  cardRuns?: CardRuns,
   pullRequests?: ProjectPullRequests,
   /** Les demandes des agents, que les outils MCP portés appellent sans passer par la table. */
   agentRequests?: AgentRequests,
@@ -244,8 +243,7 @@ export async function buildApp(
     { forge: ghForge, worktreeStatus, token: githubToken },
   )
   registerCardRoutes(app, ctx, attachments)
-  registerRefinementRoutes(app, ctx, log)
-  if (milestones) registerMilestoneRoutes(app, ctx, milestones)
+  if (cardRuns) registerCardRunRoutes(app, ctx, cardRuns)
   if (issues) registerIssueRoutes(app, ctx, issues)
   registerJournalRoutes(app, ctx)
   registerUserRoutes(app, ctx)

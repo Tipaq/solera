@@ -18,7 +18,7 @@ const MAX_CAPTION_CHARS = 500
 export const shareArtifactTool = defineTool({
   name: 'share_artifact',
   description:
-    "Livre un fichier à l'utilisateur : il le voit dans le fil de cette conversation (image, PDF) ou le télécharge, sur ordinateur comme sur téléphone. Réserve-le aux livrables destinés à l'utilisateur — un PDF, un export, une image, un rapport — et ne partage jamais le code que tu as modifié : il se lit dans le dépôt et dans les diffs. Le fichier est copié au moment de l'appel, tel qu'il est : repartage-le après l'avoir modifié. Un seul fichier par appel ; pour en livrer plusieurs, fais-en une archive zip.",
+    "Livre un fichier à l'utilisateur : il le voit dans cette session (image, PDF) ou le télécharge, sur ordinateur comme sur téléphone. Réserve-le aux livrables destinés à l'utilisateur — un PDF, un export, une image, un rapport — et ne partage jamais le code que tu as modifié : il se lit dans le dépôt et dans les diffs. Le fichier est copié au moment de l'appel, tel qu'il est : repartage-le après l'avoir modifié. Un seul fichier par appel ; pour en livrer plusieurs, fais-en une archive zip.",
   family: 'soleraMcp',
   offered: (caller) => caller.kind === 'session',
   schema: z.object({
@@ -74,7 +74,7 @@ export const shareArtifactTool = defineTool({
     return toolText(
       JSON.stringify({
         artifact,
-        message: `« ${artifact.filename} » est livré : l'utilisateur le voit dans le fil et peut le télécharger.`,
+        message: `« ${artifact.filename} » est livré : l'utilisateur le voit dans la session et peut le télécharger.`,
       }),
     )
   },

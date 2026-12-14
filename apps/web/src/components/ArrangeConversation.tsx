@@ -1,9 +1,9 @@
-import { FilePlus2, FileText, FolderPlus, Search, SquareLibrary } from 'lucide-react'
+import { FilePlus2, FileText, FolderPlus } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ConversationDto, ProjectDto } from '@solera/protocol'
-import { Button, cx, Dialog, DialogBody, DialogClose, DialogFooter, EmptyLine, MenuItem, MenuSeparator, MenuSub, Modal, useUiLabels } from '@solera/ui'
-import { SearchLine } from './SearchLine'
+import { Button, Dialog, DialogBody, DialogClose, DialogFooter, useUiLabels } from '@solera/ui'
+import { PickerDialog, PickerRow } from './PickerDialog'
 import { AGENT_LABELS } from './AgentIcon'
 import { ProjectAvatar } from './ProjectAvatar'
 import { ApiRequestError } from '../lib/api'
@@ -12,9 +12,6 @@ import { interruptConversation, useMoveConversation } from '../lib/conversations
 import { useTranslate } from '../lib/i18n'
 import { useProjects } from '../lib/projects'
 import { notePath, useKeepConversationAsNote, useVaultState } from '../lib/vault'
-
-/** Au-delà, la liste cesse d'être « les récents » et redevient une liste de projets. */
-const RECENT_LIMIT = 5
 
 /** Le temps laissé à un tour interrompu pour se terminer avant de renoncer. */
 const STOP_TIMEOUT_MS = 15_000
@@ -51,7 +48,6 @@ export function useArrangeConversation(conversation: ConversationDto) {
   const candidates = useCandidates(conversation)
   const [refusal, setRefusal] = useState<ArrangeRefusal | null>(null)
   const [stopping, setStopping] = useState(false)
-  const [searching, setSearching] = useState(false)
   const [arranging, setArranging] = useState(false)
 
   // Le fil change d'adresse : rester sur l'ancienne afficherait une page introuvable à
@@ -117,21 +113,11 @@ export function useArrangeConversation(conversation: ConversationDto) {
     toProject,
     keepAsNote,
     canKeepAsNote: vault?.configured === true && !keep.isPending,
-    openSearch: () => setSearching(true),
     /** La modale du fil libre, ouverte depuis l'en-tête de la conversation. */
     openFreeThread: () => setArranging(true),
     pending: move.isPending || keep.isPending,
     dialogs: (
       <>
-        <ProjectSearchDialog
-          conversation={conversation}
-          open={searching}
-          onOpenChange={setSearching}
-          onPick={(projectId) => {
-            setSearching(false)
-            toProject(projectId)
-          }}
-        />
         <ArrangeFreeThreadDialog
           projects={candidates}
           open={arranging}
@@ -149,6 +135,11 @@ export function useArrangeConversation(conversation: ConversationDto) {
             setArranging(false)
             navigate(`/projects/new?adopt=${conversation.id}`)
           }}
+          // Rendre une session rangée à « Sans projet » : le pendant exact du rangement.
+          onLeaveProject={conversation.projectId === null ? undefined : () => {
+            setArranging(false)
+            toProject(null)
+          }}
         />
         <ArrangeRefusalDialog
           refusal={refusal}
@@ -161,8 +152,6 @@ export function useArrangeConversation(conversation: ConversationDto) {
   }
 }
 
-export type ArrangeConversation = ReturnType<typeof useArrangeConversation>
-
 /** Les projets où ce fil peut aller. */
 function useCandidates(conversation: ConversationDto): ProjectDto[] {
   const { data: projects } = useProjects()
@@ -174,75 +163,6 @@ function useCandidates(conversation: ConversationDto): ProjectDto[] {
         (project) => project.archivedAt === null && project.id !== conversation.projectId,
       ),
     [projects, conversation.projectId],
-  )
-}
-
-/**
- * *Ranger…* — où va cette conversation, décidé après coup.
- *
- * Le rangement est un geste **séparé et tardif**, et c'est tout le propos : on ouvre un
- * fil parce qu'on a une question, savoir de quel projet elle relève vient ensuite,
- * parfois jamais. **Ne rien faire reste une réponse valable** — il n'y a donc ici ni
- * rappel, ni badge, ni projet proposé d'office.
- *
- * Quatre destinations. *En faire un projet* demande un répertoire de travail, ce qui est
- * exactement ce qui manquait au fil, et passe donc par la page de création. *Garder en
- * note* copie le fil en ébauche du Savoir et l'y ouvre ; l'entrée reste visible et
- * désactivée quand aucun vault n'est réglé, pour dire que le geste existe.
- *
- * Rendu comme un sous-menu à insérer dans le `⋯` d'un fil, et non comme un menu à lui :
- * c'est la ligne de la conversation qui porte ses actions, ici comme ailleurs. Le geste
- * et ses dialogues viennent de `useArrangeConversation`, tenu par la ligne.
- */
-export function ArrangeConversationMenu({
-  conversation,
-  arrange,
-}: {
-  conversation: ConversationDto
-  arrange: ArrangeConversation
-}) {
-  const t = useTranslate()
-  const navigate = useNavigate()
-  const candidates = useCandidates(conversation)
-
-  return (
-    <MenuSub icon={<SquareLibrary size={14} />} label={t('arrange.label')}>
-      {candidates.slice(0, RECENT_LIMIT).map((project) => (
-        <MenuItem
-          key={project.id}
-          icon={<ProjectAvatar project={project} className="size-3.5" />}
-          onSelect={() => arrange.toProject(project.id)}
-        >
-          {t('arrange.into', { name: project.name })}
-        </MenuItem>
-      ))}
-
-      {candidates.length > RECENT_LIMIT ? (
-        <MenuItem icon={<Search size={14} />} onSelect={arrange.openSearch}>
-          {t('arrange.search')}
-        </MenuItem>
-      ) : null}
-
-      {/* Rendre un fil à la boîte de réception : le pendant exact du rangement, et la
-          seule façon de revenir sur un geste qui emporte worktree et carte. */}
-      {conversation.projectId !== null ? (
-        <MenuItem icon={<FilePlus2 size={14} />} onSelect={() => arrange.toProject(null)}>
-          {t('arrange.none')}
-        </MenuItem>
-      ) : null}
-
-      <MenuSeparator />
-
-      <MenuItem
-        icon={<FolderPlus size={14} />}
-        onSelect={() => navigate(`/projects/new?adopt=${conversation.id}`)}
-      >
-        {t('arrange.newProject')}
-      </MenuItem>
-      <MenuItem icon={<FileText size={14} />} disabled={!arrange.canKeepAsNote} onSelect={arrange.keepAsNote}>
-        {t('arrange.vault')}
-      </MenuItem>
-    </MenuSub>
   )
 }
 
@@ -333,41 +253,10 @@ export function ArrangeRefusalDialog({
 }
 
 /**
- * Chercher un projet quand les récents ne suffisent pas.
+ * Déplacer une session (cartes #118 et #352), depuis son ⋯ ou l'en-tête d'un fil libre.
  *
- * Un champ et une liste, rien d'autre : ce n'est pas la palette, qui cherche partout,
- * mais la suite d'un geste déjà engagé — on sait ce qu'on range, il ne reste qu'à dire où.
- */
-function ProjectSearchDialog({
-  conversation,
-  open,
-  onOpenChange,
-  onPick,
-}: {
-  conversation: ConversationDto
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onPick: (projectId: string) => void
-}) {
-  const t = useTranslate()
-  return (
-    <ProjectPickerDialog
-      title={t('arrange.search.title')}
-      projects={useCandidates(conversation)}
-      open={open}
-      onOpenChange={onOpenChange}
-      onPick={onPick}
-    />
-  )
-}
-
-/**
- * Ranger un fil libre, depuis son en-tête (carte #118).
- *
- * L'en-tête d'un fil rangé garde le nom de son projet en lien : seul le fil libre, qui
- * n'a pas de projet à nommer, ouvre cette modale. Elle reprend la recherche et y ajoute
- * les deux autres destinations : garder le fil en note dans le Savoir, ou en faire un
- * projet.
+ * Un projet de la liste, garder la session en note dans le Savoir, en faire un projet,
+ * ou, si elle en a un, la rendre à « Sans projet ».
  */
 export function ArrangeFreeThreadDialog({
   projects,
@@ -377,6 +266,7 @@ export function ArrangeFreeThreadDialog({
   onPick,
   onKeepAsNote,
   onNewProject,
+  onLeaveProject,
 }: {
   projects: ProjectDto[]
   open: boolean
@@ -385,6 +275,8 @@ export function ArrangeFreeThreadDialog({
   onPick: (projectId: string) => void
   onKeepAsNote: () => void
   onNewProject: () => void
+  /** Absent pour une session sans projet, qui n'a rien à quitter. */
+  onLeaveProject?: () => void
 }) {
   const t = useTranslate()
   return (
@@ -402,33 +294,14 @@ export function ArrangeFreeThreadDialog({
           <PickerRow icon={<FolderPlus size={16} />} onClick={onNewProject}>
             {t('arrange.newProject')}
           </PickerRow>
+          {onLeaveProject ? (
+            <PickerRow icon={<FilePlus2 size={16} />} onClick={onLeaveProject}>
+              {t('arrange.none')}
+            </PickerRow>
+          ) : null}
         </>
       }
     />
-  )
-}
-
-function PickerRow({
-  icon,
-  disabled = false,
-  onClick,
-  children,
-}: {
-  icon: ReactNode
-  disabled?: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-ink-soft hover:bg-surface-high hover:text-ink disabled:pointer-events-none disabled:opacity-50"
-    >
-      <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-      <span className="min-w-0 truncate">{children}</span>
-    </button>
   )
 }
 
@@ -449,53 +322,19 @@ export function ProjectPickerDialog({
   footer?: ReactNode
 }) {
   const t = useTranslate()
-  const [query, setQuery] = useState('')
-  const needle = query.trim().toLocaleLowerCase()
-  const matches = needle
-    ? projects.filter((project) => project.name.toLocaleLowerCase().includes(needle))
-    : projects
-
   return (
-    <Modal
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setQuery('')
-        onOpenChange(next)
-      }}
+    <PickerDialog
       title={title}
-      titleClassName="border-b border-line px-4 py-3 text-sm font-medium pt-safe"
-      aria-describedby={undefined}
-      className={cx(
-        'surface fixed z-50 flex flex-col overflow-hidden border-line shadow-pop',
-        'inset-0 border-0',
-        'sm:inset-auto sm:top-24 sm:left-1/2 sm:max-h-[70dvh] sm:w-[min(28rem,92vw)]',
-        'sm:-translate-x-1/2 sm:rounded-xl sm:border',
-      )}
-    >
-      <SearchLine
-        autoFocus
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        label={t('arrange.search.placeholder')}
-        placeholder={t('arrange.search.placeholder')}
-      />
-
-      <div className={cx('min-h-0 flex-1 overflow-y-auto p-1', !footer && 'pb-safe')}>
-        {matches.map((project) => (
-          <PickerRow
-            key={project.id}
-            icon={<ProjectAvatar project={project} className="size-4" />}
-            onClick={() => onPick(project.id)}
-          >
-            {project.name}
-          </PickerRow>
-        ))}
-        {matches.length === 0 ? (
-          <EmptyLine className="justify-center px-2.5 py-6">{t('arrange.search.empty')}</EmptyLine>
-        ) : null}
-      </div>
-
-      {footer ? <div className="shrink-0 border-t border-line p-1 pb-safe">{footer}</div> : null}
-    </Modal>
+      items={projects}
+      keyOf={(project) => project.id}
+      labelOf={(project) => project.name}
+      iconOf={(project) => <ProjectAvatar project={project} className="size-4" />}
+      open={open}
+      onOpenChange={onOpenChange}
+      onPick={(project) => onPick(project.id)}
+      placeholder={t('arrange.search.placeholder')}
+      empty={t('arrange.search.empty')}
+      footer={footer}
+    />
   )
 }

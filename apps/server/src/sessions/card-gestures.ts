@@ -12,15 +12,11 @@ import {
   CARD_CLOSED_COLUMNS,
   CARD_RELATION_KINDS,
   appendCardPrecision,
-  appendSubtasks,
-  parseSubtasks,
-  toggleSubtask,
 } from '@solera/protocol'
 import { addCardBlock } from '../cards/blocks.js'
 import { addCardNote } from '../cards/notes.js'
 import { addCardRelation, duplicateOf, removeCardRelation } from '../cards/relations.js'
-import { createCard, syncCardReferences } from '../cards/create.js'
-import { promoteSubtask } from '../cards/promote.js'
+import { createCard, syncCardReferences, writeCardReferences } from '../cards/create.js'
 import { recordCardMove } from '../cards/moves.js'
 import { HttpError } from '../http/errors.js'
 import { clip } from '../text.js'
@@ -31,8 +27,7 @@ import { Refusal } from './refusal.js'
  *
  * Tout ici s'ajoute ou se reprend d'un geste, et c'est le critère qui le met dans le
  * socle plutôt que derrière un clic : créer une carte complète, compléter la description
- * de **sa** carte sans réécrire ce qui précède, y cocher ou ajouter des sous-tâches, et
- * rattacher à une carte la conversation lancée sans elle, relier deux cartes par un lien
+ * de **sa** carte sans réécrire ce qui précède, rattacher à une carte la conversation lancée sans elle, relier deux cartes par un lien
  * informatif (« liée à », « doublon de »). Ce qui défait le choix d'une
  * personne — un verdict, l'échéance ou la parente d'une carte existante — se propose,
  * par `request_card_change`.
@@ -46,9 +41,6 @@ const TITLE_MAX = 200
 export const DESCRIPTION_MAX = 20_000
 /** Un ajout est un paragraphe, pas un rapport : au-delà, une note ou un fichier. */
 export const MAX_PRECISION_CHARS = 4000
-/** Une sous-tâche est un petit pas ; au-delà de quelques dizaines, c'est des cartes. */
-export const MAX_SUBTASKS = 30
-export const SUBTASK_LABEL_MAX = 300
 /** Liens « bloque » qu'une création peut poser d'un coup. */
 const MAX_CARD_LINKS = 20
 
@@ -93,34 +85,10 @@ function noteFrom(db: Db | Tx, cardId: string, conversationId: string, body: str
   addCardNote(db, { cardId, conversationId, body, at })
 }
 
-/** La note qu'un ajout de sous-tâches laisse sur la carte, par un agent ou par un clic. */
-export function subtasksAddedNote(labels: readonly string[]): string {
-  return `Sous-tâches ajoutées : ${labels.map((label) => `« ${label} »`).join(', ')}.`
-}
-
-/** Les libellés des sous-tâches qu'une description porte déjà. */
-export function subtaskLabels(description: string): Set<string> {
-  return new Set(parseSubtasks(description).map((subtask) => subtask.label))
-}
-
-/** Des libellés de sous-tâches, nettoyés et bornés ; les vides sont retirés. */
-export function labelList(value: unknown, field: string): string[] {
-  if (value === undefined) return []
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
-    throw new Refusal(`Le paramètre \`${field}\` est une liste de libellés.`)
-  }
-  const labels = (value as string[]).map((label) => label.replace(/\s+/g, ' ').trim()).filter((label) => label !== '')
-  if (labels.length > MAX_SUBTASKS) throw new Refusal(`Trop de sous-tâches dans \`${field}\` (${MAX_SUBTASKS} au plus).`)
-  if (labels.some((label) => label.length > SUBTASK_LABEL_MAX)) {
-    throw new Refusal(`Une sous-tâche tient en une ligne (${SUBTASK_LABEL_MAX} caractères au plus).`)
-  }
-  return labels
-}
-
 // --- create_card -----------------------------------------------------------------
 
 /**
- * Crée une carte complète : parente, échéance, sous-tâches et liens « bloque » d'un coup.
+ * Crée une carte complète : parente, échéance et liens « bloque » d'un coup.
  *
  * Toujours en « à faire » : une carte ouverte par un agent est une proposition, pas un
  * travail engagé. Elle avance quand une session la prend, comme toute autre. Tout est
@@ -133,13 +101,11 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
   // Le board appartient à un projet : un fil libre n'en a pas, et il n'y a donc nulle
   // part où poser la carte tant qu'il n'est pas rangé.
   if (requester.projectId === null) {
-    throw new Refusal("Cette conversation n'appartient à aucun projet : il n'y a pas de board où créer une carte.")
+    throw new Refusal("Cette session n'appartient à aucun projet : il n'y a nulle part où créer une carte.")
   }
   const projectId = requester.projectId
 
-  const subtasks = labelList(payload.subtasks, 'subtasks')
-  const base = typeof payload.description === 'string' ? payload.description.trim() : ''
-  const description = appendSubtasks(base, subtasks)
+  const description = typeof payload.description === 'string' ? payload.description.trim() : ''
   if (description.length > DESCRIPTION_MAX) throw new Refusal('Description trop longue (20 000 caractères au plus).')
 
   let parent: CardRow | null = null
@@ -176,7 +142,6 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
   const details = [
     parent ? `enfant de #${parent.number}` : null,
     dueAt !== null ? `échéance le ${payload.due as string}` : null,
-    subtasks.length > 0 ? `${subtasks.length} sous-tâche(s)` : null,
     blocks.length > 0 ? `bloque ${blocks.map((other) => `#${other.number}`).join(', ')}` : null,
     blockedBy.length > 0 ? `bloquée par ${blockedBy.map((other) => `#${other.number}`).join(', ')}` : null,
   ].filter((part) => part !== null)
@@ -185,14 +150,29 @@ export function createCardFor(db: Db, requester: Requester, payload: Record<stri
 
 // --- la carte de la conversation ---------------------------------------------------
 
+/**
+ * La carte d'une session : celle qu'elle traite, ou, pour une session de découpage sans
+ * carte, celle qu'elle prépare (#453). Le lancement d'un découpage ne rattache pas la
+ * carte (`routes/conversations.ts`), et `prepare-card` doit pourtant la réécrire et la
+ * ranger.
+ */
+export function ownCardIdOf(requester: Pick<ConversationRow, 'cardId' | 'splitCardId' | 'purpose'>): string | null {
+  return requester.cardId ?? (requester.purpose === 'split' ? requester.splitCardId : null)
+}
+
+/**
+ * Les colonnes où une session de découpage range la carte qu'elle prépare : la mettre
+ * « à préciser » pendant qu'elle la prépare, et la rendre « à faire » quand elle est prête.
+ */
+export const PREPARING_TARGETS: readonly string[] = ['to_clarify', 'todo']
+
 /** La carte de la conversation, ou un refus qui dit comment s'en donner une. */
-function ownCard(db: Db, requester: Pick<ConversationRow, 'cardId'>, projectId: string): CardRow {
-  const card = requester.cardId
-    ? db.select().from(cards).where(and(eq(cards.id, requester.cardId), eq(cards.projectId, projectId))).get()
-    : undefined
+function ownCard(db: Db, requester: Pick<ConversationRow, 'cardId' | 'splitCardId' | 'purpose'>, projectId: string): CardRow {
+  const id = ownCardIdOf(requester)
+  const card = id ? db.select().from(cards).where(and(eq(cards.id, id), eq(cards.projectId, projectId))).get() : undefined
   if (!card) {
     throw new Refusal(
-      "Cette conversation n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec link_card ; ces gestes ne valent que pour la carte de la conversation.",
+      "Cette session n'est rattachée à aucune carte. Si une carte décrit bien ton travail, rattache-la avec link_card ; ces gestes ne valent que pour la carte de la session.",
     )
   }
   return card
@@ -259,121 +239,56 @@ export function appendOwnDescription(
 }
 
 /**
- * La description de la carte une fois les sous-tâches cochées, décochées ou ajoutées, ou
- * un refus. Sans écrire, comme `planPrecision`.
- */
-export function planSubtaskEdit(
-  card: Pick<CardRow, 'number' | 'description'>,
-  payload: Record<string, unknown>,
-): { description: string; changed: string[]; add: string[] } {
-  const check = labelList(payload.check, 'check')
-  const uncheck = labelList(payload.uncheck, 'uncheck')
-  const add = labelList(payload.add, 'add')
-  if (check.length + uncheck.length + add.length === 0) {
-    throw new Refusal('Donne au moins une sous-tâche dans `check`, `uncheck` ou `add`.')
-  }
-  let description = card.description
-  const changed: string[] = []
-  for (const [labels, checked] of [[check, true], [uncheck, false]] as const) {
-    for (const label of labels) {
-      const subtasks = parseSubtasks(description)
-      const named = subtasks.filter((subtask) => subtask.label === label)
-      if (named.length === 0) {
-        const known = subtasks.map((subtask) => `« ${subtask.label} »`).join(', ')
-        throw new Refusal(
-          `Aucune sous-tâche « ${label} » sur #${card.number}.${known ? ` Celles qui existent : ${known}.` : ' Elle n’en a aucune : ajoute-la avec `add`.'}`,
-        )
-      }
-      const target = named.find((subtask) => subtask.checked !== checked)
-      if (!target) continue
-      if (target.card !== null) {
-        throw new Refusal(`« ${label} » suit la carte #${target.card} : sa case se coche quand #${target.card} est terminée.`)
-      }
-      description = toggleSubtask(description, target.index, checked) ?? description
-      changed.push(`${checked ? 'cochée' : 'décochée'} « ${label} »`)
-    }
-  }
-  description = appendSubtasks(description, add)
-  if (description.length > DESCRIPTION_MAX) throw new Refusal('La description dépasserait 20 000 caractères.')
-  return { description, changed, add }
-}
-
-/**
- * Coche, décoche ou ajoute des sous-tâches à sa carte.
+ * Le titre et la description de sa carte une fois réécrits, ou un refus. Sans écrire :
+ * `update_cards` s'en sert pour tout valider avant son premier geste.
  *
- * Désignées par leur libellé et non par leur rang : l'agent les lit dans `read_card`,
- * où elles sont écrites, et un rang compté de tête serait faux à la première case
- * qu'une personne insère. Deux cases au même libellé se cochent dans l'ordre du texte.
+ * Seulement tant que la carte est « à préciser » (#453) : c'est le temps où on la
+ * prépare avec l'utilisateur, et son texte est encore un brouillon. Ensuite, il est la
+ * consigne d'une personne, et une session ne fait plus que le compléter.
  */
-export function editOwnSubtasks(
-  db: Db,
-  requester: ConversationRow,
-  projectId: string,
+export function planRewrite(
+  card: Pick<CardRow, 'number' | 'title' | 'description' | 'column' | 'toClarifySince'>,
   payload: Record<string, unknown>,
-): string {
-  // Les paramètres d'abord : ils se refusent même sans carte.
-  const count = ['check', 'uncheck', 'add'].reduce((total, field) => total + labelList(payload[field], field).length, 0)
-  if (count === 0) throw new Refusal('Donne au moins une sous-tâche dans `check`, `uncheck` ou `add`.')
-  const card = ownCard(db, requester, projectId)
-  const { description, changed, add } = planSubtaskEdit(card, payload)
-  if (description === card.description) return `Rien à changer : les sous-tâches de #${card.number} sont déjà dans cet état.`
-
-  // Cocher se voit dans la barre d'avancement de la carte, et une note par case
-  // noierait le fil ; ajouter change le travail décrit, et se dit.
-  const note = add.length > 0 ? subtasksAddedNote(add) : null
-  rewriteDescription(db, card, description, note, requester.id)
-  syncCardReferences(db, card, description)
-  const parts = [...changed, ...(add.length > 0 ? [`${add.length} ajoutée(s)`] : [])]
-  return `Sous-tâches de #${card.number} mises à jour : ${parts.join(', ')}.`
-}
-
-// --- promote_subtask --------------------------------------------------------------
-
-/**
- * Promeut une sous-tâche de sa carte en carte sœur (#71), quand elle se révèle trop
- * grosse pour la session.
- *
- * Seul et dans le socle : c'est `create_card` avec la parente de sa carte, puis une ligne
- * de sa description réécrite comme `edit_subtasks` le fait d'une case. Seulement sur sa
- * carte, comme les autres gestes sur la description.
- */
-export function promoteOwnSubtask(db: Db, requester: ConversationRow, projectId: string, payload: Record<string, unknown>): string {
-  const label = typeof payload.subtask === 'string' ? payload.subtask.replace(/\s+/g, ' ').trim() : ''
-  if (!label) throw new Refusal('Le paramètre `subtask` est le libellé de la sous-tâche, tel que read_card le montre.')
-  const title = typeof payload.title === 'string' ? payload.title.trim() : undefined
-  if (title !== undefined && (title === '' || title.length > TITLE_MAX)) {
-    throw new Refusal(`Le paramètre \`title\` tient en 1 à ${TITLE_MAX} caractères.`)
-  }
-  if (payload.blocks !== undefined && typeof payload.blocks !== 'boolean') throw new Refusal('Le paramètre `blocks` est vrai ou faux.')
-  const blocks = payload.blocks !== false
-  const card = ownCard(db, requester, projectId)
-
-  const subtasks = parseSubtasks(card.description)
-  const named = subtasks.filter((subtask) => subtask.label === label)
-  if (named.length === 0) {
-    const known = subtasks.map((subtask) => `« ${subtask.label} »`).join(', ')
-    throw new Refusal(`Aucune sous-tâche « ${label} » sur #${card.number}.${known ? ` Celles qui existent : ${known}.` : ''}`)
-  }
-  const target = named.find((subtask) => subtask.card === null && !subtask.checked)
-  if (!target) {
-    const promoted = named.find((subtask) => subtask.card !== null)
+): { title: string; description: string } {
+  if (card.column !== 'todo' || card.toClarifySince === null) {
     throw new Refusal(
-      promoted ? `« ${label} » est déjà la carte #${promoted.card}.` : `« ${label} » est cochée : elle n'a plus rien à porter.`,
+      `Le titre et la description de #${card.number} ne se réécrivent que tant qu'elle est « à préciser », le temps de la préparer. Complète-la plutôt avec \`append_description\`.`,
     )
   }
+  const title = typeof payload.title === 'string' ? payload.title.trim() : card.title
+  const description = typeof payload.description === 'string' ? payload.description.trim() : card.description
+  if (!title) throw new Refusal('Le titre ne peut pas être vide.')
+  if (title.length > TITLE_MAX) throw new Refusal(`Titre trop long (${TITLE_MAX} caractères au plus).`)
+  if (description.length > DESCRIPTION_MAX) throw new Refusal('Description trop longue (20 000 caractères au plus).')
+  return { title, description }
+}
 
-  const created = promoteSubtask(db, card, { index: target.index, label, ...(title ? { title } : {}), blocks }, {
-    userId: requester.userId,
-    conversationId: requester.id,
+/**
+ * Réécrit le titre et la description de sa carte pendant sa préparation. L'ancien texte
+ * reste dans la note, qui en est l'historique.
+ */
+export function rewriteOwnCard(db: Db, requester: ConversationRow, projectId: string, payload: Record<string, unknown>): string {
+  const card = ownCard(db, requester, projectId)
+  const { title, description } = planRewrite(card, payload)
+  if (title === card.title && description === card.description) return `Rien à réécrire : #${card.number} dit déjà cela.`
+  const before = [
+    title !== card.title ? `Ancien titre : « ${card.title} »` : null,
+    description !== card.description ? `Ancienne description :\n\n> ${clip(card.description || '(vide)', 4000).replace(/\n/g, '\n> ')}` : null,
+  ].filter((part) => part !== null)
+  writeTransaction(db, (tx) => {
+    const at = Date.now()
+    const written = tx
+      .update(cards)
+      .set({ title, description, updatedAt: at })
+      .where(and(eq(cards.id, card.id), eq(cards.title, card.title), eq(cards.description, card.description)))
+      .run()
+    if (written.changes === 0) {
+      throw new Refusal(`#${card.number} vient de changer. Relis-la avec read_card, puis recommence.`)
+    }
+    noteFrom(tx, card.id, requester.id, `Carte réécrite pendant sa préparation.\n\n${before.join('\n\n')}`, at)
+    writeCardReferences(tx, card, description)
   })
-  noteFrom(db, created.id, requester.id, `Carte ouverte depuis cette session, en promouvant une sous-tâche de #${card.number}.`)
-  noteFrom(db, card.id, requester.id, `Sous-tâche « ${label} » promue en carte #${created.number}.`)
-  const parent = created.parentId ? db.select({ number: cards.number }).from(cards).where(eq(cards.id, created.parentId)).get() : undefined
-  return [
-    `Carte #${created.number} « ${created.title} » créée dans « à faire »${parent ? `, enfant de #${parent.number} comme #${card.number}` : ''}${blocks ? `, elle bloque #${card.number}` : ''}.`,
-    `La sous-tâche est devenue « #${created.number} ${label} » : sa case se cochera quand #${created.number} sera terminée.`,
-    `Pour la faire traiter : start_session avec card=${created.number}.`,
-  ].join(' ')
+  return `#${card.number} réécrite${title !== card.title ? ` : « ${title} »` : ''}. L'ancien texte est dans la note laissée sur la carte.`
 }
 
 /**
@@ -388,11 +303,11 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
   if (!Number.isInteger(number)) throw new Refusal('Le paramètre `card` est le numéro de la carte, par exemple 12.')
   const card = cardByNumber(db, projectId, number)
 
-  if (requester.cardId === card.id) return `Cette conversation est déjà rattachée à #${card.number} « ${card.title} ».`
+  if (requester.cardId === card.id) return `Cette session est déjà rattachée à #${card.number} « ${card.title} ».`
   if (requester.cardId) {
     const current = db.select({ number: cards.number }).from(cards).where(eq(cards.id, requester.cardId)).get()
     throw new Refusal(
-      `Refusé : cette conversation est déjà rattachée à ${current ? `#${current.number}` : 'une carte'}. Changer de carte se fait dans l'interface ; dis-le dans ta réponse si c'est la mauvaise.`,
+      `Refusé : cette session est déjà rattachée à ${current ? `#${current.number}` : 'une carte'}. Changer de carte se fait dans l'interface ; dis-le dans ta réponse si c'est la mauvaise.`,
     )
   }
   if (card.acceptedAt === null) {
@@ -409,7 +324,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
       .set({ cardId: card.id, updatedAt: at })
       .where(and(eq(conversations.id, requester.id), isNull(conversations.cardId)))
       .run()
-    if (linked.changes === 0) throw new Refusal("Cette conversation vient d'être rattachée à une carte depuis l'interface.")
+    if (linked.changes === 0) throw new Refusal("Cette session vient d'être rattachée à une carte depuis l'interface.")
     // Comme au lancement d'une session sur la carte : le travail a commencé.
     if (card.column === 'todo') {
       tx.update(cards).set({ column: 'in_progress', updatedAt: at }).where(and(eq(cards.id, card.id), eq(cards.column, 'todo'))).run()
@@ -417,7 +332,7 @@ export function linkOwnConversation(db: Db, requester: ConversationRow, projectI
     }
     noteFrom(tx, card.id, requester.id, 'Session rattachée à cette carte.', at)
   })
-  return `Conversation rattachée à #${card.number} « ${card.title} »${card.column === 'todo' ? ', passée en « en cours »' : ''}. Lis-la avec read_card si ce n'est pas fait : sa description dit ce qui est attendu.`
+  return `Session rattachée à #${card.number} « ${card.title} »${card.column === 'todo' ? ', passée en « en cours »' : ''}. Lis-la avec read_card si ce n'est pas fait : sa description dit ce qui est attendu.`
 }
 
 // --- relate_cards ----------------------------------------------------------------

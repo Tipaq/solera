@@ -5,7 +5,7 @@
  * search:reindex` pour que la palette de recherche ait des résultats).
  *
  *   SOLERA_URL=http://127.0.0.1:7517 node scripts/screenshots.mjs
- *   SOLERA_SHOTS=schedule node scripts/screenshots.mjs   # une partie des vues seulement
+ *   SOLERA_SHOTS=actions node scripts/screenshots.mjs   # une partie des vues seulement
  *
  * Chaque vue sort en deux versions, `<nom>-dark.png` et `<nom>-light.png`, dans
  * `site/screenshots/`. Locale forcée en anglais : le site est en anglais.
@@ -26,8 +26,8 @@ const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'site', 'scr
 const APPEARANCE = { hue: 318, tint: 0.25, lift: -0.01 }
 
 const VIEWPORT = { width: 1600, height: 1000 }
-/** Plus large pour le board : les cinq colonnes tiennent sans coupe. */
-const BOARD_VIEWPORT = { width: 1840, height: 1100 }
+/** Plus large pour le panneau latéral : la conversation garde sa place à côté. */
+const WIDE_VIEWPORT = { width: 1840, height: 1100 }
 
 async function fetchJson(context, path) {
   const response = await context.request.get(`${BASE_URL}${path}`)
@@ -92,16 +92,20 @@ function buildShots(t) {
       waitFor: 'text=Vector radar tiles',
     },
     {
-      name: 'board',
-      path: `/p/${t.nimbus.id}/board`,
-      waitFor: 'text=Offline caching for forecasts',
-      viewport: BOARD_VIEWPORT,
+      name: 'project',
+      path: `/cartes/${t.nimbus.id}`,
+      waitFor: 'text=v1.2 — offline and radar',
+      interact: async (page) => {
+        // Déplier le jalon et le groupe « To do » : la page montre alors ses cartes.
+        await page.getByRole('button', { name: /^To do/ }).click()
+        await page.locator('main').getByRole('button', { name: 'Expand', exact: true }).first().click()
+        await page.locator('main').getByText('City list virtualization').waitFor({ timeout: 10000 })
+      },
     },
     {
       name: 'card',
-      path: `/p/${t.nimbus.id}/board?fiche=2`,
-      waitFor: 'role=button[name="Edit card"]',
-      viewport: BOARD_VIEWPORT,
+      path: `/cartes/${t.nimbus.id}/2`,
+      waitFor: 'text=Cache layer and offline fallback',
     },
     {
       name: 'search',
@@ -116,12 +120,13 @@ function buildShots(t) {
       },
     },
     {
-      name: 'schedule',
-      path: `/p/${t.nimbus.id}/schedules`,
+      name: 'actions',
+      path: `/cartes/${t.nimbus.id}?onglet=actions`,
       waitFor: 'text=CLI release watch',
       interact: async (page) => {
-        await page.getByRole('button', { name: /Run history/ }).click()
-        await page.getByText('finished').first().waitFor({ timeout: 10000 })
+        // La fiche de l'action porte son programme et l'historique de ses exécutions.
+        await page.getByRole('button', { name: /CLI release watch/ }).first().click()
+        await page.getByText('At 09:00').nth(1).waitFor({ timeout: 10000 })
       },
     },
     { name: 'settings-mcp', path: '/settings/mcp', waitFor: 'text=playwright' },
@@ -132,7 +137,7 @@ function buildShots(t) {
       name: 'panel-files',
       path: `/p/${t.nimbus.id}/c/${t.hero.id}`,
       waitFor: 'text=Offline fallback is in place',
-      viewport: BOARD_VIEWPORT,
+      viewport: WIDE_VIEWPORT,
       interact: async (page) => {
         await page.getByRole('button', { name: 'Open the panel' }).click()
         const panel = page.locator('[data-panel="workspace"]')
@@ -148,15 +153,17 @@ function buildShots(t) {
       name: 'panel-git',
       path: `/p/${t.nimbus.id}/c/${t.hero.id}`,
       waitFor: 'text=Offline fallback is in place',
-      viewport: BOARD_VIEWPORT,
+      viewport: WIDE_VIEWPORT,
       interact: async (page) => {
         await page.getByRole('button', { name: 'Open the panel' }).click()
         const panel = page.locator('[data-panel="workspace"]')
         await panel.waitFor({ timeout: 10000 })
         await panel.locator('text=Git').first().click()
         await panel.locator('text=Cache the last forecast per city').first().waitFor({ timeout: 10000 })
-        // Déplier le diff du fichier principal, pour montrer de vrais hunks.
-        await panel.locator('text=src/lib/forecast.ts').first().click()
+        // L'onglet s'ouvre sur le graphe : passer aux changements en cours, puis ouvrir
+        // le diff du fichier principal, pour montrer de vrais hunks.
+        await panel.getByText(/^In progress/).first().click()
+        await panel.getByText('forecast.ts', { exact: true }).first().click()
         await panel.locator('text=fromCache').first().waitFor({ timeout: 10000 })
       },
     },
@@ -227,7 +234,7 @@ async function main() {
     data: { username: USERNAME, password: PASSWORD },
   })
   if (!login.ok()) throw new Error(`Login failed: ${login.status()} ${await login.text()}`)
-  // `SOLERA_SHOTS=schedule,board` ne refait que ces vues : les autres captures ne
+  // `SOLERA_SHOTS=actions,project` ne refait que ces vues : les autres captures ne
   // bougent pas pour une section ajoutée au site.
   const only = process.env.SOLERA_SHOTS?.split(',').map((name) => name.trim()).filter(Boolean)
   const shots = buildShots(await resolveTargets(probe)).filter((shot) => !only || only.includes(shot.name))

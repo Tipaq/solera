@@ -112,7 +112,7 @@ try {
     // Les appels restent visibles tant que le tour tourne sans que l'agent ait repris la parole.
     assert.equal(await page.locator('[data-folded="true"]').count(), 0)
     await page.getByText('echo sortie-en-flux', { exact: false }).first().waitFor()
-    await page.getByText('Voir le fil du sous-agent', { exact: true }).waitFor()
+    await page.getByText('Voir la session du sous-agent', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'le fil ne déborde pas')
 
     // Permission : la décision part avec la portée choisie, puis la carte se referme.

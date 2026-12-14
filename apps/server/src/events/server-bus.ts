@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { onResponseAsyncHookHandler } from 'fastify'
+import type { SessionActivity } from '@solera/protocol'
 import type { StatusBroadcast } from '../sessions/session-manager.js'
 
 /**
@@ -12,6 +13,7 @@ import type { StatusBroadcast } from '../sessions/session-manager.js'
  * - `awaiting` : les demandes qui attendent une personne ont changé. `userIds` nomme
  *   les comptes concernés ; null, tous.
  * - `title` : un fil a reçu un titre.
+ * - `activity` : ce qu'une session fait en ce moment a changé (`sessions/live-activity.ts`).
  *
  * Chaque changement s'émet là où il a lieu, route ou daemon, et nulle part ailleurs :
  * il n'y a pas de liste de routes à tenir à jour, qu'un renommage viderait sans bruit.
@@ -21,6 +23,7 @@ export interface ServerEvents {
   lists: [{ conversationId?: string }]
   awaiting: [{ userIds: readonly string[] | null }]
   title: [{ conversationId: string; title: string }]
+  activity: [{ conversationId: string; activity: SessionActivity | null }]
 }
 
 export class ServerBus extends EventEmitter<ServerEvents> {

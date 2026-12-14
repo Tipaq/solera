@@ -1,23 +1,18 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useParams, useSearchParams } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { AppearanceSync } from './lib/appearance-sync'
 import { visibleSections } from './components/settings/sections'
 import { LEGACY_SETTINGS_SECTIONS, openSettings, useSettingsDialog } from './lib/settings-dialog'
 import { useInstance } from './lib/instance'
+import { noteHref } from './lib/vault'
 import { useCurrentUser } from './lib/session'
-import { movedView } from './lib/place'
 import { useProjects } from './lib/projects'
-import { legacyTravailQuery } from './lib/travail-model'
 import { useUserSettings } from './lib/user-settings'
 import { ConversationPage } from './routes/ConversationPage'
 import { DraftConversationPage } from './routes/DraftConversationPage'
 import { HomePage } from './routes/HomePage'
 import { LoginPage } from './routes/LoginPage'
-import { PortfolioLayout } from './routes/PortfolioLayout'
-import { ProjectLayout } from './routes/ProjectLayout'
-import { ProjectOverviewPage } from './routes/ProjectOverviewPage'
-import { PortfolioOverviewPage } from './routes/PortfolioOverviewPage'
 
 /**
  * L'éditeur de skill, chargé à part.
@@ -36,9 +31,10 @@ const SkillEditorPage = lazy(() =>
 )
 
 /**
- * Les deux pages du vault arrivent à part.
+ * Parcourir le vault arrive à part, comme l'atelier de l'onglet Savoir de la
+ * Bibliothèque (#474), qu'il rejoint en un clic.
  *
- * Elles portent l'éditeur de note, donc CodeMirror, sa grammaire markdown et son
+ * L'atelier porte l'éditeur de note, donc CodeMirror, sa grammaire markdown et son
  * autocomplétion : trois cents kilooctets qu'une instance sans vault ne téléchargerait
  * jamais, et que le reste de l'application n'utilise pas. Le bundle principal frôlait
  * déjà la limite de précache du service worker — 2 Mio — et les y laisser la faisait
@@ -46,7 +42,6 @@ const SkillEditorPage = lazy(() =>
  *
  * Même raison et même geste que pour le panneau du Travail, chargé à part lui aussi.
  */
-const VaultPage = lazy(() => import('./routes/VaultPage').then((m) => ({ default: m.VaultPage })))
 const VaultBrowsePage = lazy(() =>
   import('./routes/VaultBrowsePage').then((m) => ({ default: m.VaultBrowsePage })),
 )
@@ -57,22 +52,6 @@ const VaultBrowsePage = lazy(() =>
  */
 const OnboardingPage = lazy(() =>
   import('./routes/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
-)
-
-/**
- * L'onglet Travail d'un projet, chargé à part : le paquet principal frôle la limite de
- * précache, et cette vue n'est pas celle d'arrivée.
- */
-const ProjectTravailPage = lazy(() =>
-  import('./routes/ProjectTravailPage').then((m) => ({ default: m.ProjectTravailPage })),
-)
-
-/**
- * La page d'un jalon (#194), chargée à part : on y vient de l'onglet Jalons, du bandeau
- * de l'Activité ou d'une fiche de carte.
- */
-const MilestonePage = lazy(() =>
-  import('./routes/milestones/MilestonePage').then((m) => ({ default: m.MilestonePage })),
 )
 
 /**
@@ -89,28 +68,12 @@ const MilestonePage = lazy(() =>
  * d'arrivée : l'accueil, le portefeuille, la vue d'ensemble d'un projet, la conversation.
  */
 const NewProjectPage = lazy(() => import('./routes/NewProjectPage').then((m) => ({ default: m.NewProjectPage })))
-const PortfolioTableauPage = lazy(() =>
-  import('./routes/PortfolioTableauPage').then((m) => ({ default: m.PortfolioTableauPage })),
-)
-const PortfolioMilestonesPage = lazy(() =>
-  import('./routes/PortfolioMilestonesPage').then((m) => ({ default: m.PortfolioMilestonesPage })),
-)
-const PortfolioActionsPage = lazy(() =>
-  import('./routes/PortfolioActionsPage').then((m) => ({ default: m.PortfolioActionsPage })),
-)
-const PortfolioTravailPage = lazy(() =>
-  import('./routes/PortfolioTravailPage').then((m) => ({ default: m.PortfolioTravailPage })),
-)
-const SchedulesPage = lazy(() => import('./routes/SchedulesPage').then((m) => ({ default: m.SchedulesPage })))
-const ArtifactsPage = lazy(() => import('./routes/ArtifactsPage').then((m) => ({ default: m.ArtifactsPage })))
-const SessionsPage = lazy(() => import('./routes/SessionsPage').then((m) => ({ default: m.SessionsPage })))
+const LibraryPage = lazy(() => import('./routes/LibraryPage').then((m) => ({ default: m.LibraryPage })))
 const ServicesPage = lazy(() => import('./routes/ServicesPage').then((m) => ({ default: m.ServicesPage })))
-const BoardPage = lazy(() => import('./routes/BoardPage').then((m) => ({ default: m.BoardPage })))
-const ProjectActionsPage = lazy(() => import('./routes/ProjectActionsPage').then((m) => ({ default: m.ProjectActionsPage })))
-const MilestonesPage = lazy(() =>
-  import('./routes/milestones/MilestonesPage').then((m) => ({ default: m.MilestonesPage })),
-)
-const ProjectSettingsPage = lazy(() => import('./routes/ProjectSettingsPage').then((m) => ({ default: m.ProjectSettingsPage })))
+const ProjectsHomePage = lazy(() => import('./routes/ProjectsHomePage').then((m) => ({ default: m.ProjectsHomePage })))
+const ProjectPage = lazy(() => import('./routes/project/ProjectPage').then((m) => ({ default: m.ProjectPage })))
+const CardPage = lazy(() => import('./routes/project/CardPage').then((m) => ({ default: m.CardPage })))
+const ProjectSettingsView = lazy(() => import('./routes/project/ProjectSettingsView').then((m) => ({ default: m.ProjectSettingsView })))
 
 /** Une vue chargée à part, sans voile d'attente : elle arrive quand son code est là. */
 function Deferred({ children }: { children: ReactNode }) {
@@ -148,6 +111,36 @@ function OnboardingExit() {
 }
 
 /**
+ * `/sessions` (#459) : un seul projet filtré mène à l'onglet Sessions de sa page, sinon la
+ * Bibliothèque, avec la recherche (`?q=`). Les autres filtres de l'ancienne page se perdent.
+ */
+function SessionsRedirect() {
+  const [params] = useSearchParams()
+  const projects = (params.get('projet') ?? '').split(',').filter((id) => id && id !== 'none')
+  if (projects.length === 1) return <Navigate to={`/cartes/${projects[0]}?onglet=sessions`} replace />
+  const search = params.get('q')
+  return <Navigate to={search ? `/bibliotheque/sessions?${new URLSearchParams({ q: search })}` : '/bibliotheque/sessions'} replace />
+}
+
+/**
+ * Les anciennes adresses d'un projet (`/p/:id/…`) mènent à sa page (#352) : `to` ajoute
+ * l'onglet ou les paramètres ; une page de jalon ou une fiche du board (`?fiche=`) devient
+ * la page de sa carte.
+ */
+function ProjectPageRedirect({ to = '' }: { to?: string }) {
+  const { projectId, number } = useParams()
+  const [params] = useSearchParams()
+  const card = number ?? params.get('fiche')
+  return <Navigate to={`/cartes/${projectId}${card ? `/${card}` : to}`} replace />
+}
+
+/** L'ancienne adresse d'une note mène à l'onglet Savoir de la Bibliothèque (#474). */
+function VaultNoteRedirect() {
+  const path = useParams()['*'] ?? ''
+  return <Navigate to={path ? noteHref(path) : '/bibliotheque/savoir'} replace />
+}
+
+/**
  * Les anciennes adresses des réglages, qui ne sont plus des pages.
  *
  * Elles ont circulé — un favori, un lien dans une phrase d'aide, l'historique du
@@ -172,24 +165,6 @@ function LegacySettingsRoute() {
   // « projets » n'a jamais été une section : c'était déjà une redirection vers le
   // formulaire de création, et il reste le bon endroit où arriver.
   return <Navigate to={section === 'projets' ? '/projects/new' : '/'} replace />
-}
-
-/** Une ancienne vue d'un projet, redirigée vers celle qui l'a absorbée sans perdre sa requête. */
-function MovedView({ to, force }: { to: string; force?: Record<string, string> }) {
-  const { projectId } = useParams()
-  const { search } = useLocation()
-  return <Navigate to={movedView(`/p/${projectId}/${to}`, search, force)} replace />
-}
-
-/**
- * Une ancienne adresse de l'Activité ou du Journal, menée à la vue de Travail qui l'a
- * absorbée : `?groupe=worktree` vers « Par arbre », le Journal vers « Par moment ».
- */
-function LegacyTravailRedirect({ from }: { from: 'activity' | 'journal' }) {
-  const { projectId } = useParams()
-  const { search } = useLocation()
-  const query = legacyTravailQuery(from, search)
-  return <Navigate to={`/p/${projectId}/travail${query ? `?${query}` : ''}`} replace />
 }
 
 export function App() {
@@ -257,51 +232,38 @@ export function App() {
         <Route path="/bienvenue" element={<OnboardingExit />} />
         <Route element={<AppShell />}>
           <Route path="/" element={<HomePage />} />
-          {/* Le portefeuille a la même grammaire qu'un projet, un cran au-dessus. La
-              création d'un projet reste dehors : c'est un formulaire, pas une vue du
-              portefeuille, et il doit s'ouvrir plein écran. */}
+          {/* La création d'un projet : un formulaire plein écran, pas une vue des projets. */}
           <Route path="/projects/new" element={<Deferred><NewProjectPage /></Deferred>} />
-          <Route path="/projects" element={<PortfolioLayout />}>
-            <Route index element={<PortfolioOverviewPage />} />
-            <Route path="board" element={<Deferred><PortfolioTableauPage /></Deferred>} />
-            <Route path="timeline" element={<Deferred><PortfolioMilestonesPage /></Deferred>} />
-            <Route path="travail" element={<Deferred><PortfolioTravailPage /></Deferred>} />
-            <Route path="actions" element={<Deferred><PortfolioActionsPage /></Deferred>} />
-            {/* Les anciennes vues mènent à Travail, qui les a reprises : l'Activité et le
-                Travail d'avant #117 à sa vue retenue, le Journal à Par moment. */}
-            {['activity', 'work'].map((path) => (
-              <Route key={path} path={path} element={<Navigate to="/projects/travail" replace />} />
-            ))}
-            <Route path="journal" element={<Navigate to="/projects/travail?vue=moment" replace />} />
-          </Route>
-          <Route path="/schedules" element={<Deferred><SchedulesPage /></Deferred>} />
-          <Route path="/artifacts" element={<Deferred><ArtifactsPage /></Deferred>} />
-          <Route path="/sessions" element={<Deferred><SessionsPage /></Deferred>} />
-          {/* Avant la note : « parcourir » ne doit pas être pris pour un chemin de note.
-              Pas de voile d'attente : la page arrive quand son code est là, plutôt que
+          {/* L'ancien portefeuille : ses vues mènent à l'accueil des projets, ses Actions à
+              la Bibliothèque. */}
+          <Route path="/projects/actions" element={<Navigate to="/bibliotheque/actions" replace />} />
+          <Route path="/projects/*" element={<Navigate to="/cartes" replace />} />
+          {/* L'accueil des projets et la page d'un projet (#352). */}
+          <Route path="/cartes" element={<Deferred><ProjectsHomePage /></Deferred>} />
+          <Route path="/cartes/:projectId" element={<Deferred><ProjectPage /></Deferred>} />
+          <Route path="/cartes/:projectId/reglages" element={<Deferred><ProjectSettingsView /></Deferred>} />
+          <Route path="/cartes/:projectId/:number" element={<Deferred><CardPage /></Deferred>} />
+          <Route path="/bibliotheque" element={<Deferred><LibraryPage /></Deferred>} />
+          {/* Le reste de l'adresse est la note ouverte de l'onglet Savoir (#474). */}
+          <Route path="/bibliotheque/:tab/*" element={<Deferred><LibraryPage /></Deferred>} />
+          {/* Les anciennes pages, fondues dans la Bibliothèque. */}
+          <Route path="/sessions" element={<SessionsRedirect />} />
+          <Route path="/schedules" element={<Navigate to="/bibliotheque/actions" replace />} />
+          <Route path="/artifacts" element={<Navigate to="/bibliotheque/artefacts" replace />} />
+          {/* Pas de voile d'attente : la page arrive quand son code est là, plutôt que
               de faire clignoter un écran vide entre deux notes. */}
           <Route path="/vault/parcourir" element={<Suspense fallback={null}><VaultBrowsePage /></Suspense>} />
-          <Route path="/vault/note/*" element={<Suspense fallback={null}><VaultPage /></Suspense>} />
-          <Route path="/vault" element={<Suspense fallback={null}><VaultPage /></Suspense>} />
+          <Route path="/vault/note/*" element={<VaultNoteRedirect />} />
+          <Route path="/vault" element={<Navigate to="/bibliotheque/savoir" replace />} />
           <Route path="/services" element={<Deferred><ServicesPage /></Deferred>} />
-          {/* Les vues d'un projet partagent une coque : la bande, qui ne dépend pas de
-              la vue, et la rangée d'onglets qui les porte, réglages compris. Les
-              conversations restent dehors, leur bande nommant la session plutôt que le
-              projet. */}
-          <Route path="/p/:projectId" element={<ProjectLayout />}>
-            <Route index element={<ProjectOverviewPage />} />
-            <Route path="travail" element={<Suspense fallback={null}><ProjectTravailPage /></Suspense>} />
-            <Route path="board" element={<Deferred><BoardPage /></Deferred>} />
-            <Route path="actions" element={<Deferred><ProjectActionsPage /></Deferred>} />
-            <Route path="timeline" element={<Deferred><MilestonesPage /></Deferred>} />
-            <Route path="timeline/:number" element={<Suspense fallback={null}><MilestonePage /></Suspense>} />
-            <Route path="settings" element={<Deferred><ProjectSettingsPage /></Deferred>} />
-            {/* Les anciennes adresses : elles ont circulé, elles mènent à la vue qui les a
-                absorbées, requête comprise. */}
-            <Route path="activity" element={<LegacyTravailRedirect from="activity" />} />
-            <Route path="journal" element={<LegacyTravailRedirect from="journal" />} />
-            <Route path="schedules" element={<MovedView to="actions" />} />
-          </Route>
+          {/* Les anciennes vues d'un projet, qui ont circulé : elles mènent à sa page, ou à
+              la carte, à l'onglet ou aux paramètres qui les ont reprises. */}
+          <Route path="/p/:projectId" element={<ProjectPageRedirect />} />
+          <Route path="/p/:projectId/timeline/:number" element={<ProjectPageRedirect />} />
+          <Route path="/p/:projectId/actions" element={<ProjectPageRedirect to="?onglet=actions" />} />
+          <Route path="/p/:projectId/schedules" element={<ProjectPageRedirect to="?onglet=actions" />} />
+          <Route path="/p/:projectId/settings" element={<ProjectPageRedirect to="/reglages" />} />
+          <Route path="/p/:projectId/*" element={<ProjectPageRedirect />} />
           {/* Avant l'identifiant : « new » ne doit pas être pris pour une conversation. */}
           <Route path="/p/:projectId/c/new" element={<DraftConversationPage />} />
           <Route path="/p/:projectId/c/:conversationId" element={<ConversationPage />} />

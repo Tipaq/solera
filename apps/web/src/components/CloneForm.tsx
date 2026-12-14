@@ -16,6 +16,7 @@ import { PathField } from './PathField'
 import { RepoCombobox } from './RepoCombobox'
 import { Banner, Button, Field } from '@solera/ui'
 import { VisibilitySelect } from './VisibilitySelect'
+import { projectPageHref } from '../lib/hrefs'
 
 /**
  * Nom de dossier que git choisirait pour cette URL, vide tant qu'elle n'en est pas une.
@@ -87,7 +88,7 @@ export function CloneForm() {
     return (
       <Banner tone="info">
         {t('clone.done', { name })}{' '}
-        <Link to={`/p/${job.projectId}`} className="underline">
+        <Link to={projectPageHref(job.projectId)} className="underline">
           {t('clone.done.open')}
         </Link>
       </Banner>

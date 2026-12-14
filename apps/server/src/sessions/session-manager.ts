@@ -94,6 +94,7 @@ import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments } from '../environments/kubernetes/pods.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
 import { admit, type Room } from './admission.js'
+import { LiveActivity } from './live-activity.js'
 import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
@@ -255,6 +256,10 @@ export class SessionManager {
   private notifier: ConversationNotifier | null = null
   private storybooks: StorybookSupervisor | null = null
   readonly statusBus = new ServerBus()
+  /** Ce que chaque session fait en ce moment, poussé par le bus (`activity`). */
+  readonly liveActivity = new LiveActivity((conversationId, activity) =>
+    this.statusBus.emit('activity', { conversationId, activity }),
+  )
   /**
    * Les jetons qui ouvrent le serveur MCP de Solera aux runners vivants : émis au
    * lancement, révoqués à l'arrêt. La route MCP les lit pour savoir qui lui parle.
@@ -445,6 +450,8 @@ export class SessionManager {
   private setStatus(conversationId: string, status: ConversationStatus): void {
     const managed = this.runners.get(conversationId)
     if (managed) managed.status = status
+    // Un tour coupé sans `turn.completed` (erreur, interruption) éteint aussi sa ligne.
+    if (status !== 'running' && status !== 'awaiting_input') this.liveActivity.clear(conversationId)
 
     // Codex répète `running` à chaque `thread/status/changed` : la ligne le dit déjà,
     // seul ce process l'écrit tant que le runner vit. La diffusion, elle, part quand
@@ -567,6 +574,7 @@ export class SessionManager {
    * non nul indéfiniment et la conversation passerait pour active à jamais.
    */
   private clearActivity(conversationId: string): void {
+    this.liveActivity.clear(conversationId)
     this.db
       .update(conversations)
       .set({ backgroundCount: 0, loopCount: 0 })
@@ -1018,7 +1026,7 @@ export class SessionManager {
       if (!resolved) {
         return missing(
           'claude_account_missing',
-          "Le compte Claude choisi pour cette conversation n'existe plus : la session repart sur la connexion du CLI.",
+          "Le compte Claude choisi pour cette session n'existe plus : elle repart sur la connexion du CLI.",
         )
       }
       // Les deux passent devant la connexion enregistrée du CLI ; en mode non
@@ -1045,8 +1053,8 @@ export class SessionManager {
     if (!account) throw accountRequired(config.agent)
     if (config.account && account !== chosen) {
       const reason = chosen
-        ? `Le compte ${side.name} choisi pour cette conversation n'est pas connecté`
-        : `Le compte ${side.name} choisi pour cette conversation n'existe plus`
+        ? `Le compte ${side.name} choisi pour cette session n'est pas connecté`
+        : `Le compte ${side.name} choisi pour cette session n'existe plus`
       missing(side.code, `${reason} : la session part sur le compte « ${account.label} ».`)
     }
     const home = side.homes.ensure(account.id)
@@ -1419,6 +1427,7 @@ export class SessionManager {
         // Les fragments de flux sont écrits par lots ; tout le reste l'est sur-le-champ.
         this.log.appendStreamed(conversationId, event, raw, adapter.rawFormat)
         void this.notifyIfAway(conversationId, event)
+        this.liveActivity.observe(conversationId, event)
         // Le journal suffit au fil ouvert, qui le replie ; la liste des conversations et
         // tout lecteur hors de ce process n'ont que la ligne de conversation pour savoir
         // qu'un travail continue ailleurs.

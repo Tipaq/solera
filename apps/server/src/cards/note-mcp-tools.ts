@@ -14,12 +14,12 @@ import { addCardNote } from './notes.js'
 export const addCardNoteTool = defineTool({
   name: 'add_card_note',
   description:
-    "Ajoute une note au fil d'une carte, par défaut celle que traite cette conversation. Sert à laisser aux sessions suivantes ce qu'elles ne pourront pas redécouvrir seules : ce qui a été fait et où en est le travail, ce qui a été essayé sans marcher et pourquoi, une décision prise en route, une contrainte trouvée dans le code. Appelle cet outil en fin de travail, et avant toute interruption longue. N'y recopie pas ce que le dépôt dit déjà, ni ce que `git log` raconte : une note utile est celle qui aurait fait gagner du temps si on l'avait lue au début. Sur une autre carte, avec `card`, pour ce que tu as appris qui la concerne : une contrainte qu'elle devra respecter, un travail que tu as fait et dont elle dépend. Les notes s'ajoutent et ne s'effacent pas ; elles ne remplacent pas la description de la carte, qui appartient à la personne qui l'a écrite.",
+    "Ajoute une note au fil d'une carte, par défaut celle que traite cette session. Sert à laisser aux sessions suivantes ce qu'elles ne pourront pas redécouvrir seules : ce qui a été fait et où en est le travail, ce qui a été essayé sans marcher et pourquoi, une décision prise en route, une contrainte trouvée dans le code. Appelle cet outil en fin de travail, et avant toute interruption longue. N'y recopie pas ce que le dépôt dit déjà, ni ce que `git log` raconte : une note utile est celle qui aurait fait gagner du temps si on l'avait lue au début. Sur une autre carte, avec `card`, pour ce que tu as appris qui la concerne : une contrainte qu'elle devra respecter, un travail que tu as fait et dont elle dépend. Les notes s'ajoutent et ne s'effacent pas ; elles ne remplacent pas la description de la carte, qui appartient à la personne qui l'a écrite.",
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
     // Un nombre quelconque passe, refusé par le handler avec ses mots s'il n'est pas entier.
-    card: listedAs(z.number().describe("Numéro de la carte, tel qu'il s'écrit après le `#`. Omettre pour la carte de cette conversation."), {
+    card: listedAs(z.number().describe("Numéro de la carte, tel qu'il s'écrit après le `#`. Omettre pour la carte de cette session."), {
       type: 'integer',
     }).optional(),
     body: z
@@ -56,7 +56,7 @@ export const addCardNoteTool = defineTool({
       return toolText(
         named || !conversationId
           ? `Aucune carte #${args.card ?? '?'} dans ce projet. list_cards donne leurs numéros.`
-          : "Cette conversation n'est rattachée à aucune carte. Donne `card` pour écrire sur une autre, ou rattache-la d'abord avec link_card si c'est bien son sujet.",
+          : "Cette session n'est rattachée à aucune carte. Donne `card` pour écrire sur une autre, ou rattache-la d'abord avec link_card si c'est bien son sujet.",
         true,
       )
     }

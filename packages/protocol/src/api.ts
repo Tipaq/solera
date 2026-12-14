@@ -12,7 +12,6 @@ import { projectInstructionsModeSchema, type InstructionsMode } from './instruct
 import { configLayerPatchSchema, type ConfigLayer, type ConfigOverrides } from './config-layers.js'
 import { MAX_SKILLS_PER_MESSAGE } from './skills.js'
 import { confinedServicesSchema, executionEnvironmentSchema, POD_MEMORY_MIN, type ExecutionEnvironment } from './environments.js'
-import { splitModeSchema } from './refinement.js'
 
 export const conversationStatusSchema = z.enum([
   'idle',
@@ -386,11 +385,6 @@ export const createConversationBodySchema = z.object({
    */
   purpose: z.literal('split').nullable().default(null),
   splitCardId: z.string().uuid().nullable().default(null),
-  /**
-   * Le mode d'une session d'affinage (#184). Absent d'un découpage : `questions`. Refusé
-   * hors découpage.
-   */
-  splitMode: splitModeSchema.nullable().default(null),
   title: z.string().min(1).max(200).optional(),
   /**
    * L'environnement d'exécution de la session, figé à sa création. Absent : celui du
@@ -421,7 +415,6 @@ export const createFreeConversationBodySchema = createConversationBodySchema.omi
   cardId: true,
   purpose: true,
   splitCardId: true,
-  splitMode: true,
   environment: true,
 })
 
@@ -614,8 +607,8 @@ export interface ConversationMetrics {
   model: string | null
 }
 
-/** Le jalon d'une conversation, de quoi rendre l'étiquette « Jalon #N » et son lien. */
-export type MilestoneLinkDto = Pick<CardLinkDto, 'id' | 'number' | 'title'>
+/** La carte mère d'une conversation, de quoi rendre son étiquette et son lien. */
+export type ParentCardLinkDto = Pick<CardLinkDto, 'id' | 'number' | 'title'>
 
 export interface ConversationDto {
   id: string
@@ -637,11 +630,11 @@ export interface ConversationDto {
    */
   card: CardLinkDto | null
   /**
-   * Le jalon de la conversation : la parente de sa carte, null sans carte ou sans
-   * parente (#163). Résolu à la lecture comme la carte, pour que « Ce qui t'attend »
+   * La carte mère de la conversation : la parente de sa carte, ou la carte que découpe
+   * une session d'affinage ; null sans carte ou sans parente (#163). Résolu à la lecture comme la carte, pour que « Ce qui t'attend »
    * étiquette une demande sans charger les cartes de tous les projets.
    */
-  milestone: MilestoneLinkDto | null
+  parentCard: ParentCardLinkDto | null
   userId: string
   title: string
   /** Vrai si l'utilisateur a renommé : le CLI ne proposera plus de titre. */
@@ -809,7 +802,8 @@ export interface WorktreeDto {
  * travail est livré, et c'est lui seul que « À décider » propose de nettoyer : un arbre
  * qu'on vient de créer ne doit pas être offert au nettoyage avant son premier commit.
  */
-export type WorktreeState = 'missing' | 'unreadable' | 'dirty' | 'unmerged' | 'empty' | 'merged'
+export const worktreeStateSchema = z.enum(['missing', 'unreadable', 'dirty', 'unmerged', 'empty', 'merged'])
+export type WorktreeState = z.infer<typeof worktreeStateSchema>
 
 /** Comment une conversation tient à un arbre : son cwd, ou des fichiers qu'elle y a écrits. */
 export type WorktreeLink = 'worktree' | 'edited'
@@ -1004,6 +998,12 @@ export const worktreeCleanupBodySchema = z.object({
   path: z.string().min(1),
   deleteBranch: z.boolean().default(true),
   stopServices: z.boolean().default(true),
+  /**
+   * Les états où l'on a vu l'arbre en proposant de le nettoyer : le serveur refuse
+   * (`worktree_not_merged`) s'il n'y est plus au moment d'agir, une modification faite
+   * depuis dans un terminal ou un éditeur partirait sinon avec le dossier et sa branche.
+   */
+  requireStates: z.array(worktreeStateSchema).min(1).optional(),
 })
 
 export interface WorktreeCleanupResultDto {

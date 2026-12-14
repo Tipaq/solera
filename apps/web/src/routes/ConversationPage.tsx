@@ -1,9 +1,10 @@
-import { IconButton } from '@solera/ui'
+import { IconButton, Tooltip } from '@solera/ui'
 import {
   ArrowDown,
   FolderTree,
   GaugeCircle,
   GitBranch,
+  ListTree,
   SquareKanban,
   Terminal,
 } from 'lucide-react'
@@ -53,7 +54,7 @@ import {
 import { ApiRequestError } from '../lib/api'
 import { useFileDrop } from '../lib/file-drop'
 import { useConversationConfig } from '../lib/conversation-config'
-import { CardRefContext } from '../lib/card-refs'
+import { CardRefContext, cardHref } from '../lib/card-refs'
 import { FileLinkContext } from '../lib/file-links'
 import { useTranslate } from '../lib/i18n'
 import { DetailSurfaceContext } from '../lib/detail-surface'
@@ -81,6 +82,7 @@ import { useChatStream } from '../lib/use-chat-stream'
 import { useGitHead, useWorktrees } from '../lib/worktrees'
 import { PanelToggle, ProjectPanelToggle } from '../components/panel/PanelToggle'
 import { queryKeys } from '../lib/query-keys'
+import { projectPageHref } from '../lib/hrefs'
 
 /** Le passage de relais, chargé à son ouverture (#128) : hors du paquet d'entrée. */
 const HandoffDialog = lazy(() =>
@@ -888,20 +890,6 @@ export function ConversationPage() {
     [stream.hasMore, stream.loadingOlder, loadOlder],
   )
   const sessionTitle = conversation?.title ?? ''
-  const sessionCard = conversation?.card ?? null
-  const contextRatio = stream.state.context?.ratio ?? null
-  const session = useMemo(
-    () => ({
-      title: sessionTitle,
-      card: sessionCard,
-      items: stream.state.items,
-      running: stream.state.turnRunning,
-      activity,
-      model: stream.state.model,
-      contextRatio,
-    }),
-    [sessionTitle, sessionCard, stream.state.items, stream.state.turnRunning, activity, stream.state.model, contextRatio],
-  )
 
   // `config` est nul exactement quand la conversation l'est, mais le typage ne le sait
   // pas : il rejoint la garde plutôt que d'être forcé plus bas.
@@ -998,62 +986,28 @@ export function ConversationPage() {
           </span>
 
           <div className="min-w-0 flex-1">
-            {/* Un fil libre n'a pas de projet à remonter : la ligne dit alors qu'il n'en
-                a pas, plutôt que de rester vide ou de pointer vers `/p/null`. */}
-            {conversation.projectId === null ? (
-              // Le fil libre, et lui seul, se range d'ici : il n'a pas de projet à
-              // nommer en lien, la ligne ouvre donc la modale de rangement (carte #118).
-              conversation.isOwner && conversation.scheduleId === null ? (
-                <ArrangeFreeThreadButton conversation={conversation} />
+            <div className="flex min-w-0 items-center gap-1.5">
+              {/* Un fil libre n'a pas de projet à remonter : la ligne dit alors qu'il n'en
+                  a pas, plutôt que de rester vide ou de pointer vers `/p/null`. */}
+              {conversation.projectId === null ? (
+                // Le fil libre, et lui seul, se range d'ici : il n'a pas de projet à
+                // nommer en lien, la ligne ouvre donc la modale de rangement (carte #118).
+                conversation.isOwner && conversation.scheduleId === null ? (
+                  <ArrangeFreeThreadButton conversation={conversation} />
+                ) : (
+                  <span className="block truncate text-xs text-ink-faint">{t('destination.none')}</span>
+                )
               ) : (
-                <span className="block truncate text-xs text-ink-faint">{t('destination.none')}</span>
-              )
-            ) : (
-              <Link
-                to={`/p/${conversation.projectId}`}
-                className="block w-fit max-w-full truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                {projects?.find((project) => project.id === conversation.projectId)?.name}
-              </Link>
-            )}
+                <Link
+                  to={projectPageHref(conversation.projectId)}
+                  className="block w-fit min-w-0 max-w-full shrink truncate rounded-sm text-xs text-ink-soft hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  {projects?.find((project) => project.id === conversation.projectId)?.name}
+                </Link>
+              )}
+            </div>
             <p className="truncate text-sm font-medium" title={conversation.title}>{conversation.title}</p>
           </div>
-
-          {/*
-            Où l'agent écrit. L'information était enterrée dans la modale des détails,
-            alors que c'est la plus utile de la barre : deux fils voisins d'un même
-            projet sont indiscernables sans elle.
-          */}
-          {/* Rien à dire sur un fil libre : il n'écrit nulle part, et une pastille
-              « dossier du projet » y mentirait. */}
-          {conversation.projectId === null ? null : (
-            <span
-              className={cx(
-                'hidden shrink-0 items-center gap-1 rounded-md bg-surface-high px-1.5 py-0.5',
-                'text-micro text-ink-soft @min-[44rem]/thread:flex',
-              )}
-              title={
-                worktree
-                  ? t('conversation.meta.worktree', { name: worktree.name })
-                  : placeBranch
-                    ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
-                    : t('conversation.meta.projectFolder')
-              }
-            >
-              {worktree ? <GitBranch size={10} /> : <FolderTree size={10} />}
-              <span className="max-w-40 truncate">
-                {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
-              </span>
-            </span>
-          )}
-
-          {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
-              du dossier : les deux disent où le travail se fait. */}
-          <EnvironmentPill
-            environment={conversation.environment}
-            to={environmentServicesPath(conversation.environment, conversation)}
-            className="hidden @min-[44rem]/thread:flex"
-          />
 
           {/*
             L'en-tête ne garde que ce qui invalide la lecture en cours : une erreur, un
@@ -1067,6 +1021,53 @@ export function ConversationPage() {
             labelClassName="@max-[44rem]/thread:hidden"
           />
 
+          {/*
+            Où l'agent écrit, en texte, juste avant les gestes : deux fils voisins d'un
+            même projet sont indiscernables sans lui. Rien à dire sur un fil libre : il
+            n'écrit nulle part, et « dossier du projet » y mentirait.
+          */}
+          {conversation.projectId === null ? null : (
+            <Tooltip
+              label={
+                worktree
+                  ? t('conversation.meta.worktree', { name: worktree.name })
+                  : placeBranch
+                    ? t('conversation.meta.projectFolderOn', { branch: placeBranch })
+                    : t('conversation.meta.projectFolder')
+              }
+            >
+              <span className="hidden shrink-0 items-center gap-1 text-xs text-ink-faint @min-[44rem]/thread:flex">
+                {worktree ? <GitBranch size={12} /> : <FolderTree size={12} />}
+                <span className="max-w-40 truncate">
+                  {placeBranch ?? worktree?.name ?? t('conversation.meta.project')}
+                </span>
+              </span>
+            </Tooltip>
+          )}
+
+          {/* Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). À côté
+              du dossier : les deux disent où le travail se fait. */}
+          <EnvironmentPill
+            environment={conversation.environment}
+            to={environmentServicesPath(conversation.environment, conversation)}
+            className="hidden @min-[44rem]/thread:flex"
+            inline
+          />
+
+          {/* Un filet sépare ce qui informe, à gauche, des gestes, à droite. */}
+          <span aria-hidden className="mx-1.5 hidden h-4 w-px shrink-0 bg-line @min-[44rem]/thread:block" />
+          {/* Ouvrir la carte du fil : un geste parmi les gestes, contre le panneau. */}
+          {conversation.card && conversation.projectId ? (
+            <Tooltip label={t('conversation.openCard.tip', { number: conversation.card.number, title: conversation.card.title })}>
+              <Link
+                to={cardHref(conversation.projectId, conversation.card.number)}
+                aria-label={t('conversation.openCard', { number: conversation.card.number })}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-accent-wash hover:text-ink"
+              >
+                <ListTree size={16} />
+              </Link>
+            </Tooltip>
+          ) : null}
           {/* Tout à droite, contre le bord : c'est le panneau qu'il ouvre, et il doit
               se trouver du côté où celui-ci apparaît. Le panneau appartient à la
               conversation, il lit le répertoire de travail de ce fil, worktree
@@ -1139,19 +1140,18 @@ export function ConversationPage() {
               ) : null}
 
               {/* Le chemin de retour vers le chantier : depuis une session, on remonte
-                  au travail qu'elle traite. Il ouvre la vue *Projet* du panneau plutôt
-                  que le board, pour lire la carte sans quitter la session — et ferme ce
-                  dialogue, qui sans ça masquerait le panneau qu'on vient d'ouvrir. */}
-              {conversation.card ? (
-                <button
-                  type="button"
-                  onClick={() => { setMetaOpen(false); setPanelTab('project'); setPanelOpen(true) }}
+                  au travail qu'elle traite. Le panneau n'a plus de vue *Projet* (#352) :
+                  il mène à la carte, comme le geste de l'en-tête. */}
+              {conversation.card && conversation.projectId ? (
+                <Link
+                  to={cardHref(conversation.projectId, conversation.card.number)}
+                  onClick={() => setMetaOpen(false)}
                   className="flex shrink-0 items-center gap-1 rounded-full bg-surface-high px-1.5 py-0.5 hover:text-ink"
                   title={t('conversation.meta.card', { title: conversation.card.title })}
                 >
                   <SquareKanban size={11} />
                   <span>#{conversation.card.number}</span>
-                </button>
+                </Link>
               ) : null}
 
               {/* Une conversation lancée par l'API se dit en toutes lettres : on peut y
@@ -1505,7 +1505,7 @@ export function ConversationPage() {
             open={panel.open}
             docked={panelLayout.docked}
             canDock={panelLayout.canDock}
-            session={session}
+            sessionTitle={sessionTitle}
             environment={conversation.environment}
           />
         </Suspense>

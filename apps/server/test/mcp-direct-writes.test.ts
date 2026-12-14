@@ -46,7 +46,7 @@ test('update_instructions : retouche et réécriture, la même ligne écrite', a
   const saved = (part: string, chars: number) =>
     `SOLERA.md mis à jour (${part}, ${chars} caractères). Vaut pour les sessions qui démarrent ensuite, quel que soit leur CLI (OpenCode dès son prochain message) ; l'utilisateur voit la modification dans Solera.`
   const ADMIN_ONLY =
-    "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et cette conversation n'appartient pas à l'un d'eux. Écris dans la partie du projet (`scope: project`), ou propose à l'utilisateur de faire la modification lui-même."
+    "La partie globale de SOLERA.md entre dans toutes les sessions de l'instance : seul un compte administrateur peut y écrire, et cette session n'appartient pas à l'un d'eux. Écris dans la partie du projet (`scope: project`), ou propose à l'utilisateur de faire la modification lui-même."
 
   set('')()
   await directCall(author, 'update_instructions', { old_text: '', new_text: '- Répondre court.' }, { text: saved('partie de ce projet', 17) })
@@ -82,7 +82,7 @@ test('update_instructions : retouche et réécriture, la même ligne écrite', a
   await directCall(free, 'update_instructions', { content: 'Global.' }, { isError: true, text: ADMIN_ONLY })
   await directCall(free, 'update_instructions', { content: 'Global.', scope: 'project' }, {
     isError: true,
-    text: "Cette conversation n'appartient à aucun projet : il n'y a pas de partie de projet à lire ni à écrire. Ici les outils SOLERA.md ne valent que pour la partie globale (`scope: global`), celle qui entre dans toutes les sessions de l'instance.",
+    text: "Cette session n'appartient à aucun projet : il n'y a pas de partie de projet à lire ni à écrire. Ici les outils SOLERA.md ne valent que pour la partie globale (`scope: global`), celle qui entre dans toutes les sessions de l'instance.",
   })
   h.db.update(users).set({ isAdmin: true }).where(eq(users.id, 'owner')).run()
   await directCall(free, 'update_instructions', { content: 'Global.' }, { text: saved('partie globale', 7) })
@@ -118,7 +118,7 @@ test('write_memory : mêmes réponses, mêmes fichiers, et delete retire la note
 
   // Réécrite, elle n'est pas réindexée ; un fil libre parle de ses fils libres.
   await sameCall(author, 'write_memory', { file: 'port.md', content: 'Autre.' })
-  assert.match((await sameCall(free, 'write_memory', { file: 'autre.md', content: 'x' })).text, /de tes fils libres, et ajoutée/)
+  assert.match((await sameCall(free, 'write_memory', { file: 'autre.md', content: 'x' })).text, /de tes sessions libres, et ajoutée/)
   await sameCall(author, 'write_memory', { file: '../evasion.md', content: 'x' })
   await sameCall(author, 'write_memory', { file: 'long.md', content: 'x'.repeat(100001) })
   await directCall(author, 'write_memory', { file: 'sans.md' }, { isError: true, text: /`content` est requis/ })

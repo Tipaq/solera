@@ -22,7 +22,7 @@ import { registerMaintenanceJobs } from './scheduler/jobs.js'
 import { Scheduler } from './scheduler/scheduler.js'
 import { TaskScheduler } from './scheduler/task-scheduler.js'
 import { AgentRequests } from './sessions/agent-requests.js'
-import { MilestoneRuns } from './milestones/milestone-runs.js'
+import { CardRuns } from './card-runs/card-runs.js'
 import { SessionRelay } from './sessions/session-relay.js'
 import { GitCredentialStore } from './git-credential/store.js'
 import { ghForge } from './reviews/forge.js'
@@ -49,6 +49,7 @@ import { linkedDesignSystems, StorybookSupervisor } from './design-system/storyb
 import { VaultIndex } from './vault/index-service.js'
 import { backfillCommandPaths } from './worktrees/backfill.js'
 import { backfillConfigLayers } from './conversations/config-backfill.js'
+import { migrateSubtasksToCards } from './cards/subtask-migration.js'
 import { WorktreeCleanup } from './worktrees/cleanup.js'
 import { watchMergedCards } from './worktrees/merged-cards.js'
 import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.js'
@@ -67,6 +68,8 @@ async function main(): Promise<void> {
   backfillCommandPaths(db)
   // L'héritage vivant (#120) : les copies complètes deviennent des écarts, sans perte.
   backfillConfigLayers(db)
+  // Tout-cartes (#450) : les cases `- [ ]` des descriptions deviennent des sous-cartes.
+  const subtaskMigration = migrateSubtasksToCards(db)
   await purgeExpiredSessions(db)
   purgeIdempotencyKeys(db)
 
@@ -177,7 +180,7 @@ async function main(): Promise<void> {
   })
   // Les jalons lancés (#72) : leurs cartes partent en sessions dans l'ordre de leurs liens
   // « bloque ». Construit avant l'application, qui expose ses routes, démarré après elle.
-  const milestones = new MilestoneRuns({ db, config }, sessions, registry, notifications)
+  const cardRuns = new CardRuns({ db, config }, sessions, registry, notifications)
   // Construit avant l'application, qui expose la route capable de le reprogrammer, mais
   // démarré après elle, faute de logger avant.
   const scheduler = new Scheduler()
@@ -214,13 +217,15 @@ async function main(): Promise<void> {
     actions,
     cardClosure,
     issueSources,
-    milestones,
+    cardRuns,
     pullRequests,
     agentRequests,
   )
   bindServerLog(app.log)
   push.setLogger(app.log)
   if (orphans > 0) app.log.info({ orphans }, 'pieces jointes orphelines supprimees')
+  if (subtaskMigration?.failed.length) app.log.error(subtaskMigration, 'sous-taches en cases : des cartes n ont pas migre, retentees au prochain demarrage')
+  else if (subtaskMigration) app.log.info(subtaskMigration, 'sous-taches en cases devenues des sous-cartes')
   // Les comptes Claude d'avant les adresses retrouvent la leur sans retarder le démarrage,
   // puis les jauges qui mènent à une autre adresse sont retirées, à refaire.
   void backfillClaudeEmails(claudeAccounts, claudeIdentify)
@@ -246,7 +251,7 @@ async function main(): Promise<void> {
   agentRequests.start(app.log)
   // Après `recoverInterrupted` : une session coupée par le redémarrage doit se lire
   // interrompue, et bloquer sa carte, plutôt que de compter comme au travail.
-  milestones.start(app.log)
+  cardRuns.start(app.log)
   issueSources.start(app.log)
   // Après `recoverInterrupted` aussi : un tir coupé par le redémarrage doit se lire
   // « interrompu », pas « en cours » jusqu'à sa durée maximale.

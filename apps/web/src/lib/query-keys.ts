@@ -25,6 +25,8 @@ export const queryKeys = {
 
   projects: {
     all: ['projects'],
+    /** Les projets archivés, sous `projects` : ce qui invalide la liste les relit aussi. */
+    archived: ['projects', 'archived'],
     environments: (projectId: Part) => ['projects', projectId, 'environments'],
     devcontainer: (projectId: Part) => ['projects', projectId, 'devcontainer'],
     prototypes: (projectId: Part) => ['projects', projectId, 'prototypes'],
@@ -65,7 +67,6 @@ export const queryKeys = {
   },
   cardNotes: (cardId: Part) => ['card-notes', cardId],
   cardAttachments: (cardId: Part) => ['card-attachments', cardId],
-  cardRefinement: (cardId: Part) => ['card-refinement', cardId],
   cardIssueComments: (cardId: Part) => ['card-issue-comments', cardId],
   cardMentions: (projectId: Part, query: Part) => ['card-mentions', projectId, query],
   cardSearch: (query: Part) => ['card-search', query],
@@ -167,6 +168,7 @@ export const queryKeys = {
   palette: {
     catalog: ['palette', 'catalog'],
     files: (query: Part, conversationId: Part) => ['palette', 'files', query, conversationId],
+    content: (query: Part, scope: Part, conversationId: Part, projectId: Part) => ['palette', 'content', query, scope, conversationId, projectId],
   },
   webPage: {
     ofUrl: (url: Part) => ['web-page', url],

@@ -8,9 +8,8 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { launchBrowser } from './checks/browser.mjs'
-import { closePanelButton, openProjectPanel } from './checks/panel.mjs'
+import { closePanelButton, openProjectPanel, projectPageUrl } from './checks/panel.mjs'
 import { checkEditor } from './checks/editor.mjs'
-import { checkSearch } from './checks/search.mjs'
 import { checkImage } from './checks/image.mjs'
 import { checkIde } from './checks/ide.mjs'
 import { checkDownloads } from './checks/downloads.mjs'
@@ -18,7 +17,18 @@ import { checkConversationInstructions } from './checks/conversation-instruction
 import { checkMedia } from './checks/media.mjs'
 import { removeOnExit } from './checks/cleanup.mjs'
 
-// Vrais composants et vraie API, dans une base temporaire. Aucun CLI n'est activé.
+// Le parcours général de l'interface, avec les vrais composants et la vraie API, dans une
+// base temporaire. Aucun CLI n'est activé. Il couvre :
+// - la page carte (`/cartes/:id/:n`) : titre et description édités en place, ce que
+//   l'API garde, un envoi refusé qui garde la saisie, les notes et les sessions ; au
+//   téléphone, Infos et son menu d'état ;
+// - la page du projet au téléphone et le focus de la navigation cachée ;
+// - le panneau du projet, appelé par la palette : focus, éditeur, IDE, image, média,
+//   téléchargements (`checks/*.mjs`) ;
+// - la conversation et son panneau côte à côte, le « + » du composer, le tactile ;
+// - la reprise du dernier fil, le brouillon de session (agent, quotas, envoi) ;
+// - les réglages (apparence, colonne), la palette au repos et ses préfixes, la
+//   séparation des comptes ; aucune exception ni débordement de 320 à 1440 px.
 const root = fileURLToPath(new URL('../', import.meta.url))
 const serverDir = join(root, 'apps/server')
 const webDir = join(root, 'apps/web')
@@ -77,7 +87,7 @@ try {
    */
   const openSettings = async (target, section) => {
     await target.goto(`${base}/settings/${section}`)
-    await target.getByRole('dialog', { name: 'Réglages', exact: true }).waitFor()
+    await target.getByRole('dialog', { name: 'Paramètres', exact: true }).waitFor()
   }
   await Promise.all([ready(`http://127.0.0.1:${apiPort}/api/health`, server), ready(base, vite)])
   const seed = run(['--import', 'tsx', 'src/cli/demo-seed.ts'], serverDir, env)
@@ -98,156 +108,114 @@ try {
   const hero = conversations.find((entry) => entry.title === 'Add offline caching for forecasts')
   const cards = await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json()
   const card = cards.find((entry) => entry.number === 2)
-  const board = `${base}/p/${project.id}/board`
+  const projectPage = projectPageUrl(base, project)
+  const cardPage = `${base}/cartes/${project.id}/${card.number}`
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  const readCard = async () => (await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json()).find((entry) => entry.id === card.id)
+  const patched = () => page.waitForResponse((entry) => entry.url().endsWith(`/api/cards/${card.id}`) && entry.request().method() === 'PATCH')
+
+  // La page carte édite en place, sans mode ni brouillon : un clic ouvre le champ, sortir
+  // enregistre, Échap annule. Ce qui compte est ce que l'API garde.
+  await page.goto(cardPage)
+  const heading = page.getByRole('heading', { level: 1 })
+  await heading.getByText(card.title, { exact: true }).waitFor()
+  const titleField = page.getByRole('textbox', { name: 'Titre de la carte', exact: true })
+  await heading.getByTitle('Cliquer pour renommer').click()
+  await titleField.fill('Un titre abandonné')
+  await page.keyboard.press('Escape')
+  await heading.getByText(card.title, { exact: true }).waitFor()
+  const renamed = `${card.title} (renommée)`
+  await heading.getByTitle('Cliquer pour renommer').click()
+  assert.equal(await titleField.inputValue(), card.title, 'Échap n’a rien gardé')
+  await titleField.fill(renamed)
+  const titleSaved = patched()
+  await page.keyboard.press('Enter')
+  await titleSaved
+  await heading.getByText(renamed, { exact: true }).waitFor()
+  assert.equal((await readCard()).title, renamed)
+
   const description = page.getByRole('textbox', { name: 'Description', exact: true })
-  const save = page.getByRole('button', { name: 'Enregistrer', exact: true })
-  // Dans la fiche : le voile du tiroir, derrière elle, s'appelle aussi « Fermer ».
-  const close = page.getByRole('dialog', { name: /^Carte #\d+$/ }).getByRole('button', { name: 'Fermer', exact: true })
-  // La fiche s'ouvre en lecture ; l'édition est dans son menu « Plus d’actions ».
-  const editCard = async () => {
-    await page.getByRole('button', { name: 'Plus d’actions', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Modifier la carte', exact: true }).click()
-    await description.waitFor()
-  }
-  const openCard = async (number) => {
-    await page.goto(`${board}?fiche=${number}`)
-    await page.getByLabel(`Carte #${number}`, { exact: true }).waitFor()
-    if (await description.count() === 0) await editCard()
-  }
-
-  /* Rouvrir la fiche sans recharger la page : la tuile l'ouvre (#343). */
-  const reopenFromTile = async (number) => {
-    await page.locator(`[data-card-tile="${number}"]`).click()
-    await page.getByRole('dialog', { name: `Carte #${number}`, exact: true }).waitFor()
-  }
-
-  await openCard(2)
-  const draft = `${card.description}\nBrouillon de vérification`
-  await description.fill(draft)
-  await close.click()
-  await reopenFromTile(2)
-  assert.equal(await description.inputValue(), draft, 'Closing a card must preserve its draft')
-  await page.reload()
-  await description.waitFor()
-  assert.equal(await description.inputValue(), draft, 'Reloading must preserve the draft')
-  await openCard(1)
-  assert.notEqual(await description.inputValue(), draft, 'Drafts belong to their card')
-  await openCard(2)
-  assert.equal(await description.inputValue(), draft)
-
-  const endpoint = `**/api/cards/${card.id}`
-  await page.route(endpoint, (route) => route.request().method() === 'PATCH'
-    ? route.fulfill({ status: 500, json: { error: { code: 'ui_test_failure', message: 'Simulated write failure' } } })
-    : route.continue())
-  await save.click()
-  await page.getByRole('alert').filter({ hasText: 'Enregistrement impossible' }).waitFor()
-  assert.equal(await description.inputValue(), draft, 'A failed save must preserve the draft')
-  await page.unroute(endpoint)
-
-  let release
-  let intercepted
-  const pending = new Promise((resolve) => { intercepted = resolve })
-  const gate = new Promise((resolve) => { release = resolve })
-  await page.route(endpoint, async (route) => {
-    if (route.request().method() === 'PATCH') {
-      intercepted()
-      await gate
-    }
-    await route.continue()
-  })
-  await save.click()
-  await pending
-  const newerDraft = `${draft}\nAjout pendant la sauvegarde`
-  await description.fill(newerDraft)
-  await close.click()
-  await reopenFromTile(2)
-  assert.equal(await page.getByRole('button', { name: 'Enregistrement…', exact: true }).isDisabled(), true)
-  const response = page.waitForResponse((entry) => entry.url().endsWith(`/api/cards/${card.id}`) && entry.request().method() === 'PATCH')
-  release()
-  await response
-  await save.waitFor()
-  assert.equal(await description.inputValue(), newerDraft, 'An earlier save must not erase newer input')
-  await page.unroute(endpoint)
-  await save.click()
-  await page.getByText('Brouillon conservé dans cet onglet.', { exact: false }).waitFor({ state: 'hidden' })
-  await page.reload()
-  await page.getByLabel('Carte #2', { exact: true }).waitFor()
-  await editCard()
-  assert.equal(await description.inputValue(), newerDraft, 'Successful changes must be persisted by the API')
+  const edited = `${card.description.trimEnd()}\n\nUne ligne ajoutée depuis la page carte.`
+  await page.getByTitle('Cliquer pour modifier', { exact: true }).click()
+  await description.fill('Un texte abandonné')
+  await page.keyboard.press('Escape')
+  await description.waitFor({ state: 'detached' })
+  await page.getByTitle('Cliquer pour modifier', { exact: true }).click()
+  await description.fill(edited)
+  const bodySaved = patched()
+  // Sortir du champ enregistre.
+  await page.getByRole('heading', { name: 'Description', exact: true }).click()
+  await bodySaved
+  await page.getByText('Une ligne ajoutée depuis la page carte.', { exact: true }).waitFor()
+  assert.equal((await readCard()).description, `${edited}\n`)
   assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('solera.cardDraft:')).length), 0)
+
+  // Un envoi refusé ne perd rien : le champ se rouvre avec ce qui avait été saisi et le
+  // dit ; sortir à nouveau réessaie, Échap renonce (#471).
+  const endpoint = `**/api/cards/${card.id}`
+  const refuseWrites = (route) => route.request().method() === 'PATCH'
+    ? route.fulfill({ status: 500, json: { error: { code: 'ui_test_failure', message: 'Simulated write failure' } } })
+    : route.continue()
+  const saveFailed = page.getByRole('alert').filter({ hasText: 'Enregistrement impossible' })
+  const refused = `${edited}\n\nUne ligne que le serveur refuse d’abord.`
+  await page.route(endpoint, refuseWrites)
+  await page.getByTitle('Cliquer pour modifier', { exact: true }).click()
+  await description.fill(refused)
+  await page.getByRole('heading', { name: 'Description', exact: true }).click()
+  await saveFailed.waitFor()
+  assert.equal(await description.inputValue(), refused, 'Un envoi refusé garde la description saisie')
+  await page.unroute(endpoint)
+  const retried = patched()
+  await page.getByRole('heading', { name: 'Description', exact: true }).click()
+  await retried
+  await page.getByText('Une ligne que le serveur refuse d’abord.', { exact: true }).waitFor()
+  await saveFailed.waitFor({ state: 'detached' })
+  assert.equal((await readCard()).description, `${refused}\n`)
+
+  await page.route(endpoint, refuseWrites)
+  await heading.getByTitle('Cliquer pour renommer').click()
+  await titleField.fill('Un titre refusé')
+  await page.keyboard.press('Enter')
+  await saveFailed.waitFor()
+  assert.equal(await titleField.inputValue(), 'Un titre refusé', 'Un envoi refusé garde le titre saisi')
+  await page.keyboard.press('Escape')
+  await saveFailed.waitFor({ state: 'detached' })
+  await heading.getByText(renamed, { exact: true }).waitFor()
+  await page.unroute(endpoint)
+  assert.equal((await readCard()).title, renamed)
+
+  // Les notes se lisent ici, la plus récente d'abord, repliées sur leur première ligne.
+  for (const body of ['Une première note, plus ancienne.', 'Une note récente.\n\nSon détail ne se lit qu’ouverte.']) {
+    assert.ok((await context.request.post(`${base}/api/cards/${card.id}/notes`, { data: { body } })).ok())
+    await delay(5)
+  }
+  await page.reload()
+  const notes = page.locator('section', { has: page.getByRole('heading', { name: /^Notes/ }) })
+  const older = notes.getByText('Une première note, plus ancienne.', { exact: true })
+  const newer = notes.getByRole('button').filter({ hasText: 'Une note récente.' })
+  await older.waitFor()
+  const order = await notes.innerText()
+  assert.ok(order.indexOf('Une note récente.') < order.indexOf('Une première note'), 'La note la plus récente vient en tête')
+  assert.equal(await notes.getByText('Son détail ne se lit qu’ouverte.').count(), 0)
+  await newer.click()
+  await notes.getByText('Son détail ne se lit qu’ouverte.', { exact: true }).waitFor()
+
+  // Ses sessions mènent à leur fil ; « Nouvelle session » s'ouvre sur place.
   const latestSession = card.conversations.filter((session) => !session.archivedAt).sort((a, b) => b.createdAt - a.createdAt)[0]
   assert.ok(latestSession)
-  await page.getByRole('button', { name: 'Reprendre', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Nouvelle session', exact: true }).click()
+  await page.getByPlaceholder(`Que doit faire la session sur #${card.number} ?`).waitFor()
+  await page.getByRole('main').locator(`a[href$="/c/${latestSession.id}"]`).click()
   await page.waitForURL(`**/c/${latestSession.id}`)
-  await openCard(2)
-  await page.getByRole('button', { name: 'Session', exact: true }).click()
-  await page.waitForURL(`**/c/new?card=${card.id}`)
-  console.log('OK : brouillons par carte, échec et sauvegarde concurrente, reprise et nouvelle session.')
+  console.log('OK : page carte, titre et description en place (Échap, enregistrement, envoi refusé, API), notes, sessions.')
 
-
-  await page.goto(`${board}?fiche=2`)
-  await page.getByLabel('Carte #2', { exact: true }).getByRole('region', { name: 'Fil', exact: true }).waitFor()
-  assert.equal(await description.count(), 0, 'A saved card opens for reading')
-  const noteField = page.getByRole('textbox', { name: 'Ajouter une note', exact: true })
-  const addNote = page.getByRole('button', { name: 'Ajouter une note', exact: true })
-  const noteA = 'Une note à conserver après fermeture.'
-  const noteB = 'Une deuxième note écrite pendant la publication.'
-  await noteField.fill(noteA)
-  await close.click()
-  await reopenFromTile(2)
-  assert.equal(await noteField.inputValue(), noteA)
-  await page.reload()
-  await noteField.waitFor()
-  assert.equal(await noteField.inputValue(), noteA)
-  const noteEndpoint = `**/api/cards/${card.id}/notes`
-  await page.route(noteEndpoint, (route) => route.request().method() === 'POST'
-    ? route.fulfill({ status: 500, json: { error: { code: 'ui_test', message: 'Simulated note failure' } } })
-    : route.continue())
-  await addNote.click()
-  await page.getByRole('alert').filter({ hasText: 'La note n’a pas été enregistrée.' }).waitFor()
-  assert.equal(await noteField.inputValue(), noteA)
-  await page.unroute(noteEndpoint)
-  let releaseNote, noteSent
-  const noteGate = new Promise((resolve) => { releaseNote = resolve })
-  const noteIntercepted = new Promise((resolve) => { noteSent = resolve })
-  await page.route(noteEndpoint, async (route) => {
-    if (route.request().method() === 'POST') { noteSent(); await noteGate }
-    await route.continue()
-  })
-  await addNote.click()
-  await noteIntercepted
-  await noteField.fill(noteB)
-  await close.click()
-  await reopenFromTile(2)
-  assert.equal(await page.getByRole('button', { name: 'Enregistrement…', exact: true }).isDisabled(), true)
-  releaseNote()
-  await page.getByRole('region', { name: 'Fil', exact: true }).getByText(noteA, { exact: true }).waitFor()
-  assert.equal(await noteField.inputValue(), noteB, 'Publishing an earlier note must preserve newer input')
-  await page.unroute(noteEndpoint)
-  await addNote.click()
-  await page.getByRole('region', { name: 'Fil', exact: true }).getByText(noteB, { exact: true }).waitFor()
-  await page.waitForFunction(() => document.querySelector('textarea[aria-label="Ajouter une note"]')?.value === '')
-  // Le fil se lit dans l'ordre : sessions et notes par date, la plus récente en bas.
-  const thread = await page.getByRole('region', { name: 'Fil', exact: true }).innerText()
-  assert.ok(thread.indexOf(noteA) < thread.indexOf(noteB), 'Notes read in chronological order')
-  assert.equal(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('solera.cardNoteDraft:')).length), 0)
-  await page.reload()
-  await page.getByRole('region', { name: 'Fil', exact: true }).getByText(noteB, { exact: true }).waitFor()
-  console.log('OK : lecture de carte, brouillons de notes, échec de publication et fil chronologique.')
-
+  // Au téléphone, la page du projet ne déborde pas, et la navigation cachée est inerte :
+  // le focus y entre, y reste et revient au bouton qui l'a ouverte.
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(board)
-  const column = page.getByRole('region', { name: 'À faire', exact: true })
-  await column.waitFor()
-  /* Au téléphone, les colonnes gardent leur largeur et le Kanban défile de côté dans sa
-     zone (B-8) ; la page, elle, ne déborde jamais. La première commence à la gouttière
-     (16 px au téléphone depuis la coque commune, #160). */
-  const columnBox = await column.boundingBox()
-  assert.equal(Math.round(columnBox.width), 288, `Une colonne garde sa largeur : ${columnBox.width}`)
-  assert.ok(await page.locator('[data-kanban]').evaluate((node) => node.scrollWidth > node.clientWidth), 'Le Kanban défile de côté')
+  await page.goto(projectPage)
+  await page.getByRole('textbox', { name: 'Chercher, #numéro…', exact: true }).waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   await page.evaluate(() => { document.body.tabIndex = -1; document.body.focus() })
   await page.keyboard.press('Tab')
@@ -258,56 +226,48 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.closest('[role="dialog"]')?.getAttribute('aria-label')), 'Navigation')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Ouvrir la navigation')
-  console.log('OK : largeur du board, navigation invisible inerte, focus contenu et restitué.')
+  console.log('OK : page du projet au téléphone, navigation invisible inerte, focus contenu et restitué.')
 
-  // Une tuile ouvre la fiche de sa carte sur place (B-7) : au téléphone, le focus y
-  // reste enfermé, et revient à la tuile quand on la ferme.
-  const opener = page.locator('[data-card-tile="1"]')
-  await opener.click()
-  const sheet = page.getByRole('dialog', { name: 'Carte #1', exact: true })
-  await sheet.waitFor()
-  await page.waitForFunction(() => document.activeElement?.closest('[role="dialog"]')?.getAttribute('aria-label') === 'Carte #1')
-  // Maj+Tab d'abord : le tiroir prend le focus sur lui-même, et ce conteneur doit
-  // boucler sur son dernier élément plutôt que laisser sortir le focus (#254).
-  assert.equal(await sheet.evaluate((element) => element === document.activeElement), true, 'La fiche prend le focus sur son conteneur')
-  for (let i = 0; i < 12; i++) {
-    await page.keyboard.press(i === 0 ? 'Shift+Tab' : 'Tab')
-    assert.equal(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]')?.getAttribute('aria-label')), 'Carte #1')
-  }
-  // Arrêté sur un bouton-icône, le parcours ouvre son aide : le premier Échap la ferme.
-  if (await page.getByRole('tooltip').isVisible()) {
-    await page.keyboard.press('Escape')
-    await page.getByRole('tooltip').waitFor({ state: 'hidden' })
-  }
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => document.activeElement?.getAttribute('data-card-tile') === '1')
-  // La fiche : son menu de colonne superposé.
-  await page.goto(`${board}?fiche=1`)
-  const mobileCard = page.getByRole('dialog', { name: 'Carte #1', exact: true })
-  await mobileCard.getByRole('button', { name: /^Changer la colonne/ }).click()
+  // La page carte au téléphone : Infos passe par-dessus la page, et le menu d'état y est
+  // superposé — Échap ferme le menu, pas le panneau.
+  await page.goto(`${base}/cartes/${project.id}/1`)
+  const infos = page.getByRole('complementary', { name: 'Infos', exact: true })
+  if (!(await infos.isVisible())) await page.getByRole('button', { name: 'Ouvrir le panneau Infos', exact: true }).click()
+  await infos.waitFor()
+  assert.equal(Math.round((await infos.boundingBox()).width), 390, 'Infos prend la largeur du téléphone')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  const stateMenu = () => infos.locator('dt', { hasText: 'État' }).locator('xpath=following-sibling::dd[1]').getByRole('button')
+  await stateMenu().click()
   await page.getByRole('menu').waitFor()
   await page.keyboard.press('Escape')
   await page.getByRole('menu').waitFor({ state: 'hidden' })
-  assert.equal(await mobileCard.isVisible(), true, 'Escape in the column menu must leave the card open')
-  await mobileCard.getByRole('button', { name: /^Changer la colonne/ }).click()
+  assert.equal(await infos.isVisible(), true, 'Échap dans le menu laisse Infos ouvert')
+  await stateMenu().click()
+  const moved = page.waitForResponse((entry) => /\/api\/cards\/[^/]+$/.test(entry.url()) && entry.request().method() === 'PATCH')
   await page.getByRole('menuitem', { name: 'À vérifier', exact: true }).click()
-  await mobileCard.getByRole('button', { name: 'Changer la colonne : À vérifier', exact: true }).waitFor()
-  await mobileCard.getByRole('button', { name: 'Fermer', exact: true }).click()
-  await mobileCard.waitFor({ state: 'hidden' })
-  // Le panneau de Travail n'a pas de bouton : la palette l'appelle.
+  await moved
+  const first = (await (await context.request.get(`${base}/api/projects/${project.id}/cards`)).json()).find((entry) => entry.number === 1)
+  assert.equal(first.column, 'review')
+  await infos.getByRole('button', { name: 'Fermer le panneau', exact: true }).click()
+  await infos.waitFor({ state: 'hidden' })
+  console.log('OK : page carte au téléphone, Infos par-dessus, menu d’état superposé.')
+
+  // Le panneau du projet n'a pas de bouton : la palette l'appelle.
   await openProjectPanel(page, base, project)
   const workspace = page.getByRole('dialog', { name: 'Panneau du workspace', exact: true })
   await workspace.waitFor()
-  // La recherche est une vue du panneau depuis le 2026-10-11 : le champ de filtre de
-  // l'arborescence a disparu, et ses résultats ont leur propre liste.
-  await workspace.getByRole('button', { name: 'Recherche', exact: true }).click()
-  const searchFile = workspace.getByRole('searchbox', { name: 'Chercher dans le répertoire de travail', exact: true })
-  await searchFile.fill('README')
+  // Plus de vue Recherche dans le panneau (#461) : un fichier s'y ouvre par Ctrl+P.
+  const filePicker = page.getByRole('dialog', { name: 'Ouvrir un fichier', exact: true })
+  await page.locator('[data-panel="workspace"]').focus()
+  await page.keyboard.press('Control+p')
+  await filePicker.getByRole('combobox').fill('README')
   await page.keyboard.press('Escape')
-  assert.equal(await workspace.isVisible(), true, 'Escape in file search must not close the workspace')
-  assert.equal(await searchFile.inputValue(), '')
-  await searchFile.fill('README')
-  await workspace.locator('[data-search-results]').getByText('README.md', { exact: true }).first().click()
+  await filePicker.waitFor({ state: 'hidden' })
+  assert.equal(await workspace.isVisible(), true, 'Escape in the file picker must not close the workspace')
+  await page.locator('[data-panel="workspace"]').focus()
+  await page.keyboard.press('Control+p')
+  await filePicker.getByRole('combobox').fill('README.md')
+  await filePicker.getByRole('option', { name: 'README.md', exact: true }).click()
   await workspace.getByRole('button', { name: 'Source', exact: true }).click()
   const code = page.locator('[data-panel="workspace"] .cm-content').first()
   await code.waitFor()
@@ -326,14 +286,13 @@ try {
   await page.getByRole('tooltip').waitFor({ state: 'hidden' })
   await page.keyboard.press('Escape')
   await page.locator('[data-panel="workspace"]').waitFor({ state: 'hidden' })
-  console.log('OK : focus des panneaux, menu superposé, raccourcis de l’éditeur et redimensionnement sans remontage.')
+  console.log('OK : focus du panneau, ouverture rapide, raccourcis de l’éditeur et redimensionnement sans remontage.')
 
   await checkEditor({ page, context, base, project })
   await checkIde({ page, context, base, project })
-  await checkSearch({ page, base, project })
   await checkImage({ page, base, project })
   await checkMedia({ page, context, base, project })
-  // Le contrôle multimédia laisse le panneau ouvert ; repartir du board seul.
+  // Le contrôle multimédia laisse le panneau ouvert ; repartir de la page seule.
   await (await closePanelButton(page)).click()
   await checkDownloads({ page, context, base, project, hero, data })
   await checkConversationInstructions({ page, context, base, project, hero })
@@ -371,14 +330,14 @@ try {
   await panel.waitFor({ state: 'hidden' })
   // Joindre, les skills, les serveurs et les réglages ont quitté la rangée : ils sont
   // derrière le « + », dont la surface navigue entre quatre vues.
-  const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, réglages/ })
+  const plus = page.getByRole('button', { name: /^Joindre, skills, serveurs, paramètres/ })
   await plus.click()
   const plusSheet = page.getByRole('dialog', { name: 'Ajouter et régler', exact: true })
   await plusSheet.waitFor()
   // La cible tactile survit au déménagement : l'entrée du menu fait ses 44 px.
   assert.equal(await plusSheet.getByRole('button', { name: 'Joindre un fichier', exact: true })
     .evaluate((node) => node.getBoundingClientRect().height >= 44), true)
-  for (const entry of ['Skills et commandes', 'Serveurs MCP', 'Réglages de la session']) {
+  for (const entry of ['Skills et commandes', 'Serveurs MCP', 'Paramètres de la session']) {
     await plusSheet.getByRole('button', { name: new RegExp(`^${entry}`) }).waitFor()
   }
   // Les serveurs MCP ont quitté le panneau : leur liste vit ici, et l'écriture dans
@@ -401,8 +360,8 @@ try {
 
   // Les réglages s'ouvrent en menu — une ligne par catégorie, sa valeur à droite — et
   // chaque catégorie ouvre ses options dans la même surface.
-  await plusSheet.getByRole('button', { name: /^Réglages de la session/ }).click()
-  const settingsMenu = page.getByRole('dialog', { name: 'Réglages de la session', exact: true })
+  await plusSheet.getByRole('button', { name: /^Paramètres de la session/ }).click()
+  const settingsMenu = page.getByRole('dialog', { name: 'Paramètres de la session', exact: true })
   await settingsMenu.getByRole('button', { name: /^Permissions/ }).click()
   const permissions = page.getByRole('dialog', { name: 'Permissions', exact: true })
   await permissions.getByRole('radio', { name: /^Demander/ }).waitFor()
@@ -419,7 +378,7 @@ try {
   const touch = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', serviceWorkers: 'block', hasTouch: true, storageState: await context.storageState() })
   const touchPage = await touch.newPage()
   await touchPage.goto(`${base}/p/${project.id}/c/${hero.id}`)
-  const touchPlus = touchPage.getByRole('button', { name: /^Joindre, skills, serveurs, réglages/ })
+  const touchPlus = touchPage.getByRole('button', { name: /^Joindre, skills, serveurs, paramètres/ })
   await touchPlus.waitFor()
   assert.equal(await touchPlus.evaluate((node) => node.getBoundingClientRect().height >= 44), true)
   await touch.close()
@@ -435,24 +394,20 @@ try {
   // globale », ses onglets *Ensemble* et sa section *Viennent de s'arrêter*, qui n'existent
   // plus. Une seule suite pour une seule interface.
 
-  // La reprise ne traverse ni un compte ni un projet devenu inaccessible.
+  // La reprise du dernier fil ne traverse ni un compte ni un projet devenu inaccessible.
   const heroPath = `/p/${project.id}/c/${hero.id}`
   await page.goto(base + heroPath)
   await page.locator('textarea').waitFor()
   await page.goto(base + '/projects/new')
   await page.goto(base + '/')
   await page.waitForURL(base + heroPath)
-  await openCard(2)
-  await page.goto(base + '/projects/new')
-  await page.goto(base + '/')
-  await page.waitForURL(`${board}?fiche=2`)
   const currentUser = await (await context.request.get(base + '/api/auth/me')).json()
   await page.goto(base + '/projects/new')
   await page.evaluate(({ id }) => localStorage.setItem(`solera.lastContext:${id}`, '/p/deleted/c/inaccessible'), currentUser)
   await page.goto(base + '/')
   await page.waitForURL(/\/p\/(?!deleted)[^/]+\/c\//)
   assert.notEqual(new URL(page.url()).pathname, '/p/deleted/c/inaccessible')
-  console.log('OK : reprise du fil et de la carte, repli après suppression du contexte.')
+  console.log('OK : reprise du fil, repli après suppression du contexte.')
 
   // Les CLI restent désactivés côté serveur. Des sondes fixes rendent le formulaire
   // manipulable sans lancer un agent, et l'envoi est intercepté avant toute création.
@@ -543,7 +498,7 @@ try {
 
 
   const neutral = page.getByRole('radio', { name: 'Neutre', exact: true })
-  await page.getByText('Réglages fins des couleurs', { exact: true }).click()
+  await page.getByText('Paramètres fins des couleurs', { exact: true }).click()
   const hue = page.getByRole('slider', { name: 'Teinte', exact: true })
   await hue.focus()
   await page.keyboard.press('ArrowRight')
@@ -569,7 +524,7 @@ try {
   // La colonne, sous Apparence : ce qu'on en décroche tient d'un chargement à
   // l'autre, et les deux lieux figés n'ont pas d'interrupteur à tenter.
   await openSettings(page, 'apparence')
-  const settings = page.getByRole('dialog', { name: 'Réglages', exact: true })
+  const settings = page.getByRole('dialog', { name: 'Paramètres', exact: true })
   await settings.getByRole('heading', { name: 'La colonne', exact: true }).waitFor()
   const skillsPlace = settings.getByRole('switch', { name: /^Skills/ })
   assert.equal(await skillsPlace.getAttribute('aria-checked'), 'true')
@@ -578,19 +533,19 @@ try {
   assert.equal(await settings.getByRole('switch', { name: /^Fils/ }).count(), 0, 'Fils ne se décroche pas')
   await openSettings(page, 'apparence')
   assert.equal(await settings.getByRole('switch', { name: /^Skills/ }).getAttribute('aria-checked'), 'false')
-  await settings.getByRole('button', { name: 'Fermer les réglages', exact: true }).first().click()
+  await settings.getByRole('button', { name: 'Fermer les Paramètres', exact: true }).first().click()
   await settings.waitFor({ state: 'hidden' })
   console.log('OK : réglages en modale, trois groupes, colonne persistante.')
 
   // La palette élargie : au repos elle propose ce qu'on rouvre et les gestes, à la
   // frappe elle groupe par famille, et un préfixe va droit à l'une d'elles.
-  await page.goto(`${base}/p/${project.id}/board`)
-  await page.getByRole('searchbox', { name: 'Rechercher une carte, un numéro…', exact: true }).waitFor()
+  await page.goto(projectPage)
+  await page.getByRole('textbox', { name: 'Chercher, #numéro…', exact: true }).waitFor()
   await page.keyboard.press('Control+k')
   const palette = page.getByRole('dialog', { name: 'Rechercher', exact: true })
   await palette.getByText('Reprendre', { exact: true }).waitFor()
   await palette.getByText('Gestes', { exact: true }).waitFor()
-  await palette.getByRole('button', { name: /^Ouvrir les réglages/ }).waitFor()
+  await palette.getByRole('button', { name: /^Ouvrir les Paramètres/ }).waitFor()
   await palette.getByRole('textbox').fill('#')
   await palette.getByText('Cartes', { exact: true }).waitFor()
   assert.equal(await palette.getByText('Gestes', { exact: true }).count(), 0,
@@ -617,10 +572,10 @@ try {
   await otherPage.getByRole('heading', { name: 'Toi', exact: true }).waitFor()
   assert.equal(await otherPage.getByRole('button', { name: /^Utilisateurs/ }).count(), 0,
     'Une section réservée aux administrateurs ne figure pas dans la liste')
-  await otherPage.getByRole('button', { name: 'Fermer les réglages', exact: true }).first().click()
+  await otherPage.getByRole('button', { name: 'Fermer les Paramètres', exact: true }).first().click()
   await otherPage.evaluate(({ id, path }) => {
     localStorage.setItem(`solera.lastContext:${id}`, path)
-  }, { id: currentUser.id, path: `/p/${project.id}/board?fiche=2` })
+  }, { id: currentUser.id, path: heroPath })
   await otherPage.goto(base + '/')
   const visibleProjects = await (await other.request.get(base + '/api/projects')).json()
   const visibleConversations = await (await other.request.get(base + '/api/conversations')).json()
@@ -628,7 +583,7 @@ try {
   if (mostRecent) await otherPage.waitForURL(`**/p/${mostRecent.projectId}/c/${mostRecent.id}`)
   else if (visibleProjects.length) await otherPage.waitForURL(`**/p/${visibleProjects[0].id}/c/new`)
   else await otherPage.getByRole('main').getByText('Aucun projet', { exact: true }).waitFor()
-  assert.notEqual(new URL(otherPage.url()).pathname + new URL(otherPage.url()).search, `/p/${project.id}/board?fiche=2`, 'One account must not resume the context of another')
+  assert.notEqual(new URL(otherPage.url()).pathname + new URL(otherPage.url()).search, heroPath, 'One account must not resume the context of another')
   await other.close()
   console.log('OK : réglages regroupés, unités lisibles persistantes et séparation des comptes.')
 

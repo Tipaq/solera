@@ -1,5 +1,6 @@
 import type { RunTone, StripRun } from '@solera/ui'
 import type { EditorSeed } from './action-editor'
+import type { ScheduleTarget } from './schedules'
 import { formatDateTime } from './format'
 import { RUN_VERDICTS, type Automation, type Translate, type UnifiedRun, type VerdictTone } from './automations'
 
@@ -24,6 +25,15 @@ export type ActionPanel =
 /** Le détail d'une action ; `review` quand on l'ouvre par « Relire » (DET-3). */
 export function detailPanel(id: string, review = false): ActionPanel {
   return review ? { mode: 'detail', id, review } : { mode: 'detail', id }
+}
+
+/**
+ * Hors d'un projet (les Actions de la Bibliothèque), une création sans portée prend
+ * `target` ; modifier une action qui existe garde la sienne.
+ */
+export function withTarget<P extends ActionPanel | null>(panel: P, target: ScheduleTarget): P {
+  if (panel === null || panel.mode !== 'edit' || panel.seed.from || panel.seed.target) return panel
+  return { ...panel, seed: { ...panel.seed, target } }
 }
 
 /** Les entrées de « + Action ▾ » : la nature d'abord, ou planifier une action qui existe. */
