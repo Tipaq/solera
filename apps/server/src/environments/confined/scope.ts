@@ -61,6 +61,10 @@ export interface SessionScopeInput {
   secrets?: Record<string, string>
 }
 
+function withoutKeys(env: Record<string, string>, taken: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !(key in taken)))
+}
+
 /** Ce que Claude lit de l'utilisateur dans `~/.claude`, sans connexion ni secret. */
 const CLAUDE_USER_FILES = ['CLAUDE.md', 'skills', 'agents', 'commands', 'output-styles']
 
@@ -123,6 +127,7 @@ export function sessionScope(input: SessionScopeInput): ConfinementScope {
     writable,
     readable,
     homeLinks,
-    env: { ...input.secrets, ...gitEnv(input.cwd) },
+    // Sous ce que Solera pose : le compte de la session et l'identité git priment.
+    env: { ...withoutKeys(input.secrets ?? {}, accountEnv), ...gitEnv(input.cwd) },
   }
 }

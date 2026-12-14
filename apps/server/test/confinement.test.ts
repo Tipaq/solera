@@ -147,10 +147,11 @@ test("variables : ce que Solera ajoute passe, l'environnement du serveur et ses 
 })
 
 test('secrets (#403) : vide par défaut, seuls ceux que le projet nomme passent le nettoyage', () => {
-  const host = { PATH: '/usr/bin', GH_TOKEN: 'gh', NPM_TOKEN: 'npm', SSH_AUTH_SOCK: '/run/ssh' }
+  const host = { PATH: '/usr/bin', HOME: '/home/tim', GH_TOKEN: 'gh', NPM_TOKEN: 'npm', SSH_AUTH_SOCK: '/run/ssh', ANTHROPIC_API_KEY: 'k', SOLERA_X: 's' }
   assert.deepEqual(agentSecrets([], host), {})
-  // Une variable absente de l'hôte ne passe pas, ni une qui y mène, même nommée.
-  const secrets = agentSecrets(['GH_TOKEN', 'ABSENT', 'SSH_AUTH_SOCK'], host)
+  // Une variable absente de l'hôte ne passe pas, ni une réservée (elle mène à l'hôte, ou
+  // Solera la pose lui-même), même nommée.
+  const secrets = agentSecrets(['GH_TOKEN', 'ABSENT', 'SSH_AUTH_SOCK', 'HOME', 'PATH', 'ANTHROPIC_API_KEY', 'SOLERA_X'], host)
   assert.deepEqual(secrets, { GH_TOKEN: 'gh' })
   // Posés dans la portée, ils traversent `confinedEnv` ; le reste du serveur, non.
   assert.deepEqual(confinedEnv(host, host, secrets), { GH_TOKEN: 'gh' })
@@ -193,9 +194,12 @@ test('portée de session : un compte est exigé, OpenCode refusé, les transcrip
   const codex = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/data/codex-accounts/a' } })
   assert.ok(codex.writable.includes('/data/codex-accounts/a'))
   // Les secrets du projet (#403) rejoignent les variables de la portée ; l'identité git prime.
-  const withSecrets = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/a' }, secrets: { GH_TOKEN: 'gh', GIT_CONFIG_COUNT: 'x' } })
+  // Le compte de la session est passé à part, par la requête : un secret du même nom
+  // ne le remplace pas.
+  const withSecrets = sessionScope({ ...base, agent: 'codex', accountEnv: { CODEX_HOME: '/a', OPENAI_API_KEY: 'compte' }, secrets: { GH_TOKEN: 'gh', GIT_CONFIG_COUNT: 'x', OPENAI_API_KEY: 'serveur' } })
   assert.equal(withSecrets.env.GH_TOKEN, 'gh')
   assert.equal(withSecrets.env.GIT_CONFIG_COUNT, '2')
+  assert.equal(withSecrets.env.OPENAI_API_KEY, undefined)
   assert.equal(codex.env.GH_TOKEN, undefined)
 
   const claudeDir = await mkdtemp(join(tmpdir(), 'solera-claude-config-'))

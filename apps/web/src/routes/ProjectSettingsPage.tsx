@@ -20,6 +20,7 @@ import { SettingsPage, type SettingsCategory } from '../components/settings-page
 import type { SettingItem } from '../components/settings-page/SettingRow'
 import { ProjectSkills } from '../components/skills/ProjectSkills'
 import { ApiRequestError } from '../lib/api'
+import { useCurrentUser } from '../lib/session'
 import { formatBytes } from '../lib/format'
 import { useConfigLayerDraft } from '../lib/config-layers'
 import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
@@ -32,6 +33,7 @@ import {
   settingsBaseOf,
   settingsPatchOf,
   unsentEdits,
+  type DraftProblem,
   type SettingsEdits,
   type SettingsField,
 } from '../lib/project-settings'
@@ -118,7 +120,7 @@ function useSettingsDraft(project: ProjectDto) {
     },
     busy: update.isPending,
     error: update.error instanceof ApiRequestError ? update.error.message : null,
-    problem: problem ? t(`projectSettings.problem.${problem}` as MessageKey, { max: String(problem === 'secretsTooMany' ? AGENT_SECRETS_MAX : PROJECT_CAP_MAX) }) : null,
+    problem: problem ? t(`projectSettings.problem.${problem}` as MessageKey, { max: String(PROBLEM_MAX[problem] ?? '') }) : null,
     // Des gestes restés au brouillon gardent la barre : le retour d'avant ne ressort pas après.
     notice: count > 0 ? null : notice,
     environments,
@@ -127,12 +129,16 @@ function useSettingsDraft(project: ProjectDto) {
   }
 }
 
+/** La borne qu'un problème du brouillon cite. */
+const PROBLEM_MAX: Partial<Record<DraftProblem, number>> = { capTooLong: PROJECT_CAP_MAX, secretsTooMany: AGENT_SECRETS_MAX }
+
 function ProjectSettings({ project }: { project: ProjectDto }) {
   const t = useTranslate()
   const sharedProjects = useCapability('sharedProjects')
   const model = useSettingsDraft(project)
   const { draft, set, isChanged, environments, devcontainer } = model
   const owner = project.isOwner
+  const { data: me } = useCurrentUser()
   const agentRows = useAgentSettingItems(project, model.agentLayer)
   const { data: prototypes } = useProjectPrototypes(project.id, owner && Boolean(project.designSystemPath))
   const candidates = project.designSystemPath ? (prototypes?.candidates ?? []) : []
@@ -231,7 +237,7 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
           ),
         } satisfies SettingItem,
         {
-          id: 'agentSecrets', category: 'general', group: execution, kind: 'row', disabled: !owner,
+          id: 'agentSecrets', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
           label: t('projectSettings.item.agentSecrets.label'), help: t('projectSettings.item.agentSecrets.help'),
           keywords: keywords('projectSettings.item.agentSecrets.keywords'), changed: isChanged('agentSecrets'),
           render: () => (
