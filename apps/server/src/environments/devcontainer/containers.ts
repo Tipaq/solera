@@ -32,7 +32,7 @@ import { devcontainerConfigOf, DevcontainerTools, type Mount } from './tools.js'
 
 /** Ce qu'un lancement attend du conteneur. */
 export interface ContainerNeed {
-  /** L'agent d'une session : son CLI Linux, à la version de l'hôte. Absent pour un terminal. */
+  /** L'agent d'une session : son CLI Linux, à la version de l'hôte. Absent pour un terminal, qui n'est jamais confiné (D11). */
   agent?: { kind: AgentKind; binary: string; version: string }
   /** Le dossier où le lancement travaille, sur l'hôte. */
   cwd: string
@@ -234,7 +234,7 @@ export class Devcontainers implements ProjectContainers {
   }
 
   /**
-   * Le conteneur d'une session ou d'un terminal confiné (#145), à démarrer par son
+   * Le conteneur d'une session confinée (#145), à démarrer par son
    * `open` : sur l'image du conteneur du projet, que `prepare(…, true)` a démarré.
    */
   ephemeral(project: ContainerProject, scope: ConfinementScope): EphemeralContainer {

@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
-import { terminalScope } from '../src/environments/confined/scope.js'
 import { composeFilesOf, Devcontainers, type ContainerAccounts } from '../src/environments/devcontainer/containers.js'
 import {
   copiedCompose,
@@ -23,6 +22,7 @@ import {
   type StartedEphemeral,
 } from '../src/environments/devcontainer/ephemeral.js'
 import { Environments } from '../src/environments/environments.js'
+import { workspaceScope } from './environment-support.js'
 
 const NO_ACCOUNTS: ContainerAccounts = { usersOf: () => [], accountHomesOf: () => [] }
 
@@ -93,7 +93,7 @@ test('le devcontainer.json du conteneur confiné : l’image du projet, sans ce 
 
 test('les montages d’un worktree : lui seul, git en liste blanche, les CLI en lecture seule', async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
-  const plan = ephemeralPlan(terminalScope(worktree))
+  const plan = ephemeralPlan(workspaceScope(worktree))
   const { workspaceMount, mounts, sources } = ephemeralMounts(plan, worktree, { source: '/agents', target: '/opt/solera/agents' })
   assert.equal(workspaceMount, `type=bind,source=${worktree},target=${worktree}`)
   const common = join(repo, '.git')
@@ -170,7 +170,7 @@ function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; rele
 test('le conteneur d’une session : rien n’y tourne avant son ouverture, et sa fermeture le supprime', async (t) => {
   const dir = await tempDir(t)
   const launcher = fakeLauncher()
-  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(terminalScope(dir)), cwd: dir, services: 'shared' })
+  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(workspaceScope(dir)), cwd: dir, services: 'shared' })
   // Hors dépôt, un `.git` vide empêche `git init` ; la fermeture le retire.
   assert.ok(existsSync(join(dir, '.git')))
   assert.throws(() => container.spawn({ command: 'claude', args: [] }), /not been started/)
@@ -191,7 +191,7 @@ test('fermé pendant son démarrage, le conteneur ne survit pas à son propriét
   const dir = await tempDir(t)
   git(dir, 'init', '-q')
   const launcher = fakeLauncher()
-  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(terminalScope(dir)), cwd: dir, services: 'copy' })
+  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(workspaceScope(dir)), cwd: dir, services: 'copy' })
   const opened = container.open()
   await container.close()
   launcher.release!()
@@ -213,7 +213,7 @@ test('une session confinée dans le dev container reçoit un conteneur à elle, 
     .run()
   const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS))
   git(workspace, 'init', '-q')
-  const provider = environments.provider(DEVCONTAINER_WORKSPACE_ENVIRONMENT, terminalScope(workspace), 'p')
+  const provider = environments.provider(DEVCONTAINER_WORKSPACE_ENVIRONMENT, workspaceScope(workspace), 'p')
   assert.ok(provider instanceof EphemeralContainer)
   assert.equal(provider.projectId, 'p')
   await provider.close()

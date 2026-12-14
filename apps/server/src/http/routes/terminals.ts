@@ -20,6 +20,8 @@ import { requireUser } from '../require-user.js'
  * Tout compte qui voit le projet peut en ouvrir un, comme le reste du panneau. C'est
  * un choix assumé et documenté : un terminal exécute des commandes arbitraires sous le
  * compte Unix du daemon, donc sur toute la machine et pas seulement sur le workspace.
+ * Même ouvert depuis une session confinée, il n'est jamais confiné (D11) : il tourne
+ * dans sa chaîne d'outils, au nom de l'utilisateur, et l'écran le dit.
  */
 export function registerTerminalRoutes(
   app: FastifyInstance,
@@ -53,8 +55,8 @@ export function registerTerminalRoutes(
     const body = openTerminalBodySchema.parse(request.body ?? {})
 
     // Depuis une session, le shell s'ouvre là où l'agent travaille, worktree compris,
-    // et dans son environnement ; depuis la vue projet, dans le workspace et
-    // l'environnement du projet.
+    // et dans sa chaîne d'outils ; depuis la vue projet, dans le workspace et la chaîne
+    // d'outils du projet.
     if (body.conversationId) {
       const row = ctx.db
         .select({ projectId: conversations.projectId })
@@ -86,17 +88,9 @@ export function registerTerminalRoutes(
     }
 
     const conversationId = body.conversationId ?? null
-    // Un dev container démarre au premier terminal qui en a besoin.
-    await sessions.environments.prepare(sessions.environments.terminalEnvironment(id, conversationId), id, { cwd })
-    const environment = await sessions.environments.forTerminal(id, conversationId, cwd)
-    let terminal: ReturnType<typeof terminals.open>
-    try {
-      terminal = wrap(() => terminals.open(id, cwd, { environment, conversationId }))
-    } catch (err) {
-      // Un conteneur éphémère démarré pour rien ne doit pas rester.
-      await environment.close().catch(() => undefined)
-      throw err
-    }
+    const environment = await sessions.environments.userTerminal(id, conversationId, cwd)
+    const runsAs = sessions.environments.confinedPlace(id, conversationId) ? 'user' : null
+    const terminal = wrap(() => terminals.open(id, cwd, { environment, conversationId, runsAs }))
     return reply.status(201).send(terminal)
   })
 

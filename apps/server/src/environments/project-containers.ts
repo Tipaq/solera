@@ -40,9 +40,9 @@ export interface ProjectContainers {
   /** Oublie le conteneur démarré : la prochaine session le redémarrera, ou le retrouvera. */
   forget(projectId: string): void
   /**
-   * Le conteneur à elle d'une session ou d'un terminal confiné (#145, #312), à démarrer
-   * par son `open`, sur l'image du conteneur du projet. `agent` : le CLI qu'il apporte à
-   * son ouverture, quand le moteur ne le monte pas ; absent pour un terminal.
+   * Le conteneur à elle d'une session confinée (#145, #312), à démarrer par son `open`,
+   * sur l'image du conteneur du projet. `agent` : le CLI qu'il apporte à son ouverture,
+   * quand le moteur ne le monte pas.
    */
   ephemeral(project: ContainerProject, scope: ConfinementScope, agent?: ContainerNeed['agent']): EnvironmentProvider
   /** Les ports du conteneur d'un projet et leur adresse sur l'hôte. Absent : aucun. */

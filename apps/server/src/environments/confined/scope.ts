@@ -39,12 +39,6 @@ function assertConfinable(cwd: string): void {
   )
 }
 
-/** Un terminal confiné : son dossier, rien d'autre. */
-export function terminalScope(cwd: string): ConfinementScope {
-  assertConfinable(cwd)
-  return { workspaces: [cwd], writable: [], readable: [], homeLinks: [], env: gitEnv(cwd) }
-}
-
 export interface SessionScopeInput {
   agent: AgentKind
   cwd: string

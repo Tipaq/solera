@@ -22,9 +22,9 @@ repeats it on its own line.
 ## Environments
 
 Above the three lists, **Environments** shows the execution environments of sessions
-(ADR 0001): each project's dev container, and the sandbox of every confined session
-or terminal (one each). The confined container (#145) will join as a third kind;
-the DTO (`ServiceEnvironmentDto`) already carries a `kind` and an `engine`.
+(ADR 0001): each project's dev container, and the sandbox of every confined session,
+with the commands its agent launched in it. A terminal never has a sandbox of its own
+(D11). The DTO (`ServiceEnvironmentDto`) carries a `kind` and an `engine`.
 
 For each: type, project, the sessions and terminals running in it, state (starting,
 running, stopped, failed with its cause), CPU, memory, disk and listening ports.
