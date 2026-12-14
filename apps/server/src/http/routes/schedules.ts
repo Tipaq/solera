@@ -25,11 +25,13 @@ import { listsChanged } from '../../events/server-bus.js'
 import type { AgentRegistry } from '../../agents/registry.js'
 import { requireVisibleProject } from '../../projects/scope.js'
 import { checkStateDir, runCheck } from '../../scheduler/check.js'
+import { revokeTaskGrant } from '../../scheduler/task-grants.js'
 import type { TaskScheduler } from '../../scheduler/task-scheduler.js'
 import {
   approveScheduleCheck,
   createScheduledTask,
   deleteScheduledTask,
+  loadWritableTask,
   runToDto,
   tasksToDto,
   updateScheduledTask,
@@ -60,20 +62,7 @@ export function registerScheduleRoutes(
     if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
   }
 
-  const loadWritable = (taskId: string, userId: string): ScheduledTaskRow => {
-    const task = ctx.db.select().from(scheduledTasks).where(eq(scheduledTasks.id, taskId)).get()
-    if (!task) throw notFound('schedule_not_found', 'Scheduled task not found.')
-    // Sans projet, il n'y a pas de propriétaire de projet pour partager l'écriture :
-    // reste le créateur de la tâche, et lui seul.
-    const owner = task.projectId === null ? null : requireVisibleProject(ctx.db, task.projectId, userId).ownerId
-    if (task.userId !== userId && owner !== userId) {
-      throw forbidden('schedule_write_forbidden', 'Only the task creator or the project owner can change it.')
-    }
-    // Relu à chaque geste : un créateur qui n'est plus administrateur ne touche plus au
-    // dossier de données par sa tâche.
-    if (task.scope === 'instance') assertAdmin(userId)
-    return task
-  }
+  const loadWritable = (taskId: string, userId: string): ScheduledTaskRow => loadWritableTask(ctx.db, taskId, userId)
 
   /**
    * Une tâche que ses tirs ne pourraient pas tenir est refusée dès sa création (D15,
@@ -193,6 +182,18 @@ export function registerScheduleRoutes(
     await Promise.all(running.map((conversationId) => sessions.terminate(conversationId)))
     // Ce que sa vérification gardait d'un tir à l'autre ne sert plus à personne.
     await rm(checkStateDir(ctx.config.paths.scheduleState, id), { recursive: true, force: true })
+    return reply.status(204).send()
+  })
+
+  /**
+   * Révoque un accord durable de la tâche (#689) : la demande suivante d'un tir, celui en
+   * cours compris, est de nouveau posée. Mêmes droits que pour modifier la tâche.
+   */
+  app.delete('/api/schedules/:id/grants/:grantId', { onResponse: listsChanged(sessions.statusBus) }, async (request, reply) => {
+    const user = requireUser(request)
+    const { id, grantId } = request.params as { id: string; grantId: string }
+    loadWritable(id, user.id)
+    if (!revokeTaskGrant(ctx.db, id, grantId)) throw notFound('task_grant_not_found', 'Grant not found.')
     return reply.status(204).send()
   })
 

@@ -5,6 +5,7 @@ import type {
   PermissionOption,
   PlanFollowUpOption,
 } from '@solera/protocol'
+import { taskGrantCovers, taskGrantFor } from '@solera/protocol'
 import type {
   ElicitationAnswer,
   PermissionDecision,
@@ -81,6 +82,21 @@ export class PendingInteractions {
     details: PermissionDetails,
     respond: (decision: PermissionDecision | null) => void,
   ): string {
+    // Un accord de la tâche la couvre (#689) : accordée pour cet appel seulement, sans
+    // la poser ni prévenir personne, et dite dans le fil. La réponse part au tour
+    // suivant : le runner n'a pas encore rangé l'identifiant qu'on lui rend.
+    if (taskGrantCovers(this.ctx.taskGrants?.() ?? [], details.toolName, details.input)) {
+      const match = taskGrantFor(details.toolName, details.input)?.match
+      this.ctx.emit({
+        type: 'agent.notice',
+        code: 'task_grant_applied',
+        level: 'info',
+        message: `Autorisé par un accord de la tâche : ${details.toolName}${match ? ` · ${match.slice(0, 160)}` : ''}`,
+        details: { toolName: details.toolName, input: details.input },
+      })
+      queueMicrotask(() => respond({ decision: 'allowed', scope: 'once', decidedBy: null }))
+      return randomUUID()
+    }
     const requestId = this.ctx.openPermissionRequest(details.toolName, details.input)
     this.permissions.set(requestId, respond)
     this.ctx.setStatus('awaiting_input')

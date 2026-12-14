@@ -68,6 +68,7 @@ export class RemoteRunner implements AgentRunner {
       ...(ctx.processEnv ? { processEnv: ctx.processEnv } : {}),
       resumeSessionId: ctx.resumeSessionId,
       ...(ctx.autonomous ? { autonomous: true } : {}),
+      ...(ctx.taskGrants && ctx.taskGrants().length > 0 ? { taskGrants: ctx.taskGrants() } : {}),
     }
   }
 

@@ -49,6 +49,8 @@ import { advanceCardOnLaunch } from '../../cards/create.js'
 import { createConversation } from '../../conversations/create.js'
 import { overridesFor, patchOverrides, readOverrides } from '../../conversations/config-inheritance.js'
 import { moveConversation } from '../../conversations/move.js'
+import { rememberTaskGrant, taskOfConversation } from '../../scheduler/task-grants.js'
+import { loadWritableTask } from '../../scheduler/tasks.js'
 import { conversationVisibleTo } from '../../conversations/scope.js'
 import {
   buildHandoff,
@@ -1189,7 +1191,16 @@ export function registerConversationRoutes(
       throw notFound('permission_request_not_found', 'Permission request not found.')
     }
 
-    const resolved = await sessions.reply(id, requestId, { kind: 'permission', ...body }, user.id)
+    // « Toujours pour cette tâche » (#689) : l'accord est gardé avant de répondre, et
+    // refusé s'il ne peut pas l'être. Pour le CLI, c'est un accord de session.
+    if (body.scope === 'task') {
+      const taskId = taskOfConversation(ctx.db, id)
+      if (taskId === null) throw badRequest('task_grant_no_task', 'Only a scheduled task run can keep a grant.')
+      loadWritableTask(ctx.db, taskId, user.id)
+      rememberTaskGrant(ctx.db, { taskId, conversationId: id, requestId, userId: user.id })
+    }
+    const scope = body.scope === 'task' ? 'session' : body.scope
+    const resolved = await sessions.reply(id, requestId, { kind: 'permission', decision: body.decision, scope }, user.id)
     if (!resolved) {
       // La session a pu s'arrêter entre l'affichage et le clic : le dire explicitement
       // plutôt que de laisser l'UI attendre une réponse qui ne viendra pas.

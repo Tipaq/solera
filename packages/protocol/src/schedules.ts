@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { agentConfigSchema, type AgentConfig } from './agent-config.js'
 import { cronScheduleSchema } from './app-settings.js'
 import { agentKindSchema, type AgentKind } from './events.js'
+import type { TaskGrantDto } from './task-grants.js'
 
 /**
  * Tâches planifiées : un prompt que le daemon rejoue à cadence fixe, chaque tir dans
@@ -334,6 +335,8 @@ export interface ScheduledTaskDto {
   runs: ScheduledRunDto[]
   /** Le script joué avant chaque tour ; null sans vérification. */
   check: ScheduledTaskCheckDto | null
+  /** Les « toujours autoriser » gardés sur la tâche (#689), du plus ancien au plus récent. */
+  grants: TaskGrantDto[]
 }
 
 /**
