@@ -270,3 +270,25 @@ test('les services du pod se cochent après le lancement de l’agent, sans le r
   )
   assert.equal(item.steps[1]!.durationMs, 5_000)
 })
+
+test('une étape en avertissement se clôt avec sa raison, et le démarrage continue jusqu’à l’agent (#742)', () => {
+  const events: EnvironmentStepEvent[] = []
+  let settled: unknown = null
+  const steps = new StartupSteps((event) => events.push(event), (timings, status) => (settled = status), Date.now, 0)
+  const log = steps.log('project')
+  log.step!('lifecycle', 'postStartCommand')
+  log('pnpm dev: not found')
+  log.warn!('The postStartCommand of devcontainer.json failed')
+  steps.enter('session', 'agent')
+  steps.ready()
+  const warned = events.find((event) => event.status === 'warning')!
+  assert.equal(warned.step, 'lifecycle')
+  assert.equal(warned.output, 'pnpm dev: not found')
+  assert.match(warned.message!, /postStartCommand/)
+  assert.equal(settled, 'done')
+  let state = emptyChatState()
+  events.forEach((event, index) => (state = applyEvent(state, index + 1, 10_000 + index, event)))
+  const item = state.items.find((candidate) => candidate.kind === 'startup') as StartupItem
+  assert.equal(item.status, 'done')
+  assert.equal(item.steps.find((step) => step.step === 'lifecycle')!.status, 'warning')
+})
