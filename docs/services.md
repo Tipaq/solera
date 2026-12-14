@@ -61,7 +61,18 @@ Stopping a sandbox stops its session or terminal. In a cluster, the pod of a pro
 whose docker-compose services wrote to their named volumes (`service-data/<project>`
 in Solera's data) also offers `reset-data`: the pod is removed, those volumes are
 erased once it is gone (refused if it is still there), and the pod is recreated.
-Docker volumes are never touched. The page asks for confirmation when someone uses
+Docker volumes are never touched.
+
+In a cluster, a project's pod (and the shared pod of sessions outside a project) stops
+by itself after `environments.idleMinutes` (chart, 30 by default, 0 turns it off)
+with no live session, no terminal, no start in progress and nobody connected from
+outside the pod to a port its tailnet preview publishes (#741). While nothing uses it,
+its row says when it will stop (`idleStopsAt`, « S'arrête dans 20 min »). Once
+stopped, it keeps a row saying so (`idleStoppedAt`, « Arrêté faute d'usage, il y a
+5 min ») with a *Start* button; the next session recreates it anyway, and its
+services' named volumes survive. The countdown lives in the server's memory: after a
+restart, a pod it finds again gets a full delay, and its preview is followed from the
+first reading. The page asks for confirmation when someone uses
 the environment (Solera sessions and terminals, VS Code if attached), and always
 before a rebuild or a data reset.
 

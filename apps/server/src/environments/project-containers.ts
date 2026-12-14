@@ -15,7 +15,8 @@ export interface ContainerProject {
  * Le moteur des dev containers d'un serveur : Docker (`Devcontainers`, ADR 0001) ou un
  * pod par projet dans Kubernetes (`PodEnvironments`, ADR 0002). Un conteneur par
  * projet, partagé par ses sessions non confinées et ses terminaux, démarré à la
- * première qui en a besoin et jamais arrêté par Solera de lui-même.
+ * première qui en a besoin. Docker ne l'arrête jamais de lui-même ; un pod s'arrête
+ * quand plus rien ne s'en sert (#741).
  *
  * `Environments` ne parle qu'à cette interface : ce qu'un seul moteur sait faire y est
  * optionnel, plutôt que d'être cherché par `instanceof` ou par un `if (this.pods)`.

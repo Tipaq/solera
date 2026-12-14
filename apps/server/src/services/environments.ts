@@ -61,6 +61,10 @@ export interface ScannedEnvironment {
   pids: number[]
   /** La session dont un bac à sable est le seul : l'arrêter, c'est l'arrêter. */
   owner: { conversationId: string } | null
+  /** Le pod d'un projet dont rien ne se sert : quand il s'arrêtera faute d'usage (#741). */
+  idleStopsAt?: number | null
+  /** Le pod d'un projet arrêté faute d'usage, et quand (#741). */
+  idleStoppedAt?: number | null
 }
 
 /** Ce que l'inventaire lit du reste du serveur. */
@@ -327,9 +331,11 @@ export class EnvironmentInventory {
     for (const project of [...this.sources.projects(), pods.threads]) {
       const solera = pods.status(project.id)
       const pod = byProject.get(project.id) ?? null
-      if (!pod && !solera.starting && !solera.failure) continue
+      const idle = pods.idleStatus(project.id)
+      // Arrêté faute d'usage, il reste dans la liste pour le dire (#741).
+      if (!pod && !solera.starting && !solera.failure && idle.stoppedAt === null) continue
       const name = pod?.metadata.name ?? pods.podName(project.id)
-      const matches = (environment: EnvironmentProvider) => environment instanceof PodEnvironment && environment.podName === name
+      const matches = (environment: EnvironmentProvider) => PodEnvironment.runsIn(environment, name)
       const { state, error } = podState(pod, solera)
       const entry: ScannedEnvironment = {
         id: environmentServiceId({ kind: 'devcontainer', projectId: project.id }),
@@ -356,7 +362,10 @@ export class EnvironmentInventory {
         containerIds: pod ? [name] : [],
         pids: [],
         owner: null,
+        idleStoppedAt: pod ? null : idle.stoppedAt,
       }
+      // Le compte à rebours ne se montre que lorsque rien ne s'en sert.
+      if (state === 'running' && entry.conversationIds.length === 0 && entry.terminals.length === 0) entry.idleStopsAt = idle.stopsAt
       if (podReady(pod)) {
         const usage = await pods.usage(name).catch(() => null)
         entry.memoryBytes = usage?.memoryBytes ?? null

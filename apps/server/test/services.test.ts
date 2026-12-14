@@ -454,6 +454,7 @@ test('API : le pod des sessions hors projet est à part, piloté et lu par l’a
     status: () => ({ starting: false, podName: 'solera-threads', failure: null }),
     podName: (projectId: string) => `solera-${projectId}`,
     forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
     usage: async () => ({ memoryBytes: 1, memoryLimitBytes: 2, tcp: '' }),
     hasServiceData: () => true,
     startupLog: () => [],
