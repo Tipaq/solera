@@ -296,7 +296,7 @@ export class SessionManager {
         ...grokAccounts.store.list(userId).map((account) => grokAccounts.homes.path(account.id)),
       ],
     }
-    this.environments = new Environments(db, new Devcontainers(config.paths, accounts, config.server, config.devcontainers.idleMinutes), nativeConfinement, pods)
+    this.environments = new Environments(db, new Devcontainers(config.paths, accounts, config.server, config.devcontainers?.idleMinutes ?? 0), nativeConfinement, pods)
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
       (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
