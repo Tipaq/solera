@@ -69,12 +69,15 @@ test('git : un worktree n’écrit que ses objets, ses refs, ses journaux et son
     err instanceof EnvironmentUnavailableError && err.code === 'confinement_subfolder')
 })
 
-test('git : `config.worktree` est créé vide, pour qu’un agent ne puisse pas l’écrire avant que l’extension s’active', async (t) => {
+test('git : `config.worktree` et `packed-refs` créés vides, pour qu’un agent ne puisse pas les écrire', async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
   const configWorktree = join(repo, '.git', 'worktrees', 'worktree', 'config.worktree')
   assert.equal(existsSync(configWorktree), false)
+  const packedRefs = join(repo, '.git', 'packed-refs')
+  assert.equal(existsSync(packedRefs), false, 'un dépôt neuf n’en a pas')
   gitMounts(worktree)
   assert.equal(await readFile(configWorktree, 'utf8'), '')
+  assert.equal(await readFile(packedRefs, 'utf8'), '', '`packed-refs` aussi, sans quoi il tomberait dans un tmpfs inscriptible')
 })
 
 test('plan : le dossier de travail inscriptible, le dossier commun lisible, ce qui redirige git protégé', async (t) => {
@@ -363,6 +366,11 @@ test('srt, pour de vrai : écrire et commiter dans le worktree, rien d’autre, 
     return { ...result, stdout: result.stdout.trim() }
   }
 
+  // Une branche libre de l'hôte survit à `git pack-refs` : sans `packed-refs` en lecture
+  // seule, il l'écrirait dans un tmpfs puis supprimerait la ref libre sur l'hôte.
+  git(repo, 'branch', 'autre')
+  assert.notEqual((await sh('git pack-refs --all')).code, 0, 'pack-refs échoue')
+  assert.ok(existsSync(join(repo, '.git', 'refs', 'heads', 'autre')), 'la branche de l’hôte existe toujours')
   const commit = await sh('echo b > b && git add b && git commit -qm b && git log --format=%an -1')
   assert.equal(commit.stdout, 'Tim', `commit : ${commit.stderr}`)
   assert.equal(git(worktree, 'log', '--format=%s', '-1'), 'b\n', 'le commit est sur l’hôte')
