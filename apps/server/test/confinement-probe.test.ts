@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { Backend, Unavailable } from '../src/environments/confined/backend.js'
-import { probeBwrap } from '../src/environments/confined/bwrap.js'
+import { probeLinux } from '../src/environments/confined/srt.js'
 import { createNativeConfinement } from '../src/environments/confined/native.js'
 import { runProbe } from '../src/environments/confined/probe.js'
 
@@ -25,7 +25,7 @@ test('sonde : la boucle d’événements tourne pendant l’essai de bwrap', { s
   let ticks = 0
   const timer = setInterval(() => ticks++, 20)
   t.after(() => clearInterval(timer))
-  const unavailable = await probeBwrap()
+  const unavailable = await probeLinux()
   assert.deepEqual(unavailable, { code: 'confinement_failed', detail: 'faux bwrap' })
   assert.ok(ticks >= 10, `la boucle n’a tourné que ${String(ticks)} fois pendant l’essai`)
 })

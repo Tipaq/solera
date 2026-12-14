@@ -110,9 +110,8 @@ const fakeBackend: Backend = {
   name: 'bwrap',
   coveredRoots: [],
   deniedRoots: [],
-  home: (dirs) => dirs.home,
-  tmp: (dirs) => dirs.tmp,
-  wrap: () => ({ command: 'true', args: [], detached: false }),
+  wrap: async () => ({ command: 'true', args: [], detached: false }),
+  done: () => {},
 }
 
 test("l'inventaire : un bac à sable par session ou terminal confinés, un dev container en échec", async () => {

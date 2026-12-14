@@ -69,24 +69,33 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   async exec(request: ExecRequest): Promise<ExecResult> {
     const wrapped = await this.wrap(request)
     return new Promise((resolve, reject) => {
-      const child = execFile(
-        wrapped.command,
-        wrapped.args,
-        {
-          cwd: request.cwd,
-          env: wrapped.env,
-          signal: request.signal,
-          timeout: request.timeoutMs,
-          killSignal: 'SIGKILL',
-          detached: wrapped.detached,
-        },
-        (err, stdout, stderr) => {
-          const code = err ? (err as { code?: unknown }).code : 0
-          if (err && typeof code !== 'number') return reject(err)
-          resolve({ stdout: String(stdout), stderr: String(stderr), code: typeof code === 'number' ? code : 0 })
-        },
-      )
+      // `spawn` plutôt qu'`execFile`, qui ne sait pas détacher : sous seatbelt, la
+      // fermeture tue le groupe entier.
+      const child = spawnProcess(wrapped.command, wrapped.args, {
+        cwd: request.cwd,
+        env: wrapped.env,
+        signal: request.signal,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: wrapped.detached,
+      })
       this.track(child, wrapped.detached)
+      const stdout: Buffer[] = []
+      const stderr: Buffer[] = []
+      child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
+      child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
+      const timer = setTimeout(() => {
+        if (wrapped.detached) killQuietly(-child.pid!)
+        child.kill('SIGKILL')
+      }, request.timeoutMs)
+      child.once('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+      child.once('close', (code, signal) => {
+        clearTimeout(timer)
+        if (code === null) return reject(new Error(`${request.command} was killed (${signal ?? 'unknown signal'}).`))
+        resolve({ stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(), code })
+      })
     })
   }
 
