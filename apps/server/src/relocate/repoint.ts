@@ -64,11 +64,15 @@ function normalizeMappings(mappings: PathMapping[]): PathMapping[] {
  * Les séparateurs d'un chemin Windows, tels qu'ils s'écrivent : la barre oblique inverse
  * doublée d'un texte JSON ou TOML, la simple, et la barre oblique de Node ou de git. Un
  * même chemin n'en mêle pas deux ; la doublée est essayée d'abord, sans quoi `C:\\x` se
- * lirait comme `C:` suivi d'un nom vide.
+ * lirait comme `C:` suivi d'une barre et d'un `\x`.
  */
 const WINDOWS_SEPARATORS = ['\\\\', '\\', '/']
-/** Un caractère de nom de fichier Windows : ni séparateur, ni réservé, ni guillemet. */
-const WINDOWS_NAME_CHAR = `[^\\\\/:*?"'<>|\\x00-\\x1f]`
+/**
+ * Un caractère de nom de fichier Windows : ni séparateur, ni réservé, ni guillemet. Il ne
+ * commence pas non plus un autre chemin (`, D:\…`) : l'espace et la ponctuation font
+ * partie des noms, et le premier chemin avalerait sinon le second jusqu'à sa lettre.
+ */
+const WINDOWS_NAME_CHAR = `(?:(?![ ,;(][A-Za-z]:[\\\\/])[^\\\\/:*?"'<>|\\x00-\\x1f])`
 
 /**
  * Remplace, en une passe, les préfixes Windows d'un texte par leur cible Linux, et passe
@@ -77,8 +81,13 @@ const WINDOWS_NAME_CHAR = `[^\\\\/:*?"'<>|\\x00-\\x1f]`
  *
  * La suite du chemin court jusqu'au premier caractère qui ne peut pas être dans un nom ;
  * elle peut prendre des espaces (`C:\Users\Tim P\x`). Seuls ses séparateurs changent :
- * prendre un mot de trop ne coûte rien. Une lettre de lecteur seule ne vaut que suivie
- * d'un séparateur, pour laisser « C: » dans une phrase.
+ * prendre un mot de trop ne coûte rien. Un séparateur ne compte que suivi d'un nom, et une
+ * lettre de lecteur seule que suivie d'un séparateur et d'un nom : « C: » reste tel quel
+ * dans une phrase.
+ *
+ * Dans un texte JSON (un objet, un tableau, une ligne de transcript), la barre inverse
+ * simple est un échappement : `"Plan B:\nfaire"` n'est pas un chemin. Seules la doublée
+ * et la barre oblique y comptent.
  */
 function windowsRewriter(mappings: PathMapping[]): ((text: string) => string) | undefined {
   const alternatives = mappings.flatMap((m) =>
@@ -86,9 +95,9 @@ function windowsRewriter(mappings: PathMapping[]): ((text: string) => string) | 
       const parts = m.from.split(/[\\/]+/)
       const sepPattern = escapeRegExp(sep)
       const prefix = parts.map(escapeRegExp).join(sepPattern)
-      const end = parts.length === 1 ? `(?=${sepPattern})` : `(?![A-Za-z0-9._ -])`
+      const end = parts.length === 1 ? `(?=${sepPattern}${WINDOWS_NAME_CHAR})` : `(?![A-Za-z0-9._ -])`
       return {
-        pattern: `(${prefix}${end}(?:${sepPattern}${WINDOWS_NAME_CHAR}*)*)`,
+        pattern: `(${prefix}${end}(?:${sepPattern}${WINDOWS_NAME_CHAR}+)*)`,
         prefixLength: parts.join(sep).length,
         sep,
         to: m.to,
@@ -96,12 +105,19 @@ function windowsRewriter(mappings: PathMapping[]): ((text: string) => string) | 
     }),
   )
   if (alternatives.length === 0) return undefined
-  const pattern = new RegExp(`(?<![A-Za-z0-9])(?:${alternatives.map((a) => a.pattern).join('|')})`, 'gi')
+  const compile = (alts: typeof alternatives) =>
+    new RegExp(`(?<![A-Za-z0-9])(?:${alts.map((a) => a.pattern).join('|')})`, 'gi')
+  const replacer = (alts: typeof alternatives) => (match: string, ...groups: unknown[]) => {
+    const alt = alts[groups.findIndex((g) => typeof g === 'string')]!
+    return alt.to + match.slice(alt.prefixLength).split(alt.sep).join('/')
+  }
+  const jsonAlternatives = alternatives.filter((a) => a.sep !== '\\')
+  const anyText = compile(alternatives)
+  const jsonText = compile(jsonAlternatives)
   return (text) =>
-    text.replace(pattern, (match, ...groups: unknown[]) => {
-      const alt = alternatives[groups.findIndex((g) => typeof g === 'string')]!
-      return alt.to + match.slice(alt.prefixLength).split(alt.sep).join('/')
-    })
+    /^\s*[{[]/.test(text)
+      ? text.replace(jsonText, replacer(jsonAlternatives))
+      : text.replace(anyText, replacer(alternatives))
 }
 
 /**
@@ -466,6 +482,8 @@ export interface RelocationTargets {
   home: string
   /** `$XDG_DATA_HOME`, où opencode range sa base. */
   xdgDataHome: string
+  /** Le `config.toml` de Solera, quand il a été copié avec le reste (`backup.dir`). */
+  configFile?: string
 }
 
 /** Fichiers texte où un chemin peut traîner : configs, transcripts, marqueurs. */
@@ -508,6 +526,7 @@ export function relocateInstance(
   for (const dir of [paths.terminals, paths.memory, paths.designSystems]) {
     reports.push(rewriteTree(dir, mappings, { ...dry, include: (p) => TEXT_FILE.test(p) }))
   }
+  if (targets.configFile) reports.push(rewriteTree(targets.configFile, mappings, dry))
 
   // Les homes des CLI : celui par défaut, et un par compte supplémentaire.
   const soleraOnly = options.soleraOnly === true

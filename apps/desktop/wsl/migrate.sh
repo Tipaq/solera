@@ -62,8 +62,10 @@ done
 echo "Repointing its Windows paths…" >&2
 # Le serveur n'est pas lancé : la distribution n'avait pas de base. `--force` évite de
 # prendre pour lui une édition serveur qui tournerait sur le port par défaut. Il écrit son
-# compte rendu sur la sortie d'erreur, la sortie de ce script ne portant que son verdict ;
-# le code 1 signale des projets introuvables, que l'utilisateur ajoutera de nouveau.
+# compte rendu sur la sortie d'erreur, la sortie de ce script ne portant que son verdict.
+# Le code 1 dit que sa vérification a trouvé à redire (un projet introuvable sous /mnt, un
+# dépôt que git ne lit pas, un reste de chemin Windows) : la copie reste utilisable, le
+# détail va au journal. Au-delà, le repointage lui-même a échoué.
 code=0
 SOLERA_PROFILE=desktop SOLERA_DATA_DIR="$BASE/data.staging" SOLERA_CONFIG="$BASE/config.toml" \
   "$BASE/node/22/bin/node" "$BASE/server/$VERSION/server/cli/repoint.js" --solera-only --force "$@" >&2 || code=$?

@@ -91,10 +91,22 @@ test('un chemin Windows se repointe sous toutes ses écritures, avec des barres 
   assert.equal(rewrite('c:/dev/x'), '/mnt/c/dev/x')
   // Windows ne tient pas compte de la casse.
   assert.equal(rewrite('c:\\users\\tim p\\appdata\\local\\solera\\config.toml'), '/home/tim/.local/share/solera-desktop/config.toml')
-  assert.equal(rewrite('D:\\'), '/mnt/d/')
+  assert.equal(rewrite('D:\\x'), '/mnt/d/x')
+  // Deux chemins sur une ligne : le premier n'avale pas le second.
+  assert.equal(rewrite('C:\\a\\b, D:\\c'), '/mnt/c/a/b, /mnt/d/c')
+  assert.equal(rewrite('C:\\a;D:\\c'), '/mnt/c/a;/mnt/d/c')
   // Une lettre de lecteur seule, ou un autre dossier qui commence pareil, ne bouge pas.
   assert.equal(rewrite('le lecteur C: est plein'), 'le lecteur C: est plein')
   assert.equal(rewrite('ABC:\\x'), 'ABC:\\x')
+  assert.equal(rewrite('D:\\'), 'D:\\')
+  // Dans un texte JSON, une barre inverse simple est un échappement, pas un séparateur.
+  for (const json of [
+    JSON.stringify({ text: 'Plan C:\nfaire' }),
+    JSON.stringify({ text: 'Option D:"q"' }),
+    JSON.stringify({ text: 'tab C:\tx', u: 'D:\u00e9' }),
+  ]) {
+    assert.equal(rewrite(json), json)
+  }
   assert.equal(rewrite('C:\\Users\\Tim P\\AppData\\Local\\Solera2\\x'), '/mnt/c/Users/Tim P/AppData/Local/Solera2/x')
   // Le dossier de transcripts que Claude nomme d'après un cwd Windows.
   assert.equal(transcriptFolderName('C:\\dev\\p'), 'C--dev-p')
@@ -377,13 +389,17 @@ test('les données Windows recopiées dans WSL se repointent sans toucher au hom
   const userSettings = JSON.stringify({ note: 'C:\\dev\\p' })
   writeFileSync(join(home, '.claude/settings.json'), userSettings)
 
+  const configFile = join(base, 'config.toml')
+  writeFileSync(configFile, '[backup]\ndir = "C:\\\\Backups\\\\solera"\n')
+
   const mappings = [{ from: userData, to: base }, { from: 'C:', to: '/mnt/c' }]
-  const report = relocateInstance({ ...targetsOf(sqlite, home), paths }, mappings, { soleraOnly: true })
+  const report = relocateInstance({ ...targetsOf(sqlite, home), paths, configFile }, mappings, { soleraOnly: true })
   assert.deepEqual(report.conflicts, [])
   assert.equal(sqlite.prepare(`SELECT workspace_path FROM projects`).pluck().get(), '/mnt/c/dev/p')
   assert.equal(sqlite.prepare(`SELECT storage_path FROM attachments`).pluck().get(), join(base, 'data/attachments/2026/01/a.png'))
   const moved = join(paths.claudeAccounts, 'acc', 'projects', '-mnt-c-dev-p', 's.jsonl')
   assert.equal(JSON.parse(readFileSync(moved, 'utf8')).cwd, '/mnt/c/dev/p')
   assert.equal(readFileSync(join(home, '.claude/settings.json'), 'utf8'), userSettings)
+  assert.equal(readFileSync(configFile, 'utf8'), '[backup]\ndir = "/mnt/c/Backups/solera"\n')
   assert.deepEqual(checkRelocation(sqlite, mappings).leftovers, [])
 })

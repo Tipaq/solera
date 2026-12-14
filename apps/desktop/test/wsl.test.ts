@@ -181,9 +181,12 @@ describe('installing the server', () => {
 
 describe('Windows data of an app from before WSL2', () => {
   it('copies it once', async () => {
-    assert.equal(await migrateWindowsData(scripted(ok('migrated\n')), 'Ubuntu', 'migrate', 'C:\\Users\\me\\AppData\\Local\\Solera', '0.30.0'), true)
-    assert.equal(await migrateWindowsData(scripted(ok('skipped\n')), 'Ubuntu', 'migrate', 'C:\\Users\\me\\AppData\\Local\\Solera', '0.30.0'), false)
-    await assert.rejects(migrateWindowsData(scripted({ code: 1, stdout: '', stderr: 'cp: no space left\n' }), 'Ubuntu', 'm', 'C:\\x', '0.30.0'), /no space/)
+    const userData = 'C:\\Users\\me\\AppData\\Local\\Solera'
+    const migrate = (result: WslResult) =>
+      migrateWindowsData({ run: scripted(result), distribution: 'Ubuntu', script: 'migrate', userData, version: '0.30.0' })
+    assert.equal(await migrate(ok('migrated\n')), true)
+    assert.equal(await migrate(ok('skipped\n')), false)
+    await assert.rejects(migrate({ code: 1, stdout: '', stderr: 'cp: no space left\n' }), /no space/)
   })
 
   it('remembers the distribution chosen and where the data went', () => {

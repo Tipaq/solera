@@ -216,14 +216,16 @@ export async function installServer(options: InstallOptions): Promise<string> {
  * repointe avec le serveur de `version`, déjà installé. Rend vrai si la copie a eu lieu ;
  * la distribution qui a déjà une base n'est pas touchée.
  */
-export async function migrateWindowsData(
-  run: WslRunner,
-  distribution: string,
-  script: string,
-  userData: string,
-  version: string,
-): Promise<boolean> {
-  const result = await run(scriptArgs(distribution, [userData, version]), script)
+export async function migrateWindowsData(options: {
+  run: WslRunner
+  distribution: string
+  script: string
+  /** Le dossier de l'app sous Windows, celui des données d'avant WSL2. */
+  userData: string
+  /** La version du serveur installé, qui repointe la copie. */
+  version: string
+}): Promise<boolean> {
+  const result = await options.run(scriptArgs(options.distribution, [options.userData, options.version]), options.script)
   if (result.code !== 0) throw new Error(tail(result.stderr) || `migrate.sh: exit code ${result.code}`)
   return result.stdout.split(/\r?\n/).includes('migrated')
 }

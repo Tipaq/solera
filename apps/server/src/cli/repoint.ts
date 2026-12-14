@@ -60,6 +60,8 @@ async function main(): Promise<number> {
       paths: config.paths,
       home,
       xdgDataHome: process.env.XDG_DATA_HOME || join(home, '.local/share'),
+      // Copié avec les données, il les suit ; celui d'un déménagement se règle à la main.
+      configFile: values['solera-only'] ? process.env.SOLERA_CONFIG : undefined,
     }
 
     const soleraOnly = values['solera-only']
