@@ -242,10 +242,10 @@ test('la copie des services : ni port publié, ni nom fixe, ni dossier de l’h�
         redis: { image: 'redis', network_mode: 'host', networks: { shared: null } },
         docs: { image: 'nginx' },
       },
-      volumes: { cache: { name: 'solera-x_cache' }, pgdata: { name: 'app_pgdata' }, seed: { name: 'seed-data', external: true } },
+      volumes: { cache: { name: 'solera-x_cache' }, pgdata: { name: 'app_pgdata', driver: 'local', driver_opts: { type: 'none', o: 'bind', device: '/p/data' } }, seed: { name: 'seed-data', external: true } },
       networks: {
         default: { name: 'solera-x_default' },
-        back: { name: 'shared-back' },
+        back: { name: 'shared-back', driver: 'bridge' },
         shared: { name: 'shared', external: true },
       },
     },
@@ -266,8 +266,9 @@ test('la copie des services : ni port publié, ni nom fixe, ni dossier de l’h�
   const redis = (config.services as Record<string, Record<string, unknown>>).redis!
   assert.equal('network_mode' in redis || 'networks' in redis, false)
   // Un réseau externe, ou un `name:` explicite que compose garde tel quel, mènerait au
-  // réseau ou aux données du projet (#409) : tout prend le nom de la copie.
-  assert.deepEqual(config.networks, { default: { name: 'solera-x_default' }, back: { name: 'solera-x_back' } })
+  // réseau ou aux données du projet (#409) : tout prend le nom de la copie. Un volume perd
+  // aussi son pilote, qui pourrait monter le dossier de la base du projet.
+  assert.deepEqual(config.networks, { default: { name: 'solera-x_default' }, back: { name: 'solera-x_back', driver: 'bridge' } })
   assert.deepEqual(config.volumes, { cache: { name: 'solera-x_cache' }, pgdata: { name: 'solera-x_pgdata' } })
   assert.equal('name' in config, false)
 })

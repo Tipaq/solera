@@ -339,7 +339,9 @@ export function copiedNetwork(network: string | undefined, project: string, copy
  * - chaque réseau et chaque volume déclaré prend le nom `copie_<clé>` : un `name:`
  *   explicite, que compose garde tel quel, rejoindrait le réseau ou les données du
  *   projet (#409). Les externes tombent : un service qui n'a plus de réseau rejoint
- *   celui par défaut de la copie, un volume externe devient un volume anonyme, vide.
+ *   celui par défaut de la copie, un volume externe devient un volume anonyme, vide ;
+ * - un volume ne garde que ce nom : ni `driver` ni `driver_opts`, qui pourraient monter
+ *   le dossier de l'hôte ou le stockage où le projet garde ses données.
  */
 export function copiedCompose(
   resolved: unknown,
@@ -353,8 +355,8 @@ export function copiedCompose(
   const names = Object.keys(all).filter(
     (name) => name !== options.exclude && (options.only === null || options.only.includes(name)),
   )
-  const networks = ownDeclarations(source.networks, options.copy)
-  const volumes = ownDeclarations(source.volumes, options.copy)
+  const networks = ownDeclarations(source.networks, options.copy, (entry, name) => ({ ...entry, name }))
+  const volumes = ownDeclarations(source.volumes, options.copy, (_entry, name) => ({ name }))
   const services: Record<string, unknown> = {}
   for (const name of names) {
     const { ports: _ports, container_name: _name, network_mode: _mode, privileged: _privileged, ...service } = all[name]!
@@ -395,14 +397,18 @@ export function copiedCompose(
   }
 }
 
-/** Les réseaux ou volumes déclarés d'une copie, renommés `copie_<clé>`, et les clés des externes, écartés. */
-function ownDeclarations(declared: unknown, copy: string): { own: Record<string, unknown>; external: Set<string> } {
+/** Les réseaux ou volumes déclarés d'une copie, réécrits sous le nom `copie_<clé>`, et les clés des externes, écartés. */
+function ownDeclarations(
+  declared: unknown,
+  copy: string,
+  rewrite: (entry: Record<string, unknown>, name: string) => Record<string, unknown>,
+): { own: Record<string, unknown>; external: Set<string> } {
   const own: Record<string, unknown> = {}
   const external = new Set<string>()
   for (const [key, value] of Object.entries(declared && typeof declared === 'object' ? declared : {})) {
     const entry = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     if (entry.external) external.add(key)
-    else own[key] = { ...entry, name: `${copy}_${key}` }
+    else own[key] = rewrite(entry, `${copy}_${key}`)
   }
   return { own, external }
 }
