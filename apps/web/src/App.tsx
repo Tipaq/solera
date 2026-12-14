@@ -31,9 +31,10 @@ const SkillEditorPage = lazy(() =>
 )
 
 /**
- * Les deux pages du vault arrivent à part.
+ * Parcourir le vault arrive à part, comme l'atelier de l'onglet Savoir de la
+ * Bibliothèque (#474), qu'il rejoint en un clic.
  *
- * Elles portent l'éditeur de note, donc CodeMirror, sa grammaire markdown et son
+ * L'atelier porte l'éditeur de note, donc CodeMirror, sa grammaire markdown et son
  * autocomplétion : trois cents kilooctets qu'une instance sans vault ne téléchargerait
  * jamais, et que le reste de l'application n'utilise pas. Le bundle principal frôlait
  * déjà la limite de précache du service worker — 2 Mio — et les y laisser la faisait
@@ -249,8 +250,7 @@ export function App() {
           <Route path="/sessions" element={<SessionsRedirect />} />
           <Route path="/schedules" element={<Navigate to="/bibliotheque/actions" replace />} />
           <Route path="/artifacts" element={<Navigate to="/bibliotheque/artefacts" replace />} />
-          {/* Avant la note : « parcourir » ne doit pas être pris pour un chemin de note.
-              Pas de voile d'attente : la page arrive quand son code est là, plutôt que
+          {/* Pas de voile d'attente : la page arrive quand son code est là, plutôt que
               de faire clignoter un écran vide entre deux notes. */}
           <Route path="/vault/parcourir" element={<Suspense fallback={null}><VaultBrowsePage /></Suspense>} />
           <Route path="/vault/note/*" element={<VaultNoteRedirect />} />
