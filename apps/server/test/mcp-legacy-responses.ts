@@ -85,6 +85,9 @@ export const MERGED: Record<string, string> = {
   write_instructions: 'update_instructions',
   delete_memory: 'write_memory',
   broadcast_session_message: 'send_session_message',
+  find_file_edits: 'list_sessions',
+  count_active_sessions: 'list_sessions',
+  list_worktrees: 'list_sessions',
   remove_action: 'register_action',
   read_ds_page: 'read_component',
 }
@@ -93,7 +96,7 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session'])
+const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'create_worktree'])
 
 /**
  * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
@@ -314,6 +317,17 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
 /** Le servi rend ce que rendait l'ancien serveur au même appel, sur le même état. */
 export async function sameCall(side: Side, name: string, args: object) {
   const legacy = await side.legacy.call(name, args)
+  const served = await side.served.call(name, args)
+  assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, { ...legacy, text: reworded(legacy.text) }, `${name} ${JSON.stringify(args)}`)
+  return masked(served)
+}
+
+/**
+ * Un outil fondu qui rend encore ce que rendait l'ancien : l'appel de l'ancien serveur
+ * (`legacyName`) se compare à celui du nouvel outil, avec ses nouveaux arguments.
+ */
+export async function sameMerged(side: Side, legacyName: string, legacyArgs: object, name: string, args: object) {
+  const legacy = await side.legacy.call(legacyName, legacyArgs)
   const served = await side.served.call(name, args)
   assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, { ...legacy, text: reworded(legacy.text) }, `${name} ${JSON.stringify(args)}`)
   return masked(served)

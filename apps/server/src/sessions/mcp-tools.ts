@@ -125,7 +125,7 @@ function ownSession(ctx: McpToolContext, id: string) {
 }
 
 /** La session d'un geste, ou le texte qui la refuse. */
-function gestureTarget(ctx: McpToolContext, id: string) {
+export function gestureTarget(ctx: McpToolContext, id: string) {
   const target = ownSession(ctx, id)
   if (!target) return { refusal: toolText(`Aucune session « ${id} » à toi. list_sessions donne celles qui existent.`, true) }
   if (target.archivedAt !== null) {
@@ -133,28 +133,6 @@ function gestureTarget(ctx: McpToolContext, id: string) {
   }
   return { target }
 }
-
-export const sendSessionMessageGlobalTool = defineTool({
-  name: 'send_session_message',
-  mode: 'global',
-  description:
-    "Écrit à une de tes sessions, comme si tu le tapais dans Solera : glissé dans son tour si elle travaille et que son CLI le permet, mis en file pour la fin du tour sinon ; une session au repos reprend avec son contexte. Pour une mission neuve, préfère start_session. Enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
-  family: 'soleraMcp',
-  schema: z.object({
-    to: z.string().describe(SESSION_ID_DESCRIPTION),
-    body: z.string().describe(`Le message, en markdown, ${MAX_LAUNCH_PROMPT_CHARS} caractères au plus.`),
-  }),
-  handler: (args, ctx) => {
-    const { target, refusal } = gestureTarget(ctx, args.to)
-    if (!target) return refusal
-    const body = args.body.trim()
-    if (!body) return toolText('Le paramètre `body` est requis.', true)
-    if (body.length > MAX_LAUNCH_PROMPT_CHARS) {
-      return toolText(`Message trop long (${body.length} caractères, ${MAX_LAUNCH_PROMPT_CHARS} au plus).`, true)
-    }
-    return performRequest(ctx, 'message_session', { session: target.id, body }, originOf(ctx.caller, target.projectId))
-  },
-})
 
 export const interruptSessionTool = defineTool({
   name: 'interrupt_session',

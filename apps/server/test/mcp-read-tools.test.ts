@@ -23,7 +23,7 @@ import {
 import { listComponentsTool } from '../src/design-system/mcp-tools.js'
 import type { McpToolContext } from '../src/mcp/tools.js'
 import { indexConversation } from '../src/search/search-index.js'
-import { directCall, git, harness, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, git, harness, sameCall, sameMerged, sameCatalog } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -70,7 +70,7 @@ test('lectures : le même catalogue, mémoire, design system et fil libre compri
   const memoryDir = join(h.dir, 'memory')
 
   const plain = await sameCatalog(h.session(sessionScope({ projectId: 'project', conversationId: 'author' })))
-  for (const name of ['search_history', 'read_conversation', 'list_sessions', 'count_active_sessions', 'find_file_edits', 'list_cards', 'read_card', 'list_actions', 'read_instructions']) {
+  for (const name of ['search_history', 'read_conversation', 'list_sessions', 'list_cards', 'read_card', 'list_actions', 'read_instructions']) {
     assert.ok(plain.includes(name), name)
   }
   assert.ok(!plain.includes('read_memory') && !plain.includes('list_components'))
@@ -140,14 +140,14 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
   h.conversation('waiting', { status: 'awaiting_input', projectId: null })
 
   const author = h.session(sessionScope({ projectId: 'project', conversationId: 'author' }))
-  await sameCall(author, 'list_sessions', {})
-  assert.match((await sameCall(author, 'list_sessions', { within_minutes: 60 })).text, /worktree feat\/x, branche feat\/x, 1 fichier\(s\) modifié\(s\)/)
+  await sameMerged(author, 'list_sessions', {}, 'list_sessions', { within_minutes: 15 })
+  assert.match((await sameMerged(author, 'list_sessions', { within_minutes: 60 }, 'list_sessions', { within_minutes: 60 })).text, /worktree feat\/x, branche feat\/x, 1 fichier\(s\) modifié\(s\)/)
   await sameCall(author, 'list_sessions', { within_minutes: 0 })
-  await sameCall(author, 'count_active_sessions', {})
+  await sameMerged(author, 'count_active_sessions', {}, 'list_sessions', { count: true })
   h.db.update(conversations).set({ status: 'running' }).where(eq(conversations.id, 'author')).run()
-  await sameCall(author, 'count_active_sessions', {})
+  await sameMerged(author, 'count_active_sessions', {}, 'list_sessions', { count: true })
   h.db.update(conversations).set({ status: 'idle', loopCount: 0, backgroundCount: 0 }).run()
-  await sameCall(author, 'count_active_sessions', {})
+  await sameMerged(author, 'count_active_sessions', {}, 'list_sessions', { count: true })
   h.db.update(projects).set({ workspacePath: join(h.dir, 'absent') }).run()
   await sameCall(author, 'list_sessions', { within_minutes: 1440 })
 
@@ -158,19 +158,19 @@ test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses
   for (let i = 0; i < 10; i++) edit(h, 'old', 1 + i, `src/f${i}.ts`, 20 * MINUTE + i * 1000, i ? 'modified' : 'created')
   edit(h, 'recent', 1, 'src/a.ts', MINUTE)
   edit(h, 'looping', 1, 'docs/ancien.md', 5 * 60 * MINUTE, 'deleted')
-  await sameCall(author, 'find_file_edits', {})
-  await sameCall(author, 'find_file_edits', { path: './src/a.ts' })
-  await sameCall(author, 'find_file_edits', { path: 'a.ts' })
-  await sameCall(author, 'find_file_edits', { path: 'docs/ancien.md' })
-  await sameCall(author, 'find_file_edits', { path: 'docs/ancien.md', within_minutes: 600 })
-  await sameCall(author, 'find_file_edits', { path: 'rien.ts' })
+  await sameMerged(author, 'find_file_edits', {}, 'list_sessions', { file: '*' })
+  await sameMerged(author, 'find_file_edits', { path: './src/a.ts' }, 'list_sessions', { file: './src/a.ts' })
+  await sameMerged(author, 'find_file_edits', { path: 'a.ts' }, 'list_sessions', { file: 'a.ts' })
+  await sameMerged(author, 'find_file_edits', { path: 'docs/ancien.md' }, 'list_sessions', { file: 'docs/ancien.md' })
+  await sameMerged(author, 'find_file_edits', { path: 'docs/ancien.md', within_minutes: 600 }, 'list_sessions', { file: 'docs/ancien.md', within_minutes: 600 })
+  await sameMerged(author, 'find_file_edits', { path: 'rien.ts' }, 'list_sessions', { file: 'rien.ts' })
   h.db.update(conversations).set({ status: 'idle' }).run()
-  await sameCall(author, 'find_file_edits', { within_minutes: 30 })
+  await sameMerged(author, 'find_file_edits', { within_minutes: 30 }, 'list_sessions', { file: '*', within_minutes: 30 })
   for (let i = 0; i < 45; i++) h.conversation(`many-${i}`)
   for (let i = 0; i < 45; i++) edit(h, `many-${i}`, 1, 'src/a.ts', MINUTE + (i + 1) * 1000)
-  assert.match((await sameCall(author, 'find_file_edits', { path: 'src/a.ts' })).text, /Liste plafonnée à 40/)
+  assert.match((await sameMerged(author, 'find_file_edits', { path: 'src/a.ts' }, 'list_sessions', { file: 'src/a.ts' })).text, /Liste plafonnée à 40/)
   // Une session inconnue n'a pas d'arbre : elle voit tous ceux du projet.
-  await sameCall(h.session(sessionScope({ projectId: 'project', conversationId: 'stranger' })), 'find_file_edits', { path: 'src/a.ts' })
+  await sameMerged(h.session(sessionScope({ projectId: 'project', conversationId: 'stranger' })), 'find_file_edits', { path: 'src/a.ts' }, 'list_sessions', { file: 'src/a.ts' })
 })
 
 test('list_cards et read_card : mêmes réponses, liens et notes compris', async (t) => {

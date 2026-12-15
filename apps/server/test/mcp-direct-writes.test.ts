@@ -244,7 +244,7 @@ test('messagerie entre sessions : mêmes réponses, mêmes dépôts', async (t) 
   await directCall(author, 'send_session_message', { to: 'all', body: ' ' }, { isError: true, text: 'Les paramètres `to` et `body` sont requis.' })
   await directCall(author, 'send_session_message', { to: 'all', body: 'x'.repeat(4001) }, {
     isError: true,
-    text: 'Annonce trop longue (4001 caractères, 4000 au plus).',
+    text: 'Message trop long (4001 caractères, 4000 au plus). Résume, ou mets le détail dans un fichier et donne son chemin.',
   })
   assert.equal(rows().length, 2)
 

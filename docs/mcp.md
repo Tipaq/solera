@@ -63,7 +63,7 @@ fois, plus deux qui n'ont d'équivalent que dans l'interface :
 | Outil | En mode global |
 |---|---|
 | `read_conversation` | L'état d'abord (statut, outil en cours, et la permission, la question, le plan ou la saisie qu'elle attend, avec ce qu'il faut pour y répondre), puis le fil. `wait_seconds` attend la fin du tour, 100 s au plus. Lit toute session d'un projet que le compte voit. |
-| `send_session_message` | Écrit comme l'utilisateur dans Solera : glissé dans le tour en cours si le CLI le permet, mis en file sinon ; une session au repos reprend. Sans enveloppe « d'une autre session », sans `reply_to`. |
+| `send_session_message` | Même outil et même plafond (4000 caractères) que dans une session, mais écrit comme l'utilisateur dans Solera : glissé dans le tour en cours si le CLI le permet, mis en file sinon ; une session au repos reprend. Sans enveloppe « d'une autre session », sans `reply_to`. |
 | `interrupt_session` | Arrête le tour en cours ; un message la fait reprendre. |
 | `reply_session` | Répond à la sollicitation ouverte, dans la forme qu'elle impose (`decision` et `scope` pour une permission, `answers` pour une question, etc.). |
 
@@ -83,8 +83,7 @@ lui-même (`sessions/mcp-tools.ts`), par `AgentRequests.perform` et sans ligne d
   l'appelant est cette personne. Les familles d'autorisation, qui bornent ce qu'un agent
   fait sans l'utilisateur, ne s'y appliquent donc pas : la barrière est la portée `mcp`
   du jeton.
-- Ce qui suppose le répertoire de travail d'une session (`find_file_edits`,
-  `create_worktree`, `set_project_image`, et les deux bouts de la revue d'une PR,
+- Ce qui suppose le répertoire de travail d'une session (`create_worktree`, `set_project_image`, et les deux bouts de la revue d'une PR,
   `request_review` et `submit_review`) ou une vue Web à côté du fil (les outils du
   design system).
 

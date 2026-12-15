@@ -75,13 +75,13 @@ test('les deux outils sont proposés aux sessions', async (t) => {
   const { tools } = (await rpc('tools/list')) as { tools: { name: string; inputSchema: { required?: string[] } }[] }
   const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]))
   assert.deepEqual(byName.create_worktree?.inputSchema.required, ['branch'])
-  assert.ok(byName.list_worktrees)
+  assert.ok(byName.list_sessions!.inputSchema.properties.worktrees)
 })
 
 test('create_worktree : depuis la branche par défaut, rattaché sans toucher au cwd', async (t) => {
   const { db, repo, config, call } = await harness(t)
 
-  assert.match((await call('list_worktrees', {})).content[0]!.text, /Aucun worktree/)
+  assert.match((await call('list_sessions', { worktrees: true })).content[0]!.text, /Aucun worktree/)
 
   const created = await call('create_worktree', { branch: 'feat/mcp' })
   assert.equal(created.isError, undefined, created.content[0]?.text)
@@ -115,7 +115,7 @@ test('create_worktree : depuis la branche par défaut, rattaché sans toucher au
   assert.match(reused.content[0]!.text, /reprise telle quelle/)
   assert.equal(git(join(config.paths.worktrees, 'project', 'feat__kept'), 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'elsewhere'))
 
-  const listed = (await call('list_worktrees', {})).content[0]!.text
+  const listed = (await call('list_sessions', { worktrees: true })).content[0]!.text
   assert.match(listed, /comparés à main/)
   // Créé et jamais commité : sans travail, pas « fusionné », qu'on proposerait de nettoyer.
   assert.match(listed, /`feat\/mcp` : sans travail encore/)
@@ -144,10 +144,10 @@ test('le prompt dynamique cite les deux outils quand d’autres sessions travail
     createdAt: 1, updatedAt: Date.now(),
   }).run()
   const overview = projectOverview(db, { projectId: 'project', conversationId: 'agent', soleraMcp: true }) ?? ''
-  assert.match(overview, /`list_worktrees` et `create_worktree` pour travailler dans un arbre à l'écart des autres plutôt que par `git worktree add`/)
+  assert.match(overview, /`create_worktree` pour travailler dans un arbre à l'écart des autres plutôt que par `git worktree add`/)
 })
 
-test("create_worktree et list_worktrees rendent l'arbre tel que la session le voit (#153)", async (t) => {
+test("create_worktree et list_sessions rendent l'arbre tel que la session le voit (#153)", async (t) => {
   // Un conteneur démarré sans les montages de Solera voit le projet ailleurs : ici, tout l'hôte sous /seen.
   const { config, call } = await harness(t, {
     pathInside: (path) => `/seen${path}`,
@@ -160,7 +160,7 @@ test("create_worktree et list_worktrees rendent l'arbre tel que la session le vo
   assert.ok(created.includes(`\`cd /seen${path} && …\``), created)
   assert.ok(!created.includes(` ${path}`), "aucun chemin de l'hôte")
 
-  const listed = (await call('list_worktrees', {})).content[0]!.text
+  const listed = (await call('list_sessions', { worktrees: true })).content[0]!.text
   assert.ok(listed.includes(`  /seen${path}`), listed)
 })
 

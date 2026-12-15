@@ -2,9 +2,12 @@ import { and, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import { z } from 'zod4'
 import { conversations, sessionMessages, writeTransaction, type Db, type SessionMessageRow } from '@solera/db'
-import { defineTool, projectSession, toolText, type McpCaller } from '../mcp/tools.js'
+import { globalVariant } from '../mcp/global.js'
+import { originOf, performRequest } from '../mcp/requests.js'
+import { defineTool, projectSession, toolText, type McpCaller, type McpToolContext } from '../mcp/tools.js'
 import { ago } from '../text.js'
 import { isWorking, statusLabel } from './activity-text.js'
+import { gestureTarget } from './mcp-tools.js'
 import { holdReason, markSessionMessagesRead, MAX_HOPS, postSessionMessage, WAKES_PER_HOUR, watchSession } from './messages.js'
 
 /**
@@ -14,13 +17,14 @@ import { holdReason, markSessionMessagesRead, MAX_HOPS, postSessionMessage, WAKE
  */
 
 /**
- * Taille maximale d'un message entre sessions.
+ * Taille maximale d'un message à une session, d'où qu'il vienne : une autre session ou un
+ * client extérieur, qui n'ont qu'un handler et qu'un plafond.
  *
  * Il arrive dans le contexte du destinataire sans qu'il l'ait demandé, au milieu de son
  * propre travail : c'est un mot glissé à un collègue, pas un rapport. Ce qui demande plus
  * se met dans un fichier, ou se lit par read_conversation.
  */
-export const MAX_PEER_MESSAGE_CHARS = 4000
+export const MAX_SESSION_MESSAGE_CHARS = 4000
 
 /** Messages rendus par read_session_messages, les plus récents. */
 const PEER_HISTORY_LIMIT = 20
@@ -59,78 +63,110 @@ const BROADCAST = 'all'
 const NOT_FOUND = (id: string) =>
   toolText(`Aucune session « ${id} » dans ce projet. Appeler list_sessions pour voir celles qui existent.`, true)
 
+const sendSessionMessageSchema = z.object({
+  to: z.string().describe('Identifiant de la session destinataire, tel que rendu par list_sessions, ou `all` pour une annonce.'),
+  body: z
+    .string()
+    .describe(
+      `Texte du message, en markdown, ${MAX_SESSION_MESSAGE_CHARS} caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ta session ni ce que l'utilisateur t'a demandé. Une annonce dit ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là.`,
+    ),
+  reply_to: z
+    .string()
+    .describe(
+      "Identifiant du message auquel tu réponds, quand c'en est une. Il figure dans le message reçu. Permet à Solera de borner un échange qui tournerait en rond. Sans objet pour une annonce.",
+    )
+    .optional(),
+})
+
+type SendSessionMessageArgs = z.output<typeof sendSessionMessageSchema>
+
+/** Le plafond, un seul pour les deux appelants : le refus, ou null. */
+function overCap(body: string) {
+  if (body.length <= MAX_SESSION_MESSAGE_CHARS) return null
+  return toolText(
+    `Message trop long (${body.length} caractères, ${MAX_SESSION_MESSAGE_CHARS} au plus). Résume, ou mets le détail dans un fichier et donne son chemin.`,
+    true,
+  )
+}
+
+/**
+ * Le seul handler : le contrôle du texte est commun, ce qui change d'un appelant à l'autre
+ * est ce qu'il a le droit de joindre. Une session écrit aux autres de son projet, et
+ * annonce ; un client extérieur écrit à une session de son compte, au repos ou non.
+ */
+function sendSessionMessage(args: SendSessionMessageArgs, ctx: McpToolContext) {
+  const to = args.to.trim()
+  const body = args.body.trim()
+  const replyTo = args.reply_to?.trim() || null
+  if (ctx.caller.kind === 'global') {
+    if (to === BROADCAST) return toolText("Une annonce n'existe qu'entre sessions d'un projet : écris à une session précise.", true)
+    const { target, refusal } = gestureTarget(ctx, to)
+    if (!target) return refusal
+    if (!body) return toolText('Le paramètre `body` est requis.', true)
+    const tooLong = overCap(body)
+    if (tooLong) return tooLong
+    return performRequest(ctx, 'message_session', { session: target.id, body }, originOf(ctx.caller, target.projectId))
+  }
+
+  if (!to || !body) return toolText('Les paramètres `to` et `body` sont requis.', true)
+  const tooLong = overCap(body)
+  if (tooLong) return tooLong
+  const self = me(ctx.caller)
+  if (to === BROADCAST) {
+    if (replyTo) return toolText('Une annonce ne répond à aucun message : retire `reply_to`, ou écris à la session qui te l’a envoyé.', true)
+    return broadcast(ctx.app.db, self, body)
+  }
+  if (to === self.id) return toolText("C'est l'identifiant de cette session-ci.", true)
+
+  const { db } = ctx.app
+  const peer = peerConversation(db, self.projectId, to)
+  if (!peer) return NOT_FOUND(to)
+  if (peer.archivedAt !== null) return toolText(`La session « ${peer.title} » est archivée : personne ne lira ce message.`, true)
+
+  // Prédit avant le dépôt : le relais, prévenu, peut remettre le message aussitôt.
+  const working = peer.status === 'running' || peer.status === 'awaiting_input'
+  const held = working ? null : holdReason(db, to, replyTo)
+  const id = postSessionMessage(db, { projectId: self.projectId, from: self.id, to, body, replyTo })
+  if (working) {
+    return toolText(
+      `Message ${id} déposé pour « ${peer.title} » (${peer.agent}). Elle travaille en ce moment : il lui sera remis dans son tour, ou juste après. Si tu attends sa réponse, termine ton tour : elle te relancera.`,
+    )
+  }
+  if (held) {
+    const why =
+      held === 'loop'
+        ? `votre échange compte déjà ${MAX_HOPS} allers-retours`
+        : `elle a déjà été relancée ${WAKES_PER_HOUR} fois dans l'heure par d'autres sessions`
+    return toolText(
+      `Message ${id} déposé pour « ${peer.title} », mais il ne la relancera pas : ${why}. Il est retenu, et sa session le montre jusqu'à ce qu'une personne le remette ou l'écarte ; il lui sera aussi remis si elle se remet à travailler. Ne compte pas sur une réponse rapide, et ne renvoie pas le message.`,
+    )
+  }
+  return toolText(
+    `Message ${id} déposé pour « ${peer.title} » (${peer.agent}). Elle est ${statusLabel(peer.status)} : Solera va la relancer pour qu'elle le lise. Si tu attends sa réponse, termine ton tour : elle te relancera.`,
+  )
+}
+
 export const sendSessionMessageTool = defineTool({
   name: 'send_session_message',
   description:
-    "Envoie un message à une autre session de ce projet, identifiée par le `id` rendu par list_sessions ou find_file_edits. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera. Avec `to: \"all\"`, une annonce à toutes les autres sessions de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées, et elles n'y répondent pas. Elle sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent.",
+    "Envoie un message à une autre session de ce projet, identifiée par le `id` rendu par list_sessions. Solera le lui remet dans quelques secondes : injecté dans son tour si elle travaille, sinon en la relançant pour qu'elle le lise. Sa réponse, si elle en fait une, te parvient de la même façon. Sert quand la coordination ne peut pas attendre l'utilisateur : prévenir qu'on va toucher à un fichier qu'elle modifie, lui demander de libérer l'arbre ou une branche, lui signaler qu'un travail dont elle dépend est fini, lui poser une question sur un choix qu'elle a fait. Pas pour bavarder ni pour rendre compte : chaque message coûte un tour à son destinataire. Si tu attends une réponse pour continuer, termine ton tour après l'envoi plutôt que d'attendre en boucle ; la réponse te relancera. Avec `to: \"all\"`, une annonce à toutes les autres sessions de ce projet qui travaillent en ce moment, et à elles seules : celles au repos ne sont pas relancées, et elles n'y répondent pas. Elle sert aux gestes qui touchent tout le monde : redémarrer le service Solera ou un serveur de dev partagé, changer de branche ou faire un rebase sur l'arbre commun, régénérer des fichiers que d'autres lisent.",
   family: 'soleraMcp',
   offered: projectSession,
-  schema: z.object({
-    to: z.string().describe('Identifiant de la session destinataire, tel que rendu par list_sessions, ou `all` pour une annonce.'),
-    body: z
-      .string()
-      .describe(
-        `Texte du message, en markdown, ${MAX_PEER_MESSAGE_CHARS} caractères au plus. Il doit se comprendre seul : le destinataire ne connaît ni ta session ni ce que l'utilisateur t'a demandé. Une annonce dit ce que tu vas faire, quand, et ce que les autres doivent éviter d'ici là.`,
-      ),
-    reply_to: z
-      .string()
-      .describe(
-        "Identifiant du message auquel tu réponds, quand c'en est une. Il figure dans le message reçu. Permet à Solera de borner un échange qui tournerait en rond. Sans objet pour une annonce.",
-      )
-      .optional(),
-  }),
-  handler: (args, ctx) => {
-    const self = me(ctx.caller)
-    const to = args.to.trim()
-    const body = args.body.trim()
-    const replyTo = args.reply_to?.trim() || null
-    if (!to || !body) return toolText('Les paramètres `to` et `body` sont requis.', true)
-    if (to === BROADCAST) {
-      if (replyTo) return toolText('Une annonce ne répond à aucun message : retire `reply_to`, ou écris à la session qui te l’a envoyé.', true)
-      return broadcast(ctx.app.db, self, body)
-    }
-    if (body.length > MAX_PEER_MESSAGE_CHARS) {
-      return toolText(
-        `Message trop long (${body.length} caractères, ${MAX_PEER_MESSAGE_CHARS} au plus). Résume, ou mets le détail dans un fichier et donne son chemin.`,
-        true,
-      )
-    }
-    if (to === self.id) return toolText("C'est l'identifiant de cette session-ci.", true)
+  schema: sendSessionMessageSchema,
+  handler: sendSessionMessage,
+})
 
-    const { db } = ctx.app
-    const peer = peerConversation(db, self.projectId, to)
-    if (!peer) return NOT_FOUND(to)
-    if (peer.archivedAt !== null) return toolText(`La session « ${peer.title} » est archivée : personne ne lira ce message.`, true)
-
-    // Prédit avant le dépôt : le relais, prévenu, peut remettre le message aussitôt.
-    const working = peer.status === 'running' || peer.status === 'awaiting_input'
-    const held = working ? null : holdReason(db, to, replyTo)
-    const id = postSessionMessage(db, { projectId: self.projectId, from: self.id, to, body, replyTo })
-    if (working) {
-      return toolText(
-        `Message ${id} déposé pour « ${peer.title} » (${peer.agent}). Elle travaille en ce moment : il lui sera remis dans son tour, ou juste après. Si tu attends sa réponse, termine ton tour : elle te relancera.`,
-      )
-    }
-    if (held) {
-      const why =
-        held === 'loop'
-          ? `votre échange compte déjà ${MAX_HOPS} allers-retours`
-          : `elle a déjà été relancée ${WAKES_PER_HOUR} fois dans l'heure par d'autres sessions`
-      return toolText(
-        `Message ${id} déposé pour « ${peer.title} », mais il ne la relancera pas : ${why}. Il est retenu, et sa session le montre jusqu'à ce qu'une personne le remette ou l'écarte ; il lui sera aussi remis si elle se remet à travailler. Ne compte pas sur une réponse rapide, et ne renvoie pas le message.`,
-      )
-    }
-    return toolText(
-      `Message ${id} déposé pour « ${peer.title} » (${peer.agent}). Elle est ${statusLabel(peer.status)} : Solera va la relancer pour qu'elle le lise. Si tu attends sa réponse, termine ton tour : elle te relancera.`,
-    )
-  },
+/** Le même handler pour un client extérieur, qui écrit à une de ses sessions comme s'il le tapait dans Solera. */
+export const sendSessionMessageGlobalTool = globalVariant(sendSessionMessageTool, {
+  project: 'none',
+  drop: ['reply_to'],
+  replace: { to: z.string().describe('Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.') },
+  description:
+    "Écrit à une de tes sessions, comme si tu le tapais dans Solera : glissé dans son tour si elle travaille et que son CLI le permet, mis en file pour la fin du tour sinon ; une session au repos reprend avec son contexte. Pour une mission neuve, préfère start_session. Enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
 })
 
 /** Annonce à toutes les autres conversations du projet qui travaillent. */
 function broadcast(db: Db, self: { id: string; projectId: string }, body: string) {
-  if (body.length > MAX_PEER_MESSAGE_CHARS) {
-    return toolText(`Annonce trop longue (${body.length} caractères, ${MAX_PEER_MESSAGE_CHARS} au plus).`, true)
-  }
   const sent = writeTransaction(db, (tx) => {
     const targets = tx
       .select({ id: conversations.id })
