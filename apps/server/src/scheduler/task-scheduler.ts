@@ -5,15 +5,17 @@ import {
   conversations,
   projects,
   scheduledRuns,
-  scheduledTasks,
+  actions,
+  asAgentAction,
   users,
   worktrees,
   type ScheduledRunRow,
-  type ScheduledTaskRow,
+  type AgentActionRow,
   type WorktreeRow,
 } from '@solera/db'
 import { effectiveReplyTimeoutMinutes, nextScheduleRun, parseAgentConfig, schedulePlaceOf, slugifyProjectName, type ScheduleRunTrigger } from '@solera/protocol'
 import type { AgentRegistry } from '../agents/registry.js'
+import { findAgentAction } from './tasks.js'
 import { createConversation } from '../conversations/create.js'
 import { listBranches } from '../git.js'
 import type { EventLog } from '../events/event-log.js'
@@ -126,7 +128,7 @@ export class TaskScheduler {
    * c'est ce qui permet d'essayer la tâche entière, script compris.
    */
   async runNow(taskId: string, options: { skipCheck?: boolean } = {}): Promise<ScheduledRunRow> {
-    const task = this.ctx.db.select().from(scheduledTasks).where(eq(scheduledTasks.id, taskId)).get()
+    const task = findAgentAction(this.ctx.db, taskId)
     if (!task) throw new HttpError(404, 'schedule_not_found', 'Scheduled task not found.')
     if (this.firing.has(task.id) || this.openRun(task.id)) {
       throw conflict('schedule_already_running', 'A run of this task is still in progress.')
@@ -140,21 +142,23 @@ export class TaskScheduler {
 
   private async fireDue(now: number): Promise<void> {
     const due = this.ctx.db
-      .select({ task: scheduledTasks })
-      .from(scheduledTasks)
+      .select({ task: actions })
+      .from(actions)
       // Externe : une tâche sans projet n'a pas de projet qui pourrait être rangé, et une
       // jointure interne l'empêcherait simplement de partir, sans rien dire.
-      .leftJoin(projects, eq(projects.id, scheduledTasks.projectId))
+      .leftJoin(projects, eq(projects.id, actions.projectId))
       .where(
         and(
-          eq(scheduledTasks.enabled, true),
-          isNotNull(scheduledTasks.nextRunAt),
-          lte(scheduledTasks.nextRunAt, now),
+          eq(actions.type, 'agent'),
+          eq(actions.scheduleEnabled, true),
+          isNotNull(actions.nextRunAt),
+          lte(actions.nextRunAt, now),
           // Un projet rangé ne travaille plus : ses tâches attendent son retour.
           isNull(projects.archivedAt),
         ),
       )
       .all()
+      .map((row) => ({ task: asAgentAction(row.task) }))
 
     for (const { task } of due) {
       if (this.firing.has(task.id)) continue
@@ -201,13 +205,13 @@ export class TaskScheduler {
    * tir ne parte pas par-dessus. Le script et la session suivent sans être attendus.
    */
   private startChecked(
-    task: ScheduledTaskRow,
+    task: AgentActionRow,
     trigger: 'schedule' | 'manual',
     scheduledFor: number,
     startedAt: number,
   ): ScheduledRunRow {
     this.firing.add(task.id)
-    this.ctx.db.update(scheduledTasks).set({ lastRunAt: startedAt }).where(eq(scheduledTasks.id, task.id)).run()
+    this.ctx.db.update(actions).set({ lastScheduledAt: startedAt }).where(eq(actions.id, task.id)).run()
     if (trigger === 'schedule') this.advance(task, startedAt)
 
     const run: ScheduledRunRow = {
@@ -241,7 +245,7 @@ export class TaskScheduler {
     return run
   }
 
-  private async completeCheck(task: ScheduledTaskRow, run: ScheduledRunRow): Promise<void> {
+  private async completeCheck(task: AgentActionRow, run: ScheduledRunRow): Promise<void> {
     const update = (patch: Partial<ScheduledRunRow>) =>
       this.ctx.db.update(scheduledRuns).set(patch).where(eq(scheduledRuns.id, run.id)).run()
     try {
@@ -260,7 +264,7 @@ export class TaskScheduler {
       const previous = this.previousRun(task.id)
       const result = await runCheck(task.checkScript ?? '', {
         taskId: task.id,
-        taskName: task.name,
+        taskName: task.label,
         projectId: task.projectId ?? '',
         cwd: project.workspacePath,
         stateDir,
@@ -295,7 +299,7 @@ export class TaskScheduler {
 
       // La tâche a pu être supprimée ou modifiée pendant que le script tournait : on
       // lance avec ce qu'elle est maintenant, ou pas du tout.
-      const current = this.ctx.db.select().from(scheduledTasks).where(eq(scheduledTasks.id, task.id)).get()
+      const current = findAgentAction(this.ctx.db, task.id)
       if (!current) return
       const conversationId = await this.openSession(current, run.trigger, run.startedAt, result.stdout)
       update({ status: 'running', conversationId })
@@ -320,23 +324,23 @@ export class TaskScheduler {
   }
 
   /** Arme le tir suivant ; une ponctuelle a fait son office et se met en pause. */
-  private advance(task: ScheduledTaskRow, now: number): void {
+  private advance(task: AgentActionRow, now: number): void {
     const cadence = readCadence(task.cadence)
     // Sa cadence retirée entre le balayage et le tir : plus rien à armer, et rien à mettre en pause.
     if (cadence === null) {
-      this.ctx.db.update(scheduledTasks).set({ nextRunAt: null }).where(eq(scheduledTasks.id, task.id)).run()
+      this.ctx.db.update(actions).set({ nextRunAt: null }).where(eq(actions.id, task.id)).run()
       return
     }
     const nextRunAt = cadence.kind === 'once' ? null : nextScheduleRun(cadence, now, now)
     this.ctx.db
-      .update(scheduledTasks)
-      .set({ nextRunAt, enabled: nextRunAt !== null && task.enabled })
-      .where(eq(scheduledTasks.id, task.id))
+      .update(actions)
+      .set({ nextRunAt, scheduleEnabled: nextRunAt !== null && task.scheduleEnabled })
+      .where(eq(actions.id, task.id))
       .run()
   }
 
   private async fire(
-    task: ScheduledTaskRow,
+    task: AgentActionRow,
     trigger: ScheduleRunTrigger,
     scheduledFor: number,
     /**
@@ -366,7 +370,7 @@ export class TaskScheduler {
     try {
       // Avancée avant le lancement : si le CLI refuse de démarrer, la tâche ne doit pas
       // rester due et retenter toutes les cinq secondes.
-      this.ctx.db.update(scheduledTasks).set({ lastRunAt: startedAt }).where(eq(scheduledTasks.id, task.id)).run()
+      this.ctx.db.update(actions).set({ lastScheduledAt: startedAt }).where(eq(actions.id, task.id)).run()
       if (trigger === 'schedule') this.advance(task, startedAt)
 
       run.conversationId = await this.openSession(task, trigger, startedAt)
@@ -385,7 +389,7 @@ export class TaskScheduler {
 
   /** Ouvre la session d'un tir et rend son identifiant. */
   private async openSession(
-    task: ScheduledTaskRow,
+    task: AgentActionRow,
     trigger: ScheduleRunTrigger,
     startedAt: number,
     /** Sortie de la vérification, quand le tir en a joué une. */
@@ -407,7 +411,7 @@ export class TaskScheduler {
         cardId: null,
         // Le nom de la tâche et l'heure : sous sa tâche, c'est la date qui distingue
         // un tir du précédent, et ailleurs (recherche, favoris) c'est le nom.
-        title: `${task.name} · ${stamp(startedAt)}`,
+        title: `${task.label} · ${stamp(startedAt)}`,
         origin: null,
         scheduleId: task.id,
         autonomous: { confined: task.confined, launch: 'task' },
@@ -444,13 +448,13 @@ export class TaskScheduler {
    * déjà, et le tir hériterait du travail de l'autre. D'où le suffixe quand deux tirs
    * tombent dans la même minute, ou qu'une branche de ce nom traîne encore.
    */
-  private async openWorktree(task: ScheduledTaskRow, startedAt: number): Promise<WorktreeRow> {
+  private async openWorktree(task: AgentActionRow, startedAt: number): Promise<WorktreeRow> {
     const project = task.projectId
       ? this.ctx.db.select().from(projects).where(eq(projects.id, task.projectId)).get()
       : undefined
     if (!project) throw new Error("La tâche n'a pas de projet où ouvrir un worktree.")
 
-    const stem = `${RUN_BRANCH_PREFIX}${slugifyProjectName(task.name).slice(0, 40).replace(/-+$/, '') || 'tache'}-${branchStamp(startedAt)}`
+    const stem = `${RUN_BRANCH_PREFIX}${slugifyProjectName(task.label).slice(0, 40).replace(/-+$/, '') || 'tache'}-${branchStamp(startedAt)}`
     // Hors dépôt, la liste est vide et `createWorktree` dira pourquoi il refuse.
     const branches = new Set(await listBranches(project.workspacePath).catch(() => []))
     const trees = new Set(
@@ -476,7 +480,7 @@ export class TaskScheduler {
    * Le droit d'administrateur d'une tâche Instance est relu à chaque tir, pas seulement à
    * la création : un compte qui l'a perdu ne garde pas un agent dans le dossier de données.
    */
-  private placeDirectoryOf(task: Pick<ScheduledTaskRow, 'scope' | 'userId'>): string | null {
+  private placeDirectoryOf(task: Pick<AgentActionRow, 'scope' | 'userId'>): string | null {
     const place = schedulePlaceOf(task.scope)
     if (place === null) return null
     if (place === 'instance') {
@@ -522,9 +526,9 @@ export class TaskScheduler {
    */
   private async settleRuns(now: number): Promise<void> {
     const open = this.ctx.db
-      .select({ run: scheduledRuns, maxDurationMinutes: scheduledTasks.maxDurationMinutes })
+      .select({ run: scheduledRuns, maxDurationMinutes: actions.scheduleMaxMinutes })
       .from(scheduledRuns)
-      .innerJoin(scheduledTasks, eq(scheduledTasks.id, scheduledRuns.taskId))
+      .innerJoin(actions, eq(actions.id, scheduledRuns.taskId))
       .where(eq(scheduledRuns.status, 'running'))
       .all()
 
@@ -663,7 +667,7 @@ function branchStamp(ts: number): string {
 }
 
 /** Ce que l'agent d'un tir hors projet doit savoir du dossier où il s'ouvre. */
-const PLACE_LINES: Record<ScheduledTaskRow['scope'], string | null> = {
+const PLACE_LINES: Record<AgentActionRow['scope'], string | null> = {
   project: null,
   vault: "Tu travailles dans le vault de Solera, le Savoir : des notes markdown liées entre elles, que d'autres lisent et écrivent aussi. Ne déplace ni ne renomme une note sans que la consigne le demande.",
   instance: "Tu travailles dans le dossier de données de cette instance Solera : sa base, ses journaux et ses paramètres. Lis autant qu'il faut, mais n'écris ni ne supprime rien que la consigne ne nomme : le serveur s'en sert pendant que tu tournes.",
@@ -693,7 +697,7 @@ const RUN_OUTCOMES: Record<ScheduledRunRow['status'], string> = {
  * `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}`.
  */
 export function buildRunPrompt(input: {
-  task: Pick<ScheduledTaskRow, 'name' | 'prompt' | 'projectId' | 'scope' | 'maxDurationMinutes' | 'replyTimeoutMinutes'>
+  task: Pick<AgentActionRow, 'label' | 'prompt' | 'projectId' | 'scope' | 'scheduleMaxMinutes' | 'replyTimeoutMinutes'>
   trigger: ScheduleRunTrigger
   firedAt: number
   previous: Pick<ScheduledRunRow, 'startedAt' | 'status' | 'conversationId' | 'summary' | 'error'> | null
@@ -713,9 +717,9 @@ export function buildRunPrompt(input: {
   const previousSummary = previous?.summary ?? ''
 
   const header = [
-    `[Tâche planifiée Solera « ${task.name} » — tir du ${date}${trigger === 'manual' ? ', lancé à la main' : ''}]`,
+    `[Tâche planifiée Solera « ${task.label} » — tir du ${date}${trigger === 'manual' ? ', lancé à la main' : ''}]`,
     '',
-    `Tu tournes seul, dans une session neuve ouverte par le planificateur de Solera : personne n'est au clavier. Ne pose pas de question et ne demande pas de confirmation, personne n'y répondrait : décide, et note tes hypothèses dans ta réponse finale. Ce qui demande un accord ou sort de la consigne, ouvre une carte (create_card) plutôt que de le faire. Le tir est interrompu au bout de ${task.maxDurationMinutes} min, et une demande de permission restée ${effectiveReplyTimeoutMinutes(task)} min sans réponse est refusée et arrête le tir. Ta dernière réponse sera transmise au tir suivant : fais-en un compte rendu court de ce que tu as trouvé et fait.`,
+    `Tu tournes seul, dans une session neuve ouverte par le planificateur de Solera : personne n'est au clavier. Ne pose pas de question et ne demande pas de confirmation, personne n'y répondrait : décide, et note tes hypothèses dans ta réponse finale. Ce qui demande un accord ou sort de la consigne, ouvre une carte (create_card) plutôt que de le faire. Le tir est interrompu au bout de ${task.scheduleMaxMinutes} min, et une demande de permission restée ${effectiveReplyTimeoutMinutes({ replyTimeoutMinutes: task.replyTimeoutMinutes, maxDurationMinutes: task.scheduleMaxMinutes })} min sans réponse est refusée et arrête le tir. Ta dernière réponse sera transmise au tir suivant : fais-en un compte rendu court de ce que tu as trouvé et fait.`,
     '',
   ]
 

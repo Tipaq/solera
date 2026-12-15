@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { and, desc, eq, isNotNull, isNull, lte, ne } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
-import { actionRuns, projectActions, projects, type Db, type ProjectActionRow } from '@solera/db'
+import { actionRuns, actions, asCommandAction, projects, type Db, type CommandActionRow } from '@solera/db'
 import { actionRunStatusOf, MACHINE_ENVIRONMENT, nextScheduleRun, sameEnvironment } from '@solera/protocol'
 import type { Config } from '../config.js'
 import type { Environments } from '../environments/environments.js'
@@ -82,19 +82,21 @@ export class CommandScheduler {
         .catch((err: unknown) => this.logger?.warn({ err }, 'instances par worktree non rangées'))
     }
     const due = this.db
-      .select({ action: projectActions, workspacePath: projects.workspacePath, ownerId: projects.ownerId })
-      .from(projectActions)
-      .innerJoin(projects, eq(projects.id, projectActions.projectId))
+      .select({ action: actions, workspacePath: projects.workspacePath, ownerId: projects.ownerId })
+      .from(actions)
+      .innerJoin(projects, eq(projects.id, actions.projectId))
       .where(
         and(
-          isNotNull(projectActions.cadence),
-          eq(projectActions.scheduleEnabled, true),
-          lte(projectActions.nextRunAt, now),
+          eq(actions.type, 'command'),
+          isNotNull(actions.cadence),
+          eq(actions.scheduleEnabled, true),
+          lte(actions.nextRunAt, now),
           // Un projet rangé ne travaille plus : ses commandes attendent son retour.
           isNull(projects.archivedAt),
         ),
       )
       .all()
+      .map((row) => ({ ...row, action: asCommandAction(row.action) }))
 
     for (const { action, workspacePath, ownerId } of due) {
       // Écrite ou modifiée par un agent et pas encore relue : elle partirait sans que
@@ -130,22 +132,24 @@ export class CommandScheduler {
   private async stopServices(now: number): Promise<void> {
     const due = this.db
       .select()
-      .from(projectActions)
+      .from(actions)
       .where(
         and(
-          eq(projectActions.kind, 'service'),
-          isNotNull(projectActions.stopCadence),
-          eq(projectActions.scheduleEnabled, true),
-          lte(projectActions.nextStopAt, now),
+          eq(actions.type, 'command'),
+          eq(actions.kind, 'service'),
+          isNotNull(actions.stopCadence),
+          eq(actions.scheduleEnabled, true),
+          lte(actions.nextStopAt, now),
         ),
       )
       .all()
+      .map(asCommandAction)
     for (const action of due) {
       const cadence = readActionCadence(action.stopCadence)!
       this.db
-        .update(projectActions)
+        .update(actions)
         .set({ nextStopAt: cadence.kind === 'once' ? null : nextScheduleRun(cadence, now, now) })
-        .where(eq(projectActions.id, action.id))
+        .where(eq(actions.id, action.id))
         .run()
       await this.services
         ?.forget(action)
@@ -159,21 +163,21 @@ export class CommandScheduler {
   }
 
   /** Arme le tir suivant ; une ponctuelle a fait son office et se met en pause. */
-  private advance(action: ProjectActionRow, now: number, fired: boolean): void {
+  private advance(action: CommandActionRow, now: number, fired: boolean): void {
     const cadence = readActionCadence(action.cadence)!
     const nextRunAt = cadence.kind === 'once' ? null : nextScheduleRun(cadence, now, now)
     this.db
-      .update(projectActions)
+      .update(actions)
       .set({
         nextRunAt,
         scheduleEnabled: nextRunAt !== null,
         ...(fired ? { lastScheduledAt: now } : {}),
       })
-      .where(eq(projectActions.id, action.id))
+      .where(eq(actions.id, action.id))
       .run()
   }
 
-  private async launch(action: ProjectActionRow, workspacePath: string, ownerId: string, now: number): Promise<void> {
+  private async launch(action: CommandActionRow, workspacePath: string, ownerId: string, now: number): Promise<void> {
     if (action.kind === 'service') return this.startService(action, workspacePath, ownerId, now)
     const cwd = action.subdir ? join(workspacePath, action.subdir) : workspacePath
     const runId = startRun(this.db, {
@@ -196,7 +200,7 @@ export class CommandScheduler {
    * Démarre un service à sa cadence. Le passage dit qu'il a démarré, et où ; déjà en
    * marche, il n'en écrit pas : rien n'a été fait.
    */
-  private async startService(action: ProjectActionRow, workspacePath: string, ownerId: string, now: number): Promise<void> {
+  private async startService(action: CommandActionRow, workspacePath: string, ownerId: string, now: number): Promise<void> {
     const refused = this.offHost(action)
     let cwd: string | null = null
     let end: DetachedResult
@@ -232,7 +236,7 @@ export class CommandScheduler {
    * conteneur, la jouer sur l'hôte sortirait de ce que le projet a choisi : refusé et dit,
    * plutôt que fait ailleurs.
    */
-  private offHost(action: ProjectActionRow): DetachedResult | null {
+  private offHost(action: CommandActionRow): DetachedResult | null {
     const environment = this.environments.ofProject(action.projectId)
     if (sameEnvironment(environment, MACHINE_ENVIRONMENT)) return null
     return {
@@ -243,7 +247,7 @@ export class CommandScheduler {
   }
 
   /** La fin du tir, ou la raison pour laquelle il n'est pas parti. */
-  private async play(action: ProjectActionRow, cwd: string): Promise<DetachedResult> {
+  private async play(action: CommandActionRow, cwd: string): Promise<DetachedResult> {
     const refused = this.offHost(action)
     if (refused) return refused
     const isDir = await stat(cwd).then((s) => s.isDirectory(), () => false)
@@ -282,7 +286,7 @@ export class CommandScheduler {
     return previous?.status !== 'failed'
   }
 
-  private async notifyFailure(action: ProjectActionRow, ownerId: string, end: DetachedResult): Promise<void> {
+  private async notifyFailure(action: CommandActionRow, ownerId: string, end: DetachedResult): Promise<void> {
     const outcome = end.timedOut
       ? `coupée au bout de ${action.scheduleMaxMinutes} min`
       : end.exitCode === null

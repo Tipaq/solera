@@ -16,7 +16,7 @@ import {
   conversations,
   events,
   instructions,
-  projectActions,
+  actions,
   projects,
   worktrees,
 } from '@solera/db'
@@ -233,8 +233,8 @@ test('list_actions et read_instructions : mêmes réponses', async (t) => {
   const free = h.session(sessionScope({ conversationId: 'free', memoryDir }))
 
   await sameCall(author, 'list_actions', {})
-  const action = (id: string, values: Partial<typeof projectActions.$inferInsert>) =>
-    h.db.insert(projectActions).values({ id, projectId: 'project', label: id, kind: 'task', command: 'pnpm test', createdAt: Number(id.slice(1)), updatedAt: 1, ...values }).run()
+  const action = (id: string, values: Partial<typeof actions.$inferInsert>) =>
+    h.db.insert(actions).values({ id, projectId: 'project', label: id, kind: 'task', command: 'pnpm test', createdAt: Number(id.slice(1)), updatedAt: 1, ...values }).run()
   action('a1', { approvedAt: 1, subdir: 'apps/web', description: 'Les tests.', command: 'pnpm i\npnpm test' })
   action('a2', { kind: 'service', url: 'http://127.0.0.1:{port}', placement: 'per-worktree' })
   action('a3', { kind: 'service', placement: 'branch', pinnedBranch: 'main', cadence: JSON.stringify({ kind: 'cron', expression: '0 8 * * *' }), scheduleEnabled: true, nextRunAt: Date.UTC(2026, 11, 4, 8), stopCadence: JSON.stringify({ kind: 'interval', minutes: 60 }) })

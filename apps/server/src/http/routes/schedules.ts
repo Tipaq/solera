@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { and, asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { projects, scheduledRuns, scheduledTasks, users, type ProjectRow, type ScheduledTaskRow, type UserRow } from '@solera/db'
+import { actions, asAgentAction, projects, scheduledRuns, users, type ProjectRow, type AgentActionRow, type UserRow } from '@solera/db'
 import {
   approveScheduleCheckBodySchema,
   createScheduledTaskBodySchema,
@@ -62,7 +62,7 @@ export function registerScheduleRoutes(
     if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
   }
 
-  const loadWritable = (taskId: string, userId: string): ScheduledTaskRow => loadWritableTask(ctx.db, taskId, userId)
+  const loadWritable = (taskId: string, userId: string): AgentActionRow => loadWritableTask(ctx.db, taskId, userId)
 
   /**
    * Une tâche que ses tirs ne pourraient pas tenir est refusée dès sa création (D15,
@@ -80,7 +80,7 @@ export function registerScheduleRoutes(
     if (projectId !== null) await sessions.environments.assertAvailable(projectId, environment)
   }
 
-  const one = (row: ScheduledTaskRow): ScheduledTaskDto => tasksToDto(ctx.db, [row])[0]!
+  const one = (row: AgentActionRow): ScheduledTaskDto => tasksToDto(ctx.db, [row])[0]!
 
   /** Le dernier tir qui a ouvert une session : ce que l'essai d'un script reçoit comme précédent. */
   const previousRun = (taskId: string) =>
@@ -125,23 +125,26 @@ export function registerScheduleRoutes(
   app.get('/api/schedules', async (request): Promise<ScheduledTaskDto[]> => {
     const user = requireUser(request)
     const rows = ctx.db
-      .select({ task: scheduledTasks })
-      .from(scheduledTasks)
+      .select({ task: actions })
+      .from(actions)
       // Externe : une tâche sans projet n'appartient qu'à son créateur, et une jointure
       // interne la ferait disparaître de la liste au lieu de la ranger à part.
-      .leftJoin(projects, eq(projects.id, scheduledTasks.projectId))
+      .leftJoin(projects, eq(projects.id, actions.projectId))
       .where(
-        or(
-          eq(projects.ownerId, user.id),
-          eq(projects.visibility, 'shared'),
-          and(isNull(scheduledTasks.projectId), eq(scheduledTasks.userId, user.id)),
+        and(
+          eq(actions.type, 'agent'),
+          or(
+            eq(projects.ownerId, user.id),
+            eq(projects.visibility, 'shared'),
+            and(isNull(actions.projectId), eq(actions.userId, user.id)),
+          ),
         ),
       )
-      .orderBy(asc(scheduledTasks.createdAt))
+      .orderBy(asc(actions.createdAt))
       .all()
     return tasksToDto(
       ctx.db,
-      rows.map((row) => row.task),
+      rows.map((row) => asAgentAction(row.task)),
     )
   })
 
@@ -220,7 +223,7 @@ export function registerScheduleRoutes(
     if (task && task.projectId !== project.id) throw notFound('schedule_not_found', 'Scheduled task not found.')
     return runCheck(body.script, {
       taskId: task?.id ?? '',
-      taskName: task?.name ?? '',
+      taskName: task?.label ?? '',
       projectId: project.id,
       cwd: project.workspacePath,
       // Sans tâche, un dossier vide : l'essai le copie sans jamais y écrire.
@@ -247,7 +250,7 @@ export function registerScheduleRoutes(
     const stateDir = checkStateDir(ctx.config.paths.scheduleState, task?.id ?? '_draft')
     return runCheck(body.script, {
       taskId: task?.id ?? '',
-      taskName: task?.name ?? '',
+      taskName: task?.label ?? '',
       projectId: project?.id ?? '',
       cwd: project?.workspacePath ?? directory ?? stateDir,
       stateDir,

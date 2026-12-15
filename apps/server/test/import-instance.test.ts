@@ -81,8 +81,8 @@ test('une instance se verse dans une autre : projet commun fondu, utilisateur et
   source.db.insert(cards).values(card('carte-srv', 'p-srv', 'user-serveur')).run()
   source.sqlite
     .prepare(
-      `INSERT INTO scheduled_tasks (id, project_id, user_id, name, agent, config, prompt, max_duration_minutes, created_at, updated_at)
-       VALUES ('tache', 'p-srv', 'user-serveur', 'tâche', 'claude', ?, 'go', 30, 1, 1)`,
+      `INSERT INTO actions (id, project_id, type, user_id, label, agent, config, prompt, schedule_max_minutes, created_at, updated_at)
+       VALUES ('tache', 'p-srv', 'agent', 'user-serveur', 'tâche', 'claude', ?, 'go', 30, 1, 1)`,
     )
     .run(JSON.stringify({ agent: 'claude', account: 'acc-srv' }))
   const cwd = join(source.dataDir, 'threads/c-cv').replace(source.home, '/home/node')
@@ -131,7 +131,7 @@ test('une instance se verse dans une autre : projet commun fondu, utilisateur et
   )
   assert.match(report.notes.join('\n'), /#1 déjà pris, devient #2/)
   assert.equal(
-    JSON.parse(target.sqlite.prepare(`SELECT config FROM scheduled_tasks`).pluck().get() as string).account,
+    JSON.parse(target.sqlite.prepare(`SELECT config FROM actions`).pluck().get() as string).account,
     'acc-pc',
   )
   assert.ok(existsSync(join(target.claudeHome, 'projects', transcriptFolderName(cwd), 's.jsonl')))

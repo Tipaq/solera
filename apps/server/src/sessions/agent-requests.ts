@@ -10,13 +10,13 @@ import {
   cards,
   conversations,
   projects,
-  scheduledTasks,
+  actions,
   users,
   worktrees,
   writeTransaction,
   type AgentRequestRow,
   type ConversationRow,
-  type ProjectActionRow,
+  type CommandActionRow,
   type ProjectRow,
 } from '@solera/db'
 import {
@@ -1265,8 +1265,8 @@ export class AgentRequests {
 
     const [existing] = this.ctx.db
       .select({ total: count() })
-      .from(scheduledTasks)
-      .where(eq(scheduledTasks.projectId, project.id))
+      .from(actions)
+      .where(and(eq(actions.projectId, project.id), eq(actions.type, 'agent')))
       .all()
     if ((existing?.total ?? 0) >= MAX_AGENT_SCHEDULES_PER_PROJECT) {
       throw new Refusal(
@@ -1358,11 +1358,11 @@ export class AgentRequests {
     )
 
     const lines = [
-      `Tâche planifiée « ${task.name} » créée, id ${task.id}.`,
+      `Tâche planifiée « ${task.label} » créée, id ${task.id}.`,
       cadence
         ? `Cadence : ${describeCadence(cadence)}${onDemand ? ', et à la demande' : ''}. Prochain tir : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur).`
         : "Sans cadence : elle ne part qu'à la demande, d'un clic dans l'interface.",
-      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, une demande restée ${effectiveReplyTimeoutMinutes(task)} min sans réponse refusée et le tir arrêté, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
+      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.scheduleMaxMinutes} min au plus, une demande restée ${effectiveReplyTimeoutMinutes({ replyTimeoutMinutes: task.replyTimeoutMinutes, maxDurationMinutes: task.scheduleMaxMinutes })} min sans réponse refusée et le tir arrêté, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
       `Ses tirs sont confinés, ${agent === 'codex' ? 'Codex sans demande, sous le confinement de Solera' : 'en auto mode'} : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.`,
       task.checkScript
         ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
@@ -2451,14 +2451,14 @@ export class AgentRequests {
   // --- actions -------------------------------------------------------------------
 
   private projectAction(requester: ConversationRow, id: unknown) {
-    if (typeof id !== 'string' || !id) throw new Refusal('Le paramètre `id` est requis (voir list_actions).')
+    if (typeof id !== 'string' || !id) throw new Refusal('Le paramètre `id` est requis (voir manage_actions, type `list`).')
     try {
       const row = loadAction(this.ctx.db, id)
       if (row.projectId === requester.projectId) return row
     } catch {
       // Même réponse qu'une action d'un autre projet.
     }
-    throw new Refusal(`Aucune action \`${id}\` dans ce projet : list_actions donne les identifiants.`)
+    throw new Refusal(`Aucune action \`${id}\` dans ce projet : \`manage_actions\` (type \`list\`) donne les identifiants.`)
   }
 
   /**
@@ -2497,7 +2497,7 @@ export class AgentRequests {
     if (payload.branch !== undefined) fields.pinnedBranch = payload.branch === '' ? null : payload.branch
     const existing = updating ? this.projectAction(requester, payload.id) : null
     refuseIncoherentPlacement(fields, existing)
-    const when = (row: ProjectActionRow) => {
+    const when = (row: CommandActionRow) => {
       if (row.cadence === null) return describePlacement(row)
       const next = row.scheduleEnabled
         ? `, prochain tir ${row.nextRunAt ? new Date(row.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur)`
@@ -2707,9 +2707,9 @@ function parseActionSchedule(raw: unknown, requireCadence: boolean): ActionSched
  * refuserait aussi, mais d'un code d'API qui ne lui dit pas quoi corriger (#260).
  * `existing` : l'action modifiée, dont les champs non donnés restent.
  */
-function refuseIncoherentPlacement(fields: Record<string, unknown>, existing: ProjectActionRow | null): void {
-  const kind = (fields.kind ?? existing?.kind) as ProjectActionRow['kind'] | undefined
-  const placement = (fields.placement ?? existing?.placement ?? 'follow') as ProjectActionRow['placement']
+function refuseIncoherentPlacement(fields: Record<string, unknown>, existing: CommandActionRow | null): void {
+  const kind = (fields.kind ?? existing?.kind) as CommandActionRow['kind'] | undefined
+  const placement = (fields.placement ?? existing?.placement ?? 'follow') as CommandActionRow['placement']
   const branch = fields.pinnedBranch !== undefined ? fields.pinnedBranch : (existing?.pinnedBranch ?? null)
   const url = (fields.url ?? existing?.url ?? null) as string | null
   const schedule = fields.schedule as ActionSchedulePatch | null | undefined
@@ -2734,7 +2734,7 @@ function refuseIncoherentPlacement(fields: Record<string, unknown>, existing: Pr
 }
 
 /** Où tourne un service, dit à l'agent après l'écriture ; rien pour une tâche, qui suit. */
-function describePlacement(row: Pick<ProjectActionRow, 'kind' | 'placement' | 'pinnedBranch'>): string {
+function describePlacement(row: Pick<CommandActionRow, 'kind' | 'placement' | 'pinnedBranch'>): string {
   if (row.kind === 'task' || row.placement === 'follow') return ''
   if (row.placement === 'root') return ' Il tourne toujours à la racine du projet.'
   if (row.placement === 'branch') return ` Il tourne toujours sur la branche \`${row.pinnedBranch}\`.`

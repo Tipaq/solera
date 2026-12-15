@@ -3,9 +3,10 @@ import { stat } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm'
-import { conversations, projectActions, projects, worktrees, type Db, type ProjectActionRow } from '@solera/db'
+import { actions, asCommandAction, conversations, projects, worktrees, type Db, type CommandActionRow } from '@solera/db'
 import {
   DEFAULT_ACTION_SCHEDULE_DURATION_MINUTES,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
   MAX_ACTIONS_PER_PROJECT,
   MAX_TRY_TITLE_CHARS,
   nextScheduleRun,
@@ -103,27 +104,51 @@ async function freePort(taken: ReadonlySet<number>): Promise<number> {
  */
 const logsKey = (actionId: string, instance: string | null = null) => `${actionId}:logs${instance ? `:${instance}` : ''}`
 
-export function listActionRows(db: Db, projectIds: string[]): ProjectActionRow[] {
+/** Ce qu'une commande laisse de côté dans la table fusionnée : les colonnes d'une session d'agent. */
+const COMMAND_ROW_DEFAULTS = {
+  type: 'command',
+  scope: 'project',
+  userId: null,
+  agent: null,
+  config: null,
+  prompt: null,
+  worktreeMode: 'root',
+  executionMode: 'fresh',
+  overlapPolicy: 'skip',
+  confined: null,
+  replyTimeoutMinutes: DEFAULT_REPLY_TIMEOUT_MINUTES,
+  checkScript: null,
+  checkTimeoutSeconds: 120,
+  checkApprovedAt: null,
+  checkProposedBy: null,
+} as const
+
+export function listActionRows(db: Db, projectIds: string[]): CommandActionRow[] {
   if (projectIds.length === 0) return []
   return db
     .select()
-    .from(projectActions)
-    .where(inArray(projectActions.projectId, projectIds))
-    .orderBy(asc(projectActions.createdAt))
+    .from(actions)
+    .where(and(inArray(actions.projectId, projectIds), eq(actions.type, 'command')))
+    .orderBy(asc(actions.createdAt))
     .all()
+    .map(asCommandAction)
 }
 
-export function loadAction(db: Db, actionId: string): ProjectActionRow {
-  const row = db.select().from(projectActions).where(eq(projectActions.id, actionId)).get()
+export function loadAction(db: Db, actionId: string): CommandActionRow {
+  const row = db
+    .select()
+    .from(actions)
+    .where(and(eq(actions.id, actionId), eq(actions.type, 'command')))
+    .get()
   if (!row) throw notFound('action_not_found', 'Action not found.')
-  return row
+  return asCommandAction(row)
 }
 
 const SERVICE_RUNNING = ['active', 'activating', 'reloading']
 
 /** Ce qu'une personne vient de relire : la relecture suivante s'y comparera. */
 function reviewed(
-  row: Pick<ProjectActionRow, 'kind' | 'command' | 'subdir' | 'url' | 'cadence' | 'placement' | 'pinnedBranch' | 'stopCadence'>,
+  row: Pick<CommandActionRow, 'kind' | 'command' | 'subdir' | 'url' | 'cadence' | 'placement' | 'pinnedBranch' | 'stopCadence'>,
   at: number,
 ) {
   return {
@@ -145,7 +170,7 @@ function reviewed(
  * arbre écoute sur son propre port, que son lien doit pouvoir dire.
  */
 function placed(
-  kind: ProjectActionRow['kind'],
+  kind: CommandActionRow['kind'],
   placement: ActionPlacement,
   pinnedBranch: string | null | undefined,
   url: string | null,
@@ -195,7 +220,7 @@ function stopArmedAt(stopCadence: ScheduleCadence | null, enabled: boolean, now 
 }
 
 /** Ce qu'une action doit tenir une fois écrite, quel que soit le chemin qui l'écrit. */
-function assertRunnable(row: Pick<ProjectActionRow, 'kind' | 'cadence' | 'stopCadence' | 'onDemand'>): void {
+function assertRunnable(row: Pick<CommandActionRow, 'kind' | 'cadence' | 'stopCadence' | 'onDemand'>): void {
   if (row.stopCadence !== null && row.kind !== 'service') {
     throw badRequest('action_stop_service_only', 'Only a service stops on a schedule.')
   }
@@ -210,11 +235,11 @@ export function createAction(
   projectId: string,
   body: CreateProjectActionBody,
   agentConversationId: string | null,
-): ProjectActionRow {
+): CommandActionRow {
   const existing = db
     .select({ n: count() })
-    .from(projectActions)
-    .where(eq(projectActions.projectId, projectId))
+    .from(actions)
+    .where(and(eq(actions.projectId, projectId), eq(actions.type, 'command')))
     .get()
   if ((existing?.n ?? 0) >= MAX_ACTIONS_PER_PROJECT) {
     throw conflict('too_many_actions', `At most ${MAX_ACTIONS_PER_PROJECT} actions per project.`, {
@@ -234,7 +259,8 @@ export function createAction(
   const scheduleEnabled = schedule ? (schedule.enabled ?? true) : false
   const where = placed(body.kind, body.placement ?? 'follow', body.pinnedBranch, fields.url)
   const stop = stopCadence ? JSON.stringify(stopCadence) : null
-  const row: ProjectActionRow = {
+  const row: CommandActionRow = {
+    ...COMMAND_ROW_DEFAULTS,
     id: randomUUID(),
     projectId,
     label: body.label,
@@ -254,7 +280,7 @@ export function createAction(
     updatedAt: now,
   }
   assertRunnable(row)
-  db.insert(projectActions).values(row).run()
+  db.insert(actions).values(row).run()
   return row
 }
 
@@ -271,10 +297,10 @@ export function createAction(
  */
 export function updateAction(
   db: Db,
-  row: ProjectActionRow,
+  row: CommandActionRow,
   patch: UpdateProjectActionBody,
   agentConversationId: string | null,
-): ProjectActionRow {
+): CommandActionRow {
   const cadence =
     patch.schedule === undefined
       ? row.cadence
@@ -288,7 +314,7 @@ export function updateAction(
   // Planifier une commande qui ne l'était pas la met en marche, sauf pause demandée.
   const scheduleEnabled =
     cadence === null ? false : (patch.schedule?.enabled ?? (row.cadence === null ? true : row.scheduleEnabled))
-  const next: ProjectActionRow = {
+  const next: CommandActionRow = {
     ...row,
     label: patch.label ?? row.label,
     description: patch.description === undefined ? row.description : patch.description || null,
@@ -338,7 +364,7 @@ export function updateAction(
   } else if (!isPauseOnly(patch)) {
     Object.assign(next, reviewed(next, next.updatedAt))
   }
-  db.update(projectActions).set(next).where(eq(projectActions.id, row.id)).run()
+  db.update(actions).set(next).where(eq(actions.id, row.id)).run()
   return next
 }
 
@@ -347,7 +373,7 @@ export function updateAction(
  * plus rien ne démarre ni n'arrête le service. Un service devenu tâche le perd, une tâche
  * finit seule ; sinon, celui qu'on envoie, ou celui d'avant.
  */
-function stopCadenceAfter(row: ProjectActionRow, patch: UpdateProjectActionBody, cadence: string | null): string | null {
+function stopCadenceAfter(row: CommandActionRow, patch: UpdateProjectActionBody, cadence: string | null): string | null {
   if (cadence === null) return null
   const sent = patch.schedule?.stopCadence
   if (sent !== undefined) return sent && JSON.stringify(sent)
@@ -369,13 +395,13 @@ function isPauseOnly(patch: UpdateProjectActionBody): boolean {
 }
 
 /** Valider sans lancer : la relecture et le lancement sont deux gestes. */
-export function approveAction(db: Db, row: ProjectActionRow): ProjectActionRow {
+export function approveAction(db: Db, row: CommandActionRow): CommandActionRow {
   const approval = reviewed(row, Date.now())
   // Gardé par `updatedAt` : un agent qui réécrit la commande pendant qu'on la lit ne
   // doit pas faire valider ce qu'on n'a pas vu.
-  const written = db.update(projectActions)
+  const written = db.update(actions)
     .set(approval)
-    .where(and(eq(projectActions.id, row.id), eq(projectActions.updatedAt, row.updatedAt)))
+    .where(and(eq(actions.id, row.id), eq(actions.updatedAt, row.updatedAt)))
     .run()
   if (written.changes === 0) throw changedMeanwhile()
   return { ...row, ...approval }
@@ -386,11 +412,11 @@ export function approveAction(db: Db, row: ProjectActionRow): ProjectActionRow {
  * qui n'a jamais été relue n'a rien où revenir, elle disparaît : c'est à l'appelant de
  * la supprimer (null).
  */
-export function rejectAction(db: Db, row: ProjectActionRow): ProjectActionRow | null {
+export function rejectAction(db: Db, row: CommandActionRow): CommandActionRow | null {
   if (row.approvedAt) throw conflict('action_not_proposed', 'This action has nothing to review.')
   if (row.approvedCommand === null) return null
   const now = Date.now()
-  const next: ProjectActionRow = {
+  const next: CommandActionRow = {
     ...row,
     kind: row.approvedKind ?? row.kind,
     command: row.approvedCommand,
@@ -420,9 +446,9 @@ export function rejectAction(db: Db, row: ProjectActionRow): ProjectActionRow | 
   if (next.stopCadence !== row.stopCadence) {
     next.nextStopAt = stopArmedAt(readActionCadence(next.stopCadence), next.scheduleEnabled, now)
   }
-  const written = db.update(projectActions)
+  const written = db.update(actions)
     .set(next)
-    .where(and(eq(projectActions.id, row.id), eq(projectActions.updatedAt, row.updatedAt)))
+    .where(and(eq(actions.id, row.id), eq(actions.updatedAt, row.updatedAt)))
     .run()
   if (written.changes === 0) throw changedMeanwhile()
   return next
@@ -434,11 +460,11 @@ function changedMeanwhile() {
 }
 
 export function deleteAction(db: Db, actionId: string): void {
-  db.delete(projectActions).where(eq(projectActions.id, actionId)).run()
+  db.delete(actions).where(eq(actions.id, actionId)).run()
 }
 
 function toDto(
-  row: ProjectActionRow,
+  row: CommandActionRow,
   { service, instances }: ServiceStates,
   terminal: TerminalDto | null,
   agentConversationTitle: string | null,
@@ -481,7 +507,7 @@ function toDto(
   }
 }
 
-function scheduleOf(row: ProjectActionRow): ProjectActionSchedule | null {
+function scheduleOf(row: CommandActionRow): ProjectActionSchedule | null {
   const cadence = readActionCadence(row.cadence)
   if (!cadence) return null
   return {
@@ -518,7 +544,7 @@ const inactive = (unit: string): ProjectActionServiceState => ({
  * entre dans « une instance par worktree » ou en sort, laisserait tourner des unités que
  * plus aucun bouton n'adresse.
  */
-export function unitsOrphanedBy(before: ProjectActionRow, after: Pick<ProjectActionRow, 'kind' | 'placement'>): boolean {
+export function unitsOrphanedBy(before: CommandActionRow, after: Pick<CommandActionRow, 'kind' | 'placement'>): boolean {
   if (before.kind !== 'service') return false
   return after.kind !== 'service' || (before.placement === 'per-worktree') !== (after.placement === 'per-worktree')
 }
@@ -561,7 +587,7 @@ export class ActionRunner {
    * L'état des unités, lu en une passe pour toute la liste, et ce que sert chacune de
    * celles qui tournent. Une instance par worktree : toutes celles de l'action.
    */
-  private async serviceStates(rows: ProjectActionRow[]): Promise<Map<string, ServiceStates>> {
+  private async serviceStates(rows: CommandActionRow[]): Promise<Map<string, ServiceStates>> {
     const states = new Map<string, ServiceStates>()
     const services = rows.filter((row) => row.kind === 'service')
     if (services.length === 0 || !(await this.units.available())) return states
@@ -603,7 +629,7 @@ export class ActionRunner {
   }
 
   /** L'unité de l'instance d'une action dans l'arbre qui contient `base`. */
-  private instanceUnit(row: ProjectActionRow, base: string): string {
+  private instanceUnit(row: CommandActionRow, base: string): string {
     return actionUnit(row.id, treeKey(base, treeOf(base, this.projectTrees([row.projectId]).get(row.projectId) ?? [])))
   }
 
@@ -627,7 +653,7 @@ export class ActionRunner {
     return trees
   }
 
-  async toDtos(rows: ProjectActionRow[]): Promise<ProjectActionDto[]> {
+  async toDtos(rows: CommandActionRow[]): Promise<ProjectActionDto[]> {
     const states = await this.serviceStates(rows)
     const authors = [...new Set(rows.map((row) => row.agentConversationId).filter((id) => id !== null))]
     const titles = new Map(
@@ -652,7 +678,7 @@ export class ActionRunner {
     )
   }
 
-  async toDto(row: ProjectActionRow): Promise<ProjectActionDto> {
+  async toDto(row: CommandActionRow): Promise<ProjectActionDto> {
     return (await this.toDtos([row]))[0]!
   }
 
@@ -672,7 +698,7 @@ export class ActionRunner {
    * est. Ailleurs, refus : le worktree d'une session qui l'aurait sortie disparaît à sa
    * fusion, et le service avec ; il faudra un worktree dédié, tenu par Solera.
    */
-  private async placedBase(row: ProjectActionRow, requested: string): Promise<string> {
+  private async placedBase(row: CommandActionRow, requested: string): Promise<string> {
     if (row.kind !== 'service' || row.placement === 'follow' || row.placement === 'per-worktree') return requested
     const project = this.db
       .select({ path: projects.workspacePath })
@@ -707,7 +733,7 @@ export class ActionRunner {
    * ferait sortir.
    */
   async run(
-    row: ProjectActionRow,
+    row: CommandActionRow,
     requested: string,
     conversationId: string | null,
     { trigger = 'manual', args = [], switch: switching = false }: ActionRunOptions = {},
@@ -755,7 +781,7 @@ export class ActionRunner {
 
   /** Démarre l'unité d'un service sous systemd, ou rend celle qui tourne déjà là. */
   private async startUnit(
-    row: ProjectActionRow,
+    row: CommandActionRow,
     base: string,
     cwd: string,
     env: Record<string, string>,
@@ -778,7 +804,7 @@ export class ActionRunner {
    * arbre, c'est la sienne : elle est remplacée sans demander.
    */
   private async startInstance(
-    row: ProjectActionRow,
+    row: CommandActionRow,
     base: string,
     cwd: string,
     env: Record<string, string>,
@@ -803,7 +829,7 @@ export class ActionRunner {
     return { terminal: null, service: await this.instanceState(row, unit), alreadyRunning: false }
   }
 
-  private async instanceState(row: ProjectActionRow, unit: string): Promise<ProjectActionServiceState> {
+  private async instanceState(row: CommandActionRow, unit: string): Promise<ProjectActionServiceState> {
     return (await this.serviceStates([row])).get(row.id)?.instances.find((instance) => instance.unit === unit) ?? inactive(unit)
   }
 
@@ -813,7 +839,7 @@ export class ActionRunner {
    * il est laissé tel quel : quelqu'un s'en sert. Rend le dossier où il a démarré, null
    * s'il tournait déjà ; lève ce qui l'a empêché de démarrer.
    */
-  async startOnSchedule(row: ProjectActionRow, root: string): Promise<string | null> {
+  async startOnSchedule(row: CommandActionRow, root: string): Promise<string | null> {
     if (!(await this.units.available())) {
       throw conflict('action_no_systemd', 'A scheduled service needs systemd.')
     }
@@ -899,7 +925,7 @@ export class ActionRunner {
    * Arrêter ou relancer un service ; repli sur son terminal sans systemd. Une instance par
    * worktree : celle de l'arbre d'où on le demande.
    */
-  async control(row: ProjectActionRow, op: ServiceActionControl, base: string): Promise<ProjectActionRunResult> {
+  async control(row: CommandActionRow, op: ServiceActionControl, base: string): Promise<ProjectActionRunResult> {
     if (row.kind !== 'service') throw conflict('action_not_service', 'Only service actions can be stopped or restarted.')
     if (await this.units.available()) {
       const current =
@@ -920,7 +946,7 @@ export class ActionRunner {
   }
 
   /** Le journal d'un service, suivi dans un terminal du panneau ; d'une instance, celle de l'arbre. */
-  async logs(row: ProjectActionRow, base: string): Promise<ProjectActionRunResult> {
+  async logs(row: CommandActionRow, base: string): Promise<ProjectActionRunResult> {
     if (row.kind !== 'service' || !(await this.units.available())) {
       throw conflict('action_no_logs', 'Only services run by systemd have a journal.')
     }
@@ -942,7 +968,7 @@ export class ActionRunner {
    * celles de l'action, son unité et ses instances par worktree. Sert aussi à l'arrêt
    * d'un service planifié.
    */
-  async forget(row: ProjectActionRow): Promise<void> {
+  async forget(row: CommandActionRow): Promise<void> {
     if (row.kind !== 'service' || !(await this.units.available())) return
     const instances = (await this.units.scan(processOrigins(this.config.paths.processOrigins)))
       .filter((app) => instanceKey(row.id, app.unit) !== null)
@@ -960,9 +986,10 @@ export class ActionRunner {
   async retireStrayInstances(): Promise<void> {
     const rows = this.db
       .select()
-      .from(projectActions)
-      .where(and(eq(projectActions.kind, 'service'), eq(projectActions.placement, 'per-worktree')))
+      .from(actions)
+      .where(and(eq(actions.type, 'command'), eq(actions.kind, 'service'), eq(actions.placement, 'per-worktree')))
       .all()
+      .map(asCommandAction)
     if (rows.length === 0 || !(await this.units.available())) return
     const apps = (await this.units.scan(processOrigins(this.config.paths.processOrigins))).filter((app) => SERVICE_RUNNING.includes(app.state))
     const trees = this.projectTrees([...new Set(rows.map((row) => row.projectId))])
@@ -987,7 +1014,7 @@ export class ActionRunner {
  * Le refus d'un service qui tourne depuis un autre arbre, avec de quoi dire lequel et
  * ouvrir celui qui tourne plutôt que de le basculer.
  */
-function runningElsewhere(row: ProjectActionRow, current: ProjectActionServiceState): HttpError {
+function runningElsewhere(row: CommandActionRow, current: ProjectActionServiceState): HttpError {
   const served = current.served
   // Des chaînes, comme tout `params` : vide quand on ne sait pas.
   return conflict('service_running_elsewhere', '{label} already runs from {cwd}: switch it to run it here.', {
