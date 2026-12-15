@@ -42,6 +42,13 @@ kubectl -n solera exec -it deploy/solera -- node /app/server/cli/user-create.js
 rolling update would start the new pod before stopping the old one, and it would
 wait forever on a volume the old pod still holds. A short downtime is the trade.
 
+**A rollout keeps only the sessions that run in a project pod.** Their agents live
+in the pod's runner host, which waits for the new Solera and reattaches its
+conversations (ADR 0006). A confined session runs in a pod of its own, which the
+new server deletes at startup; without `environments.enabled`, sessions run in
+Solera's own container and die with it. These conversations come back as
+*interrupted*, the turn in progress lost. Roll out when none of them is working.
+
 **No NFS for the `data` volume.** SQLite relies on file locks that NFS does not
 implement reliably. And leaving `storageClass` empty is not a neutral choice:
 when several StorageClasses are marked as default, Kubernetes reports nothing and

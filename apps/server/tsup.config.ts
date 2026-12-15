@@ -26,6 +26,8 @@ export default defineConfig({
     'src/cli/import-instance.ts',
     'src/cli/backup.ts',
     'src/cli/restore-backup.ts',
+    // Lancé détaché par la mise à jour intégrée : voir `update/watchdog.ts`.
+    'src/cli/update-watchdog.ts',
     // Chargé par `new Worker` à côté du bundle principal : voir `web-reader.ts`.
     'src/web-reader-worker.ts',
   ],
