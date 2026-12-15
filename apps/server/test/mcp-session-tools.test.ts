@@ -17,11 +17,11 @@ import { sessionScope } from './session-mcp-support.js'
 
 /** Ce que toute session d'un projet voit, hors revue. */
 const PROJECT_TOOLS = [
-  'add_card_note', 'create_worktree', 'list_models', 'notify_when_done', 'read_session_messages',
-  'register_action', 'rename_session', 'run_action', 'schedule_task', 'send_session_message', 'set_project_image',
+  'create_worktree', 'list_models', 'notify_when_done', 'read_session_messages',
+  'manage_actions', 'rename_session', 'run_action', 'send_session_message', 'set_project_image',
   'share_artifact', 'start_session', 'update_instructions',
   // Les lectures (#363).
-  'list_actions', 'list_cards', 'list_sessions', 'read_card', 'read_conversation',
+  'list_cards', 'list_sessions', 'read_card', 'read_conversation',
   'read_instructions', 'search_history',
 ]
 
@@ -232,6 +232,25 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   await sameCall(author, 'schedule_task', { ...task, name: ' ' })
   await sameCall(author, 'schedule_task', { ...task, prompt: 'x'.repeat(20001) })
   await sameCall(author, 'schedule_task', { ...task, check_script: 'x'.repeat(20001) })
+
+  // manage_actions (#771) : une liste de changements typés, chacun par le geste d'avant.
+  const managed = await author.served.call('manage_actions', {
+    changes: [
+      { type: 'list' },
+      { type: 'command', label: 'Lint', kind: 'task', command: 'pnpm lint' },
+      { type: 'agent', name: 'Audit', prompt: 'Audite les dépendances.', cron: '0 9 * * 1' },
+    ],
+  })
+  assert.ok(!managed.isError, managed.text)
+  assert.match(managed.text, /1\. list : .*\n2\. command : .*proposée.*\n3\. agent : .*Audit/s)
+  const refused = await author.served.call('manage_actions', {
+    changes: [
+      { type: 'agent', name: 'Court', prompt: 'x', every_minutes: 1 },
+      { type: 'list' },
+    ],
+  })
+  assert.ok(refused.isError)
+  assert.match(refused.text, /Intervalle trop court.*\nLes changements suivants n’ont pas été appliqués/s)
 
   // Une mesure, pas une assertion : la machine des tests est partagée.
   t.diagnostic(`plus long blocage de la boucle pendant un appel servi : ${worst.ms} ms (${worst.name})`)

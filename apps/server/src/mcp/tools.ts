@@ -93,6 +93,8 @@ export interface McpTool<S extends z.ZodObject = z.ZodObject> {
   family: McpFamily
   /** `session` par défaut. */
   mode?: McpMode
+  /** Remplacé par un autre outil : toujours appelable pour les clients qui migrent, mais plus annoncé. */
+  legacy?: boolean
   /**
    * Ce que la famille ne dit pas : un outil sans objet pour cet appelant (un fil libre,
    * une session de revue) n'est ni listé ni servi. Retiré plutôt que refusé à l'appel.
@@ -172,7 +174,7 @@ export class McpToolCatalog {
 
   offered(caller: McpCaller, families: Set<McpFamily>, app: AppContext): ListedTool[] {
     return [...this.byKey.values()]
-      .filter((tool) => (tool.mode ?? 'session') === caller.kind && opens(tool, caller, families, app))
+      .filter((tool) => !tool.legacy && (tool.mode ?? 'session') === caller.kind && opens(tool, caller, families, app))
       .map((tool) => listed(tool, tool.listedFor?.(caller) ?? null))
   }
 
@@ -227,3 +229,6 @@ function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodType
     Object.assign(jsonSchema, listed)
   }
 }
+
+/** Le paramètre qui désigne une session, partagé par les outils des deux modes. */
+export const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.'

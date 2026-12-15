@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, isNotNull, lt } from 'drizzle-orm'
+import { and, eq, inArray, lt } from 'drizzle-orm'
 import {
-  agentRequests,
   cardReviews,
   cards,
   conversations,
@@ -20,7 +19,6 @@ import { createConversation } from '../conversations/create.js'
 import { environmentOf } from '../environments/environments.js'
 import { gitLine } from '../git/exec.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
-import type { Decisions } from '../decisions/decisions.js'
 import type { AppContext } from '../http/context.js'
 import { postSessionMessage } from '../sessions/messages.js'
 import { Refusal } from '../sessions/refusal.js'
@@ -30,21 +28,11 @@ import { resolveConversationCwd } from '../workspace.js'
 import { linkedWorktrees } from '../worktrees/linked.js'
 import { ForgeError, type Forge } from './forge.js'
 
-/** Tours de revue avant qu'une personne tranche (#68, accordé par Tim le 2026-10-25). */
-const DEFAULT_MAX_ROUNDS = 3
-
 /** Au-delà, une fusion marquée en cours est réputée interrompue par un redémarrage. */
 const STALE_MERGE_MS = 5 * 60_000
 
 /** Un verdict tient dans un message entre sessions, comme `MAX_SESSION_MESSAGE_CHARS`. */
 const MAX_REVIEW_SUMMARY_CHARS = 4000
-
-/** Les réponses proposées au plafond, relues par `submit` quand la revue reprend. */
-export const ESCALATION_OPTIONS = {
-  accept: 'Accepter en l’état',
-  again: 'Un tour de plus',
-  takeOver: 'Je reprends la main',
-} as const
 
 /** Ce que la revue demande au daemon : la configuration qu'aurait une session lancée. */
 export type ReviewerConfig = (agent: AgentKind, project: ProjectRow, userId: string) => Promise<AgentConfig>
@@ -59,11 +47,14 @@ export type ReviewerConfig = (agent: AgentKind, project: ProjectRow, userId: str
  *    `changes` repart à l'auteur en message ; `approve` range la carte « à vérifier ».
  * 3. L'auteur corrige, pousse et resignale : la même session de revue est réveillée,
  *    pour garder ce qu'elle a déjà lu. Un commit déjà relu ne relance rien.
- * 4. Au-delà de `max_rounds`, une décision part vers le propriétaire du projet, au nom
- *    de la revue, et c'est sa réponse qui dit si la boucle reprend.
  *
- * **Personne ne fusionne ici.** Le mode auto refuse `gh pr merge` aux sessions, et la
- * fusion d'une carte dans la branche de sa parente sera faite par le serveur (lot 2).
+ * Le serveur ne garde que l'état que lit le pilotage (`reviewing`, `to_merge`, `merged`,
+ * bloqué), la fusion et le lancement de la relectrice. Le reste est une consigne : faut-il
+ * une revue, combien de tours avant de demander à l'utilisateur, qui fusionne une PR qui
+ * ne vise pas la branche d'une carte mère, où poser le verdict.
+ *
+ * **Aucune session ne fusionne.** Le mode auto refuse `gh pr merge` aux sessions, et la
+ * fusion d'une sous-carte dans la branche de sa carte mère est faite par le serveur.
  *
  * Les textes rendus sont rédigés pour le modèle, comme le reste des outils.
  */
@@ -73,8 +64,6 @@ export class Reviews {
     private readonly sessions: SessionManager,
     private readonly forge: Forge,
     private readonly reviewerConfig: ReviewerConfig,
-    /** Sans elles, le plafond n'est signalé que par une note sur la carte. */
-    private readonly decisions?: Decisions,
     /** Un jeton GitHub enregistré pour ce compte, passé à la forge s'il existe. */
     private readonly token?: (userId: string) => string | undefined,
   ) {}
@@ -158,7 +147,6 @@ export class Reviews {
           base: pr.base,
           headSha: pr.headSha,
           round: 1,
-          maxRounds: DEFAULT_MAX_ROUNDS,
           state: 'reviewing',
           createdAt: now,
           updatedAt: now,
@@ -172,9 +160,9 @@ export class Reviews {
         this.ctx.db.delete(cardReviews).where(eq(cardReviews.id, id)).run()
         throw err
       }
-      this.note(card.id, requester.id, `PR #${pr.number} ouverte (${pr.url}), \`${pr.head}\` → \`${pr.base}\` : revue lancée (tour 1 sur ${DEFAULT_MAX_ROUNDS}).`)
+      this.note(card.id, requester.id, `PR #${pr.number} ouverte (${pr.url}), \`${pr.head}\` → \`${pr.base}\` : revue lancée (tour 1).`)
       return [
-        `Revue lancée sur la PR #${pr.number} (\`${pr.head}\` → \`${pr.base}\`), tour 1 sur ${DEFAULT_MAX_ROUNDS} : session « ${reviewer.title} », id ${reviewer.id}.`,
+        `Revue lancée sur la PR #${pr.number} (\`${pr.head}\` → \`${pr.base}\`), tour 1 : session « ${reviewer.title} », id ${reviewer.id}.`,
         "Elle travaille dans ton arbre : n'y modifie rien tant qu'elle relit. Termine ton tour ; son verdict t'arrivera en message.",
         'Ne fusionne pas la PR toi-même.',
       ].join('\n')
@@ -182,11 +170,6 @@ export class Reviews {
 
     if (existing.authorConversationId !== requester.id) {
       throw new Refusal(`La PR #${pr.number} a été signalée par une autre session : c'est elle qui en suit la revue.`)
-    }
-    if (existing.state === 'escalated') {
-      throw new Refusal(
-        `La revue de la PR #${pr.number} a atteint son plafond de ${existing.maxRounds} tours, et l'utilisateur tranche. Attends sa réponse ; elle repassera par la revue.`,
-      )
     }
     if (existing.state === 'closed') {
       throw new Refusal(`La revue de la PR #${pr.number} est close : il n'y a plus rien à relire.`)
@@ -215,14 +198,14 @@ export class Reviews {
       .run()
     if (existing.reviewerConversationId) {
       this.send(project.id, requester, existing.reviewerConversationId, [
-        `Nouveau tour de revue sur la PR #${pr.number} : tour ${round} sur ${existing.maxRounds}.`,
+        `Nouveau tour de revue sur la PR #${pr.number} : tour ${round}.`,
         `La branche \`${pr.head}\` est maintenant à \`${pr.headSha}\` (relu au tour précédent : \`${existing.reviewedSha?.slice(0, 8) ?? '?'}\`).`,
         `Relis ce qui a changé depuis (\`git diff ${existing.reviewedSha ?? `origin/${pr.base}`}..HEAD\`), vérifie que tes demandes sont traitées, relance les vérifications, puis rends ton verdict avec submit_review.`,
       ].join('\n'))
     }
-    this.note(card.id, requester.id, `PR #${pr.number} : nouveau tour de revue (${round} sur ${existing.maxRounds}), à \`${pr.headSha.slice(0, 8)}\`.`)
+    this.note(card.id, requester.id, `PR #${pr.number} : nouveau tour de revue (tour ${round}), à \`${pr.headSha.slice(0, 8)}\`.`)
     return [
-      `Revue relancée sur la PR #${pr.number}, tour ${round} sur ${existing.maxRounds}.`,
+      `Revue relancée sur la PR #${pr.number}, tour ${round}.`,
       "Termine ton tour ; le verdict t'arrivera en message. N'écris rien dans l'arbre tant qu'elle relit.",
     ].join('\n')
   }
@@ -280,22 +263,7 @@ export class Reviews {
       )
     }
 
-    let maxRounds = review.maxRounds
-    if (review.state === 'escalated') {
-      const answer = this.escalationAnswer(review)
-      if (answer === null) {
-        throw new Refusal("L'utilisateur n'a pas encore tranché : attends sa réponse, elle t'arrivera en message.")
-      }
-      if (answer === ESCALATION_OPTIONS.takeOver) {
-        throw new Refusal("L'utilisateur reprend la main sur cette PR : il n'y a plus de verdict à rendre. Termine ton tour.")
-      }
-      if (verdict === 'changes') {
-        if (answer !== ESCALATION_OPTIONS.again) {
-          throw new Refusal(`L'utilisateur a répondu « ${answer} » : rends \`approve\`, ou laisse-le trancher.`)
-        }
-        maxRounds = review.maxRounds + 1
-      }
-    } else if (review.state !== 'reviewing') {
+    if (review.state !== 'reviewing') {
       throw new Refusal(
         `Aucun tour de revue n'est en cours sur la PR #${review.prNumber} (${review.state === 'changes' ? "l'auteur corrige" : review.state === 'approved' ? 'déjà au vert' : 'revue close'}). Termine ton tour : un nouveau commit te reviendra en message.`,
       )
@@ -328,52 +296,31 @@ export class Reviews {
         .set({ state: 'approved', reviewedSha: review.headSha, updatedAt: now })
         .where(eq(cardReviews.id, review.id))
         .run()
-      this.moveCardToReview(review.cardId, requester)
       this.note(review.cardId, requester.id, `Revue au vert, ${tag} au tour ${review.round}.\n\n${summary}`)
       if (author) {
         this.send(project.id, requester, author.id, [
           `Revue au vert : ${tag} acceptée au tour ${review.round}.`,
           summary,
-          "La carte passe « à vérifier ». Ne fusionne pas la PR toi-même : la fusion n'est pas le geste d'une session. Laisse une note sur la carte, puis termine ton tour.",
+          "Ne fusionne pas la PR toi-même : la fusion n'est pas le geste d'une session. Laisse une note sur la carte, range-la « à vérifier », puis termine ton tour.",
         ].join('\n\n'))
       }
-      return `Verdict enregistré : ${tag} au vert. La session auteure est prévenue et la carte passe « à vérifier ». Termine ton tour.`
-    }
-
-    if (review.round >= maxRounds) {
-      const escalated = this.escalate(review, requester, project, summary)
-      this.ctx.db
-        .update(cardReviews)
-        .set({ state: 'escalated', reviewedSha: review.headSha, decisionId: escalated, updatedAt: now })
-        .where(eq(cardReviews.id, review.id))
-        .run()
-      this.note(review.cardId, requester.id, `Revue : ${tag} a atteint le plafond de ${maxRounds} tours avec des corrections encore demandées. L'utilisateur tranche.\n\n${summary}`)
-      if (author) {
-        this.send(project.id, requester, author.id, [
-          `Revue : ${tag} a encore des corrections demandées après ${maxRounds} tours, le plafond. L'utilisateur tranche ; ne corrige pas tant qu'il n'a pas répondu.`,
-          summary,
-          'Termine ton tour : la suite te reviendra en message.',
-        ].join('\n\n'))
-      }
-      return escalated
-        ? `Plafond de ${maxRounds} tours atteint : une décision est déposée en ton nom pour l'utilisateur (« Accepter en l’état », « Un tour de plus », « Je reprends la main »). Sa réponse t'arrivera en message : « Accepter » → submit_review avec \`approve\` ; « Un tour de plus » → submit_review avec \`changes\` et ce qui reste à corriger ; « Je reprends la main » → plus rien à faire. Termine ton tour.`
-        : `Plafond de ${maxRounds} tours atteint. Les décisions sont désactivées sur cette instance : une note sur la carte le dit à l'utilisateur, qui reprend la main. Termine ton tour.`
+      return `Verdict enregistré : ${tag} au vert. La session auteure est prévenue. Termine ton tour.`
     }
 
     this.ctx.db
       .update(cardReviews)
-      .set({ state: 'changes', reviewedSha: review.headSha, maxRounds, updatedAt: now })
+      .set({ state: 'changes', reviewedSha: review.headSha, updatedAt: now })
       .where(eq(cardReviews.id, review.id))
       .run()
-    this.note(review.cardId, requester.id, `Revue : corrections demandées sur ${tag} (tour ${review.round} sur ${maxRounds}).\n\n${summary}`)
+    this.note(review.cardId, requester.id, `Revue : corrections demandées sur ${tag} (tour ${review.round}).\n\n${summary}`)
     if (author) {
       this.send(project.id, requester, author.id, [
-        `Revue : corrections demandées sur ${tag} (tour ${review.round} sur ${maxRounds}).`,
+        `Revue : corrections demandées sur ${tag} (tour ${review.round}).`,
         summary,
         `Corrige, commite et pousse, puis rappelle request_review avec la même PR : la revue repartira sur ton nouveau commit. Si tu n'es pas d'accord avec une demande, dis-le à la revue avec send_session_message (to="${requester.id}") plutôt que de l'ignorer.`,
       ].join('\n\n'))
     }
-    return `Verdict enregistré : corrections demandées sur ${tag}, tour ${review.round} sur ${maxRounds}. La session auteure les reçoit en message ; son prochain commit te reviendra. Termine ton tour.`
+    return `Verdict enregistré : corrections demandées sur ${tag}, tour ${review.round}. La session auteure les reçoit en message ; son prochain commit te reviendra. Termine ton tour.`
   }
 
   // --- la fusion dans la branche de la parente --------------------------------------
@@ -388,6 +335,7 @@ export class Reviews {
    * dont le worktree porte encore la session.
    */
   async mergeReady(): Promise<void> {
+    await this.reconcileMerged()
     // Un `merging` resté en plan par un redémarrage repasse en file : relire la PR dira
     // s'il avait abouti.
     this.ctx.db
@@ -446,6 +394,16 @@ export class Reviews {
       return
     }
 
+    this.markMerged(review)
+    this.note(review.cardId, sender.id, `${tag} fusionnée en squash dans \`${review.base}\`, la branche de la carte parente : carte terminée. La branche \`${review.branch}\` et son worktree restent en place.`)
+    this.send(project.id, sender, author.id, [
+      `${tag} est fusionnée dans \`${review.base}\`, et la carte est terminée.`,
+      "Ta branche et ton worktree restent en place jusqu'à la clôture de la carte : n'y pousse plus rien pour elle. Si le résultat est vérifié, propose de la clore avec `update_cards` et `close: true` ; sinon vérifie-le d'abord. Puis termine ton tour.",
+    ].join('\n\n'))
+  }
+
+  /** La revue passe à `merged`, et la carte à « terminé » si une personne ne l'a pas déjà rangée. */
+  private markMerged(review: CardReviewRow): void {
     const now = Date.now()
     this.ctx.db.update(cardReviews).set({ state: 'merged', updatedAt: now }).where(eq(cardReviews.id, review.id)).run()
     writeTransaction(this.ctx.db, (tx) => {
@@ -454,11 +412,34 @@ export class Reviews {
       tx.update(cards).set({ column: 'done', updatedAt: now }).where(eq(cards.id, review.cardId)).run()
       recordCardMove(tx, { cardId: review.cardId, from: card.column, to: 'done', userId: null, at: now })
     })
-    this.note(review.cardId, sender.id, `${tag} fusionnée en squash dans \`${review.base}\`, la branche de la carte parente : carte terminée. La branche \`${review.branch}\` et son worktree restent en place.`)
-    this.send(project.id, sender, author.id, [
-      `${tag} est fusionnée dans \`${review.base}\`, et la carte est terminée.`,
-      "Ta branche et ton worktree restent en place jusqu'à la clôture de la carte : n'y pousse plus rien pour elle. Si le résultat est vérifié, propose de la clore avec `update_cards` et `close: true` ; sinon vérifie-le d'abord. Puis termine ton tour.",
-    ].join('\n\n'))
+  }
+
+  /**
+   * Une PR de sous-carte fusionnée à la main (sur GitHub, par l'utilisateur) pendant que sa
+   * revue est `reviewing`, `changes` ou `approved` : aucun webhook ne le dit, on relit la PR
+   * à chaque balayage. Sans cela la revue resterait ouverte et le pilotage attendrait.
+   */
+  private async reconcileMerged(): Promise<void> {
+    const open = this.ctx.db
+      .select({ review: cardReviews, userId: conversations.userId })
+      .from(cardReviews)
+      .innerJoin(conversations, eq(conversations.id, cardReviews.authorConversationId))
+      .where(inArray(cardReviews.state, ['reviewing', 'changes', 'approved']))
+      .all()
+    for (const { review, userId } of open) {
+      if (!this.mergesIntoParent(review)) continue
+      const project = this.ctx.db.select().from(projects).where(eq(projects.id, review.projectId)).get()
+      if (!project) continue
+      try {
+        const pr = await this.forge.readPullRequest(project.workspacePath, String(review.prNumber), this.token?.(userId))
+        if (pr.state !== 'MERGED') continue
+      } catch {
+        // La forge ne répond pas : au prochain balayage.
+        continue
+      }
+      this.markMerged(review)
+      this.note(review.cardId, review.authorConversationId, `PR #${review.prNumber} fusionnée dans \`${review.base}\` hors de Solera : revue close, carte terminée.`)
+    }
   }
 
   /** La PR vise-t-elle la branche de la parente de sa carte ? Alors le vert fusionne. */
@@ -533,46 +514,6 @@ export class Reviews {
     return row
   }
 
-  /** La décision du plafond, déposée au nom de la revue ; son id, ou null sans décisions. */
-  private escalate(review: CardReviewRow, reviewer: ConversationRow, project: ProjectRow, summary: string): string | null {
-    if (!this.decisions || !this.ctx.config.mcp.decisions) return null
-    return this.decisions.file(reviewer, project, {
-      question: `PR #${review.prNumber} : ${review.maxRounds} tours de revue, et des corrections restent demandées. Que faire ?`,
-      context: [`[PR #${review.prNumber}](${review.prUrl}), \`${review.branch}\` → \`${review.base}\`.`, '', '**Dernier verdict de la revue :**', '', summary].join('\n'),
-      options: [ESCALATION_OPTIONS.accept, ESCALATION_OPTIONS.again, ESCALATION_OPTIONS.takeOver],
-    })
-  }
-
-  /** L'option retenue au plafond, ou null tant que personne n'a tranché. */
-  private escalationAnswer(review: CardReviewRow): string | null {
-    if (!review.decisionId) return null
-    const row = this.ctx.db
-      .select({ answer: agentRequests.answer })
-      .from(agentRequests)
-      .where(and(eq(agentRequests.id, review.decisionId), isNotNull(agentRequests.resolvedAt)))
-      .get()
-    if (!row?.answer) return null
-    const answer = JSON.parse(row.answer) as { option?: string; text?: string; by?: string }
-    if (answer.by === 'withdrawn' || answer.by === 'expired') return ESCALATION_OPTIONS.takeOver
-    // Une réponse libre se lit comme une consigne de plus : la revue peut conclure dans
-    // un sens ou dans l'autre, à sa lumière.
-    return answer.option ?? ESCALATION_OPTIONS.again
-  }
-
-  /** « À vérifier » au vert, depuis « en cours » seulement : un autre rang est un choix. */
-  private moveCardToReview(cardId: string, reviewer: ConversationRow): void {
-    const now = Date.now()
-    writeTransaction(this.ctx.db, (tx) => {
-      const moved = tx
-        .update(cards)
-        .set({ column: 'review', updatedAt: now })
-        .where(and(eq(cards.id, cardId), eq(cards.column, 'in_progress')))
-        .run()
-      if (moved.changes === 0) return
-      recordCardMove(tx, { cardId, from: 'in_progress', to: 'review', userId: null, conversationId: reviewer.id, at: now })
-    })
-  }
-
   private send(projectId: string, from: ConversationRow, to: string, body: string): void {
     postSessionMessage(this.ctx.db, { projectId, from: from.id, to, body })
   }
@@ -600,7 +541,7 @@ function reviewerMission(review: CardReviewRow, card: { number: number; title: s
     `5. Si tu le peux, pose tes remarques sur la PR (\`gh pr review ${review.prNumber} --comment\`). N'approuve pas et ne fusionne pas sur GitHub.`,
     `6. Rends ton verdict avec \`submit_review\` : \`approve\` s'il ne reste rien de bloquant, \`changes\` sinon, avec un résumé que l'auteure peut suivre sans te relire (quoi corriger, où, pourquoi). Un détail de style ne justifie pas un tour de plus.`,
     '',
-    `Puis termine ton tour. Si l'auteure corrige, son nouveau commit te reviendra en message pour le tour suivant. Plafond : ${review.maxRounds} tours, au-delà l'utilisateur tranche.`,
+    `Puis termine ton tour. Si l'auteure corrige, son nouveau commit te reviendra en message pour le tour suivant. Le nombre de tours avant de demander à l'utilisateur est dans les consignes du projet.`,
   ].join('\n')
 }
 

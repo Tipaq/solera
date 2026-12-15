@@ -26,10 +26,11 @@ import { DEFAULT_CLAUDE_CONFIG } from '@solera/protocol'
 import type { McpSessionScope } from '../src/agents/mcp-builtin.js'
 import { McpSessionTokens } from '../src/agents/mcp-session-tokens.js'
 import type { AgentRegistry } from '../src/agents/registry.js'
-import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
+import { CARD_TOOLS, createCardTool, proposeCardsTool } from '../src/cards/mcp-tools.js'
 import type { Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
+import { listed } from '../src/mcp/tools.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import { mcpApp, mcpClient, sessionScope, type ListedTool } from './session-mcp-support.js'
@@ -66,6 +67,8 @@ const legacy = JSON.parse(
 ) as Legacy
 
 const NAMES = new Set(CARD_TOOLS.map((tool) => tool.name))
+/** Les outils de cartes que `tools/list` annonce : `write_cards` seul, les anciens restent appelables (#769). */
+const OFFERED = new Set(['write_cards'])
 /** Les seules lignes d'`agent_requests` qui survivent à l'appel : celles qui attendent un clic. */
 const AWAITS_CLICK = ['request_card_change', 'propose_cards']
 
@@ -134,9 +137,14 @@ async function harness(t: TestContext) {
 
 /** Les outils de cartes fondus par #366, et celui qui les reprend. */
 const MERGED_INTO: Record<string, string> = {
-  move_card: 'update_cards',
-  append_card_description: 'update_cards',
-  request_card_change: 'update_cards',
+  move_card: 'write_cards',
+  append_card_description: 'write_cards',
+  request_card_change: 'write_cards',
+  update_cards: 'write_cards',
+  create_card: 'write_cards',
+  link_card: 'write_cards',
+  relate_cards: 'write_cards',
+  propose_cards: 'write_cards',
 }
 
 /** Les gestes retirés avec les cases (#450), sautés au rejeu. */
@@ -232,29 +240,53 @@ const scopes: Record<string, McpSessionScope> = {
 
 test('outils de cartes portés : le même catalogue que l ancien serveur, portée par portée', async (t) => {
   const h = await harness(t)
-  const cardTools = (tools: ListedTool[]) => tools.filter((tool) => NAMES.has(tool.name)).sort((a, b) => a.name.localeCompare(b.name))
+  const cardTools = (tools: ListedTool[]) => tools.filter((tool) => OFFERED.has(tool.name)).sort((a, b) => a.name.localeCompare(b.name))
   // Les mêmes portées, les outils fondus remplacés par celui qui les reprend.
   for (const [scope, names] of Object.entries(legacy.offered)) {
     const expected = [...new Set(names.filter((name) => !RETIRED.has(name)).map((name) => MERGED_INTO[name] ?? name))].sort()
     assert.deepEqual(cardTools(await h.served(scopes[scope]!).tools()).map((tool) => tool.name), expected, scope)
   }
-  // `update_cards` s'offre sans la famille cardFiling : c'est la demande qui la requiert.
-  assert.ok((await h.served(scopes.plain!).tools()).some((tool) => tool.name === 'update_cards'))
+  // `write_cards` s'offre sans la famille cardFiling : c'est la demande qui la requiert.
+  assert.ok((await h.served(scopes.plain!).tools()).some((tool) => tool.name === 'write_cards'))
+  // Les anciens outils ne sont plus annoncés, mais restent appelables (#769).
+  const names = (await h.served(scopes.author!).tools()).map((tool) => tool.name)
+  for (const name of ['update_cards', 'create_card', 'link_card', 'relate_cards', 'propose_cards']) assert.ok(!names.includes(name), name)
   // `propose_cards` : les mêmes cartes, sans sous-tâches (#450) ; la parente neuve n'est plus un jalon (#453).
-  const served = cardTools(await h.served(scopes.author!).tools())
   const legacyPropose = legacy.tools.find((tool) => tool.name === 'propose_cards')!
-  const propose = served.find((tool) => tool.name === 'propose_cards')!
+  const propose = listed(proposeCardsTool)
   const properties = (tool: ListedTool) => Object.keys(tool.inputSchema.properties).sort()
   assert.deepEqual(properties(propose), properties(legacyPropose).map((name) => (name === 'milestone' ? 'new_parent' : name)).sort())
   const cardFields = (tool: ListedTool) => Object.keys((tool.inputSchema.properties.cards as { items: { properties: object } }).items.properties).sort()
   assert.deepEqual(cardFields(propose), cardFields(legacyPropose).filter((name) => name !== 'subtasks'))
   assert.doesNotMatch(JSON.stringify(propose), /jalon|milestone/)
+  const served = cardTools(await h.served(scopes.author!).tools())
   for (const tool of served) {
     assert.doesNotMatch(tool.description, /\b(move_card|edit_subtasks|append_card_description|request_card_change|promote_subtask|from_subtask)\b/, tool.name)
     assert.doesNotMatch(JSON.stringify(tool.inputSchema), /subtask/, tool.name)
   }
-  const create = served.find((tool) => tool.name === 'create_card')!
+  const create = listed(createCardTool)
   assert.deepEqual(create.inputSchema.required ?? [], ['title'])
+})
+
+test('write_cards : une liste typée, une ligne de réponse par changement, les droits du code', async (t) => {
+  const h = await harness(t)
+  const author = h.served(scopes.author!)
+  const result = await author.call('write_cards', {
+    changes: [
+      { type: 'create', title: 'Dette repérée', description: 'Un bug croisé.' },
+      { type: 'note', body: 'Essayé X.' },
+      { type: 'update', column: 'done', reason: 'Fini.' },
+    ],
+  })
+  assert.match(result.text, /^1\. create : /m)
+  assert.match(result.text, /^2\. note : /m)
+  assert.match(result.text, /^3\. update : /m)
+  // Une ligne refusée arrête la suite, et le dit.
+  const refused = await author.call('write_cards', { changes: [{ type: 'note', body: ' ' }, { type: 'create', title: 'Jamais' }] })
+  assert.equal(refused.isError, true)
+  assert.match(refused.text, /pas été appliqués/)
+  // Un type inconnu est refusé par le schéma.
+  assert.equal((await author.call('write_cards', { changes: [{ type: 'nope' }] })).isError, true)
 })
 
 test('outils de cartes portés : les mêmes réponses et les mêmes écritures que par agent_requests', async (t) => {

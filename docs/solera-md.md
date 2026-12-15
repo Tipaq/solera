@@ -104,7 +104,7 @@ partagé par tous les CLI et par tous les worktrees du projet.
 - **Codex** n'a pas d'équivalent (sa fonction `memories` extrait des souvenirs des fils
   passés, en arrière-plan). Il reçoit l'index et le chemin du dossier dans ses
   instructions développeur, lit les notes par `cat`, et écrit par les outils MCP
-  `read_memory` et `write_memory` (`delete: true` pour retirer), son bac à sable ne pouvant écrire hors
+  `write_memory` (`delete: true` pour retirer), son bac à sable ne pouvant écrire hors
   du workspace. `write_memory` ajoute seul la ligne d'index d'une note nouvelle.
 - **OpenCode** est traité comme Codex : l'index et le chemin du dossier arrivent avec
   chaque message, dans son prompt système, et il écrit par les mêmes outils MCP.

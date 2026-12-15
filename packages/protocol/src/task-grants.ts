@@ -59,7 +59,6 @@ const READ_ONLY_SOLERA_MCP = new Set([
   'list_projects',
   'list_models',
   'read_instructions',
-  'read_memory',
   'list_components',
   'read_component',
 ])

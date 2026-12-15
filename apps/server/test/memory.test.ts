@@ -102,11 +102,10 @@ test('interface : lire, écrire, supprimer une note avec sa ligne d’index', as
   assert.equal(kept.files[0]!.content, '- [Autre](autre.md)\n')
 })
 
-test('outils MCP : Codex lit, écrit et retire des notes, l’index suit', async (t) => {
+test('outils MCP : Codex écrit et retire des notes, l’index suit', async (t) => {
   const { memoryDir, mcp, memory } = await harness(t)
   await memory()
 
-  assert.match((await mcp('read_memory')).text, /Mémoire vide/)
   assert.equal((await mcp('write_memory', { file: '../evil.md', content: 'x' })).isError, true)
 
   const written = await mcp('write_memory', { file: 'port-du-serveur.md', content: NOTE })
@@ -119,8 +118,7 @@ test('outils MCP : Codex lit, écrit et retire des notes, l’index suit', async
   // Réécrire une note déjà indexée ne double pas sa ligne.
   await mcp('write_memory', { file: 'port-du-serveur.md', content: NOTE.replace('4242.', '4243.') })
   assert.equal((await readFile(join(memoryDir, 'MEMORY.md'), 'utf8')).split('\n').filter(Boolean).length, 1)
-  assert.match((await mcp('read_memory', { file: 'port-du-serveur.md' })).text, /4243/)
-  assert.match((await mcp('read_memory')).text, /Notes : port-du-serveur\.md/)
+  assert.match(await readFile(join(memoryDir, 'port-du-serveur.md'), 'utf8'), /4243/)
 
   assert.equal((await mcp('write_memory', { file: 'port-du-serveur.md', delete: true })).isError, undefined)
   assert.equal((await mcp('write_memory', { file: 'port-du-serveur.md', delete: true })).isError, true)

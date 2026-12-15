@@ -611,12 +611,11 @@ export const cardReviews = sqliteTable(
     /** Le commit du dernier verdict : un `request_review` sur le même ne relance rien. */
     reviewedSha: text('reviewed_sha'),
     round: integer('round').notNull().default(1),
-    /** Trois par défaut ; une personne qui accorde un tour de plus le relève d'un. */
+    /** Plus lu : le nombre de tours avant de demander à une personne est une consigne. */
     maxRounds: integer('max_rounds').notNull().default(3),
     /**
      * `reviewing` : la revue tourne ; `changes` : l'auteur corrige ; `approved` : au
-     * vert ; `escalated` : le plafond est atteint et une personne tranche
-     * (`decision_id`) ; `closed` : la PR ne se relit plus.
+     * vert ; `closed` : la PR ne se relit plus.
      *
      * Pour une carte enfant dont la PR vise la branche de sa parente, le vert devient
      * `to_merge` : le serveur fusionne dès que la session auteure est au repos
@@ -624,7 +623,7 @@ export const cardReviews = sqliteTable(
      * en note sur la carte.
      */
     state: text('state', {
-      enum: ['reviewing', 'changes', 'approved', 'escalated', 'closed', 'to_merge', 'merging', 'merged', 'merge_failed'],
+      enum: ['reviewing', 'changes', 'approved', 'closed', 'to_merge', 'merging', 'merged', 'merge_failed'],
     })
       .notNull()
       .default('reviewing'),

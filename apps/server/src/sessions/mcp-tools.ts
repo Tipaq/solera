@@ -3,7 +3,7 @@ import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
 import { loadTaskForToken } from '../http/v1/access.js'
 import { globalVariant } from '../mcp/global.js'
 import { originOf, performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectSession, toolText, type McpToolContext } from '../mcp/tools.js'
+import { defineTool, listedAs, projectSession, SESSION_ID_DESCRIPTION, toolText, type McpToolContext } from '../mcp/tools.js'
 import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
 
 /**
@@ -105,8 +105,6 @@ export const renameSessionTool = defineTool({
 })
 
 // --- Mode global : les gestes d'un compte sur une de ses sessions ---------------------
-
-const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.'
 
 /**
  * La session visée, si elle est au compte et que le jeton l'atteint : sinon le refus, dans

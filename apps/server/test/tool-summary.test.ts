@@ -219,7 +219,6 @@ test('outils : l’entrée définitive d’une commande, d’un MCP, d’un outi
 test('outils : l’origine MCP se lit dans toutes les écritures des adaptateurs, sans classer un outil natif parmi les MCP', async () => {
   const { toolOrigin, toolLabel, toolIntent, toolPreview } = await import('../../web/src/lib/tool-presentation.js')
   for (const item of [
-    tool('mcp__solera__read_memory', { file: 'project.md' }),
     tool('solera/read_memory', { file: 'project.md' }),
     tool(...Object.values(opencodeTool('solera_read_memory', { file: 'project.md' }, ['solera'])) as [string, unknown]),
     tool(...Object.values(grokTool('use_tool', { tool_name: 'solera__read_memory', tool_input: { file: 'project.md' } })) as [string, unknown]),
