@@ -24,7 +24,7 @@ import type { ContainerNeed, Devcontainers } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import { ALL_ENGINE_MODULES, confinementRefusal, currentOs, type Engine, type EngineId, type PlatformFacts, type Refusal, type ResolverOs } from './engines.js'
 import { hostEnvironment } from './host.js'
-import { THREADS_POD_PROJECT, type PodEnvironments } from './kubernetes/pods.js'
+import { sealedSettingsRefusal, THREADS_POD_PROJECT, type PodEnvironments } from './kubernetes/pods.js'
 import type { ContainerProject, ProjectContainers } from './project-containers.js'
 import { EnvironmentUnavailableError, type EnvironmentProvider } from './provider.js'
 import type { StartupLog } from './startup-log.js'
@@ -357,6 +357,7 @@ export class Environments {
   private sealedPodNetwork(scope: ConfinementScope) {
     const environment: ExecutionEnvironment = { toolchain: 'devcontainer', profile: 'sealed' }
     const settings = this.pods?.settings?.sealed
+    if (this.pods?.settings && !settings) throw unavailable(environment, sealedSettingsRefusal(this.pods.settings))
     if (!scope.network || !this.sealedCa || !settings) {
       throw new EnvironmentUnavailableError(environment, 'This server cannot give a sealed session its proxy.', { code: 'sealed_unavailable' })
     }

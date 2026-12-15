@@ -4105,6 +4105,8 @@ export const en = {
   'error.sealed_network_admin_only': "Only an administrator can choose what a sealed session reaches.",
   'error.sealed_prepare_failed': "The preparation command of this project failed (exit {code}): {command}",
   'error.sealed_unavailable': "This server cannot give a sealed session its proxy.",
+  'error.sealed_settings_missing': "This cluster does not set what a sealed pod needs: {missing}. The Helm chart of this version of Solera sets them: update the chart, or add these variables to the deployment.",
+  'error.sealed_credential_changed': "The account token of this sealed session changed after it was sealed, and its proxy only reaches the gateway of the first one: start a new session.",
   'error.sealed_not_enforced': "The sealed pod still reaches the network directly: this cluster does not apply the NetworkPolicy of sealed pods (a CNI without NetworkPolicy, or a chart older than this server).",
   'error.sealed_unverifiable': "The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed pod lost its direct network.",
   'error.sealed_platform': "A sealed session runs on Linux and WSL for now: macOS has no relay yet from its sandbox to the proxy of the session.",

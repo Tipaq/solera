@@ -948,3 +948,14 @@ test('le vault monté se lit dans les montages du pod, au chemin attendu seuleme
   assert.equal(mountedVault(pod, '/w/autres'), null)
   assert.equal(mountedVault(pod, null), null)
 })
+
+test("sceller un pod sans les réglages sealed du chart : le refus nomme ce qui manque, pas un CNI accusé à tort (#746, #753)", async () => {
+  const api = { request: async () => null } as unknown as KubeApi
+  const pods = new PodEnvironments(api, { ...POD_SETTINGS, sealed: null, sealedMissing: ['SOLERA_RUNNER_PORT'] }, { data: tmpdir() } as Paths, () => [])
+  const launcher = (pods as unknown as { ephemeralLauncher: { seal(podName: string, port: number): Promise<void> } }).ephemeralLauncher
+  await assert.rejects(
+    launcher.seal('solera-confined-x', 7600),
+    (err: unknown) =>
+      err instanceof ContainerRefusal && err.code === 'sealed_settings_missing' && err.params.missing === 'SOLERA_RUNNER_PORT',
+  )
+})

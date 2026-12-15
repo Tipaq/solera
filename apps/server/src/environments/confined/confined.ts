@@ -332,6 +332,17 @@ export class ConfinedEnvironment implements EnvironmentProvider {
       // Après la préparation : tout passe par le proxy de la session, plus par celui de l'hôte.
       ...state?.env,
     })
+    // Un jeton changé depuis le scellement (un autre compte) aurait sa passerelle sur un
+    // port que la liste figée du proxy ne tient pas, et fermerait celle du premier : le
+    // lancement est refusé avant d'y toucher (#746).
+    const changed = state ? this.masked.changed(env) : null
+    if (changed) {
+      throw new EnvironmentUnavailableError(
+        this.environment,
+        `The ${changed.variable} of this sealed session changed after it was sealed, and its proxy only reaches the gateway of the first one: start a new session.`,
+        { code: 'sealed_credential_changed' },
+      )
+    }
     // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
     let maskedArgs: string[]
     try {
