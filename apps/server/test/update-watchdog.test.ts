@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readlink, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   localHealthUrl,
   readRollback,
+  rollbackFile,
   watchdogCommand,
   watchUpdate,
   type WatchdogDeps,
@@ -82,12 +83,13 @@ test('l\'ancienne version qui répond encore au délai ne vaut pas la nouvelle',
   }
 })
 
-test('sous Linux, le chien de garde prend son propre scope pour survivre au restart', () => {
+test('sous une unité systemd, le chien de garde prend son propre scope pour survivre au restart', () => {
   const p = plan('/i')
-  const linux = watchdogCommand('/n/node', '/r/cli/update-watchdog.js', p, 'linux')
+  const linux = watchdogCommand('/n/node', '/r/cli/update-watchdog.js', p, true)
   assert.deepEqual(linux.slice(0, 3), ['systemd-run', '--user', '--scope'])
   assert.deepEqual(linux.slice(-3), ['/n/node', '/r/cli/update-watchdog.js', JSON.stringify(p)])
-  assert.equal(watchdogCommand('/n/node', '/e', p, 'darwin')[0], '/n/node')
+  // Hors d'une unité (conteneur, WSL sans systemd, launchd), `systemd-run --user` échouerait.
+  assert.equal(watchdogCommand('/n/node', '/e', p, false)[0], '/n/node')
 })
 
 test('la santé se sonde en local, quelle que soit l\'adresse d\'écoute', () => {
@@ -111,6 +113,30 @@ test('le serveur revenu d\'un retour arrière annonce l\'échec à l\'interface'
     assert.equal(status.phase, 'failed')
     assert.equal(status.targetVersion, '0.30.0')
     assert.match(status.error ?? '', /Retour automatique à v0\.29\.0/)
+    // Un redémarrage de plus ne l'efface pas : il attend la prochaine tentative.
+    assert.equal(new UpdateExecutor({} as never, logger as never, () => '').getStatus().phase, 'failed')
+    assert.ok(readRollback(dir))
+  } finally {
+    for (const [key, value] of [['SOLERA_INSTALL_DIR', saved.install], ['SOLERA_UPDATE_CHANNEL', saved.channel]] as const) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('un récit dont la version a fini par arriver est effacé', async () => {
+  const dir = await layout()
+  const saved = { install: process.env.SOLERA_INSTALL_DIR, channel: process.env.SOLERA_UPDATE_CHANNEL }
+  try {
+    const { CURRENT_VERSION } = await import('../src/update/version.js')
+    await writeFile(rollbackFile(dir), JSON.stringify({ target: CURRENT_VERSION, previous: 'releases/v0.0.1', reason: 'x', at: '' }))
+    process.env.SOLERA_INSTALL_DIR = dir
+    delete process.env.SOLERA_UPDATE_CHANNEL
+    const { UpdateExecutor } = await import('../src/update/executor.js')
+    const logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
+    assert.equal(new UpdateExecutor({} as never, logger as never, () => '').getStatus().phase, 'idle')
+    assert.equal(readRollback(dir), null)
   } finally {
     for (const [key, value] of [['SOLERA_INSTALL_DIR', saved.install], ['SOLERA_UPDATE_CHANNEL', saved.channel]] as const) {
       if (value === undefined) delete process.env[key]

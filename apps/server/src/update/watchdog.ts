@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { underUserUnit } from '../platform/systemd-unit.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -92,8 +93,8 @@ export function readRollback(installDir: string): RollbackRecord | null {
   }
 }
 
-export async function clearRollback(installDir: string): Promise<void> {
-  await rm(rollbackFile(installDir), { force: true })
+export function clearRollback(installDir: string): void {
+  rmSync(rollbackFile(installDir), { force: true })
 }
 
 export async function probeHealth(url: string): Promise<string | null> {
@@ -123,14 +124,14 @@ export async function restartService(): Promise<void> {
 }
 
 /**
- * La commande qui lance le chien de garde. Sous systemd, son propre scope : un
- * `systemctl restart` tue tout le groupe de contrôle du service, et le chien de garde
- * avec lui (ADR 0006, même raison que l'hôte de runner). Sous launchd, sa propre session
- * suffit.
+ * La commande qui lance le chien de garde. Sous une unité systemd utilisateur, son propre
+ * scope : un `systemctl restart` tue tout le groupe de contrôle du service, et le chien de
+ * garde avec lui (ADR 0006, même détection que l'hôte de runner). Ailleurs, et sous
+ * launchd, sa propre session suffit.
  */
-export function watchdogCommand(node: string, entry: string, plan: WatchdogPlan, platform = process.platform): string[] {
+export function watchdogCommand(node: string, entry: string, plan: WatchdogPlan, scoped = underUserUnit()): string[] {
   const argv = [node, entry, JSON.stringify(plan)]
-  if (platform !== 'linux') return argv
+  if (!scoped) return argv
   return ['systemd-run', '--user', '--scope', '--collect', '--quiet', '--description=Solera: update watchdog', '--', ...argv]
 }
 

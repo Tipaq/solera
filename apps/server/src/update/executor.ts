@@ -49,9 +49,12 @@ export class UpdateExecutor {
     private readonly healthUrl: () => string,
     private readonly watchdog: { timeoutMs: number; intervalMs: number } = { timeoutMs: 120_000, intervalMs: 2000 },
   ) {
-    // Revenu d'un retour arrière : l'interface qui suivait la mise à jour l'apprend ici.
+    // Revenu d'un retour arrière : À propos le montre jusqu'à la prochaine tentative. Une
+    // version qui a fini par arriver autrement (install.sh relancé) l'efface.
     const rollback = detectChannel() === 'installer' ? readRollback(installDir()) : null
-    if (rollback) {
+    if (rollback && compareVersions(CURRENT_VERSION, rollback.target) >= 0) {
+      clearRollback(installDir())
+    } else if (rollback) {
       const message = `${rollback.reason} Retour automatique à ${rollback.previous.replace(/^releases\//, '')}.`
       this.status = { phase: 'failed', targetVersion: rollback.target, startedAt: rollback.at, log: [message], error: message }
     }
@@ -85,7 +88,7 @@ export class UpdateExecutor {
       throw new UpdateError('asset_not_found', `No archive for this platform in release v${target}.`)
     }
 
-    void clearRollback(installDir()).catch(() => undefined)
+    clearRollback(installDir())
     this.status = {
       phase: 'downloading',
       targetVersion: target,
@@ -248,12 +251,14 @@ export class UpdateExecutor {
       const log = openSync(join(logDir, 'update-watchdog.log'), 'a')
       try {
         const child = spawn(command!, args, { detached: true, stdio: ['ignore', log, log], env: process.env })
-        child.on('error', (err) => this.logger.warn({ err }, 'chien de garde de la mise à jour non lancé'))
+        child.once('spawn', () => this.append('Chien de garde lancé : retour arrière si la nouvelle version ne répond pas.'))
+        child.once('error', (err) =>
+          this.append(`Avertissement : chien de garde non lancé (${err.message}), pas de retour arrière automatique.`),
+        )
         child.unref()
       } finally {
         closeSync(log)
       }
-      this.append('Chien de garde lancé : retour arrière si la nouvelle version ne répond pas.')
     } catch (err) {
       this.append(`Avertissement : chien de garde non lancé (${errorMessage(err)}), pas de retour arrière automatique.`)
     }
