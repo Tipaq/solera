@@ -9,13 +9,14 @@ import type { Endpoint } from './policy.js'
  */
 
 /**
- * L'environnement joint-il `$0:$1` en direct ? 0 : oui ; 1 : non (refusé, ou rien ne
- * répond) ; 2 : aucun outil pour le dire. Avec ce que l'image a : curl, wget, bash,
- * python3, node.
+ * L'environnement joint-il `$0:$1` en direct ? 0 : oui ; 1 : non (refusé, rien ne
+ * répond, ou un nom qui ne se résout pas : `$0` est une IP, mais un échec de DNS ne
+ * compte jamais pour une connexion) ; 2 : aucun outil pour le dire. Avec ce que l'image
+ * a : curl, wget, bash, python3, node.
  */
 export const DIRECT_PROBE = [
   'h=$0; p=$1',
-  'if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null --max-time 2 "http://$h:$p/"; c=$?; [ $c -eq 7 ] || [ $c -eq 28 ] && exit 1; exit 0; fi',
+  'if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null --max-time 2 "http://$h:$p/"; c=$?; [ $c -eq 6 ] || [ $c -eq 7 ] || [ $c -eq 28 ] && exit 1; exit 0; fi',
   'if command -v wget >/dev/null 2>&1; then wget -q -T 2 -t 1 -O /dev/null "http://$h:$p/"; [ $? -eq 4 ] && exit 1; exit 0; fi',
   'if command -v bash >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then timeout 2 bash -c "exec 3<>/dev/tcp/$h/$p" 2>/dev/null && exit 0; exit 1; fi',
   'if command -v python3 >/dev/null 2>&1; then python3 -c "import socket,sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 2)" "$h" "$p" 2>/dev/null && exit 0; exit 1; fi',

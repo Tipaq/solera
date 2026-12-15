@@ -1,3 +1,7 @@
+/** Le refus d'un dev container `sealed` sous Docker Desktop, au résolveur (macOS) comme au démarrage (WSL). */
+export const SEALED_DOCKER_DESKTOP =
+  "A sealed dev container needs Docker Engine: under Docker Desktop, Solera's server runs outside Docker's virtual machine and cannot serve the session's proxy on its internal network."
+
 /** Pourquoi un conteneur ne peut pas servir : l'interface le traduit par son code. */
 export class ContainerRefusal extends Error {
   constructor(

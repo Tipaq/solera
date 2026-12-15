@@ -59,15 +59,19 @@ export interface ContainerDescription {
   env: Record<string, string>
   networkMode: string
   networks: string[]
+  /** L'adresse IPv4 du conteneur sur chacun de ses réseaux. */
+  addresses: Record<string, string>
   privileged: boolean
+  /** Les capacités ajoutées (`--cap-add`), telles que Docker les écrit. */
+  capAdd: string[]
   mounts: Array<{ Type?: string; Source?: string; Destination?: string }>
   labels: Record<string, string>
 }
 
 interface InspectedContainer {
   Config?: { Image?: string; Env?: string[] | null; Labels?: Record<string, string> | null }
-  HostConfig?: { NetworkMode?: string; Privileged?: boolean }
-  NetworkSettings?: { Networks?: Record<string, unknown> | null }
+  HostConfig?: { NetworkMode?: string; Privileged?: boolean; CapAdd?: string[] | null }
+  NetworkSettings?: { Networks?: Record<string, { IPAddress?: string } | null> | null }
   Mounts?: Array<{ Type?: string; Source?: string; Destination?: string }> | null
 }
 
@@ -82,7 +86,13 @@ function containerDescriptionOf(inspected: InspectedContainer): ContainerDescrip
     env,
     networkMode: inspected.HostConfig?.NetworkMode ?? '',
     networks: Object.keys(inspected.NetworkSettings?.Networks ?? {}),
+    addresses: Object.fromEntries(
+      Object.entries(inspected.NetworkSettings?.Networks ?? {})
+        .map(([name, network]) => [name, network?.IPAddress ?? ''])
+        .filter(([, address]) => address),
+    ),
     privileged: inspected.HostConfig?.Privileged ?? false,
+    capAdd: inspected.HostConfig?.CapAdd ?? [],
     mounts: inspected.Mounts ?? [],
     labels: inspected.Config?.Labels ?? {},
   }
@@ -421,6 +431,20 @@ export class DevcontainerTools {
   /** Débranche un conteneur d'un réseau. */
   async disconnectNetwork(network: string, containerId: string): Promise<void> {
     await run(this.docker(), ['network', 'disconnect', '--force', network, containerId], { timeout: DOCKER_TIMEOUT_MS, windowsHide: true })
+  }
+
+  /** Les valeurs d'un label sur les réseaux qui le portent, avec leur id. */
+  async labelledNetworks(label: string, valueOf: string): Promise<Array<{ id: string; value: string }>> {
+    const { stdout } = await run(
+      this.docker(),
+      ['network', 'ls', '--filter', `label=${label}`, '--format', `{{.ID}}\t{{.Label "${valueOf}"}}`],
+      { timeout: DOCKER_TIMEOUT_MS, windowsHide: true },
+    ).catch(() => ({ stdout: '' }))
+    return stdout
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .filter(([id]) => id?.trim())
+      .map(([id = '', value = '']) => ({ id: id.trim(), value: value.trim() }))
   }
 
   /** Les valeurs d'un label sur les conteneurs qui le portent, avec leur id. */

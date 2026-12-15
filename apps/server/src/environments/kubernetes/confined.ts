@@ -5,6 +5,7 @@ import { releasePlaceholders } from '../confined/placeholders.js'
 import type { ConfinementPlan } from '../confined/plan.js'
 import type { Endpoint, SealedPolicy } from '../confined/sealed/policy.js'
 import { untilCutOff } from '../confined/sealed/cutoff.js'
+import { atEndpoint, installTrust } from '../confined/sealed/inside.js'
 import { clientEnv, startSealedProxyInRange, type SealedCa, type SealedProxy, type TrustFiles } from '../confined/sealed/proxy.js'
 import { AGENTS_MOUNT } from '../devcontainer/agents.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
@@ -128,9 +129,6 @@ export interface SealedPodNetwork {
   probe: Endpoint
 }
 
-/** Où un pod `sealed` lit la CA de sa session : son tmp, à lui seul. */
-const SEALED_TRUST_DIR = '/tmp/solera-sealed'
-
 /** Qui sait démarrer et supprimer un pod confiné : les pods d'environnement du serveur. */
 export interface EphemeralPodLauncher {
   start(spec: EphemeralPodSpec, onLog: StartupLog): Promise<PodEnvironment>
@@ -175,13 +173,7 @@ export class EphemeralPod implements EnvironmentProvider {
     // Scellé, la passerelle se joint comme le MCP : par le proxy, sur la boucle locale du
     // pod de Solera, au port des agents, et non par le nom de son Service.
     const sealed = spec.sealed
-    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => {
-      if (!sealed) return url
-      const parsed = new URL(url)
-      parsed.hostname = sealed.mcp.host
-      parsed.port = String(sealed.mcp.port)
-      return parsed.toString()
-    })
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => (sealed ? atEndpoint(url, sealed.mcp) : url))
     if (spec.sealed) this.seal = () => this.sealPod()
   }
 
@@ -221,10 +213,7 @@ export class EphemeralPod implements EnvironmentProvider {
     const inner = this.ready()
     const sealed = this.spec.sealed!
     const proxy = this.proxy!
-    await inner.exec({ command: '/bin/sh', args: ['-c', `mkdir -p ${SEALED_TRUST_DIR}`], timeoutMs: 30_000 })
-    const trust = { ca: `${SEALED_TRUST_DIR}/ca.crt`, bundle: `${SEALED_TRUST_DIR}/ca-bundle.crt` }
-    await inner.copyIn(sealed.trust.ca, trust.ca)
-    await inner.copyIn(sealed.trust.bundle, trust.bundle)
+    const trust = await installTrust(inner, sealed.trust)
     await this.launcher.seal(inner.podName, proxy.port)
     await this.untilSealed(inner, sealed.probe)
     inner.force(clientEnv(`http://${proxy.host}:${String(proxy.port)}`, trust))
@@ -278,11 +267,8 @@ export class EphemeralPod implements EnvironmentProvider {
   urlOfHost(url: string): string {
     const sealed = this.spec.sealed
     if (!sealed) return this.ready().urlOfHost(url)
-    const parsed = new URL(url)
-    if (!LOOPBACK_HOSTS.includes(parsed.hostname)) return url
-    parsed.hostname = sealed.mcp.host
-    parsed.port = String(sealed.mcp.port)
-    return parsed.toString().replace(/\/$/, '')
+    if (!LOOPBACK_HOSTS.includes(new URL(url).hostname)) return url
+    return atEndpoint(url, sealed.mcp).replace(/\/$/, '')
   }
 
   /** Le pod a-t-il fermé son réseau ? */

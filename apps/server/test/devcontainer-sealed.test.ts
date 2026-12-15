@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { untilCutOff } from '../src/environments/confined/sealed/cutoff.js'
+import { execFileSync } from 'node:child_process'
+import { connect, createServer, type AddressInfo } from 'node:net'
+import { DIRECT_PROBE, untilCutOff } from '../src/environments/confined/sealed/cutoff.js'
+import { startFilteredRelay } from '../src/environments/confined/sealed/relay.js'
+import { networkCapabilities } from '../src/environments/devcontainer/containers.js'
 import { sealedPolicy } from '../src/environments/confined/sealed/policy.js'
 import { sealedCa, writeTrustFiles } from '../src/environments/confined/sealed/proxy.js'
 import { EphemeralContainer, type EphemeralLauncher, type EphemeralSpec, type StartedEphemeral } from '../src/environments/devcontainer/ephemeral.js'
@@ -63,7 +67,7 @@ function fakeSealedContainer(probeCode: () => number) {
       runnerUrl: 'http://127.0.0.1:40000',
     },
     // La passerelle du réseau interne : la boucle locale, pour que le proxy du test y écoute.
-    sealed: { network: 'solera-x-sealed', gateway: '127.0.0.1', probe: { host: '172.17.0.1', port: 7517 } },
+    sealed: { network: 'solera-x-sealed', gateway: '127.0.0.1', address: '127.0.0.1', probe: { host: '172.17.0.1', port: 7517 } },
   }
   const launcher: EphemeralLauncher = {
     provider: () => inner as unknown as ReturnType<EphemeralLauncher['provider']>,
@@ -131,3 +135,62 @@ test('la passerelle IPv4 du réseau interne, d’après docker network inspect',
   assert.equal(internalGatewayOf('fd00::1 172.30.0.1 '), '172.30.0.1')
   assert.equal(internalGatewayOf(' \n'), null)
 })
+
+/** Ce que le relais rend à un client de la boucle locale : l'écho de l'amont, ou rien s'il le coupe. */
+async function throughRelay(allowed: string): Promise<string> {
+  const upstream = createServer((socket) => socket.pipe(socket))
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const relay = await startFilteredRelay({
+    listen: { host: '127.0.0.1' },
+    target: { host: '127.0.0.1', port: (upstream.address() as AddressInfo).port },
+    allowed,
+  })
+  try {
+    return await new Promise<string>((resolve) => {
+      const client = connect(relay.port, relay.host, () => client.write('ping'))
+      let received = ''
+      client.on('data', (chunk) => {
+        received += String(chunk)
+        client.end()
+      })
+      client.on('close', () => resolve(received))
+      client.on('error', () => undefined)
+    })
+  } finally {
+    await relay.close()
+    upstream.close()
+  }
+}
+
+test('le relais d’un conteneur scellé ne laisse entrer que son adresse : pas le proxy d’une autre session', async () => {
+  assert.equal(await throughRelay('127.0.0.1'), 'ping')
+  assert.equal(await throughRelay('172.30.0.2'), '')
+})
+
+test('un conteneur scellé ne garde ni NET_ADMIN ni toutes les capacités ; NET_RAW reste', () => {
+  assert.deepEqual(networkCapabilities(['NET_ADMIN', 'SYS_PTRACE']), ['the NET_ADMIN capability'])
+  assert.deepEqual(networkCapabilities(['CAP_NET_ADMIN']), ['the NET_ADMIN capability'])
+  assert.deepEqual(networkCapabilities(['all']), ['the ALL capability'])
+  assert.deepEqual(networkCapabilities(['NET_RAW']), [])
+})
+
+test('la sonde de coupure ne compte pas un nom qui ne se résout pas comme une connexion', { skip: !hasCurl() && 'curl absent' }, () => {
+  const code = (() => {
+    try {
+      execFileSync('/bin/sh', ['-c', DIRECT_PROBE, 'solera-sealed-probe.invalid', '80'], { stdio: 'ignore', timeout: 20_000 })
+      return 0
+    } catch (err) {
+      return (err as { status?: number }).status
+    }
+  })()
+  assert.equal(code, 1)
+})
+
+function hasCurl(): boolean {
+  try {
+    execFileSync('/bin/sh', ['-c', 'command -v curl'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}

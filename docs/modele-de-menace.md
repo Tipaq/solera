@@ -203,6 +203,14 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   lui reste que la passerelle de ce réseau, l'adresse de la machine, où le serveur sert
   son proxy et une écoute des seuls hôtes de runner. Solera vérifie qu'il joint son proxy
   et ne joint plus le serveur par son ancienne adresse avant de lancer l'agent.
+- **Un conteneur scellé ne joint pas le proxy d'une autre session.** Les écoutes de
+  chaque session sont des adresses de la machine, que Linux accepte quelle que soit
+  l'interface d'arrivée : chacune passe donc par un relais qui ne laisse entrer que
+  l'adresse de son conteneur sur son réseau interne, le pendant des NetworkPolicy des
+  pods. Un conteneur scellé qui demande NET_ADMIN ou toutes les capacités (une feature
+  de l'image) est refusé. NET_RAW, que Docker donne par défaut, reste : un agent root
+  peut forger ses paquets, mais une adresse usurpée ne reçoit pas les réponses, et le
+  réseau interne n'a pas de sortie.
 - **Un conteneur scellé joint encore les services de la machine qui écoutent sur toutes
   ses adresses** (`0.0.0.0`), par la passerelle de son réseau interne : Docker ne filtre
   pas ce qui va du conteneur vers l'hôte. Un proxy HTTP local ouvert sur toutes les

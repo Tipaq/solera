@@ -339,7 +339,7 @@ export class Environments {
         if (!projectId || !project || !scope) return null
         if (engine.guarantees.network === 'open') return this.containers!.ephemeral(project, scope, agent)
         if (this.pods) return this.pods.ephemeral(project, scope, agent, this.sealedPodNetwork(scope))
-        return this.devcontainers!.ephemeral(project, scope, agent, this.sealedContainerNetwork(scope))
+        return this.devcontainers!.sealedEphemeral(project, scope, this.sealedContainerNetwork(scope))
       }
     }
   }

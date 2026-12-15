@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import type { Server as HttpServer } from 'node:http'
-import type { AddressInfo, Server as NetServer } from 'node:net'
+import { lookup } from 'node:dns/promises'
+import { isIP, type AddressInfo, type Server as NetServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import {
@@ -21,7 +22,7 @@ import { AGENTS_MOUNT, ContainerAgents, type LinuxTarget } from './agents.js'
 import { alive } from '../confined/confined.js'
 import { CredentialRoutes } from '../confined/egress/routes.js'
 import { endpointOf } from '../confined/sealed/policy.js'
-import { SEALED_DOCKER_DESKTOP } from '../resolver.js'
+import { startFilteredRelay, type FilteredRelay } from '../confined/sealed/relay.js'
 import { enterStep, silentLog, type StartupLog } from '../startup-log.js'
 import { upSteps } from './up-steps.js'
 import type { ConfinementScope } from '../confined/plan.js'
@@ -43,7 +44,7 @@ import {
 import { binaryName, containerUrlOfHost, LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
 import { ContainerRunnerHosts, HostedDevcontainer } from './hosted.js'
 import { RunnerBundle } from './runner-bundle.js'
-import { ContainerRefusal } from './refusal.js'
+import { ContainerRefusal, SEALED_DOCKER_DESKTOP } from './refusal.js'
 import { ProjectStartups, type ContainerProject, type ProjectContainers } from '../project-containers.js'
 import { PortForwarder, portsConfigOf, type PortsConfig, type RelayLauncher } from './ports.js'
 import { ManagedDevcontainers } from './managed.js'
@@ -182,8 +183,8 @@ export class Devcontainers implements ProjectContainers {
    */
   private runnerListener: ((host: string) => Promise<NetServer>) | null = null
 
-  /** Les écoutes des hôtes de runner des conteneurs `sealed`, par label du conteneur. */
-  private readonly sealedListeners = new Map<string, NetServer>()
+  /** Les écoutes des hôtes de runner des conteneurs `sealed`, et leur relais, par label du conteneur. */
+  private readonly sealedListeners = new Map<string, { listener: NetServer; relay: FilteredRelay | null }>()
 
   useRunnerListener(open: (host: string) => Promise<NetServer>): void {
     this.runnerListener = open
@@ -422,7 +423,16 @@ export class Devcontainers implements ProjectContainers {
    * Le conteneur d'une session confinée (#145), à démarrer par son
    * `open` : sur l'image du conteneur du projet, que `prepare(…, true)` a démarré.
    */
-  ephemeral(project: ContainerProject, scope: ConfinementScope, _agent?: ContainerNeed['agent'], sealed?: SealedContainerNetwork): EphemeralContainer {
+  ephemeral(project: ContainerProject, scope: ConfinementScope): EphemeralContainer {
+    return this.sessionContainer(project, scope)
+  }
+
+  /** Le conteneur d'une session `sealed` (#740) : le même, sur un réseau interne à lui, et son proxy. */
+  sealedEphemeral(project: ContainerProject, scope: ConfinementScope, sealed: SealedContainerNetwork): EphemeralContainer {
+    return this.sessionContainer(project, scope, sealed)
+  }
+
+  private sessionContainer(project: ContainerProject, scope: ConfinementScope, sealed?: SealedContainerNetwork): EphemeralContainer {
     return new EphemeralContainer(
       this.ephemeralLauncher,
       {
@@ -437,15 +447,15 @@ export class Devcontainers implements ProjectContainers {
   }
 
   private readonly ephemeralLauncher: EphemeralLauncher = {
-    provider: (container) => this.containerProvider(container, this.ephemeralEnvironment(container)),
+    provider: (container, environment) => this.containerProvider(container, environment),
     start: (spec, onLog) => this.startEphemeral(spec, onLog),
     remove: (started) => this.removeEphemeral(started),
     seal: (started, proxyPort) => this.sealEphemeral(started, proxyPort),
   }
 
-  /** L'environnement d'un conteneur éphémère : scellé quand son hôte de runner passe par un réseau interne. */
-  private ephemeralEnvironment(container: RunningContainer): ExecutionEnvironment {
-    return container.runnerUrl ? { toolchain: 'devcontainer', profile: 'sealed' } : DEVCONTAINER_WORKSPACE_ENVIRONMENT
+  /** L'environnement du conteneur d'une session confinée, d'après sa spec. */
+  private ephemeralEnvironment(spec: EphemeralSpec): ExecutionEnvironment {
+    return spec.sealed ? { toolchain: 'devcontainer', profile: 'sealed' } : DEVCONTAINER_WORKSPACE_ENVIRONMENT
   }
 
   /** Le fournisseur d'un projet dont le conteneur a été préparé. */
@@ -744,6 +754,7 @@ export class Devcontainers implements ProjectContainers {
       enterStep(onLog, 'checks')
       const started = await this.tools.describe(up.containerId)
       const issues = started ? unconfinedParts(started, mounts.sources) : ['the container is gone']
+      if (spec.sealed && started) issues.push(...networkCapabilities(started.capAdd))
       if (issues.length > 0) {
         throw new ContainerRefusal(
           'devcontainer_unconfined',
@@ -768,12 +779,12 @@ export class Devcontainers implements ProjectContainers {
       await this.linkHome(container, spec.plan.homeLinks)
       // Après `hostAddress` : l'hôte vu du conteneur reste celui de son autre réseau.
       if (spec.sealed) sealed = await this.internalNetwork(id, copyName, container)
-      await this.hostRunner(container, this.ephemeralEnvironment(container))
+      await this.hostRunner(container, this.ephemeralEnvironment(spec))
       ports = new PortForwarder(
         container.id,
         this.tools.docker(),
         portsConfigOf(config.configuration),
-        this.relayLauncher(container, this.ephemeralEnvironment(container)),
+        this.relayLauncher(container, this.ephemeralEnvironment(spec)),
       )
       await ports.start()
       return { label: id, container, composeCopy, ports, ...(sealed ? { sealed } : {}) }
@@ -788,9 +799,10 @@ export class Devcontainers implements ProjectContainers {
 
   /**
    * Le réseau interne d'un conteneur `sealed` (#740), à lui seul : créé sous le label du
-   * conteneur, qui l'emporte avec lui, et branché avant son hôte de runner, qui se
-   * connecte à l'écoute que le serveur ouvre à sa passerelle. Cette connexion survit au
-   * débranchement de l'autre réseau, à `seal`.
+   * conteneur, qui l'emporte avec lui, et branché avant son hôte de runner. Celui-ci se
+   * connecte à la passerelle de ce réseau, par un relais qui ne laisse entrer que le
+   * conteneur, vers une écoute des seuls hôtes sur la boucle locale du serveur. Cette
+   * connexion survit au débranchement de l'autre réseau, à `seal`.
    */
   private async internalNetwork(label: string, copyName: string, container: RunningContainer): Promise<StartedSealed> {
     if (!this.runnerListener) throw new ContainerRefusal('devcontainer_failed', 'This server cannot listen for the runner host of a sealed container.')
@@ -800,9 +812,14 @@ export class Devcontainers implements ProjectContainers {
       `${INSTANCE_LABEL}=${this.instance}`,
       `${PID_LABEL}=${process.pid}`,
     ])
-    let listener: NetServer
+    await this.tools.connectNetwork(network, container.id)
+    const address = (await this.tools.describe(container.id))?.addresses[network]
+    if (!address) throw new ContainerRefusal('devcontainer_failed', `The sealed container has no address on its internal network ${network}.`)
+    const listener = await this.runnerListener('127.0.0.1')
+    const entry: { listener: NetServer; relay: FilteredRelay | null } = { listener, relay: null }
+    this.sealedListeners.set(label, entry)
     try {
-      listener = await this.runnerListener(gateway)
+      entry.relay = await startFilteredRelay({ listen: { host: gateway }, target: { host: '127.0.0.1', port: (listener.address() as AddressInfo).port }, allowed: address })
     } catch (err) {
       // Un serveur qui tourne lui-même dans un conteneur, ou un Docker qui ne donne pas d'adresse à l'hôte sur ce réseau.
       throw new ContainerRefusal(
@@ -810,10 +827,23 @@ export class Devcontainers implements ProjectContainers {
         `Solera cannot listen on ${gateway}, the address of this machine on the internal network of the sealed container: ${errorMessage(err)}.`,
       )
     }
-    this.sealedListeners.set(label, listener)
-    await this.tools.connectNetwork(network, container.id)
-    container.runnerUrl = `http://${gateway}:${String((listener.address() as AddressInfo).port)}`
-    return { network, gateway, probe: endpointOf(containerUrlOfHost(container, soleraUrlForAgents(this.server))) }
+    container.runnerUrl = `http://${gateway}:${String(entry.relay.port)}`
+    return { network, gateway, address, probe: await this.directProbe(container) }
+  }
+
+  /**
+   * Ce que le conteneur joint en direct avant d'être scellé, et plus ensuite : le serveur,
+   * à l'adresse où le MCP vient d'être sondé. Une IP : un nom (`server.agentUrl`) ne se
+   * résoudrait plus une fois le conteneur coupé, et la sonde ne dirait rien de la coupure.
+   */
+  private async directProbe(container: RunningContainer): Promise<StartedSealed['probe']> {
+    const endpoint = endpointOf(containerUrlOfHost(container, soleraUrlForAgents(this.server)))
+    if (isIP(endpoint.host) !== 0) return endpoint
+    try {
+      return { host: (await lookup(endpoint.host, { family: 4 })).address, port: endpoint.port }
+    } catch (err) {
+      throw new ContainerRefusal('devcontainer_host_unreachable', `${endpoint.host}, where the agents reach Solera, does not resolve on this machine: ${errorMessage(err)}.`)
+    }
   }
 
   /**
@@ -926,9 +956,10 @@ export class Devcontainers implements ProjectContainers {
   /** Supprime un conteneur éphémère, ses ports et la copie de ses services. */
   private async removeEphemeral(started: Pick<StartedEphemeral, 'label' | 'composeCopy'> & Partial<StartedEphemeral>): Promise<void> {
     await started.ports?.close()
-    const listener = this.sealedListeners.get(started.label)
+    const sealed = this.sealedListeners.get(started.label)
     this.sealedListeners.delete(started.label)
-    listener?.close()
+    await sealed?.relay?.close()
+    sealed?.listener.close()
     if (started.container) {
       // Son hôte meurt avec lui : rien à attendre de lui, ni à garder en base.
       const key = ContainerRunnerHosts.key(started.container.id)
@@ -952,7 +983,12 @@ export class Devcontainers implements ProjectContainers {
   private async sweepEphemeral(): Promise<void> {
     const instance = this.instance
     const dead = (pid: number) => pid > 0 && pid !== process.pid && !alive(pid)
-    const pids = new Set((await this.tools.labelled(`${INSTANCE_LABEL}=${instance}`, PID_LABEL)).map((entry) => Number(entry.value)))
+    // Les réseaux aussi : celui d'un conteneur `sealed` peut rester seul, son conteneur parti.
+    const labelled = [
+      ...(await this.tools.labelled(`${INSTANCE_LABEL}=${instance}`, PID_LABEL)),
+      ...(await this.tools.labelledNetworks(`${INSTANCE_LABEL}=${instance}`, PID_LABEL)),
+    ]
+    const pids = new Set(labelled.map((entry) => Number(entry.value)))
     for (const pid of pids) {
       if (dead(pid)) await this.tools.removeLabelled(`${INSTANCE_LABEL}=${instance}`, `${PID_LABEL}=${pid}`)
     }
@@ -991,6 +1027,19 @@ export class Devcontainers implements ProjectContainers {
     }
     return { arch, musl: musl.length > 0 }
   }
+}
+
+/**
+ * Les capacités qui laisseraient un conteneur `sealed` refaire son réseau : se donner une
+ * route (NET_ADMIN), ou toutes. NET_RAW, que Docker donne par défaut, reste : forger ses
+ * paquets ne lui ouvre pas les écoutes des autres sessions, que leurs relais filtrent par
+ * adresse, et le réseau interne n'a pas de sortie.
+ */
+export function networkCapabilities(capAdd: string[]): string[] {
+  return capAdd
+    .map((cap) => cap.toUpperCase().replace(/^CAP_/u, ''))
+    .filter((cap) => cap === 'NET_ADMIN' || cap === 'ALL')
+    .map((cap) => `the ${cap} capability`)
 }
 
 /** Les labels des conteneurs éphémères : le leur, l'instance de Solera, et le serveur qui les a créés. */
