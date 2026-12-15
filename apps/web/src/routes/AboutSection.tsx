@@ -62,7 +62,9 @@ export function AboutSection() {
       : null
 
   // Une mise à jour peut avoir été lancée depuis un autre appareil : si le
-  // serveur en signale une en cours au montage, on s'y accroche.
+  // serveur en signale une en cours au montage, on s'y accroche. Un échec aussi, celui
+  // d'un retour arrière automatique compris : le serveur revenu le garde jusqu'à la
+  // prochaine tentative, pour qu'il ne passe pas inaperçu.
   const probedRef = useRef(false)
   useEffect(() => {
     if (probedRef.current || tracking) return
@@ -70,7 +72,7 @@ export function AboutSection() {
     void api
       .get<{ phase: UpdatePhase }>('/api/system/update/status')
       .then((current) => {
-        if (current.phase !== 'idle' && current.phase !== 'failed') setTracking(true)
+        if (current.phase !== 'idle') setTracking(true)
       })
       // Serveur injoignable ou session périmée : l'écran reste utilisable sans suivi.
       .catch(() => undefined)

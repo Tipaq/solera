@@ -1,8 +1,9 @@
 import { RUNNER_CONNECT_PATH, type ExecutionEnvironment } from '@solera/protocol'
 import { spawn } from 'node:child_process'
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readCgroup, underUserUnit } from '../platform/systemd-unit.js'
 
 /** Ce que l'hôte lit sur stdin au démarrage, voir `runner-host/main.ts`. */
 export interface RunnerHostBoot {
@@ -72,19 +73,10 @@ export interface HostCommandInput {
  * à launchd, qui ne tue que le groupe de process de son job, et à un terminal fermé.
  */
 export function hostCommand(input: HostCommandInput): { command: string; args: string[] } {
-  const userUnit = input.invocationId !== undefined && /\/user@\d+\.service\/.+\.service/.test(input.cgroup)
-  if (!userUnit) return { command: input.node, args: input.args }
+  if (!underUserUnit(input.cgroup, input.invocationId)) return { command: input.node, args: input.args }
   return {
     command: 'systemd-run',
     args: ['--user', '--scope', '--collect', '--quiet', `--unit=solera-runner-host-${input.key}-${input.now}`, '--', input.node, ...input.args],
-  }
-}
-
-function readCgroup(): string {
-  try {
-    return readFileSync('/proc/self/cgroup', 'utf8')
-  } catch {
-    return ''
   }
 }
 
