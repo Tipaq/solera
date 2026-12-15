@@ -1590,6 +1590,7 @@ export const en = {
   'soleraTool.read_card': "Read a card",
   'soleraTool.add_card_note': "Add a card note",
   'soleraTool.update_cards': "Update cards",
+  'soleraTool.write_cards': "Write cards",
   'soleraTool.update_instructions': "Edit instructions",
   'soleraTool.move_card': "Move a card",
   'soleraTool.create_card': "Create a card",

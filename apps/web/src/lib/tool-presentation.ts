@@ -34,6 +34,7 @@ export function toolOrigin(name: string, presentation?: ToolPresentation): ToolO
  */
 const SOLERA_LABELS: Record<string, MessageKey> = {
   update_cards: 'soleraTool.update_cards',
+  write_cards: 'soleraTool.write_cards',
   update_instructions: 'soleraTool.update_instructions',
   search_history: 'soleraTool.search_history',
   read_conversation: 'soleraTool.read_conversation',
