@@ -1,6 +1,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { SqliteHandle } from '@solera/db'
+import { migrationCount } from '../update/migrations-guard.js'
 
 /**
  * Import d'une instance dans une autre : verser les conversations, projets et cartes
@@ -138,14 +139,6 @@ function referencing(sqlite: SqliteHandle, table: string, target: 'users' | 'pro
   const out = new Set(fks.filter((f) => f.table === target).map((f) => f.from))
   for (const n of usualNames) if (cols.has(n)) out.add(n)
   return out
-}
-
-function migrationCount(sqlite: SqliteHandle): number {
-  try {
-    return (sqlite.prepare(`SELECT count(*) AS n FROM __drizzle_migrations`).get() as { n: number }).n
-  } catch {
-    return 0
-  }
 }
 
 /** Fait correspondre utilisateurs, projets et comptes Claude de la source à ceux de la cible. */

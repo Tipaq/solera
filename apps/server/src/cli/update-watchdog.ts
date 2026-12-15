@@ -1,4 +1,6 @@
-import { probeHealth, restartService, watchUpdate, type WatchdogPlan } from '../update/watchdog.js'
+import { restoreBackup } from '../backup/restore.js'
+import { appliedMigrations } from '../update/migrations-guard.js'
+import { probeHealth, startService, stopService, watchUpdate, type WatchdogPlan } from '../update/watchdog.js'
 
 /**
  * Le chien de garde d'une mise à jour intégrée (`update/watchdog.ts`), lancé détaché par
@@ -13,15 +15,20 @@ async function main(): Promise<number> {
   console.log(`${new Date().toISOString()} attente de la version ${plan.target} sur ${plan.healthUrl}`)
   const outcome = await watchUpdate(plan, {
     probe: probeHealth,
-    restart: restartService,
+    stop: stopService,
+    start: startService,
+    applied: appliedMigrations,
+    restore: restoreBackup,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
   })
-  console.log(
-    outcome === 'healthy'
-      ? `${new Date().toISOString()} version ${plan.target} en marche`
-      : `${new Date().toISOString()} retour arrière vers ${plan.previous}`,
-  )
+  const said: Record<typeof outcome, string> = {
+    healthy: `version ${plan.target} en marche`,
+    rolled_back: `retour arrière vers ${plan.previous}, qui répond`,
+    rollback_down: `retour arrière vers ${plan.previous}, qui ne répond pas non plus`,
+    rollback_refused: `retour arrière refusé, la base a été migrée : voir update-rollback.json`,
+  }
+  console.log(`${new Date().toISOString()} ${said[outcome]}`)
   return outcome === 'healthy' ? 0 : 1
 }
 

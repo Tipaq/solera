@@ -231,9 +231,13 @@ d'upstream : elles feraient installer Sillage par-dessus Solera. Le serveur de l
 bureau ne lit aucune release, l'app se met à jour seule.
 
 Après la bascule, un chien de garde détaché (`update/watchdog.ts`, son propre scope
-systemd) attend la nouvelle version sur `/api/health` ; au bout de deux minutes sans
-elle, il remet `current` sur la version d'avant, redémarre le service, et le serveur
-revenu dit l'échec dans À propos.
+systemd) attend la nouvelle version sur `/api/health` ; au bout de `WATCHDOG_TIMEOUT_MS`
+sans elle, il remet `current` sur la version d'avant, redémarre le service, vérifie
+qu'elle répond, et le serveur revenu dit l'échec dans À propos. Une nouvelle version qui
+apporte des migrations fait d'abord sauvegarder la base (`backupBeforeMigrations`) : si
+elle l'a migrée, le retour arrière la restaure, et sans sauvegarde il est refusé.
+`update/layout.ts` tient les noms que `install.sh` et `deploy/` posent aussi (unité,
+label launchd, `releases/vX`) ; un test vérifie qu'ils concordent.
 
 Les versions de Solera suivent leur propre suite (v0.18.0, v0.19.0…), sans égard pour
 les numéros de Sillage. Une version construite hors tag (`0.18.0-113-g29f39cc4`) vaut

@@ -340,8 +340,9 @@ images on `ghcr.io/tipaq/solera` (`X.Y.Z`, and `X.Y.Z-workstation` with build to
 GitHub release with generated notes. The app
 shows the installed version, checks for newer releases, and on installer-based
 setups can update itself from the UI: if the new version does not answer on
-`/api/health` within two minutes of the restart, it switches back to the previous
-one and says so. The desktop app updates itself from the same
+`/api/health` shortly after the restart, it switches back to the previous one and
+says so. A version that brings database migrations gets a backup of the database
+first, restored if it has to switch back. The desktop app updates itself from the same
 releases, through the `latest*.yml` files published next to its packages.
 
 ## Repository layout
