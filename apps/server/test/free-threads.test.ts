@@ -185,7 +185,7 @@ test('le serveur MCP démarre sans projet, et n’expose alors que ce qui n’en
     ['read_instructions', 'rename_session', 'share_artifact', 'update_instructions'],
   )
   const scopedWithoutMemory = (await list('private', '')).map((tool) => tool.name)
-  assert.equal(scopedWithoutMemory.length, 31)
+  assert.equal(scopedWithoutMemory.length, 28)
   for (const tool of ['read_memory', 'write_memory']) {
     assert.ok(!scopedWithoutMemory.includes(tool), tool)
   }
