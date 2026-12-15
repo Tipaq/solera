@@ -41,7 +41,7 @@ import { copyTranscript } from '../agents/claude/transcript.js'
 import { claudeTranscripts, containerClaudeHome } from '../agents/claude/transcript-home.js'
 import { builtinMcpEnabled, builtinMcpServer } from '../agents/mcp-builtin.js'
 import { McpSessionTokens } from '../agents/mcp-session-tokens.js'
-import { soleraUrlForAgents, soleraUrlOnMachine } from '../instance/agent-url.js'
+import { soleraUrlAt, soleraUrlForAgents, soleraUrlOnMachine } from '../instance/agent-url.js'
 import { sessionReferenceContext } from '../conversations/references.js'
 import { projectOverview } from '../agents/overview.js'
 import { instructionsAppendix, resolveInstructionsMode } from '../instructions/store.js'
@@ -279,6 +279,8 @@ export class SessionManager {
    */
   private notifier: ConversationNotifier | null = null
   private storybooks: StorybookSupervisor | null = null
+  /** L'IP de `server.host` (#753) ; sans elle, `soleraUrlOnMachine` l'écrit tel quel. */
+  private machineAddress: string | null = null
   readonly statusBus = new ServerBus()
   /** Ce que chaque session fait en ce moment, poussé par le bus (`activity`). */
   readonly liveActivity = new LiveActivity((conversationId, activity) =>
@@ -1406,10 +1408,17 @@ export class SessionManager {
    * de Solera, sur sa boucle locale, au port des agents (#716) ; sur l'hôte, à l'adresse
    * d'écoute de la machine, jamais `agentUrl` (#746). La portée l'ouvre, et le CLI d'une
    * session scellée sur la machine le reçoit pour URL : les deux ne peuvent pas diverger.
+   * Sur l'hôte, `server.host` résolu au démarrage (#753) : le proxy refuse un nom.
    */
   private sealedMcpUrl(): string {
     const { server } = this.config
-    return this.environments.pods ? `http://127.0.0.1:${String(server.agentPort || server.port)}` : soleraUrlOnMachine(server)
+    if (this.environments.pods) return `http://127.0.0.1:${String(server.agentPort || server.port)}`
+    return this.machineAddress ? soleraUrlAt(this.machineAddress, server) : soleraUrlOnMachine(server)
+  }
+
+  /** L'IP où le serveur s'écoute sur la machine (`machineAddressOf`), que `main` résout avant de lancer quoi que ce soit. */
+  setMachineAddress(address: string): void {
+    this.machineAddress = address
   }
 
   /**

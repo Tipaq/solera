@@ -69,7 +69,7 @@ import { agentCwd } from './workspace.js'
 import { RunnerHosts } from './runner-hosts/registry.js'
 import { detachedLauncher, runnerConnectUrl, runnerHostRouting } from './runner-hosts/launcher.js'
 import { ContainerRunnerHosts, HostedDevcontainer } from './environments/devcontainer/hosted.js'
-import { soleraUrlOnMachine } from './instance/agent-url.js'
+import { machineAddressOf, soleraUrlOnMachine } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -122,6 +122,9 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
+  // Le MCP d'une session `sealed` sur l'hôte se joint par IP (#753) : un `server.host`
+  // qui ne se résout pas arrête le démarrage ici, en le disant.
+  sessions.setMachineAddress(await machineAddressOf(config.server.host))
   // Les runners hors du serveur (ADR 0006) : ceux de la machine si la configuration le
   // demande ; ceux des pods (#652) et des dev containers (#653) toujours, l'hôte y portant
   // tous leurs processus.
