@@ -46,7 +46,12 @@ export async function listenForAgents(
     for (const header of PROXY_HEADERS) delete req.headers[header]
     app.routing(req, res)
   })
-  server.on('upgrade', runnerUpgrade(app))
+  const runners = runnerUpgrade(app)
+  // Un WebSocket vers une passerelle reçoit son 426 (#678), pas le 404 des hôtes.
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if (served.some((routes) => routes.refuseUpgrade(req, socket))) return
+    runners(req, socket, head)
+  })
   await listen(server, host, port)
   for (const routes of served) routes.markServed()
   return server

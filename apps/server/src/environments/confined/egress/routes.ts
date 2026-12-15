@@ -64,10 +64,7 @@ export class CredentialRoutes {
     if (upgrades.length > 0) {
       server.removeAllListeners('upgrade')
       server.on('upgrade', (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
-        if (isGatewayPath(incoming.url)) {
-          refuseUpgradeSocket(socket)
-          return
-        }
+        if (this.refuseUpgrade(incoming, socket)) return
         for (const upgrade of upgrades) upgrade.call(server, incoming, socket, head)
       })
     }
@@ -92,6 +89,16 @@ export class CredentialRoutes {
         relay.close()
       },
     }
+  }
+
+  /**
+   * Refuse par 426 un WebSocket qui vise une passerelle, sans rien relayer : Codex
+   * repasse alors en HTTPS du premier coup. false s'il n'est pas sous son chemin.
+   */
+  refuseUpgrade(incoming: IncomingMessage, socket: Duplex): boolean {
+    if (!isGatewayPath(incoming.url)) return false
+    refuseUpgradeSocket(socket)
+    return true
   }
 
   /** Sert `incoming` s'il vise une passerelle ; false s'il n'est pas sous son chemin. */
