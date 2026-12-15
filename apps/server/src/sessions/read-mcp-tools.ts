@@ -6,7 +6,7 @@ import { gitResult } from '../git/exec.js'
 import { allowedProjectIds } from '../http/v1/access.js'
 import { globalCaller, globalVariant, visibleProjects } from '../mcp/global.js'
 import { performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectScope, projectSession, toolText, type McpToolContext } from '../mcp/tools.js'
+import { defineTool, listedAs, projectScope, projectSession, toolText, type McpMode, type McpToolContext } from '../mcp/tools.js'
 import { ago } from '../text.js'
 import { describeActivity, isWorking, WORKING_SQL, type Activity } from './activity-text.js'
 
@@ -157,10 +157,32 @@ function listSessionsMode(args: ListSessionsArgs): 'sessions' | 'file' | 'count'
   return asked[0] ?? 'sessions'
 }
 
+/**
+ * La description de `list_sessions`, une phrase après l'autre : ce que les deux modes disent
+ * pareil est écrit une fois, ce qui tient à l'appelant (une session de ce projet, ou un
+ * client qui voit tous les projets du jeton) est choisi ici.
+ */
+function describeListSessions(mode: McpMode): string {
+  const global = mode === 'global'
+  return [
+    global
+      ? "Liste les sessions qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche."
+      : 'Liste les sessions de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés.',
+    global
+      ? "Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà."
+      : "Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre session peut l'avoir laissé sur sa propre branche.",
+    global
+      ? 'Avec `file`, dit quelle session a modifié un fichier du projet ;'
+      : "Avec `file`, dit qui a modifié un fichier : appelle-le quand tu trouves dans l'arbre des modifications que tu n'as pas faites, avant de les annuler ou de les contourner, car elles viennent souvent d'une session qui travaille encore sur le même arbre.",
+    global
+      ? 'avec `worktrees`, les arbres du projet plutôt que les sessions ; avec `count`, un décompte sur toute l\'instance.'
+      : 'Avec `worktrees`, les arbres du projet plutôt que les sessions ; avec `count`, un décompte sur toute l\'instance.',
+  ].join(' ')
+}
+
 export const listSessionsTool = defineTool({
   name: 'list_sessions',
-  description:
-    "Liste les sessions de ce projet qui travaillent en ce moment, et celles qui ont travaillé récemment, avec leur worktree, la branche où il se trouve et son nombre de fichiers modifiés. Appelle cet outil avant d'ouvrir un chantier, pour vérifier qu'une autre session n'est pas déjà dessus, et avant toute manipulation de l'arbre de travail git : une autre session peut l'avoir laissé sur sa propre branche. Avec `file`, dit qui a modifié un fichier : appelle-le quand tu trouves dans l'arbre des modifications que tu n'as pas faites, avant de les annuler ou de les contourner, car elles viennent souvent d'une session qui travaille encore sur le même arbre. Avec `worktrees`, les arbres du projet plutôt que les sessions ; avec `count`, un décompte sur toute l'instance.",
+  description: describeListSessions('session'),
   family: 'soleraMcp',
   offered: projectSession,
   schema: listSessionsSchema,
@@ -205,8 +227,7 @@ async function runListSessions(args: ListSessionsArgs, ctx: McpToolContext, scop
 export const listSessionsGlobalTool = globalVariant(listSessionsTool, {
   project: 'optional',
   omitted: 'Omettre pour tous tes projets ; `file` et `worktrees` demandent un projet.',
-  description:
-    "Liste les sessions qui travaillent en ce moment, et celles qui ont travaillé récemment, dans un projet ou dans tous les tiens, avec leur état (une session qui « attend une réponse » attend la tienne : read_conversation dit laquelle), leur worktree et sa branche. Appelle cet outil pour savoir où en est le travail, et avant de lancer une session sur un chantier qu'une autre tient peut-être déjà. Avec `file`, dit quelle session a modifié un fichier du projet ; avec `worktrees`, les arbres du projet plutôt que les sessions ; avec `count`, un décompte sur toute l'instance.",
+  description: describeListSessions('global'),
   handler: async (args, ctx) => {
     const caller = globalCaller(ctx)
     const scope: SessionScope = ctx.project

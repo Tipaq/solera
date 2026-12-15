@@ -4,7 +4,7 @@ import { CARD_TOOLS, asLegacy, createCardGlobalTool } from '../cards/mcp-tools.j
 import { addCardNoteGlobalTool, addCardNoteTool } from '../cards/note-mcp-tools.js'
 import { CARD_READ_TOOLS, listCardsGlobalTool, readCardGlobalTool } from '../cards/read-mcp-tools.js'
 import { FILING_TOOLS } from '../conversations/filing-mcp-tools.js'
-import { readConversationGlobalTool } from '../conversations/global-read-mcp-tools.js'
+import { readConversationGlobalTool, readConversationTool } from '../conversations/read-conversation.js'
 import { CONVERSATION_READ_TOOLS, searchHistoryGlobalTool } from '../conversations/read-mcp-tools.js'
 import { requestDecisionTool } from '../decisions/mcp-tools.js'
 import { DESIGN_SYSTEM_TOOLS } from '../design-system/mcp-tools.js'
@@ -68,6 +68,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   ...PEER_TOOLS,
   asLegacy(addCardNoteTool),
   ...CONVERSATION_READ_TOOLS,
+  readConversationTool,
   ...SESSION_READ_TOOLS,
   ...CARD_READ_TOOLS,
   ...DESIGN_SYSTEM_TOOLS,

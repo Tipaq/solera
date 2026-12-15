@@ -123,6 +123,8 @@ test('search_history et read_conversation : mêmes réponses, fil long compris',
   await sameCall(author, 'read_conversation', { id: 'long', before: cursor })
   await sameCall(author, 'read_conversation', { id: 'long', before: 3 })
   await sameCall(author, 'read_conversation', { id: 'long', before: 1.5 })
+  // L'état et l'attente existent aussi en session (#788) ; elle n'a pas reply_session à proposer.
+  await directCall(author, 'read_conversation', { id: 'other', wait_seconds: 1 }, { text: /^État : au repos, racine du projet, dernière activité .*\n.*send_session_message.*\n\nLa migration des jetons \| session:other / })
 })
 
 test('list_sessions, find_file_edits et count_active_sessions : mêmes réponses', async (t) => {

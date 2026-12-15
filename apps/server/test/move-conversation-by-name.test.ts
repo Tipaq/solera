@@ -70,7 +70,7 @@ test('move_conversation : un nom se résout sans la casse, un identifiant tel qu
 test('move_conversation : deux projets du même nom, un archivé, un invisible ou inconnu sont refusés', async (t) => {
   const move = await harness(t)
   for (const [wanted, refusal] of [
-    ['Jumeau', /Aucun projet « Jumeau »/],
+    ['Jumeau', /Plusieurs projets s'appellent « Jumeau » \(twin-a, twin-b\)/],
     ['Ancien', /Aucun projet « Ancien »/],
     ['Cachée', /Aucun projet « Cachée »/],
     ['Inconnu', /Aucun projet « Inconnu »/],

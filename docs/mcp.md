@@ -216,7 +216,7 @@ de passerelle stdio.
 - `mcp/global.ts` : le mode global, `globalVariant` qui dérive un outil de session pour
   un jeton d'API, `resolveProject` qui désigne le projet d'un appel, `visibleProjects`.
   `list_projects` est dans `projects/mcp-tools.ts`, la lecture d'une session avec son
-  état et `wait_seconds` dans `conversations/global-read-mcp-tools.ts`, qui attend
+  état et `wait_seconds` dans `conversations/read-conversation.ts`, qui attend
   l'annonce de statut de la session (`statusBus`) plutôt que de la sonder.
 - `http/v1/mcp.ts` : la route, qui tire l'appelant du jeton de chaque requête (portée `mcp` des
   jetons d'API, ou portée d'une conversation pour les jetons de session).

@@ -99,7 +99,7 @@ export const MERGED: Record<string, string> = {
  * Les outils dont la définition a changé avec #366 : ceux qui en reprennent un autre, et
  * ceux dont la description citait un outil fondu. Leur nom se compare, pas leur définition.
  */
-const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'create_worktree', 'manage_actions', 'request_review'])
+const REWORDED = new Set([...Object.values(MERGED), 'list_components', 'read_card', 'list_cards', 'start_session', 'read_conversation', 'create_worktree', 'manage_actions', 'request_review'])
 
 /**
  * Ce que #453 a changé dans les réponses : « session » plutôt que « conversation », et
@@ -318,9 +318,19 @@ export async function sameCatalog(side: Side, mode: 'session' | 'global' = 'sess
 }
 
 /** Le servi rend ce que rendait l'ancien serveur au même appel, sur le même état. */
+/**
+ * `read_conversation` pose l'état de la session en tête, en mode session comme en mode
+ * global (#788) : l'ancien serveur ne l'avait pas, la parité porte sur le fil qui suit.
+ */
+const withoutState = (text: string) => text.replace(/^État : [\s\S]*?\n\n(?=[^\n]* \| session:)/, '')
+
 export async function sameCall(side: Side, name: string, args: object) {
   const legacy = await side.legacy.call(name, args)
   const served = await side.served.call(name, args)
+  if (name === 'read_conversation' && !served.isError && !legacy.text.startsWith('État : ')) {
+    assert.match(served.text, /^(Toujours au travail.*\n)?État : /, 'read_conversation pose l\'état en tête')
+    served.text = withoutState(served.text)
+  }
   assert.deepEqual({ ...served, text: normalized(served.text, side.dir) }, { ...legacy, text: reworded(legacy.text) }, `${name} ${JSON.stringify(args)}`)
   return masked(served)
 }
