@@ -23,7 +23,7 @@ import {
 } from '../src/environments/kubernetes/spec.js'
 import { ContainerRefusal } from '../src/environments/devcontainer/refusal.js'
 import { podState } from '../src/services/environments.js'
-import { fakePodRunners } from './pod-runners.js'
+import { fakePodRunners, POD_LOG } from './pod-runners.js'
 
 const WORKSPACE = '/home/node/workspace/shop'
 
@@ -740,4 +740,165 @@ test("avant de relancer l'hôte, le lanceur tue ce qu'un hôte mort a laissé, m
   assert.ok(Date.now() - started >= 2_500, 'TERM ignoré : KILL au bout de trois secondes')
   // Rien à tuer : le balayage sort tout de suite, sans erreur.
   assert.equal(spawnSync('/bin/sh', ['-c', RUNNER_SWEEP, 'sweep', `-${pgid}`]).status, 0)
+})
+
+test("le pod joue postStartCommand une fois, et les commandes de création une fois par worktree tant que leurs entrées ne changent pas (#742)", async () => {
+  const data = mkdtempSync(join(tmpdir(), 'solera-pod-lifecycle-'))
+  try {
+    const workspaceDir = join(data, 'workspace')
+    const workspacePath = join(workspaceDir, 'shop')
+    const other = join(data, 'worktrees', 'p1', 'feat')
+    mkdirSync(join(workspacePath, '.devcontainer'), { recursive: true })
+    mkdirSync(other, { recursive: true })
+    writeFileSync(
+      join(workspacePath, '.devcontainer', 'devcontainer.json'),
+      JSON.stringify({ image: 'node:22', onCreateCommand: ['make', 'setup'], postCreateCommand: 'pnpm install', postStartCommand: 'echo started' }),
+    )
+    let exists = true
+    let marker = false
+    let failing: string | null = null
+    const created: PodObject[] = []
+    const ran: string[] = []
+    // Le pod tel que Solera l'a créé : son Secret monté, que le prochain `prepare` relit.
+    const ready = (): PodObject => {
+      const body = created.at(-1)
+      return {
+        ...body,
+        metadata: { ...(body?.metadata ?? { name: 'pod' }), uid: 'u1' },
+        status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true, imageID: 'docker.io/library/node@sha256:abc' }] },
+      }
+    }
+    let secret: { metadata: unknown; data: Record<string, string> } | null = null
+    // Tout passe par l'hôte du pod (#652) : la commande, son dossier, sa sortie.
+    const runners = fakePodRunners((spec) => {
+      const argv = [spec.command, ...spec.args]
+      const script = argv[2] ?? ''
+      if (script.includes('getent passwd')) return { stdout: 'node:x:1000:1000::/home/node:/bin/bash\n', code: 0 }
+      if (argv[1] === '-lc') return { stdout: 'PATH=/usr/bin\n', code: 0 }
+      if (script === 'test -e "$0"') return { code: marker ? 0 : 1 }
+      if (script === ': >"$0"') {
+        marker = true
+        return { code: 0 }
+      }
+      const line = `${spec.cwd}: ${argv.join(' ')}`
+      ran.push(line)
+      return { stdout: `ran ${line}\n`, code: failing && line.includes(failing) ? 1 : 0 }
+    })
+    const api = {
+      text: async () => POD_LOG,
+      request: async (method: string, path: string, body?: unknown) => {
+        if (path === NAMESPACE_PATH) return RESTRICTED_NAMESPACE
+        if (path.includes('/secrets')) {
+          if (method === 'POST') {
+            const posted = body as { metadata: unknown; stringData: Record<string, string> }
+            secret = { metadata: posted.metadata, data: Object.fromEntries(Object.entries(posted.stringData).map(([k, v]) => [k, Buffer.from(v).toString('base64')])) }
+          }
+          if (method === 'DELETE') secret = null
+          return method === 'GET' ? secret : null
+        }
+        if (method === 'DELETE') exists = false
+        if (method === 'POST') {
+          created.push(body as PodObject)
+          exists = true
+          marker = false
+        }
+        if (method === 'GET' && path.includes('/events')) return { items: [] }
+        return method === 'GET' && exists ? ready() : null
+      },
+    } as unknown as KubeApi
+    const pods = new PodEnvironments(
+      api,
+      { ...POD_SETTINGS, workspaceDir },
+      {
+        data,
+        containerAgents: join(data, 'container-agents'),
+        containerHomes: join(data, 'container-homes'),
+        worktrees: join(data, 'worktrees'),
+        memory: join(data, 'memory'),
+        attachments: join(data, 'attachments'),
+        skillLibrary: join(data, 'skill-library'),
+        devcontainerTrust: join(data, 'devcontainer-trust'),
+      } as Paths,
+      () => [],
+    )
+    pods.deleteTimeoutMs = 0
+    pods.useRunnerHosts(runners.hosts, runners.bundle)
+    const project = { id: 'p1', workspacePath }
+    assert.ok(await pods.trust.trust(project, pods.trust.state(project)!.hash, 'alice'))
+    const steps: string[] = []
+    const warnings: string[] = []
+    const onLog = Object.assign(() => undefined, {
+      step: (step: string, detail?: string) => void steps.push(`${step}${detail ? `:${detail}` : ''}`),
+      warn: (message: string) => void warnings.push(message),
+    })
+
+    // L'ordre du CLI : les commandes de création, puis postStartCommand ; en échec, il
+    // avertit sans refuser la session, et ne se rejoue pas.
+    failing = 'echo started'
+    await pods.prepare(project, { cwd: workspacePath, onLog }, false)
+    failing = null
+    assert.deepEqual(ran, [`${workspacePath}: make setup`, `${workspacePath}: /bin/bash -c pnpm install`, `${workspacePath}: /bin/bash -c echo started`])
+    assert.deepEqual(steps.filter((step) => step.startsWith('lifecycle')), ['lifecycle:onCreateCommand', 'lifecycle:postCreateCommand', 'lifecycle:postStartCommand'])
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0]!, /postStartCommand/)
+
+    // Une seconde session dans le même worktree ne rejoue rien, et le dit.
+    ran.length = 0
+    steps.length = 0
+    await pods.prepare(project, { cwd: workspacePath, onLog }, false)
+    assert.deepEqual(ran, [])
+    assert.deepEqual(steps.filter((step) => step.startsWith('lifecycle')), ['lifecycle:cached'])
+
+    // Un autre worktree a les siennes ; un fichier de verrouillage changé les rejoue.
+    await pods.prepare(project, { cwd: other }, false)
+    assert.deepEqual(ran, [`${other}: make setup`, `${other}: /bin/bash -c pnpm install`])
+    ran.length = 0
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Un worktree supprimé puis recréé au même chemin, même lockfile, n'a plus ses dépendances.
+    ran.length = 0
+    rmSync(other, { recursive: true })
+    mkdirSync(other)
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Un serveur qui retrouve le pod ne rejoue pas postStartCommand.
+    ran.length = 0
+    pods.forget('p1')
+    await pods.prepare(project, { cwd: workspacePath }, false)
+    assert.deepEqual(ran, [])
+
+    // Une commande en échec refuse la session, et se rejoue à la suivante.
+    writeFileSync(join(other, 'pnpm-lock.yaml'), 'lockfileVersion: 9\nchanged: 1')
+    failing = 'pnpm install'
+    await assert.rejects(pods.prepare(project, { cwd: other }, false), (err: unknown) => err instanceof ContainerRefusal && /postCreateCommand/.test(err.message))
+    failing = null
+    ran.length = 0
+    await pods.prepare(project, { cwd: other }, false)
+    assert.equal(ran.length, 2)
+
+    // Reconstruire efface le cache : tout se rejoue, postStartCommand compris sur le pod neuf, à la première session.
+    const cache = join(data, 'service-data', 'p1', '.devcontainer-cache')
+    assert.ok(existsSync(join(cache, 'stamps')))
+    assert.equal(pods.hasServiceData('p1'), false, "le cache des commandes n'est pas une donnée des services")
+    ran.length = 0
+    await pods.restart(project)
+    assert.equal(existsSync(join(cache, 'stamps')), false)
+    assert.deepEqual(ran, [])
+    await pods.prepare(project, { cwd: workspacePath }, false)
+    assert.equal(ran.length, 3)
+    assert.equal(ran[2], `${workspacePath}: /bin/bash -c echo started`)
+
+    // Le pod monte le cache des paquets et y mène npm, sans toucher à XDG_CACHE_HOME.
+    const dev = (created[0] as unknown as { spec: { containers: { env: { name: string; value: string }[]; volumeMounts: { subPath?: string }[] }[] } }).spec.containers[0]!
+    assert.ok(dev.volumeMounts.some((mount) => mount.subPath === 'service-data/p1/.devcontainer-cache/packages'))
+    assert.ok(!dev.volumeMounts.some((mount) => mount.subPath?.endsWith('stamps')))
+    assert.deepEqual(dev.env.find((entry) => entry.name === 'npm_config_cache')?.value, join(cache, 'packages', 'npm'))
+    assert.ok(!dev.env.some((entry) => entry.name === 'XDG_CACHE_HOME'))
+  } finally {
+    rmSync(data, { recursive: true, force: true })
+  }
 })

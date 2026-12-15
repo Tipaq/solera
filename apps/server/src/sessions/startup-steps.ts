@@ -26,7 +26,7 @@ export interface StepTiming {
   step: EnvironmentStep
   detail?: string
   durationMs: number
-  status: 'done' | 'failed'
+  status: 'done' | 'warning' | 'failed'
 }
 
 /**
@@ -70,6 +70,9 @@ export class StartupSteps {
     const log: StartupLog = (line) => this.line(line)
     log.step = (step, detail) => this.enter(scope, step, detail)
     log.background = (step) => this.startBackground(scope, step)
+    log.warn = (message) => {
+      if (!this.settled) this.close('warning', message)
+    }
     return log
   }
 
@@ -170,7 +173,7 @@ export class StartupSteps {
     return { done: () => close('done'), failed: (message) => close('failed', message) }
   }
 
-  private close(status: 'done' | 'failed', message?: string): void {
+  private close(status: StepTiming['status'], message?: string): void {
     const current = this.current
     if (!current) return
     this.current = null
