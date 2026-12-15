@@ -197,7 +197,6 @@ export async function buildApp(
     grokAccounts,
   )
   registerMcpRoutes(app, ctx)
-  sessions.registerRunnerHosts(app)
   if (INSTANCE_PROFILE === 'desktop') registerDesktopRoutes(app, sessions)
   // Les sources lisent la bibliothèque pour installer, la bibliothèque lit leurs
   // catalogues pour signaler une mise à jour : les sources d'abord.
@@ -276,7 +275,10 @@ export async function buildApp(
   registerGitActionRoutes(app, ctx, worktreeStatus)
   registerTerminalRoutes(app, ctx, sessions, terminals)
   await registerWebSocketHub(app, ctx, log, sessions, notifications)
-  // Après le hub : c'est lui qui enregistre le plugin websocket dont dépend le terminal.
+  // Après le hub : c'est lui qui enregistre le plugin websocket dont dépendent le terminal
+  // et la route des hôtes de runner. Déclarée avant, `{ websocket: true }` est ignoré sans
+  // bruit : la route répond en HTTP et aucun hôte ne se connecte.
+  sessions.registerRunnerHosts(app)
   registerTerminalHub(app, ctx, terminals)
 
   await registerWebClient(app, ctx)

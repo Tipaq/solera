@@ -611,6 +611,11 @@ export class RunnerHosts {
 
   /** La route où les hôtes se connectent. */
   register(app: FastifyInstance): void {
+    // Sans le plugin websocket déjà chargé, `{ websocket: true }` serait ignoré sans bruit :
+    // la route répondrait en HTTP et le handler recevrait `(request, reply)` (v0.30.0).
+    if (!app.hasDecorator('websocketServer')) {
+      throw new Error(`${RUNNER_CONNECT_PATH} : enregistrer @fastify/websocket avant la route des hôtes de runner`)
+    }
     app.get(RUNNER_CONNECT_PATH, { websocket: true }, (socket: WebSocket, request) => {
       if (this.closed) {
         // Le serveur s'arrête : l'hôte réessaiera auprès du suivant.
