@@ -521,13 +521,18 @@ export class SessionManager {
    * reprise, ou ne se reconstruit plus (projet déplacé, dossier disparu) : l'hôte
    * arrêtera alors le runner.
    */
-  private reclaimRunner(conversationId: string, build: (ctx: RunnerContext, steersImagesByPath: boolean) => AgentRunner): boolean {
+  private reclaimRunner(
+    conversationId: string,
+    build: (ctx: RunnerContext, steersImagesByPath: boolean) => AgentRunner,
+    hostKey?: string,
+  ): boolean {
     if (!this.reclaiming.has(conversationId)) return false
     let conversation: ConversationRow
     let context: RunnerContext
     try {
       conversation = this.loadConversation(conversationId)
-      context = this.buildContext(conversation)
+      // L'hôte d'une session confinée garde ses dossiers privés sous sa clé (#732).
+      context = this.buildContext(conversation, hostKey)
     } catch (err) {
       serverLog().warn({ err, conversationId }, 'sessions : reprise d’un runner impossible')
       return false
@@ -902,7 +907,7 @@ export class SessionManager {
   /** Avant `recoverInterrupted`, qui leur laisse réclamer leurs conversations. */
   setRunnerHosts(hosts: RunnerHosts): void {
     this.runnerHosts = hosts
-    hosts.reclaim = (conversationId, build) => this.reclaimRunner(conversationId, build)
+    hosts.reclaim = (conversationId, build, hostKey) => this.reclaimRunner(conversationId, build, hostKey)
     this.environments.pods?.useRunnerHosts(hosts)
   }
 
@@ -1459,9 +1464,15 @@ export class SessionManager {
    * qui n'est pas forcément celui où l'adaptateur a trouvé le sien. Lève si ce serveur ne
    * sait pas lancer cet environnement : la session refuse de démarrer plutôt que de
    * retomber en silence sur l'hôte.
+   *
+   * `runner` : ce fournisseur portera le runner de la conversation, et non un geste
+   * ponctuel (#732) ; avec la clé de l'hôte qui le porte déjà, à une reprise.
    */
-  /** `runner` : ce fournisseur portera le runner de la conversation, et non un geste ponctuel (#732). */
-  private sessionCli(conversation: ConversationRow, scope?: ConfinementScope, runner = false): CliLauncher & { binary: string } {
+  private sessionCli(
+    conversation: ConversationRow,
+    scope?: ConfinementScope,
+    runner?: { hostKey?: string },
+  ): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
     // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
     // `prepareEnvironment` pour cette conversation seulement.
@@ -1470,7 +1481,7 @@ export class SessionManager {
       scope,
       conversation.projectId,
       this.preparedAgents.get(conversation.id),
-      runner ? conversation.id : undefined,
+      runner ? { conversationId: conversation.id, ...runner } : undefined,
     )
     // Le moteur qui la lance, gardé sur la conversation (D3) : il peut changer d'un
     // démarrage à l'autre, le profil qu'elle a demandé reste tenu.
@@ -1513,7 +1524,8 @@ export class SessionManager {
     )
   }
 
-  private buildContext(conversation: ConversationRow): RunnerContext {
+  /** `hostKey` : l'hôte de runner qui porte déjà le runner, à sa reprise après un redémarrage. */
+  private buildContext(conversation: ConversationRow, hostKey?: string): RunnerContext {
     const conversationId = conversation.id
     const adapter = this.registry.adapter(conversation.agent)
     const config = parseAgentConfig(conversation.config)
@@ -1592,7 +1604,7 @@ export class SessionManager {
         skillRoots: skillRoots(config),
         prototypesDir,
       }),
-      true,
+      hostKey ? { hostKey } : {},
     )
 
     return {

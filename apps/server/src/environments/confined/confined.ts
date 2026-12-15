@@ -22,7 +22,7 @@ const PRIVATE_PREFIX = 'solera-confined-'
 
 /**
  * Les dossiers privés d'une session dont l'hôte de runner est dédié (#732) : nommés par
- * la conversation, pour qu'un serveur redémarré retrouve ceux que l'hôte vivant utilise,
+ * la clé de l'hôte, pour qu'un serveur redémarré retrouve ceux que l'hôte vivant utilise,
  * et hors du balayage des dossiers d'un serveur mort.
  */
 const HOSTED_PREFIX = 'solera-confined-runner-'
@@ -34,6 +34,8 @@ const USER_MANAGER_VARIABLES = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] a
 export interface ConfinedHosting {
   conversationId: string
   hosts: ConfinedRunnerHosts
+  /** La clé de l'hôte qu'une reprise retrouve après un redémarrage ; absente pour un runner neuf. */
+  key?: string
   /** Le point d'entrée de l'hôte, `runnerHostEntry()` par défaut ; un test le remplace. */
   entry?: string
 }
@@ -110,7 +112,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     private readonly hosting: ConfinedHosting | null = null,
   ) {
     this.masked = new MaskedCredentials(scope.masked ?? [])
-    if (hosting) this.runnerHost = hosting.hosts.attach(hosting.conversationId, this)
+    if (hosting) this.runnerHost = hosting.hosts.attach(hosting.conversationId, this, hosting.key)
     this.environment = sealed ? { toolchain: 'machine', profile: 'sealed' } : MACHINE_WORKSPACE_ENVIRONMENT
     if (sealed) {
       this.open = async () => {
@@ -328,7 +330,9 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   ): Promise<T[]> {
     return Promise.all(
       attachments.map(async (attachment) => {
-        if (attachment.inlineImage) return attachment
+        // Une image en ligne est lue par le runner : dans le serveur, à son chemin ; dans
+        // l'hôte de la session, sous srt, seulement par une copie dans le tmp privé.
+        if (attachment.inlineImage && !this.runnerHost) return attachment
         const target = join(this.privateDirs().tmp, 'solera-attachments', attachment.id, basename(attachment.filename) || 'file')
         await mkdir(dirname(target), { recursive: true })
         await copyFile(attachment.path, target)
@@ -499,7 +503,7 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   private privateDirs(): PrivateDirs {
     if (this.dirs) return this.dirs
     sweepStalePrivateDirs()
-    if (this.hosting) return (this.dirs = this.hostedDirs(this.hosting.conversationId))
+    if (this.runnerHost) return (this.dirs = this.hostedDirs(this.runnerHost))
     // Le chemin réel : srt compare des chemins réels (`/private/var/…` sous macOS).
     const root = realpathSync(mkdtempSync(join(tmpdir(), `${PRIVATE_PREFIX}${process.pid}-`)))
     const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
@@ -515,12 +519,18 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   }
 
   /**
-   * Les dossiers privés d'une session à hôte dédié, à un chemin fixe : ceux qu'un hôte
-   * encore vivant utilise, après un redémarrage du serveur, sont repris tels quels.
+   * Les dossiers privés d'une session à hôte dédié, à un chemin tiré de la clé de l'hôte :
+   * ceux qu'un hôte encore vivant utilise, après un redémarrage du serveur, sont repris
+   * tels quels. Le tmp est partagé : un chemin qui n'est pas un dossier à nous, privé, est
+   * refusé plutôt que suivi.
    */
-  private hostedDirs(conversationId: string): PrivateDirs {
-    const path = join(tmpdir(), `${HOSTED_PREFIX}${conversationId}`)
+  private hostedDirs(key: string): PrivateDirs {
+    const path = join(tmpdir(), `${HOSTED_PREFIX}${key.replace(/^confined:/u, '').replaceAll(/[^A-Za-z0-9-]/gu, '-')}`)
     mkdirSync(path, { recursive: true, mode: 0o700 })
+    const stats = lstatSync(path)
+    if (!stats.isDirectory() || (process.getuid && stats.uid !== process.getuid()) || (stats.mode & 0o077) !== 0) {
+      throw new Error(`${path} is not a private directory of this user: refusing to use it.`)
+    }
     const root = realpathSync(path)
     const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
     mkdirSync(dirs.home, { recursive: true, mode: 0o700 })

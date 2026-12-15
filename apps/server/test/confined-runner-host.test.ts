@@ -139,10 +139,10 @@ test('une session confinée lance son hôte détaché, jeton par stdin, dans ses
   const confined = new ConfinedRunnerHosts(join(dir, 'logs'))
   const hosts = registry(db, dir, confined, 'ws://127.0.0.1:1/api/v1/runners/connect')
   const seen = { extra: [] as readonly string[] }
-  const hosting = { conversationId: 'conv-1', hosts: confined, entry }
-  const environment = new ConfinedEnvironment(plainBackend(seen), workspaceScope(workspace), undefined, null, hosting)
+  const environment = new ConfinedEnvironment(plainBackend(seen), workspaceScope(workspace), undefined, null, { conversationId: 'conv-1', hosts: confined, entry })
   t.after(() => environment.close())
-  assert.equal(environment.runnerHost, 'confined:conv-1')
+  const key = environment.runnerHost!
+  assert.match(key, /^confined:conv-1:[0-9a-f-]{36}$/u, 'une clé par runner')
 
   // Le CLI, cherché par son lien : l'hôte le reçoit par son chemin réel, que son bac à
   // sable rend lisible.
@@ -164,9 +164,9 @@ test('une session confinée lance son hôte détaché, jeton par stdin, dans ses
     }
   })
   // Le remplaçant ne se connecte pas : le lancement se voit, puis le délai expire.
-  await assert.rejects(hosts.createRunner('confined:conv-1', noContext, false), { code: 'runner_host_unavailable' })
+  await assert.rejects(hosts.createRunner(key, noContext, false), { code: 'runner_host_unavailable' })
   const root = environment.privateRoot!
-  assert.equal(root, await realpath(join(tmpdir(), 'solera-confined-runner-conv-1')))
+  assert.equal(root, await realpath(join(tmpdir(), `solera-confined-runner-${key.slice('confined:'.length).replace(':', '-')}`)))
   const report = await until(() => reportOf(root), 'compte rendu de l’hôte')
 
   assert.match(String(report.boot.token), /^solera_runner_/)
@@ -183,18 +183,27 @@ test('une session confinée lance son hôte détaché, jeton par stdin, dans ses
   assert.ok(seen.extra.includes(dirname(cli)), 'le CLI est lisible du bac à sable de l’hôte')
   assert.ok(seen.extra.includes(join(dir, 'bundle')), 'le bundle aussi')
 
-  const pid = await until(() => hosts.pid('confined:conv-1'), 'pid noté')
+  const pid = await until(() => hosts.pid(key), 'pid noté')
   assert.ok(alive(pid))
   assert.ok(environment.pids().includes(pid), 'Services compte l’hôte avec la session')
 
-  // Le serveur redémarre : la session reprise reconstruit son bac à sable, qui retrouve
-  // les dossiers privés de l'hôte vivant. L'ancien, fermé ensuite, ne touche à rien.
-  const resumed = new ConfinedEnvironment(plainBackend(seen), workspaceScope(workspace), undefined, null, hosting)
+  // Le serveur redémarre : la session reprise reconstruit son bac à sable avec la clé que
+  // le registre a gardée, et retrouve les dossiers privés de l'hôte vivant. L'ancien,
+  // fermé ensuite, ne touche à rien.
+  const resumed = new ConfinedEnvironment(plainBackend(seen), workspaceScope(workspace), undefined, null, { conversationId: 'conv-1', hosts: confined, entry, key })
   t.after(() => resumed.close())
+  assert.equal(resumed.runnerHost, key)
   const source = join(dir, 'piece.txt')
   await writeFile(source, 'contenu')
-  const [shared] = await resumed.shareAttachments([{ id: 'a1', filename: 'piece.txt', path: source, inlineImage: false }])
+  const [shared, image] = await resumed.shareAttachments([
+    { id: 'a1', filename: 'piece.txt', path: source, inlineImage: false },
+    { id: 'a2', filename: 'image.png', path: source, inlineImage: true },
+  ])
   assert.equal(shared!.path, join(root, 'tmp', 'solera-attachments', 'a1', 'piece.txt'), 'une pièce jointe que l’hôte vivant voit')
+  // Le runner lit une image en ligne lui-même : sous srt, le dossier des pièces jointes
+  // du serveur lui est caché.
+  assert.equal(image!.path, join(root, 'tmp', 'solera-attachments', 'a2', 'image.png'), 'une image en ligne aussi')
+  assert.equal(image!.inlineImage, true)
   await environment.close()
   assert.ok(alive(pid), 'un bac à sable remplacé n’arrête pas l’hôte')
   assert.ok(reportOf(root), 'ni n’efface les dossiers privés')
@@ -202,8 +211,48 @@ test('une session confinée lance son hôte détaché, jeton par stdin, dans ses
   // La fin de la session : l'hôte est arrêté, ses dossiers effacés.
   await resumed.close()
   await until(() => !alive(pid), 'hôte arrêté')
-  assert.equal(hosts.pid('confined:conv-1'), null)
+  assert.equal(hosts.pid(key), null)
   assert.equal(reportOf(root), null, 'dossiers privés effacés')
+})
+
+test('un runner relancé pendant que le précédent s’arrête a son hôte et ses dossiers à lui', { skip: process.platform === 'win32' && 'pas de bac à sable natif' }, async (t) => {
+  const { dir, db, entry, workspace } = await fixture(t, tmpdir())
+  const confined = new ConfinedRunnerHosts(join(dir, 'logs'))
+  const hosts = registry(db, dir, confined, 'ws://127.0.0.1:1/api/v1/runners/connect')
+  const seen = { extra: [] as readonly string[] }
+  const sandbox = () => new ConfinedEnvironment(plainBackend(seen), workspaceScope(workspace), undefined, null, { conversationId: 'conv-1', hosts: confined, entry })
+  const old = sandbox()
+  t.after(() => old.close())
+  await assert.rejects(hosts.createRunner(old.runnerHost!, noContext, false), { code: 'runner_host_unavailable' })
+  const oldPid = await until(() => hosts.pid(old.runnerHost!), 'premier hôte')
+  // L'arrêt n'est pas attendu : le suivant démarre pendant que le premier ferme.
+  const closing = old.close()
+  const next = sandbox()
+  t.after(() => next.close())
+  assert.notEqual(next.runnerHost, old.runnerHost)
+  await assert.rejects(hosts.createRunner(next.runnerHost!, noContext, false), { code: 'runner_host_unavailable' })
+  const nextPid = await until(() => hosts.pid(next.runnerHost!), 'second hôte')
+  await closing
+  assert.ok(!alive(oldPid), 'le premier hôte est arrêté')
+  assert.ok(alive(nextPid), 'le second vit')
+  assert.ok(reportOf(next.privateRoot!), 'ses dossiers sont intacts')
+  await next.close()
+  await until(() => !alive(nextPid), 'second hôte arrêté')
+})
+
+test('les dossiers privés d’un hôte refusent un chemin du tmp qui n’est pas un dossier privé', { skip: process.platform === 'win32' && 'pas de bac à sable natif' }, async (t) => {
+  const { dir, entry, workspace } = await fixture(t, tmpdir())
+  const confined = new ConfinedRunnerHosts(join(dir, 'logs'))
+  const key = 'confined:conv-piege:0'
+  const path = join(tmpdir(), 'solera-confined-runner-conv-piege-0')
+  await symlink(dir, path)
+  t.after(() => rm(path, { force: true }))
+  const environment = new ConfinedEnvironment(plainBackend({ extra: [] }), workspaceScope(workspace), undefined, null, { conversationId: 'conv-piege', hosts: confined, entry, key })
+  t.after(() => environment.close())
+  await assert.rejects(
+    environment.shareAttachments([{ id: 'a', filename: 'f', path: entry, inlineImage: false }]),
+    /not a private directory/u,
+  )
 })
 
 const bwrapUsable = process.platform === 'linux' && (await probeLinux()) === null
@@ -234,7 +283,7 @@ test('srt, pour de vrai : l’hôte de la session tourne sous bwrap, joint le se
   const hosts = registry(db, dir, confined, `ws://127.0.0.1:${String(port)}/api/v1/runners/connect`)
   const environment = new ConfinedEnvironment(linuxBackend, scope, undefined, null, { conversationId: 'conv-srt', hosts: confined, entry })
   t.after(() => environment.close())
-  await assert.rejects(hosts.createRunner('confined:conv-srt', noContext, false), { code: 'runner_host_unavailable' })
+  await assert.rejects(hosts.createRunner(environment.runnerHost!, noContext, false), { code: 'runner_host_unavailable' })
   const root = environment.privateRoot!
   const report = await until(() => reportOf(root), 'compte rendu de l’hôte confiné')
   assert.equal(report.secretReadable, false, 'le home de l’hôte reste caché')
@@ -242,7 +291,7 @@ test('srt, pour de vrai : l’hôte de la session tourne sous bwrap, joint le se
   assert.equal(token, report.boot.token, 'le réseau de l’hôte, partagé')
 
   // Le shell garde bwrap pour enfant : bwrap meurt avec son parent, qui n'est pas le serveur.
-  const pid = await until(() => hosts.pid('confined:conv-srt'), 'pid noté')
+  const pid = await until(() => hosts.pid(environment.runnerHost!), 'pid noté')
   const children = readFileSync(`/proc/${String(pid)}/task/${String(pid)}/children`, 'utf8').trim().split(/\s+/u).filter(Boolean)
   assert.ok(
     children.some((child) => readFileSync(`/proc/${child}/comm`, 'utf8').trim() === 'bwrap'),

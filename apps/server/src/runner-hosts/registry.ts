@@ -238,10 +238,13 @@ export class RunnerHosts {
 
   /**
    * Posé par le gestionnaire de sessions : reprend une conversation qu'un hôte revenu
-   * porte encore, en construisant son runner avec `build` (#640). Faux : l'hôte
+   * porte encore, en construisant son runner avec `build` (#640). `hostKey` : la clé de
+   * cet hôte, que l'environnement d'une session confinée reprend (#732). Faux : l'hôte
    * l'arrêtera.
    */
-  reclaim: ((conversationId: string, build: (ctx: RunnerContext, steersImagesByPath: boolean) => RemoteRunner) => boolean) | null =
+  reclaim:
+    | ((conversationId: string, build: (ctx: RunnerContext, steersImagesByPath: boolean) => RemoteRunner, hostKey: string) => boolean)
+    | null =
     null
 
   /** Les conversations confiées à un hôte, d'après la base : ce qu'un serveur redémarré attend. */
@@ -697,11 +700,15 @@ export class RunnerHosts {
             !host.conversations.has(id) &&
             !(
               persisted.has(id) &&
-              this.reclaim?.(id, (ctx, steersImagesByPath) => {
-                const runner = new RemoteRunner(ctx, this.channel(host), steersImagesByPath)
-                this.adopt(host, runner)
-                return runner
-              })
+              this.reclaim?.(
+                id,
+                (ctx, steersImagesByPath) => {
+                  const runner = new RemoteRunner(ctx, this.channel(host), steersImagesByPath)
+                  this.adopt(host, runner)
+                  return runner
+                },
+                host.key,
+              )
             ),
         )
         if (orphans.length > 0) {

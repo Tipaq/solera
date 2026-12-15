@@ -14,7 +14,7 @@ import {
   type IsolationProfile,
   type Toolchain,
 } from '@solera/protocol'
-import type { ConfinedRunnerHosts } from '../runner-hosts/confined.js'
+import { ConfinedRunnerHosts } from '../runner-hosts/confined.js'
 import { ConfinedEnvironment } from './confined/confined.js'
 import { sealedPolicy } from './confined/sealed/policy.js'
 import type { SealedCa, TrustFiles } from './confined/sealed/proxy.js'
@@ -58,6 +58,12 @@ export function engineOf(row: {
 }): EngineResolutionDto | null {
   if (row.engineId === null || row.engineVersion === null || row.engineGuarantees === null) return null
   return { id: row.engineId, version: row.engineVersion, guarantees: row.engineGuarantees }
+}
+
+/** La conversation dont un fournisseur portera le runner, et l'hôte qui le porte déjà après un redémarrage. */
+export interface RunnerOf {
+  conversationId: string
+  hostKey?: string
 }
 
 /** Une conversation pas encore passée par le résolveur. */
@@ -314,10 +320,11 @@ export class Environments {
     agent?: ContainerNeed['agent'],
     /**
      * La conversation dont ce fournisseur portera le runner : une session confinée sur la
-     * machine le fait alors tourner dans un hôte à elle, si ce serveur en lance (#732).
-     * Absent : un fournisseur le temps d'un geste (un fork).
+     * machine le fait alors tourner dans un hôte à elle, si ce serveur en lance (#732), ou
+     * reprend celui de `hostKey` après un redémarrage. Absent : un fournisseur le temps
+     * d'un geste (un fork).
      */
-    runnerOf?: string,
+    runnerOf?: RunnerOf,
   ): { provider: EnvironmentProvider; engine: Engine } {
     const engine = this.resolve(environment, projectId ?? null, agent ?? null)
     const provider = this.engineProvider(engine, scope, projectId ?? null, agent, runnerOf)
@@ -336,7 +343,7 @@ export class Environments {
     scope: ConfinementScope | undefined,
     projectId: string | null,
     agent: ContainerNeed['agent'] | undefined,
-    runnerOf?: string,
+    runnerOf?: RunnerOf,
   ): EnvironmentProvider | null {
     const project = this.containerProjectFor(projectId)
     switch (engine.launcher) {
@@ -350,7 +357,11 @@ export class Environments {
         if (engine.guarantees.network === 'open') {
           // Un jeton masqué passe par une passerelle du serveur, qui ne survit pas à son
           // redémarrage : ce runner-là reste dans le serveur, comme celui d'une session `sealed`.
-          const hosted = runnerOf && this.confinedHosts && !scope.masked?.length ? { conversationId: runnerOf, hosts: this.confinedHosts } : null
+          const key = runnerOf?.hostKey && ConfinedRunnerHosts.handles(runnerOf.hostKey) ? runnerOf.hostKey : undefined
+          const hosted =
+            runnerOf && this.confinedHosts && !scope.masked?.length
+              ? { conversationId: runnerOf.conversationId, hosts: this.confinedHosts, ...(key ? { key } : {}) }
+              : null
           return new ConfinedEnvironment(native.backend, scope, undefined, null, hosted)
         }
         return new ConfinedEnvironment(native.backend, scope, undefined, this.sealedNetwork(environment, scope))

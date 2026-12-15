@@ -155,6 +155,13 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   `sealed` (#412) ferme cette voie. Sous srt, ce réseau ouvert passe par une voie que
   srt ne documente pas (`wrapWithSandbox` sans `initialize()`). Un test et un essai réel
   en CI le figent.
+- **L'hôte de runner d'une session confinée est dans sa frontière** (`runners.host`,
+  #732, ADR 0006). Son jeton ne passe que par stdin, mais là où Yama est à 0
+  (`kernel.yama.ptrace_scope`), l'agent peut lire la mémoire de l'hôte, son ancêtre, et
+  y trouver ce jeton. Il peut aussi réécrire le spool de l'hôte, dans son tmp privé. Ni
+  l'un ni l'autre ne lui donne plus que de parler au serveur comme son propre hôte, pour
+  sa seule conversation : le serveur refuse tout événement d'une autre et coupe la
+  connexion.
 - **Seule la racine du dossier de travail est protégée.** Un `.vscode/` ou un
   `.mcp.json` écrit dans un sous-dossier ne sert que si quelqu'un ouvre plus tard ce
   sous-dossier dans un éditeur, ou y lance un CLI.

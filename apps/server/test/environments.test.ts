@@ -195,15 +195,17 @@ test("le runner d'une session confinée sur la machine tourne dans un hôte à e
   const { db, dir } = await database(t)
   const environments = new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux')
   await environments.assertNativeConfinement(MACHINE_WORKSPACE_ENVIRONMENT, 'project')
-  const runnerOf = (scope: ReturnType<typeof workspaceScope>, conversationId?: string) =>
-    environments.launch(MACHINE_WORKSPACE_ENVIRONMENT, scope, 'project', undefined, conversationId).provider.runnerHost
+  const runnerOf = (scope: ReturnType<typeof workspaceScope>, runner?: { conversationId: string; hostKey?: string }) =>
+    environments.launch(MACHINE_WORKSPACE_ENVIRONMENT, scope, 'project', undefined, runner).provider.runnerHost
   // Sans hôtes de session confinée (`runners.host` faux, ou serveur sous tsx) : dans le serveur.
-  assert.equal(runnerOf(workspaceScope(dir), 'conv-1'), undefined)
+  assert.equal(runnerOf(workspaceScope(dir), { conversationId: 'conv-1' }), undefined)
   environments.useConfinedRunnerHosts(new ConfinedRunnerHosts(join(dir, 'logs')))
-  assert.equal(runnerOf(workspaceScope(dir), 'conv-1'), 'confined:conv-1')
+  assert.match(runnerOf(workspaceScope(dir), { conversationId: 'conv-1' }) ?? '', /^confined:conv-1:/u)
+  assert.equal(runnerOf(workspaceScope(dir), { conversationId: 'conv-1', hostKey: 'confined:conv-1:k' }), 'confined:conv-1:k', 'une reprise garde la clé de son hôte')
+  assert.match(runnerOf(workspaceScope(dir), { conversationId: 'conv-1', hostKey: 'machine' }) ?? '', /^confined:conv-1:/u)
   assert.equal(runnerOf(workspaceScope(dir)), undefined, 'un fork garde son CLI dans le serveur')
   const masked = { ...workspaceScope(dir), masked: [claudeMaskedCredential({ CLAUDE_CODE_OAUTH_TOKEN: 't' })!] }
-  assert.equal(runnerOf(masked, 'conv-1'), undefined, 'la passerelle du jeton ne survit pas au serveur')
+  assert.equal(runnerOf(masked, { conversationId: 'conv-1' }), undefined, 'la passerelle du jeton ne survit pas au serveur')
 })
 
 test("dans le cluster, toute session a un pod : la machine est refusée, une session confinée a le sien (#312, #408)", async (t) => {
