@@ -1,4 +1,4 @@
-import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, EngineGuarantees, GitForge, InstructionsMode, IssueProvider, IssuePush, IsolationProfile, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode, Toolchain } from '@solera/protocol'
+import type { ActionPlacement, ActionType, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, EngineGuarantees, GitForge, InstructionsMode, IssueProvider, IssuePush, IsolationProfile, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode, Toolchain } from '@solera/protocol'
 import { sql } from 'drizzle-orm'
 import {
   blob,
@@ -1271,70 +1271,126 @@ export const conversationHandoffs = sqliteTable('conversation_handoffs', {
 })
 
 /**
- * Tâches planifiées : un prompt que le daemon rejoue à cadence fixe, chaque tir dans une
- * session neuve.
+ * Les actions : tout ce que Solera lance pour un projet, en un seul objet (#781).
  *
- * Portées par Solera parce qu'aucun CLI n'a de planificateur local durable : le
- * `CronCreate` de Claude meurt avec sa session, Codex n'en a pas. Le daemon, lui,
- * tourne en permanence.
+ * Deux types. `command` : un bouton qui joue une commande, une tâche dans un terminal ou un
+ * service porté par systemd, créé depuis l'interface ou proposé par un agent. `agent` : une
+ * session d'agent rejouée à cadence fixe, chaque tir dans une session neuve, portée par
+ * Solera parce qu'aucun CLI n'a de planificateur local durable. Le déclencheur est à part
+ * du type : un clic (`on_demand`), une cadence (`cadence`), ou les deux.
+ *
+ * En base et non dans un fichier du dépôt : Solera n'impose pas son outillage aux projets
+ * qu'il pilote. Les colonnes d'agent (`agent`, `config`, `prompt`…) ne valent que pour le
+ * type `agent`, et NULL sinon ; `command` est vide pour un agent.
  */
-export const scheduledTasks = sqliteTable(
-  'scheduled_tasks',
+export const actions = sqliteTable(
+  'actions',
   {
     id: text('id').primaryKey(),
-    /** Projet visé, ou NULL : une tâche planifiée n'a pas besoin de projet non plus. */
+    /** Projet visé, ou NULL : une action d'agent n'a pas besoin de projet. */
     projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    type: text('type').$type<ActionType>().notNull().default('command'),
     /**
-     * Où s'ouvrent ses tirs : `project` quand `project_id` est posé, sinon le vault
-     * (`vault`), le dossier de données (`instance`) ou un dossier vide par fil (`none`).
-     * Figée à la création.
+     * Où s'ouvrent les tirs d'un agent : `project` quand `project_id` est posé, sinon le
+     * vault (`vault`), le dossier de données (`instance`) ou un dossier vide par fil
+     * (`none`). Figée à la création.
      */
     scope: text('scope').$type<ScheduleScope>().notNull().default('project'),
-    /** Compte au nom duquel les tirs s'ouvrent : celui qui a créé la tâche. */
-    userId: text('user_id')
-      .notNull()
-      .references(() => users.id),
-    name: text('name').notNull(),
-    agent: text('agent').$type<AgentKind>().notNull(),
+    /** Compte au nom duquel un agent ouvre ses tirs : celui qui a créé l'action ; NULL pour une commande. */
+    userId: text('user_id').references(() => users.id),
+    label: text('label').notNull(),
+    description: text('description'),
+    kind: text('kind').$type<'task' | 'service'>().notNull().default('task'),
+    command: text('command').notNull().default(''),
+    /** Relatif au worktree où l'action est lancée ; NULL pour sa racine. */
+    subdir: text('subdir'),
+    /** Gabarit d'URL où ouvrir un service, `{port}` compris. */
+    url: text('url'),
     /**
-     * JSON AgentConfig : modèle, effort et permissions, figés par tâche.
+     * NULL tant qu'une personne n'a pas relu la commande : posée à la création depuis
+     * l'interface, effacée quand un agent change ce qui s'exécute. Sans objet pour le
+     * type `agent`, dont le script de vérification a sa propre validation.
+     */
+    approvedAt: timestamp('approved_at'),
+    /**
+     * Ce qu'une personne a relu en dernier, recopié à chaque validation : la relecture
+     * montre ce qu'un agent a changé depuis, et le refus y revient. NULL tant que
+     * l'action n'a jamais été validée.
+     */
+    approvedKind: text('approved_kind').$type<'task' | 'service'>(),
+    approvedCommand: text('approved_command'),
+    approvedSubdir: text('approved_subdir'),
+    approvedUrl: text('approved_url'),
+    /** La cadence relue en dernier (JSON) : une commande planifiée part sans clic. */
+    approvedCadence: text('approved_cadence'),
+    /**
+     * Le placement, sa branche et l'arrêt relus en dernier (#260) : un agent qui les règle
+     * choisit l'arbre dont le code part et ce qui tourne sans personne pour le couper, et
+     * le refus y revient.
+     */
+    approvedPlacement: text('approved_placement').$type<ActionPlacement>(),
+    approvedPinnedBranch: text('approved_pinned_branch'),
+    approvedStopCadence: text('approved_stop_cadence'),
+    /** Un clic ou un agent peut la lancer ; faux, elle ne part qu'à sa cadence. */
+    onDemand: integer('on_demand', { mode: 'boolean' }).notNull().default(true),
+    /** `ScheduleCadence` en JSON ; NULL pour une action qui ne part jamais seule. */
+    cadence: text('cadence'),
+    /** Faux : en pause, la cadence gardée. */
+    scheduleEnabled: integer('schedule_enabled', { mode: 'boolean' }).notNull().default(false),
+    /** Au-delà, le tir planifié est coupé : personne n'est là pour l'arrêter. */
+    scheduleMaxMinutes: integer('schedule_max_minutes').notNull().default(30),
+    /** L'heure du dernier tir de la cadence, d'où se compte un intervalle. */
+    lastScheduledAt: timestamp('last_scheduled_at'),
+    /** NULL quand rien n'est prévu : sans cadence, en pause, ou ponctuelle déjà tirée. */
+    nextRunAt: timestamp('next_run_at'),
+    /**
+     * Un service planifié s'arrête à cette cadence (`ScheduleCadence` en JSON) : le
+     * balayage arrête son unité. NULL pour une tâche, qui finit seule, et pour un service
+     * qu'on arrête à la main. Relue quand un agent l'écrit (#260) : la retirer laisse
+     * tourner le service.
+     */
+    stopCadence: text('stop_cadence'),
+    /** Le prochain arrêt ; NULL sans cadence d'arrêt, ou en pause. */
+    nextStopAt: timestamp('next_stop_at'),
+    /**
+     * Où tourne un service : `follow` là où on le lance, `root` à la racine, `branch`
+     * à la racine quand elle est sur `pinned_branch`, `per-worktree` une unité par arbre.
+     * Relu quand un agent l'écrit (#260) : il choisit lequel des arbres du projet, donc
+     * quel code, le service fait tourner.
+     */
+    placement: text('placement').$type<ActionPlacement>().notNull().default('follow'),
+    pinnedBranch: text('pinned_branch'),
+    /** Dernière conversation à l'avoir créée ou modifiée par MCP ; NULL depuis l'interface. */
+    agentConversationId: text('agent_conversation_id'),
+    /** Type `agent` : le CLI qui joue chaque tir. NULL pour une commande. */
+    agent: text('agent').$type<AgentKind>(),
+    /**
+     * JSON AgentConfig : modèle, effort et permissions, figés par action.
      *
      * Une copie et non les défauts du projet relus à chaque tir : personne n'est au
      * clavier pour répondre à une demande de permission, donc le garde-fou d'un tir
-     * doit être celui qu'on a choisi en créant la tâche, pas celui du jour.
+     * doit être celui qu'on a choisi en créant l'action, pas celui du jour.
      */
-    config: text('config').notNull(),
-    prompt: text('prompt').notNull(),
-    /**
-     * JSON `ScheduleCadence` : intervalle, motif cron ou date unique. NULL : la tâche ne
-     * part qu'à la demande, et `on_demand` est alors vrai.
-     */
-    cadence: text('cadence'),
-    /** Un bouton la lance d'un clic. Vrai par défaut : une tâche existante se lançait déjà ainsi. */
-    onDemand: integer('on_demand', { mode: 'boolean' }).notNull().default(true),
+    config: text('config'),
+    prompt: text('prompt'),
     /**
      * Où s'ouvre la session d'un tir : `root`, la racine du projet ; `new`, un worktree
-     * neuf par tir, sur une branche nommée d'après la tâche et l'heure.
+     * neuf par tir, sur une branche nommée d'après l'action et l'heure.
      */
     worktreeMode: text('worktree_mode').$type<ScheduleWorktreeMode>().notNull().default('root'),
     /** `fresh` : une session neuve par tir. Seul mode pour l'instant. */
     executionMode: text('execution_mode').$type<'fresh'>().notNull().default('fresh'),
     /** Que faire d'un tir qui arrive pendant que le précédent tourne encore. */
     overlapPolicy: text('overlap_policy').$type<'skip' | 'wait'>().notNull().default('skip'),
-    /** Ses tirs sont-ils confinés ; null : oui, le défaut d'une tâche (D15, #425). */
+    /** Ses tirs sont-ils confinés ; null : oui, le défaut d'un agent planifié (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
-    /** Au-delà, le tir est interrompu : rien d'autre n'arrêterait un agent qui s'égare. */
-    maxDurationMinutes: integer('max_duration_minutes').notNull(),
     /**
      * Au-delà, une demande restée sans réponse est refusée et le tir s'arrête (D15, #687).
-     * Plafonné par `max_duration_minutes` au tir, pas ici : les deux se règlent à part.
+     * Plafonné par `schedule_max_minutes` au tir, pas ici : les deux se règlent à part.
      * Le défaut est `DEFAULT_REPLY_TIMEOUT_MINUTES`, recopié : ce schéma n'importe que des
      * types de `@solera/protocol`, et drizzle-kit le lit seul.
      */
     replyTimeoutMinutes: integer('reply_timeout_minutes').notNull().default(15),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
-    /** Conversation qui a créé la tâche par `schedule_task` ; NULL depuis l'interface. */
-    createdByConversationId: text('created_by_conversation_id'),
     /**
      * Script de vérification joué avant le tour LLM, NULL sans vérification. Son code de
      * sortie décide du lancement et sa sortie rejoint le prompt (voir `scheduler/check.ts`).
@@ -1352,15 +1408,12 @@ export const scheduledTasks = sqliteTable(
     checkApprovedAt: timestamp('check_approved_at'),
     /** Conversation qui a proposé le script actuel ; NULL quand il vient de l'interface. */
     checkProposedBy: text('check_proposed_by'),
-    lastRunAt: timestamp('last_run_at'),
-    /** NULL quand plus rien n'est prévu : tâche ponctuelle déjà tirée. */
-    nextRunAt: timestamp('next_run_at'),
     createdAt: timestamp('created_at').notNull(),
     updatedAt: timestamp('updated_at').notNull(),
   },
   (t) => [
-    index('idx_scheduled_tasks_project').on(t.projectId),
-    index('idx_scheduled_tasks_due').on(t.enabled, t.nextRunAt),
+    index('idx_actions_project').on(t.projectId, t.createdAt),
+    index('idx_actions_next_run').on(t.nextRunAt),
   ],
 )
 
@@ -1376,7 +1429,7 @@ export const scheduledRuns = sqliteTable(
     id: text('id').primaryKey(),
     taskId: text('task_id')
       .notNull()
-      .references(() => scheduledTasks.id, { onDelete: 'cascade' }),
+      .references(() => actions.id, { onDelete: 'cascade' }),
     /** Sans clé étrangère : le fil peut être supprimé, le tir reste dans l'historique. */
     conversationId: text('conversation_id'),
     trigger: text('trigger').$type<'schedule' | 'manual'>().notNull(),
@@ -1424,7 +1477,7 @@ export const scheduledTaskGrants = sqliteTable(
     id: text('id').primaryKey(),
     taskId: text('task_id')
       .notNull()
-      .references(() => scheduledTasks.id, { onDelete: 'cascade' }),
+      .references(() => actions.id, { onDelete: 'cascade' }),
     toolName: text('tool_name').notNull(),
     /** La commande, le chemin ou l'URL exacte ; NULL : l'outil entier. */
     match: text('match'),
@@ -1468,92 +1521,6 @@ export const conversationReads = sqliteTable(
 )
 
 /**
- * Actions de projet : des boutons qui lancent une commande, créés depuis l'interface ou
- * proposés par un agent avec `register_action`.
- *
- * En base et non dans un fichier du dépôt : Solera n'impose pas son outillage aux
- * projets qu'il pilote.
- */
-export const projectActions = sqliteTable(
-  'project_actions',
-  {
-    id: text('id').primaryKey(),
-    projectId: text('project_id')
-      .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
-    label: text('label').notNull(),
-    description: text('description'),
-    kind: text('kind').$type<'task' | 'service'>().notNull(),
-    command: text('command').notNull(),
-    /** Relatif au worktree où l'action est lancée ; NULL pour sa racine. */
-    subdir: text('subdir'),
-    /** Gabarit d'URL où ouvrir un service, `{port}` compris. */
-    url: text('url'),
-    /**
-     * NULL tant qu'une personne n'a pas relu la commande : posée à la création depuis
-     * l'interface, effacée quand un agent change ce qui s'exécute.
-     */
-    approvedAt: timestamp('approved_at'),
-    /**
-     * Ce qu'une personne a relu en dernier, recopié à chaque validation : la relecture
-     * montre ce qu'un agent a changé depuis, et le refus y revient. NULL tant que
-     * l'action n'a jamais été validée.
-     */
-    approvedKind: text('approved_kind').$type<'task' | 'service'>(),
-    approvedCommand: text('approved_command'),
-    approvedSubdir: text('approved_subdir'),
-    approvedUrl: text('approved_url'),
-    /** La cadence relue en dernier (JSON) : une commande planifiée part sans clic. */
-    approvedCadence: text('approved_cadence'),
-    /**
-     * Le placement, sa branche et l'arrêt relus en dernier (#260) : un agent qui les règle
-     * choisit l'arbre dont le code part et ce qui tourne sans personne pour le couper, et
-     * le refus y revient.
-     */
-    approvedPlacement: text('approved_placement').$type<ActionPlacement>(),
-    approvedPinnedBranch: text('approved_pinned_branch'),
-    approvedStopCadence: text('approved_stop_cadence'),
-    /** Un clic ou un agent peut la lancer ; faux, elle ne part qu'à sa cadence. */
-    onDemand: integer('on_demand', { mode: 'boolean' }).notNull().default(true),
-    /** `ScheduleCadence` en JSON ; NULL pour une commande qui ne part jamais seule. */
-    cadence: text('cadence'),
-    /** Faux : en pause, la cadence gardée. */
-    scheduleEnabled: integer('schedule_enabled', { mode: 'boolean' }).notNull().default(false),
-    /** Au-delà, le tir planifié est coupé : personne n'est là pour l'arrêter. */
-    scheduleMaxMinutes: integer('schedule_max_minutes').notNull().default(30),
-    /** L'heure du dernier tir de la cadence, d'où se compte un intervalle. */
-    lastScheduledAt: timestamp('last_scheduled_at'),
-    /** NULL quand rien n'est prévu : sans cadence, en pause, ou ponctuelle déjà tirée. */
-    nextRunAt: timestamp('next_run_at'),
-    /**
-     * Un service planifié s'arrête à cette cadence (`ScheduleCadence` en JSON) : le
-     * balayage arrête son unité. NULL pour une tâche, qui finit seule, et pour un service
-     * qu'on arrête à la main. Relue quand un agent l'écrit (#260) : la retirer laisse
-     * tourner le service.
-     */
-    stopCadence: text('stop_cadence'),
-    /** Le prochain arrêt ; NULL sans cadence d'arrêt, ou en pause. */
-    nextStopAt: timestamp('next_stop_at'),
-    /**
-     * Où tourne un service : `follow` là où on le lance, `root` à la racine, `branch`
-     * à la racine quand elle est sur `pinned_branch`, `per-worktree` une unité par arbre.
-     * Relu quand un agent l'écrit (#260) : il choisit lequel des arbres du projet, donc
-     * quel code, le service fait tourner.
-     */
-    placement: text('placement').$type<ActionPlacement>().notNull().default('follow'),
-    pinnedBranch: text('pinned_branch'),
-    /** Dernière conversation à l'avoir créée ou modifiée par MCP ; NULL depuis l'interface. */
-    agentConversationId: text('agent_conversation_id'),
-    createdAt: timestamp('created_at').notNull(),
-    updatedAt: timestamp('updated_at').notNull(),
-  },
-  (t) => [
-    index('idx_project_actions_project').on(t.projectId, t.createdAt),
-    index('idx_project_actions_next_run').on(t.nextRunAt),
-  ],
-)
-
-/**
  * Les passages d'une action : chaque lancement dans un terminal, son déclencheur, sa
  * fin et les dernières lignes de sa sortie. L'écran entier reste au terminal, qui
  * disparaît quand on le ferme ou qu'on relance ; le passage, lui, reste.
@@ -1567,7 +1534,7 @@ export const actionRuns = sqliteTable(
     id: text('id').primaryKey(),
     actionId: text('action_id')
       .notNull()
-      .references(() => projectActions.id, { onDelete: 'cascade' }),
+      .references(() => actions.id, { onDelete: 'cascade' }),
     projectId: text('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
@@ -2236,10 +2203,29 @@ export type ApiTokenRow = typeof apiTokens.$inferSelect
 export type ProjectRow = typeof projects.$inferSelect
 export type InstructionsRow = typeof instructions.$inferSelect
 export type ConversationRow = typeof conversations.$inferSelect
-export type ScheduledTaskRow = typeof scheduledTasks.$inferSelect
+export type ActionRow = typeof actions.$inferSelect
+/** Une action de type `agent` : ses colonnes d'agent sont toujours posées (voir `asAgentAction`). */
+export type AgentActionRow = ActionRow & { agent: AgentKind; config: string; prompt: string; userId: string }
+/** Une action de type `command` : elle a toujours un projet, et `agent` et ses colonnes ne valent pas. */
+export type CommandActionRow = ActionRow & { projectId: string }
+
+/** Les lectures de commandes filtrent déjà sur `type` : la ligne a donc son projet. */
+export function asCommandAction(row: ActionRow): CommandActionRow {
+  if (row.projectId === null) throw new Error(`action ${row.id} sans projet`)
+  return row as CommandActionRow
+}
+
+/** Les lectures d'agents filtrent déjà sur `type` : la ligne a donc ses colonnes d'agent. */
+export function asAgentAction(row: ActionRow): AgentActionRow {
+  if (!isAgentAction(row)) throw new Error(`action ${row.id} sans colonnes d'agent`)
+  return row
+}
+
+export function isAgentAction(row: ActionRow): row is AgentActionRow {
+  return row.type === 'agent' && row.agent !== null && row.config !== null && row.prompt !== null && row.userId !== null
+}
 export type ScheduledRunRow = typeof scheduledRuns.$inferSelect
 export type ScheduledTaskGrantRow = typeof scheduledTaskGrants.$inferSelect
-export type ProjectActionRow = typeof projectActions.$inferSelect
 export type ActionRunRow = typeof actionRuns.$inferSelect
 export type ConversationReadRow = typeof conversationReads.$inferSelect
 export type EventRow = typeof events.$inferSelect

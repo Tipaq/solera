@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { actionRuns, conversations, openDatabase, projectActions, projects, runMigrations, users } from '@solera/db'
+import { actionRuns, conversations, openDatabase, actions, projects, runMigrations, users } from '@solera/db'
 import {
   createProjectActionBodySchema,
   updateProjectActionBodySchema,
@@ -31,6 +31,7 @@ import type { SessionManager } from '../src/sessions/session-manager.js'
 import { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { fakeUnits } from './service-units-support.js'
 import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
+import { throughManageActions } from './manage-actions-support.js'
 
 /**
  * Commandes planifiées (AC-03) : le Quand d'une commande. Une commande `task` porte une
@@ -94,7 +95,7 @@ async function harness(t: TestContext) {
 
   const served = await mcpApp(t, db, dbPath, undefined, undefined, { agentRequests: requests })
   const client = mcpClient(served.app, served.tokens.issue('agent', sessionScope({ conversationId: 'agent', projectId: 'project' })))
-  const mcp = (name: string, args: object) => client.call(name, args)
+  const mcp = throughManageActions(client)
 
   /** Une commande planifiée écrite dans l'interface, donc relue. */
   const scheduled = (overrides: Partial<Parameters<typeof createAction>[2]> = {}, agent: string | null = null) =>
@@ -276,7 +277,7 @@ test('paused, proposed, or archived: nothing runs', async (t) => {
   await app.inject({ method: 'PATCH', url: `/api/actions/${paused.id}`, payload: { schedule: { enabled: false } } })
   // Écrite par un agent : elle partirait sans clic, donc pas avant d'avoir été relue.
   const proposed = scheduled({ label: 'Proposed' }, 'agent')
-  db.update(projectActions).set({ nextRunAt: due }).where(eq(projectActions.id, proposed.id)).run()
+  db.update(actions).set({ nextRunAt: due }).where(eq(actions.id, proposed.id)).run()
 
   await sweep(due)
   assert.deepEqual(executed, [])
@@ -403,7 +404,7 @@ test('register_action accepts a schedule, and the command waits for review befor
     on_demand: false,
   })
   assert.equal(created.isError, undefined, created.content[0]?.text)
-  const row = db.select().from(projectActions).get()!
+  const row = db.select().from(actions).get()!
   assert.equal(row.approvedAt, null)
   assert.deepEqual(JSON.parse(row.cadence!), { kind: 'cron', expression: '0 3 * * 0' })
   assert.equal(row.onDemand, false)
@@ -420,7 +421,7 @@ test('register_action refuses a cadence tighter than an agent may set', async (t
   const refused = await mcp('register_action', { label: 'Spam', kind: 'task', command: 'true', schedule: { every_minutes: 1 } })
   assert.equal(refused.isError, true)
   assert.match(refused.content[0]!.text, /15 minutes/)
-  assert.equal(db.select().from(projectActions).all().length, 0)
+  assert.equal(db.select().from(actions).all().length, 0)
 })
 
 test('an agent scheduling a reviewed command asks for review again; pausing does not', async (t) => {
@@ -467,7 +468,7 @@ test('a confined session, or a scheduled run, cannot schedule a command', async 
   db.update(conversations).set({ profile: 'open', scheduleId: 'some-task' }).where(eq(conversations.id, 'agent')).run()
   const fromRun = await mcp('register_action', { label: 'Out', kind: 'task', command: 'true', schedule: { every_minutes: 60 } })
   assert.equal(fromRun.isError, true)
-  assert.equal(db.select().from(projectActions).all().length, 0)
+  assert.equal(db.select().from(actions).all().length, 0)
   // Sans cadence, rien ne part sans clic : le bouton reste permis.
   const plain = await mcp('register_action', { label: 'Ok', kind: 'task', command: 'true' })
   assert.equal(plain.isError, undefined, plain.content[0]?.text)
@@ -653,7 +654,7 @@ test('register_action sets where a service runs and when it stops, then waits fo
   assert.equal(created.isError, undefined, created.content[0]?.text)
   assert.match(created.content[0]!.text, /Une instance par worktree/)
   assert.match(created.content[0]!.text, /Arrêtée motif cron `0 20 \* \* 1-5`/)
-  const row = db.select().from(projectActions).get()!
+  const row = db.select().from(actions).get()!
   assert.equal(row.placement, 'per-worktree')
   assert.deepEqual(JSON.parse(row.stopCadence!), { kind: 'cron', expression: '0 20 * * 1-5' })
   assert.equal(row.approvedAt, null)
@@ -709,7 +710,7 @@ test('register_action refuses an incoherent placement or stop, and says what to 
     assert.equal(refused.isError, true, JSON.stringify(payload))
     assert.match(refused.content[0]!.text, message)
   }
-  assert.equal(db.select().from(projectActions).all().length, 0)
+  assert.equal(db.select().from(actions).all().length, 0)
 
   const service = createAction(db, 'project', { label: 'Serveur', kind: 'service', command: 'pnpm dev' }, null)
   const unscheduled = await mcp('register_action', { id: service.id, schedule: { stop: { cron: '0 20 * * *' } } })

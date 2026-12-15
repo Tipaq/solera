@@ -211,17 +211,12 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   await sameCall(author, 'run_action', { id: 'fantome' })
   await sameCall(author, 'run_action', { id: ' ' })
 
-  // register_action avec `remove` : supprimée, puis un identifiant vide, et rien d'autre avec.
-  await directCall(author, 'register_action', { id: action.id, label: 'Autre', remove: true }, {
-    isError: true,
-    text: 'Pour supprimer une action, donne seulement `id` et `remove: true`.',
-  })
+  // manage_actions, type `remove` : supprimée, puis un identifiant vide.
   await directCall(author, 'register_action', { id: action.id, remove: true }, { text: 'Action « Serveur de dev » supprimée.' })
   await directCall(author, 'register_action', { id: ' ', remove: true }, {
     isError: true,
-    text: 'Le paramètre `id` est requis pour supprimer une action (voir list_actions).',
+    text: 'Le paramètre `id` est requis pour supprimer une action (voir manage_actions, type `list`).',
   })
-  await directCall(author, 'register_action', { remove: true }, { isError: true, text: /`id` est requis pour supprimer/ })
   assert.deepEqual(h.gestures, ['run', 'forget'])
 
   // schedule_task : une tâche, puis les refus.

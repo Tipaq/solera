@@ -80,6 +80,14 @@ export function resolveActionUrl(template: string | null, ports: readonly number
 }
 
 /**
+ * Ce que fait une action (#781) : `command` joue une commande shell (tâche ou service),
+ * `url` ouvre une adresse, `agent` rejoue une session d'agent. Le déclencheur, un clic ou
+ * une cadence, est indépendant du type.
+ */
+export const actionTypeSchema = z.enum(['command', 'url', 'agent'])
+export type ActionType = z.infer<typeof actionTypeSchema>
+
+/**
  * Où tourne un service (« Où tourne-t-il », AC-05) :
  * - `follow` : là où on le lance, une seule instance qu'on bascule d'un arbre à l'autre ;
  * - `root` : toujours à la racine du projet, d'où qu'on le lance ;

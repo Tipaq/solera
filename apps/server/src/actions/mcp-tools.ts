@@ -1,10 +1,9 @@
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { z } from 'zod4'
-import { projectActions, type ProjectActionRow } from '@solera/db'
+import { actions, asCommandAction, type CommandActionRow } from '@solera/db'
 import { DEFAULT_SCHEDULE_DURATION_MINUTES, MAX_ACTION_COMMAND_CHARS, MAX_ACTION_LABEL_CHARS } from '@solera/protocol'
 import { performRequest } from '../mcp/requests.js'
 import { defineTool, listedAs, projectScope, projectSession, toolText, type McpToolResult } from '../mcp/tools.js'
-import { asLegacy } from '../cards/mcp-tools.js'
 import { scheduleTaskTool } from '../scheduler/mcp-tools.js'
 import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
 
@@ -14,7 +13,7 @@ import { MIN_AGENT_SCHEDULE_MINUTES } from '../sessions/agent-requests.js'
  * avec les mêmes règles que les routes (`actions.ts`).
  */
 
-const ACTION_ID = z.string().describe("Identifiant de l'action (voir list_actions).")
+const ACTION_ID = z.string().describe("Identifiant de l'action (voir manage_actions, type `list`).")
 
 const CADENCE = {
   every_minutes: { type: 'integer' },
@@ -28,7 +27,7 @@ export const registerActionTool = defineTool({
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
-    id: z.string().describe("Identifiant d'une action existante à modifier (voir list_actions). Omettre pour en créer une.").optional(),
+    id: z.string().describe("Identifiant d'une action existante à modifier (voir manage_actions, type `list`). Omettre pour en créer une.").optional(),
     label: z
       .string()
       .describe(`Libellé du bouton, court (${MAX_ACTION_LABEL_CHARS} caractères au plus) : « Serveur de dev », « Tests e2e ».`)
@@ -83,7 +82,7 @@ export const registerActionTool = defineTool({
     const { remove, ...fields } = args
     if (remove !== true) return performRequest(ctx, 'register_action', fields)
     const id = fields.id?.trim()
-    if (!id) return toolText('Le paramètre `id` est requis pour supprimer une action (voir list_actions).', true)
+    if (!id) return toolText('Le paramètre `id` est requis pour supprimer une action (voir manage_actions, type `list`).', true)
     if (Object.values(fields).filter((value) => value !== undefined).length > 1) {
       return toolText('Pour supprimer une action, donne seulement `id` et `remove: true`.', true)
     }
@@ -101,7 +100,7 @@ export const runActionTool = defineTool({
   // son texte, plutôt qu'effacé par le schéma.
   schema: z.looseObject({ id: ACTION_ID }),
   handler: (args, ctx) => {
-    if (!args.id.trim()) return toolText('Le paramètre `id` est requis (voir list_actions).', true)
+    if (!args.id.trim()) return toolText('Le paramètre `id` est requis (voir manage_actions, type `list`).', true)
     return performRequest(ctx, 'run_action', args)
   },
 })
@@ -125,7 +124,7 @@ function describeCadenceText(raw: string): string | null {
 }
 
 /** La cadence d'une commande planifiée, et l'arrêt d'un service planifié. */
-function describeActionSchedule(action: ProjectActionRow): string {
+function describeActionSchedule(action: CommandActionRow): string {
   const rule = describeCadenceText(action.cadence!)
   if (rule === null) return 'planifiée (cadence illisible)'
   const next = action.scheduleEnabled
@@ -138,15 +137,15 @@ function describeActionSchedule(action: ProjectActionRow): string {
 }
 
 /** Où tourne un service qui ne suit pas, dit comme `register_action` le règle. */
-function describeActionPlacement(action: ProjectActionRow): string {
+function describeActionPlacement(action: CommandActionRow): string {
   if (action.placement === 'root') return 'placement `root` : toujours à la racine du projet'
   if (action.placement === 'branch') return `placement \`branch\` : toujours sur \`${action.pinnedBranch}\``
   return 'placement `per-worktree` : une instance par worktree, chacune sur son port'
 }
 
-function renderActions(actions: ProjectActionRow[]): string {
+function renderActions(actions: CommandActionRow[]): string {
   if (actions.length === 0) {
-    return "Aucune action dans ce projet. register_action en crée une : un bouton que l'utilisateur lance d'un clic."
+    return "Aucune action dans ce projet. manage_actions (type `command`) en crée une : un bouton que l'utilisateur lance d'un clic."
   }
   return actions
     .map((action) => {
@@ -172,11 +171,12 @@ export const listActionsTool = defineTool({
     const { projectId } = projectScope(ctx)
     const rows = ctx.app.db
       .select()
-      .from(projectActions)
-      .where(eq(projectActions.projectId, projectId))
-      .orderBy(asc(projectActions.createdAt))
+      .from(actions)
+      .where(and(eq(actions.projectId, projectId), eq(actions.type, 'command')))
+      .orderBy(asc(actions.createdAt))
       .limit(ACTION_LIMIT)
       .all()
+      .map(asCommandAction)
     return toolText(renderActions(rows))
   },
 })
@@ -237,5 +237,5 @@ export const manageActionsTool = defineTool({
   },
 })
 
-export const ACTION_TOOLS = [manageActionsTool, asLegacy(listActionsTool), asLegacy(registerActionTool), runActionTool]
+export const ACTION_TOOLS = [manageActionsTool, runActionTool]
 
