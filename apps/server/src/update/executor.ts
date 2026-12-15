@@ -8,8 +8,11 @@ import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import type { UpdateStatus } from '@solera/protocol'
 import type { FastifyBaseLogger } from 'fastify'
+import { takeBackup, type BackupPaths } from '../backup/backup.js'
 import { errorMessage } from '../text.js'
 import { detectChannel, installDir } from './channel.js'
+import { RELEASE_NAME, releaseName, releasePath, SYSTEMD_UNIT, versionOfRelease, WATCHDOG_TIMEOUT_MS } from './layout.js'
+import { appliedMigrations, bundledMigrations } from './migrations-guard.js'
 import { CURRENT_VERSION, compareVersions } from './version.js'
 import { verifyArchive } from './checksum.js'
 import type { ReleaseAsset, ReleaseChecker } from './release-checker.js'
@@ -31,7 +34,9 @@ const execFileAsync = promisify(execFile)
  *
  * Après la bascule, un chien de garde détaché (`watchdog.ts`) attend que la nouvelle
  * version réponde sur `/api/health` ; sinon il remet `current` sur la version d'avant et
- * redémarre le service, qui dit alors l'échec à l'interface.
+ * redémarre le service, qui dit alors l'échec à l'interface. Une nouvelle version qui
+ * apporte des migrations les applique à son démarrage : la base est sauvegardée avant la
+ * bascule, et le chien de garde la remet avant de revenir à l'ancienne version.
  */
 export class UpdateExecutor {
   private status: UpdateStatus = {
@@ -45,9 +50,13 @@ export class UpdateExecutor {
   constructor(
     private readonly checker: ReleaseChecker,
     private readonly logger: FastifyBaseLogger,
-    /** Ce que le chien de garde sonde après le redémarrage (`localHealthUrl`). */
-    private readonly healthUrl: () => string,
-    private readonly watchdog: { timeoutMs: number; intervalMs: number } = { timeoutMs: 120_000, intervalMs: 2000 },
+    private readonly options: {
+      /** Ce que le chien de garde sonde après le redémarrage (`localHealthUrl`). */
+      healthUrl: () => string
+      /** Où et combien garder la sauvegarde d'avant une migration : celles de `backup/backup.ts`. */
+      backup: { paths: BackupPaths; root: string; keep: number }
+      watchdog?: { timeoutMs: number; intervalMs: number }
+    },
   ) {
     // Revenu d'un retour arrière : À propos le montre jusqu'à la prochaine tentative. Une
     // version qui a fini par arriver autrement (install.sh relancé) l'efface.
@@ -55,7 +64,7 @@ export class UpdateExecutor {
     if (rollback && compareVersions(CURRENT_VERSION, rollback.target) >= 0) {
       clearRollback(installDir())
     } else if (rollback) {
-      const message = `${rollback.reason} Retour automatique à ${rollback.previous.replace(/^releases\//, '')}.`
+      const message = [`${rollback.reason} Retour automatique à ${releaseName(versionOfRelease(rollback.previous))}.`, ...(rollback.notes ?? [])].join(' ')
       this.status = { phase: 'failed', targetVersion: rollback.target, startedAt: rollback.at, log: [message], error: message }
     }
   }
@@ -107,8 +116,8 @@ export class UpdateExecutor {
   private async run(target: string, asset: ReleaseAsset): Promise<void> {
     const root = installDir()
     const tmpDir = join(root, 'tmp')
-    const stagingDir = join(root, 'releases', `.staging-v${target}`)
-    const releaseDir = join(root, 'releases', `v${target}`)
+    const stagingDir = join(root, 'releases', `.staging-${releaseName(target)}`)
+    const releaseDir = join(root, releasePath(target))
 
     try {
       await mkdir(tmpDir, { recursive: true })
@@ -137,16 +146,24 @@ export class UpdateExecutor {
       this.append('Extraction terminée.')
 
       this.status = { ...this.status, phase: 'switching' }
+      const database = await backupBeforeMigrations(releaseDir, target, this.options.backup, (line) => this.append(line))
       // Le retour arrière du chien de garde : la cible d'avant la bascule.
       const previous = await readCurrent(root)
-      await switchCurrent(root, join('releases', `v${target}`))
+      await switchCurrent(root, releasePath(target))
       this.append(`Version ${target} activée.`)
 
-      await this.pruneOldReleases(root, target, previous)
+      for (const name of await pruneOldReleases(root, target, previous)) this.append(`Ancienne version ${name} supprimée.`)
 
       this.status = { ...this.status, phase: 'restarting' }
       if (previous) {
-        this.startWatchdog({ installDir: root, previous, target, healthUrl: this.healthUrl(), ...this.watchdog })
+        this.startWatchdog({
+          installDir: root,
+          previous,
+          target,
+          healthUrl: this.options.healthUrl(),
+          ...(this.options.watchdog ?? { timeoutMs: WATCHDOG_TIMEOUT_MS, intervalMs: 2000 }),
+          database,
+        })
       } else {
         this.append('Avertissement : aucune version précédente, pas de retour arrière possible.')
       }
@@ -221,22 +238,6 @@ export class UpdateExecutor {
   }
 
   /**
-   * Garde la version courante et les deux précédentes, supprime le reste. Jamais celle
-   * d'avant la bascule : c'est le retour arrière du chien de garde.
-   */
-  private async pruneOldReleases(root: string, target: string, previous: string | null): Promise<void> {
-    const entries = await readdir(join(root, 'releases'))
-    const versions = entries
-      .filter((name) => /^v\d+\.\d+\.\d+$/.test(name))
-      .sort((a, b) => compareVersions(b, a))
-    for (const name of versions.slice(3)) {
-      if (name === `v${target}` || previous === join('releases', name)) continue
-      await rm(join(root, 'releases', name), { recursive: true, force: true })
-      this.append(`Ancienne version ${name} supprimée.`)
-    }
-  }
-
-  /**
    * Lance le chien de garde depuis la version qui tourne, qui reste sur le disque
    * (`pruneOldReleases`). Un lancement raté ne bloque pas la mise à jour : il la laisse
    * sans filet, et le dit.
@@ -281,7 +282,7 @@ export class UpdateExecutor {
         return
       }
       try {
-        const child = spawn('systemctl', ['--user', 'restart', 'solera.service'], {
+        const child = spawn('systemctl', ['--user', 'restart', SYSTEMD_UNIT], {
           detached: true,
           stdio: 'ignore',
         })
@@ -305,5 +306,55 @@ export class UpdateError extends Error {
     message: string,
   ) {
     super(message)
+  }
+}
+
+/**
+ * Garde la version courante et les deux précédentes, supprime le reste et rend leurs noms.
+ * Jamais `target`, ni celle d'avant la bascule (`previous`, relative au dossier
+ * d'installation) : c'est le retour arrière du chien de garde.
+ */
+export async function pruneOldReleases(root: string, target: string, previous: string | null): Promise<string[]> {
+  const entries = await readdir(join(root, 'releases'))
+  const versions = entries.filter((name) => RELEASE_NAME.test(name)).sort((a, b) => compareVersions(b, a))
+  const removed: string[] = []
+  for (const name of versions.slice(3)) {
+    if (name === releaseName(target) || previous === join('releases', name)) continue
+    await rm(join(root, 'releases', name), { recursive: true, force: true })
+    removed.push(name)
+  }
+  return removed
+}
+
+/**
+ * Sauvegarde la base avant la bascule si la nouvelle version apporte des migrations :
+ * elle les appliquera à son démarrage, et le retour arrière du chien de garde aura
+ * besoin de la base d'avant. Un journal illisible compte comme des migrations. Une
+ * sauvegarde ratée arrête la mise à jour, `current` encore sur la version qui marche.
+ *
+ * Ce que l'ancienne version écrit entre la sauvegarde et son arrêt n'y est pas : la
+ * restauration le garde à côté, sans le remettre.
+ */
+export async function backupBeforeMigrations(
+  releaseDir: string,
+  target: string,
+  { paths, root, keep }: { paths: BackupPaths; root: string; keep: number },
+  say: (line: string) => void,
+): Promise<WatchdogPlan['database']> {
+  const applied = appliedMigrations(paths.database)
+  const bundled = bundledMigrations(releaseDir)
+  if (bundled !== null && bundled <= applied) return { paths, applied, backup: null }
+
+  say(
+    bundled === null
+      ? `Sauvegarde de la base : les migrations de la version ${target} ne se lisent pas, elle peut en apporter…`
+      : `Sauvegarde de la base : la version ${target} apporte ${bundled - applied} migration(s)…`,
+  )
+  try {
+    const { dir } = await takeBackup(paths, root, { keep })
+    say(`Base sauvegardée dans ${dir}.`)
+    return { paths, applied, backup: dir }
+  } catch (err) {
+    throw new Error(`sauvegarde de la base impossible avant la migration (${errorMessage(err)}). La version en place est conservée.`)
   }
 }

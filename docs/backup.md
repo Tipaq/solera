@@ -4,6 +4,10 @@ Solera backs itself up every night: the database, the agents' memory, the skills
 in Solera, and the two keys nothing can regenerate. The server does it itself, on every
 platform, while it runs. Why this way and not Litestream: [ADR 0005](adr/0005-sauvegardes-vacuum-into.md).
 
+The built-in update takes one more, in the same folder and counted in the same `keep`,
+just before switching to a version that brings database migrations: if that version
+does not come up, its watchdog restores it before going back to the previous one.
+
 ## What a backup holds
 
 One dated folder per backup, `2026-12-14T03-30-00Z`:
