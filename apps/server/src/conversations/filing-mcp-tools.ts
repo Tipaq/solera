@@ -41,7 +41,7 @@ export const moveConversationTool = defineTool({
     project: z
       .string()
       .describe(
-        "Identifiant du projet de destination, tel que rendu par create_project. Omettre pour le projet de cette session, s'il en a un.",
+        "Nom ou identifiant du projet de destination (create_project rend l'identifiant). Omettre pour le projet de cette session, s'il en a un.",
       )
       .optional(),
   }),

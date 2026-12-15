@@ -1527,11 +1527,22 @@ export class AgentRequests {
         "Le paramètre `project` est requis : cette session n'appartient elle-même à aucun projet, il n'y a donc pas de destination à sous-entendre. create_project en déclare un.",
       )
     }
-    const destination = this.ctx.db
-      .select()
-      .from(projects)
-      .where(eq(projects.id, destinationId))
-      .get()
+    // Un identifiant, sinon un nom exact parmi les projets que le propriétaire du fil voit.
+    const destination =
+      this.ctx.db.select().from(projects).where(eq(projects.id, destinationId)).get() ??
+      (() => {
+        const named = this.ctx.db
+          .select()
+          .from(projects)
+          .all()
+          .filter(
+            (row) =>
+              row.archivedAt === null &&
+              row.name.toLowerCase() === destinationId.toLowerCase() &&
+              canSeeProject(row, target.userId),
+          )
+        return named.length === 1 ? named[0] : undefined
+      })()
     // Visible pour qui accordera, c'est-à-dire le propriétaire du fil déplacé : lui
     // demander de ranger dans un projet qu'il ne voit pas n'aurait aucun sens.
     if (
