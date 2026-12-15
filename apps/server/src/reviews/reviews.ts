@@ -12,7 +12,7 @@ import {
   type ProjectRow,
 } from '@solera/db'
 import { formatSessionMessage, type AgentConfig, type AgentKind } from '@solera/protocol'
-import { recordCardMove } from '../cards/moves.js'
+import { settleCardColumn } from '../cards/derived-column.js'
 import { addCardNote } from '../cards/notes.js'
 import { parentBranchFor } from '../cards/parent-branch.js'
 import { createConversation } from '../conversations/create.js'
@@ -160,6 +160,7 @@ export class Reviews {
         this.ctx.db.delete(cardReviews).where(eq(cardReviews.id, id)).run()
         throw err
       }
+      this.settle(card.id, requester.id)
       this.note(card.id, requester.id, `PR #${pr.number} ouverte (${pr.url}), \`${pr.head}\` → \`${pr.base}\` : revue lancée (tour 1).`)
       return [
         `Revue lancée sur la PR #${pr.number} (\`${pr.head}\` → \`${pr.base}\`), tour 1 : session « ${reviewer.title} », id ${reviewer.id}.`,
@@ -203,6 +204,7 @@ export class Reviews {
         `Relis ce qui a changé depuis (\`git diff ${existing.reviewedSha ?? `origin/${pr.base}`}..HEAD\`), vérifie que tes demandes sont traitées, relance les vérifications, puis rends ton verdict avec submit_review.`,
       ].join('\n'))
     }
+    this.settle(card.id, requester.id)
     this.note(card.id, requester.id, `PR #${pr.number} : nouveau tour de revue (tour ${round}), à \`${pr.headSha.slice(0, 8)}\`.`)
     return [
       `Revue relancée sur la PR #${pr.number}, tour ${round}.`,
@@ -279,6 +281,7 @@ export class Reviews {
         .set({ state: 'to_merge', reviewedSha: review.headSha, updatedAt: now })
         .where(eq(cardReviews.id, review.id))
         .run()
+      this.settle(review.cardId, requester.id)
       this.note(review.cardId, requester.id, `Revue au vert, ${tag} au tour ${review.round} : Solera la fusionne dans \`${review.base}\`.\n\n${summary}`)
       if (author) {
         this.send(project.id, requester, author.id, [
@@ -296,12 +299,13 @@ export class Reviews {
         .set({ state: 'approved', reviewedSha: review.headSha, updatedAt: now })
         .where(eq(cardReviews.id, review.id))
         .run()
+      this.settle(review.cardId, requester.id)
       this.note(review.cardId, requester.id, `Revue au vert, ${tag} au tour ${review.round}.\n\n${summary}`)
       if (author) {
         this.send(project.id, requester, author.id, [
           `Revue au vert : ${tag} acceptée au tour ${review.round}.`,
           summary,
-          "Ne fusionne pas la PR toi-même : la fusion n'est pas le geste d'une session. Laisse une note sur la carte, range-la « à vérifier », puis termine ton tour.",
+          "Ne fusionne pas la PR toi-même : la fusion n'est pas le geste d'une session. Laisse une note sur la carte, puis termine ton tour : Solera l'a rangée « à vérifier ».",
         ].join('\n\n'))
       }
       return `Verdict enregistré : ${tag} au vert. La session auteure est prévenue. Termine ton tour.`
@@ -312,6 +316,7 @@ export class Reviews {
       .set({ state: 'changes', reviewedSha: review.headSha, updatedAt: now })
       .where(eq(cardReviews.id, review.id))
       .run()
+    this.settle(review.cardId, requester.id)
     this.note(review.cardId, requester.id, `Revue : corrections demandées sur ${tag} (tour ${review.round}).\n\n${summary}`)
     if (author) {
       this.send(project.id, requester, author.id, [
@@ -386,6 +391,7 @@ export class Reviews {
     } catch (err) {
       const reason = errorMessage(err)
       this.ctx.db.update(cardReviews).set({ state: 'merge_failed', updatedAt: Date.now() }).where(eq(cardReviews.id, review.id)).run()
+      this.settle(review.cardId, sender.id)
       this.note(review.cardId, sender.id, `Fusion de ${tag} dans \`${review.base}\` impossible : ${reason}`)
       this.send(project.id, sender, author.id, [
         `Solera n'a pas pu fusionner ${tag} dans \`${review.base}\` : ${reason}`,
@@ -402,20 +408,17 @@ export class Reviews {
     ].join('\n\n'))
   }
 
-  /** La revue passe à `merged`, et la carte à « terminé » si une personne ne l'a pas déjà rangée. */
+  /** La revue passe à `merged`, et la colonne de la carte se déduit de ce fait. */
   private markMerged(review: CardReviewRow): void {
     const now = Date.now()
-    this.ctx.db.update(cardReviews).set({ state: 'merged', updatedAt: now }).where(eq(cardReviews.id, review.id)).run()
     writeTransaction(this.ctx.db, (tx) => {
-      const card = tx.select({ column: cards.column }).from(cards).where(eq(cards.id, review.cardId)).get()
-      if (!card || card.column === 'done' || card.column === 'abandoned') return
-      tx.update(cards).set({ column: 'done', updatedAt: now }).where(eq(cards.id, review.cardId)).run()
-      recordCardMove(tx, { cardId: review.cardId, from: card.column, to: 'done', userId: null, at: now })
+      tx.update(cardReviews).set({ state: 'merged', updatedAt: now }).where(eq(cardReviews.id, review.id)).run()
+      settleCardColumn(tx, review.cardId, { userId: null, at: now })
     })
   }
 
   /**
-   * Une PR de sous-carte fusionnée à la main (sur GitHub, par l'utilisateur) pendant que sa
+   * Une PR fusionnée à la main (sur GitHub, par l'utilisateur) pendant que sa
    * revue est `reviewing`, `changes` ou `approved` : aucun webhook ne le dit, on relit la PR
    * à chaque balayage. Sans cela la revue resterait ouverte et le pilotage attendrait.
    */
@@ -427,7 +430,6 @@ export class Reviews {
       .where(inArray(cardReviews.state, ['reviewing', 'changes', 'approved']))
       .all()
     for (const { review, userId } of open) {
-      if (!this.mergesIntoParent(review)) continue
       const project = this.ctx.db.select().from(projects).where(eq(projects.id, review.projectId)).get()
       if (!project) continue
       try {
@@ -516,6 +518,11 @@ export class Reviews {
 
   private send(projectId: string, from: ConversationRow, to: string, body: string): void {
     postSessionMessage(this.ctx.db, { projectId, from: from.id, to, body })
+  }
+
+  /** Recale la colonne de la carte sur ses faits : voir `settleCardColumn`. */
+  private settle(cardId: string, conversationId?: string): void {
+    settleCardColumn(this.ctx.db, cardId, { userId: null, conversationId })
   }
 
   private note(cardId: string, conversationId: string, body: string): void {
