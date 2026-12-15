@@ -188,18 +188,18 @@ test('le serveur MCP démarre sans projet, et n’expose alors que ce qui n’en
   assert.equal(scopedWithoutMemory.length, 22)
   assert.ok(!scopedWithoutMemory.includes('write_memory'))
 
-  // `update_cards`, qui porte la famille cardFiling, est un outil qu'un fil libre ne voit
+  // `write_cards`, qui porte la famille cardFiling, est un outil qu'un fil libre ne voit
   // **jamais**, accordée ou non : une carte appartient à un projet, il n'y aurait rien à
   // désigner. C'est pourquoi il n'entre pas dans `FREE_THREAD_TOOLS`. Dans un projet, il
   // s'offre sans la famille : seule la demande la requiert.
   const granted = { cardFiling: true }
-  assert.ok((await list('private', undefined, granted)).some((tool) => tool.name === 'update_cards'))
-  assert.ok(scoped.includes('update_cards'))
-  assert.ok(!(await list(null, undefined, granted)).some((tool) => tool.name === 'update_cards'))
+  assert.ok((await list('private', undefined, granted)).some((tool) => tool.name === 'write_cards'))
+  assert.ok(scoped.includes('write_cards'))
+  assert.ok(!(await list(null, undefined, granted)).some((tool) => tool.name === 'write_cards'))
 
-  // `propose_cards` a son réglage depuis #120 : sans lui, l'outil n'est pas listé.
+  // `propose_cards` n'est plus annoncé (#769) : le brouillon passe par `write_cards`.
   assert.ok(!scoped.includes('propose_cards'))
-  assert.ok((await list('private', undefined, { proposeCards: true })).some((tool) => tool.name === 'propose_cards'))
+  assert.ok(!(await list('private', undefined, { proposeCards: true })).some((tool) => tool.name === 'propose_cards'))
 })
 
 test('une demande venue d’un fil libre est reconnue, `project_id` nul des deux côtés', async (t) => {
