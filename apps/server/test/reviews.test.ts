@@ -298,6 +298,19 @@ test('revue : corrections, nouveau tour, puis vert', async (t) => {
   assert.equal(review().state, 'approved')
   assert.equal(review().reviewedSha, pr.headSha)
   assert.match(inbox(AUTHOR).at(-1)!.body, /Ne fusionne pas/)
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'review', 'Au vert, une personne doit relire')
+})
+
+test('revue : une PR approuvée puis fusionnée à la main termine la carte', async (t) => {
+  const { db, pr, call, review, requests } = await harness(t)
+  await call(AUTHOR, 'request_review', { pr: '42' })
+  await call(review().reviewerConversationId!, 'submit_review', { verdict: 'approve', summary: 'ok' })
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'review')
+
+  pr.state = 'MERGED'
+  await requests.sweep()
+  assert.equal(review().state, 'merged')
+  assert.equal(db.select().from(cards).where(eq(cards.id, 'card')).get()!.column, 'done')
 })
 
 const PARENT_BRANCH = 'parent/6-jalon-vite'
