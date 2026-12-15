@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { KubeError, type KubeApi } from '../src/environments/kubernetes/api.js'
 import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
-import { mountedHomes, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
+import { mountedHomes, mountedVault, PodEnvironments, THREADS_POD_PROJECT, podReady, type PodObject, type PodSettings } from '../src/environments/kubernetes/pods.js'
 import type { Paths } from '../src/config.js'
 import {
   githubRepositoryOf,
@@ -393,7 +393,12 @@ test("un pod de projet ne monte que les homes des utilisateurs de ses sessions, 
 })
 
 /** Un `PodEnvironments` dont le pod créé « disparaît » aussitôt : son manifeste se lit. */
-function manifestPods(data: string, settings: Partial<PodSettings>, namespace: () => unknown = () => RESTRICTED_NAMESPACE) {
+function manifestPods(
+  data: string,
+  settings: Partial<PodSettings>,
+  namespace: () => unknown = () => RESTRICTED_NAMESPACE,
+  vault: string | null = null,
+) {
   const created: PodObject[] = []
   const api = {
     request: async (method: string, path: string, body?: unknown) => {
@@ -417,6 +422,7 @@ function manifestPods(data: string, settings: Partial<PodSettings>, namespace: (
       devcontainers: join(data, 'devcontainers'),
     } as Paths,
     (projectId) => (projectId === THREADS_POD_PROJECT ? ['alice'] : []),
+    () => vault,
   )
   const runners = fakePodRunners()
   pods.useRunnerHosts(runners.hosts, runners.bundle)
@@ -901,4 +907,44 @@ test("le pod joue postStartCommand une fois, et les commandes de création une f
   } finally {
     rmSync(data, { recursive: true, force: true })
   }
+})
+
+test('le pod des fils monte le vault à son chemin sous le volume des projets, rien du dossier de l’instance (#729)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'solera-pod-vault-'))
+  try {
+    const data = join(root, 'data')
+    const workspaceDir = join(root, 'workspace')
+    const vault = join(workspaceDir, 'notes')
+    mkdirSync(vault, { recursive: true })
+    mkdirSync(data, { recursive: true })
+    const { pods, created } = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' }, undefined, vault)
+    await assert.rejects(pods.prepare(pods.threads, { cwd: vault, userId: 'alice' }, false), /disappeared/)
+    const manifest = created[0] as unknown as Manifest & { spec: { containers: { workingDir: string }[] } }
+    const dev = manifest.spec.containers[0]!
+    assert.deepEqual(dev.volumeMounts.filter((mount) => mount.name === 'workspace').map((mount) => [mount.subPath, mount.mountPath]), [['notes', vault]])
+    // Le vault n'est pas le projet du pod : son dossier de travail reste la racine.
+    assert.equal(dev.workingDir, '/')
+
+    // Hors du volume des projets, dans les données de Solera ou les contenant : dit, et pas monté.
+    assert.match(pods.vaultRefusal('/srv/notes') ?? '', /not under/)
+    assert.match(pods.vaultRefusal(workspaceDir) ?? '', /not under/)
+    for (const inData of [data, root, join(data, 'vault'), join(data, 'claude-accounts'), join(data, 'container-homes', 'alice')]) {
+      assert.match(pods.vaultRefusal(inData) ?? '', /data folder/, inData)
+    }
+    const accounts = join(data, 'claude-accounts')
+    mkdirSync(accounts, { recursive: true })
+    const refused = manifestPods(data, { workspaceDir, defaultImage: 'solera:1-workstation' }, undefined, accounts)
+    await assert.rejects(refused.pods.prepare(refused.pods.threads, { cwd: join(data, 'threads', 'c1'), userId: 'alice' }, false), /disappeared/)
+    const mounts = (refused.created[0] as unknown as Manifest).spec.containers[0]!.volumeMounts
+    assert.ok(!mounts.some((mount) => mount.mountPath === accounts))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('le vault monté se lit dans les montages du pod, au chemin attendu seulement (#729)', () => {
+  const pod = { metadata: { name: 'p' }, spec: { containers: [{ name: 'dev', volumeMounts: [{ subPath: 'notes', mountPath: '/w/notes' }] }] } } as PodObject
+  assert.equal(mountedVault(pod, '/w/notes'), '/w/notes')
+  assert.equal(mountedVault(pod, '/w/autres'), null)
+  assert.equal(mountedVault(pod, null), null)
 })

@@ -19,6 +19,7 @@ import { stripJsonc, type ManagedDevcontainers } from '../devcontainer/managed.j
 import { devcontainerTrust, type DevcontainerTrust } from '../devcontainer/trust.js'
 import { portsConfigOf } from '../devcontainer/ports.js'
 import { ContainerRefusal } from '../devcontainer/refusal.js'
+import { isWithin } from '../confined/paths.js'
 import { podAgentRefusal } from '../engines.js'
 import { ProjectStartups, type ProjectContainers } from '../project-containers.js'
 import { devcontainerConfigOf } from '../devcontainer/tools.js'
@@ -72,6 +73,7 @@ import {
   targetOfLog,
   type PodRunnerPlan,
   type PodDevcontainer,
+  type PodPlan,
   type PodServices,
   type ServicesPlan,
   type VolumeMount,
@@ -201,7 +203,7 @@ function podMemorySettingsOf(env: NodeJS.ProcessEnv): PodSettings['memory'] {
 export interface PodObject {
   metadata: { name: string; uid?: string; labels?: Record<string, string>; annotations?: Record<string, string>; deletionTimestamp?: string }
   spec?: {
-    containers?: { name?: string; command?: string[]; volumeMounts?: { subPath?: string }[]; resources?: { limits?: { memory?: string } } }[]
+    containers?: { name?: string; command?: string[]; volumeMounts?: { subPath?: string; mountPath?: string }[]; resources?: { limits?: { memory?: string } } }[]
     volumes?: { name?: string; secret?: { secretName?: string } }[]
   }
   status?: {
@@ -315,6 +317,8 @@ export class PodEnvironments implements ProjectContainers {
   /** Les projets dont le pod démarré n'a pas encore vu son `postStartCommand` passer, et celui en cours. */
   private readonly postStartPending = new Set<string>()
   private readonly postStarts = new Map<string, Promise<void>>()
+  /** Le vault que le pod des fils monte, tel que lu dans ses montages ; null sans lui. */
+  private threadsVault: string | null = null
   private readonly agents: ContainerAgents
   private readonly previews: PodPreviews | null
   /** Les passerelles de jetons des pods de session, servies par le port des agents (D12, #737). */
@@ -344,6 +348,11 @@ export class PodEnvironments implements ProjectContainers {
      * seuls dont son pod monte le home de CLI, avec celui qui le démarre (#398).
      */
     private readonly usersOf: (projectId: string) => string[],
+    /**
+     * Le vault du Savoir, que le pod des fils monte pour les tâches Savoir (#729) ; null
+     * sans vault. Relu à chaque démarrage du pod : il se règle dans l'interface.
+     */
+    readonly vaultOf: () => string | null = () => null,
   ) {
     this.agents = new ContainerAgents(paths.containerAgents)
     this.credentials = new CredentialRoutes(
@@ -359,11 +368,12 @@ export class PodEnvironments implements ProjectContainers {
     paths: Paths,
     server: Pick<Config['server'], 'port'>,
     usersOf: (projectId: string) => string[],
+    vaultOf: () => string | null,
     env: NodeJS.ProcessEnv = process.env,
   ): PodEnvironments | null {
     const settings = podSettingsOf(env, server)
     const api = settings ? KubeApi.inCluster(env) : null
-    return settings && api ? new PodEnvironments(api, settings, paths, usersOf) : null
+    return settings && api ? new PodEnvironments(api, settings, paths, usersOf, vaultOf) : null
   }
 
   get namespace(): string {
@@ -455,6 +465,37 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   /**
+   * Pourquoi le pod des fils ne peut pas monter ce vault, ou null (#729). Il doit être
+   * sous le volume des projets. Rien du dossier de l'instance : outre la base et
+   * `secret.key`, ses sous-dossiers tiennent les comptes et les jetons de chacun, que le
+   * pod partagé des fils livrerait à tous les agents hors projet.
+   */
+  vaultRefusal(vault: string): string | null {
+    const data = posix.normalize(this.paths.data)
+    const path = posix.normalize(vault)
+    if (isWithin(path, data) || isWithin(data, path)) {
+      return `The vault ${vault} is in Solera's data folder ${this.paths.data}, or contains it, with its database, its keys and everyone's accounts: no pod mounts it.`
+    }
+    if (subPathOf(this.settings.workspaceDir, vault) === null) {
+      return `The vault ${vault} is not under ${this.settings.workspaceDir}, the projects volume: move it there to run a Knowledge task in the cluster.`
+    }
+    return null
+  }
+
+  /** Le pod des fils monte-t-il ce dossier ? Sinon, la vraie raison : redémarrer n'aide que si le vault a changé. */
+  private assertThreadsMount(cwd: string): void {
+    const path = posix.normalize(cwd)
+    if (isWithin(path, posix.normalize(this.paths.threads))) return
+    if (this.threadsVault !== null && isWithin(path, posix.normalize(this.threadsVault))) return
+    const reason =
+      this.vaultRefusal(cwd) ??
+      (existsSync(cwd)
+        ? `The pod of sessions outside a project does not mount ${cwd}: it was started before this vault was set. Restart it from Services.`
+        : `The vault ${cwd} does not exist.`)
+    throw new ContainerRefusal('devcontainer_failed', reason)
+  }
+
+  /**
    * Démarre le pod du projet s'il ne tourne pas, et y apporte le CLI de l'agent. Lève un
    * `ContainerRefusal`, avec sa raison, quand il ne peut pas servir.
    */
@@ -485,6 +526,8 @@ export class PodEnvironments implements ProjectContainers {
         'The pod of this project was started before your first session in it, and does not mount your Claude folder: restart it from Services.',
       )
     }
+    // Une tâche Savoir tourne dans le vault : le pod des fils doit le monter, au même chemin.
+    if (project.id === THREADS_POD_PROJECT) this.assertThreadsMount(need.cwd)
     await this.runCreationCommands(project.id, pod, need.cwd, need.onLog ?? silentLog)
     await this.postStart(project.id, pod, need.onLog ?? silentLog)
     if (need.agent) {
@@ -891,6 +934,8 @@ export class PodEnvironments implements ProjectContainers {
     // La première étape avant tout refus : un échec dit laquelle (#743).
     enterStep(log, 'pod')
     const { configuration, compose, devcontainer } = await this.devcontainerOf(project)
+    // Lu une fois : ce qu'on monte et ce qu'on attend des montages doivent dire le même vault.
+    const vault = project.id === THREADS_POD_PROJECT ? this.vaultOf() : null
     const name = this.podName(project.id)
     const runners = this.requireRunners()
     let existing = await this.get(name)
@@ -924,8 +969,7 @@ export class PodEnvironments implements ProjectContainers {
           project.id === THREADS_POD_PROJECT
             ? devcontainer
             : { ...devcontainer, containerEnv: { ...packageCacheEnv(join(this.lifecycleCacheDir(project.id), 'packages')), ...devcontainer.containerEnv } },
-        workspace: { claim: this.settings.workspaceClaim, mounts: project.id === THREADS_POD_PROJECT ? [] : [this.workspaceMount(project)] },
-        data: { claim: this.settings.dataClaim, mounts: await this.dataMounts(project, homes) },
+        ...(await this.volumeMounts(project, homes, vault, log)),
         memory: devMemoryOf(this.memoryBudgetOf(project), services?.memoryLimits ?? [], this.settings.memory.request),
         services,
         runner: await this.runnerPlan(name),
@@ -982,6 +1026,7 @@ export class PodEnvironments implements ProjectContainers {
     }
     enterStep(log, 'checks')
     this.homes.set(project.id, mountedHomes(ready))
+    if (project.id === THREADS_POD_PROJECT) this.threadsVault = mountedVault(ready, vault)
     const uid = ready.metadata.uid
     const pod: RunningPod = {
       name,
@@ -1533,6 +1578,32 @@ export class PodEnvironments implements ProjectContainers {
     return pod.target
   }
 
+  /**
+   * Les montages du pod d'un projet sur les deux volumes. Le pod des fils n'a pas de
+   * projet, mais monte le vault s'il est sous le volume des projets (#729) ; sinon, ou
+   * absent, le démarrage le dit et le pod part sans lui.
+   */
+  private async volumeMounts(project: Project, homes: string[], vault: string | null, log: (line: string) => void): Promise<Pick<PodPlan, 'workspace' | 'data' | 'workingDir'>> {
+    const data = await this.dataMounts(project, homes)
+    if (project.id !== THREADS_POD_PROJECT) {
+      return { workspace: { claim: this.settings.workspaceClaim, mounts: [this.workspaceMount(project)] }, data: { claim: this.settings.dataClaim, mounts: data } }
+    }
+    const workspace: VolumeMount[] = []
+    const refusal = vault === null ? null : this.vaultRefusal(vault)
+    if (vault === null) {
+      // Pas de vault : rien à monter, rien à dire.
+    } else if (refusal) {
+      log(refusal)
+    } else if (!existsSync(vault)) {
+      log(`The vault ${vault} does not exist: the pod starts without it.`)
+    } else {
+      workspace.push({ subPath: subPathOf(this.settings.workspaceDir, vault)!, mountPath: vault, readOnly: false })
+      log(`Mounting the vault ${vault}, for Knowledge tasks`)
+    }
+    // Le dossier de travail du conteneur reste la racine : le vault n'est pas son projet.
+    return { workspace: { claim: this.settings.workspaceClaim, mounts: workspace }, data: { claim: this.settings.dataClaim, mounts: data }, workingDir: '/' }
+  }
+
   private workspaceMount(project: Project): VolumeMount {
     const subPath = subPathOf(this.settings.workspaceDir, project.workspacePath)
     if (!subPath) {
@@ -1737,6 +1808,13 @@ export function mountedHomes(pod: PodObject): Set<string> {
     if (match) homes.add(match[1]!)
   }
   return homes
+}
+
+/** Le vault parmi les montages du conteneur `dev` d'un pod : celui qu'on attend, s'il y est. */
+export function mountedVault(pod: PodObject, vault: string | null): string | null {
+  if (vault === null) return null
+  const dev = pod.spec?.containers?.find((container) => container.name === POD_CONTAINER) ?? pod.spec?.containers?.[0]
+  return (dev?.volumeMounts ?? []).some((mount) => mount.mountPath === vault) ? vault : null
 }
 
 /** Le pod d'une session confinée (#312), pas celui d'un projet. */
