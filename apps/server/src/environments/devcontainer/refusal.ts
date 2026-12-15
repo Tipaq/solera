@@ -19,7 +19,9 @@ export class ContainerRefusal extends Error {
       | 'pod_agent_unsupported'
       /** Un pod `sealed` qui joint encore le réseau en direct, ou qu'on ne peut pas vérifier (#412). */
       | 'sealed_not_enforced'
-      | 'sealed_unverifiable',
+      | 'sealed_unverifiable'
+      /** Un cluster dont le chart ne pose pas ce qu'il faut à un pod `sealed` (#746). */
+      | 'sealed_unavailable',
     message: string,
     /** Ce que la traduction du code demande en plus du message, qui fait `detail`. */
     readonly params: Record<string, string> = {},

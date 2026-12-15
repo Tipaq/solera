@@ -12,7 +12,8 @@ import type { AgentRegistry } from '../src/agents/registry.js'
 import type { RunnerContext } from '../src/agents/types.js'
 import { dataPaths, type Config } from '../src/config.js'
 import { EventLog } from '../src/events/event-log.js'
-import { soleraUrlForAgents } from '../src/instance/agent-url.js'
+import { endpointOf, sealedPolicy } from '../src/environments/confined/sealed/policy.js'
+import { soleraUrlForAgents, soleraUrlOnMachine } from '../src/instance/agent-url.js'
 import type { SecretStore } from '../src/secrets/store.js'
 import { SessionManager } from '../src/sessions/session-manager.js'
 import { mcpApp, mcpClient, sessionMcp, sessionScope } from './session-mcp-support.js'
@@ -179,6 +180,15 @@ test('adresse de Solera pour les agents : la boucle locale quand le serveur éco
   assert.equal(soleraUrlForAgents({ ...server, host: '100.64.0.7', port: 8081 }), 'http://100.64.0.7:8081')
   assert.equal(soleraUrlForAgents({ ...server, host: 'fd7a::1' }), 'http://[fd7a::1]:7517')
   assert.equal(soleraUrlForAgents({ ...server, agentUrl: 'http://solera.local:9000/' }), 'http://solera.local:9000')
+})
+
+test("adresse de Solera pour une session sealed sur l'hôte (#746) : la boucle locale, jamais agentUrl, qui fermerait l'API du CLI sur 443", () => {
+  const server = { host: '0.0.0.0', port: 7517, publicUrl: '', agentUrl: 'https://solera.example' }
+  assert.equal(soleraUrlOnMachine(server), 'http://127.0.0.1:7517')
+  const api = { method: 'CONNECT', host: 'api.anthropic.com', port: 443, path: '' }
+  assert.deepEqual(sealedPolicy({ agent: 'claude', mcp: endpointOf(soleraUrlOnMachine(server)) }).decide(api), { action: 'allow' })
+  // Ce que donnait agentUrl : le MCP sur 443, et tout nom de domaine refusé sur ce port.
+  assert.equal(sealedPolicy({ agent: 'claude', mcp: endpointOf(soleraUrlForAgents(server)) }).decide(api).action, 'deny')
 })
 
 test('jetons de session : un par portée, révoqués ensemble', () => {
