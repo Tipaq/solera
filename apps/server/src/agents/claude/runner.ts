@@ -56,7 +56,7 @@ import { fromSdkMcpStatus, toSdkMcpServers } from './mcp.js'
 import { skillLibraryLaunchOptions } from './skill-library.js'
 import { sessionLookup } from './transcript.js'
 import { BUILTIN_MCP_SERVER_ID } from '../mcp-builtin.js'
-import { claudeMdExcludes } from '../../instructions/store.js'
+import { claudeMdExcludes } from './claude-md-excludes.js'
 import { flagSettings, liveFlagSettings } from './flag-settings.js'
 import { toPermissionMode } from './permission-mode.js'
 import {
@@ -202,6 +202,8 @@ export class ClaudeRunner implements AgentRunner {
    * chaud, or c'est le lancement qui décide, pas le réglage courant.
    */
   private readonly launchedWithBypass: boolean
+  /** L'auto mode demandé n'a pas été accordé à une session seule : plus rien ne s'exécute. */
+  private modeRefused = false
   /**
    * Ce que la session a réellement reçu, pour ne renvoyer `setMcpServers` que sur un
    * vrai changement. Le SDK relance chaque serveur à l'appel, donc un appel inutile
@@ -243,9 +245,8 @@ export class ClaudeRunner implements AgentRunner {
     // défaut de Claude Code et n'y ajoute que cet appendice.
     const overview = this.ctx.projectOverview(config)
     this.skillRoots = this.ctx.skillRoots(config)
-    // Tout chemin passé au CLI l'est tel que son environnement le voit : dans un dev
-    // container sous Windows natif, `C:\…` y est `/mnt/c/…` (#151). Le `cwd` est traduit
-    // par l'environnement lui-même.
+    // Tout chemin passé au CLI l'est tel que son environnement le voit. Le `cwd`
+    // est traduit par l'environnement lui-même.
     const inside = (path: string) => this.ctx.environment.pathInside(path)
     const library = skillLibraryLaunchOptions(this.skillRoots.map(inside))
     const memoryDir = this.ctx.memoryDir(config)
@@ -279,11 +280,11 @@ export class ClaudeRunner implements AgentRunner {
           ...library.additionalDirectories,
         ],
         plugins: library.plugins,
-        // Transmis en mémoire, à chaque lancement. Rien n'en est écrit dans
-        // `~/.claude.json` : une conversation reprise dans le CLI natif n'aura donc pas
-        // ces serveurs, ce qui est le prix de ne pas toucher aux fichiers de
-        // l'utilisateur. Relevé par sonde, ce n'est pas déductible de la documentation.
-        mcpServers: this.appliedMcpServers,
+        // Aucun serveur au lancement : le SDK les passerait dans l'argv
+        // (`--mcp-config`), que tout processus du même uid lit dans `ps`, jeton du
+        // serveur intégré compris (#708). Ils partent juste après par le canal de
+        // contrôle, voir plus bas.
+        mcpServers: {},
         strictMcpConfig: config.strictMcp,
         // Nommer sa session ne demande pas d'accord : le geste ne touche qu'un titre que
         // l'utilisateur n'a pas choisi, et le daemon protège le sien. Seul cet outil du
@@ -338,10 +339,43 @@ export class ClaudeRunner implements AgentRunner {
     // Même raison pour les boucles, qui meurent elles aussi avec le process. Le hook
     // les rétablira à la fin du premier tour si le CLI en a restauré à la reprise.
     this.ctx.emit({ type: 'loops.updated', loops: [] })
-    void this.publishMcpStatus()
 
     // Consommé en tâche de fond : le runner survit à la requête HTTP qui l'a créé.
     void this.consume()
+
+    void this.sendLaunchMcpServers(this.session).then(() => this.publishMcpStatus())
+  }
+
+  /**
+   * Les serveurs MCP de la session, par le canal de contrôle (stdin) plutôt que par
+   * l'argv : leurs en-têtes et leur environnement portent des jetons.
+   *
+   * Pas attendu par `start` : le CLI lit stdin dans l'ordre et ne prend le premier
+   * message qu'une fois la requête finie, serveurs connectés et outils listés. Sondé
+   * avec le CLI 2.1.301, y compris avec un serveur lent ; c'était déjà le cas avec
+   * `--mcp-config`. Un serveur qui ne répond pas retient ce premier tour 30 s, comme
+   * avant.
+   *
+   * Transmis en mémoire : rien n'en est écrit dans `~/.claude.json`, une conversation
+   * reprise dans le CLI natif n'aura donc pas ces serveurs, ce qui est le prix de ne pas
+   * toucher aux fichiers de l'utilisateur.
+   *
+   * Un échec n'empêche pas la session : un CLI mort au lancement est rapporté par
+   * `consume`, avec un meilleur diagnostic que ce refus. Les serveurs passent alors en
+   * échec dans l'inventaire.
+   */
+  private async sendLaunchMcpServers(session: Query): Promise<void> {
+    const servers = this.appliedMcpServers
+    if (Object.keys(servers).length === 0) return
+    try {
+      await session.setMcpServers(servers)
+    } catch (err) {
+      const error = errorMessage(err)
+      process.stderr.write(`[claude ${this.conversationId}] serveurs MCP non transmis : ${error}\n`)
+      // Rien n'a été reçu : le prochain `applyConfig` doit les renvoyer.
+      this.appliedMcpServers = {}
+      this.mcpFailures = [...this.mcpFailures, ...failedStatuses(Object.keys(servers).map((name) => ({ name, error })))]
+    }
   }
 
   private async consume(): Promise<void> {
@@ -567,6 +601,11 @@ export class ClaudeRunner implements AgentRunner {
             process.stderr.write(
               `[claude ${this.conversationId}] mode de permission divergent : demandé=${requested} obtenu=${message.permissionMode} version=${message.claude_code_version}\n`,
             )
+          }
+          // Seule, une session en auto mode qui ne l'obtient pas s'arrête (D15) : le mode
+          // de repli demanderait à quelqu'un qui n'est pas là, ou laisserait faire plus.
+          if (message.permissionMode !== requested && requested === 'auto' && this.ctx.autonomous && !this.modeRefused) {
+            this.refuseMode(message.permissionMode)
           }
           const first = this.sessionId === null
           this.sessionId = message.session_id
@@ -895,6 +934,7 @@ export class ClaudeRunner implements AgentRunner {
    * la relier à l'instance.
    */
   private readonly handleToolRequest: CanUseTool = (toolName, input, options) => {
+    if (this.modeRefused) return Promise.resolve({ behavior: 'deny', message: 'Auto mode unavailable: this unattended session stopped.' })
     if (toolName === ASK_USER_QUESTION) return this.requestQuestion(input)
     if (toolName === EXIT_PLAN_MODE) return this.requestPlanReview(input)
     return this.requestPermission(toolName, input, options)
@@ -1368,6 +1408,22 @@ export class ClaudeRunner implements AgentRunner {
       // Un titre absent n'est pas une panne : la conversation garde le sien.
       return null
     }
+  }
+
+  /**
+   * Arrête une session seule à qui le CLI n'accorde pas l'auto mode (D15) : refus,
+   * jamais de repli. L'erreur dit pourquoi dans le fil, le tour en cours s'interrompt et
+   * tout appel d'outil qui suivrait est refusé.
+   */
+  private refuseMode(obtained: string): void {
+    this.modeRefused = true
+    this.ctx.emit({
+      type: 'error',
+      code: 'auto_mode_unavailable',
+      message: `Auto mode is not available to this session (Claude Code started in ${obtained}): an unattended session never falls back to another mode. Check the account and the model.`,
+      recoverable: false,
+    })
+    void this.interrupt()
   }
 
   async interrupt(): Promise<void> {

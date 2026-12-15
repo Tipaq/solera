@@ -111,3 +111,23 @@ export interface DesktopBridge {
     colors(background: string, foreground: string): Promise<void>
   }
 }
+
+/**
+ * Ce que l'app de bureau demande au serveur avant de quitter (D14), sur
+ * `GET /api/desktop/activity` : les sessions qui travaillent (un tour, une question en
+ * attente, un travail de fond ou une boucle), et parmi elles celles qu'un hôte de runner
+ * porte, qui survivent à l'arrêt du serveur (ADR 0006).
+ */
+export interface DesktopActivity {
+  working: number
+  survivors: number
+}
+
+/**
+ * Le résultat de `POST /api/desktop/stop-agents` : les runners arrêtés, puis les hôtes.
+ * `remaining` liste les pid d'hôtes dont le groupe vit encore, vide quand il ne reste rien.
+ */
+export interface DesktopStopResult {
+  stopped: number
+  remaining: number[]
+}

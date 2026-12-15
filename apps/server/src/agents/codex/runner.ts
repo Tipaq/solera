@@ -4,6 +4,7 @@ import { errorMessage } from '../../text.js'
 import { agentProcessEnv } from '../process-env.js'
 import {
   CLI_DEFAULT,
+  isConfined,
   parseElicitationFields,
   type AgentConfig,
   type AgentQuestion,
@@ -210,8 +211,7 @@ export class CodexRunner implements AgentRunner {
   private readonly turn: TurnGuard
   private readonly interactions: PendingInteractions
   /**
-   * Un chemin de l'hôte tel que le CLI le voit, et l'inverse : dans un dev container
-   * sous Windows natif, `C:\…` y est `/mnt/c/…` (#151, #152).
+   * Un chemin de l'hôte tel que le CLI le voit, et l'inverse (#152).
    */
   private readonly inside = (path: string) => this.ctx.environment.pathInside(path)
   private readonly outside = (path: string) => this.ctx.environment.pathOutside(path)
@@ -276,11 +276,21 @@ export class CodexRunner implements AgentRunner {
   }
 
   /**
+   * Confiné, Codex lâche son propre bac à sable, quel que soit le réglage. Sous Linux il
+   * passe par bwrap et un espace de noms utilisateur que le confinement lui interdit
+   * (`--disable-userns`, le seccomp de Docker), sans repli ; sous macOS par
+   * `sandbox-exec`, qui ne s'imbrique pas dans le seatbelt. Chaque commande échouerait.
+   */
+  private sandboxMode(): CodexConfig['sandbox'] {
+    return isConfined(this.ctx.environment.environment) ? 'danger-full-access' : this.config.sandbox
+  }
+
+  /**
    * `sandbox` est une chaîne côté configuration Solera, mais une union objet dans le
    * protocole. La traduction vit ici, à partir des types générés.
    */
   private sandboxPolicy(): SandboxPolicy {
-    switch (this.config.sandbox) {
+    switch (this.sandboxMode()) {
       case 'read-only':
         return { type: 'readOnly', networkAccess: this.config.webSearch }
       case 'danger-full-access':
@@ -354,7 +364,7 @@ export class CodexRunner implements AgentRunner {
           threadId: this.ctx.resumeSessionId,
           cwd: this.inside(this.ctx.cwd),
           approvalPolicy: this.approvalPolicy(),
-          sandbox: this.config.sandbox,
+          sandbox: this.sandboxMode(),
           model: this.config.model,
           config: threadConfig,
           developerInstructions,
@@ -366,7 +376,7 @@ export class CodexRunner implements AgentRunner {
       : await this.client.call<ThreadStartResponse, 'thread/start'>('thread/start', {
           cwd: this.inside(this.ctx.cwd),
           approvalPolicy: this.approvalPolicy(),
-          sandbox: this.config.sandbox,
+          sandbox: this.sandboxMode(),
           model: this.config.model,
           config: threadConfig,
           developerInstructions,

@@ -1,0 +1,76 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if not (or .Values.networkPolicy.ingressFrom .Values.networkPolicy.extraFrom) }}
+{{- fail "networkPolicy.enabled : renseigne networkPolicy.ingressFrom, sinon personne ne joint Solera" }}
+{{- end }}
+{{- if and .Values.metrics.enabled (not .Values.metrics.from) }}
+{{- fail "metrics.enabled avec networkPolicy.enabled : renseigne metrics.from (le collecteur), sinon personne ne lit les métriques" }}
+{{- end }}
+# Réserve le port de l'interface à l'ingress : un pod du même CIDR qui joindrait le
+# Service directement pourrait écrire son propre X-Forwarded-For, cru par
+# trustedProxies, et contourner la limite de tentatives de connexion. Les pods de
+# projet et de session ont le port des agents, qui ne sert que le MCP et ignore
+# les en-têtes de proxy (#716).
+# L'egress n'est pas touché : l'installation des CLI et les API des agents en ont besoin.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "solera.fullname" . }}
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "solera.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      from:
+        {{- with .Values.networkPolicy.ingressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.networkPolicy.extraFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    {{- if .Values.metrics.enabled }}
+    # Le collecteur de métriques, seul sur leur port.
+    - ports:
+        - port: metrics
+          protocol: TCP
+      from:
+        {{- toYaml .Values.metrics.from | nindent 8 }}
+    {{- end }}
+    {{- if .Values.environments.enabled }}
+    # Les pods de projet et de session joignent le MCP de Solera par son Service.
+    - ports:
+        - port: agents
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+    # Les hôtes de runner de tous les pods d'environnement, scellés compris (#416) : leur
+    # seule connexion, qui exige le jeton de l'hôte.
+    - ports:
+        - port: runners
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+    # Les proxys des sessions `sealed` (#412), pour leurs seuls pods.
+    - ports:
+        - port: {{ .Values.environments.sealedProxyPorts.from }}
+          endPort: {{ .Values.environments.sealedProxyPorts.to }}
+          protocol: TCP
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.environments.namespace | quote }}
+          podSelector:
+            matchLabels:
+              solera.dev/network: sealed
+    {{- end }}
+{{- end }}

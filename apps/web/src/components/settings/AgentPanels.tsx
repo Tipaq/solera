@@ -1,6 +1,6 @@
-import { Check, Copy, Download, KeyRound, LogIn, RefreshCw } from 'lucide-react'
+import { Check, Copy, Download, EyeOff, KeyRound, LogIn, RefreshCw } from 'lucide-react'
 import type { AgentAuthDto, AgentAvailabilityDto, AgentKind } from '@solera/protocol'
-import { Badge, Banner, Button, Card, CardBody, CardHeader } from '@solera/ui'
+import { Badge, Banner, Button, Card, CardBody, CardHeader, SwitchRow } from '@solera/ui'
 import { useInstallAgent, versionMismatch } from '../../lib/agents'
 import { useCopy } from '../../lib/clipboard'
 import { useTranslate, type MessageKey } from '../../lib/i18n'
@@ -58,6 +58,57 @@ function Pending() {
   )
 }
 
+
+/** Ce que le masquage fait déjà pour chaque CLI : le jeton couvert, ou le refus tant qu'il ne l'est pas. */
+const MASKING_SCOPE: Record<AgentKind, MessageKey> = {
+  claude: 'settings.agents.masking.scope.claude',
+  codex: 'settings.agents.masking.scope.codex',
+  grok: 'settings.agents.masking.scope.grok',
+  opencode: 'settings.agents.masking.scope.opencode',
+}
+
+/**
+ * Masquage du jeton de compte dans les sessions confinées sur l'hôte (D12, #423) : un
+ * réglage d'instance, que seul l'administrateur change. Allumé, l'agent ne voit qu'une
+ * sentinelle ; un compte que le masquage ne couvre pas refuse la session.
+ */
+export function CredentialMaskingCard({
+  agent,
+  checked,
+  onCheckedChange,
+  disabled = false,
+  error = false,
+}: {
+  agent: AgentKind
+  checked: boolean | undefined
+  onCheckedChange: (checked: boolean) => void
+  /** Pas administrateur, ou l'écriture en cours. */
+  disabled?: boolean
+  error?: boolean
+}) {
+  const t = useTranslate()
+  const label = AGENT_LABELS[agent]
+
+  return (
+    <Card>
+      <CardHeader title={t('settings.agents.masking.title')} description={t('settings.agents.masking.description')} icon={<EyeOff size={16} />} />
+      <CardBody className="flex flex-col gap-3">
+        {error ? <Banner>{t('settings.layer.saveError')}</Banner> : null}
+        {checked === undefined ? (
+          <Pending />
+        ) : (
+          <SwitchRow
+            checked={checked}
+            onCheckedChange={onCheckedChange}
+            disabled={disabled}
+            label={t('settings.agents.masking.switch', { label })}
+            description={t(MASKING_SCOPE[agent], { label })}
+          />
+        )}
+      </CardBody>
+    </Card>
+  )
+}
 
 /**
  * Installation : la version présente face à celle que Solera vise, et de quoi poser

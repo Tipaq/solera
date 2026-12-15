@@ -350,23 +350,13 @@ test('a command in a project that runs confined fails without leaving the host t
   const { db, executed, scheduled, sweep, runsOf } = await harness(t)
   const row = scheduled()
   const due = loadAction(db, row.id).nextRunAt!
-  db.update(projects).set({ environmentConfined: true }).where(eq(projects.id, 'project')).run()
+  db.update(projects).set({ profile: 'workspace' }).where(eq(projects.id, 'project')).run()
 
   await sweep(due)
   assert.deepEqual(executed, [])
   const [run] = runsOf(row.id)
   assert.equal(run!.status, 'failed')
   assert.match(run!.excerpt!, /confin/)
-})
-
-test('a project whose autonomous sessions run confined keeps its scheduled commands off the host too', async (t) => {
-  const { db, executed, scheduled, sweep, runsOf } = await harness(t)
-  const row = scheduled()
-  db.update(projects).set({ autonomousConfined: true }).where(eq(projects.id, 'project')).run()
-
-  await sweep(loadAction(db, row.id).nextRunAt!)
-  assert.deepEqual(executed, [])
-  assert.equal(runsOf(row.id)[0]!.status, 'failed')
 })
 
 test('a vanished directory is a failed passage, not a run elsewhere', async (t) => {
@@ -469,12 +459,12 @@ test('an agent resuming a paused command asks for review again', async (t) => {
 
 test('a confined session, or a scheduled run, cannot schedule a command', async (t) => {
   const { db, mcp } = await harness(t)
-  db.update(conversations).set({ environmentConfined: true }).where(eq(conversations.id, 'agent')).run()
+  db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()
   const confined = await mcp('register_action', { label: 'Out', kind: 'task', command: 'true', schedule: { every_minutes: 60 } })
   assert.equal(confined.isError, true)
   assert.match(confined.content[0]!.text, /confin/)
 
-  db.update(conversations).set({ environmentConfined: false, scheduleId: 'some-task' }).where(eq(conversations.id, 'agent')).run()
+  db.update(conversations).set({ profile: 'open', scheduleId: 'some-task' }).where(eq(conversations.id, 'agent')).run()
   const fromRun = await mcp('register_action', { label: 'Out', kind: 'task', command: 'true', schedule: { every_minutes: 60 } })
   assert.equal(fromRun.isError, true)
   assert.equal(db.select().from(projectActions).all().length, 0)
@@ -626,7 +616,7 @@ test('a paused scheduled service neither starts nor stops', async (t) => {
 
 test('a scheduled service in a confined project fails without starting on the host', async (t) => {
   const { db, sweep, systemd, runsOf } = await harness(t)
-  db.update(projects).set({ autonomousConfined: true }).where(eq(projects.id, 'project')).run()
+  db.update(projects).set({ profile: 'workspace' }).where(eq(projects.id, 'project')).run()
   const row = createAction(db, 'project', { label: 'Dev', kind: 'service', command: 'pnpm dev', schedule: WINDOW }, null)
 
   await sweep(loadAction(db, row.id).nextRunAt!)

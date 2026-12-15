@@ -171,6 +171,27 @@ simultanées acceptable.
 en état `running` comme `interrupted` et appende un événement `error` explicite dans leur
 journal. Aucune conversation ne reste bloquée dans un état « en cours » mensonger.
 
+**Hôte de runner** (`runners.host`, ADR 0006). Les sessions non confinées de la machine
+peuvent tourner dans un process à part, l'hôte de runner, que le serveur lance détaché et
+qui l'appelle par WebSocket (`/api/v1/runners/connect`). L'hôte porte les runners entiers
+(adaptateur, SDK, CLI) et survit au serveur : ses événements attendent dans un spool, le
+serveur les écrit au journal une seule fois, et un serveur redémarré reprend les runners
+que l'hôte annonce à son retour, au lieu de les marquer `interrupted`. Ce qu'aucun hôte
+n'a réclamé au bout d'une minute est marqué `interrupted` comme ci-dessus.
+
+Dans un cluster, chaque pod de projet ou de session confinée a son hôte (#652), qui est
+la commande de son conteneur et y porte **tous** les processus : runners, terminaux,
+services, actions, sondes. Son jeton vient d'un Secret du pod, monté en lecture seule.
+Les runners d'un pod de projet survivent à un redémarrage du serveur ; ceux d'une session
+confinée non, son pod étant supprimé au démarrage.
+
+Dans un dev container Docker, un hôte de runner tourne toujours, quel que soit
+`runners.host` : un par conteneur, celui du projet comme celui d'une session confinée. Il
+porte les runners des sessions du conteneur et tous ses processus (terminaux, services,
+actions, sondes). Un hôte de projet survit au redémarrage du serveur, qui retrouve le
+conteneur avant de reprendre ses sessions. Celui d'une session confinée meurt avec son
+conteneur, que le serveur suivant supprime.
+
 ---
 
 ## 4. Modèle de données
@@ -2186,8 +2207,34 @@ Deux points à retenir :
 - **Le cookie de session est `Secure` par requête**, pas par variable d'environnement :
   la même instance répond en clair sur le réseau local et en HTTPS derrière l'ingress.
   Un `Secure` global casserait l'accès en clair, son absence priverait l'accès chiffré
-  de la protection. `trustProxy` est actif, donc `request.protocol` suit
+  de la protection. Derrière un proxy de confiance, `request.protocol` suit
   `X-Forwarded-Proto`.
+- **Seuls les proxys de confiance sont crus** (`server.trusted_proxies`, ou
+  `SOLERA_TRUSTED_PROXIES`). Par défaut la boucle locale seule (`loopback`), d'où
+  proxifient un nginx local et Tailscale Serve. Pas les réseaux privés : une machine
+  du réseau local ou un pod du cluster y écrirait l'adresse comptée. Le chart Helm
+  ajoute le CIDR des pods de k3s (`trustedProxies`, `loopback,10.42.0.0/16`), où vit
+  l'ingress. Croire tout `X-Forwarded-For` laissait un client choisir l'adresse que compte la
+  limite de tentatives de connexion, et en changer à chaque essai. Cette table de
+  tentatives est bornée (10 000 adresses, fenêtres échues balayées d'abord).
+- **Les pods d'agents ont leur port** (`server.agent_port`, `SOLERA_AGENT_PORT` ; 7518
+  dans le chart). Les pods de projet et de session partagent la plage de l'ingress,
+  que `trustedProxies` croit : sur le port de l'interface, ils écriraient leur propre
+  `X-Forwarded-For`. Une NetworkPolicy ne filtre pas par chemin, d'où un second port
+  qui ne sert que le MCP et retire les en-têtes de proxy ; la NetworkPolicy du chart
+  le réserve aux pods de `environments.namespace` et l'autre à l'ingress. Restreindre
+  `trustedProxies` aux pods de Traefik ne tenait pas : leurs adresses changent à
+  chaque redémarrage (#716).
+- **Les métriques ont leur port** (`server.metrics_port`, `SOLERA_METRICS_PORT` ; 9464
+  dans le chart avec `metrics.enabled`). `GET /metrics` au format Prometheus, sans
+  authentification : ni l'ingress ni la NetworkPolicy ne l'ouvrent à d'autres que le
+  collecteur (`metrics.from`). Liste des séries et tableau de bord : `deploy/grafana/`
+  (#419).
+- **Liveness et readiness diffèrent** (#419). `/api/health` dit seulement que le process
+  répond : un échec redémarre le pod, la sonde ne touche donc à rien d'autre (#428).
+  `/api/ready` répond 503 dès le début d'un arrêt, et quand la base est fermée (un
+  `select 1`, qui ne voit ni une base lente ni un disque plein) : un échec ne fait que
+  retirer le pod du Service. Les deux sont publiques.
 - **Le nom du cookie de session porte l'empreinte du répertoire de données**
   (`solera_session_<8 hex>`). Un cookie ne distingue pas les ports : deux instances sur
   la même machine — le daemon et un serveur d'essai — se voient sous le même nom d'hôte,

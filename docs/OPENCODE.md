@@ -49,6 +49,16 @@ configuration. Solera les injecte par `OPENCODE_CONFIG_CONTENT`, fusionné par-d
 l'`opencode.json` du poste sans y écrire. En changer relance donc le serveur de la
 conversation, qui reprend sa session (elles vivent dans la base d'opencode).
 
+Sauf les serveurs MCP : leurs en-têtes et leur environnement portent des jetons, et
+l'environnement d'un process se lit dans `/proc/<pid>/environ` par tout process du même
+uid (#708). `OpencodeServer` les envoie en parallèle par `POST /mcp` une fois le serveur
+en écoute, en mémoire seulement. `POST /instance/dispose` les oublie : ils sont renvoyés
+après chaque rechargement. Un serveur injoignable passe en `failed` dans l'inventaire,
+avec la raison, sans emporter les autres ni la session : opencode accepte l'envoi et
+rend l'échec dans `GET /mcp` (sondé sur la 1.19.3). Un envoi qu'il refuserait en HTTP
+(configuration invalide, cas non sondé) est joint à l'inventaire de la même façon. Changer de serveurs relance toujours
+le serveur de la conversation.
+
 Modèle (`fournisseur/modèle`), variante et agent primaire partent avec chaque message et
 se changent à chaud.
 
@@ -56,7 +66,7 @@ se changent à chaud.
 |---|---|
 | Modifications, commandes, accès web | `permission.edit`, `.bash`, `.webfetch` : `ask`, `allow`, `deny`, ou rien (la règle du poste) |
 | Dossiers ouverts à l'agent (`extraDirectories` : réglages, worktrees, prototypes, mémoire, pièces jointes) et skills | `permission.external_directory`, un motif `dossier/**` en `allow` chacun |
-| Serveurs MCP du registre, serveur de Solera | `mcp.<nom>`, `local` ou `remote` ; `timeout: 180000` pour le serveur de Solera (voir plus bas) |
+| Serveurs MCP du registre, serveur de Solera | `POST /mcp` après le lancement (pas `OPENCODE_CONFIG_CONTENT`), `local` ou `remote` ; `timeout: 180000` pour le serveur de Solera (voir plus bas) |
 | Bibliothèque de skills | `skills.paths` ; ils apparaissent parmi les commandes en `/` |
 | Consignes tenues dans SOLERA.md | `system` de chaque message ; `OPENCODE_DISABLE_PROJECT_CONFIG=1` masque `AGENTS.md` et `CLAUDE.md` du dépôt |
 
@@ -128,6 +138,15 @@ La sonde manuelle `pnpm --filter @solera/server opencode:probe` fait un vrai tou
 l'opencode installé, avec le modèle gratuit `opencode/big-pickle`. Elle laisse une
 session dans la base d'opencode et affiche son identifiant, à supprimer avec
 `opencode session delete <id>`.
+
+La sonde manuelle `pnpm --filter @solera/server opencode:mcp-probe` vérifie les
+serveurs MCP envoyés par `POST /mcp` (#722) : l'outil d'un serveur HTTP à jeton est
+appelé au premier tour d'une session neuve, après un rechargement de l'instance et au
+premier tour d'une session reprise ; un serveur injoignable est en `failed` ; aucun
+process de la session (`opencode serve` et ses descendants) ne porte le jeton dans
+`/proc/<pid>/environ`. Linux seulement. Elle supprime sa session à la fin.
+`OPENCODE_BIN` désigne un autre binaire que `~/.opencode/bin/opencode`, `OPENCODE_MODEL`
+un autre modèle que `opencode/big-pickle`.
 
 Pour mettre à jour l'API : lancer `pnpm opencode:types`, relire le diff, corriger
 `packages/opencode-bindings/src/index.ts` si un schéma a bougé, puis relancer la sonde.

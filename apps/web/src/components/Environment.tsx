@@ -1,12 +1,12 @@
 import { Container, Monitor, ShieldCheck } from 'lucide-react'
-import { environmentKey, environmentServiceId, type ExecutionEnvironment } from '@solera/protocol'
+import { environmentKey, environmentServiceId, isConfined, type ExecutionEnvironment } from '@solera/protocol'
 import { Link } from 'react-router-dom'
 import { Select, Tooltip, cx } from '@solera/ui'
 import { useTranslate } from '../lib/i18n'
 
 /**
- * L'environnement d'exécution d'une session : où tournent son CLI et ses terminaux, et
- * s'ils y sont confinés (ADR 0001). Le choisir, et le montrer.
+ * L'environnement d'exécution d'une session : sa chaîne d'outils, et son profil
+ * d'isolation (ADR 0001, D1). Le choisir, et le montrer.
  */
 
 /** La clé de son libellé ; `.hint` ajouté, celle de sa ligne d'aide. */
@@ -15,8 +15,8 @@ export function labelKey(environment: ExecutionEnvironment) {
 }
 
 export function EnvironmentIcon({ environment, size }: { environment: ExecutionEnvironment; size: number }) {
-  if (environment.confined) return <ShieldCheck size={size} />
-  return environment.where === 'host' ? <Monitor size={size} /> : <Container size={size} />
+  if (isConfined(environment)) return <ShieldCheck size={size} />
+  return environment.toolchain === 'machine' ? <Monitor size={size} /> : <Container size={size} />
 }
 
 /**
@@ -75,9 +75,9 @@ export function environmentServicesPath(
   session: { id: string; projectId: string | null },
 ): string | null {
   const id =
-    environment.where === 'devcontainer' && !environment.confined && session.projectId
+    environment.toolchain === 'devcontainer' && !isConfined(environment) && session.projectId
       ? environmentServiceId({ kind: 'devcontainer', projectId: session.projectId })
-      : environment.confined
+      : isConfined(environment)
         ? environmentServiceId({ kind: 'sandbox', conversationId: session.id })
         : null
   if (!id) return null
@@ -130,54 +130,35 @@ export function EnvironmentPill({
   return inline ? <Tooltip label={tip}>{pill}</Tooltip> : pill
 }
 
-/** Le confinement d'une session autonome : `free`, `confined`, ou `project` pour null. */
-type AutonomousChoice = 'project' | 'confined' | 'free'
-
-function autonomousChoice(confined: boolean | null): AutonomousChoice {
-  return confined === null ? 'project' : confined ? 'confined' : 'free'
-}
-
 /**
- * Le confinement des sessions autonomes (#146) : tâches planifiées, cartes d'un jalon,
- * sessions lancées par un agent. Dans les réglages du projet, deux choix ; au lancement
- * (`inherited` donné), un troisième, le réglage du projet, qui reste celui par défaut.
+ * Le confinement des tirs d'une tâche planifiée (D15, #425) : confinés, sans demandes,
+ * ou dans l'environnement du projet, avec demandes ou auto mode. Sans choix, confinés.
  */
 export function AutonomousConfinementSelect({
   value,
   onChange,
-  inherited,
   disabled,
   className,
-  hideLabel,
 }: {
   value: boolean | null
-  onChange: (confined: boolean | null) => void
-  /** Le réglage du projet, quand on choisit pour un lancement ; absent dans le projet. */
-  inherited?: boolean
+  onChange: (confined: boolean) => void
   disabled?: boolean
   className?: string
-  /** Le libellé est déjà dit à côté (une rangée de réglages) : il ne reste qu'en `aria-label`. */
-  hideLabel?: boolean
 }) {
   const t = useTranslate()
-  const choices: AutonomousChoice[] = inherited === undefined ? ['free', 'confined'] : ['project', 'free', 'confined']
   return (
     <Select
-      label={hideLabel ? undefined : t('environment.autonomous.label')}
+      label={t('environment.autonomous.label')}
       placeholder={t('environment.autonomous.label')}
-      value={autonomousChoice(inherited === undefined ? Boolean(value) : value)}
-      onChange={(choice) => onChange(choice === 'project' ? null : choice === 'confined')}
+      value={(value ?? true) ? 'confined' : 'free'}
+      onChange={(choice) => onChange(choice === 'confined')}
       disabled={disabled}
       className={className}
-      options={choices.map((choice) => ({
+      options={(['confined', 'free'] as const).map((choice) => ({
         value: choice,
         label: t(`environment.autonomous.${choice}`),
-        icon:
-          (choice === 'project' ? inherited : choice === 'confined') ? <ShieldCheck size={16} /> : <Monitor size={16} />,
-        hint:
-          choice === 'project'
-            ? t(inherited ? 'environment.autonomous.project.confined' : 'environment.autonomous.project.free')
-            : t(`environment.autonomous.${choice}.hint`),
+        icon: choice === 'confined' ? <ShieldCheck size={16} /> : <Monitor size={16} />,
+        hint: t(`environment.autonomous.${choice}.hint`),
       }))}
     />
   )

@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   DEVCONTAINER_ENVIRONMENT,
-  HOST_CONFINED_ENVIRONMENT,
+  MACHINE_WORKSPACE_ENVIRONMENT,
   nearMemoryLimit,
   type ServiceAppAction,
   type ServiceAppDto,
@@ -16,14 +16,17 @@ import { EnvironmentIcon } from '../components/Environment'
 import { PortLink } from '../components/automations/session-works/parts'
 import { HeaderBand } from '../components/HeaderBand'
 import { Badge, Banner, Button, ConfirmDialog, EmptyLine, EmptyState, IconButton, InlineLoading, cx } from '@solera/ui'
-import { formatAge, formatBytes, formatTimestamp } from '../lib/format'
+import { formatAge, formatBytes, formatIn, formatTimestamp } from '../lib/format'
 import { useEnvironmentLog, useServiceAppControl, useServiceEnvironmentAction, useServices, useStopService } from '../lib/services'
 import { conversationPath } from '../lib/conversation-route'
 import { SystemLoad, type LoadConsumer } from '../components/services/SystemLoad'
 import { useTranslate, type MessageKey } from '../lib/i18n'
 import { projectPageHref } from '../lib/hrefs'
 
-type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId' | 'conversationTitle' | 'origin'>
+type Attributed = Pick<ServiceDto, 'projectId' | 'projectName' | 'conversationId' | 'conversationTitle' | 'origin'> & {
+  /** Le pod partagé des sessions hors projet (#731) : à personne, il a sa propre pastille. */
+  sharedPod?: boolean
+}
 
 export function ServicesPage() {
   const t = useTranslate()
@@ -59,15 +62,16 @@ export function ServicesPage() {
     ...services.filter((entry) => entry.kind !== 'helper'),
     ...environments.map(environmentAttribution),
   ]
-  const bucketOf = (entry: Attributed) => entry.projectId ?? (entry.conversationId ? 'none' : 'unknown')
+  const bucketOf = (entry: Attributed) => entry.sharedPod ? 'shared' : entry.projectId ?? (entry.conversationId ? 'none' : 'unknown')
   const buckets = new Map<string, { label: string; count: number }>()
   for (const entry of owners) {
     const key = bucketOf(entry)
-    const label = entry.projectName ?? t(key === 'none' ? 'services.noProject' : 'services.unknownOrigin')
+    const label = entry.projectName
+      ?? t(key === 'shared' ? 'services.sharedPod' : key === 'none' ? 'services.noProject' : 'services.unknownOrigin')
     buckets.set(key, { label, count: (buckets.get(key)?.count ?? 0) + ('kind' in entry && entry.kind === 'launcher' ? 0 : 1) })
   }
-  const chips = [...buckets.entries()].sort((a, b) =>
-    (a[0] === 'unknown' ? 2 : a[0] === 'none' ? 1 : 0) - (b[0] === 'unknown' ? 2 : b[0] === 'none' ? 1 : 0) || a[1].label.localeCompare(b[1].label))
+  const rank = (key: string) => key === 'unknown' ? 2 : key === 'none' || key === 'shared' ? 1 : 0
+  const chips = [...buckets.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[1].label.localeCompare(b[1].label))
   // Un projet dont le dernier service vient de s'arrêter n'a plus de pastille : la vue
   // retombe sur tout, plutôt que sur un filtre qu'on ne pourrait plus voir ni défaire.
   const project = buckets.has(chosen) ? chosen : 'all'
@@ -552,8 +556,10 @@ function AppRow({ app, scannedAt, busy, onAction }: {
 
 /** Un environnement range son projet comme une app : sans projet, sous sa session. */
 function environmentAttribution(environment: ServiceEnvironmentDto): Attributed {
-  const session = environment.projectId ? null : environment.sessions[0] ?? null
+  // Le pod partagé fait tourner les sessions de tous : il ne se range sous aucune.
+  const session = environment.projectId || environment.sharedPod ? null : environment.sessions[0] ?? null
   return {
+    sharedPod: environment.sharedPod,
     projectId: environment.projectId,
     projectName: environment.projectName,
     conversationId: session?.conversationId ?? null,
@@ -611,17 +617,22 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
           <Row
             linkPorts={false}
             dot={state.dot}
-            icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : HOST_CONFINED_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
+            icon={<span className="relative flex shrink-0 text-ink-faint"><EnvironmentIcon environment={devcontainer ? DEVCONTAINER_ENVIRONMENT : MACHINE_WORKSPACE_ENVIRONMENT} size={14} /><span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', state.dot)} /></span>}
             name={<span className="font-sans font-medium">{kind}{environment.name ? <span className="font-mono font-normal text-ink-soft"> · {environment.name}</span> : null}</span>}
             fullName={environment.name ?? kind}
             ports={environment.ports.filter((port) =>
               !environment.forwardedPorts.some((forwarded) => forwarded.host === null && forwarded.containerPort === port))}
             badges={environment.forwardedPorts.map((forwarded) => <ForwardedPort key={`${forwarded.host ?? ''}:${forwarded.containerPort}`} port={forwarded} />)}
             meta={[
-              <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
+              environment.idleStoppedAt !== null && environment.state === 'stopped'
+                ? <span title={t('services.environment.idleStoppedHint')}>{t('services.environment.idleStopped', { duration: formatAge(environment.idleStoppedAt, scannedAt) })}</span>
+                : <span className={cx(environment.state === 'failed' && 'text-critical')} title={environment.error ?? undefined}>{t(state.key)}</span>,
+              environment.idleStopsAt !== null
+                ? <span title={t('services.environment.idleStopsHint')}>{t('services.environment.idleStops', { when: formatIn(environment.idleStopsAt - scannedAt) })}</span>
+                : null,
               environment.projectId
                 ? <Link to={projectPageHref(environment.projectId)} className="font-medium text-ink-soft hover:text-accent">{environment.projectName}</Link>
-                : null,
+                : environment.sharedPod ? <span className="font-medium text-ink-soft">{t('services.sharedPod')}</span> : null,
               environment.startedAt !== null && environment.state === 'running'
                 ? <Since at={environment.startedAt} scannedAt={scannedAt} /> : null,
               cpuText(environment.cpu, cores),
@@ -641,7 +652,8 @@ function EnvironmentGroup({ environment, launchers, byLauncher, highlighted, sca
                   ? action('reset-data', <Eraser size={13} />, 'services.environment.resetData', t('services.environment.resetDataHint'))
                   : null}
                 {environment.canRestart
-                  ? action('restart', environment.state === 'running' ? <RotateCw size={13} /> : <Play size={13} />, 'services.environment.restart')
+                  ? action('restart', environment.state === 'running' ? <RotateCw size={13} /> : <Play size={13} />,
+                    environment.state === 'stopped' ? 'services.environment.start' : 'services.environment.restart')
                   : null}
                 {environment.canStop
                   ? action('stop', <Square size={13} />, 'services.environment.stop', devcontainer ? undefined : t('services.environment.sandboxStopHint'))

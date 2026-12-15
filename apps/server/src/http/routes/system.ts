@@ -2,10 +2,12 @@ import { count } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { users } from '@solera/db'
 import type { InstanceInfo, UpdateStatus, VersionInfo } from '@solera/protocol'
+import { backupRoot } from '../../config.js'
 import { instanceInfo } from '../../instance/profile.js'
 import type { AppContext } from '../context.js'
 import { UpdateError, UpdateExecutor } from '../../update/executor.js'
 import { ReleaseChecker } from '../../update/release-checker.js'
+import { localHealthUrl } from '../../update/watchdog.js'
 import { HttpError } from '../errors.js'
 import { requireAdmin, requireUser } from '../require-user.js'
 
@@ -16,7 +18,10 @@ import { requireAdmin, requireUser } from '../require-user.js'
  */
 export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext): void {
   const checker = new ReleaseChecker()
-  const executor = new UpdateExecutor(checker, app.log)
+  const executor = new UpdateExecutor(checker, app.log, {
+    healthUrl: () => localHealthUrl(ctx.config.server.host, ctx.config.server.port),
+    backup: () => ({ paths: ctx.config.paths, root: backupRoot(ctx.config), keep: ctx.config.backup.keep }),
+  })
 
   // Public, comme la santé : l'interface l'attend avant la page de connexion, et le profil
   // ne dit rien qu'un visiteur ne puisse déduire de l'écran.

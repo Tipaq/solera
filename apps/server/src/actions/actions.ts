@@ -23,6 +23,7 @@ import {
   type ServiceActionControl,
   type TerminalDto,
   type UpdateProjectActionBody,
+  isConfined,
 } from '@solera/protocol'
 import type { Config } from '../config.js'
 import { HttpError, badRequest, conflict, notFound } from '../http/errors.js'
@@ -31,6 +32,7 @@ import { systemdUnits, type ServiceUnits, type ServiceUnitState } from '../servi
 import { processOrigins } from '../services/origins.js'
 import type { TerminalCommand, TerminalManager } from '../terminals/terminal-manager.js'
 import type { Environments } from '../environments/environments.js'
+import type { EnvironmentProvider } from '../environments/provider.js'
 import { hostEnvironment } from '../environments/host.js'
 import { closeOrphanRuns, finishRun, latestRuns, startRun } from './runs.js'
 import { readGitHead } from '../git.js'
@@ -541,6 +543,11 @@ export class ActionRunner {
     private readonly environments: Environments,
     /** systemd, sauf dans les tests. */
     private readonly units: ServiceUnits = systemdUnits,
+    /**
+     * Le bac à sable où tourne le CLI d'une session, tant qu'il tourne : une commande
+     * que son agent lance y est jouée (D11).
+     */
+    private readonly sessionSandbox: (conversationId: string) => EnvironmentProvider | undefined = () => undefined,
   ) {
     // Construit après la relecture des terminaux : aucun ne tourne plus d'avant.
     closeOrphanRuns(db, terminals.live().map((terminal) => terminal.id))
@@ -693,6 +700,11 @@ export class ActionRunner {
    * Une instance par worktree ne bloque pas non plus : chaque arbre a la sienne.
    *
    * Lancée dans un terminal, elle écrit un passage, clos à la sortie du terminal.
+   *
+   * Lancée par l'utilisateur, elle tourne en son nom, jamais confinée, dans la chaîne
+   * d'outils de la session (D11). Lancée par l'agent d'une session confinée, elle tourne
+   * dans son bac à sable, par des pipes : un service n'y passe pas par systemd, qui l'en
+   * ferait sortir.
    */
   async run(
     row: ProjectActionRow,
@@ -715,10 +727,8 @@ export class ActionRunner {
     const command = args.length > 0 ? `${row.command} ${args.map(shellQuote).join(' ')}` : row.command
     const origin = processOrigins(this.config.paths.processOrigins).environment(row.projectId, conversationId)
 
-    // Un service tourne sous systemd, sur l'hôte : lancé depuis un environnement confiné,
-    // il en sortirait. Il passe alors par un terminal, que l'environnement confine.
-    const confined = (conversationId ? this.environments.ofConversation(conversationId) : this.environments.ofProject(row.projectId)).confined
-    if (row.kind === 'service' && !confined && (await this.units.available())) {
+    const sandboxed = trigger === 'agent' && conversationId !== null && isConfined(this.environments.ofConversation(conversationId))
+    if (row.kind === 'service' && !sandboxed && (await this.units.available())) {
       return this.startUnit(row, base, cwd, origin, switching)
     }
 
@@ -727,7 +737,7 @@ export class ActionRunner {
     // Le passage est écrit juste après l'ouverture, dans le même tour de boucle : la
     // sortie du terminal, même immédiate, arrive après.
     let runId: string | null = null
-    const terminal = await this.openInEnvironment(row.projectId, cwd, conversationId, {
+    const run: TerminalCommand = {
       command,
       title: row.label,
       actionId: row.id,
@@ -735,7 +745,10 @@ export class ActionRunner {
       onExit: (end) => {
         if (runId) finishRun(this.db, runId, end)
       },
-    })
+    }
+    const terminal = sandboxed
+      ? this.openInSandbox(row.projectId, cwd, conversationId, run)
+      : await this.openAsUser(row.projectId, cwd, conversationId, run)
     runId = startRun(this.db, { actionId: row.id, projectId: row.projectId, trigger, conversationId, terminalId: terminal.id, cwd })
     return { terminal, service: null, alreadyRunning: false }
   }
@@ -834,7 +847,7 @@ export class ActionRunner {
   ): Promise<TerminalDto> {
     const cwd = await this.cwdFor(attempt.subdir, base)
     this.terminals.closeTrials(projectId, userId)
-    return this.openInEnvironment(projectId, cwd, conversationId, {
+    return this.openAsUser(projectId, cwd, conversationId, {
       command: attempt.command,
       title: attempt.title ?? attempt.command.split('\n')[0]!.trim().slice(0, MAX_TRY_TITLE_CHARS),
       actionId: null,
@@ -844,24 +857,31 @@ export class ActionRunner {
   }
 
   /**
-   * Dans l'environnement de la session qui lance, et hors session dans celui du
-   * projet : comme un terminal.
+   * Dans la chaîne d'outils de la session qui lance, et hors session dans celle du
+   * projet, sans confinement : comme le terminal de l'utilisateur (D11).
    */
-  private async openInEnvironment(
+  private async openAsUser(
     projectId: string,
     cwd: string,
     conversationId: string | null,
     run: TerminalCommand,
   ): Promise<TerminalDto> {
-    await this.environments.prepare(this.environments.terminalEnvironment(projectId, conversationId), projectId, { cwd })
-    const environment = await this.environments.forTerminal(projectId, conversationId, cwd)
-    try {
-      return this.openTerminal(projectId, cwd, { environment, conversationId }, run)
-    } catch (err) {
-      // Un conteneur éphémère démarré pour rien ne doit pas rester.
-      await environment.close().catch(() => undefined)
-      throw err
+    const environment = await this.environments.userTerminal(projectId, conversationId, cwd)
+    const runsAs = this.environments.confinedPlace(projectId, conversationId) ? 'user' : null
+    return this.openTerminal(projectId, cwd, { environment, conversationId, runsAs }, run)
+  }
+
+  /**
+   * Dans le bac à sable de la session confinée dont l'agent lance la commande, par des
+   * pipes (D11) : elle meurt avec lui. Refusée si son CLI ne tourne pas, plutôt que
+   * jouée ailleurs.
+   */
+  private openInSandbox(projectId: string, cwd: string, conversationId: string, run: TerminalCommand): TerminalDto {
+    const environment = this.sessionSandbox(conversationId)
+    if (!environment) {
+      throw conflict('action_sandbox_stopped', 'The sandbox of this session is not running: the command cannot run in it.')
     }
+    return this.openTerminal(projectId, cwd, { environment, conversationId, runsAs: 'agent', piped: true }, run)
   }
 
   private openTerminal(...args: Parameters<TerminalManager['open']>) {

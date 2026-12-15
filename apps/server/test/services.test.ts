@@ -14,6 +14,7 @@ import { eq } from 'drizzle-orm'
 import { openDatabase, runMigrations, users, projects, conversations, worktrees } from '@solera/db'
 import type { ServiceDto, ServicesDto } from '@solera/protocol'
 import { dataPaths, type Config } from '../src/config.js'
+import { PodEnvironment, type RunningPod } from '../src/environments/kubernetes/environment.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerServiceRoutes } from '../src/http/routes/services.js'
 import { ProcessOrigins, processOrigins } from '../src/services/origins.js'
@@ -434,3 +435,63 @@ test('apps : unité réelle, ports, origine, visibilité et arrêt par l’API',
   assert.equal((await act('owner', restarted.id, 'stop')).statusCode, 404)
 })
 
+
+test('API : le pod des sessions hors projet est à part, piloté et lu par l’admin seul (#731)', { skip: process.platform !== 'linux' }, async (t) => {
+  const dir = await directory(t)
+  const { db, sqlite } = openDatabase(join(dir, 'test.sqlite'))
+  runMigrations(db, fileURLToPath(new URL('../../../packages/db/migrations', import.meta.url)))
+  t.after(() => sqlite.close())
+  for (const id of ['owner', 'other', 'admin']) db.insert(users).values({ id, username: id, displayName: id, passwordHash: '', isAdmin: id === 'admin', createdAt: 1 }).run()
+  for (const [id, userId] of [['mine', 'owner'], ['theirs', 'admin']]) {
+    db.insert(conversations).values({ id, projectId: null, userId, title: id, agent: 'claude', config: '{}', status: 'idle', createdAt: 1, updatedAt: 1 }).run()
+  }
+  const running = {
+    metadata: { name: 'solera-threads', labels: { 'solera.dev/project': 'threads' } },
+    status: { phase: 'Running', containerStatuses: [{ name: 'dev', ready: true }] },
+  }
+  const pods = {
+    list: async () => [running],
+    status: () => ({ starting: false, podName: 'solera-threads', failure: null }),
+    podName: (projectId: string) => `solera-${projectId}`,
+    forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
+    usage: async () => ({ memoryBytes: 1, memoryLimitBytes: 2, tcp: '' }),
+    hasServiceData: () => true,
+    startupLog: () => [],
+    output: async () => '',
+    stop: async () => undefined,
+    threads: { id: 'threads', workspacePath: join(dir, 'threads') },
+  }
+  const environment = new PodEnvironment({ name: 'solera-threads' } as RunningPod, {} as never)
+  const sessions = {
+    environments: { devcontainers: null, pods, hasDevcontainer: () => true },
+    liveEnvironments: () => ['mine', 'theirs'].map((conversationId) => ({ conversationId, environment })),
+    terminate: async () => undefined,
+  } as unknown as SessionManager
+  const app = Fastify()
+  app.addHook('preHandler', async (request) => {
+    request.user = db.select().from(users).where(eq(users.id, String(request.headers['x-test-user']))).get()
+  })
+  registerErrorHandler(app)
+  registerServiceRoutes(app, { db, config: { paths: dataPaths(dir) } as Config }, sessions, noTerminals)
+  t.after(() => app.close())
+  const shared = async (user: string) => (await app.inject({ url: '/api/services', headers: { 'x-test-user': user } }))
+    .json<ServicesDto>().environments.find((entry) => entry.id === 'devcontainer:threads')
+  const log = (user: string) => app.inject({ url: '/api/services/environments/devcontainer:threads/log', headers: { 'x-test-user': user } })
+
+  const admin = (await shared('admin'))!
+  assert.equal(admin.sharedPod, true)
+  assert.equal(admin.projectId, null)
+  assert.deepEqual(admin.sessions.map((session) => session.conversationId), ['mine', 'theirs'])
+  assert.deepEqual([admin.canStop, admin.canRestart, admin.canResetData, admin.hasLog], [true, true, false, true])
+  assert.equal((await log('admin')).statusCode, 200)
+
+  // Une session à soi dans le pod : on le voit, avec ses seules sessions, sans le piloter ni lire son journal.
+  const owner = (await shared('owner'))!
+  assert.deepEqual(owner.sessions.map((session) => session.conversationId), ['mine'])
+  assert.deepEqual([owner.canStop, owner.canRestart, owner.canResetData, owner.hasLog], [false, false, false, false])
+  assert.equal((await log('owner')).statusCode, 404)
+  assert.equal((await app.inject({ method: 'POST', url: '/api/services/environments/devcontainer:threads/stop', headers: { 'x-test-user': 'owner' } })).statusCode, 409)
+
+  assert.equal(await shared('other'), undefined)
+})

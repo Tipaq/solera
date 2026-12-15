@@ -1,13 +1,7 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { createServer, type AddressInfo } from 'node:net'
-import { posix, win32 } from 'node:path'
-import { spawn as spawnPty, type IPty } from 'node-pty'
-import type { ExecutionEnvironment } from '@solera/protocol'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SpawnRequest } from '../provider.js'
-import { reapScript } from '../reap.js'
-import { containerPathOf, hostPathOf } from './paths.js'
-import { findRelay, relaySocket } from './ports.js'
+import { posix } from 'node:path'
+import type { SpawnRequest } from '../provider.js'
+import { findRelay, relaySocket, type RelayLauncher } from './ports.js'
 
 /** Le dev container d'un projet, une fois démarré : ce qu'il faut pour y lancer un processus. */
 
@@ -37,6 +31,12 @@ export interface RunningContainer {
   agents: Map<string, string>
   /** L'hôte vu du conteneur : `host.docker.internal`, la passerelle sous Linux, ou `127.0.0.1` sur le réseau de l'hôte. */
   hostAddress: string
+  /**
+   * Où son hôte de runner se connecte, vu du conteneur, quand ce n'est pas l'adresse de
+   * son MCP : celui d'un conteneur `sealed`, l'écoute des hôtes à la passerelle de son
+   * réseau interne, la seule connexion qui survit à la coupure (#740).
+   */
+  runnerUrl?: string
 }
 
 /**
@@ -60,238 +60,8 @@ const HOST_ONLY = new Set([
   '_',
 ])
 
-/** Le délai laissé à un processus du conteneur pour finir avant d'être tué. */
-const KILL_AFTER_S = 3
-
 /** Les shells de l'hôte qu'un terminal ou une action demande : remplacés par celui du conteneur. */
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'pwsh', 'powershell'])
-
-/**
- * Le dev container d'un projet, non confiné (ADR 0001, #140) : le CLI entier et les
- * terminaux y tournent, par `docker exec`, sous l'utilisateur du `devcontainer.json`.
- *
- * `docker exec` plutôt que `devcontainer exec` à chaque lancement : il prend un dossier
- * de travail, ne relance pas Node ni la lecture de la configuration, et laisse les
- * secrets dans l'environnement du client (`-e NOM` sans valeur) au lieu de la ligne de
- * commande. Ce que `devcontainer exec` ajoute (l'environnement de l'utilisateur) est lu
- * une fois au démarrage du conteneur et rejoué ici.
- *
- * Partagé par toutes les sessions non confinées du projet : `close` ne fait rien, Solera
- * n'arrête jamais le conteneur de lui-même.
- */
-export class DevcontainerEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = { where: 'devcontainer', confined: false }
-
-  constructor(
-    private readonly container: RunningContainer,
-    private readonly docker: string,
-    private readonly host: NodeJS.ProcessEnv = process.env,
-    /** Le système de l'hôte : sous Windows, ses chemins se traduisent (#151). */
-    private readonly platform: NodeJS.Platform = process.platform,
-  ) {}
-
-  get containerId(): string {
-    return this.container.id
-  }
-
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
-    const { args, env, pidFile } = this.dockerExec(request, false)
-    const child = spawnProcess(this.docker, args, {
-      env,
-      signal: request.signal,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    })
-    // Tuer le client `docker exec` ne tue pas ce qu'il a lancé dans le conteneur.
-    child.once('exit', () => this.reap(pidFile, this.command(request.command)))
-    return child
-  }
-
-  spawnPty(request: PtyRequest): IPty {
-    const { args, env, pidFile } = this.dockerExec(request, true)
-    const pty = spawnPty(this.docker, args, {
-      name: request.name,
-      cols: request.cols,
-      rows: request.rows,
-      env: env as Record<string, string>,
-    })
-    pty.onExit(() => this.reap(pidFile, this.command(request.command)))
-    const signal = request.signal
-    if (signal) {
-      const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
-    }
-    return pty
-  }
-
-  exec(request: ExecRequest): Promise<ExecResult> {
-    const { args, env, pidFile } = this.dockerExec(request, false)
-    return new Promise((resolve, reject) => {
-      execFile(
-        this.docker,
-        args,
-        { env, signal: request.signal, timeout: request.timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          this.reap(pidFile, this.command(request.command))
-          const code = err ? (err as { code?: unknown }).code : 0
-          if (err && typeof code !== 'number') return reject(err)
-          resolve({ stdout: String(stdout), stderr: String(stderr), code: typeof code === 'number' ? code : 0 })
-        },
-      )
-    })
-  }
-
-  /** Le CLI d'un agent, tel que Solera l'a apporté dans le conteneur ; rien d'autre. */
-  resolveBinary(binary: string): string | null {
-    return this.container.agents.get(binaryName(binary)) ?? null
-  }
-
-  /**
-   * Avec les montages de Solera, les dossiers de travail sont au chemin que
-   * `containerPathOf` leur donne : le même que sur l'hôte, sauf sous Windows natif
-   * (`/mnt/c/…`). Sans eux, seul le dossier du projet existe, là où le
-   * `devcontainer.json` le monte.
-   */
-  pathInside(hostPath: string): string {
-    if (this.container.solerasMounts) return containerPathOf(hostPath, this.platform) ?? hostPath
-    const path = this.platform === 'win32' ? win32 : posix
-    const relative = path.relative(this.container.workspace, hostPath)
-    if (relative.startsWith('..') || path.isAbsolute(relative)) return hostPath
-    return posix.join(this.container.remoteWorkspaceFolder, ...relative.split(path.sep))
-  }
-
-  pathOutside(insidePath: string): string {
-    if (!posix.isAbsolute(insidePath)) return insidePath
-    if (this.container.solerasMounts) return hostPathOf(insidePath, this.platform) ?? insidePath
-    const relative = posix.relative(this.container.remoteWorkspaceFolder, insidePath)
-    if (relative.startsWith('..') || posix.isAbsolute(relative)) return insidePath
-    const path = this.platform === 'win32' ? win32 : posix
-    return path.join(this.container.workspace, ...relative.split('/'))
-  }
-
-  /** La boucle locale de l'hôte devient l'hôte vu du conteneur. */
-  urlOfHost(url: string): string {
-    const parsed = new URL(url)
-    const address = this.container.hostAddress
-    // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
-    if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(address)) return url
-    parsed.hostname = address.includes(':') ? `[${address}]` : address
-    return parsed.toString().replace(/\/$/, '')
-  }
-
-  /**
-   * Un serveur de la boucle locale du conteneur, relayé sur celle de l'hôte : sous
-   * Docker Desktop, l'adresse du conteneur n'est pas joignable de l'hôte, et le CLI
-   * n'écoute de toute façon que sur sa boucle locale (#152). Chaque connexion passe par
-   * un `docker exec`, comme les ports du projet (`PortForwarder`).
-   */
-  async urlFromHost(url: string): Promise<{ url: string; close(): void }> {
-    const parsed = new URL(url)
-    const identity = { url, close: () => undefined }
-    // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
-    if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(this.container.hostAddress)) return identity
-    const relay = await findRelay(this.docker, this.container.id)
-    if (!relay) {
-      throw new Error(`The dev container has no tool to relay ${url} to the host: install one of socat, python3, node, bash or nc in its image.`)
-    }
-    const address = parsed.hostname.replace(/^\[|\]$/g, '')
-    const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
-    const server = createServer((socket) => {
-      socket.pause()
-      relaySocket(socket, this.docker, this.container.id, relay, address === 'localhost' ? '127.0.0.1' : address, port)
-    })
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', () => {
-        server.off('error', reject)
-        resolve()
-      })
-    })
-    parsed.hostname = '127.0.0.1'
-    parsed.port = String((server.address() as AddressInfo).port)
-    return { url: parsed.toString().replace(/\/$/, ''), close: () => server.close() }
-  }
-
-  async copyIn(hostPath: string, insidePath: string): Promise<void> {
-    await this.dockerCommand(['cp', hostPath, `${this.container.id}:${insidePath}`])
-  }
-
-  async copyOut(insidePath: string, hostPath: string): Promise<void> {
-    await this.dockerCommand(['cp', `${this.container.id}:${insidePath}`, hostPath])
-  }
-
-  async close(): Promise<void> {}
-
-  /**
-   * La ligne de `docker exec` d'un lancement. Le processus écrit son pid dans un fichier
-   * du conteneur avant de se remplacer par la commande : c'est ce qui permet de le tuer
-   * quand le client meurt.
-   */
-  private dockerExec(request: SpawnRequest, tty: boolean) {
-    const pidFile = `/tmp/solera-${randomUUID()}.pid`
-    const passed = this.passedEnv(request.env)
-    const flags = [
-      ...Object.entries(this.container.env).flatMap(([key, value]) => (key in passed ? [] : ['-e', `${key}=${value}`])),
-      // Sans valeur : docker la prend dans l'environnement de son client, où on la pose.
-      ...Object.keys(passed).flatMap((key) => ['-e', key]),
-    ]
-    const cwd = request.cwd ? this.pathInside(request.cwd) : this.container.remoteWorkspaceFolder
-    const args = [
-      'exec',
-      '-i',
-      ...(tty ? ['-t'] : []),
-      '-u',
-      this.container.user,
-      '-w',
-      cwd,
-      ...flags,
-      this.container.id,
-      '/bin/sh',
-      '-c',
-      'echo $$ >"$0"; exec "$@"',
-      pidFile,
-      ...this.commandLine(request, tty),
-    ]
-    return { args, env: { ...this.host, ...passed }, pidFile }
-  }
-
-  /** Une commande de l'hôte, dite dans les termes du conteneur. */
-  private commandLine(request: SpawnRequest, tty: boolean): string[] {
-    return containerCommandLine(request, tty, this.container)
-  }
-
-  private command(command: string): string {
-    return containerCommand(command, this.container)
-  }
-
-  /** Ce que Solera ajoute à l'environnement du serveur, sans ce qui ne vaut que pour l'hôte. */
-  private passedEnv(env: NodeJS.ProcessEnv | undefined): Record<string, string> {
-    return passedEnv(env, this.host)
-  }
-
-  /**
-   * Tue le processus d'un lancement s'il vit encore, avec tout son groupe (`reapScript`).
-   * `docker exec` fait de son processus le chef de sa session et de son groupe, avec ou
-   * sans terminal : le groupe porte donc son pid.
-   */
-  private reap(pidFile: string, command: string): void {
-    execFile(
-      this.docker,
-      ['exec', '-u', 'root', this.container.id, '/bin/sh', '-c', reapScript(KILL_AFTER_S), pidFile, command],
-      { timeout: (KILL_AFTER_S + 15) * 1000, windowsHide: true },
-      () => undefined,
-    )
-  }
-
-  private dockerCommand(args: string[]): Promise<void> {
-    return new Promise((resolve, reject) => {
-      execFile(this.docker, args, { timeout: 120_000, windowsHide: true }, (err, _stdout, stderr) =>
-        err ? reject(new Error(String(stderr).trim() || err.message)) : resolve(),
-      )
-    })
-  }
-}
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh'])
 
 /**
  * Ce que Solera ajoute à l'environnement du serveur pour un lancement, sans ce qui ne
@@ -309,6 +79,70 @@ export function passedEnv(env: NodeJS.ProcessEnv | undefined, host: NodeJS.Proce
   return passed
 }
 
+/**
+ * Avec les montages de Solera, les dossiers de travail sont au même chemin que sur
+ * l'hôte. Sans eux, seul le dossier du projet existe, là où le `devcontainer.json` le
+ * monte.
+ */
+export function containerPathInside(container: RunningContainer, hostPath: string): string {
+  if (container.solerasMounts) return hostPath
+  return moved(hostPath, container.workspace, container.remoteWorkspaceFolder)
+}
+
+export function containerPathOutside(container: RunningContainer, insidePath: string): string {
+  if (!posix.isAbsolute(insidePath) || container.solerasMounts) return insidePath
+  return moved(insidePath, container.remoteWorkspaceFolder, container.workspace)
+}
+
+/** La boucle locale de l'hôte devient l'hôte vu du conteneur. */
+export function containerUrlOfHost(container: Pick<RunningContainer, 'hostAddress'>, url: string): string {
+  const parsed = new URL(url)
+  const address = container.hostAddress
+  // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
+  if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(address)) return url
+  parsed.hostname = address.includes(':') ? `[${address}]` : address
+  return parsed.toString().replace(/\/$/, '')
+}
+
+/**
+ * Un serveur de la boucle locale du conteneur, relayé sur celle de l'hôte : sous
+ * Docker Desktop, l'adresse du conteneur n'est pas joignable de l'hôte, et le CLI
+ * n'écoute de toute façon que sur sa boucle locale (#152). Chaque connexion lance un
+ * relais par `launch`, l'hôte de runner du conteneur, comme les ports du projet
+ * (`PortForwarder`).
+ */
+export async function containerUrlFromHost(
+  docker: string,
+  container: Pick<RunningContainer, 'id' | 'hostAddress'>,
+  url: string,
+  launch: RelayLauncher,
+): Promise<{ url: string; close(): void }> {
+  const parsed = new URL(url)
+  const identity = { url, close: () => undefined }
+  // Sur le réseau de l'hôte, sa boucle locale est aussi celle du conteneur.
+  if (!LOOPBACK_HOSTS.includes(parsed.hostname) || LOOPBACK_HOSTS.includes(container.hostAddress)) return identity
+  const relay = await findRelay(docker, container.id)
+  if (!relay) {
+    throw new Error(`The dev container has no tool to relay ${url} to the host: install one of socat, python3, node, bash or nc in its image.`)
+  }
+  const address = parsed.hostname.replace(/^\[|\]$/g, '')
+  const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
+  const server = createServer((socket) => {
+    socket.pause()
+    relaySocket(socket, launch, relay, address === 'localhost' ? '127.0.0.1' : address, port)
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  parsed.hostname = '127.0.0.1'
+  parsed.port = String((server.address() as AddressInfo).port)
+  return { url: parsed.toString().replace(/\/$/, ''), close: () => server.close() }
+}
+
 /** Un shell de l'hôte devient le shell de connexion du conteneur ; un CLI apporté par Solera reste lui-même. */
 function containerCommand(command: string, container: Pick<RunningContainer, 'loginShell' | 'agents'>): string {
   return SHELLS.has(binaryName(command)) && !container.agents.has(binaryName(command)) ? container.loginShell : command
@@ -321,21 +155,16 @@ export function containerCommandLine(
   container: Pick<RunningContainer, 'loginShell' | 'agents'>,
 ): string[] {
   const command = containerCommand(request.command, container)
-  const args = command === request.command ? request.args : shellArgs(request.command, request.args)
   // Un terminal vide : le shell de connexion, qui charge le profil du conteneur.
-  if (command === container.loginShell && args.length === 0 && tty) return [command, '-l']
-  return [command, ...args]
+  if (command === container.loginShell && request.args.length === 0 && tty) return [command, '-l']
+  return [command, ...request.args]
 }
 
-/**
- * Les arguments d'un shell de l'hôte, pour le shell POSIX du conteneur qui le remplace.
- * Seuls ceux de PowerShell, le shell d'un terminal sous Windows natif, sont à traduire :
- * `-NoLogo` n'a pas d'équivalent, `-Command` devient `-lc` (#151).
- */
-export function shellArgs(hostShell: string, args: string[]): string[] {
-  const name = binaryName(hostShell).toLowerCase()
-  if (name !== 'pwsh' && name !== 'powershell') return args
-  return args.filter((arg) => arg.toLowerCase() !== '-nologo').map((arg) => (arg.toLowerCase() === '-command' ? '-lc' : arg))
+/** Un chemin sous `from`, rendu sous `to` ; tel quel hors de `from`. */
+function moved(path: string, from: string, to: string): string {
+  const relative = posix.relative(from, path)
+  if (relative.startsWith('..') || posix.isAbsolute(relative)) return path
+  return posix.join(to, relative)
 }
 
 /** `claude`, `/usr/bin/zsh`, `C:\…\codex.cmd` → `claude`, `zsh`, `codex`. */

@@ -1,7 +1,9 @@
 import { BookOpen, Box, Brain, Clock, Columns3, Compass, FilePen, FolderInput, Globe, IdCard, ListPlus, MessageCircleQuestion, MessageSquareText, ShieldCheck, Sparkles, SquareTerminal, UserRoundSearch, UsersRound, Zap } from 'lucide-react'
 import { cloneElement, useMemo, type ReactElement, type ReactNode } from 'react'
 import {
+  allowsBypass,
   CLI_DEFAULT,
+  type IsolationProfile,
   type AgentRequestPolicy,
   claudeEffortSchema,
   codexModeSchema,
@@ -496,6 +498,12 @@ interface AgentSettingsParams {
    */
   mcpInventory?: McpServerStatus[]
   disabled?: boolean
+  /**
+   * Le profil de la session réglée : le bypass n'est proposé qu'à une session `sealed`
+   * (#633). Absent : un niveau hérité (compte, projet), dont le bypass ne vaudra que pour
+   * ses sessions scellées.
+   */
+  profile?: IsolationProfile
 }
 
 /** Référence stable : un tableau littéral par défaut relancerait le rendu du contrôle. */
@@ -507,6 +515,7 @@ export function useAgentSettings({
   appliedConfig = null,
   mcpInventory = NO_INVENTORY,
   disabled = false,
+  profile,
 }: AgentSettingsParams): AgentSettings {
   const t = useTranslate()
   // Une seule sonde, celle de l'agent visé : chaque sonde démarre le CLI correspondant
@@ -878,13 +887,17 @@ export function useAgentSettings({
     // lequel le serveur partira, le premier de la liste.
     const soleraAccountChoice = (account: string | null) => account ?? accountOptions[0]?.value ?? CLI_DEFAULT_CHOICE
 
-    const permissionOptionList = permissionOptions(t)
+    // Hors d'une session scellée, le serveur ramène le bypass à l'auto mode (#633) : il
+    // n'est pas proposé.
+    const withoutBypass = <T extends string>(list: SettingChoice<T>[]) =>
+      profile && !allowsBypass(profile) ? list.filter((option) => option.value !== 'bypassPermissions') : list
+    const permissionOptionList = withoutBypass(permissionOptions(t))
     const sandboxOptionList = codexSandboxOptions(t)
     const speedOptionList = speedOptions(t)
     const ultracodeOptionList = ultracodeOptions(t)
     const queueOptionList = queueOptions(t)
     const opencodePermissionList = opencodePermissionOptions(t)
-    const grokPermissionList = grokPermissionOptions(t)
+    const grokPermissionList = withoutBypass(grokPermissionOptions(t))
     const webSearchOptionList = webSearchOptions(t)
 
     let groups: SettingGroup[] = []
@@ -1581,6 +1594,7 @@ export function useAgentSettings({
     disabled,
     mcpRegistry,
     libraryAvailable,
+    profile,
   ])
 
   // Les deux présentations du contrôle MCP suivent l'élément d'origine : clonées une

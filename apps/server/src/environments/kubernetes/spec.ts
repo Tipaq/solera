@@ -8,8 +8,58 @@ import type { ComposeService, DevcontainerCompose } from './compose.js'
 export const MANAGED_BY_LABEL = 'app.kubernetes.io/managed-by'
 export const INSTANCE_LABEL = 'solera.dev/instance'
 export const PROJECT_LABEL = 'solera.dev/project'
-/** Le pod éphémère d'une session ou d'un terminal confiné (#312), et son identifiant. */
+/** Le pod éphémère d'une session confinée (#312), et son identifiant. */
 export const CONFINED_LABEL = 'solera.dev/confined'
+/**
+ * Le réseau d'un pod `sealed` (#412) : `preparing` pendant sa phase de préparation, où
+ * la NetworkPolicy commune de `solera-envs` le laisse sortir ; puis `sealed`, que seule
+ * la NetworkPolicy des pods scellés couvre : rien d'autre que le proxy de sa session.
+ */
+export const NETWORK_LABEL = 'solera.dev/network'
+
+/**
+ * La NetworkPolicy d'un pod scellé (#412) : ses seules sorties, le port du proxy de sa
+ * session dans le pod de Solera, et celui des hôtes de runner (#416). Ce dernier ne sert
+ * que la connexion de l'hôte du pod, qui porte tous ses processus : le MCP et les
+ * passerelles de jetons restent sur le port des agents, fermé. Le jeton de l'hôte est
+ * lisible dans le pod : l'agent peut s'y connecter comme lui, sans sortir du réseau. Elle porte le nom du pod, et les labels de l'instance
+ * et du pod confiné, pour qu'un serveur redémarré retrouve celles qu'il a laissées.
+ */
+export function sealedEgressPolicy(plan: {
+  name: string
+  namespace: string
+  instance: string
+  confined: string
+  solera: { namespace: string; labels: Record<string, string> }
+  port: number
+  /** Le port des hôtes de runner du pod de Solera ; absent, la seule sortie est le proxy. */
+  runnerPort?: number
+}): Record<string, unknown> {
+  return {
+    apiVersion: 'networking.k8s.io/v1',
+    kind: 'NetworkPolicy',
+    metadata: {
+      name: plan.name,
+      namespace: plan.namespace,
+      labels: { [MANAGED_BY_LABEL]: 'solera', [INSTANCE_LABEL]: plan.instance, [CONFINED_LABEL]: plan.confined },
+    },
+    spec: {
+      podSelector: { matchLabels: { [CONFINED_LABEL]: plan.confined, [NETWORK_LABEL]: 'sealed' } },
+      policyTypes: ['Egress'],
+      egress: [
+        {
+          to: [
+            {
+              namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': plan.solera.namespace } },
+              podSelector: { matchLabels: plan.solera.labels },
+            },
+          ],
+          ports: [{ port: plan.port, protocol: 'TCP' }, ...(plan.runnerPort ? [{ port: plan.runnerPort, protocol: 'TCP' }] : [])],
+        },
+      ],
+    },
+  }
+}
 
 /** Le conteneur du pod, celui où tout se lance. */
 export const POD_CONTAINER = 'dev'
@@ -35,13 +85,11 @@ export interface ServiceContainerInfo {
 export const POD_UID = 1000
 
 /**
- * Ce que ce serveur confine dans des pods (#312), d'après les variables que le chart
- * pose : le dev container confiné dès qu'il tourne dans un cluster (sauf
- * `SOLERA_ENVS=off`), l'hôte confiné s'il connaît aussi sa propre image.
+ * Ce serveur fait-il tourner ses sessions dans des pods ? Dès qu'il tourne dans un
+ * cluster, sauf `SOLERA_ENVS=off` : toutes, confinées ou non (#312, #408).
  */
-export function confinesInPods(env: NodeJS.ProcessEnv = process.env): { devcontainer: boolean; host: boolean } {
-  const inCluster = env.SOLERA_ENVS !== 'off' && !!env.KUBERNETES_SERVICE_HOST
-  return { devcontainer: inCluster, host: inCluster && !!env.SOLERA_ENVS_HOST_IMAGE }
+export function runsInPods(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.SOLERA_ENVS !== 'off' && !!env.KUBERNETES_SERVICE_HOST
 }
 
 /** Ce qu'un pod d'environnement lit de son `devcontainer.json`. */
@@ -189,6 +237,82 @@ export interface VolumeMount {
   readOnly: boolean
 }
 
+/** Où le Secret de l'hôte de runner se monte dans le conteneur `dev`, en lecture seule. */
+export const RUNNER_BOOT_DIR = '/run/solera/runner'
+/** Le fichier du Secret que l'hôte lit sur son entrée : son boot, jeton compris. */
+export const RUNNER_BOOT_FILE = 'boot.json'
+/** Le volume du Secret de l'hôte, dans le manifeste du pod. */
+export const RUNNER_VOLUME = 'solera-runner'
+/** La ligne par laquelle le conteneur dit sa cible (`uname -m`, musl), au début de sa sortie. */
+export const TARGET_LINE = 'solera-target'
+
+/**
+ * La commande du conteneur `dev` (#652) : un shell en PID 1 qui fait tourner l'hôte de
+ * runner, et le relance s'il sort. Il dit d'abord sa cible dans sa sortie, que Solera lit
+ * pour apporter le Node qui lui va ; il attend ensuite que ce Node soit là, sous le cache
+ * monté en lecture seule. Le boot de l'hôte, jeton compris, lui arrive sur son entrée
+ * depuis le Secret monté : ni l'argv ni l'environnement du pod ne le portent.
+ *
+ * SIGTERM (l'arrêt du pod) passe à l'hôte, qui arrête ses runners et ses processus, puis
+ * le shell sort. Un hôte qui sort est relancé avec un délai croissant, plafonné à une
+ * minute. Avant, le shell tue tout ce qui reste dans le conteneur (`RUNNER_SWEEP`) : un
+ * hôte mort sans s'arrêter (une exception, la mémoire) laisse ses processus sous lui,
+ * et le suivant, parti d'une table vide, ne les verrait pas (#416). Le conteneur `dev`
+ * n'a que l'hôte et ce qu'il a lancé : les services du pod ont leurs conteneurs. `$0` est le dossier de Node sans sa cible (`…/node/v22.24.0`), `$1` le
+ * point d'entrée du bundle.
+ */
+/**
+ * Tue tout ce que le shell peut atteindre, sauf lui-même : HUP et TERM, puis KILL à ce
+ * qui vit encore après trois secondes. `$1` la cible, `-1` dans le conteneur (le PID 1 ne
+ * se tue pas lui-même) ; un test passe le groupe d'un faux hôte.
+ */
+export const RUNNER_SWEEP =
+  'kill -HUP "$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null || exit 0; ' +
+  'i=0; while [ $i -lt 30 ] && kill -0 "$1" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; ' +
+  'kill -KILL "$1" 2>/dev/null; exit 0'
+
+/** Le balayage, dans le lanceur : un sous-shell, pour que son `exit` ne termine pas la boucle. */
+const RUNNER_SWEEP_LINE = `    ( set -- -1; ${RUNNER_SWEEP} )`
+
+export const RUNNER_LAUNCHER = [
+  'echo Container started',
+  'm=$(uname -m); l=$(ls /lib/ld-musl-* 2>/dev/null | head -n 1)',
+  `echo "${TARGET_LINE} $m\${l:+ musl}"`,
+  'case $m in x86_64|amd64) a=x64;; aarch64|arm64) a=arm64;; *) a=$m;; esac',
+  '[ -n "$l" ] && a="$a-musl"',
+  `node="$0-linux-$a/bin/node"; entry="$1"; boot=${RUNNER_BOOT_DIR}/${RUNNER_BOOT_FILE}`,
+  'stop=; child=; d=1',
+  `trap 'stop=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT`,
+  'while [ -z "$stop" ]; do',
+  '  if [ -x "$node" ] && [ -r "$entry" ]; then',
+  '    s=$(date +%s); "$node" "$entry" <"$boot" & child=$!',
+  '    wait "$child"; wait "$child" 2>/dev/null; child=',
+  RUNNER_SWEEP_LINE,
+  '    [ -n "$stop" ] && break',
+  // Un hôte qui sort aussitôt (jeton refusé, protocole trop ancien) ne remplit pas le
+  // journal : son délai double jusqu'à une minute, et repart d'une seconde après une
+  // minute de marche.
+  '    [ $(($(date +%s) - s)) -ge 60 ] && d=1',
+  '    echo "The runner host exited; it restarts in $d s."',
+  '    sleep $d & wait $!',
+  '    d=$((d * 2)); [ $d -gt 60 ] && d=60',
+  '  else',
+  '    sleep 1 & wait $!',
+  '  fi',
+  'done',
+  'exit 0',
+].join('\n')
+
+/** Ce que le pod sait de son hôte de runner : son Secret et le bundle à lancer, vus du conteneur. */
+export interface PodRunnerPlan {
+  /** Le Secret du boot, au nom du pod. */
+  secret: string
+  /** `/opt/solera/agents/node/v22.24.0` : la cible s'y ajoute dans le conteneur. */
+  nodeDir: string
+  /** `/opt/solera/agents/runner-host/<version>/main.js`. */
+  entry: string
+}
+
 /** Ce qu'il faut pour écrire le pod d'un projet, ou celui d'une session confinée. */
 export interface PodPlan {
   name: string
@@ -204,8 +328,12 @@ export interface PodPlan {
   workingDir?: string
   /** L'identifiant du pod éphémère d'une session confinée (#312) ; absent pour le pod d'un projet. */
   confined?: string
+  /** Un pod `sealed`, créé en phase de préparation (#412). */
+  sealed?: boolean
   /** Les services docker-compose qui tournent dans le pod, à côté du dev container (#311). */
   services?: PodServices | null
+  /** L'hôte de runner du pod (#652), qui y porte tous les processus. */
+  runner: PodRunnerPlan
 }
 
 /**
@@ -233,8 +361,9 @@ export function subPathOf(root: string, dir: string): string | null {
  * jeton de compte de service. La réservation de mémoire est toujours posée : sans elle,
  * l'API reprend la limite comme réservation et le quota s'épuise en deux pods.
  *
- * Le conteneur ne fait qu'attendre : tout ce qui y tourne arrive par `exec`. Il sort
- * tout de suite sur SIGTERM, comme celui que crée `devcontainer up`.
+ * Le conteneur fait tourner l'hôte de runner (`RUNNER_LAUNCHER`, #652) : tout ce qui y
+ * tourne passe par lui. Son boot vient du Secret du pod, monté en lecture seule. Sur
+ * SIGTERM, l'hôte arrête ses runners, puis le conteneur sort.
  */
 export function podManifest(plan: PodPlan): Record<string, unknown> {
   const services = plan.services ?? null
@@ -243,6 +372,7 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
     [INSTANCE_LABEL]: plan.instance,
     ...(plan.projectId ? { [PROJECT_LABEL]: plan.projectId } : {}),
     ...(plan.confined ? { [CONFINED_LABEL]: plan.confined } : {}),
+    ...(plan.sealed ? { [NETWORK_LABEL]: 'preparing' } : {}),
   }
   const mount = (volume: string, entry: VolumeMount) => ({
     name: volume,
@@ -265,7 +395,8 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
       // Le pod d'une session confinée ne redémarre pas : son home et son tmp privés
       // seraient perdus en silence, et Solera ne le retrouverait pas pour autant.
       restartPolicy: plan.confined ? 'Never' : 'Always',
-      terminationGracePeriodSeconds: 5,
+      // L'hôte arrête ses runners et ses processus (SIGKILL au bout de 3 s) avant de sortir.
+      terminationGracePeriodSeconds: 10,
       securityContext: {
         runAsNonRoot: true,
         runAsUser: POD_UID,
@@ -280,7 +411,7 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
           // se retire à chaque pod, pour qu'une image repoussée par la CI arrive. Les
           // autres restent en cache, sans dépendre du registre à chaque démarrage.
           ...(plan.devcontainer.prebuilt ? {} : { imagePullPolicy: 'IfNotPresent' }),
-          command: ['/bin/sh', '-c', 'echo Container started; trap "exit 0" TERM INT; while :; do sleep 86400 & wait $!; done'],
+          command: runnerCommand(plan.runner),
           workingDir: plan.workingDir ?? plan.workspace.mounts[0]?.mountPath ?? '/',
           env: Object.entries(plan.devcontainer.containerEnv).map(([name, value]) => ({ name, value })),
           ports: plan.devcontainer.forwardPorts.map((port) => ({ containerPort: port, protocol: 'TCP' })),
@@ -293,7 +424,11 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
             runAsNonRoot: true,
             capabilities: { drop: ['ALL'] },
           },
-          volumeMounts: [...plan.workspace.mounts.map((entry) => mount('workspace', entry)), ...plan.data.mounts.map((entry) => mount('data', entry))],
+          volumeMounts: [
+            ...plan.workspace.mounts.map((entry) => mount('workspace', entry)),
+            ...plan.data.mounts.map((entry) => mount('data', entry)),
+            { name: RUNNER_VOLUME, mountPath: RUNNER_BOOT_DIR, readOnly: true },
+          ],
         },
         ...(services?.containers ?? []),
       ],
@@ -305,9 +440,51 @@ export function podManifest(plan: PodPlan): Record<string, unknown> {
         ...(plan.workspace.mounts.length > 0 ? [{ name: 'workspace', persistentVolumeClaim: { claimName: plan.workspace.claim } }] : []),
         ...(plan.data.mounts.length > 0 || (services?.persisted.length ?? 0) > 0 ? [{ name: 'data', persistentVolumeClaim: { claimName: plan.data.claim } }] : []),
         ...(services?.volumes ?? []),
+        // Lisible de tout le conteneur : tout y tourne sous l'uid 1000, l'agent compris.
+        // L'hôte n'est pas de confiance (ADR 0006) ; son jeton ne vaut que pour lui.
+        { name: RUNNER_VOLUME, secret: { secretName: plan.runner.secret, defaultMode: 0o444 } },
       ],
     },
   }
+}
+
+/** Le Secret du boot de l'hôte d'un pod, aux labels du pod : créé avant lui, supprimé avec lui. */
+export function runnerSecretManifest(plan: Pick<PodPlan, 'namespace' | 'instance' | 'projectId' | 'confined'> & { name: string }, boot: unknown): Record<string, unknown> {
+  return {
+    apiVersion: 'v1',
+    kind: 'Secret',
+    metadata: {
+      name: plan.name,
+      namespace: plan.namespace,
+      labels: {
+        [MANAGED_BY_LABEL]: 'solera',
+        [INSTANCE_LABEL]: plan.instance,
+        ...(plan.projectId ? { [PROJECT_LABEL]: plan.projectId } : {}),
+        ...(plan.confined ? { [CONFINED_LABEL]: plan.confined } : {}),
+      },
+    },
+    type: 'Opaque',
+    stringData: { [RUNNER_BOOT_FILE]: JSON.stringify(boot) },
+  }
+}
+
+/** La commande du dev container d'un pod : le lanceur de l'hôte, son Node et son bundle. */
+function runnerCommand(runner: Pick<PodRunnerPlan, 'nodeDir' | 'entry'>): string[] {
+  return ['/bin/sh', '-c', RUNNER_LAUNCHER, runner.nodeDir, runner.entry]
+}
+
+/**
+ * Le point d'entrée du bundle qu'un pod lance : le dernier argument de sa commande
+ * (`runnerCommand`), lanceur d'un Solera d'avant compris ; null sans commande.
+ */
+export function runnerEntryOf(command: string[] | undefined): string | null {
+  return command?.at(-1) ?? null
+}
+
+/** La cible que le conteneur a dite au début de sa sortie (`RUNNER_LAUNCHER`) ; null avant. */
+export function targetOfLog(log: string): { machine: string; musl: boolean } | null {
+  const match = new RegExp(`^${TARGET_LINE} (\\S+)( musl)?\\s*$`, 'm').exec(log)
+  return match ? { machine: match[1]!, musl: match[2] !== undefined } : null
 }
 
 /** Ce que tout conteneur d'un pod d'environnement porte : le profil restricted. */

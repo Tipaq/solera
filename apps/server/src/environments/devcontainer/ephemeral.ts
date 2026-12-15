@@ -1,23 +1,56 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { basename, posix } from 'node:path'
-import type { IPty } from 'node-pty'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT, type ConfinedServices, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
-import { removeEmptyFile } from '../confined/confined.js'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { untilCutOff } from '../confined/sealed/cutoff.js'
+import type { Endpoint, SealedPolicy } from '../confined/sealed/policy.js'
+import { atEndpoint, installTrust } from '../confined/sealed/inside.js'
+import { clientEnv, startSealedProxy, type SealedCa, type SealedProxy, type TrustFiles } from '../confined/sealed/proxy.js'
+import { startFilteredRelay, type FilteredRelay } from '../confined/sealed/relay.js'
+import type { MaskedCredential } from '../confined/egress/masking.js'
+import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
+import { releasePlaceholders } from '../confined/placeholders.js'
 import { isWithin } from '../confined/paths.js'
 import { confinementPlan, type ConfinementPlan, type ConfinementScope } from '../confined/plan.js'
+import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
-import { ContainerRefusal } from './refusal.js'
-import { DevcontainerEnvironment, type RunningContainer } from './environment.js'
-import { containerPathOf, hostPathOf } from './paths.js'
+import { silentLog, type StartupLog } from '../startup-log.js'
+import type { ContainerProvider } from './containers.js'
+import { LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
 
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
 export interface EphemeralSpec {
   projectId: string
-  /** Ce que la session ou le terminal voit de l'hôte : ses seuls dossiers. */
+  /** Ce que la session voit de l'hôte : ses seuls dossiers. */
   plan: ConfinementPlan
   /** Le dossier de travail, à son chemin de l'hôte : le `workspaceFolder` du conteneur. */
   cwd: string
-  services: ConfinedServices
+  /** Les jetons de compte que le conteneur ne voit pas (D12, #739) : la portée les nomme. */
+  masked?: MaskedCredential[]
+  /** Le réseau d'un conteneur `sealed` (#740) ; absent pour `workspace`. */
+  sealed?: SealedContainerNetwork
+}
+
+/**
+ * Ce qu'il faut à un conteneur `sealed` : sa politique, la CA de l'instance et ses
+ * fichiers de confiance, à copier dans le conteneur, et le MCP de Solera tel que le
+ * proxy le joint, depuis le serveur.
+ */
+export interface SealedContainerNetwork {
+  policy: SealedPolicy
+  ca: SealedCa
+  trust: TrustFiles
+  mcp: Endpoint
+}
+
+/** Le réseau interne d'un conteneur `sealed` démarré. */
+export interface StartedSealed {
+  /** Le réseau `--internal` de la session, où il est branché dès son démarrage. */
+  network: string
+  /** L'adresse de l'hôte sur ce réseau : le proxy et l'écoute des hôtes de runner y sont servis. */
+  gateway: string
+  /** L'adresse du conteneur sur ce réseau : la seule que le proxy et l'écoute des hôtes laissent entrer. */
+  address: string
+  /** Une adresse que le conteneur joint pendant sa préparation, et plus une fois scellé : le serveur par son autre réseau. */
+  probe: Endpoint
 }
 
 /** Un conteneur éphémère démarré, et ce qui en dépend. */
@@ -25,16 +58,24 @@ export interface StartedEphemeral {
   /** Le label qui le désigne, lui et ses volumes anonymes. */
   label: string
   container: RunningContainer
-  /** Le projet docker-compose de la copie de ses services ; null s'il partage ceux du projet. */
+  /** Le projet docker-compose de la copie de ses services ; null s'il n'y a rien à copier. */
   composeCopy: string | null
   ports: { list(): ForwardedPortDto[]; close(): Promise<void> } | null
+  /** Son réseau interne, s'il est `sealed`. */
+  sealed?: StartedSealed
 }
 
 /** Qui sait démarrer et supprimer un conteneur éphémère : les dev containers du serveur. */
 export interface EphemeralLauncher {
-  docker(): string
-  start(spec: EphemeralSpec, onLog: (line: string) => void): Promise<StartedEphemeral>
+  /** Le fournisseur du conteneur démarré, par son hôte de runner (#653). */
+  provider(container: RunningContainer, environment: ExecutionEnvironment): EnvironmentProvider & ContainerProvider
+  start(spec: EphemeralSpec, onLog: StartupLog): Promise<StartedEphemeral>
   remove(started: StartedEphemeral): Promise<void>
+  /**
+   * Débranche le conteneur `sealed`, et la copie de ses services, de tout autre réseau
+   * que le sien, puis vérifie qu'il joint son proxy, au port `proxyPort` de la passerelle.
+   */
+  seal(started: StartedEphemeral, proxyPort: number): Promise<void>
 }
 
 /**
@@ -46,22 +87,52 @@ export interface EphemeralLauncher {
  * identifiants de la session. `close` le supprime, avec la copie de ses services
  * docker-compose s'il en a une.
  *
- * Une instance par propriétaire, comme le bac à sable natif : le runner d'une session,
- * un terminal. `open` le démarre ; rien ne s'y lance avant.
+ * Une instance par session, comme le bac à sable natif : son runner, et les commandes
+ * que son agent lance (D11). `open` le démarre ; rien ne s'y lance avant.
+ *
+ * Jeton masqué (D12, #739) : le conteneur ne reçoit que la sentinelle de la session, et
+ * l'URL d'une passerelle servie par le serveur principal, celui qu'il joint déjà pour le
+ * MCP (`CredentialRoutes`). Une passerelle qu'on ne peut pas ouvrir refuse le lancement.
+ *
+ * `sealed` (#740) : le conteneur démarre branché sur deux réseaux, celui de sa copie des
+ * services (ou le pont par défaut) pour sa préparation, et un réseau `--internal` à lui,
+ * où son hôte de runner se connecte. `seal` le débranche du premier : il ne lui reste
+ * que la passerelle du réseau interne, où le serveur sert son proxy et l'écoute des
+ * hôtes de runner. Le MCP et la passerelle de jetons passent par le proxy.
  */
 export class EphemeralContainer implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = DEVCONTAINER_CONFINED_ENVIRONMENT
   private started: StartedEphemeral | null = null
-  private inner: DevcontainerEnvironment | null = null
+  private inner: (EnvironmentProvider & ContainerProvider) | null = null
   private opening: Promise<void> | null = null
   private closed = false
+  private readonly masked: RoutedCredentials
+  private proxy: SealedProxy | null = null
+  private relay: FilteredRelay | null = null
+  private forced: Record<string, string> | null = null
+  readonly seal?: () => Promise<void>
+  readonly runnerEnv?: () => Record<string, string>
 
   constructor(
     private readonly launcher: EphemeralLauncher,
     private readonly spec: EphemeralSpec,
-  ) {}
+    routes: CredentialRoutes | null = null,
+  ) {
+    // La passerelle est servie sur l'hôte : le conteneur la joint comme le MCP. Scellé, par
+    // le proxy, au MCP tel que le serveur le joint, quelle que soit l'adresse des agents.
+    const sealed = spec.sealed
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => (sealed ? atEndpoint(url, sealed.mcp) : this.urlOfHost(url)))
+    if (sealed) {
+      this.seal = () => this.sealContainer()
+      // Les CLI que son runner lance : le runner tourne dans l'hôte, démarré avant la coupure.
+      this.runnerEnv = () => this.forced ?? {}
+    }
+  }
 
-  open(onLog: (line: string) => void = () => undefined): Promise<void> {
+  get environment(): ExecutionEnvironment {
+    return this.spec.sealed ? { toolchain: 'devcontainer', profile: 'sealed' } : DEVCONTAINER_WORKSPACE_ENVIRONMENT
+  }
+
+  open(onLog: StartupLog = silentLog): Promise<void> {
     this.opening ??= this.launcher.start(this.spec, onLog).then(async (started) => {
       // Fermé pendant son démarrage : il ne doit pas survivre à son propriétaire.
       if (this.closed) {
@@ -69,38 +140,86 @@ export class EphemeralContainer implements EnvironmentProvider {
         throw new Error('This confined container was closed while it started.')
       }
       this.started = started
-      this.inner = new DevcontainerEnvironment(started.container, this.launcher.docker())
+      this.inner = this.launcher.provider(started.container, this.environment)
     })
     return this.opening
   }
 
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
-    return this.ready().spawn(request)
+  spawn(request: SpawnRequest): Process {
+    return this.ready().spawn(this.masked.request(request, this.environment))
   }
 
-  spawnPty(request: PtyRequest): IPty {
-    return this.ready().spawnPty(request)
+  spawnPty(request: PtyRequest): PtyProcess {
+    return this.ready().spawnPty(this.masked.request(request, this.environment))
   }
 
   exec(request: ExecRequest): Promise<ExecResult> {
-    return this.ready().exec(request)
+    try {
+      return this.ready().exec(this.masked.request(request, this.environment))
+    } catch (err) {
+      return Promise.reject(err as Error)
+    }
   }
 
-  resolveBinary(binary: string): string | null {
-    return this.inner?.resolveBinary(binary) ?? null
+  /**
+   * Ferme le réseau du conteneur : son proxy, sur la boucle locale du serveur, joint par
+   * un relais à la passerelle de son réseau interne qui ne laisse entrer que lui ; la CA
+   * de la session dans son tmp ; le débranchement de tout autre réseau ; la vérification
+   * qu'il ne joint plus le serveur en direct ; puis le proxy dans l'environnement de tout
+   * ce qui s'y lance ensuite.
+   */
+  private async sealContainer(): Promise<void> {
+    const inner = this.ready()
+    const started = this.started!
+    const sealed = this.spec.sealed!
+    if (!started.sealed || !inner.force) throw new Error('This sealed container was started without its internal network.')
+    this.proxy = await startSealedProxy({ policy: sealed.policy, ca: sealed.ca, listen: { host: '127.0.0.1' } })
+    // Un proxy qui s'arrête seul laisserait la session sans réseau, en silence : le conteneur part avec lui.
+    void this.proxy.closed.then(() => {
+      if (!this.closed) void this.close()
+    })
+    this.relay = await startFilteredRelay({ listen: { host: started.sealed.gateway }, target: this.proxy, allowed: started.sealed.address })
+    const trust = await installTrust(inner, sealed.trust)
+    await this.launcher.seal(started, this.relay.port)
+    await untilCutOff(inner, started.sealed.probe, {
+      unverifiable: 'The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed container lost its direct network.',
+      notEnforced: 'The sealed container still reaches the Solera server directly after leaving its other networks: Docker did not cut it off.',
+    })
+    this.forced = clientEnv(`http://${this.relay.host}:${String(this.relay.port)}`, trust)
+    inner.force(this.forced)
   }
 
-  /** Ses dossiers sont montés au chemin que `containerPathOf` leur donne (#151). */
+  /** Le conteneur a-t-il fermé son réseau ? */
+  get isSealed(): boolean {
+    return this.forced !== null
+  }
+
+  resolveBinary(binary: string, managedDir = ''): string | null {
+    return this.inner?.resolveBinary(binary, managedDir) ?? null
+  }
+
+  /** L'hôte de runner de son conteneur, une fois ouvert : son runner y tourne (#653). */
+  get runnerHost(): string | undefined {
+    return this.inner?.runnerHost
+  }
+
+  /** Ses dossiers sont montés au même chemin que sur l'hôte. */
   pathInside(hostPath: string): string {
-    return containerPathOf(hostPath) ?? hostPath
+    return hostPath
   }
 
   pathOutside(insidePath: string): string {
-    return hostPathOf(insidePath) ?? insidePath
+    return insidePath
   }
 
+  /**
+   * Scellé, la boucle locale de Solera reste la boucle locale : le CLI l'envoie au proxy
+   * (`NO_PROXY` vide), qui tourne dans le serveur et joint le MCP à son adresse.
+   */
   urlOfHost(url: string): string {
-    return this.ready().urlOfHost(url)
+    const sealed = this.spec.sealed
+    if (!sealed) return this.ready().urlOfHost(url)
+    return LOOPBACK_HOSTS.includes(new URL(url).hostname) ? atEndpoint(url, sealed.mcp).replace(/\/$/, '') : url
   }
 
   urlFromHost(url: string): Promise<{ url: string; close(): void }> {
@@ -141,8 +260,14 @@ export class EphemeralContainer implements EnvironmentProvider {
     const started = this.started
     this.started = null
     this.inner = null
-    if (started) await this.launcher.remove(started)
-    for (const placeholder of this.spec.plan.placeholders) await removeEmptyFile(placeholder)
+    this.masked.close()
+    try {
+      if (started) await this.launcher.remove(started)
+    } finally {
+      await this.relay?.close()
+      await this.proxy?.close()
+    }
+    await releasePlaceholders(this.spec.plan.placeholders)
   }
 
   /** Le conteneur, puis ceux de la copie de ses services : Services y somme la consommation. */
@@ -163,7 +288,7 @@ export class EphemeralContainer implements EnvironmentProvider {
     return this.started?.ports?.list() ?? []
   }
 
-  private ready(): DevcontainerEnvironment {
+  private ready(): EnvironmentProvider & ContainerProvider {
     if (this.closed) throw new Error('This confined container is closed.')
     if (!this.inner) throw new Error('This confined container has not been started.')
     return this.inner
@@ -181,34 +306,25 @@ function bindMount(source: string, target: string, readonly = false): string {
 }
 
 /**
- * Les montages du conteneur, chacun au chemin que `containerPathOf` lui donne : le même
- * que sur l'hôte, `/mnt/c/…` sous Windows natif (#151). Le dossier de travail devient le
- * `workspaceMount` : la racine inscriptible qui le contient.
+ * Les montages du conteneur, chacun au même chemin que sur l'hôte. Le dossier de travail
+ * devient le `workspaceMount` : la racine inscriptible qui le contient.
  */
 export function ephemeralMounts(
   plan: ConfinementPlan,
   cwd: string,
   agents: { source: string; target: string },
-  platform: NodeJS.Platform = process.platform,
 ): { workspaceMount: string; mounts: string[]; sources: string[] } {
   const workspace = plan.writable.find((root) => isWithin(cwd, root)) ?? cwd
-  const at = (path: string) => {
-    const target = containerPathOf(path, platform)
-    if (target === null) {
-      throw new ContainerRefusal('devcontainer_paths', `${path} is on a network share, which Solera cannot mount in a Linux container: move it to a local drive.`)
-    }
-    return target
-  }
   const mounts = [
-    ...plan.writable.filter((root) => root !== workspace).map((root) => bindMount(root, at(root))),
-    ...plan.readable.map((path) => bindMount(path, at(path), true)),
+    ...plan.writable.filter((root) => root !== workspace).map((root) => bindMount(root, root)),
+    ...plan.readable.map((path) => bindMount(path, path, true)),
     // Docker monte les plus profonds après leurs parents : ceux-ci passent en lecture
     // seule dans un dossier inscriptible.
-    ...plan.protected.map((path) => bindMount(path, at(path), true)),
+    ...plan.protected.map((path) => bindMount(path, path, true)),
     bindMount(agents.source, agents.target, true),
   ]
   return {
-    workspaceMount: bindMount(workspace, at(workspace)),
+    workspaceMount: bindMount(workspace, workspace),
     mounts,
     sources: [workspace, ...plan.writable, ...plan.readable, ...plan.protected, agents.source],
   }
@@ -313,28 +429,40 @@ export function unconfinedParts(inspected: { mounts: InspectedMount[]; privilege
 }
 
 /**
- * Le réseau d'un conteneur docker-compose dans sa copie : `projet_default` devient
- * `copie_default`. Un réseau externe, qui ne porte pas le nom du projet, reste le même.
+ * Le réseau du conteneur d'une session confinée, parmi ceux de sa copie des services
+ * (`copied`) : celui du conteneur du projet transposé, `projet_default` devenant
+ * `copie_default`. Un réseau qui n'est pas au projet (externe, celui de l'hôte, aucun)
+ * n'est jamais repris (#409) : la copie a alors son réseau par défaut, ou le premier des
+ * siens.
  */
-export function copiedNetwork(network: string, project: string, copy: string): string {
-  return network.startsWith(`${project}_`) ? `${copy}_${network.slice(project.length + 1)}` : network
+export function copiedNetwork(network: string | undefined, project: string, copy: string, copied: string[]): string {
+  const wanted = network?.startsWith(`${project}_`) ? `${copy}_${network.slice(project.length + 1)}` : `${copy}_default`
+  const own = copied.filter((name) => name.startsWith(`${copy}_`))
+  if (own.length === 0 || own.includes(wanted)) return wanted
+  if (own.includes(`${copy}_default`)) return `${copy}_default`
+  return own[0]!
 }
 
 /**
  * La configuration docker-compose d'une copie des services, depuis celle que
- * `docker compose config --format json` a résolue sous le nom de la copie (ses volumes
- * nommés y portent donc déjà ce nom) :
+ * `docker compose config --format json` a résolue sous le nom de la copie :
  *
  * - seulement les services copiés : ni celui du dev container, ni ceux que `runServices`
  *   écarte, et leurs `depends_on` vers ceux-là tombent ;
  * - ni `ports` ni `container_name` : le service du projet tient déjà les mêmes ;
  * - un dossier de l'hôte monté (`./data:/var/lib/postgresql/data`) devient un volume
  *   anonyme, vide : deux bases sur le même dossier se corrompraient ;
- * - ni `network_mode` (l'hôte, ou le conteneur d'un service absent), ni privilèges.
+ * - ni `network_mode` (l'hôte, ou le conteneur d'un service absent), ni privilèges ;
+ * - chaque réseau et chaque volume déclaré prend le nom `copie_<clé>` : un `name:`
+ *   explicite, que compose garde tel quel, rejoindrait le réseau ou les données du
+ *   projet (#409). Les externes tombent : un service qui n'a plus de réseau rejoint
+ *   celui par défaut de la copie, un volume externe devient un volume anonyme, vide ;
+ * - un volume ne garde que ce nom : ni `driver` ni `driver_opts`, qui pourraient monter
+ *   le dossier de l'hôte ou le stockage où le projet garde ses données.
  */
 export function copiedCompose(
   resolved: unknown,
-  options: { exclude: string | null; only: string[] | null },
+  options: { copy: string; exclude: string | null; only: string[] | null },
 ): { config: Record<string, unknown>; services: string[] } {
   const source = (resolved && typeof resolved === 'object' ? resolved : {}) as Record<string, unknown>
   const all = (source.services && typeof source.services === 'object' ? source.services : {}) as Record<
@@ -344,13 +472,20 @@ export function copiedCompose(
   const names = Object.keys(all).filter(
     (name) => name !== options.exclude && (options.only === null || options.only.includes(name)),
   )
+  const networks = ownDeclarations(source.networks, options.copy, (entry, name) => ({ ...entry, name }))
+  const volumes = ownDeclarations(source.volumes, options.copy, (_entry, name) => ({ name }))
   const services: Record<string, unknown> = {}
   for (const name of names) {
     const { ports: _ports, container_name: _name, network_mode: _mode, privileged: _privileged, ...service } = all[name]!
     if (Array.isArray(service.volumes)) {
       service.volumes = service.volumes.map((volume: unknown) => {
-        const entry = volume as { type?: string; target?: string }
-        return entry.type === 'bind' ? { type: 'volume', target: entry.target } : volume
+        const entry = volume as { type?: string; source?: string; target?: string }
+        if (entry.type === 'bind') return { type: 'volume', target: entry.target }
+        if (entry.type === 'volume' && entry.source && volumes.external.has(entry.source)) {
+          const { source: _source, ...anonymous } = entry
+          return anonymous
+        }
+        return volume
       })
     }
     if (service.depends_on && typeof service.depends_on === 'object' && !Array.isArray(service.depends_on)) {
@@ -358,8 +493,39 @@ export function copiedCompose(
         Object.entries(service.depends_on as Record<string, unknown>).filter(([dependency]) => names.includes(dependency)),
       )
     }
+    if (service.networks) {
+      const kept = Array.isArray(service.networks)
+        ? (service.networks as string[]).filter((network) => !networks.external.has(network))
+        : Object.fromEntries(Object.entries(service.networks as Record<string, unknown>).filter(([network]) => !networks.external.has(network)))
+      if (Object.keys(kept).length > 0) service.networks = kept
+      else delete service.networks
+    }
     services[name] = service
   }
-  const { services: _all, name: _project, ...rest } = source
-  return { config: { ...rest, services }, services: names }
+  const { services: _all, name: _project, networks: _networks, volumes: _volumes, ...rest } = source
+  return {
+    config: {
+      ...rest,
+      ...(source.networks !== undefined ? { networks: networks.own } : {}),
+      ...(source.volumes !== undefined ? { volumes: volumes.own } : {}),
+      services,
+    },
+    services: names,
+  }
+}
+
+/** Les réseaux ou volumes déclarés d'une copie, réécrits sous le nom `copie_<clé>`, et les clés des externes, écartés. */
+function ownDeclarations(
+  declared: unknown,
+  copy: string,
+  rewrite: (entry: Record<string, unknown>, name: string) => Record<string, unknown>,
+): { own: Record<string, unknown>; external: Set<string> } {
+  const own: Record<string, unknown> = {}
+  const external = new Set<string>()
+  for (const [key, value] of Object.entries(declared && typeof declared === 'object' ? declared : {})) {
+    const entry = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    if (entry.external) external.add(key)
+    else own[key] = rewrite(entry, `${copy}_${key}`)
+  }
+  return { own, external }
 }

@@ -1,9 +1,12 @@
 import {
+  AGENT_SECRET_NAME,
+  AGENT_SECRETS_MAX,
   PROJECT_CAP_MAX,
+  SEALED_DOMAINS_MAX,
+  SEALED_PREPARE_COMMAND_MAX,
   environmentKey,
-  type ConfinedServices,
+  isSealedDomain,
   type ExecutionEnvironment,
-  type ProjectDevcontainerDto,
   type ProjectDto,
   type ProjectEnvironmentsDto,
   type ProjectVisibility,
@@ -28,8 +31,15 @@ export interface ProjectSettingsFields {
   color: string | null
   turnCheckpoints: boolean
   environment: ExecutionEnvironment
-  autonomousConfined: boolean
-  confinedServices: ConfinedServices
+  /**
+   * Les secrets que voient ses sessions confinées (#403), tels qu'on les tape : des noms
+   * de variables séparés par des espaces ou des virgules. Le serveur garde la liste.
+   */
+  agentSecrets: string
+  /** Les domaines que joignent ses sessions `sealed` (#412), tels qu'on les tape, séparés par des espaces ou des virgules. */
+  sealedDomains: string
+  /** La commande de préparation de ses sessions `sealed`, vide quand il n'y en a pas. */
+  sealedPrepareCommand: string
   /** La mémoire du pod dans Kubernetes, en octets (#310) ; null : le défaut. Absente hors cluster. */
   podMemoryLimit: number | null
 }
@@ -38,8 +48,7 @@ export type SettingsField = keyof ProjectSettingsFields
 
 /**
  * L'enregistré. Les champs qui viennent d'une requête à part (environnements, dev
- * container) n'y sont qu'une fois arrivés ; les services des sessions confinées, que
- * pour un dev container docker-compose, le seul où ils ont un objet.
+ * container) n'y sont qu'une fois arrivés.
  */
 export type SettingsBase = Partial<ProjectSettingsFields>
 export type SettingsEdits = Partial<ProjectSettingsFields>
@@ -47,7 +56,6 @@ export type SettingsEdits = Partial<ProjectSettingsFields>
 export function settingsBaseOf(
   project: Pick<ProjectDto, 'name' | 'workspacePath' | 'visibility' | 'color' | 'cap' | 'turnCheckpoints'>,
   environments?: ProjectEnvironmentsDto,
-  devcontainer?: ProjectDevcontainerDto,
 ): SettingsBase {
   return {
     name: project.name,
@@ -56,16 +64,34 @@ export function settingsBaseOf(
     color: project.color,
     cap: project.cap ?? '',
     turnCheckpoints: project.turnCheckpoints,
-    ...(environments ? { environment: environments.default, autonomousConfined: environments.autonomousConfined } : {}),
+    ...(environments
+      ? {
+          environment: environments.default,
+          agentSecrets: environments.agentSecrets.join(' '),
+          sealedDomains: environments.sealedDomains.join(' '),
+          sealedPrepareCommand: environments.sealedPrepareCommand ?? '',
+        }
+      : {}),
     ...(environments?.podMemory ? { podMemoryLimit: environments.podMemory.limit } : {}),
-    ...(devcontainer?.compose ? { confinedServices: devcontainer.confinedServices } : {}),
   }
+}
+
+/** Les noms d'une liste de secrets tapée : sans doublon, triés, comme le serveur les garde. */
+export function secretNames(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter(Boolean))].sort()
+}
+
+/** Les domaines d'une liste tapée : en minuscules, sans doublon, triés, comme le serveur les garde. */
+export function domainNames(text: string): string[] {
+  return [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))].sort()
 }
 
 /** La forme qu'une valeur prend une fois enregistrée : c'est elle qu'on compare. */
 function stored<K extends SettingsField>(field: K, value: ProjectSettingsFields[K]): unknown {
   if (field === 'environment') return environmentKey(value as ExecutionEnvironment)
-  if (field === 'name' || field === 'cap') return (value as string).trim()
+  if (field === 'agentSecrets') return secretNames(value as string).join(' ')
+  if (field === 'sealedDomains') return domainNames(value as string).join(' ')
+  if (field === 'name' || field === 'cap' || field === 'sealedPrepareCommand') return (value as string).trim()
   return value
 }
 
@@ -89,6 +115,9 @@ export function settingsPatchOf(base: SettingsBase, edits: SettingsEdits): Recor
     const value = edits[field]!
     if (field === 'name') patch.name = (value as string).trim()
     else if (field === 'cap') patch.cap = (value as string).trim() || null
+    else if (field === 'agentSecrets') patch.agentSecrets = secretNames(value as string)
+    else if (field === 'sealedDomains') patch.sealedDomains = domainNames(value as string)
+    else if (field === 'sealedPrepareCommand') patch.sealedPrepareCommand = (value as string).trim() || null
     else patch[field] = value
   }
   return patch
@@ -107,13 +136,34 @@ export function unsentEdits(current: SettingsEdits, base: SettingsBase, sent: Se
   return rest
 }
 
-export type DraftProblem = 'nameEmpty' | 'pathEmpty' | 'capTooLong'
+export type DraftProblem =
+  | 'nameEmpty'
+  | 'pathEmpty'
+  | 'capTooLong'
+  | 'secretInvalid'
+  | 'secretsTooMany'
+  | 'domainInvalid'
+  | 'domainsTooMany'
+  | 'prepareCommandTooLong'
 
 /** Ce qui empêche d'enregistrer le brouillon tel qu'il est, avant que le serveur le dise. */
 export function draftProblem(draft: SettingsBase): DraftProblem | null {
   if (draft.name !== undefined && !draft.name.trim()) return 'nameEmpty'
   if (draft.workspacePath !== undefined && !draft.workspacePath.trim()) return 'pathEmpty'
   if (draft.cap !== undefined && draft.cap.trim().length > PROJECT_CAP_MAX) return 'capTooLong'
+  if (draft.agentSecrets !== undefined) {
+    const names = secretNames(draft.agentSecrets)
+    if (names.some((name) => !AGENT_SECRET_NAME.test(name))) return 'secretInvalid'
+    if (names.length > AGENT_SECRETS_MAX) return 'secretsTooMany'
+  }
+  if (draft.sealedDomains !== undefined) {
+    const domains = domainNames(draft.sealedDomains)
+    if (domains.some((domain) => !isSealedDomain(domain))) return 'domainInvalid'
+    if (domains.length > SEALED_DOMAINS_MAX) return 'domainsTooMany'
+  }
+  if (draft.sealedPrepareCommand !== undefined && draft.sealedPrepareCommand.trim().length > SEALED_PREPARE_COMMAND_MAX) {
+    return 'prepareCommandTooLong'
+  }
   return null
 }
 

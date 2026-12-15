@@ -15,7 +15,7 @@ export function useAppSettings() {
 export function useUpdateAppSettings() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (patch: Partial<AppSettingsDto>) =>
+    mutationFn: (patch: Partial<Omit<AppSettingsDto, 'credentialMasking'>> & { credentialMasking?: Partial<AppSettingsDto['credentialMasking']> }) =>
       api.patch<AppSettingsDto>('/api/settings', patch),
     // La route rend l'état complet : le poser directement évite le clignotement d'un
     // aller-retour de plus sur un écran qui n'a qu'un champ.

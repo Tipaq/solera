@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { PROJECT_CAP_MAX, type ConfinedServices, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
+import { AGENT_SECRETS_MAX, PROJECT_CAP_MAX, SEALED_DOMAINS_MAX, SEALED_PREPARE_COMMAND_MAX, type ProjectDto, type ProjectVisibility } from '@solera/protocol'
 import { Banner, Button, EmptyState, SaveBar, SegmentedControl, Select, Switch } from '@solera/ui'
-import { AutonomousConfinementSelect, EnvironmentSelect } from '../components/Environment'
+import { EnvironmentSelect } from '../components/Environment'
 import { InstructionsPanel } from '../components/instructions/InstructionsPanel'
 import { MemoryPanel } from '../components/instructions/MemoryPanel'
 import { PathField } from '../components/PathField'
@@ -20,6 +20,7 @@ import { SettingsPage, type SettingsCategory } from '../components/settings-page
 import type { SettingItem } from '../components/settings-page/SettingRow'
 import { ProjectSkills } from '../components/skills/ProjectSkills'
 import { ApiRequestError } from '../lib/api'
+import { useCurrentUser } from '../lib/session'
 import { formatBytes } from '../lib/format'
 import { useConfigLayerDraft } from '../lib/config-layers'
 import { pluralOf, useTranslate, type MessageKey } from '../lib/i18n'
@@ -32,11 +33,11 @@ import {
   settingsBaseOf,
   settingsPatchOf,
   unsentEdits,
+  type DraftProblem,
   type SettingsEdits,
   type SettingsField,
 } from '../lib/project-settings'
 import {
-  useProjectDevcontainer,
   useProjectEnvironments,
   useProjectPrototypes,
   useProjects,
@@ -70,7 +71,6 @@ export function ProjectSettingsPage() {
 function useSettingsDraft(project: ProjectDto) {
   const t = useTranslate()
   const { data: environments } = useProjectEnvironments(project.id)
-  const { data: devcontainer } = useProjectDevcontainer(project.id)
   const update = useUpdateProject()
   const agentLayer = useConfigLayerDraft(project)
   const [edits, setEdits] = useState<SettingsEdits>({})
@@ -82,7 +82,7 @@ function useSettingsDraft(project: ProjectDto) {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  const base = settingsBaseOf(project, environments, devcontainer)
+  const base = settingsBaseOf(project, environments)
   const draft = draftOf(base, edits)
   const changed = changedFields(base, edits)
   const problem = draftProblem(draft)
@@ -118,21 +118,29 @@ function useSettingsDraft(project: ProjectDto) {
     },
     busy: update.isPending,
     error: update.error instanceof ApiRequestError ? update.error.message : null,
-    problem: problem ? t(`projectSettings.problem.${problem}` as MessageKey, { max: String(PROJECT_CAP_MAX) }) : null,
+    problem: problem ? t(`projectSettings.problem.${problem}` as MessageKey, { max: String(PROBLEM_MAX[problem] ?? '') }) : null,
     // Des gestes restés au brouillon gardent la barre : le retour d'avant ne ressort pas après.
     notice: count > 0 ? null : notice,
     environments,
-    devcontainer,
     agentLayer,
   }
+}
+
+/** La borne qu'un problème du brouillon cite. */
+const PROBLEM_MAX: Partial<Record<DraftProblem, number>> = {
+  capTooLong: PROJECT_CAP_MAX,
+  secretsTooMany: AGENT_SECRETS_MAX,
+  domainsTooMany: SEALED_DOMAINS_MAX,
+  prepareCommandTooLong: SEALED_PREPARE_COMMAND_MAX,
 }
 
 function ProjectSettings({ project }: { project: ProjectDto }) {
   const t = useTranslate()
   const sharedProjects = useCapability('sharedProjects')
   const model = useSettingsDraft(project)
-  const { draft, set, isChanged, environments, devcontainer } = model
+  const { draft, set, isChanged, environments } = model
   const owner = project.isOwner
+  const { data: me } = useCurrentUser()
   const agentRows = useAgentSettingItems(project, model.agentLayer)
   const { data: prototypes } = useProjectPrototypes(project.id, owner && Boolean(project.designSystemPath))
   const candidates = project.designSystemPath ? (prototypes?.candidates ?? []) : []
@@ -223,29 +231,27 @@ function ProjectSettings({ project }: { project: ProjectDto }) {
           ),
         } satisfies SettingItem,
         {
-          id: 'autonomous', category: 'general', group: execution, kind: 'row', disabled: !owner,
-          label: t('projectSettings.item.autonomous.label'), help: t('project.environment.autonomous'),
-          keywords: keywords('projectSettings.item.autonomous.keywords'), changed: isChanged('autonomousConfined'),
+          id: 'agentSecrets', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
+          label: t('projectSettings.item.agentSecrets.label'), help: t('projectSettings.item.agentSecrets.help'),
+          keywords: keywords('projectSettings.item.agentSecrets.keywords'), changed: isChanged('agentSecrets'),
           render: () => (
-            <AutonomousConfinementSelect hideLabel value={draft.autonomousConfined ?? false} onChange={(value) => set('autonomousConfined', Boolean(value))} />
+            <SettingInput label={t('projectSettings.item.agentSecrets.label')} value={draft.agentSecrets ?? ''} onChange={(value) => set('agentSecrets', value)} />
           ),
-        } satisfies SettingItem]
-      : []),
-    ...(devcontainer?.compose
-      ? [{
-          id: 'services', category: 'general', group: execution, kind: 'row', disabled: !owner,
-          label: t('projectSettings.item.services.label'), help: t('projectSettings.item.services.help'),
-          keywords: keywords('projectSettings.item.services.keywords'), changed: isChanged('confinedServices'),
+        } satisfies SettingItem,
+        {
+          id: 'sealedDomains', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
+          label: t('projectSettings.item.sealedDomains.label'), help: t('projectSettings.item.sealedDomains.help'),
+          keywords: keywords('projectSettings.item.sealedDomains.keywords'), changed: isChanged('sealedDomains'),
           render: () => (
-            <Select<ConfinedServices>
-              placeholder={t('projectSettings.item.services.label')}
-              value={draft.confinedServices ?? 'shared'}
-              onChange={(value) => set('confinedServices', value)}
-              options={[
-                { value: 'shared', label: t('projectSettings.services.shared') },
-                { value: 'copy', label: t('projectSettings.services.copy'), hint: t('projectSettings.services.copyHint') },
-              ]}
-            />
+            <SettingInput label={t('projectSettings.item.sealedDomains.label')} value={draft.sealedDomains ?? ''} onChange={(value) => set('sealedDomains', value)} />
+          ),
+        } satisfies SettingItem,
+        {
+          id: 'sealedPrepareCommand', category: 'general', group: execution, kind: 'row', disabled: !owner || me?.isAdmin !== true,
+          label: t('projectSettings.item.sealedPrepareCommand.label'), help: t('projectSettings.item.sealedPrepareCommand.help'),
+          keywords: keywords('projectSettings.item.sealedPrepareCommand.keywords'), changed: isChanged('sealedPrepareCommand'),
+          render: () => (
+            <SettingInput label={t('projectSettings.item.sealedPrepareCommand.label')} value={draft.sealedPrepareCommand ?? ''} onChange={(value) => set('sealedPrepareCommand', value)} />
           ),
         } satisfies SettingItem]
       : []),

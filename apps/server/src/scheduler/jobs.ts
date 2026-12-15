@@ -3,7 +3,8 @@ import type { FastifyBaseLogger } from 'fastify'
 import type { AttachmentStore } from '../attachments/store.js'
 import { purgeIdempotencyKeys } from '../auth/api-tokens.js'
 import { purgeExpiredSessions } from '../auth/sessions.js'
-import type { Config } from '../config.js'
+import { takeBackup } from '../backup/backup.js'
+import { backupRoot, type Config } from '../config.js'
 import { runArchivePass } from '../conversations/auto-archive.js'
 import { readAppSettings } from '../settings/app-settings.js'
 import type { Scheduler } from './scheduler.js'
@@ -56,4 +57,17 @@ export function registerMaintenanceJobs(
       if (archived) deps.log.info({ archived }, 'conversations rangees pour inactivite')
     },
   })
+
+  if (deps.config.backup.enabled) {
+    const root = backupRoot(deps.config)
+    scheduler.register({
+      name: 'backup-instance',
+      schedule: deps.config.backup.schedule,
+      // Un échec remonte à l'ordonnanceur, qui le journalise en erreur sous le nom de la tâche.
+      run: async () => {
+        const done = await takeBackup(deps.config.paths, root, { keep: deps.config.backup.keep })
+        deps.log.info({ dir: done.dir, bytes: done.bytes, pruned: done.pruned }, 'sauvegarde de l instance prise')
+      },
+    })
+  }
 }

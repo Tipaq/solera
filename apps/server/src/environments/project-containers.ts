@@ -1,32 +1,29 @@
-import type { ConfinedServices, ForwardedPortDto } from '@solera/protocol'
+import type { ForwardedPortDto } from '@solera/protocol'
 import type { ConfinementScope } from './confined/plan.js'
 import type { ContainerNeed } from './devcontainer/containers.js'
 import { ContainerRefusal } from './devcontainer/refusal.js'
 import type { EnvironmentProvider } from './provider.js'
+import { teeLog, type StartupLog } from './startup-log.js'
 
 export interface ContainerProject {
   id: string
   workspacePath: string
   /** La mémoire du pod réglée dans le projet (#310), en octets ; null ou absente : le défaut du chart. Docker l'ignore. */
   memoryLimit?: number | null
-  /** Les services docker-compose d'une session confinée (ADR 0001, #380) ; absent : partagés, le défaut d'un projet. */
-  confinedServices?: ConfinedServices
 }
 
 /**
  * Le moteur des dev containers d'un serveur : Docker (`Devcontainers`, ADR 0001) ou un
  * pod par projet dans Kubernetes (`PodEnvironments`, ADR 0002). Un conteneur par
  * projet, partagé par ses sessions non confinées et ses terminaux, démarré à la
- * première qui en a besoin et jamais arrêté par Solera de lui-même.
+ * première qui en a besoin, arrêté quand plus rien ne s'en sert : un pod (#741) comme
+ * un dev container Docker (#744).
  *
  * `Environments` ne parle qu'à cette interface : ce qu'un seul moteur sait faire y est
  * optionnel, plutôt que d'être cherché par `instanceof` ou par un `if (this.pods)`.
- * Seule exception, l'hôte confiné dans un pod (#312) : il remplace bwrap, pas un dev
- * container, et `Environments` le demande aux pods (`confinesHost`, `prepareHostConfined`,
- * `hostConfined`).
  */
 export interface ProjectContainers {
-  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui que Solera garde pour lui ? */
+  /** Le projet a-t-il un `devcontainer.json`, le sien ou celui que Solera garde pour lui, ou une image par défaut ? */
   available(project: ContainerProject): boolean
   /**
    * Démarre le conteneur du projet s'il ne tourne pas, et y apporte le CLI de l'agent.
@@ -42,9 +39,9 @@ export interface ProjectContainers {
   /** Oublie le conteneur démarré : la prochaine session le redémarrera, ou le retrouvera. */
   forget(projectId: string): void
   /**
-   * Le conteneur à elle d'une session ou d'un terminal confiné (#145, #312), à démarrer
-   * par son `open`, sur l'image du conteneur du projet. `agent` : le CLI qu'il apporte à
-   * son ouverture, quand le moteur ne le monte pas ; absent pour un terminal.
+   * Le conteneur à elle d'une session confinée (#145, #312), à démarrer par son `open`,
+   * sur l'image du conteneur du projet. `agent` : le CLI qu'il apporte à son ouverture,
+   * quand le moteur ne le monte pas.
    */
   ephemeral(project: ContainerProject, scope: ConfinementScope, agent?: ContainerNeed['agent']): EnvironmentProvider
   /** Les ports du conteneur d'un projet et leur adresse sur l'hôte. Absent : aucun. */
@@ -130,18 +127,17 @@ export class ProjectStartups<T> {
    */
   async journaled(
     projectId: string,
-    onLog: (line: string) => void,
-    run: (log: (line: string) => void) => Promise<T>,
+    onLog: StartupLog,
+    run: (log: StartupLog) => Promise<T>,
     refusalOf: (err: unknown) => Error = (err) => err as Error,
   ): Promise<T> {
     this.running.delete(projectId)
     const journal: string[] = []
     this.journals.set(projectId, journal)
-    const log = (line: string) => {
+    const log = teeLog(onLog, (line) => {
       journal.push(line)
       if (journal.length > JOURNAL_LINES) journal.shift()
-      onLog(line)
-    }
+    })
     try {
       const started = await run(log)
       this.failures.delete(projectId)

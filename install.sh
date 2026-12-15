@@ -11,6 +11,9 @@
 # the application itself under app/releases/<version> with an atomic `current` symlink,
 # which is also what the in-app updater manages.
 #
+# A downloaded archive is checked against the release's SHA256SUMS and, when an
+# authenticated `gh` is on the PATH, against its build provenance attestation.
+#
 # Without Node.js 22+ on the PATH, a private Node LTS goes to ~/.local/share/solera/node,
 # used by the service alone. Under WSL2 the script also enables systemd if needed and
 # adds a "Solera" Start menu entry plus a sign-in entry that keeps WSL running
@@ -233,6 +236,31 @@ fi
 
 RELEASE_DIR="$APP_DIR/releases/v$VERSION"
 
+# verify_archive PATH NAME — checks a downloaded release archive against the SHA256SUMS
+# published with it, then, when an authenticated `gh` with attestation support is at
+# hand, its build provenance: proof that the release workflow of this repository built
+# it from a tag. Releases older than the checksums have no SHA256SUMS: a warning, not a
+# failure, so that pinning an old version keeps working.
+verify_archive() {
+  local sums_url="https://github.com/$REPO/releases/download/v$VERSION/SHA256SUMS" sums code
+  code="$(curl -sSL -o "$TMP/SHA256SUMS" -w '%{http_code}' "$sums_url")" || code=""
+  case "$code" in
+    200) ;;
+    404) say "warning: release v$VERSION publishes no checksums; archive not verified."; return 0 ;;
+    *)   fail "could not download the checksums: $sums_url" ;;
+  esac
+  sums="$(grep "  $2\$" "$TMP/SHA256SUMS")" || fail "$2 is missing from $sums_url"
+  printf '%s\n' "${sums%%  *}  $(basename "$1")" | (cd "$(dirname "$1")" && sha256_check) \
+    || fail "Solera archive checksum mismatch: $2"
+  say "Checksum verified."
+
+  if command -v gh >/dev/null && gh attestation --help >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    gh attestation verify "$1" --repo "$REPO" >/dev/null \
+      || fail "build provenance of $2 does not check out (gh attestation verify)."
+    say "Build provenance verified."
+  fi
+}
+
 if [ -f "$APP_DIR/current/VERSION" ] && [ "$(cat "$APP_DIR/current/VERSION")" = "$VERSION" ]; then
   say "Solera $VERSION is already installed."
 else
@@ -252,6 +280,7 @@ else
       404) fail "release v$VERSION has no $PLATFORM-$ARCH archive: $TARBALL_URL" ;;
       *)   fail "download failed: $TARBALL_URL" ;;
     esac
+    verify_archive "$TMP/solera.tar.gz" "solera-v$VERSION-$PLATFORM-$ARCH.tar.gz"
   fi
 
   say "Unpacking…"

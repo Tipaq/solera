@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { conversationHandoffs, conversations, type ConversationRow, type Db } from '@solera/db'
-import { HOST_CONFINED_ENVIRONMENT, HOST_ENVIRONMENT, resolveAgentConfig, unattendedConfig, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
-import { environmentColumns } from '../environments/environments.js'
+import { isConfined, MACHINE_WORKSPACE_ENVIRONMENT, resolveAgentConfig, autonomousConfig, runsUnattended, type AutonomousLaunch, type AgentConfig, type AgentKind, type ExecutionEnvironment, type SchedulePlace } from '@solera/protocol'
+import { engineColumns, environmentColumns } from '../environments/environments.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import type { OutgoingAttachment } from '../agents/types.js'
 import type { SessionManager } from '../sessions/session-manager.js'
@@ -46,13 +46,13 @@ export interface CreateConversationInput {
    */
   environment?: ExecutionEnvironment
   /**
-   * Une session sans personne devant l'écran (#146) : tâche planifiée, carte d'un jalon,
-   * session lancée par un agent, relecture. Sans `environment`, elle prend celui du
-   * projet, confiné si `confined` le dit ou, à null, si le projet le règle. Confinée,
-   * elle tourne sans demandes d'autorisation : personne n'y répondrait, et le
-   * confinement est son garde-fou.
+   * Une session sans personne devant l'écran (D15, #425) : tâche planifiée (`task`), ou
+   * session déléguée (`delegated` : sous-carte d'un pilotage, session lancée par un
+   * agent, relecture). Sans `environment`, elle prend celui du projet, confiné si
+   * `confined` le dit ou, à null, pour une tâche. Ses permissions sont celles
+   * d'`autonomousConfig` : auto mode, jamais de bypass.
    */
-  autonomous?: { confined: boolean | null }
+  autonomous?: { confined: boolean | null; launch: AutonomousLaunch }
   /**
    * Texte dont tirer le titre provisoire, quand le premier message ne s'y prête pas :
    * une mission confiée par une autre session commence par son enveloppe balisée.
@@ -98,16 +98,35 @@ export async function createConversation(
   // Un fil libre n'a pas de projet à confiner : il ne tourne pas, plutôt que de tourner
   // libre sans que personne l'ait voulu.
   if (input.projectId === null && input.autonomous?.confined) {
-    throw new EnvironmentUnavailableError(HOST_CONFINED_ENVIRONMENT, 'Only a project session can be confined.')
+    throw new EnvironmentUnavailableError(MACHINE_WORKSPACE_ENVIRONMENT, 'Only a project session can be confined.')
   }
   const environment =
     input.environment ??
     (input.projectId === null
-      ? HOST_ENVIRONMENT
+      ? sessions.environments.ofThread()
       : input.autonomous
-        ? sessions.environments.forAutonomous(input.projectId, input.autonomous.confined)
+        ? sessions.environments.forAutonomous(input.projectId, input.autonomous.confined, input.autonomous.launch)
         : sessions.environments.ofProject(input.projectId))
-  const wanted = input.autonomous && environment.confined ? unattendedConfig(input.config) : input.config
+  // Dans un cluster, le dossier de l'instance ne se monte dans aucun pod : il tient la base
+  // et `secret.key` (#408). Le vault, lui, se monte dans le pod des fils s'il est sur un
+  // volume (#729).
+  const pods = sessions.environments.pods
+  if (input.projectId === null && input.place === 'instance' && pods) {
+    throw new EnvironmentUnavailableError(
+      environment,
+      "An Instance task does not run in a Kubernetes cluster: Solera's data folder, with its database and its keys, is mounted in no pod.",
+      { code: 'place_in_cluster' },
+    )
+  }
+  const vault = input.projectId === null && input.place === 'vault' && pods ? pods.vaultOf() : null
+  const vaultRefusal = vault === null ? null : pods!.vaultRefusal(vault)
+  if (vaultRefusal) throw new EnvironmentUnavailableError(environment, vaultRefusal, { code: 'vault_outside_volumes', params: { detail: vaultRefusal } })
+  // opencode n'a ni auto mode ni compte isolé : seul, il ne tourne que dans
+  // l'environnement du projet, en demandant (D15).
+  if (input.autonomous && !runsUnattended(input.agent, isConfined(environment))) {
+    throw new EnvironmentUnavailableError(environment, 'OpenCode only runs unattended unconfined, with permission prompts.')
+  }
+  const wanted = input.autonomous ? autonomousConfig(input.config, isConfined(environment), input.autonomous.launch) : input.config
   const owner = { userId: input.userId, projectId: input.projectId, agent: input.agent }
   const overrides = await overridesFor(db, (config) => sessions.resolveDefaults(config), owner, wanted)
   const config = await sessions.resolveDefaults(
@@ -116,9 +135,10 @@ export async function createConversation(
   // Refusé à la création plutôt qu'au premier lancement : un fil qui ne pourra jamais
   // démarrer ne doit pas apparaître dans la liste, que l'environnement soit choisi ou
   // hérité du projet.
-  sessions.environments.assertAvailable(input.projectId, environment)
+  const engine = await sessions.environments.assertAvailable(input.projectId, environment, { kind: input.agent })
   const row: ConversationRow = {
     id: randomUUID(),
+    sealedPreparedAt: null,
     projectId: input.projectId,
     worktreeId: input.worktreeId,
     cardId: input.cardId,
@@ -132,9 +152,11 @@ export async function createConversation(
     titleSetByAgent: false,
     agent: input.agent,
     ...environmentColumns(environment),
+    ...engineColumns(engine),
     agentSessionId: null,
     forkedFromId: null,
     handoffFromId: input.handoff?.fromConversationId ?? null,
+    autonomous: input.autonomous !== undefined,
     createdByTokenId: input.origin?.tokenId ?? null,
     originLabel: input.origin?.label ?? null,
     scheduleId: input.scheduleId ?? null,

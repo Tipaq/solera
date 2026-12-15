@@ -85,12 +85,6 @@ export interface McpSessionScope {
    * retire alors les outils du design system de son catalogue.
    */
   designSystemState: string
-  /**
-   * La session voit les lecteurs de l'hôte sous `/mnt/<lecteur>` (`mountsDrives`) : dans
-   * un conteneur, sous Windows natif. Le serveur traduit alors les chemins qu'il rend à
-   * l'agent, et ceux qu'il en reçoit (`mcp/paths.ts`, #153).
-   */
-  mountedDrives: boolean
 }
 
 /**

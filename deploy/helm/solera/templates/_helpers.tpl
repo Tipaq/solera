@@ -48,13 +48,37 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{/* Image du conteneur : le tag donné tel quel, sinon appVersion suivi de la
-     variante (`0.22.0-workstation`). */}}
+{{/* Image du conteneur : le tag donné tel quel, sinon appVersion. */}}
 {{- define "solera.image" -}}
-{{- $tag := .Values.image.tag -}}
-{{- if not $tag -}}
-{{- $tag = .Chart.AppVersion -}}
-{{- with .Values.image.variant }}{{ $tag = printf "%s-%s" $tag . }}{{ end -}}
+{{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) -}}
 {{- end -}}
-{{- printf "%s:%s" .Values.image.repository $tag -}}
+
+{{/* Image des pods d'environnement sans devcontainer.json : la valeur donnée, sinon
+     la variante `workstation` de la version du serveur (`0.22.0-workstation`) ;
+     `latest` et `workstation` mènent au tag `workstation`, que la release publie. */}}
+{{- define "solera.envsDefaultImage" -}}
+{{- $tag := .Values.image.tag | default .Chart.AppVersion | trimSuffix "-workstation" -}}
+{{- $variant := ternary "workstation" (printf "%s-workstation" $tag) (has $tag (list "latest" "workstation")) -}}
+{{- .Values.environments.defaultImage | default (printf "%s:%s" .Values.image.repository $variant) -}}
+{{- end -}}
+
+{{/* Le compte de service du pod de Solera : celui que crée le chart (`<fullname>` sans
+     nom donné), sinon celui qu'on nomme, sinon `default`. */}}
+{{- define "solera.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- .Values.serviceAccount.name | default (include "solera.fullname" .) -}}
+{{- else -}}
+{{- .Values.serviceAccount.name | default "default" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* L'identité de Solera auprès de l'API, telle que l'admission la voit. */}}
+{{- define "solera.serviceAccountUser" -}}
+{{- printf "system:serviceaccount:%s:%s" .Release.Namespace (include "solera.serviceAccountName" .) -}}
+{{- end -}}
+
+{{/* Nom des objets sans namespace (ClusterRole, ValidatingAdmissionPolicy) : deux
+     releases de Solera dans un même cluster ne se marchent pas dessus. */}}
+{{- define "solera.clusterName" -}}
+{{- printf "%s-%s" .Release.Namespace (include "solera.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

@@ -9,6 +9,8 @@ import {
   type TaskPendingDto,
 } from '@solera/protocol'
 import { serverLog } from '../logger.js'
+import { timed } from '../metrics/prometheus.js'
+import { eventLogFlushDelay, eventLogWriteDuration } from '../metrics/registry.js'
 import { indexConversation, indexMessage } from '../search/search-index.js'
 import {
   advanceIndex,
@@ -248,6 +250,13 @@ export class EventLog {
     }
   }
 
+  /** Les fragments retenus, toutes conversations confondues : le tampon que les métriques surveillent. */
+  pendingFragments(): number {
+    let count = 0
+    for (const queue of this.pending.values()) count += queue.length
+    return count
+  }
+
   /**
    * Écrit et diffuse les fragments retenus : ceux d'une conversation, ou de toutes.
    *
@@ -278,8 +287,9 @@ export class EventLog {
 
   private writePending(conversationId: string, queue: PendingDelta[]): void {
     let entries: JournalEntry[]
+    eventLogFlushDelay.observe((Date.now() - queue[0]!.ts) / 1000)
     try {
-      entries = writeTransaction(this.db, (tx): JournalEntry[] => {
+      entries = timed((s) => eventLogWriteDuration.observe(s, { kind: 'fragments' }), () => writeTransaction(this.db, (tx): JournalEntry[] => {
         const row = tx
           .select({ lastSeq: conversations.lastSeq })
           .from(conversations)
@@ -321,7 +331,7 @@ export class EventLog {
           ts: item.ts,
           event: item.event,
         }))
-      })
+      }))
     } catch (err) {
       // Rien n'a été diffusé ni écrit : le journal reste cohérent, sans ces fragments.
       serverLog().error({ err, conversationId }, 'écriture des fragments de flux impossible')
@@ -348,7 +358,7 @@ export class EventLog {
     this.flush(conversationId)
     const ts = Date.now()
 
-    const entry = writeTransaction(this.db, (tx): JournalEntry => {
+    const entry = timed((s) => eventLogWriteDuration.observe(s, { kind: 'event' }), () => writeTransaction(this.db, (tx): JournalEntry => {
       const row = tx
         .select({ lastSeq: conversations.lastSeq })
         .from(conversations)
@@ -389,7 +399,7 @@ export class EventLog {
       recordTouchedPaths(tx, conversationId, event, ts)
 
       return { conversationId, seq, ts, event }
-    })
+    }))
 
     this.bus.emit(conversationId, entry)
     this.bus.emit(ALL_EVENTS, entry)

@@ -18,6 +18,18 @@ export interface UpdateOptions {
   logDir: string
   /** Seule l'interface de l'app pilote la mise à jour. */
   isAppUrl(url: string): boolean
+  /**
+   * Demande quoi faire des agents qui travaillent (D14), avant que rien ne parte : faux,
+   * l'utilisateur a annulé et la version reste prête.
+   */
+  confirmQuit(): Promise<boolean>
+  /**
+   * Juste avant l'installeur : les fenêtres doivent se fermer pour de bon, et non se
+   * cacher dans la barre système. L'updater de macOS les ferme avant `before-quit`.
+   */
+  beginQuit(): void
+  /** L'installation n'est pas partie : `beginQuit` et la réponse de `confirmQuit` ne valent plus. */
+  abandonQuit(): void
   stopServer(): Promise<void>
   /** Relance le serveur quand l'installation n'a pas pu partir après son arrêt. */
   restartServer(): Promise<void>
@@ -59,15 +71,19 @@ export function setupUpdates(options: UpdateOptions): void {
 
   const install = async () => {
     if (!updater || state.status !== 'ready') return
-    publish({ status: 'installing', version: state.version })
+    const { version } = state
+    if (!(await options.confirmQuit())) return
+    publish({ status: 'installing', version })
     const appImage = updater instanceof AppImageUpdater ? process.env.APPIMAGE : undefined
-    // L'installeur Windows tue, une seconde après son lancement, tout process lancé du
-    // dossier de l'app, serveur compris : celui-ci doit avoir rangé ses sessions avant.
+    // L'installeur Windows ferme l'app une seconde après son lancement : le serveur, dans
+    // WSL, doit avoir rangé ses sessions avant.
     if (process.platform === 'win32') await options.stopServer()
     // Relancée par l'updater, la nouvelle AppImage trouverait l'ancienne encore là, et son
     // verrou d'instance unique : Electron, lui, attend que celle-ci soit sortie.
+    options.beginQuit()
     const installed = updater.install(true, appImage === undefined)
     if (!installed) {
+      options.abandonQuit()
       if (process.platform === 'win32') await options.restartServer()
       return
     }

@@ -86,6 +86,7 @@ const terminal = (id: string, actionId: string, extra: Partial<TerminalDto>): Te
   trial: false,
   exitCode: null,
   finishedAt: null,
+  runsAs: null,
   ...extra,
 })
 

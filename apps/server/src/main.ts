@@ -1,10 +1,13 @@
+import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { openDatabase, projects } from '@solera/db'
+import { eq } from 'drizzle-orm'
 import { UNKNOWN_AUTH } from './agents/auth.js'
 import { createAgentRegistry } from './agents/registry.js'
 import { purgeIdempotencyKeys } from './auth/api-tokens.js'
 import { bindServerLog } from './logger.js'
 import { WebhookService } from './webhooks/service.js'
+import { ReplyTimeouts } from './sessions/reply-timeouts.js'
 import { purgeExpiredSessions } from './auth/sessions.js'
 import { loadConfig } from './config.js'
 import { AttachmentStore } from './attachments/store.js'
@@ -12,6 +15,11 @@ import { ActionRunner } from './actions/actions.js'
 import { CommandScheduler } from './actions/scheduled.js'
 import { EventLog } from './events/event-log.js'
 import { buildApp } from './http/app.js'
+import { listenForAgents, listenForRunners } from './http/agent-listener.js'
+import { registerServerMetrics } from './metrics/collect.js'
+import { runnerHostLogLinesDropped } from './runner-hosts/log-intake.js'
+import { listenForMetrics } from './metrics/listener.js'
+import { readMemoryBudget } from './platform/memory.js'
 import { announceToLauncher, openDesktopSession, scrubLauncherEnv } from './instance/desktop.js'
 import { INSTANCE_PROFILE } from './instance/profile.js'
 import { migrationsFolder, runPendingMigrations } from './migrations.js'
@@ -55,6 +63,14 @@ import { watchMergedCards } from './worktrees/merged-cards.js'
 import { ReleaseHolds, watchMergedWorktrees } from './worktrees/release-merged.js'
 import { WorktreeStatusService } from './worktrees/status-service.js'
 import { ProjectPullRequests, ghListPullRequests } from './reviews/pull-requests.js'
+import { leaveTheHost } from './environments/kubernetes/leave-host.js'
+import { PodEnvironment } from './environments/kubernetes/environment.js'
+import { agentCwd } from './workspace.js'
+import { RunnerHosts } from './runner-hosts/registry.js'
+import { detachedLauncher, runnerConnectUrl, runnerHostEntry, runnerHostRouting } from './runner-hosts/launcher.js'
+import { ConfinedRunnerHosts } from './runner-hosts/confined.js'
+import { ContainerRunnerHosts, HostedDevcontainer } from './environments/devcontainer/hosted.js'
+import { machineAddressOf, soleraUrlOnMachine } from './instance/agent-url.js'
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -107,12 +123,93 @@ async function main(): Promise<void> {
     linked: () => linkedDesignSystems(db),
   })
   sessions.setStorybooks(storybooks)
+  // Le MCP d'une session `sealed` sur l'hôte se joint par IP (#753) : un `server.host`
+  // qui ne se résout pas arrête le démarrage ici, en le disant.
+  sessions.setMachineAddress(await machineAddressOf(config.server.host))
+  // Les runners hors du serveur (ADR 0006) : ceux de la machine si la configuration le
+  // demande ; ceux des pods (#652) et des dev containers (#653) toujours, l'hôte y portant
+  // tous leurs processus.
+  const containerHosts = sessions.environments.devcontainers?.runnerHosts ?? null
+  // Les sessions confinées de la machine ont chacune le leur, sous srt (#732), quand les
+  // runners quittent le serveur et que l'hôte est construit : sous tsx, ses sources et
+  // leurs `node_modules` ne sont pas lisibles d'un bac à sable.
+  const confinedHosts =
+    config.runners.host && runnerHostEntry().endsWith('.js') ? new ConfinedRunnerHosts(config.paths.runnerHosts) : null
+  const runnerHosts = new RunnerHosts({
+    db,
+    journal: log,
+    ...runnerHostRouting({
+      machineUrl: runnerConnectUrl(soleraUrlOnMachine(config.server)),
+      launchMachine: detachedLauncher(config.paths.runnerHosts),
+      podUrl: sessions.environments.pods?.runnerUrl ?? null,
+      containers: containerHosts && {
+        handles: (key) => ContainerRunnerHosts.handles(key),
+        connectUrl: (key) => containerHosts.connectUrl(key),
+        launch: (key, boot) => containerHosts.launch(key, boot),
+        alive: (key) => containerHosts.alive(key),
+      },
+      confined: confinedHosts && {
+        handles: (key) => ConfinedRunnerHosts.handles(key),
+        launch: (key, boot) => confinedHosts.launch(key, boot),
+      },
+    }),
+    spoolDir: join(config.paths.runnerHosts, 'spool'),
+    orphanMs: config.runners.orphanHours * 3_600_000,
+    log: (line) => console.info(`[runner-hosts] ${line}`),
+  })
+  sessions.setRunnerHosts(runnerHosts)
+  sessions.environments.devcontainers?.useRunnerHosts(runnerHosts)
+  if (confinedHosts) {
+    confinedHosts.useRunnerHosts(runnerHosts)
+    sessions.environments.useConfinedRunnerHosts(confinedHosts)
+  }
   const attachments = new AttachmentStore(db, config.paths.attachments)
   const terminals = new TerminalManager(config)
   // Boutons des projets : commandes jouées dans un terminal ou une unité systemd.
-  const actions = new ActionRunner(db, config, terminals, sessions.environments)
+  const actions = new ActionRunner(db, config, terminals, sessions.environments, undefined, (id) => sessions.runnerEnvironment(id))
+  // Un pod de projet sans session ni terminal s'arrête au bout de son délai (#741). Les
+  // actions et les services lancés par l'utilisateur y tournent dans un terminal.
+  sessions.environments.pods?.stopWhenIdle(
+    (podName) =>
+      sessions.liveEnvironments().some((session) => PodEnvironment.runsIn(session.environment, podName)) ||
+      terminals.live().some((terminal) => PodEnvironment.runsIn(terminal.environment, podName)),
+    (projectId) => db.select({ workspacePath: projects.workspacePath }).from(projects).where(eq(projects.id, projectId)).get()?.workspacePath ?? null,
+  )
+  // Hors cluster, de même pour le dev container Docker d'un projet (#744).
+  if (!sessions.environments.pods) {
+    sessions.environments.devcontainers?.stopWhenIdle(
+      (containerId) =>
+        sessions.liveEnvironments().some((session) => HostedDevcontainer.runsIn(session.environment, containerId)) ||
+        terminals.live().some((terminal) => HostedDevcontainer.runsIn(terminal.environment, containerId)),
+      () => db.select({ id: projects.id, workspacePath: projects.workspacePath }).from(projects).all(),
+    )
+  }
+  // Dans un cluster, plus rien ne tourne dans le pod de Solera (#408) : avant la reprise des sessions.
+  if (sessions.environments.pods) {
+    const left = await leaveTheHost(db, config.paths, (conversation) => {
+      try {
+        return agentCwd(db, config, conversation)
+      } catch {
+        return null
+      }
+    })
+    if (left.projects + left.conversations > 0) {
+      console.info(
+        `[environments] ${left.projects} projet(s) et ${left.conversations} session(s) passé(s) de la machine au dev container, ${left.transcripts} transcript(s) copié(s)`,
+      )
+    }
+    if (left.withoutClaudeAccount.length > 0) {
+      console.warn(
+        `[environments] ${left.withoutClaudeAccount.length} session(s) Claude sans compte de Solera, refusée(s) dans leur pod tant qu'on ne leur en choisit pas un : ${left.withoutClaudeAccount.join(', ')}`,
+      )
+    }
+  }
   const recovered = sessions.recoverInterrupted()
-  const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
+  await sessions.prepareReclaimed()
+  const webhooks = new WebhookService(db, log, config.server.publicUrl)
+  // Une demande sans réponse dans une session seule est refusée au bout du délai, et le
+  // run s'arrête (D15, #687) ; les tâches de l'API y gardent l'échéance de leur appelant.
+  const replyTimeouts = new ReplyTimeouts(db, log, sessions)
   // Construit avant l'application, dont les routes remettent ou écartent un message
   // retenu, mais démarré après elle, faute de logger avant.
   const relay = new SessionRelay(db, sessions, log)
@@ -242,6 +339,7 @@ async function main(): Promise<void> {
   // chaque tâche d'API tuée par le redémarrage doit le dire à son appelant.
   webhooks.start()
   webhooks.sessionEnded(recovered)
+  replyTimeouts.start()
 
   registerMaintenanceJobs(scheduler, { db, attachments, log: app.log, config })
   scheduler.start(app.log)
@@ -279,9 +377,31 @@ async function main(): Promise<void> {
     })
 
   await app.listen({ host: config.server.host, port: config.server.port })
+  const agentServer = config.server.agentPort
+    ? await listenForAgents(app, config.server.host, config.server.agentPort, [
+        sessions.environments.pods?.credentials,
+        sessions.environments.devcontainers?.credentials,
+      ])
+    : null
+  const runnerServer = config.server.runnerPort ? await listenForRunners(app, config.server.host, config.server.runnerPort) : null
+  let metricsServer: Awaited<ReturnType<typeof listenForMetrics>> | null = null
+  if (config.server.metricsPort) {
+    const pods = sessions.environments.pods
+    registerServerMetrics({
+      runners: () => sessions.metricsSnapshot(),
+      pendingFragments: () => log.pendingFragments(),
+      hostLogLinesDropped: runnerHostLogLinesDropped,
+      serverMemory: () => readMemoryBudget(),
+      podMemory: pods ? (pod) => pods.usage(pod) : undefined,
+      ready: () => app.readiness.check().ready,
+    })
+    metricsServer = await listenForMetrics(config.server.host, config.server.metricsPort)
+  }
   // Sous Linux natif, un dev container joint ce serveur par la passerelle de son réseau
   // Docker : il y écoutera aussi, au même port, quand un conteneur en aura besoin.
   sessions.environments.devcontainers?.serve(app.server)
+  // Les hôtes de runner des dev containers `sealed`, à la passerelle de leur réseau interne (#740).
+  sessions.environments.devcontainers?.useRunnerListener((host) => listenForRunners(app, host, 0))
   // Les conteneurs de sessions confinées qu'un arrêt brutal aurait laissés (#145).
   void sessions.environments.devcontainers?.sweep()
 
@@ -317,10 +437,14 @@ async function main(): Promise<void> {
     if (stopping) return
     stopping = true
     app.log.info({ signal }, 'arrêt en cours')
+    // La readiness échoue dès maintenant : le Service cesse d'envoyer du trafic pendant
+    // que les sessions s'arrêtent.
+    app.readiness.drain()
     // Avant stopAll, qui expire les sollicitations : les statuts disent encore ce qui
     // était en vol, et les livraisons persistées partiront au prochain démarrage.
     webhooks.shutdownFlush()
     webhooks.stop()
+    replyTimeouts.stop()
     scheduler.stop()
     relay.stop()
     agentRequests.stop()
@@ -328,6 +452,9 @@ async function main(): Promise<void> {
     await sessions.stopAll()
     await terminals.shutdown()
     storybooks.shutdown()
+    agentServer?.close()
+    runnerServer?.close()
+    metricsServer?.close()
     await app.close()
     // Les derniers fragments de flux encore en tampon, avant que la base se ferme.
     log.flush()

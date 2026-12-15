@@ -70,6 +70,47 @@ test('les dossiers de transcripts Claude suivent, sous leur forme en tirets', ()
 test('des chemins relatifs ou la racine sont refusés', () => {
   assert.throws(() => createRewriter([{ from: 'home/a', to: '/home/b' }]))
   assert.throws(() => createRewriter([{ from: '/', to: '/home/b' }]))
+  assert.throws(() => createRewriter([{ from: '/home/a', to: 'C:\\b' }]))
+})
+
+test('un chemin Windows se repointe sous toutes ses écritures, avec des barres obliques', () => {
+  const rewrite = createRewriter([
+    { from: 'C:\\Users\\Tim P\\AppData\\Local\\Solera', to: '/home/tim/.local/share/solera-desktop' },
+    { from: 'C:', to: '/mnt/c' },
+    { from: 'D:\\', to: '/mnt/d' },
+  ])
+  // La colonne d'une pièce jointe, un payload JSON, un chemin à la Node.
+  assert.equal(
+    rewrite('C:\\Users\\Tim P\\AppData\\Local\\Solera\\data\\attachments\\2026\\01\\a.png'),
+    '/home/tim/.local/share/solera-desktop/data/attachments/2026/01/a.png',
+  )
+  assert.equal(
+    rewrite(JSON.stringify({ file_path: 'C:\\dev\\Mon projet\\src\\a.ts', text: 'ligne\nsuite' })),
+    JSON.stringify({ file_path: '/mnt/c/dev/Mon projet/src/a.ts', text: 'ligne\nsuite' }),
+  )
+  assert.equal(rewrite('c:/dev/x'), '/mnt/c/dev/x')
+  // Windows ne tient pas compte de la casse.
+  assert.equal(rewrite('c:\\users\\tim p\\appdata\\local\\solera\\config.toml'), '/home/tim/.local/share/solera-desktop/config.toml')
+  assert.equal(rewrite('D:\\x'), '/mnt/d/x')
+  // Deux chemins sur une ligne : le premier n'avale pas le second.
+  assert.equal(rewrite('C:\\a\\b, D:\\c'), '/mnt/c/a/b, /mnt/d/c')
+  assert.equal(rewrite('C:\\a;D:\\c'), '/mnt/c/a;/mnt/d/c')
+  // Une lettre de lecteur seule, ou un autre dossier qui commence pareil, ne bouge pas.
+  assert.equal(rewrite('le lecteur C: est plein'), 'le lecteur C: est plein')
+  assert.equal(rewrite('ABC:\\x'), 'ABC:\\x')
+  assert.equal(rewrite('D:\\'), 'D:\\')
+  // Dans un texte JSON, une barre inverse simple est un échappement, pas un séparateur.
+  for (const json of [
+    JSON.stringify({ text: 'Plan C:\nfaire' }),
+    JSON.stringify({ text: 'Option D:"q"' }),
+    JSON.stringify({ text: 'tab C:\tx', u: 'D:\u00e9' }),
+  ]) {
+    assert.equal(rewrite(json), json)
+  }
+  assert.equal(rewrite('C:\\Users\\Tim P\\AppData\\Local\\Solera2\\x'), '/mnt/c/Users/Tim P/AppData/Local/Solera2/x')
+  // Le dossier de transcripts que Claude nomme d'après un cwd Windows.
+  assert.equal(transcriptFolderName('C:\\dev\\p'), 'C--dev-p')
+  assert.equal(rewrite('.claude/projects/C--dev-p/s.jsonl'), '.claude/projects/-mnt-c-dev-p/s.jsonl')
 })
 
 /** Les cibles d'un repointage pour un home de test, dossiers de Solera à leur place par défaut. */
@@ -320,4 +361,45 @@ test('un dossier de transcripts se renomme d’après son cwd, pas d’après un
   // Sans transcript lisible, le préfixe du nom fait foi.
   assert.ok(existsSync(join(claudeHome, 'projects', '-home-node-q')))
   assert.ok(!existsSync(join(claudeHome, 'projects', unread)))
+})
+
+/**
+ * Les données d'une app de bureau Windows recopiées dans WSL : la base et les comptes
+ * rangés dans les données suivent, le home de l'utilisateur et les dépôts sous `/mnt/c` non.
+ */
+test('les données Windows recopiées dans WSL se repointent sans toucher au home ni aux dépôts', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'solera-repoint-windows-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const base = join(home, '.local/share/solera-desktop')
+  const paths = dataPaths(join(base, 'data'))
+  mkdirSync(paths.data, { recursive: true })
+  const { db, sqlite } = await database(t, paths.data)
+  const userData = 'C:\\Users\\me\\AppData\\Local\\Solera'
+  db.insert(projects).values({
+    id: 'p', name: 'p', workspacePath: 'C:\\dev\\p', ownerId: 'owner', visibility: 'private', createdAt: 1,
+  }).run()
+  db.insert(attachments).values({
+    id: 'a', userId: 'owner', filename: 'x.png', mimeType: 'image/png', sizeBytes: 1,
+    storagePath: `${userData}\\data\\attachments\\2026\\01\\a.png`, createdAt: 1,
+  }).run()
+  const account = join(paths.claudeAccounts, 'acc', 'projects', 'C--dev-p')
+  mkdirSync(account, { recursive: true })
+  writeFileSync(join(account, 's.jsonl'), JSON.stringify({ type: 'user', cwd: 'C:\\dev\\p' }) + '\n')
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  const userSettings = JSON.stringify({ note: 'C:\\dev\\p' })
+  writeFileSync(join(home, '.claude/settings.json'), userSettings)
+
+  const configFile = join(base, 'config.toml')
+  writeFileSync(configFile, '[backup]\ndir = "C:\\\\Backups\\\\solera"\n')
+
+  const mappings = [{ from: userData, to: base }, { from: 'C:', to: '/mnt/c' }]
+  const report = relocateInstance({ ...targetsOf(sqlite, home), paths, configFile }, mappings, { soleraOnly: true })
+  assert.deepEqual(report.conflicts, [])
+  assert.equal(sqlite.prepare(`SELECT workspace_path FROM projects`).pluck().get(), '/mnt/c/dev/p')
+  assert.equal(sqlite.prepare(`SELECT storage_path FROM attachments`).pluck().get(), join(base, 'data/attachments/2026/01/a.png'))
+  const moved = join(paths.claudeAccounts, 'acc', 'projects', '-mnt-c-dev-p', 's.jsonl')
+  assert.equal(JSON.parse(readFileSync(moved, 'utf8')).cwd, '/mnt/c/dev/p')
+  assert.equal(readFileSync(join(home, '.claude/settings.json'), 'utf8'), userSettings)
+  assert.equal(readFileSync(configFile, 'utf8'), '[backup]\ndir = "/mnt/c/Backups/solera"\n')
+  assert.deepEqual(checkRelocation(sqlite, mappings).leftovers, [])
 })

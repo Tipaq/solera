@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { IPty } from 'node-pty'
-import { MAX_TERMINALS_PER_PROJECT, type TerminalDto } from '@solera/protocol'
+import { finished } from 'node:stream/promises'
+import { MAX_TERMINALS_PER_PROJECT, type TerminalDto, type TerminalRunsAs } from '@solera/protocol'
 import { withManagedPath } from '../agents/cli-binary.js'
 import { agentProcessEnv } from '../agents/process-env.js'
 import type { Config } from '../config.js'
+import { shellExitCode, type Process, type PtyProcess } from '../environments/process.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import { commandShell, interactiveShell } from '../platform/shells.js'
 import { processOrigins } from '../services/origins.js'
@@ -51,14 +52,21 @@ export interface TerminalSubscriber {
   onExit(code: number): void
 }
 
+/**
+ * Ce que le gestionnaire lit du processus d'un terminal : un pty, ou une commande d'agent
+ * jouée par des pipes dans son bac à sable (D11), qui n'a ni saisie ni taille.
+ */
+type TerminalProcess = PtyProcess
+
 interface ManagedTerminal {
   id: string
   projectId: string
   title: string
   /** Null pour une entrée restaurée après un redémarrage : le process est perdu. */
-  pty: IPty | null
+  pty: TerminalProcess | null
   /** Où son shell tourne ; null pour une entrée restaurée. */
   environment: EnvironmentProvider | null
+  runsAs: TerminalRunsAs | null
   cwd: string
   /** Sortie récente, pour repeindre l'écran à la reconnexion. */
   replay: string
@@ -93,6 +101,7 @@ interface PersistedTerminal {
   actionId?: string | null
   trialOf?: string | null
   conversationId?: string | null
+  runsAs?: TerminalRunsAs | null
   /** Absents tant que le process tourne : l'entrée relue sans eux est une interrompue. */
   exitCode?: number | null
   finishedAt?: number | null
@@ -101,10 +110,21 @@ interface PersistedTerminal {
 /**
  * Où le shell tourne : l'environnement qui le lance, et la session dont il le tient
  * (null hors session), retenue pour le relancer au même endroit.
+ *
+ * Le gestionnaire ne ferme jamais cet environnement : un terminal n'en a pas à lui. Celui
+ * de l'utilisateur tourne sans confinement (D11), et la commande d'un agent dans le bac à
+ * sable de sa session, que la session ferme.
  */
 export interface TerminalPlace {
   environment: EnvironmentProvider
   conversationId: string | null
+  /** Ce que l'écran dit de lui ; absent : rien à signaler. */
+  runsAs?: TerminalRunsAs | null
+  /**
+   * Par des pipes, sans pty : la commande d'un agent dans son bac à sable, qui n'en a
+   * jamais besoin (D11). Les couleurs y sont forcées, et Ctrl-C l'arrête.
+   */
+  piped?: boolean
 }
 
 /** Une commande à jouer à la place du shell interactif. */
@@ -177,7 +197,7 @@ export class TerminalManager {
 
     // Le process d'une action est la commande elle-même (`sh -c` l'exécute souvent à la
     // place du shell) : pas d'enfant à voir, mais rien d'inactif non plus.
-    if (managed.actionId || managed.trialOf || hasChildProcess(managed.pty.pid)) {
+    if (managed.actionId || managed.trialOf || (managed.pty.pid !== undefined && hasChildProcess(managed.pty.pid))) {
       this.touch(terminalId)
       return
     }
@@ -249,16 +269,14 @@ export class TerminalManager {
       )
     }
 
+    if (place.piped && !run) throw new Error('Only a command runs through pipes.')
     const id = randomUUID()
     // Une commande se lance dans le shell qui comprend sa syntaxe POSIX, un terminal vide
     // dans celui de l'utilisateur (voir `platform/shells.ts`).
     const shell = run ? commandShell() : interactiveShell()
-    const pty = place.environment.spawnPty({
+    const request = {
       command: shell.command,
       args: run ? [...shell.args, run.command] : shell.args,
-      name: 'xterm-256color',
-      cols: DEFAULT_COLS,
-      rows: DEFAULT_ROWS,
       cwd,
       env: withManagedPath(
         {
@@ -266,10 +284,15 @@ export class TerminalManager {
           ...processOrigins(this.config.paths.processOrigins).environment(projectId, null),
           ...run?.env,
           TERM: 'xterm-256color',
+          // Sans tty, la plupart des outils coupent leurs couleurs : l'écran les attend.
+          ...(place.piped ? FORCED_COLORS : {}),
         },
         this.config.paths.agents,
       ),
-    })
+    }
+    const pty: TerminalProcess = place.piped
+      ? pipedProcess(place.environment.spawn(request))
+      : place.environment.spawnPty({ ...request, name: 'xterm-256color', cols: DEFAULT_COLS, rows: DEFAULT_ROWS })
 
     // La commande en tête, en gris : l'écran dit ce qui a été lancé, même une fois la
     // sortie défilée hors de vue.
@@ -282,6 +305,7 @@ export class TerminalManager {
       title: run?.title ?? nextTitle(remaining),
       pty,
       environment: place.environment,
+      runsAs: place.runsAs ?? null,
       cwd,
       replay: header,
       replayDirty: false,
@@ -307,14 +331,10 @@ export class TerminalManager {
       for (const subscriber of managed.subscribers) subscriber.onOutput(data)
     })
 
-    pty.onExit(({ exitCode: code, signal }) => {
-      // Tué par un signal, le process sort « en 0 » pour node-pty : on lui rend le code
-      // qu'un shell afficherait (130 pour Ctrl-C), sans quoi une commande arrêtée
-      // passerait pour réussie.
-      const exitCode = signal ? 128 + signal : code
-      // Un terminal confiné a son propre bac à sable : ce qu'il a lancé meurt avec lui,
-      // et son home privé s'efface. Sans effet sur l'hôte.
-      void place.environment.close()
+    void pty.exit.then((exit) => {
+      // Le code qu'un shell afficherait (130 pour Ctrl-C), sans quoi une commande
+      // arrêtée passerait pour réussie.
+      const exitCode = shellExitCode(exit)
       // L'entrée survit à son process, avec son dernier écran : un `exit` accidentel ou
       // une commande qui plante ne doivent pas faire disparaître ce qu'on voulait lire.
       managed.exited = true
@@ -357,7 +377,7 @@ export class TerminalManager {
   live(): { id: string; projectId: string; title: string; pid: number; environment: EnvironmentProvider }[] {
     return [...this.terminals.values()].flatMap((managed) =>
       managed.pty && managed.environment && !managed.exited
-        ? [{ id: managed.id, projectId: managed.projectId, title: managed.title, pid: managed.pty.pid, environment: managed.environment }]
+        ? [{ id: managed.id, projectId: managed.projectId, title: managed.title, pid: managed.pty.pid ?? 0, environment: managed.environment }]
         : [],
     )
   }
@@ -395,7 +415,8 @@ export class TerminalManager {
 
   /**
    * Ctrl-C, comme au clavier : le pty le traduit en SIGINT pour ce qui tourne au premier
-   * plan, dans un conteneur comme sur l'hôte. Le terminal et son écran restent.
+   * plan, dans un conteneur comme sur l'hôte ; une commande par pipes reçoit SIGINT. Le
+   * terminal et son écran restent.
    */
   interrupt(projectId: string, terminalId: string): void {
     const managed = this.require(projectId, terminalId)
@@ -499,13 +520,11 @@ export class TerminalManager {
   /**
    * Arrêt du daemon : on écrit les écrans puis on tue les process, mais on garde les
    * fichiers. C'est eux qui feront réapparaître les entrées, marquées interrompues.
-   * Leurs environnements sont fermés avant de rendre la main : le conteneur d'un
-   * terminal confiné (#145) ne doit pas survivre au serveur. Les shells tués aussi :
-   * au retour, plus aucun ne tourne, et plus rien n'écrira dans le dossier des terminaux.
+   * Les shells tués avant de rendre la main : au retour, plus aucun ne tourne, et plus
+   * rien n'écrira dans le dossier des terminaux.
    */
   async shutdown(): Promise<void> {
     clearInterval(this.flushTimer)
-    const environments: EnvironmentProvider[] = []
     const exits: Promise<void>[] = []
     for (const managed of this.terminals.values()) {
       if (managed.idleTimer) clearTimeout(managed.idleTimer)
@@ -515,13 +534,9 @@ export class TerminalManager {
         exits.push(exitOf(managed.pty))
         managed.pty.kill()
       }
-      if (managed.environment) environments.push(managed.environment)
     }
     this.terminals.clear()
-    await Promise.all([
-      ...exits,
-      ...environments.map((environment) => environment.close().catch(() => undefined)),
-    ])
+    await Promise.all(exits)
   }
 
   private restore(): void {
@@ -550,6 +565,7 @@ export class TerminalManager {
         title: meta.title,
         pty: null,
         environment: null,
+        runsAs: meta.runsAs ?? null,
         cwd: meta.cwd,
         replay,
         replayDirty: false,
@@ -580,6 +596,7 @@ export class TerminalManager {
       actionId: managed.actionId,
       trialOf: managed.trialOf,
       conversationId: managed.conversationId,
+      runsAs: managed.runsAs,
       exitCode: managed.exitCode,
       finishedAt: managed.finishedAt,
     }
@@ -611,12 +628,64 @@ export class TerminalManager {
   }
 }
 
-/** La sortie d'un pty, ou l'échéance d'arrêt s'il tarde. */
-function exitOf(pty: IPty): Promise<void> {
+/** Ce qui rend leurs couleurs aux outils qui ne voient pas de tty. */
+const FORCED_COLORS = { FORCE_COLOR: '1', CLICOLOR_FORCE: '1' }
+
+/**
+ * Une commande par pipes, vue comme un terminal : sa sortie et ses erreurs mêlées, les
+ * fins de ligne que xterm attend, Ctrl-C en SIGINT. Le reste de la saisie est ignoré :
+ * elle n'a pas de tty pour la lire.
+ */
+export function pipedProcess(child: Process): TerminalProcess {
+  child.stdin.end()
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
+  // Sa fin attend aussi celle de ses flux : la dernière sortie arrive à l'écran avant.
+  const drained = (stream: NodeJS.ReadableStream) => finished(stream).catch(() => undefined)
+  const listeners = new Set<(data: string) => void>()
+  const exit = Promise.all([child.exit, drained(child.stdout), drained(child.stderr)]).then(([end]) => {
+    // Sans code ni signal, ou en code négatif (l'errno de Node), elle n'a pas démarré
+    // (introuvable, pod jamais lancé) : l'erreur à l'écran, et 127 comme un shell pour
+    // une commande introuvable, plutôt qu'un 1 muet.
+    if ((end.code === null && !end.signal) || (end.code !== null && end.code < 0)) {
+      const message = end.error?.message ?? 'the command did not start'
+      for (const listener of listeners) listener(`\x1b[31m${message}\x1b[0m\r\n`)
+      return { ...end, code: 127 }
+    }
+    return end
+  })
+  return {
+    // Lu à chaque fois : un processus de bac à sable n'a son pid qu'une fois que srt a
+    // composé sa commande.
+    get pid() {
+      return child.pid
+    },
+    onData: (listener) => {
+      const forward = (chunk: string) => listener(chunk.replace(/\r?\n/g, '\r\n'))
+      child.stdout.on('data', forward)
+      child.stderr.on('data', forward)
+      listeners.add(listener)
+      return () => {
+        child.stdout.off('data', forward)
+        child.stderr.off('data', forward)
+        listeners.delete(listener)
+      }
+    },
+    exit,
+    write: (data) => {
+      if (data.includes('\x03')) child.kill('SIGINT')
+    },
+    resize: () => undefined,
+    kill: () => child.kill('SIGHUP'),
+  }
+}
+
+/** La sortie d'un processus de terminal, ou l'échéance d'arrêt s'il tarde. */
+function exitOf(pty: TerminalProcess): Promise<void> {
   return new Promise((done) => {
     const timer = setTimeout(done, SHUTDOWN_EXIT_MS)
     timer.unref()
-    pty.onExit(() => {
+    void pty.exit.then(() => {
       clearTimeout(timer)
       done()
     })
@@ -655,6 +724,7 @@ function toDto(managed: ManagedTerminal): TerminalDto {
     conversationId: managed.conversationId,
     exitCode: managed.exitCode,
     finishedAt: managed.finishedAt,
+    runsAs: managed.runsAs,
   }
 }
 

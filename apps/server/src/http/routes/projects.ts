@@ -1,22 +1,23 @@
-import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { cards, conversations, projectImages, projects, users, writeTransaction } from '@solera/db'
 import {
-  autonomousEnvironment,
   createProjectBodySchema,
   MAX_PROJECT_IMAGE_BYTES,
   EMPTY_CONFIG_LAYER,
+  isConfined,
   layerWithFullConfig,
   DEVCONTAINER_ENVIRONMENT,
-  HOST_CONFINED_ENVIRONMENT,
-  HOST_ENVIRONMENT,
+  MACHINE_WORKSPACE_ENVIRONMENT,
+  MACHINE_ENVIRONMENT,
   patchConfigLayer,
   sameEnvironment,
   resolveAgentConfig,
   parseRemoteUrl,
   putProjectDevcontainerBodySchema,
+  trustProjectDevcontainerBodySchema,
+  type DevcontainerTrustDto,
   readProjectLayer,
   reorderProjectsBodySchema,
   serializeProjectLayer,
@@ -56,10 +57,11 @@ import { SkillLibrary } from '../../skill-library/store.js'
 import { assertFreeDestination, assertUsableWorkspace, createProject, insertProject } from '../../projects/create.js'
 import { assertDesignSystemDir } from '../../design-system/path.js'
 import { Environments, environmentColumns, environmentOf } from '../../environments/environments.js'
-import { hasNativeConfinement } from '../../environments/confined/native.js'
+import { isReservedVariable } from '../../environments/confined/plan.js'
 import { managedDevcontainers } from '../../environments/devcontainer/containers.js'
-import { defaultDevcontainerJson, InvalidDevcontainerError, usesCompose } from '../../environments/devcontainer/managed.js'
+import { defaultDevcontainerJson, InvalidDevcontainerError } from '../../environments/devcontainer/managed.js'
 import { devcontainerConfigOf } from '../../environments/devcontainer/tools.js'
+import { devcontainerTrust } from '../../environments/devcontainer/trust.js'
 import { listCandidates, prototypesOfDesignSystem } from '../../design-system/storybooks.js'
 
 export function registerProjectRoutes(
@@ -312,22 +314,29 @@ export function registerProjectRoutes(
     if (body.environment !== undefined) {
       // Refusé avant d'être enregistré : un défaut que ce serveur ne sait pas lancer
       // ferait échouer chaque session ouverte ensuite.
-      environments.assertAvailable(id, body.environment)
+      await environments.assertAvailable(id, body.environment)
       Object.assign(patch, environmentColumns(body.environment))
     }
 
-    if (body.confinedServices !== undefined) patch.confinedServices = body.confinedServices
     if (body.cap !== undefined) patch.cap = body.cap
-    if (body.autonomousConfined !== undefined) {
-      // Comme l'environnement du projet : un réglage que ce serveur ne sait pas tenir
-      // ferait refuser chaque tâche et chaque jalon lancés ensuite.
-      // Jugé sur l'environnement que porte la même requête, s'il y en a un : les réglages
-      // du projet envoient les deux ensemble.
-      if (body.autonomousConfined) {
-        const project = body.environment ?? environments.ofProject(id)
-        environments.assertAvailable(id, autonomousEnvironment(project, true, null))
+    if (body.agentSecrets !== undefined) {
+      // Les variables du serveur sont les secrets de l'instance : seul un admin choisit
+      // celles qu'un agent voit.
+      if (!user.isAdmin) throw forbidden('agent_secrets_admin_only', 'Only an administrator can choose the secrets agents see.')
+      const reserved = body.agentSecrets.find(isReservedVariable)
+      if (reserved) {
+        throw new HttpError(400, 'agent_secret_reserved', '{name} is set by Solera or leads to the host: it cannot be shared with agents.', { name: reserved })
       }
-      patch.autonomousConfined = body.autonomousConfined
+      // Vaut au prochain lancement du CLI : un runner déjà lancé garde son environnement.
+      patch.agentSecrets = [...new Set(body.agentSecrets)].sort()
+    }
+    if (body.sealedDomains !== undefined || body.sealedPrepareCommand !== undefined) {
+      // Ce qu'une session `sealed` peut joindre, et ce qu'elle lance réseau ouvert : la
+      // frontière même du profil, qu'un admin seul déplace.
+      if (!user.isAdmin) throw forbidden('sealed_network_admin_only', 'Only an administrator can choose what a sealed session reaches.')
+      // Vaut au prochain lancement du CLI, et pour la commande, aux sessions pas encore préparées.
+      if (body.sealedDomains !== undefined) patch.sealedDomains = [...new Set(body.sealedDomains)].sort()
+      if (body.sealedPrepareCommand !== undefined) patch.sealedPrepareCommand = body.sealedPrepareCommand
     }
     if (body.podMemoryLimit !== undefined) {
       const pods = environments.pods
@@ -359,13 +368,15 @@ export function registerProjectRoutes(
     const project = await loadVisibleProject(id, user.id)
     const current = environmentOf(project)
     const suggested =
-      sameEnvironment(current, HOST_ENVIRONMENT) && environments.hasDevcontainer(id) ? DEVCONTAINER_ENVIRONMENT : null
+      sameEnvironment(current, MACHINE_ENVIRONMENT) && environments.hasDevcontainer(id) ? DEVCONTAINER_ENVIRONMENT : null
     const pods = environments.pods
     return {
       default: current,
       choices: environments.choices(id),
       suggested,
-      autonomousConfined: project.autonomousConfined,
+      agentSecrets: project.agentSecrets,
+      sealedDomains: project.sealedDomains,
+      sealedPrepareCommand: project.sealedPrepareCommand,
       podMemory: pods ? { limit: project.podMemoryLimit, ...pods.memory } : null,
     }
   })
@@ -376,6 +387,24 @@ export function registerProjectRoutes(
    * réglages éditent. Rien n'est jamais écrit dans le projet.
    */
   const managed = managedDevcontainers(ctx.config.paths)
+  const trust = devcontainerTrust(ctx.config.paths)
+
+  /**
+   * La confiance du projet, celui qui l'a donnée nommé plutôt que désigné par son id. Un
+   * `.devcontainer/` trop gros pour être lu n'en a pas : les réglages s'affichent quand
+   * même, et le démarrage dira pourquoi il refuse.
+   */
+  const trustOf = (project: { id: string; workspacePath: string }) => {
+    let state: DevcontainerTrustDto | null
+    try {
+      state = trust.state(project)
+    } catch {
+      return null
+    }
+    if (!state?.trustedBy) return state
+    const by = ctx.db.select({ name: users.displayName }).from(users).where(eq(users.id, state.trustedBy)).get()
+    return { ...state, trustedBy: by?.name ?? null }
+  }
 
   app.get('/api/projects/:id/devcontainer', async (request): Promise<ProjectDevcontainerDto> => {
     const user = requireUser(request)
@@ -387,9 +416,26 @@ export function registerProjectRoutes(
       repository: own ? relative(project.workspacePath, own) : null,
       managed: kept,
       template: defaultDevcontainerJson(project.name, project.workspacePath, environments.pods !== null),
-      compose: usesCompose(own ? readFileSync(own, 'utf8') : kept),
-      confinedServices: project.confinedServices,
+      trust: trustOf(project),
     }
+  })
+
+  /**
+   * Faire confiance au `devcontainer.json` du dépôt (#402), tel que la personne l'a lu :
+   * l'empreinte envoyée doit être encore celle des fichiers. Le propriétaire seul.
+   */
+  app.post('/api/projects/:id/devcontainer/trust', async (request) => {
+    const user = requireUser(request)
+    const { id } = request.params as { id: string }
+    const body = trustProjectDevcontainerBodySchema.parse(request.body)
+    const project = await loadVisibleProject(id, user.id)
+    if (project.ownerId !== user.id) {
+      throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
+    }
+    if (!(await trust.trust(project, body.hash, user.id))) {
+      throw new HttpError(409, 'devcontainer_trust_stale', 'The devcontainer.json or a file it uses changed since you read it: review it again.')
+    }
+    return { ok: true }
   })
 
   app.put('/api/projects/:id/devcontainer', async (request) => {
@@ -414,6 +460,7 @@ export function registerProjectRoutes(
    * `devcontainer.json` à lui, revient à l'hôte : un défaut qu'on ne sait plus lancer
    * ferait échouer chaque session ouverte ensuite. Confiné, il le reste là où la
    * plateforme sait confiner : le retrait ne relâche pas le confinement en silence.
+   * Dans un cluster, il reste au dev container, sur l'image par défaut des pods (#408).
    */
   app.delete('/api/projects/:id/devcontainer', async (request) => {
     const user = requireUser(request)
@@ -423,8 +470,10 @@ export function registerProjectRoutes(
       throw forbidden('project_edit_forbidden', 'Only the owner can modify this project.')
     }
     await managed.remove(id)
-    if (project.environmentWhere === 'devcontainer' && !devcontainerConfigOf(project.workspacePath)) {
-      const host = project.environmentConfined && hasNativeConfinement() ? HOST_CONFINED_ENVIRONMENT : HOST_ENVIRONMENT
+    if (project.toolchain === 'devcontainer' && !devcontainerConfigOf(project.workspacePath) && !environments.pods) {
+      // Le réglage du projet revient à la machine, confinée s'il l'était et si ce serveur sait la confiner.
+      const confinable = environments.choices(id).some((choice) => sameEnvironment(choice, MACHINE_WORKSPACE_ENVIRONMENT))
+      const host = isConfined(environmentOf(project)) && confinable ? MACHINE_WORKSPACE_ENVIRONMENT : MACHINE_ENVIRONMENT
       await ctx.db.update(projects).set(environmentColumns(host)).where(eq(projects.id, id))
     }
     return { ok: true }

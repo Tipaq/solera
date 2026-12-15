@@ -27,6 +27,12 @@ code : `docs/CODEX.md`, `docs/OPENCODE.md` et `docs/GROK.md` (Grok Build, le qua
 piloté par l'Agent Client Protocol et ses extensions `_x.ai/…`). C'est la première
 chose à relire quand un CLI change de version, et à tenir à jour après la réparation.
 
+Chaque nuit, `.github/workflows/cli-nightly.yml` joue les quatre vrais CLI, à la version
+de `PREFERRED_CLI_RELEASES`, par leurs runners (`pnpm --filter @solera/server cli:live
+<cli>`). Monter une version, c'est la changer là, seul endroit où elle s'écrit (la CI des
+PR la lit aussi, par `cli:live --pin`), régénérer les types (`pnpm codex:types`,
+`pnpm opencode:types`), puis lancer ce workflow à la main avant de fusionner.
+
 ## Le nom
 
 Le produit s'appelle **Solera** — le système de barriques du xérès, où l'on recomplète la
@@ -57,7 +63,9 @@ compiler node-pty, un git récent, `gh` et le Chromium des suites. Dans le clust
 session choisie en « Dev container » tourne dans le pod du projet, avec sa propre limite
 de mémoire : un débordement n'y coupe que les sessions de Solera. L'image se reconstruit
 en CI (`.github/workflows/devcontainer.yml`) quand le dev container, le lockfile ou
-`package.json` changent sur main. Le mode hôte reste le défaut.
+`package.json` changent sur main. Dans le cluster, il n'y a plus de mode hôte (#408) :
+toute session tourne dans un pod, et un projet sans `devcontainer.json` prend l'image
+par défaut du chart.
 
 ## L'interface a une référence, et une seule
 
@@ -151,9 +159,15 @@ du design, et §12.6 doit y renvoyer.
 
 ## Les instances de la machine
 
+Le Solera de Tim tourne sur le cluster k3s de `tipaq-server` depuis début décembre 2026,
+déployé par le chart Helm (`deploy/helm/solera`) que Flux applique depuis le dépôt
+`Tipaq/server-infra`. Il se joint par https://solera.taildd6425.ts.net (Tailscale) ou
+https://solera.tipaq.dev (Teleport). Le PC (WSL) n'est plus qu'un client et un poste
+d'admin (kubectl, flux, sops) : aucune instance de référence n'y tourne, et
+`scripts/dev.sh` s'y lance à la demande.
+
 | port | quoi | données |
 | --- | --- | --- |
-| 7517 | Solera stable (service systemd, build) | `~/.local/share/solera` |
 | 7317 | **Sillage installé — le produit de Marl, gardé pour suivre son travail en utilisateur** | `~/.local/share/sillage` |
 
 **Ne jamais toucher à `~/.local/share/sillage`.** Ce n'est pas notre produit, et les
@@ -162,104 +176,22 @@ arrêtée et `disable` depuis le 2026-10-10, à la demande de Tim, pour rendre s
 reste de la machine ; `systemctl --user enable --now sillage.service` la ramène, et c'est
 la seule chose à faire sur elle sans qu'il le demande.
 
-Solera stable est l'unité systemd utilisateur `solera`, dans `~/.config/systemd/user/`.
-L'instance de dev permanente (`solera-dev`, port 7417) a été retirée le 2026-12-01 : le
-développement de Solera part sur le home server (carte #320), et `scripts/dev.sh` se lance
-à la demande. Le Solera du serveur, en k3s, se joint par
-https://solera.taildd6425.ts.net (Tailscale) ou https://solera.tipaq.dev (Teleport).
-`solera.service` vient de `deploy/solera.service.tmpl` et correspond, à
-substitution des placeholders près, à ce que `install.sh` rendrait aujourd'hui.
+**Publier une version.** Une version part d'un tag `vX.Y.Z` poussé sur `main` :
+`release.yml` construit les images, les archives et l'app de bureau. Elle n'arrive
+ensuite que par un chemin que les utilisateurs ont aussi :
 
-Cette ligne a dit jusqu'au 2026-10-14 qu'`install.sh` « écraserait le service de
-Sillage » : c'était vrai de l'installeur d'upstream, qui rendait son propre nom, et ça
-ne l'est plus — il écrit `solera.service`, pas `sillage.service`. La raison de ne pas
-l'utiliser ici est ailleurs : il résout la dernière version par l'API publique de
-GitHub, ce que le dépôt privé interdit, et il bascule sans avoir éprouvé la release.
+- **le cluster** : une PR sur `server-infra` monte `image.tag` (et `ref.tag`), Flux fait
+  le rollout. Un rollout ne garde que les sessions en pod de projet (voir le README du
+  chart) : prévenir Tim avant, et ne pas le lancer pendant qu'une autre session travaille
+  hors d'un pod de projet ;
+- **une installation par `install.sh`** : la mise à jour intégrée (« La mise à jour
+  intégrée » plus bas).
 
-**Publier une version.** `solera.service` ne tourne **pas** depuis le worktree : il
-tourne depuis le layout de l'installeur, `~/.local/share/solera/app/current`, un lien
-vers `releases/<version>`. Construire dans `~/projects/solera-stable` et redémarrer le
-service ne change donc rien à ce qui est servi — c'est ce que disait cette section
-jusqu'au 2026-10-11, et ça a fait croire à un déploiement qui n'avait pas eu lieu.
-
-Le worktree reste la source : on y fusionne et on y construit, puis on **stage** un
-arbre d'exécution et on bascule le lien. Les quatre étapes ci-dessous sont dans cet
-ordre pour une raison, et la publication du 2026-10-11 (`v0.16.0-20-g70b0852`) dit
-laquelle : la bascule a eu lieu sur une release sans `node_modules`, le serveur est
-mort au démarrage sur `ERR_MODULE_NOT_FOUND: drizzle-orm`, systemd a abandonné après
-cinq essais, et l'agent qui publiait était déjà mort — tué par son propre
-`restart` — donc personne n'a vu l'échec. Tim a réparé à la main.
-
-**1. La release doit être complète avant la bascule.**
-
-```sh
-V=v$(git -C ~/projects/solera-stable describe --tags --always | sed 's/^v//')
-APP=~/.local/share/solera/app
-PREV=$(basename "$(readlink "$APP/current")")   # à garder : c'est le retour arrière
-git -C ~/projects/solera-stable merge --ff-only main
-(cd ~/projects/solera-stable && pnpm build && SOLERA_VERSION=$V node scripts/stage-runtime.mjs "$APP/releases/$V")
-```
-
-`stage-runtime.mjs` laisse les dépendances runtime externes : l'arbre staged n'a pas de
-`node_modules`, il faut les y matérialiser. **D'abord vérifier que les dépendances du
-serveur n'ont pas bougé** — si ce diff n'est pas vide, on s'arrête et on prévient Tim,
-parce qu'il faut alors un vrai `npm install --omit=dev` et que cette machine ne sait pas
-compiler les modules natifs (ni `make` ni `cc`, et sudo est verrouillé) :
-
-```sh
-git -C ~/projects/solera-stable diff "$PREV".."$V" -- apps/server/package.json
-```
-
-Vide : on recopie en liens durs depuis la release en place, ce qui évite la compilation.
-
-```sh
-cp -al "$APP/releases/$PREV/node_modules" "$APP/releases/$V/node_modules"
-cp "$APP/releases/$PREV/package-lock.json" "$APP/releases/$V/"
-test -d "$APP/releases/$V/node_modules/drizzle-orm"   # la release est-elle complète ?
-```
-
-Stager **dans** `$APP/releases` et non dans `/tmp` : les liens durs ne traversent pas
-les systèmes de fichiers, et un `cp -al` qui échoue à mi-chemin laisse exactement l'arbre
-incomplet qui a cassé le service.
-
-**2. Éprouver l'arbre sur un port et des données à part.** Pas de bascule sans un
-`/api/health` qui répond. `NODE_ENV` doit valoir `production`, sinon le serveur cherche
-`pino-pretty`, absent d'un arbre sans devDependencies, et meurt au démarrage :
-
-```sh
-NODE_ENV=production SOLERA_PORT=7619 SOLERA_DATA_DIR=/tmp/solera-smoke \
-  SOLERA_WEB_ROOT="$APP/releases/$V/web" \
-  ~/.local/share/solera/node/current/bin/node "$APP/releases/$V/server/main.js" &
-curl -sf http://127.0.0.1:7619/api/health   # doit répondre avant d'aller plus loin
-```
-
-**3. Prévenir Tim avant de basculer**, parce que le redémarrage va le couper de la
-session : les agents sont des process enfants du service. Lui donner les deux commandes
-dont il aura besoin seul — la vérification et le retour arrière :
-
-```sh
-curl -s http://127.0.0.1:7517/api/health
-ln -sfn "releases/$PREV" "$APP/current.tmp" && mv -T "$APP/current.tmp" "$APP/current" && systemctl --user restart solera
-```
-
-**4. Basculer et redémarrer en une seule commande détachée**, pour qu'elle survive à la
-mort de la session qui l'a lancée. Détachée *et* enchaînée : une bascule faite dans une
-commande et un redémarrage dans la suivante laisse un lien neuf devant un service qui
-tourne encore sur l'ancien code, et la seconde commande peut ne jamais partir.
-
-```sh
-setsid sh -c 'ln -sfn "releases/'"$V"'" "'"$APP"'/current.tmp" \
-  && mv -T "'"$APP"'/current.tmp" "'"$APP"'/current" \
-  && systemctl --user restart solera' >/dev/null 2>&1 < /dev/null &
-```
-
-Pour vérifier qu'une publication a bien eu lieu, comparer l'empreinte du bundle servi à
-celle du disque — un `is-active` ne dit rien, et un service en échec répété non plus :
-
-```sh
-curl -s http://127.0.0.1:7517/ | grep -o 'assets/index-[^"]*\.js'
-systemctl --user status solera --no-pager | head -5
-```
+Pas de release à chaque fusion : seulement quand un déploiement attend l'image. Il n'y a
+plus de procédure à la main — bascule de lien symbolique, recopie de `node_modules` en
+liens durs. C'est elle qui a causé la panne du 2026-10-11 : une bascule sur une release
+sans `node_modules`, un service que systemd a abandonné après cinq essais, et l'agent qui
+publiait déjà tué par son propre `restart`.
 
 Le dev se lance par `scripts/dev.sh`, et seulement par lui : les variables
 `SOLERA_DATA_DIR`, `SOLERA_CONFIG`, `SOLERA_PORT` sont posées là et nulle part ailleurs.
@@ -297,6 +229,15 @@ date, c'était le gardien de **Sillage** qui tenait la porte ouverte pour toute 
 (`SOLERA_UPDATE_REPO` pour en viser un autre, vide pour l'éteindre). Jamais celles
 d'upstream : elles feraient installer Sillage par-dessus Solera. Le serveur de l'app de
 bureau ne lit aucune release, l'app se met à jour seule.
+
+Après la bascule, un chien de garde détaché (`update/watchdog.ts`, son propre scope
+systemd) attend la nouvelle version sur `/api/health` ; au bout de `WATCHDOG_TIMEOUT_MS`
+sans elle, il remet `current` sur la version d'avant, redémarre le service, vérifie
+qu'elle répond, et le serveur revenu dit l'échec dans À propos. Une nouvelle version qui
+apporte des migrations fait d'abord sauvegarder la base (`backupBeforeMigrations`) : si
+elle l'a migrée, le retour arrière la restaure, et sans sauvegarde il est refusé.
+`update/layout.ts` tient les noms que `install.sh` et `deploy/` posent aussi (unité,
+label launchd, `releases/vX`) ; un test vérifie qu'ils concordent.
 
 Les versions de Solera suivent leur propre suite (v0.18.0, v0.19.0…), sans égard pour
 les numéros de Sillage. Une version construite hors tag (`0.18.0-113-g29f39cc4`) vaut

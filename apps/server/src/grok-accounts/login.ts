@@ -1,4 +1,3 @@
-import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,22 +7,25 @@ import { CLIENT_INFO } from '../agents/codex/client-info.js'
 import { readGrokBilling } from '../agents/grok/billing.js'
 import { GROK_ISOLATION_ENV, grokProbe } from '../agents/grok/launch.js'
 import { agentProcessEnv } from '../agents/process-env.js'
-import { userGrokHome, type GrokAccountHomes } from './homes.js'
+import type { Process } from '../environments/process.js'
+import { writePrivateJson } from '../platform/account-home.js'
+import { apiKeyAuth, userGrokHome, type GrokAccountHomes } from './homes.js'
 import type { GrokAccountStore } from './store.js'
 
 /**
  * Connexion d'un compte Grok supplémentaire, par Grok lancé dans son home.
  *
  * Tout passe par Grok : c'est lui qui mène l'échange avec xAI, écrit `auth.json` dans le
- * home du compte et le rafraîchira ensuite. Solera ne voit ni jeton ni clé après coup.
+ * home du compte et le rafraîchira ensuite. Solera ne garde ni jeton ni clé après coup.
  *
  * Par code d'appareil, `grok login --device-auth` (sondé sur 1.0.62) : sans terminal, il
  * écrit l'URL `https://accounts.x.ai/oauth2/device?user_code=…` et le code, attend la
  * confirmation, puis « ✓ Signed in as <courriel> » et rend 0. Le flux navigateur est
  * écarté pour la même raison que chez Codex : son retour vise le serveur, injoignable.
  *
- * Par clé API, la méthode ACP `xai.api_key` : Grok lit `XAI_API_KEY` et l'enregistre dans
- * l'`auth.json` du home (`store_api_key` dans ses sources).
+ * Par clé API, la méthode ACP `xai.api_key` : Grok lit `XAI_API_KEY` et l'accepte. Ses
+ * sources l'écrivent dans l'`auth.json` du home (`store_api_key`), mais 1.0.62 ne le fait
+ * plus pour une clé reçue par variable : Solera l'y écrit alors sous la même forme.
  *
  * Le code d'appareil connecte aussi Grok lui-même, dans le home des sessions sans compte
  * (`$GROK_HOME`, à défaut `~/.grok`) : `grok login` y est lancé sans `GROK_HOME` imposé.
@@ -40,7 +42,7 @@ const START_TIMEOUT_MS = 30_000
 const CLI = ':cli'
 
 interface PendingLogin {
-  child: ChildProcess
+  child: Process
   verificationUrl: string
   userCode: string
   timer: NodeJS.Timeout
@@ -145,14 +147,11 @@ export class GrokLoginService {
         this.pending.set(accountId, { child, verificationUrl: url[0], userCode: url[1]!, timer })
         resolve()
       }
-      child.stdout!.on('data', onData)
-      child.stderr!.on('data', onData)
-      child.on('error', (err) => {
+      child.stdout.on('data', onData)
+      child.stderr.on('data', onData)
+      void child.exit.then(({ code, error }) => {
         clearTimeout(startTimer)
-        reject(err)
-      })
-      child.on('exit', (code) => {
-        clearTimeout(startTimer)
+        if (error) return reject(error)
         const pending = this.pending.get(accountId)
         if (!pending || pending.child !== child) {
           // Mort avant d'avoir donné son code : la raison est dans ce qu'il a écrit.
@@ -170,7 +169,7 @@ export class GrokLoginService {
     return this.status(accountId)
   }
 
-  /** Par clé API : Grok l'écrit dans l'`auth.json` du home, et répond tout de suite. */
+  /** Par clé API : Grok l'accepte, et elle va dans l'`auth.json` du home. */
   async loginWithApiKey(accountId: string, apiKey: string): Promise<void> {
     await this.cancel(accountId)
     const home = this.homes.ensure(accountId)
@@ -181,9 +180,9 @@ export class GrokLoginService {
     } finally {
       client.close()
     }
-    if (!this.homes.connected(accountId)) {
-      throw new Error("Grok a accepté la clé sans l'enregistrer dans le home du compte.")
-    }
+    // Grok 1.0.62 n'écrit pas une clé qu'il a reçue par `XAI_API_KEY` : Solera la range
+    // alors lui-même, sous la forme que Grok écrit et relit (#679).
+    if (!this.homes.connected(accountId)) writePrivateJson(join(home, 'auth.json'), apiKeyAuth(apiKey))
     this.store.setIdentity(accountId, { authMode: 'apiKey', email: null, plan: null })
     this.outcomes.set(accountId, { state: 'done' })
   }
@@ -211,8 +210,7 @@ export class GrokLoginService {
       child.stdout.resume()
       child.stderr.resume()
       const timer = setTimeout(() => child.kill(), 20_000)
-      child.on('exit', () => { clearTimeout(timer); resolve() })
-      child.on('error', () => { clearTimeout(timer); resolve() })
+      void child.exit.then(() => { clearTimeout(timer); resolve() })
     })
     await rm(join(home, 'auth.json'), { force: true })
     this.store.setIdentity(accountId, { authMode: null, email: null, plan: null })
@@ -234,6 +232,7 @@ export class GrokLoginService {
     // de côté avant qu'il disparaisse, pour qu'un fil se reprenne encore sur un autre.
     this.homes.keepConversations(accountId, ownerId)
     await rm(this.homes.path(accountId), { recursive: true, force: true })
+    await rm(this.homes.masked(accountId), { recursive: true, force: true })
   }
 
   async closeAll(): Promise<void> {

@@ -7,10 +7,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { openDatabase, projects, runMigrations, users } from '@solera/db'
-import { DEVCONTAINER_CONFINED_ENVIRONMENT } from '@solera/protocol'
+import { DEVCONTAINER_WORKSPACE_ENVIRONMENT } from '@solera/protocol'
 import type { Paths } from '../src/config.js'
-import { terminalScope } from '../src/environments/confined/scope.js'
-import { composeFilesOf, Devcontainers } from '../src/environments/devcontainer/containers.js'
+import { composeFilesOf, Devcontainers, type ContainerAccounts } from '../src/environments/devcontainer/containers.js'
 import {
   copiedCompose,
   copiedNetwork,
@@ -22,8 +21,11 @@ import {
   type EphemeralLauncher,
   type StartedEphemeral,
 } from '../src/environments/devcontainer/ephemeral.js'
-import { usesCompose } from '../src/environments/devcontainer/managed.js'
+import { HostedDevcontainer } from '../src/environments/devcontainer/hosted.js'
 import { Environments } from '../src/environments/environments.js'
+import { workspaceScope } from './environment-support.js'
+
+const NO_ACCOUNTS: ContainerAccounts = { usersOf: () => [], accountHomesOf: () => [] }
 
 async function tempDir(t: TestContext): Promise<string> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'solera-ephemeral-')))
@@ -92,7 +94,7 @@ test('le devcontainer.json du conteneur confiné : l’image du projet, sans ce 
 
 test('les montages d’un worktree : lui seul, git en liste blanche, les CLI en lecture seule', async (t) => {
   const { repo, worktree } = await repoWithWorktree(t)
-  const plan = ephemeralPlan(terminalScope(worktree))
+  const plan = ephemeralPlan(workspaceScope(worktree))
   const { workspaceMount, mounts, sources } = ephemeralMounts(plan, worktree, { source: '/agents', target: '/opt/solera/agents' })
   assert.equal(workspaceMount, `type=bind,source=${worktree},target=${worktree}`)
   const common = join(repo, '.git')
@@ -126,17 +128,25 @@ test('docker-compose : les fichiers de la configuration, le réseau de la copie'
     '/abs/extra.yml',
   ])
   assert.deepEqual(composeFilesOf({ image: 'x' }, '/p/.devcontainer/devcontainer.json'), [])
-  assert.equal(copiedNetwork('app_devcontainer_default', 'app_devcontainer', 'solera-1'), 'solera-1_default')
-  assert.equal(copiedNetwork('shared-external', 'app_devcontainer', 'solera-1'), 'shared-external')
-  assert.equal(usesCompose('{ // jsonc\n "dockerComposeFile": "c.yml" }'), true)
-  assert.equal(usesCompose('{ "image": "debian" }'), false)
-  assert.equal(usesCompose(null), false)
+  const copied = ['solera-1_default', 'solera-1_back']
+  assert.equal(copiedNetwork('app_devcontainer_back', 'app_devcontainer', 'solera-1', copied), 'solera-1_back')
+  // Jamais le réseau du projet ni celui de l'hôte (#409) : celui de la copie.
+  assert.equal(copiedNetwork('shared-external', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
+  assert.equal(copiedNetwork('host', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
+  assert.equal(copiedNetwork(undefined, 'app_devcontainer', 'solera-1', ['solera-1_back', 'shared-external']), 'solera-1_back')
+  assert.equal(copiedNetwork('app_devcontainer_front', 'app_devcontainer', 'solera-1', copied), 'solera-1_default')
 })
 
 function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; release?: () => void } {
   const launcher: EphemeralLauncher & { removed: StartedEphemeral[]; release?: () => void } = {
     removed: [],
-    docker: () => 'docker',
+    provider: (container) =>
+      new HostedDevcontainer(
+        container,
+        'docker',
+        { spawn: () => Promise.reject(new Error('nothing runs in this test')) },
+        `container:${container.id}`,
+      ),
     start: () =>
       new Promise((resolve) => {
         launcher.release = () =>
@@ -160,6 +170,7 @@ function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; rele
     remove: async (started) => {
       launcher.removed.push(started)
     },
+    seal: async () => undefined,
   }
   return launcher
 }
@@ -167,7 +178,7 @@ function fakeLauncher(): EphemeralLauncher & { removed: StartedEphemeral[]; rele
 test('le conteneur d’une session : rien n’y tourne avant son ouverture, et sa fermeture le supprime', async (t) => {
   const dir = await tempDir(t)
   const launcher = fakeLauncher()
-  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(terminalScope(dir)), cwd: dir, services: 'shared' })
+  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(workspaceScope(dir)), cwd: dir, services: 'shared' })
   // Hors dépôt, un `.git` vide empêche `git init` ; la fermeture le retire.
   assert.ok(existsSync(join(dir, '.git')))
   assert.throws(() => container.spawn({ command: 'claude', args: [] }), /not been started/)
@@ -188,7 +199,7 @@ test('fermé pendant son démarrage, le conteneur ne survit pas à son propriét
   const dir = await tempDir(t)
   git(dir, 'init', '-q')
   const launcher = fakeLauncher()
-  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(terminalScope(dir)), cwd: dir, services: 'copy' })
+  const container = new EphemeralContainer(launcher, { projectId: 'p', plan: ephemeralPlan(workspaceScope(dir)), cwd: dir, services: 'copy' })
   const opened = container.open()
   await container.close()
   launcher.release!()
@@ -206,11 +217,11 @@ test('une session confinée dans le dev container reçoit un conteneur à elle, 
   await mkdir(join(workspace, '.devcontainer'), { recursive: true })
   await writeFile(join(workspace, '.devcontainer', 'devcontainer.json'), '{ "image": "debian" }')
   db.insert(projects)
-    .values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1, confinedServices: 'copy' })
+    .values({ id: 'p', name: 'p', workspacePath: workspace, ownerId: 'owner', visibility: 'private', createdAt: 1 })
     .run()
-  const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths))
+  const environments = new Environments(db, new Devcontainers({ data: dir, agents: join(dir, 'agents') } as Paths, NO_ACCOUNTS))
   git(workspace, 'init', '-q')
-  const provider = environments.provider(DEVCONTAINER_CONFINED_ENVIRONMENT, terminalScope(workspace), 'p')
+  const provider = environments.provider(DEVCONTAINER_WORKSPACE_ENVIRONMENT, workspaceScope(workspace), 'p')
   assert.ok(provider instanceof EphemeralContainer)
   assert.equal(provider.projectId, 'p')
   await provider.close()
@@ -229,23 +240,43 @@ test('la copie des services : ni port publié, ni nom fixe, ni dossier de l’h�
           volumes: [
             { type: 'bind', source: '/p/data', target: '/var/lib/postgresql/data' },
             { type: 'volume', source: 'cache', target: '/cache' },
+            { type: 'volume', source: 'pgdata', target: '/pg' },
+            { type: 'volume', source: 'seed', target: '/seed', read_only: true },
           ],
+          networks: { back: null },
           depends_on: { app: { condition: 'service_started' }, redis: { condition: 'service_started' } },
           privileged: true,
         },
-        redis: { image: 'redis', network_mode: 'host' },
+        redis: { image: 'redis', network_mode: 'host', networks: { shared: null } },
         docs: { image: 'nginx' },
       },
-      volumes: { cache: { name: 'solera-x_cache' } },
+      volumes: { cache: { name: 'solera-x_cache' }, pgdata: { name: 'app_pgdata', driver: 'local', driver_opts: { type: 'none', o: 'bind', device: '/p/data' } }, seed: { name: 'seed-data', external: true } },
+      networks: {
+        default: { name: 'solera-x_default' },
+        back: { name: 'shared-back', driver: 'bridge' },
+        shared: { name: 'shared', external: true },
+      },
     },
-    { exclude: 'app', only: ['app', 'db', 'redis'] },
+    { copy: 'solera-x', exclude: 'app', only: ['app', 'db', 'redis'] },
   )
   assert.deepEqual(services, ['db', 'redis'])
   const db = (config.services as Record<string, Record<string, unknown>>).db!
   assert.equal('ports' in db || 'container_name' in db || 'privileged' in db, false)
-  assert.deepEqual(db.volumes, [{ type: 'volume', target: '/var/lib/postgresql/data' }, { type: 'volume', source: 'cache', target: '/cache' }])
+  assert.deepEqual(db.volumes, [
+    { type: 'volume', target: '/var/lib/postgresql/data' },
+    { type: 'volume', source: 'cache', target: '/cache' },
+    { type: 'volume', source: 'pgdata', target: '/pg' },
+    // Un volume externe porte les données du projet : la copie part d'un volume vide (#409).
+    { type: 'volume', target: '/seed', read_only: true },
+  ])
+  assert.deepEqual(db.networks, { back: null })
   assert.deepEqual(db.depends_on, { redis: { condition: 'service_started' } })
-  assert.equal('network_mode' in (config.services as Record<string, Record<string, unknown>>).redis!, false)
-  assert.deepEqual(config.volumes, { cache: { name: 'solera-x_cache' } })
+  const redis = (config.services as Record<string, Record<string, unknown>>).redis!
+  assert.equal('network_mode' in redis || 'networks' in redis, false)
+  // Un réseau externe, ou un `name:` explicite que compose garde tel quel, mènerait au
+  // réseau ou aux données du projet (#409) : tout prend le nom de la copie. Un volume perd
+  // aussi son pilote, qui pourrait monter le dossier de la base du projet.
+  assert.deepEqual(config.networks, { default: { name: 'solera-x_default' }, back: { name: 'solera-x_back', driver: 'bridge' } })
+  assert.deepEqual(config.volumes, { cache: { name: 'solera-x_cache' }, pgdata: { name: 'solera-x_pgdata' } })
   assert.equal('name' in config, false)
 })

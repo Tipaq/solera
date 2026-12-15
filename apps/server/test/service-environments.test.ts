@@ -7,6 +7,7 @@ import type { Backend } from '../src/environments/confined/backend.js'
 import { ConfinedEnvironment } from '../src/environments/confined/confined.js'
 import type { Devcontainers } from '../src/environments/devcontainer/containers.js'
 import { hostEnvironment } from '../src/environments/host.js'
+import type { PodEnvironments } from '../src/environments/kubernetes/pods.js'
 import {
   containerState,
   directoryBytes,
@@ -17,8 +18,8 @@ import {
   parseDockerPs,
   parseDockerStats,
   sandboxUsage,
-  vscodeIn,
 } from '../src/services/environments.js'
+import { vscodeIn } from '../src/environments/devcontainer/running.js'
 
 test('les tailles de Docker : décimales pour le disque, binaires pour la mémoire', () => {
   assert.equal(parseBytes('73.7kB'), 73_700)
@@ -109,9 +110,8 @@ const fakeBackend: Backend = {
   name: 'bwrap',
   coveredRoots: [],
   deniedRoots: [],
-  home: (dirs) => dirs.home,
-  tmp: (dirs) => dirs.tmp,
-  wrap: () => ({ command: 'true', args: [], detached: false }),
+  wrap: async () => ({ command: 'true', args: [], detached: false, line: 'true' }),
+  done: () => {},
 }
 
 test("l'inventaire : un bac à sable par session ou terminal confinés, un dev container en échec", async () => {
@@ -119,6 +119,7 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   const devcontainers = {
     status: (projectId: string) => ({ starting: false, containerId: null, failure: projectId === 'p1' ? 'docker absent' : null }),
     forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
   } as unknown as Devcontainers
   const inventory = new EnvironmentInventory({
     sessions: {
@@ -138,7 +139,9 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   const entries = await inventory.scan()
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   // Le projet sans conteneur ni échec n'a pas de ligne ; l'hôte non confiné non plus.
-  assert.deepEqual([...byId.keys()].sort(), ['devcontainer:p1', 'sandbox:session:c1', 'sandbox:terminal:t1'])
+  // Le terminal qui tourne dans le bac à sable de la session (la commande de son agent,
+  // D11) est rangé sous elle, sans ligne à lui.
+  assert.deepEqual([...byId.keys()].sort(), ['devcontainer:p1', 'sandbox:session:c1'])
   assert.deepEqual(
     { state: byId.get('devcontainer:p1')?.state, error: byId.get('devcontainer:p1')?.error },
     { state: 'failed', error: 'docker absent' },
@@ -147,5 +150,57 @@ test("l'inventaire : un bac à sable par session ou terminal confinés, un dev c
   assert.equal(session.engine, 'bwrap')
   assert.equal(session.projectId, 'p1')
   assert.deepEqual(session.owner, { conversationId: 'c1' })
-  assert.deepEqual(byId.get('sandbox:terminal:t1')?.terminals, [{ id: 't1', title: 'shell', pid: 42 }])
+  assert.deepEqual(session.terminals, [{ id: 't1', title: 'shell', pid: 42 }])
+})
+
+test('le pod des sessions hors projet a sa ligne, comme celui d’un projet (#731)', async () => {
+  const pending = (name: string, project: string) => ({
+    metadata: { name, labels: { 'solera.dev/project': project } },
+    status: { phase: 'Pending' },
+  })
+  const pods = {
+    list: async () => [pending('solera-threads', 'threads'), pending('solera-p1', 'p1')],
+    status: () => ({ starting: false, podName: null, failure: null }),
+    podName: (projectId: string) => `solera-${projectId}`,
+    forwardedPorts: () => [],
+    idleStatus: () => ({ stopsAt: null, stoppedAt: null }),
+    threads: { id: 'threads', workspacePath: '/nulle/part/threads' },
+  } as unknown as PodEnvironments
+  const inventory = new EnvironmentInventory({
+    sessions: { liveEnvironments: () => [] },
+    terminals: { live: () => [] },
+    devcontainers: null,
+    pods,
+    projects: () => [{ id: 'p1', workspacePath: '/nulle/part/p1' }],
+    projectOf: () => null,
+  })
+  const entries = await inventory.scan()
+  const threads = entries.find((entry) => entry.id === 'devcontainer:threads')
+  assert.deepEqual([...entries.map((entry) => entry.id)].sort(), ['devcontainer:p1', 'devcontainer:threads'])
+  assert.equal(threads?.engine, 'kubernetes')
+  assert.equal(threads?.name, 'solera-threads')
+})
+
+test("un pod sans usage annonce son arrêt, et celui arrêté faute d'usage garde sa ligne pour le dire (#741)", async () => {
+  const pods = {
+    list: async () => [{ metadata: { name: 'solera-p1', labels: { 'solera.dev/project': 'p1' } }, status: { phase: 'Pending' } }],
+    status: () => ({ starting: false, podName: null, failure: null }),
+    podName: (projectId: string) => `solera-${projectId}`,
+    forwardedPorts: () => [],
+    idleStatus: (projectId: string) => (projectId === 'p1' ? { stopsAt: 5_000, stoppedAt: null } : { stopsAt: null, stoppedAt: projectId === 'p2' ? 1_000 : null }),
+    threads: { id: 'threads', workspacePath: '/nulle/part/threads' },
+  } as unknown as PodEnvironments
+  const inventory = new EnvironmentInventory({
+    sessions: { liveEnvironments: () => [] },
+    terminals: { live: () => [] },
+    devcontainers: null,
+    pods,
+    projects: () => [{ id: 'p1', workspacePath: '/nulle/part/p1' }, { id: 'p2', workspacePath: '/nulle/part/p2' }, { id: 'p3', workspacePath: '/nulle/part/p3' }],
+    projectOf: () => null,
+  })
+  const byId = new Map((await inventory.scan()).map((entry) => [entry.id, entry]))
+  assert.deepEqual([...byId.keys()].sort(), ['devcontainer:p1', 'devcontainer:p2'])
+  // En attente, il ne s'annonce pas : seul un pod qui tourne sans servir s'arrêtera.
+  assert.equal(byId.get('devcontainer:p1')?.idleStopsAt ?? null, null)
+  assert.deepEqual({ state: byId.get('devcontainer:p2')?.state, at: byId.get('devcontainer:p2')?.idleStoppedAt }, { state: 'stopped', at: 1_000 })
 })

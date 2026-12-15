@@ -1,6 +1,9 @@
 import {
   DEFAULT_CHECK_TIMEOUT_SECONDS,
   DEFAULT_SCHEDULE_DURATION_MINUTES,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
+  MAX_REPLY_TIMEOUT_MINUTES,
+  MIN_REPLY_TIMEOUT_MINUTES,
   MAX_ACTION_LABEL_CHARS,
   MAX_CHECK_TIMEOUT_SECONDS,
   MAX_SCHEDULE_DURATION_MINUTES,
@@ -78,6 +81,8 @@ export interface EditorState {
   confined: boolean | null
   overlapPolicy: ScheduleOverlapPolicy
   maxDuration: string
+  /** Délai de refus d'une demande sans réponse (D15, #687). */
+  replyTimeout: string
   /** Null : pas de vérification. */
   checkScript: string | null
   /**
@@ -120,6 +125,7 @@ const BLANK: EditorState = {
   confined: null,
   overlapPolicy: 'skip',
   maxDuration: String(DEFAULT_SCHEDULE_DURATION_MINUTES),
+  replyTimeout: String(DEFAULT_REPLY_TIMEOUT_MINUTES),
   checkScript: null,
   checkEdited: true,
   checkTimeout: String(DEFAULT_CHECK_TIMEOUT_SECONDS),
@@ -163,6 +169,7 @@ function stateOfDraft(draft: AutomationDraft): EditorState {
     confined: body.confined,
     overlapPolicy: body.overlapPolicy,
     maxDuration: String(body.maxDurationMinutes),
+    replyTimeout: String(body.replyTimeoutMinutes ?? DEFAULT_REPLY_TIMEOUT_MINUTES),
     checkScript: body.checkScript ?? null,
     checkTimeout: String(body.checkTimeoutSeconds ?? DEFAULT_CHECK_TIMEOUT_SECONDS),
     onDemand: body.onDemand ?? true,
@@ -208,6 +215,7 @@ export type EditorField =
   | 'url'
   | 'branch'
   | 'duration'
+  | 'replyTimeout'
   | 'checkTimeout'
   | 'when'
   | 'cadence'
@@ -223,6 +231,7 @@ export const ALL_FIELDS: readonly EditorField[] = [
   'url',
   'branch',
   'duration',
+  'replyTimeout',
   'checkTimeout',
   'when',
   'cadence',
@@ -271,6 +280,9 @@ export function problemsOf(state: EditorState): Partial<Record<EditorField, Mess
     if (!state.prompt.trim()) problems.prompt = 'actionEditor.error.prompt'
     if (!inRange(state.maxDuration, MIN_SCHEDULE_DURATION_MINUTES, MAX_SCHEDULE_DURATION_MINUTES)) {
       problems.duration = 'actionEditor.error.duration'
+    }
+    if (!inRange(state.replyTimeout, MIN_REPLY_TIMEOUT_MINUTES, MAX_REPLY_TIMEOUT_MINUTES)) {
+      problems.replyTimeout = 'actionEditor.error.replyTimeout'
     }
     if (state.checkScript?.trim() && !inRange(state.checkTimeout, MIN_CHECK_TIMEOUT_SECONDS, MAX_CHECK_TIMEOUT_SECONDS)) {
       problems.checkTimeout = 'actionEditor.error.checkTimeout'
@@ -329,6 +341,7 @@ export function draftFrom(state: EditorState, config: AgentConfig | null): Autom
       overlapPolicy: state.overlapPolicy,
       confined: outside ? null : state.confined,
       maxDurationMinutes: Number(state.maxDuration),
+      replyTimeoutMinutes: Number(state.replyTimeout),
       ...(state.checkEdited ? { checkScript: script } : {}),
       ...(script ? { checkTimeoutSeconds: Number(state.checkTimeout) } : {}),
     },

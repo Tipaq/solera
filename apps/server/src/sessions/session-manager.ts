@@ -1,9 +1,11 @@
+import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { serverLog } from '../logger.js'
+import { StartupSteps } from './startup-steps.js'
 import { processOrigins } from '../services/origins.js'
-import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, not, or, sql } from 'drizzle-orm'
 import {
   conversationHandoffs,
   conversations,
@@ -17,6 +19,7 @@ import {
   allowsRequest,
   DEVCONTAINER_ENVIRONMENT,
   diffAgentConfig,
+  isConfined,
   parseAgentConfig,
   PREFERRED_CLI_RELEASES,
   RESUMES_FROM_OTHER_DIRECTORY,
@@ -24,7 +27,10 @@ import {
   type AgentConfig,
   type ConversationMetrics,
   type ConversationStatus,
+  type ExecutionEnvironment,
   type CliRequestKind,
+  type DesktopActivity,
+  type DesktopStopResult,
   type SoleraEvent,
   type TaskReplyBody,
 } from '@solera/protocol'
@@ -35,7 +41,7 @@ import { copyTranscript } from '../agents/claude/transcript.js'
 import { claudeTranscripts, containerClaudeHome } from '../agents/claude/transcript-home.js'
 import { builtinMcpEnabled, builtinMcpServer } from '../agents/mcp-builtin.js'
 import { McpSessionTokens } from '../agents/mcp-session-tokens.js'
-import { soleraUrlForAgents } from '../instance/agent-url.js'
+import { soleraUrlAt, soleraUrlForAgents, soleraUrlOnMachine } from '../instance/agent-url.js'
 import { sessionReferenceContext } from '../conversations/references.js'
 import { projectOverview } from '../agents/overview.js'
 import { instructionsAppendix, resolveInstructionsMode } from '../instructions/store.js'
@@ -60,6 +66,7 @@ import { ServerBus } from '../events/server-bus.js'
 import { conversationMetrics } from '../conversations/metrics.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
+import { grantsForConversation } from '../scheduler/task-grants.js'
 import { gitIdentityEnv } from '../git/exec.js'
 import { clip, errorMessage } from '../text.js'
 import { agentCwd, resolveMention } from '../workspace.js'
@@ -83,19 +90,27 @@ import {
 } from '../checkpoints.js'
 import { serialized } from '../git-write.js'
 import { goneWorktrees, linkedWorktreePaths } from '../worktrees/linked.js'
-import type { ConfinementScope } from '../environments/confined/plan.js'
+import { readCredentialMasking } from '../settings/app-settings.js'
+import { agentSecrets, type ConfinementScope } from '../environments/confined/plan.js'
 import type { EnvironmentProvider } from '../environments/provider.js'
+import { CODEX_API_KEY_VARIABLE, GROK_API_KEY_VARIABLE } from '../environments/confined/egress/masking.js'
 import { sessionScope, type SessionScopeInput } from '../environments/confined/scope.js'
-import { Environments, environmentOf } from '../environments/environments.js'
+import { engineColumns, Environments, environmentOf, podUsersOf } from '../environments/environments.js'
 import { hostEnvironment } from '../environments/host.js'
+import type { RunnerHostSnapshot, RunnerHosts } from '../runner-hosts/registry.js'
+import { RemoteRunner } from '../runner-hosts/remote-runner.js'
 import { Devcontainers, type ContainerNeed } from '../environments/devcontainer/containers.js'
 import { nativeConfinement } from '../environments/confined/native.js'
+import { endpointOf } from '../environments/confined/sealed/policy.js'
+import { sealedCa, writeTrustFiles, type SealedCa, type TrustFiles } from '../environments/confined/sealed/proxy.js'
+import { currentOs } from '../environments/engines.js'
+import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
-import { PodEnvironments } from '../environments/kubernetes/pods.js'
+import { PodEnvironments, THREADS_POD_PROJECT } from '../environments/kubernetes/pods.js'
+import { vaultRoot } from '../settings/app-settings.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
 import { admit, type Room } from './admission.js'
 import { LiveActivity } from './live-activity.js'
-import { mountsDrives } from '../environments/devcontainer/paths.js'
 import { patchOverrides, refreshConversationConfig } from '../conversations/config-inheritance.js'
 
 /** Un message ecrit pendant un tour, en attente de la fin de celui-ci. */
@@ -151,6 +166,15 @@ interface ManagedRunner {
    */
   linkedTrees?: readonly string[]
 }
+
+/** Le temps laissé à chaque runner par « Arrêter » de l'app de bureau, avant d'arrêter son hôte. */
+const STOP_EVERYTHING_RUNNER_MS = 10_000
+
+/** Le plus long qu'une commande de préparation `sealed` peut prendre (#412). */
+const SEALED_PREPARE_TIMEOUT_MS = 15 * 60 * 1000
+
+/** Les dernières lignes de la commande de préparation, montrées dans le fil. */
+const SEALED_PREPARE_LOG_LINES = 40
 
 /** Fenêtre de déduplication des envois (invariant I5). Voir sendMessage(). */
 const DEDUPE_TTL_MS = 5 * 60 * 1000
@@ -255,6 +279,8 @@ export class SessionManager {
    */
   private notifier: ConversationNotifier | null = null
   private storybooks: StorybookSupervisor | null = null
+  /** L'IP de `server.host` (#753) ; sans elle, `soleraUrlOnMachine` l'écrit tel quel. */
+  private machineAddress: string | null = null
   readonly statusBus = new ServerBus()
   /** Ce que chaque session fait en ce moment, poussé par le bus (`activity`). */
   readonly liveActivity = new LiveActivity((conversationId, activity) =>
@@ -264,7 +290,7 @@ export class SessionManager {
    * Les jetons qui ouvrent le serveur MCP de Solera aux runners vivants : émis au
    * lancement, révoqués à l'arrêt. La route MCP les lit pour savoir qui lui parle.
    */
-  readonly mcpTokens = new McpSessionTokens()
+  readonly mcpTokens: McpSessionTokens
 
   constructor(
     private readonly db: Db,
@@ -276,8 +302,35 @@ export class SessionManager {
     private readonly codexAccounts: { store: CodexAccountStore; homes: CodexAccountHomes },
     private readonly grokAccounts: { store: GrokAccountStore; homes: GrokAccountHomes },
   ) {
-    const pods = PodEnvironments.inCluster(config.paths, config.server)
-    this.environments = new Environments(db, new Devcontainers(config.paths, config.server), nativeConfinement, pods)
+    this.mcpTokens = new McpSessionTokens(db)
+    const pods = PodEnvironments.inCluster(
+      config.paths,
+      config.server,
+      (projectId) => podUsersOf(db, projectId),
+      () => vaultRoot(db, config),
+    )
+    const accounts = {
+      usersOf: (projectId: string) => podUsersOf(db, projectId),
+      accountHomesOf: (userId: string) => [
+        ...codexAccounts.store.list(userId).map((account) => codexAccounts.homes.path(account.id)),
+        ...grokAccounts.store.list(userId).map((account) => grokAccounts.homes.path(account.id)),
+      ],
+    }
+    let sealed: { ca: SealedCa; trust: TrustFiles } | null = null
+    this.environments = new Environments(
+      db,
+      new Devcontainers(config.paths, accounts, config.server, config.devcontainers?.idleMinutes ?? 0),
+      nativeConfinement,
+      pods,
+      currentOs(),
+      // Lue ou créée au premier besoin : la plupart des instances n'ouvrent jamais de session `sealed`.
+      () => {
+        if (sealed) return sealed
+        const ca = sealedCa(config.paths.data)
+        sealed = { ca, trust: writeTrustFiles(join(config.paths.data, 'sealed-ca'), ca) }
+        return sealed
+      },
+    )
     // Les pods confinés d'un serveur arrêté n'ont plus de propriétaire (#312).
     pods?.sweepEphemeral().then(
       (count) => count > 0 && console.info(`[environments] ${count} pod(s) confiné(s) laissé(s) par le serveur précédent, supprimé(s)`),
@@ -300,16 +353,22 @@ export class SessionManager {
    * un état mensonger et bloquerait l'envoi de messages.
    */
   recoverInterrupted(): string[] {
+    // Celles qu'un hôte de runner porte peut-être encore (ADR 0006) : leur runner a
+    // survécu au serveur précédent. Elles attendent son retour au lieu d'être marquées
+    // interrompues, le temps du délai de grâce (#640).
+    const reclaimable = this.runnerHosts?.assigned() ?? []
+    const spared = (column: typeof conversations.id | typeof permissionRequests.conversationId) =>
+      reclaimable.length > 0 ? not(inArray(column, reclaimable)) : undefined
     const stale = this.db
       .select({ id: conversations.id })
       .from(conversations)
-      .where(eq(conversations.status, 'running'))
+      .where(and(eq(conversations.status, 'running'), spared(conversations.id)))
       .all()
 
     const awaiting = this.db
       .select({ id: conversations.id })
       .from(conversations)
-      .where(eq(conversations.status, 'awaiting_input'))
+      .where(and(eq(conversations.status, 'awaiting_input'), spared(conversations.id)))
       .all()
 
     // Relevé avant toute écriture : la remise à zéro plus bas efface ce qui permet de
@@ -318,30 +377,14 @@ export class SessionManager {
       this.db
         .select({ id: conversations.id, loops: conversations.loopCount })
         .from(conversations)
-        .where(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)))
+        .where(and(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)), spared(conversations.id)))
         .all()
         .map((row) => [row.id, row.loops > 0]),
     )
 
     for (const row of [...stale, ...awaiting]) {
-      this.log.append(row.id, {
-        type: 'error',
-        code: 'daemon_restarted',
-        // Le web traduit d'après le code ; le message anglais sert aux lecteurs du journal
-        // qui n'ont pas le catalogue (MCP, recherche).
-        message: 'The daemon restarted during this conversation. The agent was interrupted.',
-        recoverable: true,
-      })
-      this.expireOpenPrompts(row.id)
-      this.expireQueuedMessages(row.id)
-      this.closeDetachedWork(row.id, detached.get(row.id) ?? false)
+      this.interruptRecovered(row.id, detached.get(row.id) ?? false)
       detached.delete(row.id)
-      this.log.append(row.id, { type: 'session.ended', reason: 'interrupted' })
-      this.db
-        .update(conversations)
-        .set({ status: 'interrupted' })
-        .where(eq(conversations.id, row.id))
-        .run()
     }
 
     // Le travail de fond survit à la fin de son tour : une conversation au repos peut en
@@ -355,13 +398,13 @@ export class SessionManager {
     // Ces conversations peuvent déjà être idle : leurs formulaires ont pourtant
     // perdu le runner qui savait transmettre la réponse.
     for (const conversationId of this.log.openAsyncQuestionConversationIds()) {
-      this.expireOpenPrompts(conversationId)
+      if (!reclaimable.includes(conversationId)) this.expireOpenPrompts(conversationId)
     }
 
     this.db
       .update(permissionRequests)
       .set({ status: 'expired', decidedAt: Date.now() })
-      .where(eq(permissionRequests.status, 'pending'))
+      .where(and(eq(permissionRequests.status, 'pending'), spared(permissionRequests.conversationId)))
       .run()
 
     // Le pendant en base de la clôture écrite plus haut : la sidebar lit cette ligne,
@@ -369,10 +412,149 @@ export class SessionManager {
     this.db
       .update(conversations)
       .set({ backgroundCount: 0, loopCount: 0 })
-      .where(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)))
+      .where(and(or(gt(conversations.backgroundCount, 0), gt(conversations.loopCount, 0)), spared(conversations.id)))
       .run()
 
+    // Les jetons MCP des CLI morts avec le serveur précédent ; ceux des runners qui lui
+    // ont survécu restent valables.
+    this.mcpTokens.purgeExcept(reclaimable)
+    for (const conversationId of reclaimable) {
+      // La file vivait dans la mémoire du serveur précédent : ses messages ne partiront pas.
+      this.expireQueuedMessages(conversationId)
+      this.reclaiming.add(conversationId)
+    }
+    if (reclaimable.length > 0) {
+      setTimeout(() => this.abandonReclaims(), this.reclaimGraceMs).unref()
+    }
+
     return [...stale, ...awaiting].map((row) => row.id)
+  }
+
+  /**
+   * Après `recoverInterrupted`, avant que le serveur n'écoute : les conteneurs des
+   * conversations qu'un hôte de runner porte peut-être encore, retrouvés et préparés,
+   * pour que leur reprise au `hello` de l'hôte trouve son fournisseur (#653). Une session
+   * confinée n'a rien à retrouver : le conteneur à elle est supprimé avec le serveur qui
+   * l'a créé. Un conteneur qui ne repart pas laisse sa conversation être relâchée.
+   */
+  async prepareReclaimed(): Promise<void> {
+    await Promise.all(
+      [...this.reclaiming].map(async (conversationId) => {
+        try {
+          const conversation = this.loadConversation(conversationId)
+          const environment = environmentOf(conversation)
+          if (isConfined(environment) || !this.environments.needsPreparation(environment, conversation.projectId)) return
+          // Une reprise après redémarrage, pas un démarrage : rien dans le fil.
+          await this.prepareEnvironment(conversation, new StartupSteps(() => undefined))
+        } catch (err) {
+          serverLog().warn({ err, conversationId }, 'sessions : environnement d’un runner à reprendre introuvable')
+        }
+      }),
+    )
+  }
+
+  /** Le délai laissé aux hôtes de runner pour revenir après un redémarrage (#640). */
+  reclaimGraceMs = 60_000
+
+  /** Les conversations qu'un hôte de runner peut encore réclamer : voir `recoverInterrupted`. */
+  private readonly reclaiming = new Set<string>()
+
+  /**
+   * Une conversation que le serveur précédent a laissée en cours, sans runner pour la
+   * finir : l'erreur dite au journal, ses demandes closes, son statut `interrupted`.
+   */
+  private interruptRecovered(conversationId: string, hadLoops: boolean): void {
+    this.log.append(conversationId, {
+      type: 'error',
+      code: 'daemon_restarted',
+      // Le web traduit d'après le code ; le message anglais sert aux lecteurs du journal
+      // qui n'ont pas le catalogue (MCP, recherche).
+      message: 'The daemon restarted during this conversation. The agent was interrupted.',
+      recoverable: true,
+    })
+    this.expireOpenPrompts(conversationId)
+    this.expireQueuedMessages(conversationId)
+    this.closeDetachedWork(conversationId, hadLoops)
+    this.log.append(conversationId, { type: 'session.ended', reason: 'interrupted' })
+    this.db
+      .update(conversations)
+      .set({ status: 'interrupted' })
+      .where(eq(conversations.id, conversationId))
+      .run()
+  }
+
+  /** Le délai de grâce est passé : ce qu'aucun hôte n'a réclamé est mort avec lui. */
+  private abandonReclaims(): void {
+    for (const conversationId of [...this.reclaiming]) {
+      this.reclaiming.delete(conversationId)
+      this.runnerHosts?.forgetAssignment(conversationId)
+      this.mcpTokens.revoke(conversationId)
+      const row = this.db
+        .select({ status: conversations.status, loops: conversations.loopCount, background: conversations.backgroundCount })
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+        .get()
+      if (!row) continue
+      if (row.status === 'running' || row.status === 'awaiting_input') {
+        this.interruptRecovered(conversationId, row.loops > 0)
+      } else {
+        if (row.loops > 0 || row.background > 0) this.closeDetachedWork(conversationId, row.loops > 0)
+        this.expireOpenPrompts(conversationId)
+      }
+      this.db
+        .update(permissionRequests)
+        .set({ status: 'expired', decidedAt: Date.now() })
+        .where(and(eq(permissionRequests.status, 'pending'), eq(permissionRequests.conversationId, conversationId)))
+        .run()
+      this.db
+        .update(conversations)
+        .set({ backgroundCount: 0, loopCount: 0 })
+        .where(eq(conversations.id, conversationId))
+        .run()
+      this.broadcastStatus(conversationId, row.status === 'running' || row.status === 'awaiting_input' ? 'interrupted' : row.status, false)
+    }
+  }
+
+  /**
+   * Un hôte de runner revenu porte encore le runner de cette conversation : le serveur
+   * le reprend, sans le relancer (#640). Faux si la conversation n'attendait pas de
+   * reprise, ou ne se reconstruit plus (projet déplacé, dossier disparu) : l'hôte
+   * arrêtera alors le runner.
+   */
+  private reclaimRunner(
+    conversationId: string,
+    build: (ctx: RunnerContext, steersImagesByPath: boolean) => AgentRunner,
+    hostKey?: string,
+  ): boolean {
+    if (!this.reclaiming.has(conversationId)) return false
+    let conversation: ConversationRow
+    let context: RunnerContext
+    try {
+      conversation = this.loadConversation(conversationId)
+      // L'hôte d'une session confinée garde ses dossiers privés sous sa clé (#732).
+      context = this.buildContext(conversation, hostKey)
+    } catch (err) {
+      serverLog().warn({ err, conversationId }, 'sessions : reprise d’un runner impossible')
+      return false
+    }
+    this.reclaiming.delete(conversationId)
+    const adapter = this.registry.adapter(conversation.agent)
+    const runner = build(context, adapter.steersImagesByPath ?? false)
+    const managed: ManagedRunner = {
+      runner,
+      environment: context.environment,
+      lastActivity: Date.now(),
+      status: conversation.status,
+      persistedStatus: conversation.status,
+      idleTimer: null,
+      background: conversation.backgroundCount,
+      loops: conversation.loopCount,
+      pendingRestart: null,
+    }
+    this.runners.set(conversationId, managed)
+    this.armIdleTimer(conversationId, managed)
+    this.broadcastStatus(conversationId, conversation.status, true)
+    return true
   }
 
   /**
@@ -666,16 +848,22 @@ export class SessionManager {
     // Un dossier de projet disparu refuse comme à l'envoi ; le worktree disparu, la route
     // l'a déjà refusé.
     const cwd = this.refuseMissingCwd(conversation)
-    const accountEnv = this.accountEnv(conversation, parseAgentConfig(conversation.config))
-    await this.prepareEnvironment(conversation)
+    // Lue une fois pour le compte et la portée : une bascule entre les deux lectures ferait
+    // refuser un compte à clé d'API comme un compte ChatGPT.
+    const masking = this.maskingOf(conversation)
+    const accountEnv = this.accountEnv(conversation, parseAgentConfig(conversation.config), masking)
+    const startup = this.startupSteps(conversation.id)
+    await this.prepareEnvironment(conversation, startup)
     // Confinée, la session forke dans un bac à sable à elle, le temps du fork : le CLI ne
     // voit que son dossier et le home de son compte.
     const cli = this.sessionCli(
       conversation,
-      this.confinedScope(conversation, { cwd, accountEnv, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }),
+      this.confinedScope(conversation, { cwd, accountEnv, masking, workTrees: [], memoryDir: null, skillRoots: [], prototypesDir: null }),
     )
     try {
-      await this.openEnvironment(conversation, cli.environment)
+      // Le temps d'un fork, sans commande de préparation : rien de ce qu'elle installe ne sert ici.
+      await this.openEnvironment(conversation, cli.environment, startup, { prepare: false })
+      startup.ready()
       const binary = this.requireCli(conversation, cli.environment)
       return await adapter.fork(
         {
@@ -702,6 +890,42 @@ export class SessionManager {
    */
   setStorybooks(storybooks: StorybookSupervisor): void {
     this.storybooks = storybooks
+  }
+
+  /**
+   * Les hôtes de runner (ADR 0006) : ceux des pods dans un cluster (#652), et celui de la
+   * machine quand `runners.host` est vrai, où tournent alors ses sessions non confinées.
+   * Null : tous les runners restent ici.
+   */
+  private runnerHosts: RunnerHosts | null = null
+
+  /** La route où les hôtes de runner se connectent, s'il y en a. */
+  registerRunnerHosts(app: FastifyInstance): void {
+    this.runnerHosts?.register(app)
+  }
+
+  /** Avant `recoverInterrupted`, qui leur laisse réclamer leurs conversations. */
+  setRunnerHosts(hosts: RunnerHosts): void {
+    this.runnerHosts = hosts
+    hosts.reclaim = (conversationId, build, hostKey) => this.reclaimRunner(conversationId, build, hostKey)
+    this.environments.pods?.useRunnerHosts(hosts)
+  }
+
+  /**
+   * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner : celui
+   * qui porte déjà les processus de son environnement (un conteneur, un pod), celui d'une
+   * session confinée sur la machine (#732), sinon celui de la machine pour une session non
+   * confinée, si la configuration le demande.
+   */
+  private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
+    const adapter = this.registry.adapter(conversation.agent)
+    const key =
+      context.environment.runnerHost ??
+      (this.config.runners.host && context.environment === hostEnvironment ? 'machine' : null)
+    if (this.runnerHosts && key) {
+      return this.runnerHosts.createRunner(key, context, adapter.steersImagesByPath ?? false)
+    }
+    return adapter.createRunner(context)
   }
 
   /** Le design system du projet de la conversation, s'il en a un. */
@@ -820,6 +1044,29 @@ export class SessionManager {
   }
 
   /**
+   * Ce que les métriques comptent des runners vivants (#419) : leur statut, leur
+   * environnement, le pod où ils tournent dans le cluster. Les hôtes de runner, quand il
+   * y en a, avec ce qu'ils portent.
+   */
+  metricsSnapshot(): {
+    runners: { status: ConversationStatus; environment: ExecutionEnvironment; pod: string | null }[]
+    hosts: RunnerHostSnapshot[]
+  } {
+    return {
+      runners: [...this.runners.values()].map((managed) => ({
+        status: managed.status,
+        environment: managed.environment.environment,
+        // Le pod du projet, ou celui d'une session confinée (#408) : les deux se mesurent.
+        pod:
+          managed.environment instanceof PodEnvironment || managed.environment instanceof EphemeralPod
+            ? managed.environment.podName
+            : null,
+      })),
+      hosts: this.runnerHosts?.snapshot() ?? [],
+    }
+  }
+
+  /**
    * L'environnement du CLI d'une session qui tourne : c'est lui qui dit comment elle voit
    * un chemin de l'hôte, et le daemon en a besoin pour lui répondre (#153).
    */
@@ -830,6 +1077,15 @@ export class SessionManager {
   /** Les messages de l'utilisateur qui attendent leur tour : le retrait d'un arbre les attend (#316). */
   queuedCount(conversationId: string): number {
     return this.queues.get(conversationId)?.length ?? 0
+  }
+
+  /**
+   * Vrai si la session travaille : un tour, une sollicitation ouverte, un travail de
+   * fond ou une boucle. Le délai d'inactivité l'épargne (`reapIfIdle`), et l'app de
+   * bureau demande avant de quitter (`activity`).
+   */
+  private isWorking(conversationId: string, managed: ManagedRunner): boolean {
+    return this.isBusy(conversationId) || managed.background > 0 || managed.loops > 0
   }
 
   /** Vrai si un message envoyé maintenant n'atteindrait pas le CLI immédiatement. */
@@ -1014,7 +1270,7 @@ export class SessionManager {
    * (Codex, Grok, qui refusent sans compte connecté), et le fil le dit, parce que c'est
    * un autre abonnement qui va payer le tour.
    */
-  private accountEnv(conversation: ConversationRow, config: AgentConfig): Record<string, string> {
+  private accountEnv(conversation: ConversationRow, config: AgentConfig, masking = this.maskingOf(conversation)): Record<string, string> {
     if (config.agent === 'opencode') return {}
     const missing = (code: string, message: string) => {
       this.log.append(conversation.id, { type: 'error', code, message, recoverable: true })
@@ -1047,8 +1303,8 @@ export class SessionManager {
     // aucun compte connecté, `refuseWithoutAccount` a refusé le lancement plus tôt.
     const side =
       config.agent === 'codex'
-        ? { ...this.codexAccounts, variable: 'CODEX_HOME', name: 'Codex', code: 'codex_account_missing' }
-        : { ...this.grokAccounts, variable: 'GROK_HOME', name: 'Grok', code: 'grok_account_missing' }
+        ? { ...this.codexAccounts, variable: 'CODEX_HOME', keyVariable: CODEX_API_KEY_VARIABLE, name: 'Codex', code: 'codex_account_missing' }
+        : { ...this.grokAccounts, variable: 'GROK_HOME', keyVariable: GROK_API_KEY_VARIABLE, name: 'Grok', code: 'grok_account_missing' }
     const { chosen, account } = this.soleraAccount(conversation.userId, config.agent, config.account)
     if (!account) throw accountRequired(config.agent)
     if (config.account && account !== chosen) {
@@ -1057,9 +1313,35 @@ export class SessionManager {
         : `Le compte ${side.name} choisi pour cette session n'existe plus`
       missing(side.code, `${reason} : la session part sur le compte « ${account.label} ».`)
     }
+    // Confinée, jeton masqué (#678, #679) : le home masqué du compte, et sa clé par la
+    // variable que le masquage remplace par la sentinelle. Un compte ChatGPT ou grok.com
+    // part sur son home, et la portée confinée le refuse : son jeton se rafraîchit.
+    const masked = masking && isConfined(environmentOf(conversation))
+    const apiKey = masked ? side.homes.apiKey(account.id) : null
+    if (apiKey) {
+      const { home } = side.homes.ensureMasked(account.id)
+      this.bringConversation(conversation, home)
+      return { [side.variable]: home, [side.keyVariable]: apiKey }
+    }
     const home = side.homes.ensure(account.id)
     this.bringConversation(conversation, home)
     return { [side.variable]: home }
+  }
+
+  /**
+   * La bascule du masquage pour le CLI de la session (D12), relue à chaque lancement comme
+   * le compte : basculer vaut pour la relance suivante. Ne vaut que confinée.
+   */
+  private maskingOf(conversation: ConversationRow): boolean {
+    return readCredentialMasking(this.db)[conversation.agent]
+  }
+
+  /** Le home du compte Codex ou Grok sur lequel la session partira, sur l'hôte ; rien pour un autre agent. */
+  private accountHomeOf(conversation: ConversationRow, config: AgentConfig): string | undefined {
+    if (config.agent !== 'codex' && config.agent !== 'grok') return undefined
+    const account = this.soleraAccount(conversation.userId, config.agent, config.account).account
+    if (!account) return undefined
+    return (config.agent === 'codex' ? this.codexAccounts : this.grokAccounts).homes.path(account.id)
   }
 
   /**
@@ -1107,9 +1389,42 @@ export class SessionManager {
     conversation: ConversationRow,
     input: Omit<SessionScopeInput, 'agent'>,
   ): ConfinementScope | undefined {
-    return conversation.environmentConfined
-      ? sessionScope({ agent: conversation.agent, transcripts: claudeTranscripts(this.config.paths, conversation), ...input })
+    if (!isConfined(environmentOf(conversation))) return undefined
+    const project = conversation.projectId
+      ? this.db
+          .select({ names: projects.agentSecrets, sealedDomains: projects.sealedDomains })
+          .from(projects)
+          .where(eq(projects.id, conversation.projectId))
+          .get()
       : undefined
+    const scope = sessionScope({
+      agent: conversation.agent,
+      transcripts: claudeTranscripts(this.config.paths, conversation),
+      secrets: agentSecrets(project?.names ?? [], process.env),
+      masking: this.maskingOf(conversation),
+      ...input,
+    })
+    if (conversation.profile !== 'sealed') return scope
+    const mcp = endpointOf(this.sealedMcpUrl())
+    return { ...scope, network: { agent: conversation.agent, mcp, projectDomains: project?.sealedDomains ?? [] } }
+  }
+
+  /**
+   * Le MCP tel que le proxy d'une session `sealed` le joint, là où il tourne : dans le pod
+   * de Solera, sur sa boucle locale, au port des agents (#716) ; sur l'hôte, à l'adresse
+   * d'écoute de la machine, jamais `agentUrl` (#746). La portée l'ouvre, et le CLI d'une
+   * session scellée sur la machine le reçoit pour URL : les deux ne peuvent pas diverger.
+   * Sur l'hôte, `server.host` résolu au démarrage (#753) : le proxy refuse un nom.
+   */
+  private sealedMcpUrl(): string {
+    const { server } = this.config
+    if (this.environments.pods) return `http://127.0.0.1:${String(server.agentPort || server.port)}`
+    return this.machineAddress ? soleraUrlAt(this.machineAddress, server) : soleraUrlOnMachine(server)
+  }
+
+  /** L'IP où le serveur s'écoute sur la machine (`machineAddressOf`), que `main` résout avant de lancer quoi que ce soit. */
+  setMachineAddress(address: string): void {
+    this.machineAddress = address
   }
 
   /**
@@ -1149,12 +1464,28 @@ export class SessionManager {
    * qui n'est pas forcément celui où l'adaptateur a trouvé le sien. Lève si ce serveur ne
    * sait pas lancer cet environnement : la session refuse de démarrer plutôt que de
    * retomber en silence sur l'hôte.
+   *
+   * `runner` : ce fournisseur portera le runner de la conversation, et non un geste
+   * ponctuel (#732) ; avec la clé de l'hôte qui le porte déjà, à une reprise.
    */
-  private sessionCli(conversation: ConversationRow, scope?: ConfinementScope): CliLauncher & { binary: string } {
+  private sessionCli(
+    conversation: ConversationRow,
+    scope?: ConfinementScope,
+    runner?: { hostKey?: string },
+  ): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
     // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
     // `prepareEnvironment` pour cette conversation seulement.
-    const environment = this.environments.provider(environmentOf(conversation), scope, conversation.projectId, this.preparedAgents.get(conversation.id))
+    const { provider: environment, engine } = this.environments.launch(
+      environmentOf(conversation),
+      scope,
+      conversation.projectId,
+      this.preparedAgents.get(conversation.id),
+      runner ? { conversationId: conversation.id, ...runner } : undefined,
+    )
+    // Le moteur qui la lance, gardé sur la conversation (D3) : il peut changer d'un
+    // démarrage à l'autre, le profil qu'elle a demandé reste tenu.
+    this.db.update(conversations).set(engineColumns(engine)).where(eq(conversations.id, conversation.id)).run()
     // Résolu ici, une seule fois, plutôt que dans chaque runner : Codex passe cette
     // valeur à `spawn`, qui consulte le PATH mais ignore le préfixe où Solera installe
     // les CLI qu'il gère. Un runner qui recevrait le nom nu manquerait donc les
@@ -1179,7 +1510,7 @@ export class SessionManager {
     if (found) return found
     // Un nom nu sur l'hôte se cherche dans le préfixe géré puis le PATH, et s'installe
     // depuis l'interface ; un chemin réglé, ou un conteneur, désigne un endroit précis.
-    if (environment.environment.where === 'host' && !isAbsolute(adapter.binary)) {
+    if (environment.environment.toolchain === 'machine' && !isAbsolute(adapter.binary)) {
       throw conflict(
         'agent_cli_not_found',
         'The {agent} CLI cannot be found: "{binary}" is neither in {managedDir} nor on the PATH of the Solera service. Install it from Settings › Agents.',
@@ -1193,14 +1524,17 @@ export class SessionManager {
     )
   }
 
-  private buildContext(conversation: ConversationRow): RunnerContext {
+  /** `hostKey` : l'hôte de runner qui porte déjà le runner, à sa reprise après un redémarrage. */
+  private buildContext(conversation: ConversationRow, hostKey?: string): RunnerContext {
     const conversationId = conversation.id
     const adapter = this.registry.adapter(conversation.agent)
     const config = parseAgentConfig(conversation.config)
     const cwd = this.resolveCwd(conversation)
     // Lu au lancement, comme le jeton : changer de compte relance la session.
     const account = this.accountInUse(conversation, config)
-    const accountEnv = this.accountEnv(conversation, config)
+    // Lue une fois pour le compte et la portée, comme au fork.
+    const masking = this.maskingOf(conversation)
+    const accountEnv = this.accountEnv(conversation, config, masking)
     // Le compte qui paie les tours, pour ranger leurs signaux de limite : pour Codex et
     // Grok, celui du repli quand la conversation n'en désigne pas un de connecté.
     const ledgerAccount =
@@ -1264,11 +1598,13 @@ export class SessionManager {
       this.confinedScope(conversation, {
         cwd,
         accountEnv,
+        masking,
         workTrees: projectId === null ? [] : linkedWorktreePaths(this.db, conversationId, projectId, () => {}),
         memoryDir: memoryDir(config),
         skillRoots: skillRoots(config),
         prototypesDir,
       }),
+      hostKey ? { hostKey } : {},
     )
 
     return {
@@ -1287,10 +1623,10 @@ export class SessionManager {
         ...(conversation.scheduleId && conversation.agent === 'claude'
           ? { CLAUDE_CODE_HOST_SCHEDULED_RUN: '1' }
           : {}),
-        // Confinée, elle tourne sans demandes d'autorisation (#146) : Claude Code refuse
-        // `bypassPermissions` à root, l'utilisateur de bien des dev containers, sauf à
-        // se savoir dans un bac à sable.
-        ...(conversation.environmentConfined && conversation.agent === 'claude' ? { IS_SANDBOX: '1' } : {}),
+        // Confinée, une session ouverte par une personne peut encore choisir
+        // `bypassPermissions` (une session seule, jamais : D15), que Claude Code refuse à
+        // root, l'utilisateur de bien des dev containers, sauf à se savoir dans un bac à sable.
+        ...(isConfined(environmentOf(conversation)) && conversation.agent === 'claude' ? { IS_SANDBOX: '1' } : {}),
         ...accountEnvInside(accountEnv, launcher.environment),
         // Confinée, la session a son propre conteneur : la portée lui donne l'identité git
         // et ses transcripts, rien de partagé avec les autres.
@@ -1322,12 +1658,11 @@ export class SessionManager {
           proposeCards: conversation.purpose === 'split' || allowsRequest(current.proposeCards),
           designSystemState:
             designSystem && this.storybooks ? this.storybooks.statePath(designSystem) : '',
-          // Le serveur MCP tourne sur l'hôte : il traduit les chemins qu'il échange avec
-          // une session qui voit `C:\…` en `/mnt/c/…` (#153).
-          mountedDrives: mountsDrives(launcher.environment),
         })
-        // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte.
-        const baseUrl = launcher.environment.urlOfHost(soleraUrlForAgents(this.config.server))
+        // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte. Scellée, la
+        // session le joint par l'adresse que sa portée ouvre, au travers de son proxy.
+        const sealed = launcher.environment.environment.profile === 'sealed'
+        const baseUrl = launcher.environment.urlOfHost(sealed ? this.sealedMcpUrl() : soleraUrlForAgents(this.config.server))
         const builtin = builtinMcpServer({ baseUrl, token })
         return { ...resolved, servers: [...resolved.servers, builtin] }
       },
@@ -1416,6 +1751,7 @@ export class SessionManager {
         return paths
       },
       resumeSessionId: conversation.agentSessionId,
+      autonomous: conversation.autonomous,
 
       emit: (incoming: SoleraEvent, raw?: unknown) => {
         // Un refus d'authentification nomme le compte refusé : sans lui, rien ne dit
@@ -1513,8 +1849,11 @@ export class SessionManager {
           .run()
       },
 
-      openPermissionRequest: (toolName, input) => {
-        const id = randomUUID()
+      // Relus à chaque demande : un accord révoqué pendant le tir ne vaut plus dès la suivante.
+      taskGrants: () => grantsForConversation(this.db, conversationId),
+
+      openPermissionRequest: (toolName, input, requestId) => {
+        const id = requestId ?? randomUUID()
         // Le `seq` prédit est celui du `permission.requested` qui suit : les fragments
         // encore en tampon doivent avoir pris le leur avant qu'on lise `lastSeq`.
         this.log.flush(conversationId)
@@ -1551,7 +1890,9 @@ export class SessionManager {
             decidedBy: decision.decidedBy,
             decidedAt: Date.now(),
           })
-          .where(eq(permissionRequests.id, requestId))
+          // La conversation aussi : l'identifiant peut venir d'un hôte de runner, qui
+          // n'est pas de confiance et ne doit toucher qu'aux demandes de ses sessions.
+          .where(and(eq(permissionRequests.id, requestId), eq(permissionRequests.conversationId, conversationId)))
           .run()
       },
     }
@@ -1568,7 +1909,10 @@ export class SessionManager {
   private async makeRoom(conversation: ConversationRow): Promise<void> {
     const pod = this.podOf(conversation)
     await admit({
-      measure: () => this.roomFor(pod),
+      measure: async () => {
+        const room = await this.roomFor(pod)
+        return room && pod !== null && conversation.projectId === null ? { ...room, sharedPod: true } : room
+      },
       idle: () =>
         [...this.runners.entries()]
           .filter(([, managed]) => managed.status === 'idle' || managed.status === 'interrupted')
@@ -1579,11 +1923,14 @@ export class SessionManager {
     })
   }
 
-  /** Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Null sur l'hôte ou sous Docker. */
+  /**
+   * Le pod où la session tournera, déjà prêt : `prepareEnvironment` l'a démarré. Pour une
+   * session hors projet, le pod partagé de ces sessions (#731). Null sur l'hôte ou sous Docker.
+   */
   private podOf(conversation: ConversationRow): string | null {
     const pods = this.environments.pods
-    if (!pods || conversation.projectId === null || environmentOf(conversation).where !== 'devcontainer') return null
-    return pods.status(conversation.projectId).podName
+    if (!pods || conversation.toolchain !== 'devcontainer') return null
+    return pods.status(conversation.projectId ?? THREADS_POD_PROJECT).podName
   }
 
   /**
@@ -1623,17 +1970,19 @@ export class SessionManager {
 
   /**
    * Démarre le dev container d'une session qui y tourne, et y apporte son CLI, à la
-   * version de celui de l'hôte. Le journal de `devcontainer up` s'affiche dans le fil
-   * pendant le démarrage, et un échec y laisse sa raison avant de refuser l'envoi.
+   * version de celui de l'hôte. Ses étapes se cochent dans le fil pendant le démarrage
+   * (#743), et un échec y laisse sa raison avant de refuser l'envoi.
    */
-  private async prepareEnvironment(conversation: ConversationRow): Promise<void> {
+  private async prepareEnvironment(conversation: ConversationRow, startup: StartupSteps): Promise<void> {
     const environment = environmentOf(conversation)
+    // Sondé ici, sans bloquer le serveur, pour que `sessionCli` n'ait plus qu'à le lire.
+    await this.environments.assertNativeConfinement(environment, conversation.projectId)
     // Le dev container, et dans le cluster l'hôte confiné, qui tourne dans un pod (#312).
-    if (!this.environments.needsPreparation(environment)) return
+    if (!this.environments.needsPreparation(environment, conversation.projectId)) return
     const config = parseAgentConfig(conversation.config)
     // Le conteneur n'a pas la connexion du terminal de l'hôte : seul le jeton d'un
     // compte de Solera y traverse. Confinée sur l'hôte, la portée le dit elle-même.
-    if (environment.where === 'devcontainer' && config.agent === 'claude' && !config.account) {
+    if (environment.toolchain === 'devcontainer' && config.agent === 'claude' && !config.account) {
       throw new HttpError(
         409,
         'devcontainer_claude_account',
@@ -1644,78 +1993,104 @@ export class SessionManager {
     const status = await adapter.cli.status()
     const version =
       (status.found && status.version) || PREFERRED_CLI_RELEASES[conversation.agent].version
-    const notices = this.startupNotices(conversation.id, 'devcontainer_starting')
     const agent = { kind: conversation.agent, binary: adapter.binary, version }
     this.preparedAgents.set(conversation.id, agent)
     try {
       await this.environments.prepare(environment, conversation.projectId, {
         agent,
         cwd: this.resolveCwd(conversation),
-        onLog: notices.onLog,
+        onLog: startup.log('project'),
         userId: conversation.userId,
+        accountHome: this.accountHomeOf(conversation, config),
       })
-      notices.ready()
+      startup.pause()
     } catch (err) {
-      notices.failed(err)
+      this.startupFailed(conversation.id, startup, err)
       throw err
     }
   }
 
   /**
    * Démarre ce que l'environnement de la session doit avoir avant le CLI : le conteneur
-   * à elle d'une session confinée dans un dev container (#145). Son journal passe dans
-   * le fil comme celui du conteneur du projet.
+   * à elle d'une session confinée dans un dev container (#145). Ses étapes passent dans
+   * le fil comme celles du conteneur du projet.
    */
-  private async openEnvironment(conversation: ConversationRow, environment: EnvironmentProvider): Promise<void> {
+  private async openEnvironment(
+    conversation: ConversationRow,
+    environment: EnvironmentProvider,
+    startup: StartupSteps,
+    { prepare = true }: { prepare?: boolean } = {},
+  ): Promise<void> {
     if (!environment.open) return
-    const notices = this.startupNotices(conversation.id, 'devcontainer_confined_starting')
     try {
-      await this.environments.open(environment, notices.onLog)
-      notices.ready()
+      const log = startup.log('session')
+      await this.environments.open(environment, log)
+      if (environment.seal) {
+        if (prepare) await this.runSealedPreparation(conversation, environment, log)
+        // Le compte de la session : ses passerelles de jetons (D12) démarrent avant le proxy.
+        const credentials = this.accountEnv(conversation, parseAgentConfig(conversation.config))
+        await this.environments.seal(environment, credentials)
+      }
+      startup.pause()
     } catch (err) {
-      notices.failed(err)
+      this.startupFailed(conversation.id, startup, err)
       throw err
     }
   }
 
   /**
-   * Le journal d'un démarrage de conteneur, dans le fil : une ligne par seconde au plus
-   * pendant qu'il démarre, une fois prêt s'il a pris du temps, et la raison d'un échec.
+   * La commande de préparation du projet d'une session `sealed` (#412), réseau ouvert,
+   * dans le bac à sable de la session, avant que son CLI démarre : `pnpm install`. Une
+   * fois par session, à son premier démarrage, jamais à une reprise : elle exécuterait
+   * alors, réseau ouvert, ce que l'agent a pu écrire dans le dépôt (un script de
+   * `package.json`). Un échec refuse le démarrage, avec ce que la commande a dit.
    */
-  private startupNotices(conversationId: string, starting: 'devcontainer_starting' | 'devcontainer_confined_starting') {
-    const log: string[] = []
-    let shown = 0
-    const ready = starting === 'devcontainer_starting' ? 'devcontainer_ready' : 'devcontainer_confined_ready'
-    // Le message est la dernière ligne du journal, que l'interface place dans sa phrase.
-    const notice = (code: typeof starting | typeof ready, message: string) =>
-      this.log.append(conversationId, {
-        type: 'agent.notice',
-        id: 'devcontainer.up',
-        code,
-        message,
-        level: 'info',
-        details: log.join('\n'),
+  private async runSealedPreparation(conversation: ConversationRow, environment: EnvironmentProvider, onLog: (line: string) => void) {
+    if (conversation.sealedPreparedAt || !conversation.projectId) return
+    const command = this.db
+      .select({ command: projects.sealedPrepareCommand })
+      .from(projects)
+      .where(eq(projects.id, conversation.projectId))
+      .get()?.command
+    if (command) {
+      onLog(`$ ${command}`)
+      const result = await environment.exec({
+        command: '/bin/sh',
+        args: ['-c', command],
+        cwd: this.resolveCwd(conversation),
+        timeoutMs: SEALED_PREPARE_TIMEOUT_MS,
       })
-    return {
-      onLog: (line: string) => {
-        log.push(line)
-        if (log.length > 60) log.shift()
-        if (Date.now() - shown < 1_000) return
-        shown = Date.now()
-        notice(starting, line.slice(0, 200))
-      },
-      ready: () => {
-        if (shown > 0) notice(ready, '')
-      },
-      failed: (err: unknown) => {
-        this.log.append(conversationId, {
-          type: 'error',
-          code: err instanceof HttpError ? err.code : 'devcontainer_failed',
-          message: errorMessage(err),
-          recoverable: true,
+      for (const line of `${result.stdout}${result.stderr}`.split('\n').slice(-SEALED_PREPARE_LOG_LINES)) if (line) onLog(line)
+      if (result.code !== 0) {
+        throw new HttpError(409, 'sealed_prepare_failed', 'The preparation command of this project failed (exit {code}): {command}', {
+          code: String(result.code),
+          command,
         })
-      },
+      }
     }
+    this.db.update(conversations).set({ sealedPreparedAt: Date.now() }).where(eq(conversations.id, conversation.id)).run()
+  }
+
+  /**
+   * Les étapes du démarrage de l'environnement d'une session, dans son fil (#743), et
+   * leurs durées au journal du serveur, pour les mesures de démarrage (#314).
+   */
+  private startupSteps(conversationId: string): StartupSteps {
+    return new StartupSteps(
+      (event) => this.log.append(conversationId, event),
+      (steps, status) => serverLog().info({ conversationId, status, steps }, 'sessions : démarrage de l’environnement'),
+    )
+  }
+
+  /** Un démarrage refusé : l'étape où il a échoué, puis sa raison dans le fil. */
+  private startupFailed(conversationId: string, startup: StartupSteps, err: unknown): void {
+    startup.failed(errorMessage(err))
+    this.log.append(conversationId, {
+      type: 'error',
+      code: err instanceof HttpError ? err.code : 'devcontainer_failed',
+      message: errorMessage(err),
+      recoverable: true,
+    })
   }
 
   /**
@@ -1744,21 +2119,37 @@ export class SessionManager {
     this.refuseMissingCwd(fresh)
     // Sur l'hôte, confiné ou non, le CLI se cherche déjà ici, comme le fera son
     // environnement. Un conteneur ne le connaît qu'une fois préparé, ou ouvert.
-    if (environmentOf(fresh).where === 'host') this.requireCli(fresh, hostEnvironment)
+    if (fresh.toolchain === 'machine') this.requireCli(fresh, hostEnvironment)
     this.refuseWithoutAccount(fresh)
-    await this.prepareEnvironment(fresh)
-    await this.makeRoom(fresh)
-
-    const context = this.buildContext(fresh)
+    const startup = this.startupSteps(conversationId)
+    await this.prepareEnvironment(fresh, startup)
+    let context: RunnerContext
     let binary: string
     try {
-      await this.openEnvironment(fresh, context.environment)
+      await this.makeRoom(fresh)
+      context = this.buildContext(fresh)
+    } catch (err) {
+      startup.failed(errorMessage(err))
+      throw err
+    }
+    try {
+      await this.openEnvironment(fresh, context.environment, startup)
+      // Le lancement de l'agent, dernière étape d'un démarrage qui en a eu d'autres.
+      if (startup.started) startup.enter('session', 'agent')
       binary = this.requireCli(fresh, context.environment)
     } catch (err) {
+      startup.failed(errorMessage(err))
       await context.environment.close().catch(() => undefined)
       throw err
     }
-    const runner = this.registry.adapter(fresh.agent).createRunner({ ...context, binary })
+    // Dans un pod, l'environnement de connexion d'abord : l'hôte de runner, lancé par la
+    // commande du conteneur, ne l'a pas (#652). Connu une fois l'environnement ouvert.
+    const runnerEnv = context.environment.runnerEnv?.()
+    const processEnv = runnerEnv ? { ...runnerEnv, ...context.processEnv } : context.processEnv
+    const runner = await this.createRunner(fresh, { ...context, binary, ...(processEnv ? { processEnv } : {}) }).catch((err: unknown) => {
+      startup.failed(errorMessage(err))
+      throw err
+    })
 
     this.runners.set(conversationId, {
       runner,
@@ -1773,7 +2164,9 @@ export class SessionManager {
 
     try {
       await runner.start()
+      startup.ready()
     } catch (err) {
+      startup.failed(errorMessage(err))
       // Un runner qui n'a pas démarré ne doit pas occuper la place d'un vivant : le
       // prochain envoi retenterait sinon sur un process qui n'existe pas.
       this.runners.delete(conversationId)
@@ -2062,7 +2455,7 @@ export class SessionManager {
     const managed = this.runners.get(conversationId)
     if (!managed) return
 
-    if (this.isBusy(conversationId) || managed.background > 0 || managed.loops > 0) {
+    if (this.isWorking(conversationId, managed)) {
       this.armIdleTimer(conversationId, managed)
       return
     }
@@ -2452,16 +2845,16 @@ export class SessionManager {
     let done: boolean
     switch (reply.kind) {
       case 'permission':
-        done = runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
+        done = await runner.resolvePermission(requestId, { decision: reply.decision, scope: reply.scope, decidedBy })
         break
       case 'question':
         done = await runner.answerQuestion(requestId, { status: reply.status, answers: reply.answers, decidedBy })
         break
       case 'plan':
-        done = runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
+        done = await runner.reviewPlan(requestId, { decision: reply.decision, followUpMode: reply.followUpMode, decidedBy })
         break
       case 'elicitation':
-        done = runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
+        done = await runner.resolveElicitation(requestId, { action: reply.action, content: reply.content, decidedBy })
         break
     }
     if (done) this.touch(conversationId)
@@ -2685,8 +3078,58 @@ export class SessionManager {
     this.broadcastStatus(conversationId, managed.status, false)
   }
 
+  /**
+   * À l'arrêt du serveur. Les runners d'un hôte de runner ne sont pas arrêtés : ils
+   * survivent au serveur, et le suivant les reprendra (ADR 0006). Leurs jetons MCP
+   * restent valables pour la même raison.
+   */
   async stopAll(): Promise<void> {
-    await Promise.all([...this.runners.keys()].map((id) => this.stopRunner(id)))
+    const local: string[] = []
+    for (const [conversationId, managed] of this.runners) {
+      if (this.runnerHosts && managed.runner instanceof RemoteRunner) {
+        if (managed.idleTimer) clearTimeout(managed.idleTimer)
+        this.runners.delete(conversationId)
+      } else {
+        local.push(conversationId)
+      }
+    }
+    await Promise.all(local.map((id) => this.stopRunner(id)))
+    this.runnerHosts?.close()
+  }
+
+  /**
+   * Ce que l'app de bureau doit savoir avant de quitter (D14) : les sessions qui
+   * travaillent, selon la même règle que le délai d'inactivité (`reapIfIdle`), et
+   * celles d'entre elles qu'un hôte de runner porte, qui survivront au serveur.
+   */
+  activity(): DesktopActivity {
+    let working = 0
+    let survivors = 0
+    for (const [conversationId, managed] of this.runners) {
+      if (!this.isWorking(conversationId, managed)) continue
+      working++
+      if (this.runnerHosts && managed.runner instanceof RemoteRunner) survivors++
+    }
+    return { working, survivors }
+  }
+
+  /**
+   * « Arrêter » de l'app de bureau : chaque runner, ceux des hôtes compris, puis les
+   * hôtes eux-mêmes, et ce qui en reste. Un runner qui ne répond pas à temps (un hôte
+   * coupé) est laissé à l'arrêt de son hôte, qui suit.
+   */
+  async stopEverything(): Promise<DesktopStopResult> {
+    const ids = [...this.runners.keys()]
+    await Promise.all(
+      ids.map((id) =>
+        Promise.race([
+          this.stopRunner(id).catch((err: unknown) => serverLog().warn({ err, conversationId: id }, 'sessions : arrêt impossible')),
+          new Promise((resolve) => setTimeout(resolve, STOP_EVERYTHING_RUNNER_MS).unref()),
+        ]),
+      ),
+    )
+    const remaining = (await this.runnerHosts?.terminateAll()) ?? []
+    return { stopped: ids.length, remaining }
   }
 
   activeCount(): number {
@@ -2705,8 +3148,7 @@ function accountRequired(agent: 'codex' | 'grok'): HttpError {
 
 /**
  * L'environnement du compte tel que le CLI le reçoit : `CODEX_HOME` et `GROK_HOME` sont
- * des dossiers de l'hôte, qu'il lit où il tourne (`/mnt/c/…` dans un dev container sous
- * Windows natif, #152).
+ * des dossiers de l'hôte, qu'il lit où il tourne (`pathInside`, #152).
  */
 function accountEnvInside(accountEnv: Record<string, string>, environment: EnvironmentProvider): Record<string, string> {
   return Object.fromEntries(

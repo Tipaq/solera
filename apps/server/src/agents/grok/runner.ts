@@ -335,8 +335,8 @@ export class GrokRunner implements AgentRunner {
       // `rules`, que Grok ajoute à son prompt système dans un bloc `<human_rules>`. Le
       // champ `systemPrompt` de l'ACP, lui, est ignoré (sondé).
       const created = await this.client.request<NewSessionResponse>('session/new', {
-        // Le dossier tel que le CLI le voit : `/mnt/c/…` dans un dev container sous
-        // Windows natif (#152). Le process, lui, est lancé par l'environnement, qui traduit.
+        // Le dossier tel que le CLI le voit (#152). Le process, lui, est lancé par
+        // l'environnement, qui traduit.
         cwd: this.ctx.environment.pathInside(this.ctx.cwd),
         mcpServers,
         ...directories,

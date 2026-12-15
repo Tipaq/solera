@@ -4,6 +4,7 @@ import type {
   ElicitationAction,
   ElicitationValue,
   SoleraEvent,
+  TaskGrantRule,
 } from '@solera/protocol'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import type { TranscriptHome } from './claude/transcript.js'
@@ -76,7 +77,7 @@ export interface RunnerContext {
   prototypesDir: string | null
   /**
    * Où le CLI de Claude range les transcripts de la session, vu de l'hôte : pas
-   * forcément sous le `CLAUDE_CONFIG_DIR` du serveur ni au nom du cwd de l'hôte (#154).
+   * forcément sous le `CLAUDE_CONFIG_DIR` du serveur (#154).
    * Absent : ceux de l'hôte.
    */
   transcripts?: TranscriptHome
@@ -146,6 +147,17 @@ export interface RunnerContext {
   workTrees?(): string[]
   /** Identifiant de session natif à reprendre, null pour une nouvelle session. */
   resumeSessionId: string | null
+  /**
+   * Une session sans personne devant l'écran (D15, #425) : un mode que le CLI n'accorde
+   * pas y arrête la session, au lieu de la laisser attendre une réponse. Absent : non.
+   */
+  autonomous?: boolean
+  /**
+   * Les accords durables de la tâche dont la session est un tir (#689), relus à chaque
+   * demande de permission : une demande qu'ils couvrent est accordée sans être posée.
+   * Absent ou vide hors d'un tir.
+   */
+  taskGrants?(): TaskGrantRule[]
   /** Écrit dans le journal puis diffuse. `raw` conserve le message natif du CLI. */
   emit(event: SoleraEvent, raw?: unknown): void
   setStatus(status: ConversationStatus): void
@@ -157,8 +169,11 @@ export interface RunnerContext {
    * l'UI de réglages et la prochaine reprise repartiraient de l'ancienne valeur.
    */
   updateConfig(config: AgentConfig): void
-  /** Enregistre une demande de permission en attente et retourne son identifiant. */
-  openPermissionRequest(toolName: string, input: unknown): string
+  /**
+   * Enregistre une demande de permission en attente et retourne son identifiant.
+   * `requestId` vient d'un hôte de runner, qui l'a choisi lui-même (ADR 0006).
+   */
+  openPermissionRequest(toolName: string, input: unknown, requestId?: string): string
   closePermissionRequest(requestId: string, decision: PermissionDecision): void
 }
 
@@ -245,12 +260,16 @@ export interface AgentRunner {
    */
   suggestedTitle(): Promise<string | null>
   interrupt(): Promise<void>
-  /** Répond à une demande de permission en attente. false si elle n'existe plus. */
-  resolvePermission(requestId: string, decision: PermissionDecision): boolean
+  /**
+   * Répond à une demande de permission en attente. false si elle n'existe plus.
+   * Asynchrone pour un runner qui tourne dans un hôte de runner (ADR 0006), comme les
+   * trois réponses suivantes.
+   */
+  resolvePermission(requestId: string, decision: PermissionDecision): boolean | Promise<boolean>
   /** Répond à une question posée par l'agent. false si elle n'est plus en attente. */
   answerQuestion(requestId: string, answer: QuestionAnswer): boolean | Promise<boolean>
   /** Répond à une élicitation MCP. false si elle n'est plus en attente. */
-  resolveElicitation(requestId: string, answer: ElicitationAnswer): boolean
+  resolveElicitation(requestId: string, answer: ElicitationAnswer): boolean | Promise<boolean>
   /**
    * Infléchit le tour en cours : le message est pris en compte immédiatement, sans
    * interrompre ni ouvrir un nouveau tour.
@@ -274,7 +293,7 @@ export interface AgentRunner {
    * Statue sur un plan proposé par l'agent. false si la demande n'est plus en attente,
    * ou si le CLI ne connaît pas cette étape.
    */
-  reviewPlan(requestId: string, review: PlanReview): boolean
+  reviewPlan(requestId: string, review: PlanReview): boolean | Promise<boolean>
   /**
    * Arrête un travail de fond par l'identifiant que `background.updated` a annoncé.
    *

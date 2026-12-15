@@ -52,25 +52,22 @@ export interface TranscriptEntry {
  *
  * Sur l'hôte, sous `$CLAUDE_CONFIG_DIR` (ou `~/.claude`), au nom du cwd. Dans un dev
  * container, sous le dossier de configuration que Solera lui monte (`containerEnv`), au
- * nom du cwd **tel que le conteneur le voit** : `-mnt-c-…` sous Windows natif, quand
- * l'hôte dirait `C--…` (#154).
+ * nom du même cwd : le conteneur monte les dossiers au chemin de l'hôte.
  */
 export interface TranscriptHome {
   /** Le `CLAUDE_CONFIG_DIR` de la session, en chemin de l'hôte. */
   configDir: string
-  /** Le cwd de l'hôte tel que le CLI le voit : c'est lui qui nomme le dossier. */
-  cwdInside(hostCwd: string): string
   /**
    * Le dossier n'appartient qu'aux sessions d'un conteneur : un transcript absent du
    * dossier attendu y est cherché par son identifiant dans les autres. Un conteneur
-   * réutilisé sans les montages de Solera voit le projet ailleurs qu'à `cwdInside`.
+   * réutilisé sans les montages de Solera voit le projet ailleurs qu'au chemin de l'hôte.
    */
   searchById?: boolean
 }
 
 /** Les transcripts du CLI de l'hôte, relus à chaque appel : les tests changent `CLAUDE_CONFIG_DIR`. */
 export function hostTranscripts(): TranscriptHome {
-  return { configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), cwdInside: (cwd) => cwd }
+  return { configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude') }
 }
 
 /**
@@ -87,7 +84,7 @@ export function transcriptFolderName(cwd: string): string {
  * résolution.
  */
 export function transcriptPath(cwd: string, sessionId: string, home: TranscriptHome = hostTranscripts()): string {
-  return join(home.configDir, 'projects', transcriptFolderName(home.cwdInside(cwd)), `${sessionId}.jsonl`)
+  return join(home.configDir, 'projects', transcriptFolderName(cwd), `${sessionId}.jsonl`)
 }
 
 /**
@@ -159,6 +156,7 @@ export async function sessionLookup(
  * la session est reprise et prolongée là : le CLI préfère le fichier du cwd quand les
  * deux existent. Le dossier de même nom, qui tient les transcripts des sous-agents,
  * part avec. Une copie déjà présente n'est pas écrasée, et l'original reste où il est.
+ * Elle sert aussi à passer d'un foyer à l'autre, de l'hôte au pod d'un projet (#408).
  *
  * Faux quand il n'y avait rien à copier.
  */
@@ -167,9 +165,11 @@ export async function copyTranscript(
   toCwd: string,
   sessionId: string,
   home: TranscriptHome = hostTranscripts(),
+  /** Le foyer où la session reprend, quand elle change d'environnement ; par défaut le même. */
+  toHome: TranscriptHome = home,
 ): Promise<boolean> {
   const from = await locateTranscript(fromCwd, sessionId, home)
-  const to = transcriptPath(toCwd, sessionId, home)
+  const to = transcriptPath(toCwd, sessionId, toHome)
   if (from === to) return true
   await mkdir(dirname(to), { recursive: true })
   try {

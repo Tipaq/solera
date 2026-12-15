@@ -3,11 +3,12 @@ import { agentKindSchema, type AgentKind } from '@solera/protocol'
 import { Tabs } from '@solera/ui'
 import { AGENT_LABELS, AgentIcon } from '../components/AgentIcon'
 import { AgentLoginDialog } from '../components/settings/AgentLoginDialog'
-import { AgentAuthCard, AgentInstallCard } from '../components/settings/AgentPanels'
+import { AgentAuthCard, AgentInstallCard, CredentialMaskingCard } from '../components/settings/AgentPanels'
 import { AgentModelCard, SharedModelCard } from '../components/settings/LayeredSettings'
 import { ListHeading, SectionHeader } from '../components/settings/SectionHeader'
 import { GUIDED_LOGIN } from '../lib/agent-login'
 import { useAgentAuth, useAgentAvailability, useRefreshAgentAuth } from '../lib/agents'
+import { useAppSettings, useUpdateAppSettings } from '../lib/app-settings'
 import { useTranslate } from '../lib/i18n'
 import { useCurrentUser } from '../lib/session'
 import { useSettingsDialog } from '../lib/settings-dialog'
@@ -72,6 +73,8 @@ function AgentTab({ agent }: { agent: AgentKind }) {
   const guided = GUIDED_LOGIN.has(agent)
   const canSignIn = guided && me?.isAdmin === true
   const [signingIn, setSigningIn] = useState(false)
+  const settings = useAppSettings()
+  const updateSettings = useUpdateAppSettings()
 
   return (
     <div className="flex flex-col gap-6">
@@ -102,6 +105,13 @@ function AgentTab({ agent }: { agent: AgentKind }) {
           ) : null}
         </section>
       ) : null}
+      <CredentialMaskingCard
+        agent={agent}
+        checked={settings.data?.credentialMasking[agent]}
+        onCheckedChange={(checked) => updateSettings.mutate({ credentialMasking: { [agent]: checked } })}
+        disabled={me?.isAdmin !== true || updateSettings.isPending}
+        error={updateSettings.isError}
+      />
       <AgentModelCard agent={agent} />
     </div>
   )

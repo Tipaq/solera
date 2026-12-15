@@ -45,11 +45,23 @@ Communs aux quatre CLI, et décrits ici pour ce qu'ils changent chez Codex :
 - **Fermeture** : `close()` ferme stdin et laisse 2 s à l'app-server pour sortir de
   lui-même avant le signal. Sur une relance rapide, l'ancien et le nouveau process
   peuvent coexister ce temps-là, chacun sur son stdio.
-- **Dossiers ouverts** (`extraDirectories`) : en `workspace-write`, les réglages, les
-  worktrees, les prototypes et la mémoire du projet vont dans `writableRoots`. Les
-  pièces jointes n'y sont pas : la sandbox de Codex lit partout. Limite : en confiné ou
-  en conteneur, où le dossier des pièces jointes n'est pas monté, elles sont copiées par
-  l'environnement (`shareAttachments`), comme pour les autres CLI.
+- **Dossiers ouverts** (`extraDirectories`) : en `workspace-write`, hors confinement,
+  les réglages, les worktrees, les prototypes et la mémoire du projet vont dans
+  `writableRoots`. Les pièces jointes n'y sont pas : la sandbox de Codex lit partout.
+  En confiné ou en conteneur, où le dossier des pièces jointes n'est pas monté, elles
+  sont copiées par l'environnement (`shareAttachments`), comme pour les autres CLI.
+
+## Bac à sable
+
+Sous Linux, `read-only` et `workspace-write` passent par bwrap avec `--unshare-user`,
+sans repli : le Landlock d'avant est refusé pour ces modes (`codex-rs/linux-sandbox`,
+0.163.0). Sous macOS, par `sandbox-exec`, qui ne s'imbrique pas dans un autre
+(`confinement_seatbelt_nested`). Une session confinée n'a ni l'un ni l'autre :
+bwrap y tourne en `--disable-userns`, le seccomp de Docker refuse l'espace de noms,
+seatbelt enveloppe déjà le CLI. Chaque commande échouerait. Le runner impose donc
+`danger-full-access` à `thread/start`, `thread/resume` et chaque `turn/start` dès que
+l'environnement est confiné (`sandboxMode()`), quel que soit le réglage de la session
+(ADR 0001, #710).
 
 ## Entrée
 
@@ -152,6 +164,29 @@ plus récente. Sondé sur 0.167.0 : sans le fichier, `thread/resume` répond `no
 found for thread id` ; copié au même chemin, il reprend sans que la base du home connaisse
 le thread ; copié sous un autre nom, il est refusé (`does not have a canonical rollout
 file name`). Le fork tourne dans le home du compte de la conversation.
+
+### Clé masquée (D12, #678)
+
+Confinée, masquage de Codex allumé dans Réglages › Agents, une session d'un compte à clé
+d'API part sur le home masqué du compte (`<données>/codex-accounts/_masque/<id>`). Son
+`auth.json` ne porte qu'une sentinelle, la même pour toutes les sessions du compte, et le
+home du compte n'est pas monté. Les fils passent d'un home à l'autre par copie, comme
+d'un compte à l'autre ; les mémoires restent propres à chaque home. Un compte connecté
+par ChatGPT rafraîchit son jeton : sa session est refusée
+(`credential_masking_refreshing_account`).
+
+Sondé sur 0.163.0 :
+
+- `codex login --with-api-key` écrit `{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-…"}`.
+  Une connexion ChatGPT porte `"auth_mode": "chatgpt"` et des `tokens`, parfois aussi une
+  clé échangée : seul `auth_mode` les départage.
+- `OPENAI_BASE_URL` ne change rien : les requêtes partent toujours vers
+  `api.openai.com`. Seul `-c openai_base_url="<url>/v1"` est suivi, accepté après
+  `app-server`. Le masquage l'ajoute au lancement (`baseUrlArgs`). Le fournisseur
+  intégré `openai` ne se surcharge pas par `model_providers.openai`.
+- Codex ouvre d'abord un WebSocket vers `<url>/responses`. Une connexion coupée, un 404
+  ou un 501 lui font réessayer environ 6 s avant de repasser en HTTPS ; un 426 l'y
+  fait passer aussitôt, après un seul essai. Les passerelles répondent donc 426.
 
 ## Vérification et mise à jour
 

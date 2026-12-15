@@ -11,7 +11,7 @@ import { mcpServerNameSchema, mcpTransportSchema, type McpServer } from './mcp.j
 import { projectInstructionsModeSchema, type InstructionsMode } from './instructions.js'
 import { configLayerPatchSchema, type ConfigLayer, type ConfigOverrides } from './config-layers.js'
 import { MAX_SKILLS_PER_MESSAGE } from './skills.js'
-import { confinedServicesSchema, executionEnvironmentSchema, POD_MEMORY_MIN, type ExecutionEnvironment } from './environments.js'
+import { executionEnvironmentSchema, POD_MEMORY_MIN, AGENT_SECRET_NAME, AGENT_SECRETS_MAX, isSealedDomain, SEALED_DOMAINS_MAX, SEALED_PREPARE_COMMAND_MAX, type EngineResolutionDto, type ExecutionEnvironment } from './environments.js'
 
 export const conversationStatusSchema = z.enum([
   'idle',
@@ -175,10 +175,17 @@ export const updateProjectBodySchema = z
     turnCheckpoints: z.boolean(),
     /** L'environnement des sessions qu'on y ouvrira ; celles qui existent gardent le leur. */
     environment: executionEnvironmentSchema,
-    /** Les services docker-compose des sessions confinées : partagés ou copiés (#145). */
-    confinedServices: confinedServicesSchema,
-    /** Les sessions autonomes confinées quand leur lancement ne dit rien (#146). */
-    autonomousConfined: z.boolean(),
+    /** Les variables du serveur que ses sessions confinées voient, par leur nom (#403). */
+    agentSecrets: z.array(z.string().regex(AGENT_SECRET_NAME)).max(AGENT_SECRETS_MAX),
+    /** Les domaines que ses sessions `sealed` joignent en plus de l'API de leur CLI (#412). */
+    sealedDomains: z.array(z.string().trim().toLowerCase().refine(isSealedDomain)).max(SEALED_DOMAINS_MAX),
+    /** La commande de préparation de ses sessions `sealed` ; vide ou `null` la retire. */
+    sealedPrepareCommand: z
+      .string()
+      .trim()
+      .max(SEALED_PREPARE_COMMAND_MAX)
+      .nullable()
+      .transform((command) => command || null),
     /**
      * La mémoire du pod du projet dans Kubernetes, en octets (#310) ; `null` revient au
      * défaut. Le plafond, celui du namespace, se vérifie côté serveur.
@@ -534,10 +541,15 @@ export interface HandoffDto {
   createdAt: number
 }
 
-/** Deux portées seulement, voir `permissionScopeSchema` dans `events.ts`. */
+/**
+ * Deux portées pour le CLI, voir `permissionScopeSchema` dans `events.ts`. `task` est
+ * celle d'un tir de tâche planifiée (#689) : `session` pour le CLI, plus un accord gardé
+ * sur la tâche et rejoué aux tirs suivants (`task-grants.ts`). Seule une personne la
+ * donne, par cette route : ni l'API v1, ni un agent, ni une échéance.
+ */
 export const permissionDecisionBodySchema = z.object({
   decision: z.enum(['allowed', 'denied']),
-  scope: z.enum(['once', 'session']).default('once'),
+  scope: z.enum(['once', 'session', 'task']).default('once'),
 })
 
 /**
@@ -642,6 +654,11 @@ export interface ConversationDto {
   agent: AgentKind
   /** Où tournent son CLI et ses terminaux, figé à la création (ADR 0001). */
   environment: ExecutionEnvironment
+  /**
+   * Le moteur qui l'a lancée la dernière fois, et ce qu'il garantit (D3) ; null pour un
+   * fil d'avant le résolveur, tant qu'il n'a pas redémarré.
+   */
+  engine: EngineResolutionDto | null
   /** Conversation d'origine si celle-ci est une branche. Null sinon. */
   forkedFromId: string | null
   /** Conversation que celle-ci continue dans un autre CLI. Null sinon. */

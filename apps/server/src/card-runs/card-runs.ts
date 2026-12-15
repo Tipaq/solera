@@ -24,6 +24,7 @@ import {
   type AgentConfig,
   CARD_CLOSED_COLUMNS,
   type ConversationStatus,
+  isConfined,
   type LaunchCardRunCardBody,
   type CardRunBlockReason,
   type CardRunBlockerDto,
@@ -189,8 +190,8 @@ export class CardRuns {
 
     // Un confinement que ce serveur ne sait pas donner refuse le jalon d'emblée, plutôt
     // que chacune de ses cartes à son tour.
-    const environment = this.sessions.environments.forAutonomous(project.id, body.confined)
-    this.sessions.environments.assertAvailable(project.id, environment)
+    const environment = this.sessions.environments.forAutonomous(project.id, body.confined, 'delegated')
+    await this.sessions.environments.assertAvailable(project.id, environment)
     const config = body.config ?? this.defaultConfig(project, userId)
     const running = this.currentSessions(taken.map((card) => card.cardId))
     const now = Date.now()
@@ -229,7 +230,7 @@ export class CardRuns {
           .run()
       }
     })
-    const confined = environment.confined ? ', confinées et sans demandes d\'autorisation' : ''
+    const confined = isConfined(environment) ? ', confinées et sans demandes d\'autorisation' : ''
     this.note(
       parent.id,
       userId,
@@ -286,7 +287,7 @@ export class CardRuns {
   }
 
   /** Pause, reprise, arrêt, concurrence, mode et confinement. */
-  update(run: CardRunRow, userId: string, body: UpdateCardRunBody): CardRunDto {
+  async update(run: CardRunRow, userId: string, body: UpdateCardRunBody): Promise<CardRunDto> {
     if (run.state !== 'running' && run.state !== 'paused') {
       throw conflict('card_run_ended', 'This card run has ended.')
     }
@@ -295,8 +296,8 @@ export class CardRuns {
     // Revérifié avant toute écriture : un confinement que ce serveur ne sait pas donner
     // ne change rien, pas même le reste de la demande.
     const confinedChanged = body.confined !== undefined && body.confined !== run.confined
-    const environment = confinedChanged ? this.sessions.environments.forAutonomous(run.projectId, body.confined ?? null) : null
-    if (environment) this.sessions.environments.assertAvailable(run.projectId, environment)
+    const environment = confinedChanged ? this.sessions.environments.forAutonomous(run.projectId, body.confined ?? null, 'delegated') : null
+    if (environment) await this.sessions.environments.assertAvailable(run.projectId, environment)
     if (body.concurrency !== undefined) patch.concurrency = body.concurrency
     if (body.state !== undefined && body.state !== run.state) {
       patch.state = body.state
@@ -318,7 +319,7 @@ export class CardRuns {
     }
     if (environment) {
       patch.confined = body.confined ?? null
-      const how = environment.confined ? 'confinées, sans demandes d\'autorisation' : 'non confinées'
+      const how = isConfined(environment) ? 'confinées, sans demandes d\'autorisation' : 'non confinées'
       this.note(
         run.cardId,
         userId,
@@ -517,7 +518,7 @@ export class CardRuns {
         cardId: card.id,
         title: card.title,
         origin: null,
-        autonomous: { confined: run.confined },
+        autonomous: { confined: run.confined, launch: 'delegated' },
         firstMessage: {
           clientMessageId: randomUUID(),
           text: mission(card, facts.parent, base),

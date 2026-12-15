@@ -25,11 +25,12 @@ import type { EventLog } from '../src/events/event-log.js'
 import { TerminalManager } from '../src/terminals/terminal-manager.js'
 import { registerErrorHandler } from '../src/http/errors.js'
 import { registerActionRoutes } from '../src/http/routes/actions.js'
-import { probeBwrap } from '../src/environments/confined/bwrap.js'
 import { Environments } from '../src/environments/environments.js'
+import type { EnvironmentProvider } from '../src/environments/provider.js'
+import { recordingEnvironment } from './environment-support.js'
 import { mcpApp, mcpClient, sessionScope } from './session-mcp-support.js'
 
-async function harness(t: TestContext) {
+async function harness(t: TestContext, sandbox?: EnvironmentProvider) {
   const dir = await mkdtemp(join(tmpdir(), 'solera-actions-'))
   const dbPath = join(dir, 'test.sqlite')
   const { db, sqlite } = openDatabase(dbPath)
@@ -56,7 +57,7 @@ async function harness(t: TestContext) {
     await terminals.shutdown()
     await rm(dir, { recursive: true, force: true })
   })
-  const runner = new ActionRunner(db, config, terminals, new Environments(db))
+  const runner = new ActionRunner(db, config, terminals, new Environments(db), undefined, () => sandbox)
   const sessions = { workingDirectory: () => dir } as unknown as SessionManager
   const requests = new AgentRequests({ db, config }, sessions, {} as AgentRegistry, {} as EventLog, undefined, undefined, runner)
 
@@ -161,22 +162,60 @@ test('a task runs in its own terminal, keeps its exit code, and is not doubled w
   assert.equal(terminals.list('project').length, 1)
 })
 
-test('a service launched from a confined session runs in its confined terminal, never under systemd on the host', { skip: !(process.platform === 'linux' && probeBwrap() === null) && 'bwrap unavailable here' }, async (t) => {
-  const { db, dir, terminals, runner } = await harness(t)
-  db.update(conversations).set({ environmentConfined: true }).where(eq(conversations.id, 'agent')).run()
-  const previousShell = process.env.SHELL
-  process.env.SHELL = '/bin/sh'
-  t.after(() => { process.env.SHELL = previousShell })
+test('D11: what the agent of a confined session launches runs in its sandbox through pipes, what the user launches runs as them', async (t) => {
+  const sandbox = recordingEnvironment()
+  const { db, dir, terminals, runner } = await harness(t, sandbox)
+  db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()
+  posixShell(t)
+  const finished = async (actionId: string) => {
+    const deadline = Date.now() + 10000
+    while (terminals.latestForAction('project', actionId)?.alive && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    return terminals.latestForAction('project', actionId)
+  }
 
-  const row = createAction(db, 'project', { label: 'Dev', kind: 'service', command: 'echo $HOME' }, 'agent')
-  const result = await runner.run(row, dir, 'agent')
-  assert.equal(result.service, null)
-  assert.ok(result.terminal)
+  // Un service lancé par l'agent : pas sous systemd, qui le sortirait du bac à sable.
+  const service = createAction(db, 'project', { label: 'Dev', kind: 'service', command: 'echo $HOME' }, 'agent')
+  const byAgent = await runner.run(service, dir, 'agent', { trigger: 'agent' })
+  assert.equal(byAgent.service, null)
+  assert.equal(byAgent.terminal?.runsAs, 'agent')
+  assert.deepEqual(sandbox.launched.map((launch) => launch.via), ['spawn'])
+  assert.equal((await finished(service.id))?.exitCode, 0)
+
+  // La même session, une tâche lancée d'un clic : en ton nom, hors du bac à sable.
+  const task = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'true' }, null)
+  const byUser = await runner.run(task, dir, 'agent')
+  assert.equal(byUser.terminal?.runsAs, 'user')
+  assert.equal(sandbox.launched.length, 1)
+  assert.equal((await finished(task.id))?.exitCode, 0)
+})
+
+test('D11: an agent command whose sandbox fails to launch it says why and fails, rather than pass for a success', async (t) => {
+  const sandbox = recordingEnvironment()
+  const spawn = sandbox.spawn
+  sandbox.spawn = (request) => spawn({ ...request, command: join(tmpdir(), 'solera-missing-shell') })
+  const { db, dir, terminals, runner } = await harness(t, sandbox)
+  db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()
+  const row = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'true' }, 'agent')
+  const { terminal } = await runner.run(row, dir, 'agent', { trigger: 'agent' })
   const deadline = Date.now() + 10000
   while (terminals.latestForAction('project', row.id)?.alive && Date.now() < deadline) {
     await new Promise((done) => setTimeout(done, 50))
   }
-  assert.equal(terminals.latestForAction('project', row.id)?.exitCode, 0)
+  assert.equal(terminals.latestForAction('project', row.id)?.exitCode, 127)
+  const screen = terminals.attach('project', terminal!.id, { onOutput: () => undefined, onExit: () => undefined })
+  screen.detach()
+  assert.match(screen.replay, /ENOENT/)
+  assert.match(screen.replay, /\[exit 127\]/)
+})
+
+test('D11: an agent command is refused when its sandbox is not running, rather than run elsewhere', async (t) => {
+  const { db, dir, runner } = await harness(t)
+  db.update(conversations).set({ profile: 'workspace' }).where(eq(conversations.id, 'agent')).run()
+  const row = createAction(db, 'project', { label: 'Tests', kind: 'task', command: 'true' }, 'agent')
+  await assert.rejects(runner.run(row, dir, 'agent', { trigger: 'agent' }), (err: unknown) =>
+    err instanceof Error && 'code' in err && err.code === 'action_sandbox_stopped')
 })
 
 test('an action whose directory is gone says so instead of running elsewhere', async (t) => {

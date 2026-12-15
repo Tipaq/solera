@@ -35,9 +35,10 @@ export const createTaskBodySchema = z.object({
   /** Remplace l'URL de webhook du jeton pour cette tâche. Signée avec le même secret. */
   webhookUrl: z.string().url().optional(),
   /**
-   * Combien de temps une sollicitation de cette tâche attend une réponse avant que la
-   * couche v1 la refuse et interrompe la tâche. 0 désactive : la tâche attend alors
-   * comme le ferait une conversation humaine, en occupant une place de session.
+   * Combien de temps une sollicitation de cette tâche attend une réponse avant d'être
+   * refusée, la tâche arrêtée (`DEFAULT_REPLY_DEADLINE_SEC`, 10 min, si rien n'est dit).
+   * C'est le délai de refus des sessions autonomes (D15, #687), que l'appelant règle
+   * lui-même. 0 désactive : la tâche attend alors sans fin, en occupant une place de session.
    */
   replyDeadlineSec: z.number().int().min(0).max(86_400).optional(),
 })

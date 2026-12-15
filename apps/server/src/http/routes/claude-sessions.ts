@@ -7,12 +7,12 @@ import { conversations, type ConversationRow } from '@solera/db'
 import {
   type ClaudeSessionsDto,
   type ClaudeSyncDto,
-  HOST_ENVIRONMENT,
+  MACHINE_ENVIRONMENT,
 } from '@solera/protocol'
 import { listsChanged } from '../../events/server-bus.js'
-import { environmentColumns } from '../../environments/environments.js'
+import { environmentColumns, NO_ENGINE } from '../../environments/environments.js'
 import type { AgentRegistry } from '../../agents/registry.js'
-import type { TranslatedEvent } from '../../agents/claude/transcript.js'
+import { copyTranscript, hostTranscripts, type TranslatedEvent } from '../../agents/claude/transcript.js'
 import { claudeTranscripts } from '../../agents/claude/transcript-home.js'
 import {
   importPreparedTranscript,
@@ -151,12 +151,22 @@ export function registerClaudeSessionRoutes(
       .where(eq(conversations.projectId, project.id))
       .all()
 
+    // Une session du CLI natif est née sur l'hôte, et son historique y est resté. Dans un
+    // cluster, plus rien ne tourne sur l'hôte (#408) : elle prend l'environnement du
+    // projet, et son transcript est copié là où le CLI du pod le cherche.
+    const environment = sessions.environments.pods ? sessions.environments.ofProject(project.id) : MACHINE_ENVIRONMENT
+    if (sessions.environments.pods) {
+      const into = claudeTranscripts(ctx.config.paths, { ...environment, userId: user.id })
+      await copyTranscript(project.workspacePath, project.workspacePath, sessionId, hostTranscripts(), into)
+    }
+
     const now = Date.now()
     const row: ConversationRow = {
       id: randomUUID(),
       projectId: project.id,
       worktreeId: null,
       place: null,
+      autonomous: false,
       // Une session importée depuis le CLI ne vient d'aucune carte.
       cardId: null,
       purpose: null,
@@ -167,8 +177,9 @@ export function registerClaudeSessionRoutes(
       titleSetByUser: false,
       titleSetByAgent: false,
       agent: 'claude',
-      // Une session du CLI natif est née sur l'hôte, et son historique y est resté.
-      ...environmentColumns(HOST_ENVIRONMENT),
+      ...environmentColumns(environment),
+      ...NO_ENGINE,
+      sealedPreparedAt: null,
       agentSessionId: sessionId,
       forkedFromId: null,
       handoffFromId: null,

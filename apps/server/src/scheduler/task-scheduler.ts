@@ -12,13 +12,14 @@ import {
   type ScheduledTaskRow,
   type WorktreeRow,
 } from '@solera/db'
-import { nextScheduleRun, parseAgentConfig, schedulePlaceOf, slugifyProjectName, type ScheduleRunTrigger } from '@solera/protocol'
+import { effectiveReplyTimeoutMinutes, nextScheduleRun, parseAgentConfig, schedulePlaceOf, slugifyProjectName, type ScheduleRunTrigger } from '@solera/protocol'
 import type { AgentRegistry } from '../agents/registry.js'
 import { createConversation } from '../conversations/create.js'
 import { listBranches } from '../git.js'
 import type { EventLog } from '../events/event-log.js'
 import type { AppContext } from '../http/context.js'
 import { HttpError, conflict, describeHttpError } from '../http/errors.js'
+import { REPLY_TIMEOUT_CODE } from '../sessions/reply-timeouts.js'
 import type { SessionManager } from '../sessions/session-manager.js'
 import { vaultRoot } from '../settings/app-settings.js'
 import { clip } from '../text.js'
@@ -409,7 +410,7 @@ export class TaskScheduler {
         title: `${task.name} · ${stamp(startedAt)}`,
         origin: null,
         scheduleId: task.id,
-        autonomous: { confined: task.confined },
+        autonomous: { confined: task.confined, launch: 'task' },
         firstMessage: {
           clientMessageId: randomUUID(),
           text: buildRunPrompt({
@@ -570,7 +571,15 @@ export class TaskScheduler {
         continue
       }
 
-      if (thread.status === 'interrupted') {
+      // Arrêté par le délai de refus (#687), quel que soit le statut où l'interruption a
+      // laissé le fil (`idle` pour Claude) et même si un `turn.completed` a suivi : le fil
+      // en garde la raison, le bilan aussi. Une session neuve par tir : l'erreur est la sienne.
+      const timedOut = this.log
+        .latest(run.conversationId, ['error'], 20)
+        .find((entry) => entry.event.type === 'error' && entry.event.code === REPLY_TIMEOUT_CODE)
+      if (timedOut?.event.type === 'error') {
+        await this.close(run, 'failed', now, timedOut.event.message)
+      } else if (thread.status === 'interrupted') {
         await this.close(run, 'failed', now, 'Tir interrompu avant sa fin (arrêt manuel ou redémarrage de Solera).')
       } else if (thread.status === 'error' || verdict?.event.type === 'error') {
         const message = verdict?.event.type === 'error' ? verdict.event.message : 'Le CLI a terminé en erreur.'
@@ -684,7 +693,7 @@ const RUN_OUTCOMES: Record<ScheduledRunRow['status'], string> = {
  * `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}`.
  */
 export function buildRunPrompt(input: {
-  task: Pick<ScheduledTaskRow, 'name' | 'prompt' | 'projectId' | 'scope' | 'maxDurationMinutes'>
+  task: Pick<ScheduledTaskRow, 'name' | 'prompt' | 'projectId' | 'scope' | 'maxDurationMinutes' | 'replyTimeoutMinutes'>
   trigger: ScheduleRunTrigger
   firedAt: number
   previous: Pick<ScheduledRunRow, 'startedAt' | 'status' | 'conversationId' | 'summary' | 'error'> | null
@@ -706,7 +715,7 @@ export function buildRunPrompt(input: {
   const header = [
     `[Tâche planifiée Solera « ${task.name} » — tir du ${date}${trigger === 'manual' ? ', lancé à la main' : ''}]`,
     '',
-    `Tu tournes seul, dans une session neuve ouverte par le planificateur de Solera : personne n'est au clavier. Ne pose pas de question et ne demande pas de confirmation, personne n'y répondrait : décide, et note tes hypothèses dans ta réponse finale. Ce qui demande un accord ou sort de la consigne, ouvre une carte (create_card) plutôt que de le faire. Le tir est interrompu au bout de ${task.maxDurationMinutes} min. Ta dernière réponse sera transmise au tir suivant : fais-en un compte rendu court de ce que tu as trouvé et fait.`,
+    `Tu tournes seul, dans une session neuve ouverte par le planificateur de Solera : personne n'est au clavier. Ne pose pas de question et ne demande pas de confirmation, personne n'y répondrait : décide, et note tes hypothèses dans ta réponse finale. Ce qui demande un accord ou sort de la consigne, ouvre une carte (create_card) plutôt que de le faire. Le tir est interrompu au bout de ${task.maxDurationMinutes} min, et une demande de permission restée ${effectiveReplyTimeoutMinutes(task)} min sans réponse est refusée et arrête le tir. Ta dernière réponse sera transmise au tir suivant : fais-en un compte rendu court de ce que tu as trouvé et fait.`,
     '',
   ]
 

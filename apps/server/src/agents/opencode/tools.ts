@@ -1,7 +1,7 @@
 import type { ToolPart } from '@solera/opencode-bindings'
 import type { EditDiffDto, SoleraEvent } from '@solera/protocol'
 import { additionDiff } from '@solera/protocol'
-import { loggedPath, toWorkspacePath } from '../paths.js'
+import { toWorkspacePath } from '../paths.js'
 
 /**
  * Les outils d'opencode, ramenés aux noms et aux champs du journal (invariant I3).
@@ -90,7 +90,12 @@ export function describePermission(
       return { toolName: 'Bash', input: { command: text(meta.command) ?? patterns.join(' && ') } }
     case 'edit': {
       const path = text(meta.filepath) ?? patterns[0] ?? ''
-      return { toolName: 'Edit', input: { file_path: toWorkspacePath(cwd, outside(path)), diff: meta.diff } }
+      // `edit` couvre aussi `apply_patch`, qui peut toucher plusieurs fichiers : la liste
+      // suit, pour qu'un accord durable sur le premier ne couvre pas les autres (#689).
+      return {
+        toolName: 'Edit',
+        input: { file_path: toWorkspacePath(cwd, outside(path)), diff: meta.diff, ...(patterns.length > 1 ? { patterns } : {}) },
+      }
     }
     case 'webfetch':
       return { toolName: 'WebFetch', input: { url: text(meta.url) ?? patterns[0] ?? '' } }
@@ -167,7 +172,7 @@ function toGitPatch(path: string, diff: string): string | null {
 export function describeEdit(completedRaw: unknown, cwd: string, path: string): EditDiffDto {
   const part = (completedRaw as { part?: ToolPart } | null)?.part
   const file = part?.type === 'tool'
-    ? patchedFiles(part).find((entry) => toWorkspacePath(cwd, loggedPath(entry.path)) === path)
+    ? patchedFiles(part).find((entry) => toWorkspacePath(cwd, entry.path) === path)
     : undefined
 
   const patch = file?.diff ? toGitPatch(path, file.diff) : null

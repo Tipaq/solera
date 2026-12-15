@@ -22,9 +22,9 @@ repeats it on its own line.
 ## Environments
 
 Above the three lists, **Environments** shows the execution environments of sessions
-(ADR 0001): each project's dev container, and the sandbox of every confined session
-or terminal (one each). The confined container (#145) will join as a third kind;
-the DTO (`ServiceEnvironmentDto`) already carries a `kind` and an `engine`.
+(ADR 0001): each project's dev container, and the sandbox of every confined session,
+with the commands its agent launched in it. A terminal never has a sandbox of its own
+(D11). The DTO (`ServiceEnvironmentDto`) carries a `kind` and an `engine`.
 
 For each: type, project, the sessions and terminals running in it, state (starting,
 running, stopped, failed with its cause), CPU, memory, disk and listening ports.
@@ -61,7 +61,45 @@ Stopping a sandbox stops its session or terminal. In a cluster, the pod of a pro
 whose docker-compose services wrote to their named volumes (`service-data/<project>`
 in Solera's data) also offers `reset-data`: the pod is removed, those volumes are
 erased once it is gone (refused if it is still there), and the pod is recreated.
-Docker volumes are never touched. The page asks for confirmation when someone uses
+Docker volumes are never touched.
+
+In a cluster, a project's pod runs the lifecycle commands of its `devcontainer.json`
+the way `@devcontainers/cli` does (a string through `/bin/sh -c`, an array without a
+shell, an object's named commands in parallel), as startup steps of the session
+(#742). `onCreateCommand`, `updateContentCommand` and `postCreateCommand` run in each
+worktree when a session (or a terminal) is prepared there, and only again when their
+inputs change: the `devcontainer.json`, the image digest, a lockfile at the worktree's
+root (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`…), or the folder
+itself (a worktree removed and recreated at the same path). A failing one refuses the
+session and runs again for the next one. `postStartCommand` runs once per pod
+container, in the project folder, after the creation commands of the first session
+that follows the pod's start; a failing one shows as a warning step and leaves the pod
+usable. The `devcontainer.json` is read when the pod starts: a change reaches the
+fingerprints at the next pod (after *Rebuild*, or an idle stop). `waitFor` and
+`postAttachCommand` are ignored. Package managers' download caches
+(npm, yarn, bun, pip, uv, Go) live in `service-data/<project>/.devcontainer-cache`,
+mounted in the pod, so they outlive it; pnpm's store already sits at the root of the
+project's mount. *Rebuild* (restart) erases that cache and the fingerprints, so every
+command runs again; `reset-data` erases it with the services' volumes.
+
+In a cluster, a project's pod (and the shared pod of sessions outside a project) stops
+by itself after `environments.idleMinutes` (chart, 30 by default, 0 turns it off)
+with no live session, no terminal, no start in progress and nobody connected from
+outside the pod to a port its tailnet preview publishes (#741). While nothing uses it,
+its row says when it will stop (`idleStopsAt`, « S'arrête dans 20 min »). Once
+stopped, it keeps a row saying so (`idleStoppedAt`, « Arrêté faute d'usage, il y a
+5 min ») with a *Start* button; the next session recreates it anyway, and its
+services' named volumes survive. The countdown lives in the server's memory: after a
+restart, a pod it finds again gets a full delay, and its preview is followed from the
+first reading.
+
+Outside a cluster, a project's Docker dev container stops the same way, with its
+docker-compose services (`docker stop`), after `[devcontainers] idle_minutes` in
+`config.toml` (30 by default, 0 turns it off) with no live session, no terminal, no
+start in progress, no connection open on its forwarded ports and no VS Code attached
+(#744). Its row says when it will stop and that it stopped; *Start* restarts it, and
+the next session's `devcontainer up` does too, its volumes untouched. A container on
+the host's network has no forwarded port: its preview is not seen. The page asks for confirmation when someone uses
 the environment (Solera sessions and terminals, VS Code if attached), and always
 before a rebuild or a data reset.
 

@@ -1,13 +1,13 @@
 import { useState } from 'react'
-import { HOST_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { environmentKey, MACHINE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { AutonomousConfinementSelect, EnvironmentPill, EnvironmentSelect } from './Environment'
 
 const ALL: ExecutionEnvironment[] = [
-  HOST_ENVIRONMENT,
-  { where: 'host', confined: true },
-  { where: 'devcontainer', confined: false },
-  { where: 'devcontainer', confined: true },
+  MACHINE_ENVIRONMENT,
+  { toolchain: 'machine', profile: 'workspace' },
+  { toolchain: 'devcontainer', profile: 'open' },
+  { toolchain: 'devcontainer', profile: 'workspace' },
 ]
 
 const meta = {
@@ -21,7 +21,7 @@ const meta = {
       },
     },
   },
-  args: { environment: HOST_ENVIRONMENT },
+  args: { environment: MACHINE_ENVIRONMENT },
 } satisfies Meta<typeof EnvironmentPill>
 
 export default meta
@@ -34,7 +34,7 @@ export const LesQuatre: Story = {
   render: () => (
     <div className="flex flex-wrap gap-2">
       {ALL.map((environment) => (
-        <EnvironmentPill key={`${environment.where}-${environment.confined}`} environment={environment} />
+        <EnvironmentPill key={environmentKey(environment)} environment={environment} />
       ))}
     </div>
   ),
@@ -52,7 +52,7 @@ function Choice({ choices }: { choices: ExecutionEnvironment[] }) {
 /** Aujourd'hui : l'hôte seul, désactivé. */
 export const SelecteurHoteSeul: Story = {
   name: 'Sélecteur, hôte seul',
-  render: () => <Choice choices={[HOST_ENVIRONMENT]} />,
+  render: () => <Choice choices={[MACHINE_ENVIRONMENT]} />,
 }
 
 /** Demain, quand le dev container et le confinement seront lancés. */
@@ -65,28 +65,23 @@ export const SelecteurComplet: Story = {
 export const VersServices: Story = {
   name: 'Pastille, vers Services',
   args: {
-    environment: { where: 'devcontainer', confined: false },
+    environment: { toolchain: 'devcontainer', profile: 'open' },
     to: '/services?environment=devcontainer%3Aprojet&session=conversation',
   },
 }
 
-function Autonomous({ inherited }: { inherited?: boolean }) {
-  const [value, setValue] = useState<boolean | null>(inherited === undefined ? false : null)
+function Autonomous() {
+  const [value, setValue] = useState<boolean | null>(null)
   return (
     <div className="w-80">
-      <AutonomousConfinementSelect value={value} inherited={inherited} onChange={setValue} />
+      <AutonomousConfinementSelect value={value} onChange={setValue} />
     </div>
   )
 }
 
-/** Dans les réglages du projet : l'environnement du projet, ou confinées (#146). */
-export const SessionsAutonomesProjet: Story = {
-  name: 'Sessions autonomes, réglage du projet',
+/** Une tâche planifiée : confinée, sauf choix contraire (D15). */
+export const SessionsAutonomesTache: Story = {
+  name: 'Sessions autonomes, tâche',
   render: () => <Autonomous />,
 }
 
-/** Au lancement d'une tâche ou d'un jalon : le réglage du projet en plus, choisi d'office. */
-export const SessionsAutonomesLancement: Story = {
-  name: 'Sessions autonomes, au lancement',
-  render: () => <Autonomous inherited />,
-}

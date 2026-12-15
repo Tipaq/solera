@@ -167,7 +167,7 @@ Solera comes in two editions, built from the same server and interface:
 | Package | Download |
 |---|---|
 | macOS, Apple Silicon | [Solera-mac-arm64.dmg](https://github.com/Tipaq/solera/releases/latest/download/Solera-mac-arm64.dmg) |
-| Windows | [Solera-win-x64.exe](https://github.com/Tipaq/solera/releases/latest/download/Solera-win-x64.exe) |
+| Windows (with WSL 2) | [Solera-win-x64.exe](https://github.com/Tipaq/solera/releases/latest/download/Solera-win-x64.exe) |
 | Debian, Ubuntu | [x64 `.deb`](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-amd64.deb) · [arm64 `.deb`](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-arm64.deb) |
 | Other Linux | [x64 AppImage](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-x86_64.AppImage) · [arm64 AppImage](https://github.com/Tipaq/solera/releases/latest/download/Solera-linux-arm64.AppImage) |
 
@@ -339,7 +339,10 @@ images on `ghcr.io/tipaq/solera` (`X.Y.Z`, and `X.Y.Z-workstation` with build to
 `.exe` installer for Windows, `.deb` and AppImage for Linux x64 and arm64), and a
 GitHub release with generated notes. The app
 shows the installed version, checks for newer releases, and on installer-based
-setups can update itself from the UI. The desktop app updates itself from the same
+setups can update itself from the UI: if the new version does not answer on
+`/api/health` shortly after the restart, it switches back to the previous one and
+says so. A version that brings database migrations gets a backup of the database
+first, restored if it has to switch back. The desktop app updates itself from the same
 releases, through the `latest*.yml` files published next to its packages.
 
 ## Repository layout

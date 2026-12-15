@@ -1,17 +1,64 @@
-import { execFile, spawn as spawnProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, rm } from 'node:fs/promises'
+import { execFile, spawn as spawnProcess, type ChildProcess, type ChildProcessWithoutNullStreams, type StdioOptions } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { connect, createServer, type Server } from 'node:net'
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, posix } from 'node:path'
-import { spawn as spawnPty, type IPty } from 'node-pty'
-import { HOST_CONFINED_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
+import { basename, dirname, join } from 'node:path'
+import { MACHINE_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment } from '@solera/protocol'
 import { resolveBinary } from '../../agents/cli-binary.js'
-import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
-import type { Backend, Launch, PrivateDirs } from './backend.js'
+import type { ConfinedRunnerHosts } from '../../runner-hosts/confined.js'
+import { runnerHostEntry, spawnDetached, type RunnerHostBoot } from '../../runner-hosts/launcher.js'
+import { deferredProcess, type Process, type PtyProcess } from '../process.js'
+import { EnvironmentUnavailableError, type EnvironmentProvider, type ExecRequest, type ExecResult, type PtyRequest, type SharedAttachment, type SpawnRequest } from '../provider.js'
+import type { Backend, Launch, PrivateDirs, SealedLaunch } from './backend.js'
+import { MaskedCredentials } from './egress/masking.js'
 import { confinedEnv, confinementPlan, type ConfinementPlan, type ConfinementScope } from './plan.js'
-import { executableRoot, isWithin, realPathOf } from './paths.js'
+import { executableRoot, realPathOf } from './paths.js'
+import { releasePlaceholders } from './placeholders.js'
+import { endpointOf, sealedPolicy, type SealedPolicyInput } from './sealed/policy.js'
+import { clientEnv, startSealedProxy, writeTrustFiles, type SealedCa, type SealedProxy } from './sealed/proxy.js'
 
 const PRIVATE_PREFIX = 'solera-confined-'
+
+/**
+ * Les dossiers privés d'une session dont l'hôte de runner est dédié (#732) : nommés par
+ * la clé de l'hôte, pour qu'un serveur redémarré retrouve ceux que l'hôte vivant utilise,
+ * et hors du balayage des dossiers d'un serveur mort.
+ */
+const HOSTED_PREFIX = 'solera-confined-runner-'
+
+/** Les variables dont `systemd-run --user` a besoin pour joindre le gestionnaire, retirées avant srt. */
+const USER_MANAGER_VARIABLES = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const
+
+/** Ce qu'il faut à une session pour que son runner tourne dans un hôte à elle (#732). */
+export interface ConfinedHosting {
+  conversationId: string
+  hosts: ConfinedRunnerHosts
+  /** La clé de l'hôte qu'une reprise retrouve après un redémarrage ; absente pour un runner neuf. */
+  key?: string
+  /** Le point d'entrée de l'hôte, `runnerHostEntry()` par défaut ; un test le remplace. */
+  entry?: string
+}
+
+/** Le port de la boucle locale du bac à sable où écoute le relais d'une session `sealed`. */
+const SEALED_RELAY_PORT = 3128
+
+/** Ce qu'il faut à une session `sealed` sur l'hôte (#412) : sa politique, la CA de l'instance, socat. */
+export interface SealedNetwork {
+  /** Ce que la session joint, sans la passerelle de jetons, que `seal` ajoute. */
+  policy: SealedPolicyInput
+  ca: SealedCa
+  socat: string
+}
+
+/**
+ * Où en est le réseau d'une session `sealed` : ouvert pendant la préparation, puis par le
+ * proxy de la session, démarré au `seal`.
+ */
+type SealedState =
+  | { phase: 'preparing' }
+  | { phase: 'sealed'; proxy: SealedProxy; relay: Server; launch: SealedLaunch; env: Record<string, string> }
+  | { phase: 'closed' }
 
 /** Un processus lancé dans le bac à sable, et de quoi le tuer avec tout ce qu'il a lancé. */
 interface Tracked {
@@ -22,80 +69,232 @@ interface Tracked {
 /**
  * L'hôte, confiné (ADR 0001, #144) : la chaîne d'outils de l'hôte en lecture seule,
  * l'écriture limitée aux dossiers de travail, un home et un tmp privés, aucun
- * identifiant de l'hôte, le réseau ouvert.
+ * identifiant de l'hôte, le réseau ouvert. Chaque lancement passe par srt (#415), avec
+ * la configuration que `Backend.wrap` tire de la portée.
  *
- * Une instance par propriétaire : le runner d'une session, un terminal. Chaque lancement
- * est un bac à sable neuf, qui partage le home et le tmp privés des autres lancements de
+ * Une instance par session : son runner, et les commandes que son agent lance (D11).
+ * Jamais de pseudo-terminal : un bac à sable n'en a pas besoin. Chaque lancement est un
+ * bac à sable neuf, qui partage le home et le tmp privés des autres lancements de
  * la même instance. `close` tue tout ce qu'elle a lancé et efface ses dossiers privés :
  * c'est la fin de la session.
  */
 export class ConfinedEnvironment implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = HOST_CONFINED_ENVIRONMENT
+  readonly environment: ExecutionEnvironment
+  /**
+   * La clé de l'hôte de runner dédié de la session (#732), lancé sous srt avec la même
+   * configuration de fichiers que ses autres lancements. Absent : le runner tourne dans
+   * le serveur, et ses CLI passent par `spawn`.
+   */
+  readonly runnerHost?: string
+  /** Les CLI que la session a cherchés : son hôte de runner doit pouvoir les lancer. */
+  private readonly binaries = new Set<string>()
+  /** srt a composé la commande de l'hôte : relâché à la fermeture, l'hôte n'étant pas suivi ici. */
+  private hostWrapped = false
   private dirs: PrivateDirs | null = null
+  /** Le réseau d'une session `sealed`, une fois ouvert ; null pour `workspace`. */
+  private sealedState: SealedState | null = null
+  /** Pourquoi le proxy d'une session `sealed` s'est arrêté sans qu'on le ferme. */
+  private broken: string | null = null
+  readonly open?: (onLog?: (line: string) => void) => Promise<void>
+  readonly seal?: (credentials?: Record<string, string>) => Promise<void>
   private readonly plans = new Map<string, ConfinementPlan>()
   private readonly live = new Set<Tracked>()
   private closed = false
+  private readonly masked: MaskedCredentials
 
   constructor(
     private readonly backend: Backend,
     private readonly scope: ConfinementScope,
     private readonly host: { env: NodeJS.ProcessEnv; home: string } = { env: process.env, home: homedir() },
-  ) {}
-
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams {
-    const wrapped = this.wrap(request, false)
-    const child = spawnProcess(wrapped.command, wrapped.args, {
-      cwd: request.cwd,
-      env: wrapped.env,
-      signal: request.signal,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: wrapped.detached,
-    })
-    this.track(child.pid, wrapped.detached, () => child.kill('SIGKILL'), (done) => child.once('exit', done))
-    return child
-  }
-
-  spawnPty(request: PtyRequest): IPty {
-    const wrapped = this.wrap(request, true)
-    const pty = spawnPty(wrapped.command, wrapped.args, {
-      name: request.name,
-      cols: request.cols,
-      rows: request.rows,
-      cwd: request.cwd,
-      env: wrapped.env,
-    })
-    // Un pseudo-terminal est chef de son groupe : seatbelt tue le groupe, bwrap n'a qu'à
-    // tuer son processus extérieur.
-    this.track(pty.pid, this.backend.name === 'seatbelt', () => pty.kill('SIGKILL'), (done) => pty.onExit(done))
-    const signal = request.signal
-    if (signal) {
-      const kill = () => pty.kill()
-      signal.addEventListener('abort', kill, { once: true })
-      pty.onExit(() => signal.removeEventListener('abort', kill))
+    /** Absent : le réseau de l'hôte, partagé (`workspace`). */
+    private readonly sealed: SealedNetwork | null = null,
+    /** Absent : le runner tourne dans le serveur. */
+    private readonly hosting: ConfinedHosting | null = null,
+  ) {
+    this.masked = new MaskedCredentials(scope.masked ?? [])
+    if (hosting) this.runnerHost = hosting.hosts.attach(hosting.conversationId, this, hosting.key)
+    this.environment = sealed ? { toolchain: 'machine', profile: 'sealed' } : MACHINE_WORKSPACE_ENVIRONMENT
+    if (sealed) {
+      this.open = async () => {
+        this.sealedState ??= { phase: 'preparing' }
+      }
+      this.seal = (credentials) => this.startSealed(sealed, credentials ?? {})
     }
-    return pty
   }
 
-  exec(request: ExecRequest): Promise<ExecResult> {
-    const wrapped = this.wrap(request, false)
-    return new Promise((resolve, reject) => {
-      const child = execFile(
-        wrapped.command,
-        wrapped.args,
-        { cwd: request.cwd, env: wrapped.env, signal: request.signal, timeout: request.timeoutMs, killSignal: 'SIGKILL' },
-        (err, stdout, stderr) => {
-          const code = err ? (err as { code?: unknown }).code : 0
-          if (err && typeof code !== 'number') return reject(err)
-          resolve({ stdout: String(stdout), stderr: String(stderr), code: typeof code === 'number' ? code : 0 })
-        },
-      )
-      this.track(child.pid, false, () => child.kill('SIGKILL'), (done) => child.once('exit', done))
+  /**
+   * Ferme le réseau : démarre le proxy de la session et son relais, un socket Unix dans
+   * le dossier privé, lisible du bac à sable mais pas inscriptible, que chaque connexion
+   * relie au port du proxy sur la boucle locale de l'hôte. Les fichiers de confiance
+   * vivent à côté. Les passerelles de jetons (D12) démarrent d'abord, depuis
+   * `credentials` (le compte de la session) : la liste du proxy, figée, doit tenir leur port.
+   */
+  private async startSealed(sealed: SealedNetwork, credentials: Record<string, string>): Promise<void> {
+    if (this.sealedState?.phase !== 'preparing') throw new Error('This sealed environment has not been opened.')
+    const gateways = { ...credentials }
+    await this.masked.apply(gateways)
+    const local = (this.scope.masked ?? []).flatMap((entry) => (gateways[entry.baseUrlVariable] ? [endpointOf(gateways[entry.baseUrlVariable]!)] : []))
+    const policy = sealedPolicy({ ...sealed.policy, local: [...(sealed.policy.local ?? []), ...local] })
+    const dir = join(this.privateDirs().root, 'egress')
+    mkdirSync(dir, { recursive: true, mode: 0o755 })
+    const trust = writeTrustFiles(dir, sealed.ca)
+    const proxy = await startSealedProxy({ policy, listen: { host: '127.0.0.1' }, ca: sealed.ca })
+    const socket = join(dir, 'proxy.sock')
+    const relay = createServer((client) => {
+      const upstream = connect(proxy.port, proxy.host)
+      client.pipe(upstream).pipe(client)
+      const end = () => {
+        client.destroy()
+        upstream.destroy()
+      }
+      client.once('error', end)
+      upstream.once('error', end)
+      client.once('close', end)
+      upstream.once('close', end)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        relay.once('error', reject)
+        relay.listen(socket, () => {
+          relay.off('error', reject)
+          resolve()
+        })
+      })
+    } catch (err) {
+      await proxy.close()
+      throw err
+    }
+    if (this.closed) {
+      relay.close()
+      await proxy.close()
+      throw new Error('This confined environment is closed.')
+    }
+    const proxyUrl = `http://127.0.0.1:${String(SEALED_RELAY_PORT)}`
+    this.sealedState = {
+      phase: 'sealed',
+      proxy,
+      relay,
+      launch: { socket, dir, socat: sealed.socat, port: SEALED_RELAY_PORT },
+      env: clientEnv(proxyUrl, trust),
+    }
+    // Un proxy qui s'arrête seul laisserait la session sans réseau, en silence : tout ce
+    // qu'elle a lancé meurt, et plus rien ne démarre.
+    void proxy.closed.then((why) => {
+      if (this.closed) return
+      this.broken = `the proxy of this sealed session stopped (${why})`
+      for (const tracked of this.live) tracked.kill()
     })
   }
 
-  /** La chaîne d'outils est celle de l'hôte : le CLI s'y cherche de la même façon. */
+  spawn(request: SpawnRequest): Process {
+    let group = false
+    return deferredProcess(
+      this.wrap(request).then((wrapped) => {
+        group = wrapped.detached
+        const child = this.start(wrapped, request, ['pipe', 'pipe', 'pipe'])
+        return child as ChildProcessWithoutNullStreams
+      }),
+      (child, signal) => {
+        if (group && child.pid !== undefined) killQuietly(-child.pid, signal)
+        child.kill(signal)
+      },
+    )
+  }
+
+  /** Les terminaux ne sont jamais confinés (D11), et une commande d'agent passe par `spawn`. */
+  spawnPty(_request: PtyRequest): PtyProcess {
+    throw new Error('A confined environment never runs a pseudo-terminal.')
+  }
+
+  async exec(request: ExecRequest): Promise<ExecResult> {
+    const wrapped = await this.wrap(request)
+    return new Promise((resolve, reject) => {
+      // `spawn` plutôt qu'`execFile`, qui ne sait pas détacher : sous seatbelt, la
+      // fermeture tue le groupe entier.
+      const child = this.start(wrapped, request, ['ignore', 'pipe', 'pipe'])
+      const stop = () => {
+        if (wrapped.detached && child.pid !== undefined) killQuietly(-child.pid)
+        child.kill('SIGKILL')
+      }
+      // Le plafond d'`execFile` : une commande bavarde ne remplit pas la mémoire du serveur.
+      let overflow: Error | null = null
+      const collect = (stream: NodeJS.ReadableStream, chunks: Buffer[]) => {
+        let size = 0
+        stream.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > EXEC_MAX_BUFFER) {
+            overflow ??= new Error(`${request.command}: output exceeded ${String(EXEC_MAX_BUFFER)} bytes.`)
+            stop()
+            return
+          }
+          chunks.push(chunk)
+        })
+      }
+      const stdout: Buffer[] = []
+      const stderr: Buffer[] = []
+      collect(child.stdout!, stdout)
+      collect(child.stderr!, stderr)
+      const timer = setTimeout(stop, request.timeoutMs)
+      child.once('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+      child.once('close', (code, signal) => {
+        clearTimeout(timer)
+        if (overflow) return reject(overflow)
+        if (code === null) return reject(new Error(`${request.command} was killed (${signal ?? 'unknown signal'}).`))
+        resolve({ stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString(), code })
+      })
+    })
+  }
+
+  /**
+   * La chaîne d'outils est celle de l'hôte : le CLI s'y cherche de la même façon. Avec un
+   * hôte de runner, par son chemin réel, que son bac à sable rend lisible : un lien comme
+   * `agents/bin/claude` vit dans un dossier qu'il ne montre pas.
+   */
   resolveBinary(binary: string, managedDir: string): string | null {
-    return resolveBinary(binary, managedDir)
+    const found = resolveBinary(binary, managedDir)
+    if (!found || !this.runnerHost) return found
+    const real = (found.startsWith('/') && realPathOf(found)) || found
+    this.binaries.add(real)
+    return real
+  }
+
+  /**
+   * Lance l'hôte de runner de la session (#732) dans un bac à sable fait comme ses autres
+   * lancements : la portée de la session, son home et son tmp privés, l'environnement
+   * nettoyé, et lisibles en plus le Node du serveur, le bundle de l'hôte et les CLI que la
+   * session a cherchés. Le réseau est celui de l'hôte (`workspace`) : il joint le serveur
+   * sur sa boucle locale.
+   *
+   * Détaché comme l'hôte de la machine, et pour la même raison : il survit au serveur.
+   * Un shell garde srt pour enfant au lieu de s'effacer devant lui : bwrap meurt avec son
+   * parent, qui ne doit pas être le serveur. Son spool est dans le tmp privé : l'agent
+   * peut l'y lire, mais l'hôte n'est pas de confiance (ADR 0006).
+   */
+  async launchRunnerHost(key: string, boot: RunnerHostBoot, logDir: string): Promise<number | undefined> {
+    const dirs = this.privateDirs()
+    const entry = this.hosting?.entry ?? runnerHostEntry()
+    const wrapped = await this.wrap({ command: process.execPath, args: [entry], cwd: dirs.home }, [...this.binaries])
+    this.hostWrapped = true
+    // `systemd-run --user` joint le gestionnaire par ces variables, que le bac à sable
+    // ne doit pas voir : le shell les retire avant srt.
+    const manager = Object.fromEntries(USER_MANAGER_VARIABLES.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])))
+    // `exit` en dernier : sans lui, le shell pourrait s'effacer devant srt (`exec`).
+    const script = `unset ${USER_MANAGER_VARIABLES.join(' ')}\n${wrapped.line}\nexit $?`
+    return spawnDetached(
+      logDir,
+      key,
+      {
+        ...boot,
+        spoolDir: join(dirs.tmp, '.solera-runner-host'),
+        environment: this.environment,
+        // Les `node_modules` du serveur ne sont pas lisibles : le module du bundle, sous Linux.
+        ...(process.platform === 'linux' ? { bundledPty: true } : {}),
+      },
+      { command: '/bin/sh', args: ['-c', script], env: { ...wrapped.env, ...manager }, cwd: dirs.home },
+    )
   }
 
   /** Les dossiers de travail sont montés à leur propre chemin. */
@@ -111,14 +310,13 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return url
   }
 
+  /** Le bac à sable voit l'hôte à ses propres chemins, home et tmp privés compris. */
   async copyIn(hostPath: string, insidePath: string): Promise<void> {
-    const target = this.hostPathOf(insidePath)
-    if (hostPath !== target) await cp(hostPath, target, { recursive: true })
+    if (hostPath !== insidePath) await cp(hostPath, insidePath, { recursive: true })
   }
 
   async copyOut(insidePath: string, hostPath: string): Promise<void> {
-    const source = this.hostPathOf(insidePath)
-    if (source !== hostPath) await cp(source, hostPath, { recursive: true })
+    if (insidePath !== hostPath) await cp(insidePath, hostPath, { recursive: true })
   }
 
   /**
@@ -132,30 +330,39 @@ export class ConfinedEnvironment implements EnvironmentProvider {
   ): Promise<T[]> {
     return Promise.all(
       attachments.map(async (attachment) => {
-        if (attachment.inlineImage) return attachment
-        const inside = posix.join(
-          this.backend.tmp(this.privateDirs()),
-          'solera-attachments',
-          attachment.id,
-          basename(attachment.filename) || 'file',
-        )
-        const target = this.hostPathOf(inside)
+        // Une image en ligne est lue par le runner : dans le serveur, à son chemin ; dans
+        // l'hôte de la session, sous srt, seulement par une copie dans le tmp privé.
+        if (attachment.inlineImage && !this.runnerHost) return attachment
+        const target = join(this.privateDirs().tmp, 'solera-attachments', attachment.id, basename(attachment.filename) || 'file')
         await mkdir(dirname(target), { recursive: true })
         await copyFile(attachment.path, target)
-        return { ...attachment, path: inside }
+        return { ...attachment, path: target }
       }),
     )
   }
 
   async close(): Promise<void> {
+    if (this.closed) return
     this.closed = true
+    // L'hôte d'abord : il arrête son runner et tout ce que son agent a lancé.
+    const owned = this.runnerHost && this.hosting ? await this.hosting.hosts.detach(this.runnerHost, this) : true
+    if (this.hostWrapped) this.backend.done()
+    // L'arbre d'abord, tant que les liens de parenté tiennent : un processus sorti de son
+    // groupe par `setsid` (seatbelt) en descend encore. Puis les groupes et les lanceurs.
+    const roots = [...this.live].map((tracked) => tracked.pid)
+    for (const pid of await descendantsOf(roots)) killQuietly(pid)
     for (const tracked of this.live) tracked.kill()
     this.live.clear()
-    if (this.dirs) await rm(this.dirs.root, { recursive: true, force: true })
-    this.dirs = null
-    for (const plan of this.plans.values()) {
-      for (const placeholder of plan.placeholders) await removeEmptyFile(placeholder)
+    const state = this.sealedState
+    this.sealedState = { phase: 'closed' }
+    if (state?.phase === 'sealed') {
+      state.relay.close()
+      await state.proxy.close()
     }
+    await this.masked.close()
+    if (this.dirs && owned) await rm(this.dirs.root, { recursive: true, force: true })
+    this.dirs = null
+    for (const plan of this.plans.values()) await releasePlaceholders(plan.placeholders)
   }
 
   /** Le moteur du bac à sable, pour Services. */
@@ -168,7 +375,8 @@ export class ConfinedEnvironment implements EnvironmentProvider {
    * y somme la consommation de tout ce qui en descend.
    */
   pids(): number[] {
-    return [...this.live].map((tracked) => tracked.pid)
+    const host = this.runnerHost && this.hosting ? this.hosting.hosts.pid(this.runnerHost) : null
+    return [...[...this.live].map((tracked) => tracked.pid), ...(host === null ? [] : [host])]
   }
 
   /** Le home et le tmp privés sur l'hôte, ce qu'il écrit hors de ses dossiers de travail. */
@@ -192,63 +400,111 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return plan
   }
 
-  private wrap(request: SpawnRequest, pty: boolean) {
+  /** `executables` : d'autres exécutables que le lancement doit pouvoir lancer à son tour. */
+  private async wrap(request: SpawnRequest, executables: readonly string[] = []) {
     if (this.closed) throw new Error('This confined environment is closed.')
+    if (this.broken) throw new Error(`This confined environment cannot launch anything: ${this.broken}.`)
+    if (this.sealed && !this.sealedState) throw new Error('This sealed environment has not been opened.')
+    const state = this.sealedState?.phase === 'sealed' ? this.sealedState : null
+    if (this.sealedState?.phase === 'closed') throw new Error('This confined environment is closed.')
     const dirs = this.privateDirs()
     const requestedPath = request.env?.PATH ?? this.host.env.PATH ?? ''
     const plan = this.planFor(requestedPath)
     const env = confinedEnv(request.env, this.host.env, {
       ...plan.env,
       PATH: plan.toolchain.pathEntries.length > 0 ? plan.toolchain.pathEntries.join(':') : '/usr/local/bin:/usr/bin:/bin',
-      HOME: this.backend.home(dirs),
-      TMPDIR: this.backend.tmp(dirs),
+      HOME: dirs.home,
+      TMPDIR: dirs.tmp,
+      // Après la préparation : tout passe par le proxy de la session, plus par celui de l'hôte.
+      ...state?.env,
     })
+    // Un jeton changé depuis le scellement (un autre compte) aurait sa passerelle sur un
+    // port que la liste figée du proxy ne tient pas, et fermerait celle du premier : le
+    // lancement est refusé avant d'y toucher (#746).
+    const changed = state ? this.masked.changed(env) : null
+    if (changed) {
+      throw new EnvironmentUnavailableError(
+        this.environment,
+        `The ${changed.variable} of this sealed session changed after it was sealed, and its proxy only reaches the gateway of the first one: start a new session.`,
+        { code: 'sealed_credential_changed' },
+      )
+    }
+    // Le jeton de compte devient une sentinelle, l'URL d'API celle de sa passerelle (D12).
+    let maskedArgs: string[]
+    try {
+      maskedArgs = await this.masked.apply(env)
+    } catch (err) {
+      const detail = (err as Error).message
+      throw new EnvironmentUnavailableError(this.environment, detail, { code: 'credential_masking_failed', params: { detail } })
+    }
     // Le CLI et son interpréteur peuvent vivre hors du `PATH` : dans les données de
     // Solera, ou dans le paquet que le SDK désigne en premier argument.
-    const extraReadable = [request.command, request.args[0] ?? '']
+    const extraReadable = [request.command, request.args[0] ?? '', ...executables]
       .map((path) => executableRoot(path, this.host.home))
       .filter((root): root is string => root !== null)
     // Par son chemin réel : un lien comme `agents/bin/claude` vit dans un dossier que le
     // bac à sable ne montre pas, seule sa cible y est.
     const command = (request.command.startsWith('/') && realPathOf(request.command)) || request.command
-    const launch: Launch = { command, args: request.args, cwd: request.cwd, env, pty }
-    return { ...this.backend.wrap(plan, dirs, launch, extraReadable), env }
+    const launch: Launch = { command, args: [...request.args, ...maskedArgs], cwd: request.cwd, env }
+    const wrapped = await this.backend.wrap(plan, dirs, launch, extraReadable, state?.launch)
+    // Fermé pendant que srt composait la commande : rien ne démarre plus.
+    if (this.closed) {
+      this.backend.done()
+      throw new Error('This confined environment is closed.')
+    }
+    return { ...wrapped, env }
   }
 
-  private track(
-    pid: number | undefined,
-    group: boolean,
-    killOne: () => void,
-    onExit: (done: () => void) => void,
-  ): void {
-    if (pid === undefined) return
+  /** Lance la commande composée et la suit ; srt est relâché même si le lancement lève. */
+  private start(
+    wrapped: { command: string; args: string[]; detached: boolean; env: Record<string, string> },
+    request: SpawnRequest,
+    stdio: StdioOptions,
+  ): ChildProcess {
+    let child: ChildProcess
+    try {
+      child = spawnProcess(wrapped.command, wrapped.args, {
+        cwd: request.cwd,
+        env: wrapped.env,
+        signal: request.signal,
+        stdio,
+        detached: wrapped.detached,
+      })
+    } catch (err) {
+      this.backend.done()
+      throw err
+    }
+    this.track(child, wrapped.detached)
+    return child
+  }
+
+  private track(child: ChildProcess, group: boolean): void {
+    const pid = child.pid
+    if (pid === undefined) {
+      this.backend.done()
+      return
+    }
     const tracked: Tracked = {
       pid,
       kill: () => {
-        if (group) {
-          try {
-            process.kill(-pid, 'SIGKILL')
-          } catch {
-            // Déjà mort.
-          }
-        }
-        try {
-          killOne()
-        } catch {
-          // Déjà mort.
-        }
+        if (group) killQuietly(-pid)
+        killQuietly(pid)
       },
     }
     this.live.add(tracked)
-    // Sous bwrap, la fin du processus extérieur emporte tout le bac à sable. Sous
-    // seatbelt, son groupe peut lui survivre : on le garde jusqu'à la fermeture.
-    if (!group) onExit(() => this.live.delete(tracked))
+    child.once('exit', () => {
+      this.backend.done()
+      // Sous bwrap, la fin du processus extérieur emporte tout le bac à sable. Sous
+      // seatbelt, son groupe peut lui survivre : on le garde jusqu'à la fermeture.
+      if (!group) this.live.delete(tracked)
+    })
   }
 
   private privateDirs(): PrivateDirs {
     if (this.dirs) return this.dirs
     sweepStalePrivateDirs()
-    // Le chemin réel : seatbelt compare des chemins réels (`/private/var/…` sous macOS).
+    if (this.runnerHost) return (this.dirs = this.hostedDirs(this.runnerHost))
+    // Le chemin réel : srt compare des chemins réels (`/private/var/…` sous macOS).
     const root = realpathSync(mkdtempSync(join(tmpdir(), `${PRIVATE_PREFIX}${process.pid}-`)))
     const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
     mkdirSync(dirs.home, { mode: 0o700 })
@@ -262,15 +518,32 @@ export class ConfinedEnvironment implements EnvironmentProvider {
     return dirs
   }
 
-  private hostPathOf(insidePath: string): string {
-    const dirs = this.privateDirs()
-    const path = posix.normalize(insidePath)
-    const home = this.backend.home(dirs)
-    const tmp = this.backend.tmp(dirs)
-    if (isWithin(path, home)) return join(dirs.home, posix.relative(home, path))
-    if (isWithin(path, tmp)) return join(dirs.tmp, posix.relative(tmp, path))
-    return path
+  /**
+   * Les dossiers privés d'une session à hôte dédié, à un chemin tiré de la clé de l'hôte :
+   * ceux qu'un hôte encore vivant utilise, après un redémarrage du serveur, sont repris
+   * tels quels. Le tmp est partagé : un chemin qui n'est pas un dossier à nous, privé, est
+   * refusé plutôt que suivi.
+   */
+  private hostedDirs(key: string): PrivateDirs {
+    const path = join(tmpdir(), `${HOSTED_PREFIX}${key.replace(/^confined:/u, '').replaceAll(/[^A-Za-z0-9-]/gu, '-')}`)
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    const stats = lstatSync(path)
+    if (!stats.isDirectory() || (process.getuid && stats.uid !== process.getuid()) || (stats.mode & 0o077) !== 0) {
+      throw new Error(`${path} is not a private directory of this user: refusing to use it.`)
+    }
+    const root = realpathSync(path)
+    const dirs = { root, home: join(root, 'home'), tmp: join(root, 'tmp') }
+    mkdirSync(dirs.home, { recursive: true, mode: 0o700 })
+    mkdirSync(dirs.tmp, { recursive: true, mode: 0o700 })
+    for (const link of this.scope.homeLinks) {
+      const at = join(dirs.home, link.path)
+      if (existsSync(at) || isLink(at)) continue
+      mkdirSync(dirname(at), { recursive: true })
+      symlinkSync(link.target, at)
+    }
+    return dirs
   }
+
 }
 
 let swept = false
@@ -299,6 +572,56 @@ function sweepStalePrivateDirs(): void {
   }
 }
 
+/** Un lien, même cassé. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+/** Ce qu'`exec` garde de chaque flux, comme le `maxBuffer` d'`execFile`. */
+const EXEC_MAX_BUFFER = 1024 * 1024
+
+function killQuietly(pid: number, signal: NodeJS.Signals = 'SIGKILL'): void {
+  try {
+    process.kill(pid, signal)
+  } catch {
+    // Déjà mort.
+  }
+}
+
+/**
+ * Tous les descendants vivants de `roots`, d'après la table des processus (`ps`, sous
+ * Linux comme sous macOS). Un processus orphelin, rattaché à `init` ou à `launchd`, n'en
+ * est plus un : c'est la limite S8 de seatbelt. Vide si `ps` manque.
+ */
+export async function descendantsOf(roots: readonly number[]): Promise<number[]> {
+  if (roots.length === 0) return []
+  const table = await new Promise<string>((resolve) => {
+    execFile('ps', ['-A', '-o', 'pid=,ppid='], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? '' : String(stdout)))
+  })
+  const children = new Map<number, number[]>()
+  for (const line of table.split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/u).map(Number)
+    if (!pid || ppid === undefined || Number.isNaN(ppid)) continue
+    children.set(ppid, [...(children.get(ppid) ?? []), pid])
+  }
+  const found: number[] = []
+  const queue = [...roots]
+  const seen = new Set(roots)
+  while (queue.length > 0) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      if (seen.has(child)) continue
+      seen.add(child)
+      found.push(child)
+      queue.push(child)
+    }
+  }
+  return found
+}
+
 /** Le processus vit-il ? Un processus d'un autre utilisateur compte. */
 export function alive(pid: number): boolean {
   try {
@@ -306,15 +629,5 @@ export function alive(pid: number): boolean {
     return true
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Retire un `.git` posé par le confinement, s'il est resté le fichier vide qu'on a posé. */
-export async function removeEmptyFile(path: string): Promise<void> {
-  try {
-    const stats = await lstat(path)
-    if (stats.isFile() && stats.size === 0) await rm(path)
-  } catch {
-    // Déjà parti.
   }
 }

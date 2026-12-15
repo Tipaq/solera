@@ -4,6 +4,7 @@ import {
   conversations,
   scheduledRuns,
   scheduledTasks,
+  users,
   type Db,
   type ScheduledRunRow,
   type ScheduledTaskRow,
@@ -13,6 +14,7 @@ import {
   nextScheduleRun,
   parseAgentConfig,
   scheduleCadenceSchema,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
   type AgentConfig,
   type AgentKind,
   type ScheduleCadence,
@@ -22,12 +24,37 @@ import {
   type ScheduledRunDto,
   type ScheduledTaskDto,
 } from '@solera/protocol'
-import { badRequest, conflict, notFound } from '../http/errors.js'
+import { badRequest, conflict, forbidden, notFound } from '../http/errors.js'
+import { requireVisibleProject } from '../projects/scope.js'
+import { grantsByTask } from './task-grants.js'
 
 /**
  * Lecture et écriture des tâches planifiées, partagées entre les routes de l'interface
  * et l'outil MCP `schedule_task` : deux copies auraient armé différemment la même tâche.
  */
+
+/**
+ * La tâche, si ce compte peut la modifier : son créateur ou le propriétaire du projet.
+ * Un tir s'ouvre au nom de son créateur, avec les permissions qu'il a choisies, et un
+ * autre compte n'a pas à les élargir à sa place, ni par un accord durable (#689).
+ */
+export function loadWritableTask(db: Db, taskId: string, userId: string): ScheduledTaskRow {
+  const task = db.select().from(scheduledTasks).where(eq(scheduledTasks.id, taskId)).get()
+  if (!task) throw notFound('schedule_not_found', 'Scheduled task not found.')
+  // Sans projet, il n'y a pas de propriétaire de projet pour partager l'écriture :
+  // reste le créateur de la tâche, et lui seul.
+  const owner = task.projectId === null ? null : requireVisibleProject(db, task.projectId, userId).ownerId
+  if (task.userId !== userId && owner !== userId) {
+    throw forbidden('schedule_write_forbidden', 'Only the task creator or the project owner can change it.')
+  }
+  // Relu à chaque geste : un créateur qui n'est plus administrateur ne touche plus au
+  // dossier de données par sa tâche.
+  if (task.scope === 'instance') {
+    const user = db.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId)).get()
+    if (!user?.isAdmin) throw forbidden('admin_only', 'Administrators only.')
+  }
+  return task
+}
 
 /** Tirs rendus avec une tâche : de quoi remplir son historique sans second appel. */
 const RUNS_PER_TASK = 20
@@ -67,6 +94,7 @@ export function runToDto(row: ScheduledRunRow): ScheduledRunDto {
 
 export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[] {
   if (rows.length === 0) return []
+  const grants = grantsByTask(db, rows.map((row) => row.id))
   // Une requête par tâche plutôt qu'une fenêtre sur toutes : elles se comptent sur les
   // doigts, et l'index (task_id, started_at) rend chacune immédiate.
   return rows.map((row) => {
@@ -106,6 +134,7 @@ export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[]
       overlapPolicy: row.overlapPolicy,
       confined: row.confined,
       maxDurationMinutes: row.maxDurationMinutes,
+      replyTimeoutMinutes: row.replyTimeoutMinutes,
       enabled: row.enabled,
       lastRunAt: row.lastRunAt,
       nextRunAt: row.nextRunAt,
@@ -123,6 +152,7 @@ export function tasksToDto(db: Db, rows: ScheduledTaskRow[]): ScheduledTaskDto[]
             proposedBy: row.checkProposedBy,
           }
         : null,
+      grants: grants.get(row.id) ?? [],
     }
   })
 }
@@ -140,9 +170,11 @@ export interface ScheduledTaskInput {
   /** Absent : à la racine du projet. */
   worktreeMode?: ScheduleWorktreeMode
   overlapPolicy: ScheduleOverlapPolicy
-  /** Tirs confinés ou non (#146) ; null ou absent : le réglage du projet. */
+  /** Tirs confinés ou non ; null ou absent : confinés, le défaut d'une tâche (D15). */
   confined?: boolean | null
   maxDurationMinutes: number
+  /** Absent : le défaut, 15 min (D15, #687). */
+  replyTimeoutMinutes?: number
   enabled: boolean
   /** Null : pas de vérification avant le tour. */
   checkScript?: string | null
@@ -223,6 +255,7 @@ export function createScheduledTask(
     overlapPolicy: input.overlapPolicy,
     confined: input.confined ?? null,
     maxDurationMinutes: input.maxDurationMinutes,
+    replyTimeoutMinutes: input.replyTimeoutMinutes ?? DEFAULT_REPLY_TIMEOUT_MINUTES,
     enabled: input.enabled,
     createdByConversationId: owner.conversationId ?? null,
     checkScript: input.checkScript ?? null,
@@ -277,6 +310,7 @@ export function updateScheduledTask(
     overlapPolicy: patch.overlapPolicy ?? current.overlapPolicy,
     confined,
     maxDurationMinutes: patch.maxDurationMinutes ?? current.maxDurationMinutes,
+    replyTimeoutMinutes: patch.replyTimeoutMinutes ?? current.replyTimeoutMinutes,
     enabled,
     nextRunAt: rearm ? armedAt(cadence, enabled, current.lastRunAt) : current.nextRunAt,
     checkTimeoutSeconds: patch.checkTimeoutSeconds ?? current.checkTimeoutSeconds,

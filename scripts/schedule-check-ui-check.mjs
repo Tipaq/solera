@@ -140,6 +140,10 @@ try {
   await card.waitFor()
   let task = await mine()
   assert.equal(task.check.approved, true)
+  // Une tâche est confinée par défaut (D15) ; ce banc regarde la vérification, pas le
+  // confinement, et le faux CLI tourne dans l'environnement du projet.
+  const unconfined = await context.request.patch(`${base}/api/schedules/${task.id}`, { data: { confined: false } })
+  assert.equal(unconfined.status(), 200, await unconfined.text())
   await openDetail()
   await detail.getByText('echo "Rien de neuf"; exit 10').waitFor()
   await closeDetail()

@@ -31,8 +31,10 @@ import {
   type CardColumn,
   type ConversationStatus,
   type CardRunDto,
+  isConfined,
 } from '@solera/protocol'
 import type { AgentRegistry } from '../src/agents/registry.js'
+import { ENGINES, type EngineId } from '../src/environments/engines.js'
 import type { Config } from '../src/config.js'
 import { conflict, HttpError, registerErrorHandler } from '../src/http/errors.js'
 import { registerCardRunRoutes } from '../src/http/routes/card-runs.js'
@@ -360,24 +362,24 @@ test('jalon : pause, reprise, arrêt', async (t) => {
   const [active] = cardRuns.activeRuns('project').map((entry) => cardRuns.read(entry))
   assert.equal(active?.cardNumber, 10, 'le bandeau nomme la parente')
   assert.equal(active?.cardTitle, 'Jalon vite')
-  cardRuns.update(run, 'owner', { state: 'paused' })
+  await cardRuns.update(run, 'owner', { state: 'paused' })
   assert.equal(cardRuns.activeRuns('project').length, 1, 'un jalon en pause reste lancé')
   setColumn(11, 'done')
   await cardRuns.sweep()
   assert.equal(sent.length, 1, 'rien ne part en pause')
   assert.equal(status()[12], 'queued')
 
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' })
   await cardRuns.sweep()
   assert.equal(sent.length, 2)
 
-  const stopped = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'stopped' })
+  const stopped = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'stopped' })
   assert.equal(stopped.state, 'stopped')
   assert.equal(cardRuns.activeRuns('project').length, 0, 'un jalon arrêté n’a plus de bandeau')
   setColumn(12, 'done')
   await cardRuns.sweep()
   assert.equal(sent.length, 2, 'un jalon arrêté ne lance plus rien')
-  assert.throws(() => cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' }), /ended/)
+  await assert.rejects(cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' }), /ended/)
 })
 
 test('jalon : une carte déjà au travail est suivie sans être relancée, et le jalon se termine', async (t) => {
@@ -445,14 +447,14 @@ test('jalon : la bascule à la main ↔ autonome en cours de route', async (t) =
   await cardRuns.sweep()
   assert.equal(sent.length, 0)
 
-  const auto = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'auto' })
+  const auto = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'auto' })
   assert.equal(auto.mode, 'auto')
   await cardRuns.sweep()
   assert.equal(sent.length, 1, 'passé en autonome, le tour reprend les lancements')
   assert.equal(status()[11], 'working')
   assert.ok(notes().some((note) => /^Pilotage passé en autonome/.test(note)))
 
-  const manual = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'manual' })
+  const manual = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'manual' })
   assert.equal(manual.mode, 'manual')
   setColumn(11, 'done')
   await cardRuns.sweep()
@@ -462,7 +464,7 @@ test('jalon : la bascule à la main ↔ autonome en cours de route', async (t) =
 
   // Le même mode ne laisse pas de note.
   const before = notes().length
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'manual' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'manual' })
   assert.equal(notes().length, before)
 })
 
@@ -470,32 +472,33 @@ test('jalon : le confinement se change en cours de route, revérifié, pour les 
   const { launch, cardRuns, parentId, environments, notes, sessionOf, setColumn } = await harness(t)
   await launch({ concurrency: 1 })
   await cardRuns.sweep()
-  assert.equal(sessionOf(11)!.environmentConfined, false)
+  assert.equal(sessionOf(11)!.profile, 'open')
 
   // Un confinement que ce serveur ne sait pas donner est refusé, et rien ne change.
   const available = environments.assertAvailable.bind(environments)
-  environments.assertAvailable = (_projectId, environment) => {
-    if (environment.confined) throw conflict('confinement_platform', 'No confinement here.')
+  environments.assertAvailable = async (_projectId, environment) => {
+    if (isConfined(environment)) throw conflict('confinement_platform', 'No confinement here.')
+    return engine('process')
   }
-  assert.throws(() => cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true }), refused('confinement_platform'))
+  await assert.rejects(cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true }), refused('confinement_platform'))
   assert.equal(cardRuns.latestRun(parentId)!.confined, null)
 
-  environments.assertAvailable = () => {}
-  const confined = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true })
+  environments.assertAvailable = async () => engine('bwrap')
+  const confined = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: true })
   assert.equal(confined.confined, true)
   assert.ok(notes().some((note) => /^Les prochaines sessions du pilotage seront confinées/.test(note)))
   setColumn(11, 'done')
   await cardRuns.sweep()
-  assert.equal(sessionOf(13)!.environmentConfined, true, 'la carte suivante part confinée')
+  assert.equal(sessionOf(13)!.profile, 'workspace', 'la carte suivante part confinée')
 
   // null rend le réglage du projet.
-  const reset = cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: null })
+  const reset = await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { confined: null })
   assert.equal(reset.confined, null)
   assert.ok(notes().some((note) => /paramètre du projet/.test(note)))
   environments.assertAvailable = available
 
   // Omis, le confinement ne bouge pas.
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { concurrency: 2 })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { concurrency: 2 })
   assert.equal(cardRuns.latestRun(parentId)!.confined, null)
 })
 
@@ -540,9 +543,10 @@ test('lancer une carte à la main dans un jalon autonome passe outre la concurre
 test('lancer une carte à la main : le confinement demandé vaut pour le pilotage créé', async (t) => {
   const { byHand, environments, cardRuns, parentId } = await harness(t)
   const seen: boolean[] = []
-  environments.assertAvailable = (_projectId, environment) => {
-    seen.push(environment.confined)
-    if (environment.confined) throw conflict('confinement_platform', 'No confinement here.')
+  environments.assertAvailable = async (_projectId, environment) => {
+    seen.push(isConfined(environment))
+    if (isConfined(environment)) throw conflict('confinement_platform', 'No confinement here.')
+    return engine('process')
   }
   await assert.rejects(byHand(11, { confined: true }), refused('confinement_platform'))
   assert.equal(cardRuns.latestRun(parentId), null, 'refusé, aucun pilotage n’est créé')
@@ -573,7 +577,7 @@ test('lancer une carte à la main : refusé si elle n’est pas prête', async (
 
   // Un pilotage arrêté n'empêche pas d'en ouvrir un nouveau, à la main.
   await launch({ mode: 'manual' })
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'stopped' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'stopped' })
   const fresh = await byHand(11)
   assert.equal(fresh.mode, 'manual')
   assert.equal(fresh.state, 'running')
@@ -599,7 +603,7 @@ test('routes : lancer une carte à la main, basculer le mode et le confinement',
   assert.equal(notReady.statusCode, 409)
   assert.equal(notReady.json<{ error: { code: string } }>().error.code, 'card_run_card_not_ready')
 
-  environments.assertAvailable = () => {}
+  environments.assertAvailable = async () => engine('bwrap')
   const patched = await app.inject({ method: 'PATCH', url: `/api/cards/${parentId}/run`, payload: { mode: 'auto', confined: false } })
   assert.equal(patched.statusCode, 200, patched.body)
   assert.equal(patched.json<CardRunDto>().mode, 'auto')
@@ -621,7 +625,7 @@ test('lancer une carte à la main : en pause aussi, au nom de qui lance, et un �
   const { db, registry, launch, cardRuns, parentId, ids, parent, project, sessionOf, status, byHand, notes } = await harness(t)
   db.insert(users).values({ id: 'other', username: 'other', displayName: 'Léa', passwordHash: '', createdAt: 1 }).run()
   await launch({ mode: 'manual' })
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'paused' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'paused' })
 
   // La pause arrête les lancements du serveur, pas le geste d'une personne.
   const run = await cardRuns.launchByHand(parent(), project(), 'other', ids.get(13)!, launchCardRunCardBodySchema.parse({}))
@@ -648,12 +652,17 @@ test('lancer une carte à la main : refusé hors d’un dépôt git', async (t) 
 test('jalon : passer en autonome pendant une pause ne lance rien avant la reprise', async (t) => {
   const { launch, cardRuns, parentId, sent, notes } = await harness(t)
   await launch({ mode: 'manual' })
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'paused' })
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'auto' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'paused' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { mode: 'auto' })
   await cardRuns.sweep()
   assert.equal(sent.length, 0)
   assert.ok(notes().some((note) => note === 'Pilotage passé en autonome : les lancements reprendront avec lui.'))
-  cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' })
+  await cardRuns.update(cardRuns.latestRun(parentId)!, 'owner', { state: 'running' })
   await cardRuns.sweep()
   assert.equal(sent.length, 3)
 })
+
+/** Un moteur du manifeste, pour un `assertAvailable` remplacé. */
+function engine(id: EngineId) {
+  return ENGINES.find((candidate) => candidate.id === id)!
+}

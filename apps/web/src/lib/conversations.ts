@@ -291,7 +291,8 @@ export function decidePermission(
   conversationId: string,
   requestId: string,
   decision: 'allowed' | 'denied',
-  scope: 'once' | 'session',
+  /** `task` : un tir de tâche planifiée, l'accord est gardé sur la tâche (#689). */
+  scope: 'once' | 'session' | 'task',
 ): Promise<unknown> {
   return api.post(`/api/conversations/${conversationId}/permissions/${requestId}`, {
     decision,

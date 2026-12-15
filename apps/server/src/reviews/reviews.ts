@@ -7,7 +7,6 @@ import {
   conversations,
   projects,
   writeTransaction,
-  type AgentRequestRow,
   type CardReviewRow,
   type ConversationRow,
   type Db,
@@ -499,10 +498,10 @@ export class Reviews {
         cardId: card.id,
         title: `Revue de la PR #${review.prNumber} (#${card.number})`,
         origin: null,
-        // Elle lit l'arbre de l'auteur comme il le voit, dans son environnement ; confinée,
-        // elle tourne sans demandes d'autorisation.
+        // Elle lit l'arbre de l'auteur comme il le voit, dans son environnement, en auto
+        // mode (D15).
         environment: environmentOf(author),
-        autonomous: { confined: null },
+        autonomous: { confined: null, launch: 'delegated' },
       })
     } catch (err) {
       if (err instanceof EnvironmentUnavailableError) {
@@ -537,25 +536,11 @@ export class Reviews {
   /** La décision du plafond, déposée au nom de la revue ; son id, ou null sans décisions. */
   private escalate(review: CardReviewRow, reviewer: ConversationRow, project: ProjectRow, summary: string): string | null {
     if (!this.decisions || !this.ctx.config.mcp.decisions) return null
-    const id = randomUUID()
-    const payload = {
+    return this.decisions.file(reviewer, project, {
       question: `PR #${review.prNumber} : ${review.maxRounds} tours de revue, et des corrections restent demandées. Que faire ?`,
       context: [`[PR #${review.prNumber}](${review.prUrl}), \`${review.branch}\` → \`${review.base}\`.`, '', '**Dernier verdict de la revue :**', '', summary].join('\n'),
       options: [ESCALATION_OPTIONS.accept, ESCALATION_OPTIONS.again, ESCALATION_OPTIONS.takeOver],
-    }
-    this.ctx.db
-      .insert(agentRequests)
-      .values({ id, projectId: project.id, conversationId: reviewer.id, kind: 'request_decision', payload: JSON.stringify(payload), createdAt: Date.now() })
-      .run()
-    const request = this.ctx.db.select().from(agentRequests).where(eq(agentRequests.id, id)).get() as AgentRequestRow
-    const deposit = this.decisions.request(request, reviewer, project, payload)
-    this.ctx.db
-      .update(agentRequests)
-      .set({ settledAt: Date.now(), result: deposit.text, isError: false })
-      .where(eq(agentRequests.id, id))
-      .run()
-    deposit.announce()
-    return id
+    })
   }
 
   /** L'option retenue au plafond, ou null tant que personne n'a tranché. */

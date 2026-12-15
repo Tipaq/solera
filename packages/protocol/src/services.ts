@@ -156,7 +156,7 @@ export interface ServiceEnvironmentTerminal {
  * consommation. On l'affiche sans le plafonner.
  */
 export interface ServiceEnvironmentDto {
-  /** `devcontainer:<projet>`, `sandbox:session:<conversation>`, `sandbox:terminal:<terminal>`. */
+  /** `devcontainer:<projet>`, `sandbox:session:<conversation>`. */
   id: string
   kind: ServiceEnvironmentKind
   engine: ServiceEnvironmentEngine
@@ -167,6 +167,8 @@ export interface ServiceEnvironmentDto {
   error: string | null
   projectId: string | null
   projectName: string | null
+  /** Le pod partagé des sessions hors projet dans un cluster (#731) : à personne, rangé à part. */
+  sharedPod: boolean
   sessions: ServiceEnvironmentSession[]
   terminals: ServiceEnvironmentTerminal[]
   /** VS Code y est attaché : son serveur tourne dans le conteneur. */
@@ -190,6 +192,13 @@ export interface ServiceEnvironmentDto {
   startedAt: number | null
   /** Les autres conteneurs de son docker-compose, comptés dans la consommation. */
   companions: string[]
+  /**
+   * Le pod d'un projet dont rien ne se sert (ni session, ni terminal, ni aperçu) : quand
+   * il s'arrêtera si cela dure (#741). Null s'il sert, ou sans arrêt automatique.
+   */
+  idleStopsAt: number | null
+  /** Le pod d'un projet arrêté faute d'usage, et quand (#741) ; la session suivante le recrée. */
+  idleStoppedAt: number | null
   canStop: boolean
   canRestart: boolean
   canRebuild: boolean
@@ -200,13 +209,14 @@ export interface ServiceEnvironmentDto {
 
 /**
  * L'id d'un environnement dans Services : le dev container d'un projet, le bac à sable
- * d'une session ou d'un terminal. La pastille d'une session s'en sert pour désigner sa ligne.
+ * d'une session (un terminal n'en a jamais, D11). La pastille d'une session s'en sert pour
+ * désigner sa ligne.
  */
 export function environmentServiceId(
-  target: { kind: 'devcontainer'; projectId: string } | { kind: 'sandbox'; conversationId: string } | { kind: 'sandbox'; terminalId: string },
+  target: { kind: 'devcontainer'; projectId: string } | { kind: 'sandbox'; conversationId: string },
 ): string {
   if (target.kind === 'devcontainer') return `devcontainer:${target.projectId}`
-  return 'conversationId' in target ? `sandbox:session:${target.conversationId}` : `sandbox:terminal:${target.terminalId}`
+  return `sandbox:session:${target.conversationId}`
 }
 
 /**

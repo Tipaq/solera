@@ -1,0 +1,123 @@
+{{- if .Values.environments.enabled }}
+{{- $ns := .Values.environments.namespace }}
+{{- if not (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
+{{- fail "environments.enabled : il faut Kubernetes 1.30 ou plus, pour les ValidatingAdmissionPolicy qui bornent les pods et les Services de Solera" }}
+{{- end }}
+# Ce que Pod Security et le RBAC ne savent pas dire, vérifié par l'API à l'admission,
+# pour les seules requêtes du compte de Solera, même si Solera est compromis.
+#
+# Le volume solera-data contient la base et ses sauvegardes, secret.key, vapid.json, les
+# comptes et les conversations de tous les projets : un pod ne le monte que par subPath,
+# sous un des dossiers permis (liste blanche : un fichier que Solera ajoute plus tard
+# reste fermé). Cette liste est celle de DATA_SUBPATH_ROOTS
+# (apps/server/src/environments/kubernetes/confined.ts), qu'un test compare.
+# Les pods n'ont ni jeton de compte de service ni autre compte que `default`.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "solera.clusterName" . }}-envs-pods
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: compte-de-solera
+      expression: "request.userInfo.username == {{ include "solera.serviceAccountUser" . | squote }}"
+  variables:
+    - name: dataVolumes
+      expression: >-
+        has(object.spec.volumes)
+          ? object.spec.volumes.filter(v, has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'solera-data').map(v, v.name)
+          : []
+    - name: containers
+      expression: "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
+  validations:
+    - expression: >-
+        variables.containers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m,
+          !(m.name in variables.dataVolumes) ||
+          (!has(m.subPathExpr) && has(m.subPath) &&
+           m.subPath.split('/')[0] in ['worktrees', 'agents', 'bin', 'gitconfig', 'attachments', 'skill-library', 'memory', 'container-agents', 'container-homes', 'threads', 'prototypes', 'service-data'])))
+      message: "solera-data se monte par subPath, sous un des dossiers que Solera monte"
+    - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "un pod de Solera porte automountServiceAccountToken: false"
+    - expression: "!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default'"
+      message: "un pod de Solera tourne sous le compte default"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "solera.clusterName" . }}-envs-pods
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "solera.clusterName" . }}-envs-pods
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+{{- if .Values.environments.previewTag }}
+---
+# Les Services de l'aperçu : un ClusterIP, ou un LoadBalancer de l'opérateur Tailscale.
+#   - pas d'externalIPs (CVE-2020-8554) : un Service qui revendique une IP externe
+#     détourne vers ses pods le trafic de tout le cluster vers elle ;
+#   - ni NodePort ni ExternalName ; un LoadBalancer porte
+#     allocateLoadBalancerNodePorts: false ;
+#   - des annotations tailscale.com/, seuls le nom de machine et `environments.previewTag` :
+#     ni tag plus privilégié, ni ProxyClass choisie.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "solera.clusterName" . }}-envs-services
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  matchConditions:
+    - name: compte-de-solera
+      expression: "request.userInfo.username == {{ include "solera.serviceAccountUser" . | squote }}"
+  validations:
+    - expression: "!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0"
+      message: "externalIPs interdit"
+    - expression: "object.spec.type in ['ClusterIP', 'LoadBalancer']"
+      message: "seuls ClusterIP et LoadBalancer sont permis"
+    - expression: >-
+        object.spec.type != 'LoadBalancer' ||
+        (has(object.spec.loadBalancerClass) && object.spec.loadBalancerClass == 'tailscale' &&
+         has(object.spec.allocateLoadBalancerNodePorts) && object.spec.allocateLoadBalancerNodePorts == false)
+      message: "un LoadBalancer a loadBalancerClass: tailscale et allocateLoadBalancerNodePorts: false"
+    - expression: >-
+        !has(object.metadata.annotations) || object.metadata.annotations.all(k,
+          !k.startsWith('tailscale.com/') || k == 'tailscale.com/hostname' ||
+          (k == 'tailscale.com/tags' && object.metadata.annotations[k] == {{ .Values.environments.previewTag | squote }}))
+      message: "annotations tailscale.com/ permises : hostname, et tags = {{ .Values.environments.previewTag }}"
+    - expression: "!has(object.metadata.labels) || object.metadata.labels.all(k, !k.startsWith('tailscale.com/'))"
+      message: "pas de label tailscale.com/"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "solera.clusterName" . }}-envs-services
+  labels:
+    {{- include "solera.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "solera.clusterName" . }}-envs-services
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+{{- end }}
+{{- end }}

@@ -1,7 +1,7 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { IPty } from 'node-pty'
 import { environmentKey, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
 import { HttpError } from '../http/errors.js'
+import type { Process, PtyProcess } from './process.js'
+import type { StartupLog } from './startup-log.js'
 
 /**
  * Le fournisseur d'un environnement d'exécution : la seule porte par laquelle Solera
@@ -12,16 +12,27 @@ import { HttpError } from '../http/errors.js'
  * Le serveur et l'interface restent sur l'hôte ; seul ce qui passe par ici change de
  * monde quand l'environnement change.
  *
+ * Ce qu'il lance se lit par les types `Process` et `PtyProcess` de Solera, et non par
+ * `ChildProcess` ou `IPty` : un processus d'un pod ou d'un hôte distant n'a pas à
+ * imiter un objet de Node (D4).
+ *
  * Un appelant ne transforme jamais lui-même une commande pour la lancer (lanceur `.cmd`
  * de Windows, `docker exec`, bwrap) : c'est le travail du fournisseur, et c'est ce qui
  * permet à un même runner de tourner sur l'hôte comme dans un conteneur.
  */
 export interface EnvironmentProvider {
   readonly environment: ExecutionEnvironment
+  /**
+   * La clé de l'hôte de runner où tournent les runners de ses sessions : celui qui porte
+   * ses processus (#637), ou l'hôte dédié d'une session confinée sur la machine (#732),
+   * dont les autres lancements restent dans le serveur. Absent : ils tournent dans le
+   * serveur, ou dans l'hôte de la machine.
+   */
+  readonly runnerHost?: string
   /** Un processus aux trois flux branchés : le CLI d'un agent, une commande de connexion. */
-  spawn(request: SpawnRequest): ChildProcessWithoutNullStreams
+  spawn(request: SpawnRequest): Process
   /** Un processus dans un pseudo-terminal : un shell, une action de projet, une connexion interactive. */
-  spawnPty(request: PtyRequest): IPty
+  spawnPty(request: PtyRequest): PtyProcess
   /**
    * Joue une commande jusqu'au bout et rend ses sorties, même sur un code non nul : une
    * sonde de version ou d'état. Ne rejette que si la commande n'a pas pu tourner
@@ -58,10 +69,19 @@ export interface EnvironmentProvider {
   copyOut(insidePath: string, hostPath: string): Promise<void>
   /**
    * Démarre ce que le fournisseur doit avoir avant un premier lancement : le conteneur
-   * éphémère d'une session confinée (#145), dont chaque ligne de démarrage passe par
-   * `onLog`. Absent : il n'y a rien à démarrer.
+   * éphémère d'une session confinée (#145), dont chaque ligne de démarrage, et chaque
+   * étape (#743), passe par `onLog`. Absent : il n'y a rien à démarrer.
    */
-  open?(onLog?: (line: string) => void): Promise<void>
+  open?(onLog?: StartupLog): Promise<void>
+  /**
+   * Ferme le réseau d'une session `sealed` (#412) : jusque-là, la phase de préparation
+   * (démarrage, installation du CLI, commande de préparation du projet) a le réseau
+   * ouvert ; ensuite, tout ce qui se lance passe par le proxy de la session, jusqu'à sa
+   * fin. Sans retour. `credentials` : le compte de la session, dont les passerelles de
+   * jetons (D12) doivent être joignables par le proxy. Absent : le réseau du fournisseur
+   * ne change jamais.
+   */
+  seal?(credentials?: Record<string, string>): Promise<void>
   /**
    * Les pièces jointes d'un message, rendues lisibles de l'intérieur, chemins compris.
    * Pour qui ne monte pas leur dossier, qui mêle tous les projets : le confinement et
@@ -73,6 +93,12 @@ export interface EnvironmentProvider {
    * l'aperçu web d'une session confinée dans un dev container (#145). Absent : aucun.
    */
   forwardedPorts?(): ForwardedPortDto[]
+  /**
+   * Ce qu'un runner porté par `runnerHost` ajoute à l'environnement de l'hôte pour ses
+   * CLI : l'environnement de connexion d'un pod, `remoteEnv` compris, que l'hôte, lancé
+   * par la commande du conteneur, n'a pas. Absent : rien.
+   */
+  runnerEnv?(): Record<string, string>
   /** Libère ce que l'environnement tient pour Solera. Sans effet sur l'hôte. */
   close(): Promise<void>
 }

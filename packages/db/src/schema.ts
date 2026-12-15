@@ -1,4 +1,4 @@
-import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, ConfinedServices, EnvironmentWhere, GitForge, InstructionsMode, IssueProvider, IssuePush, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode } from '@solera/protocol'
+import type { ActionPlacement, ActionRunStatus, ActionRunTrigger, AgentKind, CardColumn, CardRelationKind, EngineGuarantees, GitForge, InstructionsMode, IssueProvider, IssuePush, IsolationProfile, IssueState, SchedulePlace, ScheduleScope, ScheduleWorktreeMode, Toolchain } from '@solera/protocol'
 import { sql } from 'drizzle-orm'
 import {
   blob,
@@ -90,24 +90,30 @@ export const projects = sqliteTable(
      */
     turnCheckpoints: integer('turn_checkpoints', { mode: 'boolean' }).notNull().default(true),
     /**
-     * L'environnement d'exécution par défaut des sessions du projet (ADR 0001) : où
-     * tourne leur CLI, et confiné ou non. Une session le recopie à sa création et le
-     * garde ensuite ; un terminal ouvert hors session le prend. L'hôte non confiné pour
-     * un projet qui n'a rien réglé, comme avant la notion.
+     * L'environnement d'exécution par défaut des sessions du projet (ADR 0001, D1) : sa
+     * chaîne d'outils et son profil d'isolation. Une session le recopie à sa création et
+     * le garde ensuite ; un terminal ouvert hors session le prend. La machine, `open`,
+     * pour un projet qui n'a rien réglé, comme avant la notion.
      */
-    environmentWhere: text('environment_where').$type<EnvironmentWhere>().notNull().default('host'),
-    environmentConfined: integer('environment_confined', { mode: 'boolean' }).notNull().default(false),
+    toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
+    profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
     /**
-     * Les services docker-compose du dev container pour le conteneur d'une session
-     * confinée (#145) : ceux du projet, partagés, ou une copie par session.
+     * Les variables d'environnement du serveur qu'une session confinée de ce projet voit
+     * (#403), par leur nom : un `GH_TOKEN`, une clé d'API. Vide par défaut : le nettoyage
+     * d'environnement retire tout le reste.
      */
-    confinedServices: text('confined_services').$type<ConfinedServices>().notNull().default('shared'),
+    agentSecrets: text('agent_secrets', { mode: 'json' }).$type<string[]>().notNull().default([]),
     /**
-     * Les sessions autonomes (tâches planifiées, cartes d'un jalon, sessions lancées par
-     * un agent, relectures) sont-elles confinées quand leur lancement ne le dit pas
-     * (#146) ? Faux : elles prennent l'environnement du projet, comme les autres.
+     * Les domaines qu'une session `sealed` de ce projet peut joindre en plus de l'API de
+     * son CLI et du MCP de Solera (#412) : `pypi.org`, `*.example.com`. Vide par défaut.
      */
-    autonomousConfined: integer('autonomous_confined', { mode: 'boolean' }).notNull().default(false),
+    sealedDomains: text('sealed_domains', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    /**
+     * Une commande que la phase de préparation d'une session `sealed` lance, réseau
+     * ouvert, avant que l'agent démarre (#412) : `pnpm install`. Une fois par session, à
+     * son premier démarrage. Null : rien.
+     */
+    sealedPrepareCommand: text('sealed_prepare_command'),
     /**
      * La mémoire du pod du projet dans Kubernetes (#310), en octets : tous ses conteneurs
      * ensemble, le dev container et ses services. Null : la limite par défaut du chart.
@@ -635,6 +641,28 @@ export const cardReviews = sqliteTable(
 )
 
 /**
+ * Un push qui touche la CI d'un dépôt (#658) : `push_branch` ne le fait partir qu'avec
+ * l'accord d'une personne, demandé par une décision au nom de la session. La ligne lie
+ * cette décision au commit exact qu'elle couvre ; c'est le serveur seul qui l'écrit, pour
+ * qu'une décision déposée par l'agent lui-même ne vaille jamais accord.
+ */
+export const pushApprovals = sqliteTable(
+  'push_approvals',
+  {
+    /** La décision (`agent_requests.id`). */
+    decisionId: text('decision_id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').notNull(),
+    branch: text('branch').notNull(),
+    headSha: text('head_sha').notNull(),
+    createdAt: timestamp('created_at').notNull(),
+  },
+  (t) => [index('idx_push_approvals_head').on(t.conversationId, t.branch, t.headSha)],
+)
+
+/**
  * Un run de cartes (#72) : les enfants d'une carte parente partent en
  * sessions parallèles, dans l'ordre de leurs liens « bloque », sous la conduite du
  * serveur (`apps/server/src/card-runs/`). Les tables gardent leur nom SQL
@@ -660,7 +688,7 @@ export const cardRuns = sqliteTable(
     /** `auto` : le serveur lance les cartes prêtes ; `manual` : une personne les lance (#186). */
     mode: text('mode', { enum: ['manual', 'auto'] }).notNull().default('auto'),
     concurrency: integer('concurrency').notNull().default(3),
-    /** Ses sessions sont-elles confinées (#146) ; null : le réglage du projet. */
+    /** Ses sessions sont-elles confinées ; null : non, le défaut d'une session déléguée (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
     /** La configuration du jalon (JSON `AgentConfig`, CLI compris), celle des cartes sans réglage propre. */
     config: text('config').notNull(),
@@ -867,6 +895,10 @@ export const agentRequests = sqliteTable(
         // La revue d'une PR de carte (#68) : l'auteur la signale, la revue rend son verdict.
         'request_review',
         'submit_review',
+        // Le broker de push (#417) : le serveur pousse la branche de la session, jamais en
+        // force, et ouvre sa PR, avec ses identifiants à lui.
+        'push_branch',
+        'open_pr',
         // Worktrees : git et l'avancement des arbres ne vivent que dans le daemon.
         'create_worktree',
         'list_worktrees',
@@ -1044,13 +1076,28 @@ export const conversations = sqliteTable(
     // la colonne, et une divergence entre les deux listes ne peut plus s'installer.
     agent: text('agent').$type<AgentKind>().notNull(),
     /**
-     * L'environnement d'exécution de la session, figé à sa création : celui du projet
-     * par défaut, ou celui choisi en l'ouvrant. Ne change plus ensuite, parce qu'un
+     * L'environnement d'exécution de la session (D1), figé à sa création : celui du
+     * projet par défaut, ou celui choisi en l'ouvrant. Ne change plus ensuite, parce qu'un
      * historique natif et des processus vivants n'ont pas de sens hors du monde où ils
      * sont nés. Ses terminaux le suivent.
      */
-    environmentWhere: text('environment_where').$type<EnvironmentWhere>().notNull().default('host'),
-    environmentConfined: integer('environment_confined', { mode: 'boolean' }).notNull().default(false),
+    toolchain: text('toolchain').$type<Toolchain>().notNull().default('machine'),
+    profile: text('profile').$type<IsolationProfile>().notNull().default('open'),
+    /**
+     * Le moteur qui l'a lancée la dernière fois (D3) : son id, sa version et ses
+     * garanties, écrits à sa création puis à chaque démarrage. Null avant le premier
+     * passage par le résolveur. Le moteur peut changer d'un démarrage à l'autre (une
+     * mise à jour, un déménagement vers le cluster) ; le profil, lui, reste tenu.
+     */
+    engineId: text('engine_id'),
+    engineVersion: integer('engine_version'),
+    engineGuarantees: text('engine_guarantees', { mode: 'json' }).$type<EngineGuarantees>(),
+    /**
+     * Quand la phase de préparation d'une session `sealed` a lancé la commande du projet
+     * (#412). Elle ne la relance jamais : réseau ouvert, elle exécuterait ce que l'agent a
+     * pu écrire dans le dépôt depuis (un script de `package.json`). Null : pas encore.
+     */
+    sealedPreparedAt: timestamp('sealed_prepared_at'),
     /** Identifiant natif du CLI, pour `--resume` ou `thread/resume`. */
     agentSessionId: text('agent_session_id'),
     /**
@@ -1100,6 +1147,13 @@ export const conversations = sqliteTable(
      * tâche : la tâche supprimée, il doit reprendre là où il a commencé.
      */
     place: text('place').$type<SchedulePlace>(),
+    /**
+     * Une session sans personne devant l'écran (D15, #425) : tir d'une tâche, sous-carte
+     * d'un pilotage, session lancée par un agent, relecture. Le runner y refuse un auto
+     * mode que le CLI n'accorde pas, plutôt que d'attendre une réponse que personne ne
+     * donnera.
+     */
+    autonomous: integer('autonomous', { mode: 'boolean' }).notNull().default(false),
     /**
      * JSON `AgentConfig` : la configuration complète que ce fil reçoit, l'héritage puis
      * ses propres changements. Recalculée à chaque lancement de session et à chaque
@@ -1268,10 +1322,17 @@ export const scheduledTasks = sqliteTable(
     executionMode: text('execution_mode').$type<'fresh'>().notNull().default('fresh'),
     /** Que faire d'un tir qui arrive pendant que le précédent tourne encore. */
     overlapPolicy: text('overlap_policy').$type<'skip' | 'wait'>().notNull().default('skip'),
-    /** Ses tirs sont-ils confinés (#146) ; null : le réglage du projet, relu à chaque tir. */
+    /** Ses tirs sont-ils confinés ; null : oui, le défaut d'une tâche (D15, #425). */
     confined: integer('confined', { mode: 'boolean' }),
     /** Au-delà, le tir est interrompu : rien d'autre n'arrêterait un agent qui s'égare. */
     maxDurationMinutes: integer('max_duration_minutes').notNull(),
+    /**
+     * Au-delà, une demande restée sans réponse est refusée et le tir s'arrête (D15, #687).
+     * Plafonné par `max_duration_minutes` au tir, pas ici : les deux se règlent à part.
+     * Le défaut est `DEFAULT_REPLY_TIMEOUT_MINUTES`, recopié : ce schéma n'importe que des
+     * types de `@solera/protocol`, et drizzle-kit le lit seul.
+     */
+    replyTimeoutMinutes: integer('reply_timeout_minutes').notNull().default(15),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
     /** Conversation qui a créé la tâche par `schedule_task` ; NULL depuis l'interface. */
     createdByConversationId: text('created_by_conversation_id'),
@@ -1350,6 +1411,30 @@ export const scheduledRuns = sqliteTable(
     index('idx_scheduled_runs_task').on(t.taskId, t.startedAt),
     index('idx_scheduled_runs_open').on(t.status),
   ],
+)
+
+/**
+ * Les accords durables d'une tâche planifiée (D15, #689) : un « toujours autoriser »
+ * donné pendant un tir, rejoué aux tirs suivants. Leur forme, étroite à dessein, est
+ * celle de `TaskGrantRule` (`@solera/protocol`) : l'outil et sa cible exacte, jamais un
+ * mode. Le doublon se refuse dans le code : SQLite tient deux `match` nuls pour distincts.
+ */
+export const scheduledTaskGrants = sqliteTable(
+  'scheduled_task_grants',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => scheduledTasks.id, { onDelete: 'cascade' }),
+    toolName: text('tool_name').notNull(),
+    /** La commande, le chemin ou l'URL exacte ; NULL : l'outil entier. */
+    match: text('match'),
+    grantedBy: text('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    /** Sans clé étrangère, comme `scheduled_runs` : le fil peut être supprimé, l'accord reste. */
+    conversationId: text('conversation_id'),
+    grantedAt: timestamp('granted_at').notNull(),
+  },
+  (t) => [index('idx_scheduled_task_grants_task').on(t.taskId)],
 )
 
 /**
@@ -2154,6 +2239,7 @@ export type InstructionsRow = typeof instructions.$inferSelect
 export type ConversationRow = typeof conversations.$inferSelect
 export type ScheduledTaskRow = typeof scheduledTasks.$inferSelect
 export type ScheduledRunRow = typeof scheduledRuns.$inferSelect
+export type ScheduledTaskGrantRow = typeof scheduledTaskGrants.$inferSelect
 export type ProjectActionRow = typeof projectActions.$inferSelect
 export type ActionRunRow = typeof actionRuns.$inferSelect
 export type ConversationReadRow = typeof conversationReads.$inferSelect
@@ -2163,6 +2249,7 @@ export type CardRow = typeof cards.$inferSelect
 export type CardNoteRow = typeof cardNotes.$inferSelect
 export type CardMoveRow = typeof cardMoves.$inferSelect
 export type CardReviewRow = typeof cardReviews.$inferSelect
+export type PushApprovalRow = typeof pushApprovals.$inferSelect
 export type SessionMessageRow = typeof sessionMessages.$inferSelect
 export type AgentRequestRow = typeof agentRequests.$inferSelect
 export type SessionWatchRow = typeof sessionWatches.$inferSelect
@@ -2226,4 +2313,60 @@ export const threadProjectionRows = sqliteTable(
     index('idx_thread_projection_related').on(t.conversationId, t.related),
     index('idx_thread_projection_kind').on(t.conversationId, t.itemKind, t.position),
   ],
+)
+
+/**
+ * Les hôtes de runner du serveur (ADR 0006), un par clé (`machine` aujourd'hui) : le
+ * jeton de celui qui tourne, haché, et la dernière séquence de ses événements écrite au
+ * journal. En base et non en mémoire : un serveur redémarré doit reconnaître l'hôte qui
+ * revient, et ne pas réécrire ce qu'il avait déjà acquitté.
+ */
+export const runnerHosts = sqliteTable('runner_hosts', {
+  key: text('key').primaryKey(),
+  tokenHash: text('token_hash').notNull().unique(),
+  /** Mise à jour dans la transaction qui écrit les événements au journal. */
+  ackedSeq: integer('acked_seq').notNull().default(0),
+  /** Le pid de l'hôte sur la machine du serveur, quand il y tourne. */
+  pid: integer('pid'),
+  createdAt: timestamp('created_at').notNull(),
+})
+
+/**
+ * Les conversations confiées à un hôte de runner : celles qu'un serveur redémarré attend
+ * de voir revenir au lieu de les marquer interrompues (#640).
+ */
+export const runnerHostConversations = sqliteTable(
+  'runner_host_conversations',
+  {
+    conversationId: text('conversation_id')
+      .primaryKey()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    hostKey: text('host_key')
+      .notNull()
+      .references(() => runnerHosts.key, { onDelete: 'cascade' }),
+  },
+  (t) => [index('idx_runner_host_conversations_host').on(t.hostKey)],
+)
+
+/**
+ * Les jetons MCP des sessions (`agents/mcp-session-tokens.ts`), hachés. Le CLI d'une
+ * session qui survit au serveur dans un hôte de runner garde le jeton qu'il a reçu : le
+ * serveur redémarré doit encore le reconnaître (#640).
+ */
+export const mcpSessionTokens = sqliteTable(
+  'mcp_session_tokens',
+  {
+    secretHash: text('secret_hash').primaryKey(),
+    /** Identifiant non secret, que le SDK MCP reçoit comme `clientId`. */
+    id: text('id').notNull(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    /** JSON `McpSessionScope`, et la clé de `issue` : le même jeton pour la même portée. */
+    scope: text('scope').notNull(),
+    /** Faux une fois détaché : encore valable, mais plus rendu par `issue`. */
+    attached: integer('attached', { mode: 'boolean' }).notNull().default(true),
+    createdAt: timestamp('created_at').notNull(),
+  },
+  (t) => [index('idx_mcp_session_tokens_conversation').on(t.conversationId)],
 )

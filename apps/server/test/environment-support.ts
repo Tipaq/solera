@@ -1,6 +1,13 @@
 import type { CliLauncher } from '../src/agents/cli-binary.js'
+import type { ConfinementScope } from '../src/environments/confined/plan.js'
 import { hostEnvironment } from '../src/environments/host.js'
+import { gitIdentityEnv } from '../src/git/exec.js'
 import type { EnvironmentProvider, PtyRequest, SpawnRequest } from '../src/environments/provider.js'
+
+/** La portée la plus étroite : un seul dossier de travail, rien d'autre de l'hôte. */
+export function workspaceScope(cwd: string): ConfinementScope {
+  return { workspaces: [cwd], writable: [], readable: [], homeLinks: [], env: gitIdentityEnv(cwd) }
+}
 
 /** Un CLI de test, lancé sur l'hôte comme celui d'un adaptateur. */
 export function hostCli(binary: string): CliLauncher {

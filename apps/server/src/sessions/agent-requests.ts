@@ -22,6 +22,10 @@ import {
 import {
   DEFAULT_CHECK_TIMEOUT_SECONDS,
   DEFAULT_SCHEDULE_DURATION_MINUTES,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
+  MAX_REPLY_TIMEOUT_MINUTES,
+  MIN_REPLY_TIMEOUT_MINUTES,
+  effectiveReplyTimeoutMinutes,
   MAX_CHECK_SCRIPT_CHARS,
   MAX_CHECK_TIMEOUT_SECONDS,
   MIN_CHECK_TIMEOUT_SECONDS,
@@ -55,6 +59,8 @@ import {
   type ProjectActionRunResult,
   allowsRequest,
   type AgentRequestPolicy,
+  isConfined,
+  runsUnattended,
 } from '@solera/protocol'
 import type { ZodError } from 'zod'
 import {
@@ -76,6 +82,7 @@ import { recordCardMove } from '../cards/moves.js'
 import { STEP_TO_COLUMNS, stepRefusal } from '../cards/steps.js'
 import { resolveParent, setToClarify } from '../cards/tree.js'
 import { createConversation } from '../conversations/create.js'
+import { environmentOf } from '../environments/environments.js'
 import { EnvironmentUnavailableError } from '../environments/provider.js'
 import { inheritedConfig } from '../conversations/config-inheritance.js'
 import { canSeeProject } from '../projects/scope.js'
@@ -92,6 +99,7 @@ import { Refusal } from './refusal.js'
 import type { Forge } from '../reviews/forge.js'
 import { ParentPullRequests, type ParentNotifier } from '../reviews/parent-pr.js'
 import { Reviews } from '../reviews/reviews.js'
+import { BranchBroker } from '../reviews/branch-broker.js'
 import {
   appendOwnDescription,
   rewriteOwnCard,
@@ -380,6 +388,10 @@ export class AgentRequests {
     },
   ) {
     this.closure = review?.closure
+    this.broker = review ? new BranchBroker(ctx.db, review.forge, review.token, () =>
+          // Lu à l'appel : seul un push de CI en a besoin.
+          ctx.config.mcp.decisions ? decisions : undefined,
+        ) : undefined
     this.parentPullRequests = review
       ? new ParentPullRequests(ctx, review.forge, review.token, review.notifications)
       : undefined
@@ -396,6 +408,7 @@ export class AgentRequests {
   }
 
   private readonly reviews: Reviews | undefined
+  private readonly broker: BranchBroker | undefined
   private readonly closure: CardClosure | undefined
   private readonly parentPullRequests: ParentPullRequests | undefined
 
@@ -551,6 +564,15 @@ export class AgentRequests {
           request.kind === 'request_review'
             ? await this.reviews.request(requester, project, payload)
             : this.reviews.submit(requester, project, payload),
+      }
+    }
+    if (request.kind === 'push_branch' || request.kind === 'open_pr') {
+      if (!this.broker) throw new Refusal("Le push par Solera n'est pas branché sur cette instance.")
+      return {
+        text:
+          request.kind === 'push_branch'
+            ? await this.broker.push(requester, project, payload)
+            : await this.broker.openPullRequest(requester, project, payload),
       }
     }
     if (request.kind === 'move_card') {
@@ -829,7 +851,7 @@ export class AgentRequests {
         // Une session confinée ne lance que des sessions confinées : sinon elle écrirait la
         // mission d'un agent libre de tout l'hôte.
         ...(this.confined(requester) ? { environment: this.sessions.environments.ofConversation(requester.id!) } : {}),
-        autonomous: { confined },
+        autonomous: { confined, launch: 'delegated' },
         worktreeId,
         cardId: card?.id ?? null,
         title,
@@ -876,8 +898,8 @@ export class AgentRequests {
       `CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}.`,
       tree ? `Elle travaille dans le worktree « ${tree} ».` : 'Elle travaille à la racine du projet.',
       card ? `Rattachée à la carte #${card.number} « ${card.title} ».` : null,
-      row.environmentConfined ? 'Elle est confinée : elle tourne sans demandes d\'autorisation.' : null,
-      // Celle qu'elle a reçue : confinée, elle a quitté les demandes d'autorisation.
+      isConfined(environmentOf(row)) ? 'Elle est confinée, en auto mode : elle tourne sans demandes d\'autorisation.' : null,
+      // Celle qu'elle a reçue : seule, elle est passée en auto mode (D15).
       describePermissions(parseAgentConfig(row.config)),
       requester.id
         ? "L'utilisateur la voit dans Solera. Pour être prévenu de sa fin : notify_when_done avec ce même id, puis termine ton tour si tu n'as rien d'autre à faire."
@@ -1186,8 +1208,8 @@ export class AgentRequests {
   }
 
   /**
-   * Le confinement demandé par `start_session` (#146) : oui, non, ou rien pour le
-   * réglage du projet. Une session confinée ne peut pas en lancer une libre.
+   * Le confinement demandé par `start_session` : oui, non, ou rien pour l'environnement
+   * du projet (D15). Une session confinée ne peut pas en lancer une libre.
    */
   private launchConfinement(requester: Requester, value: unknown): boolean | null {
     if (value !== undefined && value !== null && typeof value !== 'boolean') {
@@ -1202,7 +1224,7 @@ export class AgentRequests {
 
   /** La session qui demande est-elle confinée ? Un compte sans session ne l'est pas. */
   private confined(requester: Requester): boolean {
-    return requester.id !== null && this.sessions.environments.ofConversation(requester.id).confined
+    return requester.id !== null && isConfined(this.sessions.environments.ofConversation(requester.id))
   }
 
   // --- schedule_task -------------------------------------------------------------
@@ -1278,6 +1300,17 @@ export class AgentRequests {
         `\`max_duration_minutes\` est un entier entre ${MIN_SCHEDULE_DURATION_MINUTES} et ${MAX_SCHEDULE_DURATION_MINUTES}.`,
       )
     }
+    const replyTimeoutMinutes = payload.reply_timeout_minutes ?? DEFAULT_REPLY_TIMEOUT_MINUTES
+    if (
+      typeof replyTimeoutMinutes !== 'number' ||
+      !Number.isInteger(replyTimeoutMinutes) ||
+      replyTimeoutMinutes < MIN_REPLY_TIMEOUT_MINUTES ||
+      replyTimeoutMinutes > MAX_REPLY_TIMEOUT_MINUTES
+    ) {
+      throw new Refusal(
+        `\`reply_timeout_minutes\` est un entier entre ${MIN_REPLY_TIMEOUT_MINUTES} et ${MAX_REPLY_TIMEOUT_MINUTES}.`,
+      )
+    }
     const overlap = payload.overlap ?? 'skip'
     if (overlap !== 'skip' && overlap !== 'wait') {
       throw new Refusal('`overlap` vaut `skip` (sauter le tir) ou `wait` (attendre la fin du précédent).')
@@ -1295,6 +1328,18 @@ export class AgentRequests {
 
     const agent = this.parseAgent(payload.agent, requester.agent)
     const config = await this.launchConfig(agent, project, requester.userId, payload)
+    // Une tâche est confinée (D15) : opencode, qui n'a ni auto mode ni compte isolé, n'y
+    // tourne pas, et une machine qui ne sait pas confiner refuse la tâche dès sa création.
+    if (!runsUnattended(agent, true)) {
+      throw new Refusal("OpenCode ne tourne seul qu'hors confinement, en demandant : une tâche planifiée est confinée. Choisis un autre CLI, ou dis à l'utilisateur de la créer depuis la vue Planification en la sortant du confinement.")
+    }
+    const environment = this.sessions.environments.forAutonomous(project.id, null, 'task')
+    try {
+      await this.sessions.environments.assertAvailable(project.id, environment)
+    } catch (err) {
+      if (err instanceof EnvironmentUnavailableError) throw new Refusal(`Tâche non créée : ${err.message}`)
+      throw err
+    }
     const task = createScheduledTask(
       this.ctx.db,
       { projectId: project.id, userId: requester.userId, conversationId: requester.id || undefined },
@@ -1308,6 +1353,7 @@ export class AgentRequests {
         worktreeMode: worktreeMode.data,
         overlapPolicy: overlap,
         maxDurationMinutes,
+        replyTimeoutMinutes,
         enabled: true,
         checkScript: checkScript.data,
         checkTimeoutSeconds: checkTimeout.data,
@@ -1319,10 +1365,8 @@ export class AgentRequests {
       cadence
         ? `Cadence : ${describeCadence(cadence)}${onDemand ? ', et à la demande' : ''}. Prochain tir : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : 'aucun'} (heure du serveur).`
         : "Sans cadence : elle ne part qu'à la demande, d'un clic dans l'interface.",
-      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
-      describePermissions(config)
-        ? "Attention : avec les permissions par défaut du projet, un tir s'arrêtera pour demander un accord que personne ne donnera, jusqu'à sa durée maximale. Dis-le à l'utilisateur : il règle les permissions de la tâche dans la vue Planification."
-        : null,
+      `Chaque tir ouvre une session neuve : CLI ${agent}, modèle ${describeModel(config)}, effort ${describeEffort(config)}, ${task.maxDurationMinutes} min au plus, une demande restée ${effectiveReplyTimeoutMinutes(task)} min sans réponse refusée et le tir arrêté, ${worktreeMode.data === 'new' ? 'dans un worktree neuf, sur une branche à lui' : 'à la racine du projet'}.`,
+      `Ses tirs sont confinés, ${agent === 'codex' ? 'Codex sans demande, sous le confinement de Solera' : 'en auto mode'} : ils n'écrivent que dans leur dossier et tournent sans demandes d'autorisation, sans pouvoir pousser autrement que par le serveur. L'utilisateur peut la sortir du confinement dans la vue Planification.`,
       task.checkScript
         ? "Le script de vérification attend la validation de l'utilisateur : tant qu'il n'est pas validé, les tirs sont écartés, sans script ni session. Dis-le-lui : il peut le relire, l'essayer et le valider directement sous cet appel dans la session, ou depuis la vue Planification du projet."
         : null,
@@ -1806,8 +1850,8 @@ export class AgentRequests {
   }
 
   /**
-   * Un chemin de l'hôte tel que la session qui demande le voit : `/mnt/c/…` dans un
-   * conteneur sous Windows natif (#153). Tel quel quand son CLI ne tourne plus.
+   * Un chemin de l'hôte tel que la session qui demande le voit (`pathInside`, #153).
+   * Tel quel quand son CLI ne tourne plus.
    */
   private seenBy(requester: { id: string }, hostPath: string): string {
     return this.sessions.runnerEnvironment(requester.id)?.pathInside(hostPath) ?? hostPath

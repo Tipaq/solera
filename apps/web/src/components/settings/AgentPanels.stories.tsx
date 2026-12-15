@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 import type { AgentAvailabilityDto } from '@solera/protocol'
-import { AgentAuthCard, AgentInstallCard } from './AgentPanels'
+import { AgentAuthCard, AgentInstallCard, CredentialMaskingCard } from './AgentPanels'
 
 const installed: AgentAvailabilityDto = {
   agent: 'codex',
@@ -157,4 +157,19 @@ export const DeconnecteReserve: Story = {
       />
     </Frame>
   ),
+}
+
+export const MasquageClaude: Story = {
+  name: 'Jeton masqué, Claude',
+  render: () => <Frame><CredentialMaskingCard agent="claude" checked onCheckedChange={() => {}} /></Frame>,
+}
+
+export const MasquageRefus: Story = {
+  name: 'Jeton masqué, compte pas encore couvert',
+  render: () => <Frame><CredentialMaskingCard agent="codex" checked={false} onCheckedChange={() => {}} /></Frame>,
+}
+
+export const MasquageReserve: Story = {
+  name: 'Jeton masqué, réservé à l’administrateur',
+  render: () => <Frame><CredentialMaskingCard agent="grok" checked={false} onCheckedChange={() => {}} disabled /></Frame>,
 }

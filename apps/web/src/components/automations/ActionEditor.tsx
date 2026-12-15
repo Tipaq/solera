@@ -24,8 +24,12 @@ import {
   MAX_SCHEDULE_PROMPT_CHARS,
   MIN_CHECK_TIMEOUT_SECONDS,
   MIN_SCHEDULE_DURATION_MINUTES,
+  MAX_REPLY_TIMEOUT_MINUTES,
+  MIN_REPLY_TIMEOUT_MINUTES,
+  isConfined,
   resolveActionUrl,
   type ActionSuggestion,
+  type AgentConfig,
   type ScheduleCadence,
 } from '@solera/protocol'
 import {
@@ -77,6 +81,7 @@ import { AGENT_LABELS } from '../AgentIcon'
 import { AgentPick } from '../AgentPick'
 import { AutonomousConfinementSelect } from '../Environment'
 import { useAgentSettings } from '../chat/agent-settings'
+import type { SettingGroup } from '../chat/ComposerSettings'
 import { CheckSection } from '../schedule/CheckSection'
 import { ScopeMark } from '../planned/ScopeMarks'
 import { NatureIcon } from './ActionMarks'
@@ -123,6 +128,7 @@ const NARROW_PX = 360
 function problemText(key: MessageKey, state: EditorState, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
   if (key === 'actionEditor.error.labelMax') return t(key, { max: labelMax(state) })
   if (key === 'actionEditor.error.duration') return t(key, { min: MIN_SCHEDULE_DURATION_MINUTES, max: MAX_SCHEDULE_DURATION_MINUTES })
+  if (key === 'actionEditor.error.replyTimeout') return t(key, { min: MIN_REPLY_TIMEOUT_MINUTES, max: MAX_REPLY_TIMEOUT_MINUTES })
   if (key === 'actionEditor.error.checkTimeout') return t(key, { min: MIN_CHECK_TIMEOUT_SECONDS, max: MAX_CHECK_TIMEOUT_SECONDS })
   if (key === 'actionEditor.error.url' || key === 'actionEditor.error.urlNeedsPort') return t(key, PORT_TOKEN)
   return t(key)
@@ -173,6 +179,9 @@ export function ActionEditor({
   // abandonnée, pas convertie.
   const config = state.config?.agent === state.agent ? state.config : inheritedConfigFor(state.agent, userSettings, project)
   const { groups, catalogError } = useAgentSettings({ config, onConfigChange: (next) => set({ config: next }) })
+  // Ses tirs sont-ils confinés (D15) : par défaut, sauf hors projet, où il n'y a rien à
+  // confiner, et toujours quand le projet l'est lui-même.
+  const confinedTask = (!outsideProject(state) && (state.confined ?? true)) || (environments ? isConfined(environments.default) : false)
   const mutations = useAutomationMutations(here)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -380,11 +389,7 @@ export function ActionEditor({
                   />
                   {environments ? (
                     <div className="mt-2">
-                      <AutonomousConfinementSelect
-                        value={state.confined}
-                        inherited={environments.autonomousConfined}
-                        onChange={(confined) => set({ confined })}
-                      />
+                      <AutonomousConfinementSelect value={state.confined} onChange={(confined) => set({ confined })} />
                     </div>
                   ) : null}
                 </FieldRow>
@@ -393,11 +398,17 @@ export function ActionEditor({
                   open={optionsOpen}
                   onOpen={setOptionsOpen}
                   state={state}
-                  groups={groups.filter((group) => group.key !== 'model' && group.key !== 'effort')}
-                  confined={state.confined ?? environments?.autonomousConfined ?? false}
+                  groups={taskPermissionGroups(
+                    groups.filter((group) => group.key !== 'model' && group.key !== 'effort'),
+                    confinedTask,
+                    config,
+                  )}
+                  confined={confinedTask}
                   durationError={shown('duration')}
+                  replyTimeoutError={shown('replyTimeout')}
                   onChange={set}
                   onBlurDuration={() => touch('duration')}
+                  onBlurReplyTimeout={() => touch('replyTimeout')}
                 />
                 <CheckSection
                   projectId={here ?? ''}
@@ -926,6 +937,30 @@ function TryCommand({
   )
 }
 
+/** Les réglages qui décident de ce qu'un tir peut faire sans demander. */
+const PERMISSION_GROUPS = new Set(['permission', 'approval', 'sandbox'])
+
+/**
+ * Les réglages de permission d'une tâche (D15, #425) : confinée, elle tourne sans
+ * demander quoi qu'on choisisse, et ils se cachent ; dans l'environnement du projet, ce
+ * que le serveur refuserait n'est pas proposé : le bypass, et Codex sans bac à sable ni
+ * demande.
+ */
+function taskPermissionGroups(groups: SettingGroup[], confined: boolean, config: AgentConfig): SettingGroup[] {
+  if (confined) return groups.filter((group) => !PERMISSION_GROUPS.has(group.key))
+  const codex = config.agent === 'codex' ? config : null
+  const hidden = (key: string): string | null => {
+    if (key === 'permission') return 'bypassPermissions'
+    if (key === 'sandbox' && codex?.askForApproval === 'never') return 'danger-full-access'
+    if (key === 'approval' && codex?.sandbox === 'danger-full-access') return 'never'
+    return null
+  }
+  return groups.map((group) => {
+    const value = hidden(group.key)
+    return value ? { ...group, options: group.options.filter((option) => option.value !== value) } : group
+  })
+}
+
 /**
  * Les réglages d'un agent que le prototype taisait (Q2), repliés sous le prompt :
  * permissions et autres catégories du CLI, durée maximale, chevauchement.
@@ -937,8 +972,10 @@ function AgentOptions({
   groups,
   confined,
   durationError,
+  replyTimeoutError,
   onChange,
   onBlurDuration,
+  onBlurReplyTimeout,
 }: {
   open: boolean
   onOpen: (open: boolean) => void
@@ -946,22 +983,24 @@ function AgentOptions({
   groups: ReturnType<typeof useAgentSettings>['groups']
   confined: boolean
   durationError?: string
+  replyTimeoutError?: string
   onChange: (patch: Partial<EditorState>) => void
   onBlurDuration: () => void
+  onBlurReplyTimeout: () => void
 }) {
   const t = useTranslate()
   return (
     <div className="flex flex-col gap-3">
       <button
         type="button"
-        aria-expanded={open || Boolean(durationError)}
+        aria-expanded={open || Boolean(durationError || replyTimeoutError)}
         onClick={() => onOpen(!open)}
         className="inline-flex w-fit items-center gap-1 text-sm text-ink-soft hover:text-ink"
       >
-        {open || durationError ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+        {open || durationError || replyTimeoutError ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
         {t('actionEditor.options.toggle')} <span className="text-xs text-ink-faint">{t('actionEditor.options.hint')}</span>
       </button>
-      {open || durationError ? (
+      {open || durationError || replyTimeoutError ? (
         <div className="flex flex-col gap-4 border-l border-line pl-3.5" data-agent-options>
           <div className="grid gap-4 @min-[30rem]/action:grid-cols-2">
             {groups.map((group) => (
@@ -980,6 +1019,17 @@ function AgentOptions({
               value={state.maxDuration}
               onChange={(event) => onChange({ maxDuration: event.target.value })}
               onBlur={onBlurDuration}
+            />
+            <Field
+              label={t('schedule.form.replyTimeout')}
+              hint={t('schedule.form.replyTimeoutHint')}
+              error={replyTimeoutError}
+              type="number"
+              min={MIN_REPLY_TIMEOUT_MINUTES}
+              max={MAX_REPLY_TIMEOUT_MINUTES}
+              value={state.replyTimeout}
+              onChange={(event) => onChange({ replyTimeout: event.target.value })}
+              onBlur={onBlurReplyTimeout}
             />
             <Select
               label={t('schedule.form.overlap')}

@@ -7,6 +7,8 @@ ce qui suit a été sondé en amont, sur Sillage, sur **Grok Build 1.0.62** et l
 sources publiques (`xai-org/grok-build`, Apache-2.0, dont le dépôt public avait la 1.0.45
 au moment de l'intégration). Le portage dans Solera (lot 10, 2026-10-22) n'a été joué
 que contre le faux Grok des tests : aucun binaire Grok n'est installé sur la machine.
+Le vrai Grok, à la version de `PREFERRED_CLI_RELEASES`, tourne depuis dans le workflow de
+nuit (`cli-nightly.yml`) dès que le secret `XAI_API_KEY` est posé.
 
 Le client ACP (`apps/server/src/agents/acp/client.ts`) est écrit à la main ; seuls les
 types viennent du SDK officiel `@agentclientprotocol/sdk`. La `ClientSideConnection` du
@@ -48,6 +50,17 @@ sous-commande.
 
 Les permissions à chaud passent par la notification `_x.ai/yolo_mode_changed`
 (`yolo_mode`, `auto_mode`), qui vise toutes les sessions du process : il n'y en a qu'une.
+
+**Auto mode non accordé, indétectable (D15, #425).** Grok n'accuse pas réception du mode :
+`autoMode` part dans le `_meta` de `session/new` ou par la notification
+`_x.ai/yolo_mode_changed`, et ni la réponse de `session/new` ni aucune mise à jour ne dit
+le mode retenu (seul le mode de session, `plan` ou `default`, revient par
+`current_mode_update`). Là où Claude arrête une session seule dont l'init n'est pas en
+`auto`, une session Grok seule ne peut donc pas refuser d'avance un auto mode que Grok
+n'accorderait pas. Si Grok retombait sur ses demandes, c'est le délai de refus qui
+tranche (#687, `sessions/reply-timeouts.ts`) : la première demande restée sans réponse est
+refusée au bout du délai de la tâche (15 min par défaut) ou de 15 min pour une session
+déléguée, et le run s'arrête.
 
 ## Comportements relevés
 
@@ -128,8 +141,48 @@ le home qui en a la dernière version, et le fork tourne dans le home du compte.
 reprise par copie n'a pas été sondée avec un compte connecté. Un fil qui ne choisit
 aucun compte part sur le premier compte connecté, comme chez Claude. La
 connexion passe par `grok login --device-auth` lancé dans ce home (Solera lit l'URL et le
-code sur sa sortie), ou par la méthode ACP `xai.api_key`, que Grok enregistre dans
-l'`auth.json` du home. La déconnexion joue `grok logout` puis retire cet `auth.json`.
+code sur sa sortie), ou par la méthode ACP `xai.api_key`, qui accepte la clé passée par
+`XAI_API_KEY`. Les sources de Grok l'écrivent alors dans l'`auth.json` du home ; 1.0.62 ne
+le fait plus pour une clé reçue par variable, et Solera l'y écrit lui-même, sous la même
+forme. La déconnexion joue `grok logout` puis retire cet `auth.json`.
+
+### Clé masquée (D12, #679)
+
+Confinée, masquage de Grok allumé dans Réglages › Agents, une session d'un compte à clé
+d'API part sur le home masqué du compte (`<données>/grok-accounts/_masque/<id>`). Son
+`auth.json` ne porte qu'une sentinelle (`xai-solera-sentinel-…`), la même pour toutes les
+sessions du compte, et le home du compte n'est pas monté. La vraie clé passe par
+`SOLERA_GROK_API_KEY`, que le masquage remplace par la sentinelle et que Grok ignore ;
+`GROK_XAI_API_BASE_URL` reçoit l'URL de la passerelle suivie de `/v1`. Les sessions passent
+d'un home à l'autre par copie, comme d'un compte à l'autre ; la mémoire reste propre à
+chaque home. Un compte connecté par grok.com rafraîchit son jeton : sa session est
+refusée (`credential_masking_refreshing_account`). Grok relit son `auth.json` à chaud :
+Solera garde la sentinelle d'un lancement à l'autre et ne fait que retirer ce que l'agent
+y aurait ajouté, pour ne pas couper les sessions déjà lancées.
+
+Sondé sur 1.0.62, avec une clé factice, un proxy qui note les hôtes joints et une fausse
+API sur la boucle locale :
+
+- Avec `XAI_API_KEY`, Grok ne joint que `api.x.ai` : `GET /v1/api-key`, `GET /v1/models`,
+  puis l'inférence et le titre de session par `POST /v1/responses`, en
+  `Authorization: Bearer`. Aucun WebSocket.
+- `GROK_XAI_API_BASE_URL=<url>/v1` y mène toutes ces requêtes, plus un `GET /` sans
+  identifiant, à l'origine de l'URL et non sous son chemin, et plus rien ne part vers
+  `api.x.ai`. Un 404 ne l'arrête pas : les passerelles de jetons ne relaient pas la racine,
+  et dans un pod ce `GET /` tombe sur le 404 du port des agents (#748). `GROK_MODELS_BASE_URL` ne suffit pas :
+  le titre part encore vers `api.x.ai`, et l'inférence passe en `/chat/completions`.
+- `auth.json` est une table par émetteur. Une clé d'API s'y range sous `xai::api_key` :
+  `{"key": "xai-…", "auth_mode": "api_key", "create_time": "…", "user_id": ""}`, que Grok
+  lit sans `XAI_API_KEY`. Une connexion se range sous le nom de son émetteur
+  (`https://auth.x.ai::<client>`), avec un `refresh_token`, et passe devant la clé comme
+  devant `XAI_API_KEY` : seul un `auth.json` qui ne porte que `xai::api_key` vaut compte à
+  clé.
+- La passerelle parle HTTP sur la boucle locale et relaie en HTTPS vérifié : Grok n'a pas
+  de certificat d'autorité à accepter. Le spike #405 avait vu qu'il ne prend celui d'un
+  proxy qui termine TLS que par `SSL_CERT_FILE` ; le masquage n'en a pas besoin.
+
+L'essai de nuit joue Grok une seconde fois clé masquée (`grok (clé masquée)` de
+`pnpm cli:live grok`), avec `XAI_API_KEY`.
 
 La jauge vient de l'extension `_x.ai/billing` (`creditUsagePercent`, `currentPeriod`,
 `onDemandCap`/`onDemandUsed`, `prepaidBalance`, `subscription_tier`), lue sur un process

@@ -127,10 +127,11 @@ export type CardCloseOutcome = z.infer<typeof cardCloseOutcomeSchema>
  * Portée d'une décision de permission : deux valeurs, et pas trois.
  *
  * `once` ne vaut que pour cet appel ; `session` vaut jusqu'à la fin de l'instance de
- * CLI. Il n'y a pas de troisième portée parce qu'une autorisation permanente voudrait
- * dire une liste d'autorisations par outil avec son écran de révocation, qui n'existe
- * pas : le besoin « trop de clics » se traite par le mode de permission de la
- * conversation (`agent-config.ts`), pas par une portée de plus sur le clic.
+ * CLI. Il n'y a pas de portée permanente chez le CLI : le besoin « trop de clics » se
+ * traite par le mode de permission de la conversation (`agent-config.ts`). Le seul
+ * accord qui dure, celui d'une tâche planifiée (#689), est tenu par Solera, avec sa
+ * liste et sa révocation sur la page de la tâche (`task-grants.ts`) : pour le CLI, il
+ * reste un `session`.
  *
  * `always` est accepté en entrée et replié sur `session` : le journal est rejoué
  * indéfiniment (I2), et les lignes écrites quand l'enum avait trois valeurs doivent
@@ -244,6 +245,16 @@ export const checkpointFileSchema = z.object({
   removed: z.number().nullable().default(null),
 })
 export type CheckpointFile = z.infer<typeof checkpointFileSchema>
+
+/**
+ * Les étapes du démarrage d'un environnement (#743), dans l'ordre où elles se suivent :
+ * l'image (tirée, construite ou déjà là), le pod ou le conteneur, ses services
+ * docker-compose, les commandes de cycle de vie du `devcontainer.json`, les
+ * vérifications de Solera (MCP joignable, shell, montages), le CLI de l'agent apporté,
+ * et l'agent lancé. Un moteur ne passe que par celles qu'il a.
+ */
+export const environmentStepSchema = z.enum(['image', 'pod', 'container', 'services', 'lifecycle', 'checks', 'cli', 'agent'])
+export type EnvironmentStep = z.infer<typeof environmentStepSchema>
 
 export const soleraEventSchema = z.discriminatedUnion('type', [
   // Cycle de vie
@@ -954,6 +965,33 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
     level: z.enum(['info', 'warning']),
     /** Détails repliables, utiles aussi pour les événements d'un CLI plus récent. */
     details: z.unknown().optional(),
+  }),
+  /**
+   * Une étape du démarrage de l'environnement d'une session (#743) : elle commence, se
+   * termine, ou échoue. Les étapes d'un même lancement partagent `startupId`, et le fil
+   * en fait une seule liste qui se coche.
+   *
+   * `scope` dit quel environnement démarre : celui du projet, partagé, ou celui de la
+   * session seule (confinée). `durationMs` est le temps passé dans l'étape : jusqu'ici
+   * pendant qu'elle dure, en tout à sa fin, ce qui sert aussi aux mesures de démarrage
+   * (#314). Une étape reprise après une autre garde sa place et cumule sa durée.
+   */
+  z.object({
+    type: z.literal('environment.step'),
+    startupId: z.string(),
+    scope: z.enum(['project', 'session']),
+    step: environmentStepSchema,
+    /** `warning` : finie en échec sans arrêter le démarrage (le `postStartCommand` d'un pod, #742). */
+    status: z.enum(['running', 'done', 'warning', 'failed']),
+    /** Ce que l'étape a fait : `pulled`, `built`, `present` pour l'image ; `created`, `reused` pour le pod ou le conteneur. */
+    detail: z.string().optional(),
+    durationMs: z.number().optional(),
+    /** Pendant l'étape : sa dernière ligne de journal. */
+    line: z.string().optional(),
+    /** À sa fin : ce qu'elle a écrit, dernières lignes. */
+    output: z.string().optional(),
+    /** Sur un échec ou un avertissement : sa raison. */
+    message: z.string().optional(),
   }),
   /**
    * Le message suivant que le CLI prédit, un par tour, après le `result`.

@@ -5,16 +5,11 @@
 
 image:
   repository: ghcr.io/tipaq/solera
-  # Vide = le appVersion du Chart, suivi de la variante. Préfère un tag précis à
-  # `latest` : avec `latest` et pullPolicy IfNotPresent, un pod recréé peut
-  # repartir sur l'image déjà en cache du nœud, donc sur une version plus ancienne.
-  # Un tag donné ici est pris tel quel, variante comprise (`0.22.0-workstation`).
+  # Vide = le appVersion du Chart. Préfère un tag précis à `latest` : avec
+  # `latest` et pullPolicy IfNotPresent, un pod recréé peut repartir sur l'image
+  # déjà en cache du nœud, donc sur une version plus ancienne. Aucune session ne
+  # tourne dans ce conteneur (#408) : l'image sobre suffit.
   tag: ""
-  # `workstation` : l'image prolongée d'outils de développement (build-essential,
-  # python3, pnpm, gh, mise), pour que les agents du mode hôte compilent et
-  # installent eux-mêmes une pile dans leur HOME, sans root. Vide : l'image sobre,
-  # qui n'a que Node, npm et git.
-  variant: workstation
   pullPolicy: IfNotPresent
 # Pour une image privée : [{ name: ghcr-creds }]
 imagePullSecrets: []
@@ -25,6 +20,12 @@ fullnameOverride: ""
 service:
   type: ClusterIP
   port: 7517
+  # Le port des agents : le serveur MCP seul, sans en-têtes de proxy. Les pods de
+  # projet et de session le joignent ; l'ingress ne doit pas y mener.
+  agentPort: 7518
+  # Le port des hôtes de runner des pods (#416) : leur seule connexion WebSocket. Les
+  # pods `sealed`, à qui le port des agents est fermé, le joignent encore.
+  runnerPort: 7519
 
 ingress:
   enabled: false
@@ -95,6 +96,19 @@ storage:
     size: 20Gi
     existingClaim: ""
 
+  # Les sauvegardes planifiées de la base, de la mémoire et des clés (docs/backup.md),
+  # montées en /home/node/backups. Désactivé : elles vont dans `backups/` du volume
+  # data, ce qui protège d'une fausse manœuvre ou d'une base abîmée, pas de la perte du
+  # disque. Donne-lui une StorageClass sur un autre disque que celle de data. Compte
+  # `keep` fois la base compressée (le quart de sa taille, environ), plus la mémoire.
+  # L'heure et le nombre gardé se règlent dans `config`, section [backup].
+  backups:
+    enabled: false
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    size: 20Gi
+    existingClaim: ""
+
 # --- Configuration applicative -------------------------------------------------
 # Rendu dans un ConfigMap et passé via SOLERA_CONFIG. Laisse vide pour t'en
 # remettre aux valeurs par défaut du serveur.
@@ -107,6 +121,59 @@ config: ""
   #
   #   [retention]
   #   archived_events_days = 90
+
+# Proxys dont les en-têtes X-Forwarded-* sont crus : adresses, plages CIDR, noms
+# (loopback, linklocal, uniquelocal) séparés par des virgules, ou un nombre de sauts.
+# Le défaut croit l'ingress de k3s, dont les pods sont en 10.42.0.0/16 : sans lui,
+# la limite de tentatives de connexion compterait tous les clients comme un seul.
+# Mets ici le CIDR des pods de ton cluster s'il diffère. Un client qui joint le
+# port de l'interface depuis ce CIDR peut écrire son X-Forwarded-For : `networkPolicy`
+# ci-dessous réserve ce port à l'ingress. Les pods d'agents ont le leur, qui ignore
+# ces en-têtes.
+trustedProxies: "loopback,10.42.0.0/16"
+
+# Une NetworkPolicy qui n'admet sur le port de l'interface que l'ingress, et sur le
+# port des agents (`service.agentPort`) que les pods de `environments.namespace`,
+# quand les environnements sont activés : ils y joignent le MCP de Solera, sans
+# pouvoir écrire de X-Forwarded-For. L'egress n'est pas touché. Il faut un CNI qui
+# applique les NetworkPolicy (celui de k3s le fait). Les sondes du kubelet partent
+# du nœud, que les CNI courants laissent passer.
+networkPolicy:
+  enabled: false
+  # Qui est l'ingress, en sources de NetworkPolicy (`from`). Le défaut est le
+  # Traefik de k3s. Pour l'opérateur Tailscale :
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: tailscale
+  # Un contrôleur en hostNetwork arrive avec l'adresse du nœud : décris-le par un
+  # `ipBlock`.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  # D'autres sources admises, une sonde de supervision par exemple. Chacune peut
+  # écrire son X-Forwarded-For si son adresse est dans trustedProxies.
+  extraFrom: []
+
+# Les métriques Prometheus (#419) : `GET /metrics` sur un port à part, sans
+# authentification, que l'ingress ne connaît pas. Le Service expose le port
+# `metrics`. Tableau de bord : deploy/grafana/.
+metrics:
+  enabled: false
+  port: 9464
+  # Les annotations de découverte posées sur le pod, une seule famille :
+  # `grafana` (k8s.grafana.com/*, Alloy et le chart k8s-monitoring),
+  # `prometheus` (prometheus.io/*), ou `none` (ServiceMonitor, config statique).
+  annotations: grafana
+  # Qui lit les métriques, en sources de NetworkPolicy (`from`), quand
+  # `networkPolicy.enabled` : obligatoire alors. Pour Alloy dans `monitoring` :
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: monitoring
+  from: []
 
 # debug | info | warn | error
 logLevel: info
@@ -132,20 +199,84 @@ resources:
 # jeton de compte de service monté. `environments.enabled` le monte quand même.
 automountServiceAccountToken: false
 
-# Le compte de service du pod de Solera. Vide : celui du namespace (`default`).
-# Le chart ne le crée pas : ses droits sur le namespace des environnements
-# (pods, pods/exec, pods/log, services) se donnent à part, avec ce namespace.
+# Le compte de service du pod de Solera. `create` : le chart le crée, au nom donné ou,
+# vide, au nom de la release. Sans `create`, le compte nommé, à créer à part, ou
+# `default` si rien n'est nommé, ce que `environments.enabled` refuse. Ses droits sur le
+# namespace des environnements viennent du chart (envs-rbac.yaml).
 serviceAccount:
+  create: true
   name: ""
 
 # Les environnements « pod » (ADR 0002) : le dev container d'un projet tourne dans
 # un pod à lui, dans un namespace verrouillé, au lieu de Docker, absent du
-# cluster. Il faut le namespace, ses deux PVC `solera-workspace` et `solera-data`
-# sur les mêmes dossiers que ceux de Solera, et le compte de service ci-dessus
-# avec ses droits. Désactivé : le dev container n'est pas proposé dans le cluster.
+# cluster. Le chart pose ses garde-fous (#418) : le namespace en Pod Security
+# `restricted`, son quota et sa LimitRange, sa NetworkPolicy, les droits du compte
+# de service ci-dessus, et l'admission qui borne les pods et les Services de Solera
+# (Kubernetes 1.30 ou plus). Solera ne démarre aucun pod dans un namespace qui n'est
+# pas en `restricted`. Restent à fournir : les deux PVC `solera-workspace` et
+# `solera-data` du namespace, sur les mêmes dossiers que ceux de Solera.
+# Désactivé : le dev container n'est pas proposé dans le cluster.
 environments:
   enabled: false
   namespace: solera-envs
+  # false : le namespace existe déjà, créé à part ; il lui faut alors le label
+  # pod-security.kubernetes.io/enforce: restricted. Le chart y pose le reste.
+  createNamespace: true
+  # Le quota du namespace : contre un emballement, pas un plafond de sessions. La
+  # moitié de la mémoire d'un nœud de 16 Gio en réservations ; la somme des limites
+  # dépasse volontairement la RAM, les pods ne touchent pas tous leur plafond ensemble.
+  quota:
+    requests.memory: 8Gi
+    limits.memory: 24Gi
+    pods: "30"
+    # L'aperçu : chaque LoadBalancer Tailscale coûte un proxy dans son namespace.
+    services: "20"
+    services.loadbalancers: "10"
+    # Un LoadBalancer porte allocateLoadBalancerNodePorts: false (admission).
+    services.nodeports: "0"
+    # solera-workspace et solera-data ; Solera n'a pas le droit d'en créer.
+    persistentvolumeclaims: "2"
+  # Les défauts d'un conteneur qui ne dit rien ; le plafond mémoire par conteneur est
+  # `memoryMax`. ephemeral-storage borne la couche du conteneur (HOME, caches, /tmp) :
+  # au-delà, le pod est expulsé plutôt que de remplir le disque du nœud.
+  limitRange:
+    defaultRequest:
+      cpu: 100m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    default:
+      memory: 2Gi
+      ephemeral-storage: 10Gi
+    maxEphemeralStorage: 20Gi
+  networkPolicy:
+    # Le DNS du cluster, en destinations de NetworkPolicy (`to`). Le défaut : CoreDNS
+    # de k3s et de la plupart des distributions.
+    dnsTo:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    # Les sorties refusées dans internet : les plages privées (pods, Services, API du
+    # cluster, LAN), le CGNAT de Tailscale et les métadonnées des clouds.
+    egressExcept:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    # Les proxys de l'aperçu, admis vers les pods avec `previewTag`.
+    previewFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tailscale
+  # Les sessions `sealed` (#412) : leur pod ne sort que par le proxy de sa session,
+  # qui tourne dans le pod de Solera sur un port de cette plage. Une session scellée
+  # en tient un. Ni DNS ni internet en direct : la NetworkPolicy des pods scellés.
+  sealedProxyPorts:
+    from: 7600
+    to: 7699
   # Réservation et limite de chaque pod de projet. La réservation se pose
   # toujours : sans elle, l'API reprend la limite et le quota s'épuise vite.
   # La limite est celle d'un projet qui n'a rien réglé ; ses réglages la changent,
@@ -154,11 +285,20 @@ environments:
   memoryRequest: 512Mi
   memoryLimit: 4Gi
   memoryMax: 8Gi
+  # Le pod d'un projet (et celui des sessions hors projet) s'arrête après ces minutes
+  # sans session vivante, sans terminal ni action en cours, et sans personne branché
+  # sur son aperçu (#741). La session suivante le recrée ; les volumes de ses services
+  # docker-compose restent. 0 : jamais d'arrêt automatique.
+  idleMinutes: 30
   # L'aperçu des serveurs de dev sur le tailnet (#309) : un Service LoadBalancer de
   # l'opérateur Tailscale par pod, `<projet>-dev` sur le tailnet, en TCP brut. Il
   # faut l'opérateur dans le cluster, et le tag dans les tagOwners de l'ACL, possédé
   # par le tag de l'opérateur. Vide : pas d'aperçu.
   previewTag: ""
+  # L'image des pods d'un projet sans devcontainer.json, et des sessions hors projet
+  # (#408). Vide : l'image `workstation` de la version du serveur (build-essential,
+  # python3, pnpm, gh, mise), dans le dépôt de `image.repository`.
+  defaultImage: ""
 
 # L'image tourne en tant qu'utilisateur `node` (uid 1000), déjà pourvu d'un HOME
 # inscriptible. fsGroup aligne la propriété des volumes montés sur ce compte.

@@ -15,12 +15,11 @@ directories:
 files:
   - dist/**
   - package.json
-# `stage/` entier plutôt que `stage/solera` : electron-builder écarte toujours le
-# node_modules placé à la racine d'une source copiée, et le serveur ne démarrerait pas.
-# Un niveau plus bas, il passe.
-extraResources:
-  - from: stage
-    to: .
+  # L'icône de la barre système (src/tray.ts) : les ressources de construction n'entrent
+  # pas d'elles-mêmes dans l'app.
+  - resources/icon.png
+# Le serveur et son Node (`stage/`) sous macOS et Linux ; sous Windows, le serveur tourne
+# dans WSL2 et l'app n'embarque que les scripts qui l'y installent (`wsl/`, src/wsl.ts).
 # Sans version : `releases/latest/download/<nom>` mène toujours au dernier paquet, et le
 # site comme le README en font des liens de téléchargement direct.
 artifactName: Solera-${os}-${arch}.${ext}
@@ -47,6 +46,12 @@ mac:
   # un Mac Apple Silicon refuse de lancer l'app. Le runtime durci exigerait une
   # dérogation de validation des bibliothèques avec une signature ad hoc.
   identity: '-'
+  extraResources: &stage
+    # `stage/` entier plutôt que `stage/solera` : electron-builder écarte toujours le
+    # node_modules placé à la racine d'une source copiée, et le serveur ne démarrerait
+    # pas. Un niveau plus bas, il passe.
+    - from: stage
+      to: .
   hardenedRuntime: false
   extendInfo:
     # Demandée par macOS dès que la dictée ouvre le micro ; sans elle, l'app est tuée.
@@ -57,6 +62,9 @@ win:
   # d'administrateur. Pas encore de signature : SmartScreen avertit au premier lancement.
   target:
     - nsis
+  extraResources:
+    - from: wsl
+      to: wsl
 
 linux:
   # Le .deb installe un profil AppArmor : depuis Ubuntu 24.04, sans lui, le bac à sable
@@ -65,6 +73,7 @@ linux:
   target:
     - deb
     - AppImage
+  extraResources: *stage
   category: Development
   executableName: solera
   # Le .deb exige un mainteneur, faute de quoi electron-builder demande un e-mail

@@ -26,6 +26,7 @@ import { ArtifactStore } from '../src/artifacts/store.js'
 import { CARD_TOOLS } from '../src/cards/mcp-tools.js'
 import { createApiToken } from '../src/auth/api-tokens.js'
 import type { Config } from '../src/config.js'
+import type { Backend } from '../src/environments/confined/backend.js'
 import { Environments } from '../src/environments/environments.js'
 import { EventLog } from '../src/events/event-log.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
@@ -69,8 +70,10 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
-// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`).
-const CARDS = new Set(CARD_TOOLS.map((tool) => tool.name))
+// Les outils de cartes ont leur propre test (`mcp-card-tools.test.ts`), et ceux nés après
+// le portage n'ont pas d'ancien serveur à qui ressembler : le broker de push (#417),
+// testé par `branch-broker.test.ts`.
+const CARDS = new Set([...CARD_TOOLS.map((tool) => tool.name), 'push_branch', 'open_pr'])
 
 /**
  * Les outils fondus dans un autre (#366) : l'ancien nom ne s'annonce plus, l'outil qui le
@@ -214,7 +217,8 @@ export async function harness(t: TestContext) {
     },
     statusBus: new EventEmitter(),
     resolveDefaults: async (config: AgentConfig) => config,
-    environments: new Environments(db),
+    // Une tâche est confinée (D15) : la sonde est remplacée, la réponse ne dépend pas de la machine.
+    environments: new Environments(db, null, async () => ({ backend: {} as Backend }), null, 'linux'),
     runnerEnvironment: () => undefined,
   } as unknown as SessionManager
   const catalog: Record<string, AgentModelDto[]> = {

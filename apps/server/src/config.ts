@@ -1,10 +1,61 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
 import { cronScheduleSchema } from '@solera/protocol'
+import { DEFAULT_IDLE_MINUTES } from './environments/idle.js'
+
+/** Les plages nommées que comprend `proxy-addr`, sur lequel Fastify s'appuie. */
+const PROXY_PRESETS = new Set(['loopback', 'linklocal', 'uniquelocal'])
+
+/**
+ * Les proxys dont Solera croit les en-têtes `X-Forwarded-*` par défaut : la boucle locale
+ * seule, d'où proxifient un nginx sur la même machine et Tailscale Serve. Pas les réseaux
+ * privés : une machine du réseau local, ou un pod du cluster, y écrirait elle-même
+ * l'adresse que compte la limite de connexion. Le chart Helm ajoute le CIDR des pods,
+ * où vit l'ingress (`trustedProxies`).
+ */
+const DEFAULT_TRUSTED_PROXIES = ['loopback']
+
+/** Une plage nommée, une adresse, ou une adresse suivie de `/préfixe` ou `/masque`. */
+function isTrustedProxyEntry(entry: string): boolean {
+  if (PROXY_PRESETS.has(entry)) return true
+  const [address = '', range, ...rest] = entry.split('/')
+  const family = isIP(address)
+  if (!family || rest.length > 0) return false
+  if (range === undefined) return true
+  if (/^\d+$/.test(range)) return Number(range) <= (family === 4 ? 32 : 128)
+  return isIP(range) === family
+}
+
+const trustedProxiesSchema = z.union([
+  z.number().int().min(0),
+  z.array(
+    z.string().refine(isTrustedProxyEntry, (entry) => ({
+      message: `adresse de proxy invalide : ${entry}`,
+    })),
+  ),
+])
+
+/**
+ * Lit `SOLERA_TRUSTED_PROXIES` : un nombre de sauts (`1`), ou une liste séparée par des
+ * virgules (`loopback,10.42.0.0/16`). Absente, le défaut.
+ */
+export function parseTrustedProxies(raw: string | undefined): number | string[] {
+  if (raw === undefined) return [...DEFAULT_TRUSTED_PROXIES]
+  const trimmed = raw.trim()
+  const value = /^\d+$/.test(trimmed)
+    ? Number(trimmed)
+    : trimmed.split(',').map((entry) => entry.trim()).filter(Boolean)
+  const parsed = trustedProxiesSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new Error(`SOLERA_TRUSTED_PROXIES invalide : ${parsed.error.issues.map((i) => i.message).join(', ')}`)
+  }
+  return parsed.data
+}
 
 const configSchema = z.object({
   server: z
@@ -29,6 +80,35 @@ const configSchema = z.object({
        * déduction se trompe : un proxy devant, un nom à préférer.
        */
       agentUrl: z.string().default(''),
+      /**
+       * Un second port, réservé aux agents qui joignent Solera par le réseau : les pods
+       * de projet et de session du cluster (`http/agent-listener.ts`). Il ne sert que le
+       * serveur MCP et ignore les en-têtes de proxy. Zéro : pas de second port.
+       */
+      agentPort: z.number().int().min(0).max(65535).default(0),
+      /**
+       * Un troisième port, réservé à la connexion des hôtes de runner des pods
+       * (`http/agent-listener.ts`, `listenForRunners`) : il ne sert que ce WebSocket. Les
+       * pods `sealed`, à qui le port des agents est fermé, le joignent encore (#416).
+       * Zéro : les hôtes passent par le port des agents.
+       */
+      runnerPort: z.number().int().min(0).max(65535).default(0),
+      /**
+       * Le port des métriques Prometheus (`metrics/listener.ts`), à part de celui de
+       * l'interface et sans authentification : à n'ouvrir qu'au collecteur. Zéro : pas
+       * de métriques.
+       */
+      metricsPort: z.number().int().min(0).max(65535).default(0),
+      /**
+       * Les proxys dont les en-têtes `X-Forwarded-For`, `-Proto` et `-Host` sont crus :
+       * une liste d'adresses, de plages CIDR ou de noms (`loopback`, `linklocal`,
+       * `uniquelocal`), ou un nombre de sauts à croire en partant du socket.
+       *
+       * L'adresse du client en dépend, et avec elle la limite de tentatives de connexion :
+       * croire tout le monde laisserait un client écrire lui-même l'adresse comptée, et
+       * la changer à chaque essai. Une liste vide ne croit personne.
+       */
+      trustedProxies: trustedProxiesSchema.default(DEFAULT_TRUSTED_PROXIES),
     })
     .default({}),
   limits: z
@@ -57,6 +137,25 @@ const configSchema = z.object({
        * autres ménages pour ne pas se retrouver à quatre sur l'unique rédacteur SQLite.
        */
       autoArchiveSchedule: cronScheduleSchema.default('45 4 * * *'),
+    })
+    .default({}),
+  backup: z
+    .object({
+      /**
+       * Sauvegarde planifiée de la base, de la mémoire et des clés : `backup/backup.ts`.
+       * Vrai par défaut : une instance sans sauvegarde ne le découvre qu'en la perdant.
+       */
+      enabled: z.boolean().default(true),
+      /**
+       * Où les écrire. Vide : `backups/` dans le dossier de données, qui protège d'une
+       * fausse manœuvre ou d'une base abîmée, pas de la perte du disque. Un autre
+       * disque vaut mieux. `SOLERA_BACKUP_DIR` l'emporte, pour le chart Helm.
+       */
+      dir: z.string().default(''),
+      /** Au petit matin, avant les ménages de 4 h, qui écrivent dans la base. */
+      schedule: cronScheduleSchema.default('30 3 * * *'),
+      /** Combien en garder ; les plus anciennes s'effacent après chaque sauvegarde réussie. */
+      keep: z.number().int().min(1).default(7),
     })
     .default({}),
   mcp: z
@@ -127,6 +226,36 @@ const configSchema = z.object({
       path: z.string().default(''),
     })
     .default({}),
+  runners: z
+    .object({
+      /**
+       * Fait tourner les sessions de l'hôte non confinées dans un hôte de runner, hors du
+       * process du serveur (ADR 0006) : elles survivent alors à ses redémarrages. Une
+       * session confinée `workspace` sur la machine a alors le sien, sous srt (#732).
+       *
+       * Faux par défaut le temps de l'essayer sur de vraies sessions : un hôte de runner
+       * coûte environ 80 Mo et change la façon dont les agents meurent. Sous systemd,
+       * l'hôte prend son propre scope pour survivre au service (`runner-hosts/launcher.ts`).
+       */
+      host: z.boolean().default(false),
+      /**
+       * Heures sans serveur, et sans tour en cours, au bout desquelles un hôte de runner
+       * s'arrête seul.
+       */
+      orphanHours: z.number().positive().default(24),
+    })
+    .default({}),
+  devcontainers: z
+    .object({
+      /**
+       * Minutes sans session, terminal, aperçu ouvert ni VS Code au bout desquelles
+       * Solera arrête le dev container Docker d'un projet, ses services docker-compose
+       * avec (#744) ; la session suivante le relance. Zéro : jamais. Dans un cluster,
+       * c'est le chart qui règle les pods (`environments.idleMinutes`).
+       */
+      idleMinutes: z.number().min(0).default(DEFAULT_IDLE_MINUTES),
+    })
+    .default({}),
   skills: z
     .object({
       /**
@@ -195,6 +324,8 @@ export interface Paths {
    */
   threads: string
   logs: string
+  /** Les hôtes de runner : leur log et leur spool, voir `runner-hosts/`. */
+  runnerHosts: string
   /** Bibliothèque de skills, voir `skill-library/layout.ts`. */
   skillLibrary: string
   /** Mémoire des agents, un dossier par projet, voir `memory/store.ts`. */
@@ -228,6 +359,8 @@ export interface Paths {
   containerAgents: string
   /** Les dev containers que Solera génère pour un projet qui n'en a pas. */
   devcontainers: string
+  /** La confiance donnée au `devcontainer.json` du dépôt de chaque projet (#402). */
+  devcontainerTrust: string
   /** Les homes des agents dans les conteneurs, un par compte. */
   containerHomes: string
   /** Les dossiers d'un conteneur éphémère, le temps de sa vie. */
@@ -273,6 +406,7 @@ export function dataPaths(data: string): Omit<Paths, 'skillSourcesCache' | 'webR
     worktrees: join(data, 'worktrees'),
     threads: join(data, 'threads'),
     logs: join(data, 'logs'),
+    runnerHosts: join(data, 'runner-hosts'),
     skillLibrary: join(data, 'skill-library'),
     memory: join(data, 'memory'),
     codexAccounts: join(data, 'codex-accounts'),
@@ -287,6 +421,7 @@ export function dataPaths(data: string): Omit<Paths, 'skillSourcesCache' | 'webR
     scheduleState: join(data, 'schedule-state'),
     containerAgents: join(data, 'container-agents'),
     devcontainers: join(data, 'devcontainers'),
+    devcontainerTrust: join(data, 'devcontainer-trust'),
     containerHomes: join(data, 'container-homes'),
     ephemeral: join(data, 'ephemeral'),
     bin: join(data, 'bin'),
@@ -347,7 +482,33 @@ export function loadConfig(): Config {
     }
     config.server.port = port
   }
+  if (process.env.SOLERA_AGENT_PORT) {
+    const port = Number(process.env.SOLERA_AGENT_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_AGENT_PORT invalide: ${process.env.SOLERA_AGENT_PORT}`)
+    }
+    config.server.agentPort = port
+  }
+  if (process.env.SOLERA_RUNNER_PORT) {
+    const port = Number(process.env.SOLERA_RUNNER_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_RUNNER_PORT invalide: ${process.env.SOLERA_RUNNER_PORT}`)
+    }
+    config.server.runnerPort = port
+  }
+  if (process.env.SOLERA_METRICS_PORT) {
+    const port = Number(process.env.SOLERA_METRICS_PORT)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`SOLERA_METRICS_PORT invalide: ${process.env.SOLERA_METRICS_PORT}`)
+    }
+    config.server.metricsPort = port
+  }
   if (process.env.SOLERA_AGENT_URL) config.server.agentUrl = process.env.SOLERA_AGENT_URL
+  if (process.env.SOLERA_BACKUP_DIR) config.backup.dir = process.env.SOLERA_BACKUP_DIR
+  if (process.env.SOLERA_TRUSTED_PROXIES !== undefined) {
+    config.server.trustedProxies = parseTrustedProxies(process.env.SOLERA_TRUSTED_PROXIES)
+  }
+  assertDistinctPorts(config.server)
 
   const paths = resolvePaths()
   return {
@@ -355,4 +516,28 @@ export function loadConfig(): Config {
     paths,
     sessionCookie: `solera_session_${createHash('sha256').update(paths.data).digest('hex').slice(0, 8)}`,
   }
+}
+
+/**
+ * Le port des agents et celui des métriques, quand ils sont ouverts, ne peuvent pas
+ * reprendre un port déjà pris : le serveur tomberait sur EADDRINUSE après avoir ouvert
+ * l'interface, à moitié démarré. Mieux vaut le dire avant.
+ */
+export function assertDistinctPorts(server: { port: number; agentPort: number; runnerPort?: number; metricsPort: number }): void {
+  const taken = new Map<number, string>([[server.port, 'server.port']])
+  for (const [name, port] of [
+    ['server.agent_port', server.agentPort],
+    ['server.runner_port', server.runnerPort ?? 0],
+    ['server.metrics_port', server.metricsPort],
+  ] as const) {
+    if (port === 0) continue
+    const other = taken.get(port)
+    if (other) throw new Error(`${name} (${port}) reprend le port de ${other} : donne-lui le sien`)
+    taken.set(port, name)
+  }
+}
+
+/** Le dossier des sauvegardes : celui de la configuration, à défaut `backups/` dans les données. */
+export function backupRoot(config: Pick<Config, 'backup' | 'paths'>): string {
+  return config.backup.dir || join(config.paths.data, 'backups')
 }
