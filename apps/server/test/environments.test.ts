@@ -225,6 +225,10 @@ test("dans le cluster, toute session a un pod : la machine est refusée, une ses
   assert.deepEqual(environments.choices(null), [DEVCONTAINER])
   await assert.rejects(environments.assertAvailable(null, DEVCONTAINER_CONFINED), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
   assert.throws(() => environments.provider(DEVCONTAINER_CONFINED, scope, null), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
+  // Refusée dès la préparation : le pod partagé ne démarre pas pour elle (#729).
+  const before = prepared.length
+  await assert.rejects(environments.prepare(DEVCONTAINER_CONFINED, null, { cwd: dir }), (err: EnvironmentUnavailableError) => err.code === 'confined_without_project')
+  assert.equal(prepared.length, before)
 
   // Sans image par défaut, une session hors projet le dit, sans renvoyer aux réglages d'un projet.
   const withoutImage = new Environments(db, null, nativeConfinement, { ...pods, threads, available: (project: { id: string }) => project.id !== 'threads' } as unknown as PodEnvironments)

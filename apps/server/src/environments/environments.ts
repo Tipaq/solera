@@ -244,6 +244,10 @@ export class Environments {
    * Lève, avec la raison, quand il ne peut pas servir.
    */
   async prepare(environment: ExecutionEnvironment, projectId: string | null, need: ContainerNeed): Promise<void> {
+    // Refusé avant tout démarrage : sans cela, une session hors projet confinée ferait
+    // démarrer le pod partagé avant que `provider` ne la refuse (#729).
+    const outside = this.outsideProjectRefusal(environment, projectId)
+    if (outside) throw refused(environment, outside)
     // Sans lire la sonde : seul compte ici que le moteur se prépare, et le confinement natif
     // n'a rien à préparer. `assertNativeConfinement` la joue avant `provider`.
     const resolution = this.resolution(environment, this.platform(projectId, false), need.agent ?? null)

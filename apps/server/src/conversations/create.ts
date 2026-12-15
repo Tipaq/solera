@@ -107,15 +107,20 @@ export async function createConversation(
       : input.autonomous
         ? sessions.environments.forAutonomous(input.projectId, input.autonomous.confined, input.autonomous.launch)
         : sessions.environments.ofProject(input.projectId))
-  // Le lieu d'une tâche Savoir ou Instance n'est pas monté dans le pod des sessions hors projet, et le
-  // dossier de l'instance tient la base et `secret.key` (#408).
-  if (input.projectId === null && input.place && sessions.environments.pods) {
+  // Dans un cluster, le dossier de l'instance ne se monte dans aucun pod : il tient la base
+  // et `secret.key` (#408). Le vault, lui, se monte dans le pod des fils s'il est sur un
+  // volume (#729).
+  const pods = sessions.environments.pods
+  if (input.projectId === null && input.place === 'instance' && pods) {
     throw new EnvironmentUnavailableError(
       environment,
-      'A Knowledge or Instance task does not run in a Kubernetes cluster yet: its folder is not mounted in the pod of sessions outside a project.',
+      "An Instance task does not run in a Kubernetes cluster: Solera's data folder, with its database and its keys, is mounted in no pod.",
       { code: 'place_in_cluster' },
     )
   }
+  const vault = input.projectId === null && input.place === 'vault' && pods ? pods.vaultOf() : null
+  const vaultRefusal = vault === null ? null : pods!.vaultRefusal(vault)
+  if (vaultRefusal) throw new EnvironmentUnavailableError(environment, vaultRefusal, { code: 'vault_outside_volumes', params: { detail: vaultRefusal } })
   // opencode n'a ni auto mode ni compte isolé : seul, il ne tourne que dans
   // l'environnement du projet, en demandant (D15).
   if (input.autonomous && !runsUnattended(input.agent, isConfined(environment))) {

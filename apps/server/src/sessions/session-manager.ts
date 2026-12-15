@@ -105,6 +105,7 @@ import { currentOs } from '../environments/engines.js'
 import { EphemeralPod } from '../environments/kubernetes/confined.js'
 import { PodEnvironment } from '../environments/kubernetes/environment.js'
 import { PodEnvironments, THREADS_POD_PROJECT } from '../environments/kubernetes/pods.js'
+import { vaultRoot } from '../settings/app-settings.js'
 import { readMemoryBudget, type MemoryBudget } from '../platform/memory.js'
 import { admit, type Room } from './admission.js'
 import { LiveActivity } from './live-activity.js'
@@ -299,6 +300,7 @@ export class SessionManager {
   ) {
     this.mcpTokens = new McpSessionTokens(db)
     const pods = PodEnvironments.inCluster(config.paths, config.server, (projectId) => podUsersOf(db, projectId))
+    if (pods) pods.vaultOf = () => vaultRoot(db, config)
     const accounts = {
       usersOf: (projectId: string) => podUsersOf(db, projectId),
       accountHomesOf: (userId: string) => [
