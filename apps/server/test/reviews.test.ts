@@ -362,7 +362,7 @@ test('revue : une carte enfant vise la branche de sa parente, que Solera crée e
 
   const brief = projectOverview(db, { projectId: 'project', conversationId: AUTHOR, soleraMcp: true } as Parameters<typeof projectOverview>[1]) ?? ''
   assert.match(brief, /vers `parent\/6-jalon-vite`/)
-  assert.match(brief, /skill `delivery`/)
+  assert.match(brief, /skill `delivery`.*push_branch.*open_pr.*request_review/)
 })
 
 test('revue : au vert, la PR d’une enfant se fusionne quand l’auteure se tait, et la carte se termine', async (t) => {

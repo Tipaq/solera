@@ -283,7 +283,7 @@ function deliveryBriefing(db: Db, input: OverviewInput): string | null {
   const close = input.cardFiling
     ? " Une fois la PR fusionnée et le résultat vérifié, propose de clore la carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié : le clic archive ses sessions, la tienne comprise, et retire ton worktree."
     : ''
-  return `Si tu livres du code pour cette carte, livre-le par une PR ${target}, relue avant fusion : suis le skill \`delivery\` (les consignes du projet, si elles décrivent un autre flow, priment). ${end}${close}`
+  return `Si tu livres du code pour cette carte, livre-le par une PR ${target}, relue avant fusion : suis le skill \`delivery\` (les consignes du projet, si elles décrivent un autre flow, priment). Si ce skill n'est pas installé : les outils du serveur (\`push_branch\`, \`open_pr\`, \`request_review\` avec le numéro de la PR), puis \`git\` et \`gh\` quand l'outil échoue, puis demande le geste à l'utilisateur. ${end}${close}`
 }
 
 /** Ce qu'un agent fait seul sur sa carte (#66), dit dans les deux cas du briefing. */
