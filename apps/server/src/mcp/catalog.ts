@@ -62,7 +62,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   ...FILING_TOOLS,
   ...WORKTREE_TOOLS,
   ...ACTION_TOOLS,
-  scheduleTaskTool,
+  asLegacy(scheduleTaskTool),
   ...CARD_TOOLS,
   setProjectImageTool,
   shareArtifactTool,

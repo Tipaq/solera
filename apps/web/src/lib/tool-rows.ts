@@ -148,7 +148,10 @@ function speaks(item: ChatItem): boolean {
 }
 
 function proposesCheck(tool: ToolItem): boolean {
-  if (!isSoleraTool(tool.name, 'schedule_task')) return false
-  const input = tool.input as { check_script?: unknown } | null
-  return typeof input?.check_script === 'string' && input.check_script.trim() !== ''
+  const hasScript = (input: { check_script?: unknown } | null | undefined) =>
+    typeof input?.check_script === 'string' && input.check_script.trim() !== ''
+  if (isSoleraTool(tool.name, 'schedule_task')) return hasScript(tool.input as { check_script?: unknown } | null)
+  if (!isSoleraTool(tool.name, 'manage_actions')) return false
+  const changes = (tool.input as { changes?: unknown } | null)?.changes
+  return Array.isArray(changes) && changes.some((change) => (change as { type?: unknown })?.type === 'agent' && hasScript(change))
 }

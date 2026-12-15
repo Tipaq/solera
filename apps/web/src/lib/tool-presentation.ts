@@ -49,6 +49,7 @@ const SOLERA_LABELS: Record<string, MessageKey> = {
   edit_subtasks: 'soleraTool.edit_subtasks',
   promote_subtask: 'soleraTool.promote_subtask',
   link_card: 'soleraTool.link_card',
+  manage_actions: 'soleraTool.manage_actions',
   list_actions: 'soleraTool.list_actions',
   register_action: 'soleraTool.register_action',
   remove_action: 'soleraTool.remove_action',

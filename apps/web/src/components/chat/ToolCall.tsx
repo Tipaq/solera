@@ -329,7 +329,7 @@ export const ToolCall = memo(function ToolCall({
       ))}
 
       {tool.status === 'done' && isSoleraTool(tool.name, 'share_artifact') ? <ArtifactBlock tool={tool} /> : null}
-      {tool.status === 'done' && isSoleraTool(tool.name, 'schedule_task') ? <ScheduleApprovalStrip tool={tool} /> : null}
+      {tool.status === 'done' && (isSoleraTool(tool.name, 'schedule_task') || isSoleraTool(tool.name, 'manage_actions')) ? <ScheduleApprovalStrip tool={tool} /> : null}
     </div>
   )
 },

@@ -1594,6 +1594,7 @@ export const fr: Catalog = {
   'soleraTool.edit_subtasks': "Modifier les étapes",
   'soleraTool.promote_subtask': "Promouvoir une étape en carte",
   'soleraTool.link_card': "Relier des cartes",
+  'soleraTool.manage_actions': "Gérer les actions",
   'soleraTool.list_actions': "Lister les actions",
   'soleraTool.register_action': "Enregistrer une action",
   'soleraTool.remove_action': "Retirer une action",
