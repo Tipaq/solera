@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { BackupPaths } from '../backup/backup.js'
-import { underUserUnit } from '../platform/systemd-unit.js'
+import { thisProcessUnderUserUnit } from '../platform/systemd-unit.js'
 import { errorMessage } from '../text.js'
 import { LAUNCHD_LABEL, SYSTEMD_UNIT, versionOfRelease } from './layout.js'
 
@@ -261,7 +261,7 @@ export async function startService(sleep = (ms: number) => new Promise<void>((re
  * garde avec lui (ADR 0006, même détection que l'hôte de runner). Ailleurs, et sous
  * launchd, sa propre session suffit.
  */
-export function watchdogCommand(node: string, entry: string, plan: WatchdogPlan, scoped = underUserUnit()): string[] {
+export function watchdogCommand(node: string, entry: string, plan: WatchdogPlan, scoped = thisProcessUnderUserUnit()): string[] {
   const argv = [node, entry, JSON.stringify(plan)]
   if (!scoped) return argv
   return ['systemd-run', '--user', '--scope', '--collect', '--quiet', '--description=Solera: update watchdog', '--', ...argv]
