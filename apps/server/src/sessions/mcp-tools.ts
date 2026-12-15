@@ -4,7 +4,6 @@ import { loadTaskForToken } from '../http/v1/access.js'
 import { globalVariant } from '../mcp/global.js'
 import { originOf, performRequest } from '../mcp/requests.js'
 import { defineTool, listedAs, projectSession, SESSION_ID_DESCRIPTION, toolText, type McpToolContext } from '../mcp/tools.js'
-import { MAX_LAUNCH_PROMPT_CHARS } from './agent-requests.js'
 
 /**
  * Les outils MCP qui lancent, nomment et pilotent des sessions, servis par le serveur
@@ -23,7 +22,7 @@ export const startSessionTool = defineTool({
     prompt: z
       .string()
       .describe(
-        `La mission, en markdown, ${MAX_LAUNCH_PROMPT_CHARS} caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ton historique.`,
+        `La mission, en markdown. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ton historique.`,
       ),
     title: z.string().describe('Titre de la session dans Solera. Omettre pour le laisser venir de la mission.').optional(),
     agent: z.enum(AGENTS).describe('CLI de la session. Omettre pour le même que le tien.').optional(),
@@ -60,12 +59,6 @@ export const startSessionTool = defineTool({
   handler: (args, ctx) => {
     const prompt = args.prompt.trim()
     if (!prompt) return toolText('Le paramètre `prompt` est requis.', true)
-    if (prompt.length > MAX_LAUNCH_PROMPT_CHARS) {
-      return toolText(
-        `Mission trop longue (${prompt.length} caractères, ${MAX_LAUNCH_PROMPT_CHARS} au plus). Mets le détail dans un fichier et cite-le.`,
-        true,
-      )
-    }
     return performRequest(ctx, 'start_session', args)
   },
 })
@@ -95,12 +88,8 @@ export const renameSessionTool = defineTool({
     }),
   }),
   handler: (args, ctx) => {
-    // Revalidé par le service ; ici, pour que le modèle lise tout de suite quoi corriger.
-    const title = args.title.trim()
-    if (!title || title.length > MAX_SESSION_TITLE_CHARS || /[\u0000-\u001f\u007f]/u.test(title)) {
-      return toolText(`Le paramètre \`title\` est un titre sur une ligne, de 1 à ${MAX_SESSION_TITLE_CHARS} caractères.`, true)
-    }
-    return performRequest(ctx, 'rename_session', { title })
+    // Le service valide le titre et dit quoi corriger.
+    return performRequest(ctx, 'rename_session', { title: args.title.trim() })
   },
 })
 

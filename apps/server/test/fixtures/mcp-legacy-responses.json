@@ -317,7 +317,7 @@
     "properties": {
      "prompt": {
       "type": "string",
-      "description": "La mission, en markdown, 20000 caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil."
+      "description": "La mission, en markdown. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil."
      },
      "title": {
       "type": "string",
@@ -399,7 +399,7 @@
      },
      "prompt": {
       "type": "string",
-      "description": "La consigne rejouée à chaque tir, en markdown, 20000 caractères au plus. Elle doit se comprendre seule, la session ne connaissant rien de ce fil : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; `{{date}}`, `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}` les placent où tu veux."
+      "description": "La consigne rejouée à chaque tir, en markdown. Elle doit se comprendre seule, la session ne connaissant rien de ce fil : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; `{{date}}`, `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}` les placent où tu veux."
      },
      "every_minutes": {
       "type": "integer",
@@ -461,7 +461,7 @@
      },
      "check_script": {
       "type": "string",
-      "description": "Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang ; 20000 caractères au plus. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, 10 l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (`{{check_output}}` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui."
+      "description": "Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, 10 l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (`{{check_output}}` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui."
      },
      "check_timeout_seconds": {
       "type": "integer",
@@ -935,7 +935,7 @@
      },
      "project": {
       "type": "string",
-      "description": "Identifiant du projet de destination, tel que rendu par create_project. Omettre pour le projet de cette session, s'il en a un."
+      "description": "Nom ou identifiant du projet de destination (create_project rend l'identifiant). Omettre pour le projet de cette session, s'il en a un."
      }
     }
    }
@@ -977,7 +977,7 @@
   },
   "submit_review": {
    "name": "submit_review",
-   "description": "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : la carte passe « à vérifier » et l'auteure est prévenue. `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
+   "description": "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : l'auteure est prévenue (et Solera fusionne la PR d'une sous-carte dans la branche de sa carte mère). `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1214,7 +1214,7 @@
      },
      "prompt": {
       "type": "string",
-      "description": "La mission, en markdown, 20000 caractères au plus. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil."
+      "description": "La mission, en markdown. Elle doit se comprendre seule : contexte, fichiers en cause, ce qui est attendu, comment vérifier, et ce qu'il ne faut pas toucher. Ne cite pas « ce dont on parlait » : la session n'a pas ce fil."
      },
      "title": {
       "type": "string",
@@ -1289,7 +1289,7 @@
      },
      "prompt": {
       "type": "string",
-      "description": "La consigne rejouée à chaque tir, en markdown, 20000 caractères au plus. Elle doit se comprendre seule, la session ne connaissant rien de ce fil : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; `{{date}}`, `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}` les placent où tu veux."
+      "description": "La consigne rejouée à chaque tir, en markdown. Elle doit se comprendre seule, la session ne connaissant rien de ce fil : quoi vérifier, où, quoi faire d'une trouvaille (ouvrir une carte, écrire un rapport), et quoi ne pas toucher. Solera y ajoute la date du tir, la date et le lien du tir précédent et sa dernière réponse ; `{{date}}`, `{{previous_run_date}}`, `{{previous_run_url}}` et `{{previous_run_summary}}` les placent où tu veux."
      },
      "every_minutes": {
       "type": "integer",
@@ -1351,7 +1351,7 @@
      },
      "check_script": {
       "type": "string",
-      "description": "Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang ; 20000 caractères au plus. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, 10 l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (`{{check_output}}` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui."
+      "description": "Script de vérification joué par Solera avant chaque tour, pour ne réveiller le LLM que quand il y a quelque chose à faire (une version publiée, un fichier changé, un test qui casse). Shell par défaut, ou tout langage avec un shebang. Il tourne à la racine du projet. Code de sortie : 0 lance le tour, 10 l'écarte sans session (la première ligne de sa sortie sert de raison), tout autre code est une erreur et rien n'est lancé. Sa sortie standard est transmise au tour (`{{check_output}}` la place dans le prompt). Variables : SOLERA_STATE_DIR (dossier conservé d'un tir à l'autre, pour comparer avec la dernière fois), SOLERA_FIRED_AT, SOLERA_TRIGGER, SOLERA_PREVIOUS_RUN_AT, SOLERA_PROJECT_DIR. Le script ne tournera qu'une fois validé par l'utilisateur : dis-le-lui."
      },
      "check_timeout_seconds": {
       "type": "integer",
@@ -2256,7 +2256,7 @@
     "isError": true
    },
    {
-    "text": "Script de vérification trop long (20000 caractères au plus).",
+    "text": "`check_script` est le texte du script, 20000 caractères au plus.",
     "isError": true
    }
   ],
