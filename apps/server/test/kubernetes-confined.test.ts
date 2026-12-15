@@ -412,7 +412,7 @@ test('sealed (#631) : le pod naît en préparation, et les réglages des proxys 
   assert.equal(podSettingsOf(sealed, { port: 7517 })?.sealedMissing, undefined)
   assert.deepEqual(podSettingsOf({ ...sealed, SOLERA_RUNNER_PORT: '', SOLERA_ENVS_RUNNER_URL: '' }, { port: 7517 })?.sealedMissing, [
     'SOLERA_ENVS_RUNNER_URL (service.runnerPort)',
-    'SOLERA_RUNNER_PORT (service.runnerPort)',
+    'SOLERA_RUNNER_PORT',
   ])
   assert.deepEqual(podSettingsOf({ ...sealed, SOLERA_ENVS_SEALED_PORTS: '7699-7600' }, { port: 7517 })?.sealedMissing, [
     'SOLERA_ENVS_SEALED_PORTS (environments.sealedProxyPorts)',

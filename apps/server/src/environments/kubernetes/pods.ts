@@ -194,8 +194,9 @@ function sealedSettingsOf(env: NodeJS.ProcessEnv): Pick<PodSettings, 'sealed' | 
     // Sans le port des hôtes et l'adresse qui y mène, l'hôte d'un pod scellé perdrait le
     // serveur au scellement (#416).
     ...(env.SOLERA_ENVS_RUNNER_URL ? [] : ['SOLERA_ENVS_RUNNER_URL (service.runnerPort)']),
-    ...(runnerPort ? [] : ['SOLERA_RUNNER_PORT (service.runnerPort)']),
-    ...(agentPort ? [] : ['SOLERA_AGENT_PORT (service.agentPort)']),
+    // Le chart les écrit en dur : absents, c'est le chart qui est plus ancien que le serveur.
+    ...(runnerPort ? [] : ['SOLERA_RUNNER_PORT']),
+    ...(agentPort ? [] : ['SOLERA_AGENT_PORT']),
     ...(env.SOLERA_POD_IP ? [] : ['SOLERA_POD_IP (status.podIP)']),
     ...(ports && ports.from >= 1 && ports.to <= 65535 && ports.from <= ports.to
       ? []
@@ -209,10 +210,10 @@ function sealedSettingsOf(env: NodeJS.ProcessEnv): Pick<PodSettings, 'sealed' | 
 
 /** Le refus d'un pod `sealed` dans un cluster qui n'en a pas les réglages : ce qui manque, nommé. */
 export function sealedSettingsRefusal(settings: Pick<PodSettings, 'sealedMissing'>): ContainerRefusal {
-  const missing = settings.sealedMissing?.length ? settings.sealedMissing.join(', ') : 'environments.sealedProxyPorts, service.runnerPort'
+  const missing = settings.sealedMissing?.join(', ') || 'SOLERA_ENVS_SEALED_PORTS (environments.sealedProxyPorts)'
   return new ContainerRefusal(
     'sealed_settings_missing',
-    `This cluster does not set what a sealed pod needs: ${missing}. The Helm chart of this version sets them.`,
+    `This cluster does not set what a sealed pod needs: ${missing}. The Helm chart of this version of Solera sets them: update the chart, or add these variables to the deployment.`,
     { missing },
   )
 }
