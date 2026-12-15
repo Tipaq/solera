@@ -9,7 +9,7 @@ export function isSoleraTool(name: string, tool: string): boolean {
   return name === `mcp__solera__${tool}` || name === `solera/${tool}` || name === `solera_${tool}`
 }
 
-/** L'identifiant de tâche que `schedule_task` rend dans sa réponse : « … créée, id <uuid>. » */
-export function scheduledTaskIdOf(output: string | null): string | null {
-  return output?.match(/créée, id ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/)?.[1] ?? null
+/** Les identifiants de tâche que `schedule_task` rend dans sa réponse : « … créée, id <uuid>. », un par tâche créée. */
+export function scheduledTaskIdsOf(output: string | null): string[] {
+  return [...(output ?? '').matchAll(/créée, id ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g)].map((m) => m[1]!)
 }
