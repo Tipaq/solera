@@ -3,7 +3,7 @@
 # ---- build : monorepo pnpm -> arbre d'exécution autonome dans /out ----
 # Image complète (pas slim) : node-pty et better-sqlite3 compilent via node-gyp
 # et ont besoin de python3/make/g++, déjà présents ici.
-FROM node:22-bookworm AS build
+FROM node:26-bookworm AS build
 RUN corepack enable
 # Le binaire d'Electron ne sert qu'à lancer l'app de bureau depuis le dépôt.
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
@@ -30,7 +30,7 @@ RUN SOLERA_VERSION=$SOLERA_VERSION pnpm build \
  && rm -rf /out/node_modules/@anthropic-ai/claude-agent-sdk-*
 
 # ---- runtime ----
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 
 # git est indispensable (worktrees, diffs) ; tini récolte les enfants des PTY.
 #
