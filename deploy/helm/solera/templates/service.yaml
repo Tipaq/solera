@@ -16,6 +16,11 @@ spec:
       targetPort: agents
       protocol: TCP
       name: agents
+    # La connexion des hôtes de runner des pods, seule (#416).
+    - port: {{ .Values.service.runnerPort }}
+      targetPort: runners
+      protocol: TCP
+      name: runners
     {{- if .Values.metrics.enabled }}
     # Le port des métriques, pour un collecteur qui passe par le Service.
     # L'ingress ne mène qu'au port http.

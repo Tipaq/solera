@@ -115,6 +115,10 @@ spec:
             # projet et de session y viennent, jamais sur celui de l'interface (#716).
             - name: SOLERA_AGENT_PORT
               value: "7518"
+            # Le port des hôtes de runner des pods : leur seul WebSocket, que les pods
+            # `sealed` joignent encore quand le port des agents leur est fermé (#416).
+            - name: SOLERA_RUNNER_PORT
+              value: "7519"
             {{- if .Values.metrics.enabled }}
             # Le port des métriques Prometheus, sans authentification : ni le
             # Service de l'ingress ni la NetworkPolicy ne l'ouvrent à d'autres
@@ -143,6 +147,9 @@ spec:
               value: {{ .Values.environments.namespace | quote }}
             - name: SOLERA_ENVS_SOLERA_URL
               value: "http://{{ include "solera.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.agentPort }}"
+            # Et leurs hôtes de runner s'y connectent, au port qui leur est réservé (#416).
+            - name: SOLERA_ENVS_RUNNER_URL
+              value: "http://{{ include "solera.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.runnerPort }}"
             # Les proxys des pods `sealed` écoutent sur l'IP de ce pod, dans cette plage (#412).
             - name: SOLERA_POD_IP
               valueFrom:
@@ -186,6 +193,9 @@ spec:
               protocol: TCP
             - name: agents
               containerPort: 7518
+              protocol: TCP
+            - name: runners
+              containerPort: 7519
               protocol: TCP
             {{- if .Values.metrics.enabled }}
             - name: metrics

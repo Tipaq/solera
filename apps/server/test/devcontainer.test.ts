@@ -28,7 +28,7 @@ import {
   unreachableAdvice,
   type ContainerAccounts,
 } from '../src/environments/devcontainer/containers.js'
-import { DevcontainerEnvironment, type RunningContainer } from '../src/environments/devcontainer/environment.js'
+import { containerPathInside, containerUrlOfHost, type RunningContainer } from '../src/environments/devcontainer/environment.js'
 import {
   assertDevcontainerJson,
   defaultDevcontainerJson,
@@ -47,26 +47,6 @@ async function tempDir(t: TestContext, prefix: string): Promise<string> {
   return dir
 }
 
-/** Un `docker` qui note ses arguments et les variables que Solera lui confie, sans rien lancer. */
-async function fakeDocker(t: TestContext): Promise<{ docker: string; calls: () => Promise<string[][]>; envOf: () => Promise<string> }> {
-  const dir = await tempDir(t, 'solera-fake-docker-')
-  const docker = join(dir, 'docker')
-  await writeFile(
-    docker,
-    `#!/bin/sh\nfor a in "$@"; do printf '%s\\037' "$a"; done >> "${dir}/calls"\nprintf '\\n' >> "${dir}/calls"\n[ -f "${dir}/env" ] || env > "${dir}/env"\n`,
-  )
-  await chmod(docker, 0o755)
-  return {
-    docker,
-    calls: async () =>
-      (await readFile(join(dir, 'calls'), 'utf8'))
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => line.split('\x1f').slice(0, -1)),
-    envOf: () => readFile(join(dir, 'env'), 'utf8'),
-  }
-}
-
 function container(overrides: Partial<RunningContainer> = {}): RunningContainer {
   return {
     id: 'c0ffee',
@@ -82,89 +62,16 @@ function container(overrides: Partial<RunningContainer> = {}): RunningContainer 
   }
 }
 
-function exited(child: { exit: Promise<unknown> }): Promise<void> {
-  return child.exit.then(() => undefined)
-}
-
-test("un CLI se lance dans le conteneur par docker exec, sous l'utilisateur du devcontainer.json, dans son dossier", async (t) => {
-  const fake = await fakeDocker(t)
-  const host = { PATH: process.env.PATH, HOME: '/home/me', SOLERA_SECRET_ALREADY: 'x' }
-  const environment = new DevcontainerEnvironment(container(), fake.docker, host)
-  const binary = environment.resolveBinary('claude')
-  assert.equal(binary, `${AGENTS_MOUNT}/claude/2.1.301-linux-x64/package/claude`)
-
-  const child = environment.spawn({
-    command: binary!,
-    args: ['--print', 'hi'],
-    cwd: '/home/me/data/worktrees/p/feat',
-    env: { ...host, PATH: '/host/only', CLAUDE_CODE_OAUTH_TOKEN: 'sk-secret', LANG: 'fr_FR.UTF-8' },
-  })
-  await exited(child)
-  const [args] = await fake.calls()
-  assert.ok(args)
-  const at = (flag: string) => args[args.indexOf(flag) + 1]
-  assert.deepEqual(args.slice(0, 2), ['exec', '-i'])
-  assert.equal(args.includes('-t'), false)
-  assert.equal(at('-u'), 'vscode')
-  // Monté au même chemin : le worktree n'est pas traduit, et ses liens git tiennent.
-  assert.equal(at('-w'), '/home/me/data/worktrees/p/feat')
-  // L'environnement du conteneur passe en valeur, ce que Solera ajoute par son seul nom.
-  assert.ok(args.includes('PATH=/home/vscode/.nvm/bin:/usr/bin'))
-  assert.ok(args.includes('CLAUDE_CODE_OAUTH_TOKEN'))
-  assert.ok(args.includes('LANG'))
-  assert.equal(args.some((arg) => arg.includes('sk-secret')), false, 'un jeton ne passe jamais sur la ligne de commande')
-  assert.equal(args.includes('PATH=/host/only'), false)
-  assert.match(await fake.envOf(), /^CLAUDE_CODE_OAUTH_TOKEN=sk-secret$/m)
-  const id = args.indexOf('c0ffee')
-  assert.deepEqual(args.slice(id + 1, id + 3), ['/bin/sh', '-c'])
-  assert.deepEqual(args.slice(id + 5), [binary, '--print', 'hi'])
-
-  // Tuer le client ne tue pas le processus du conteneur : à sa sortie, on le tue par son pid.
-  const pidFile = args[id + 4]
-  let reap: string[] | undefined
-  for (let tries = 0; tries < 50 && !reap; tries++) {
-    reap = (await fake.calls())[1]
-    if (!reap) await new Promise((resolve) => setTimeout(resolve, 20))
-  }
-  assert.ok(reap)
-  assert.deepEqual(reap.slice(0, 4), ['exec', '-u', 'root', 'c0ffee'])
-  assert.deepEqual(reap.slice(-2), [pidFile, binary])
-  // Le groupe entier, et KILL pour ce qui ignore TERM ; sans `--`, que dash refuse.
-  const script = reap.at(-3) ?? ''
-  assert.match(script, /kill -TERM "-\$p"/)
-  assert.match(script, /kill -KILL "-\$p"/)
-  assert.doesNotMatch(script, /kill -\w+ --/)
-})
-
-test("un terminal ouvre le shell de connexion du conteneur, pas celui de l'hôte", async (t) => {
-  const fake = await fakeDocker(t)
-  const environment = new DevcontainerEnvironment(container(), fake.docker, { PATH: process.env.PATH })
-  const pty = environment.spawnPty({ command: '/usr/bin/zsh', args: [], cwd: '/home/me/project', name: 'xterm-256color', cols: 80, rows: 24 })
-  await pty.exit
-  const [args] = await fake.calls()
-  assert.ok(args)
-  assert.deepEqual(args.slice(0, 3), ['exec', '-i', '-t'])
-  assert.deepEqual(args.slice(-2), ['/bin/bash', '-l'])
-
-  const action = environment.spawnPty({ command: '/usr/bin/zsh', args: ['-lc', 'pnpm test'], name: 'xterm', cols: 80, rows: 24 })
-  await action.exit
-  const calls = await fake.calls()
-  const run = calls.find((call) => call.includes('pnpm test'))
-  assert.ok(run)
-  assert.deepEqual(run.slice(-3), ['/bin/bash', '-lc', 'pnpm test'])
-})
-
 test("un conteneur démarré hors de Solera voit le projet là où le devcontainer.json le monte", () => {
-  const environment = new DevcontainerEnvironment(container({ solerasMounts: false }), '/usr/bin/docker')
-  assert.equal(environment.pathInside('/home/me/project/src'), '/workspaces/project/src')
-  assert.equal(environment.pathInside('/home/me/project'), '/workspaces/project')
-  assert.equal(new DevcontainerEnvironment(container(), '/usr/bin/docker').pathInside('/home/me/project/src'), '/home/me/project/src')
+  const foreign = container({ solerasMounts: false })
+  assert.equal(containerPathInside(foreign, '/home/me/project/src'), '/workspaces/project/src')
+  assert.equal(containerPathInside(foreign, '/home/me/project'), '/workspaces/project')
+  assert.equal(containerPathInside(container(), '/home/me/project/src'), '/home/me/project/src')
 })
 
 test("le MCP de Solera, sur la boucle locale de l'hôte, se joint depuis le conteneur par l'adresse de l'hôte", () => {
-  const environment = new DevcontainerEnvironment(container(), '/usr/bin/docker')
-  assert.equal(environment.urlOfHost('http://127.0.0.1:7517'), 'http://host.docker.internal:7517')
-  assert.equal(environment.urlOfHost('http://100.64.0.2:7517'), 'http://100.64.0.2:7517')
+  assert.equal(containerUrlOfHost(container(), 'http://127.0.0.1:7517'), 'http://host.docker.internal:7517')
+  assert.equal(containerUrlOfHost(container(), 'http://100.64.0.2:7517'), 'http://100.64.0.2:7517')
 })
 
 test("sous Linux natif, l'hôte vu du conteneur est sa passerelle, la boucle locale sur le réseau de l'hôte, et rien sans réseau", () => {
@@ -177,11 +84,10 @@ test("sous Linux natif, l'hôte vu du conteneur est sa passerelle, la boucle loc
 })
 
 test("l'URL du MCP met une passerelle IPv6 entre crochets, et garde la boucle locale sur le réseau de l'hôte", () => {
-  const v6 = new DevcontainerEnvironment(container({ hostAddress: 'fd00::1' }), 'docker')
-  assert.equal(v6.urlOfHost('http://127.0.0.1:7517'), 'http://[fd00::1]:7517')
-  const host = new DevcontainerEnvironment(container({ hostAddress: '127.0.0.1' }), 'docker')
-  assert.equal(host.urlOfHost('http://127.0.0.1:7517'), 'http://127.0.0.1:7517')
-  assert.equal(host.urlOfHost('http://[::1]:7517'), 'http://[::1]:7517')
+  assert.equal(containerUrlOfHost(container({ hostAddress: 'fd00::1' }), 'http://127.0.0.1:7517'), 'http://[fd00::1]:7517')
+  const host = container({ hostAddress: '127.0.0.1' })
+  assert.equal(containerUrlOfHost(host, 'http://127.0.0.1:7517'), 'http://127.0.0.1:7517')
+  assert.equal(containerUrlOfHost(host, 'http://[::1]:7517'), 'http://[::1]:7517')
 })
 
 test('la sonde dit si le conteneur joint le serveur, ici joué sur la machine même', async (t) => {

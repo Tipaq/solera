@@ -7,7 +7,7 @@ import { describeEdit as describeCodexEdit } from '../src/agents/codex/file-edit
 import { toOpencodeConfig } from '../src/agents/opencode/config.js'
 import { describePermission, fileEdits } from '../src/agents/opencode/tools.js'
 import { fileUrlInside } from '../src/agents/paths.js'
-import { DevcontainerEnvironment, type RunningContainer } from '../src/environments/devcontainer/environment.js'
+import { containerPathInside, containerPathOutside, type RunningContainer } from '../src/environments/devcontainer/environment.js'
 import { ephemeralMounts } from '../src/environments/devcontainer/ephemeral.js'
 import type { EnvironmentProvider } from '../src/environments/provider.js'
 
@@ -27,17 +27,17 @@ function container(overrides: Partial<RunningContainer> = {}): RunningContainer 
 }
 
 test("le dev container voit les dossiers de l'hôte à leur chemin, ou le seul projet là où il le monte", () => {
-  const environment = new DevcontainerEnvironment(container(), 'docker', {})
-  assert.equal(environment.pathInside('/home/me/project/src'), '/home/me/project/src')
-  assert.equal(environment.pathOutside('/home/me/project/src/a.ts'), '/home/me/project/src/a.ts')
+  const mounted = container()
+  assert.equal(containerPathInside(mounted, '/home/me/project/src'), '/home/me/project/src')
+  assert.equal(containerPathOutside(mounted, '/home/me/project/src/a.ts'), '/home/me/project/src/a.ts')
 
   // Sans les montages de Solera, seul le dossier du projet existe, là où le devcontainer.json le monte.
-  const foreign = new DevcontainerEnvironment(container({ solerasMounts: false }), 'docker', {})
-  assert.equal(foreign.pathInside('/home/me/project/src'), '/workspaces/project/src')
-  assert.equal(foreign.pathInside('/home/me/other'), '/home/me/other', 'hors du projet : tel quel')
-  assert.equal(foreign.pathOutside('/workspaces/project/src/a.ts'), '/home/me/project/src/a.ts')
-  assert.equal(foreign.pathOutside('/opt/solera/agents/claude'), '/opt/solera/agents/claude', 'sans équivalent : tel quel')
-  assert.equal(foreign.pathOutside('src/a.ts'), 'src/a.ts', 'un chemin relatif reste relatif')
+  const foreign = container({ solerasMounts: false })
+  assert.equal(containerPathInside(foreign, '/home/me/project/src'), '/workspaces/project/src')
+  assert.equal(containerPathInside(foreign, '/home/me/other'), '/home/me/other', 'hors du projet : tel quel')
+  assert.equal(containerPathOutside(foreign, '/workspaces/project/src/a.ts'), '/home/me/project/src/a.ts')
+  assert.equal(containerPathOutside(foreign, '/opt/solera/agents/claude'), '/opt/solera/agents/claude', 'sans équivalent : tel quel')
+  assert.equal(containerPathOutside(foreign, 'src/a.ts'), 'src/a.ts', 'un chemin relatif reste relatif')
 })
 
 test("le conteneur d'une session confinée monte ses dossiers à leur chemin de l'hôte", () => {

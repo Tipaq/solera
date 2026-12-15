@@ -133,7 +133,8 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
 - **Le MCP de Solera** se joint par HTTP, avec un jeton limité au projet, à la
   conversation et aux droits de la session, qui meurt avec elle.
 - **Dans un cluster**, une NetworkPolicy limite la sortie des pods d'environnement au
-  DNS, au MCP de Solera et à internet hors des plages privées. L'API Kubernetes, les
+  DNS, au MCP de Solera, à la connexion de leur hôte de runner et à internet hors des
+  plages privées. L'API Kubernetes, les
   autres pods et l'interface de Solera leur sont fermés (`envs-networkpolicy.yaml`).
 
 ## Limites connues
@@ -196,6 +197,14 @@ Ce qui suit vaut pour toute session `workspace`, quel que soit son moteur :
   proxy de sa session : il ne joint pas celui d'une autre. Solera vérifie, avant de
   lancer l'agent, que le pod ne joint plus le pod de Solera en direct, et refuse la
   session sinon (CNI sans NetworkPolicy, chart trop ancien, image sans outil pour le dire).
+- **Un pod scellé joint encore le port des hôtes de runner** (#416). Tout ce qui tourne
+  dans le pod passe par son hôte de runner, qui se connecte au serveur en WebSocket, et
+  le proxy de srt ne relaie pas de WebSocket. Sa NetworkPolicy ouvre donc, à côté du
+  proxy, un port du pod de Solera qui ne sert que cette connexion (7519). Le MCP et les
+  passerelles de jetons n'y sont pas : ils restent sur le port des agents, fermé. Un
+  agent scellé qui joint ce port n'y trouve que la route des hôtes, qui exige le jeton de
+  son hôte. Ce jeton est lisible dans le pod : l'agent peut parler au serveur comme son
+  propre hôte, sans sortir du réseau pour autant.
 - **Le serveur n'est joignable que par ses littéraux.** Les points d'entrée de Solera (le
   MCP, la passerelle de jetons) sont dans la liste du proxy avec leur port, et refusés à
   tout autre nom : un domaine du projet dont l'agent tient le DNS ne mène pas à la

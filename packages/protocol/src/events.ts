@@ -980,7 +980,8 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
     startupId: z.string(),
     scope: z.enum(['project', 'session']),
     step: environmentStepSchema,
-    status: z.enum(['running', 'done', 'failed']),
+    /** `warning` : finie en échec sans arrêter le démarrage (le `postStartCommand` d'un pod, #742). */
+    status: z.enum(['running', 'done', 'warning', 'failed']),
     /** Ce que l'étape a fait : `pulled`, `built`, `present` pour l'image ; `created`, `reused` pour le pod ou le conteneur. */
     detail: z.string().optional(),
     durationMs: z.number().optional(),
@@ -988,7 +989,7 @@ export const soleraEventSchema = z.discriminatedUnion('type', [
     line: z.string().optional(),
     /** À sa fin : ce qu'elle a écrit, dernières lignes. */
     output: z.string().optional(),
-    /** Sur un échec : sa raison. */
+    /** Sur un échec ou un avertissement : sa raison. */
     message: z.string().optional(),
   }),
   /**

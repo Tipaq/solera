@@ -63,6 +63,25 @@ in Solera's data) also offers `reset-data`: the pod is removed, those volumes ar
 erased once it is gone (refused if it is still there), and the pod is recreated.
 Docker volumes are never touched.
 
+In a cluster, a project's pod runs the lifecycle commands of its `devcontainer.json`
+the way `@devcontainers/cli` does (a string through `/bin/sh -c`, an array without a
+shell, an object's named commands in parallel), as startup steps of the session
+(#742). `onCreateCommand`, `updateContentCommand` and `postCreateCommand` run in each
+worktree when a session (or a terminal) is prepared there, and only again when their
+inputs change: the `devcontainer.json`, the image digest, a lockfile at the worktree's
+root (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `Cargo.lock`…), or the folder
+itself (a worktree removed and recreated at the same path). A failing one refuses the
+session and runs again for the next one. `postStartCommand` runs once per pod
+container, in the project folder, after the creation commands of the first session
+that follows the pod's start; a failing one shows as a warning step and leaves the pod
+usable. The `devcontainer.json` is read when the pod starts: a change reaches the
+fingerprints at the next pod (after *Rebuild*, or an idle stop). `waitFor` and
+`postAttachCommand` are ignored. Package managers' download caches
+(npm, yarn, bun, pip, uv, Go) live in `service-data/<project>/.devcontainer-cache`,
+mounted in the pod, so they outlive it; pnpm's store already sits at the root of the
+project's mount. *Rebuild* (restart) erases that cache and the fingerprints, so every
+command runs again; `reset-data` erases it with the services' volumes.
+
 In a cluster, a project's pod (and the shared pod of sessions outside a project) stops
 by itself after `environments.idleMinutes` (chart, 30 by default, 0 turns it off)
 with no live session, no terminal, no start in progress and nobody connected from
