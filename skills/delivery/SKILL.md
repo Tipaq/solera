@@ -54,4 +54,4 @@ copier. Ne laisse pas la carte bloquée en silence.
 ## 5. Après la fusion
 
 Vérifie le résultat, puis, si la consigne de la session le permet, propose de clore la
-carte avec `update_cards` et `close: true`, en disant ce que tu as vérifié.
+carte avec `write_cards` (`type: "update"`) et `close: true`, en disant ce que tu as vérifié.

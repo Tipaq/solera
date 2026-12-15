@@ -54,7 +54,7 @@ ton tour.
 Réécris au fur et à mesure, après chaque tour qui a tranché quelque chose, pour que la
 carte dise toujours où on en est. Ne garde rien pour la fin.
 
-`update_cards` sur `#N`, avec `title` et `description`. C'est permis tant que la carte est
+`write_cards` (`type: "update"`) sur `#N`, avec `title` et `description`. C'est permis tant que la carte est
 « à préciser » ; si elle ne l'est pas, mets-la d'abord en `to_clarify`.
 - Le **titre** dit ce qu'il faut faire, à la manière d'un ticket.
 - La **description** se lit sans cette session : le besoin, ce qui est décidé, ce qui est hors
@@ -63,7 +63,7 @@ carte dise toujours où on en est. Ne garde rien pour la fin.
 - L'ancien texte reste dans une note : n'aie pas peur de reformuler.
 
 Si la réécriture est refusée parce que la carte n'est pas celle de ta session, laisse ce
-qui a été décidé en note (`add_card_note`), et dis-le.
+qui a été décidé en note (`write_cards` (`type: "note"`)), et dis-le.
 
 **Fini quand** la carte dit tout ce qui a été décidé.
 
@@ -71,7 +71,7 @@ qui a été décidé en note (`add_card_note`), et dis-le.
 
 Une carte qui tient en une session et une PR n'a pas besoin d'étapes : passe au 5.
 
-Sinon, `propose_cards` avec `parent: N`. N'utilise jamais `create_card` : c'est le clic de
+Sinon, `write_cards` (`type: "draft"`) avec `parent: N`. N'utilise jamais `write_cards` `type: "create"` : c'est le clic de
 l'utilisateur qui crée.
 - Une étape est une **sous-carte**. Elle n'implique pas une session : la session qui
   prendra `#N` donnera une session aux étapes qui le méritent et fera les autres
@@ -89,14 +89,14 @@ S'il corrige le découpage dans la session, redépose un brouillon **entier**.
 
 ## 5. Poser les liens
 
-- « liée à » et « doublon de » : `relate_cards`, que tu poses seul.
-- « bloque » entre `#N` et une carte existante : `update_cards` avec `blocks` ou
+- « liée à » et « doublon de » : `write_cards` (`type: "relate"`), que tu poses seul.
+- « bloque » entre `#N` et une carte existante : `write_cards` (`type: "update"`) avec `blocks` ou
   `unblocks`, et une `reason`. C'est une demande, et l'utilisateur la tranche d'un clic.
 
 ## 6. Rendre la carte
 
 Quand la carte est claire et que le brouillon des étapes est validé (ou qu'il n'y en a
-pas), ramène-la en « à faire » : `update_cards` avec `column: todo`. Termine par **une
+pas), ramène-la en « à faire » : `write_cards` (`type: "update"`) avec `column: todo`. Termine par **une
 ligne** qui résume ce qu'elle est devenue : son titre, combien d'étapes, ce qui peut
 partir en parallèle, et ce qui reste ouvert s'il y a lieu.
 
@@ -109,7 +109,7 @@ Un message « Ajout à la carte : … » prolonge une carte déjà préparée. L
 puis range-le **là où il tient** :
 - s'il précise la carte elle-même, complète sa description (`append_description`, ou
   `description` tant qu'elle est « à préciser ») ;
-- sinon, ce sont de **nouvelles étapes** : `propose_cards` avec `parent: N`, et
+- sinon, ce sont de **nouvelles étapes** : `write_cards` (`type: "draft"`) avec `parent: N`, et
   `blocked_by` l'étape la plus proche.
 
 **Fini quand** la carte est complétée, ou que la proposition attend son clic.

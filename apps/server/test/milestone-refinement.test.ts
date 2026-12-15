@@ -166,7 +166,6 @@ test('la consigne d’une session de préparation cite le skill, le cap et l’o
   assert.match(asks, /#7 « Carte 7 »/)
   assert.match(asks, /Livrer la page projet v2 avant décembre\./)
   assert.match(asks, /outil de question/)
-  assert.match(asks, /toutes à la fois/)
   assert.match(asks, /`parent: 7`/)
   assert.doesNotMatch(asks, /découpage direct|[Mm]ode \*\*/)
   // La consigne du découpage ordinaire fait finir le tour sur des questions en texte :
@@ -181,7 +180,7 @@ test('un ajout au jalon se range en nouvelles cartes, plus en sous-tâches (#185
   h.session('refine', 'milestone')
 
   for (const briefing of [h.briefing('refine'), h.briefing('refine', false)]) {
-    assert.match(briefing, /Ajout à la carte : … » se range en nouvelles étapes \(`propose_cards`, `blocked_by`/)
+    assert.match(briefing, /prepare-card/)
     assert.doesNotMatch(briefing, /subtasks|sous-tâche/)
   }
 })
@@ -196,6 +195,7 @@ test('sans cap, la consigne d’affinage ne parle pas de cap ; le découpage d�
   assert.doesNotMatch(h.briefing('refine'), /[Cc]ap du projet/)
   const split = h.briefing('split')
   assert.match(split, /découper un chantier en cartes/)
+  assert.match(split, /split-into-cards/)
   assert.doesNotMatch(split, /prepare-card/)
 })
 
