@@ -62,16 +62,16 @@ test('forwardPorts et portsAttributes se lisent comme VS Code les écrit', () =>
 })
 
 /**
- * Un `docker` qui joue le conteneur sur l'hôte : `cat /proc/net/tcp*` rend le fichier
- * préparé par le test, et toute autre commande `exec` tourne ici même. Le relais joint
- * donc un serveur du test, comme il joindrait celui du conteneur.
- */
-/**
  * Le relais lancé ici, comme l'hôte du conteneur le lancerait chez lui : le serveur du
  * « conteneur » écoute sur la boucle locale du test.
  */
 const relayHere: RelayLauncher = ([command = '', ...args]) => childProcess(spawn(command, args))
 
+/**
+ * Un `docker` qui joue le conteneur sur l'hôte : `cat /proc/net/tcp*` rend le fichier
+ * préparé par le test, et toute autre commande `exec` tourne ici même. Le relais joint
+ * donc un serveur du test, comme il joindrait celui du conteneur.
+ */
 async function fakeContainer(
   t: TestContext,
   network = 'bridge',
@@ -258,5 +258,5 @@ test("un serveur de la boucle locale du conteneur se joint de l'hôte par un rel
 
   // Sur le réseau de l'hôte, rien à relayer.
   const shared = await containerUrlFromHost(fake.docker, { id: 'c0ffee', hostAddress: '127.0.0.1' }, `http://127.0.0.1:${port}`, relayHere)
-  assert.equal(shared.url, `http://127.0.0.1:${port}`, relayHere)
+  assert.equal(shared.url, `http://127.0.0.1:${port}`)
 })

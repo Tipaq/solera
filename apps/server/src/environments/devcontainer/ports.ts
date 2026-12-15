@@ -206,12 +206,18 @@ interface Forward {
 }
 
 /**
+ * Lance l'outil de relais dans le conteneur, ses flux branchés sur la connexion : par
+ * l'hôte de runner du conteneur (#749), comme tout ce qui y tourne.
+ */
+export type RelayLauncher = (argv: string[]) => Process
+
+/**
  * Les ports d'un dev container, servis sur la boucle locale de l'hôte (ADR 0001, #141),
  * à la manière de VS Code : ceux du `devcontainer.json` (`forwardPorts`), et ceux qu'un
  * agent ou un terminal ouvre ensuite, relevés toutes les deux secondes.
  *
- * Chaque connexion passe par un `docker exec` qui la relaie **depuis l'intérieur** du
- * conteneur. L'adresse du conteneur ne suffirait pas : Docker Desktop (WSL, macOS,
+ * Chaque connexion lance un relais **à l'intérieur** du conteneur, par son hôte de
+ * runner (`RelayLauncher`, #749). L'adresse du conteneur ne suffirait pas : Docker Desktop (WSL, macOS,
  * Windows) ne la rend pas joignable de l'hôte, et un serveur de dev n'écoute souvent que
  * sur sa boucle locale. Le coût est un processus par connexion, que le keep-alive du
  * navigateur amortit.
@@ -220,12 +226,6 @@ interface Forward {
  * pas plus qu'avant. Un port pris sur l'hôte reçoit le numéro libre suivant, sauf
  * `requireLocalPort`, qui le laisse non redirigé, avec l'erreur.
  */
-/**
- * Lance l'outil de relais dans le conteneur, ses flux branchés sur la connexion : par
- * l'hôte de runner du conteneur (#749), comme tout ce qui y tourne.
- */
-export type RelayLauncher = (argv: string[]) => Process
-
 export class PortForwarder {
   private readonly forwards = new Map<number, Forward>()
   /** L'outil de relais ; null quand le conteneur n'en a aucun, absent tant qu'on ne sait pas. */
@@ -487,6 +487,8 @@ export function relaySocket(socket: Socket, launch: RelayLauncher, relay: string
   }
   socket.pipe(child.stdin)
   child.stdout.pipe(socket)
+  // Personne ne la lit : lue quand même, elle ne fige pas le relais au-delà de la fenêtre de l'hôte.
+  child.stderr.resume()
   socket.resume()
   child.stdin.on('error', () => undefined)
   socket.on('error', () => child.kill())

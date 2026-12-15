@@ -234,6 +234,32 @@ test("au démarrage, le ménage des pods confinés emporte aussi les Secrets qu'
   assert.match(decodeURIComponent(sweep!.name), /^secrets\?labelSelector=solera\.dev\/instance=[\w-]+,solera\.dev\/confined$/)
 })
 
+test("un pod confiné ouvert pendant le ménage du démarrage l'attend : le ménage n'emporte pas son Secret", async (t) => {
+  const v = volumes()
+  t.after(v.cleanup)
+  const cluster = fakeCluster(v, (path) => String(lstatSync(path === AGENTS_MOUNT ? v.agentsRoot : path).ino))
+  // La suppression des Secrets par labels traîne, comme sur un cluster lent.
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const api = (cluster.pods as unknown as { api: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).api
+  const request = api.request.bind(api)
+  api.request = async (method, path, body) => {
+    if (method === 'DELETE' && path.includes('/secrets?labelSelector=')) await held
+    return request(method, path, body)
+  }
+  const sweep = cluster.pods.sweepEphemeral()
+  const provider = cluster.pods.ephemeral({ id: 'p1', workspacePath: v.repo }, workspaceScope(v.tree))
+  const opened = provider.open()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(cluster.secrets.some((call) => call.method === 'POST'), false)
+  release()
+  await sweep
+  await opened
+  const order = cluster.secrets.map((call) => call.method)
+  assert.ok(order.indexOf('POST') > order.indexOf('DELETE'))
+  await provider.close()
+})
+
 test("un montage qui n'est pas le dossier que Solera a vérifié supprime le pod avant qu'une commande y tourne", async (t) => {
   const v = volumes()
   t.after(v.cleanup)

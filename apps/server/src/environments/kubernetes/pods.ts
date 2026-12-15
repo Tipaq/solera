@@ -329,6 +329,11 @@ export class PodEnvironments implements ProjectContainers {
   /** Les arrêts pour inactivité en cours : un démarrage du même projet les attend. */
   private readonly idleStopping = new Map<string, Promise<unknown>>()
   private idleSweeping = false
+  /**
+   * Le ménage des pods confinés du serveur précédent, lancé au démarrage sans être
+   * attendu : un pod confiné neuf l'attend, pour que ce ménage n'emporte pas son Secret.
+   */
+  private ephemeralSweep: Promise<unknown> | null = null
 
   constructor(
     private readonly api: KubeApi,
@@ -560,11 +565,17 @@ export class PodEnvironments implements ProjectContainers {
   }
 
   /**
-   * Supprime les pods confinés de cette instance : au démarrage du serveur, ceux qu'un
-   * serveur arrêté a laissés. Une seule réplique de Solera tourne sur ses données (le
+   * Supprime les pods confinés de cette instance, et leurs Secrets : au démarrage du
+   * serveur, ceux qu'un serveur arrêté a laissés. Une seule réplique de Solera tourne sur ses données (le
    * volume est ReadWriteOnce) : aucun n'a plus de propriétaire. Rend leur nombre.
    */
-  async sweepEphemeral(): Promise<number> {
+  sweepEphemeral(): Promise<number> {
+    const sweep = this.sweepOrphans()
+    this.ephemeralSweep = sweep.catch(() => undefined)
+    return sweep
+  }
+
+  private async sweepOrphans(): Promise<number> {
     const selector = encodeURIComponent(`${INSTANCE_LABEL}=${this.instance},${CONFINED_LABEL}`)
     const list = await this.api.request<{ items: PodObject[] }>('GET', `/api/v1/namespaces/${this.namespace}/pods?labelSelector=${selector}`)
     const orphans = list?.items ?? []
@@ -1005,6 +1016,8 @@ export class PodEnvironments implements ProjectContainers {
    * agent entre la vérification et la création ouvrirait un autre dossier du volume.
    */
   private async startEphemeral(spec: EphemeralPodSpec, log: StartupLog): Promise<PodEnvironment> {
+    // Les Secrets de pods confinés y partent tous, par leurs labels : le sien ne doit pas en être.
+    await this.ephemeralSweep
     // La première étape avant tout refus : un échec dit laquelle (#743).
     enterStep(log, 'pod', 'created')
     const project = spec.project

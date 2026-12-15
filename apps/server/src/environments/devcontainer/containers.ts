@@ -440,11 +440,21 @@ export class Devcontainers implements ProjectContainers {
   }
 
   /**
-   * Les relais de ports d'un conteneur, lancés par son hôte de runner (#749) : son hôte
-   * est prêt avant la première connexion, qui suit le démarrage.
+   * Les relais de ports d'un conteneur, lancés par son hôte de runner (#749). Le conteneur
+   * d'un projet ouvre ses ports avant que `prepare` lui prépare son hôte : une connexion
+   * arrivée avant, ou après un hôte en échec, est refusée, et le journal le dit une fois.
    */
   private relayLauncher(container: RunningContainer, environment: ExecutionEnvironment): RelayLauncher {
-    return ([command = '', ...args]) => this.containerProvider(container, environment).spawn({ command, args })
+    let warned = false
+    return ([command = '', ...args]) => {
+      try {
+        return this.containerProvider(container, environment).spawn({ command, args })
+      } catch (err) {
+        if (!warned) console.warn(`[devcontainer] connexion relayée refusée, ${container.id.slice(0, 12)} : ${errorMessage(err)}`)
+        warned = true
+        throw err
+      }
+    }
   }
 
   /**
