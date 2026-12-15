@@ -31,6 +31,12 @@ export interface RunningContainer {
   agents: Map<string, string>
   /** L'hôte vu du conteneur : `host.docker.internal`, la passerelle sous Linux, ou `127.0.0.1` sur le réseau de l'hôte. */
   hostAddress: string
+  /**
+   * Où son hôte de runner se connecte, vu du conteneur, quand ce n'est pas l'adresse de
+   * son MCP : celui d'un conteneur `sealed`, l'écoute des hôtes à la passerelle de son
+   * réseau interne, la seule connexion qui survit à la coupure (#740).
+   */
+  runnerUrl?: string
 }
 
 /**

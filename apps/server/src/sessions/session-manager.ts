@@ -1643,11 +1643,10 @@ export class SessionManager {
           designSystemState:
             designSystem && this.storybooks ? this.storybooks.statePath(designSystem) : '',
         })
-        // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte. Scellée sur
-        // la machine, la session le joint par l'adresse que sa portée ouvre.
-        const { toolchain, profile } = launcher.environment.environment
-        const sealedHere = toolchain === 'machine' && profile === 'sealed'
-        const baseUrl = launcher.environment.urlOfHost(sealedHere ? this.sealedMcpUrl() : soleraUrlForAgents(this.config.server))
+        // Vu de l'environnement : d'un conteneur, le serveur est sur l'hôte. Scellée, la
+        // session le joint par l'adresse que sa portée ouvre, au travers de son proxy.
+        const sealed = launcher.environment.environment.profile === 'sealed'
+        const baseUrl = launcher.environment.urlOfHost(sealed ? this.sealedMcpUrl() : soleraUrlForAgents(this.config.server))
         const builtin = builtinMcpServer({ baseUrl, token })
         return { ...resolved, servers: [...resolved.servers, builtin] }
       },

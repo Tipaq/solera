@@ -16,8 +16,9 @@ const PLATFORMS: Record<string, Omit<PlatformFacts, 'nativeConfinement' | 'devco
 /**
  * Ce que chaque plateforme fait de chaque demande, pour un projet qui a un dev container
  * et une machine où le confinement natif démarre. `pod:` : un moteur de pod, qui ne
- * porte que Claude. `sealed` : sur l'hôte, Linux et WSL (#630), et dans un cluster, un
- * pod de session (#631) ; pas encore macOS ni Docker.
+ * porte que Claude. `sealed` : sur l'hôte, Linux et WSL (#630), dans un cluster, un pod
+ * de session (#631), et sous Docker Engine, un conteneur de session (#740) ; pas encore
+ * macOS, ni sur l'hôte (seatbelt) ni sous Docker Desktop.
  */
 const EXPECTED: Record<string, Record<string, string>> = {
   linux: {
@@ -26,7 +27,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': 'bwrap-sealed',
     'devcontainer.open': 'docker-project',
     'devcontainer.workspace': 'docker-session',
-    'devcontainer.sealed': '!environment_unavailable',
+    'devcontainer.sealed': 'docker-session-sealed',
   },
   wsl: {
     'machine.open': 'process',
@@ -34,7 +35,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': 'bwrap-sealed',
     'devcontainer.open': 'docker-project',
     'devcontainer.workspace': 'docker-session',
-    'devcontainer.sealed': '!environment_unavailable',
+    'devcontainer.sealed': 'docker-session-sealed',
   },
   macos: {
     'machine.open': 'process',
@@ -42,7 +43,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     'machine.sealed': '!sealed_platform',
     'devcontainer.open': 'docker-project',
     'devcontainer.workspace': 'docker-session',
-    'devcontainer.sealed': '!environment_unavailable',
+    'devcontainer.sealed': '!sealed_docker_desktop',
   },
   windows: {
     'machine.open': 'process',

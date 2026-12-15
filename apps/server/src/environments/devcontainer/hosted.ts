@@ -85,11 +85,19 @@ export class HostedDevcontainer extends RelayedEnvironment {
     return containerUrlFromHost(this.docker, this.container, url, ([command = '', ...args]) => this.spawn({ command, args }))
   }
 
+  /** Des variables posées par-dessus celles de chaque lancement : le proxy d'un conteneur `sealed` (#740). */
+  private forced: Record<string, string> = {}
+
+  /** Pose `env` par-dessus l'environnement de chaque lancement suivant. */
+  force(env: Record<string, string>): void {
+    this.forced = { ...this.forced, ...env }
+  }
+
   /** Un shell de l'hôte devient celui du conteneur ; sans dossier, celui du projet. */
   protected override launchSpec(request: SpawnRequest, tty: boolean): HostProcessSpec {
     const spec = super.launchSpec(request, tty)
     const [command = request.command, ...args] = containerCommandLine(request, tty, this.container)
-    return { ...spec, command, args, cwd: spec.cwd ?? this.container.remoteWorkspaceFolder }
+    return { ...spec, command, args, cwd: spec.cwd ?? this.container.remoteWorkspaceFolder, env: { ...spec.env, ...this.forced } }
   }
 
   /** `docker cp` : il ne lance rien dans le conteneur, et n'y demande pas `tar`. */
@@ -229,9 +237,10 @@ export class ContainerRunnerHosts {
     this.containers.delete(key)
   }
 
-  /** L'adresse de connexion telle que le conteneur la joint : celle de son MCP. */
+  /** L'adresse de connexion telle que le conteneur la joint : celle de son MCP, sauf scellé. */
   connectUrl(key: string): string {
     const registered = this.containers.get(key)
+    if (registered?.container.runnerUrl) return runnerConnectUrl(registered.container.runnerUrl)
     const url = this.options.agentUrl()
     return runnerConnectUrl(registered ? containerUrlOfHost(registered.container, url) : url)
   }

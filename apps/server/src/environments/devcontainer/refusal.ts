@@ -21,7 +21,9 @@ export class ContainerRefusal extends Error {
       | 'sealed_not_enforced'
       | 'sealed_unverifiable'
       /** Un cluster dont le chart ne pose pas ce qu'il faut à un pod `sealed` (#746), nommé (#753). */
-      | 'sealed_settings_missing',
+      | 'sealed_settings_missing'
+      /** Un dev container `sealed` sous Docker Desktop, que le serveur ne joint pas sur un réseau interne (#740). */
+      | 'sealed_docker_desktop',
     message: string,
     /** Ce que la traduction du code demande en plus du message, qui fait `detail`. */
     readonly params: Record<string, string> = {},

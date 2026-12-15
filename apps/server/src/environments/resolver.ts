@@ -1,5 +1,9 @@
 import { confinementRefusal, ENGINES, satisfies, type Engine, type PlatformFacts, type Refusal, type ResolveRequest } from './engines.js'
 
+/** Le refus d'un dev container `sealed` sous Docker Desktop, au résolveur (macOS) comme au démarrage (WSL). */
+export const SEALED_DOCKER_DESKTOP =
+  "A sealed dev container needs Docker Engine: under Docker Desktop, Solera's server runs outside Docker's virtual machine and cannot serve the session's proxy on its internal network."
+
 export type Resolution = { engine: Engine } | { refusal: Refusal }
 
 /**
@@ -41,6 +45,9 @@ function platformRefusal(request: ResolveRequest, platform: PlatformFacts): Refu
       code: 'sealed_platform',
       message: 'A sealed session runs on Linux and WSL for now: macOS has no relay yet from its sandbox to the proxy of the session.',
     }
+  }
+  if (request.toolchain === 'devcontainer' && request.profile === 'sealed' && platform.os === 'macos') {
+    return { code: 'sealed_docker_desktop', message: SEALED_DOCKER_DESKTOP }
   }
   if (request.toolchain === 'machine' && request.profile !== 'open') {
     return confinementRefusal({ code: 'confinement_platform' })

@@ -1,5 +1,8 @@
 import { basename, posix } from 'node:path'
 import { DEVCONTAINER_WORKSPACE_ENVIRONMENT, type ExecutionEnvironment, type ForwardedPortDto } from '@solera/protocol'
+import { untilCutOff } from '../confined/sealed/cutoff.js'
+import type { Endpoint, SealedPolicy } from '../confined/sealed/policy.js'
+import { clientEnv, startSealedProxy, type SealedCa, type SealedProxy, type TrustFiles } from '../confined/sealed/proxy.js'
 import type { MaskedCredential } from '../confined/egress/masking.js'
 import { RoutedCredentials, type CredentialRoutes } from '../confined/egress/routes.js'
 import { releasePlaceholders } from '../confined/placeholders.js'
@@ -9,7 +12,7 @@ import type { Process, PtyProcess } from '../process.js'
 import type { EnvironmentProvider, ExecRequest, ExecResult, PtyRequest, SharedAttachment, SpawnRequest } from '../provider.js'
 import { silentLog, type StartupLog } from '../startup-log.js'
 import type { ContainerProvider } from './containers.js'
-import type { RunningContainer } from './environment.js'
+import { LOOPBACK_HOSTS, type RunningContainer } from './environment.js'
 
 /** Ce qu'il faut pour créer le conteneur d'une session confinée. */
 export interface EphemeralSpec {
@@ -20,6 +23,30 @@ export interface EphemeralSpec {
   cwd: string
   /** Les jetons de compte que le conteneur ne voit pas (D12, #739) : la portée les nomme. */
   masked?: MaskedCredential[]
+  /** Le réseau d'un conteneur `sealed` (#740) ; absent pour `workspace`. */
+  sealed?: SealedContainerNetwork
+}
+
+/**
+ * Ce qu'il faut à un conteneur `sealed` : sa politique, la CA de l'instance et ses
+ * fichiers de confiance, à copier dans le conteneur, et le MCP de Solera tel que le
+ * proxy le joint, depuis le serveur.
+ */
+export interface SealedContainerNetwork {
+  policy: SealedPolicy
+  ca: SealedCa
+  trust: TrustFiles
+  mcp: Endpoint
+}
+
+/** Le réseau interne d'un conteneur `sealed` démarré. */
+export interface StartedSealed {
+  /** Le réseau `--internal` de la session, où il est branché dès son démarrage. */
+  network: string
+  /** L'adresse de l'hôte sur ce réseau : le proxy et l'écoute des hôtes de runner y sont servis. */
+  gateway: string
+  /** Une adresse que le conteneur joint pendant sa préparation, et plus une fois scellé : le serveur par son autre réseau. */
+  probe: Endpoint
 }
 
 /** Un conteneur éphémère démarré, et ce qui en dépend. */
@@ -30,6 +57,8 @@ export interface StartedEphemeral {
   /** Le projet docker-compose de la copie de ses services ; null s'il n'y a rien à copier. */
   composeCopy: string | null
   ports: { list(): ForwardedPortDto[]; close(): Promise<void> } | null
+  /** Son réseau interne, s'il est `sealed`. */
+  sealed?: StartedSealed
 }
 
 /** Qui sait démarrer et supprimer un conteneur éphémère : les dev containers du serveur. */
@@ -38,6 +67,11 @@ export interface EphemeralLauncher {
   provider(container: RunningContainer): EnvironmentProvider & ContainerProvider
   start(spec: EphemeralSpec, onLog: StartupLog): Promise<StartedEphemeral>
   remove(started: StartedEphemeral): Promise<void>
+  /**
+   * Débranche le conteneur `sealed`, et la copie de ses services, de tout autre réseau
+   * que le sien, puis vérifie qu'il joint son proxy, au port `proxyPort` de la passerelle.
+   */
+  seal(started: StartedEphemeral, proxyPort: number): Promise<void>
 }
 
 /**
@@ -55,22 +89,42 @@ export interface EphemeralLauncher {
  * Jeton masqué (D12, #739) : le conteneur ne reçoit que la sentinelle de la session, et
  * l'URL d'une passerelle servie par le serveur principal, celui qu'il joint déjà pour le
  * MCP (`CredentialRoutes`). Une passerelle qu'on ne peut pas ouvrir refuse le lancement.
+ *
+ * `sealed` (#740) : le conteneur démarre branché sur deux réseaux, celui de sa copie des
+ * services (ou le pont par défaut) pour sa préparation, et un réseau `--internal` à lui,
+ * où son hôte de runner se connecte. `seal` le débranche du premier : il ne lui reste
+ * que la passerelle du réseau interne, où le serveur sert son proxy et l'écoute des
+ * hôtes de runner. Le MCP et la passerelle de jetons passent par le proxy.
  */
 export class EphemeralContainer implements EnvironmentProvider {
-  readonly environment: ExecutionEnvironment = DEVCONTAINER_WORKSPACE_ENVIRONMENT
   private started: StartedEphemeral | null = null
   private inner: (EnvironmentProvider & ContainerProvider) | null = null
   private opening: Promise<void> | null = null
   private closed = false
   private readonly masked: RoutedCredentials
+  private proxy: SealedProxy | null = null
+  private forced: Record<string, string> | null = null
+  readonly seal?: () => Promise<void>
+  readonly runnerEnv?: () => Record<string, string>
 
   constructor(
     private readonly launcher: EphemeralLauncher,
     private readonly spec: EphemeralSpec,
     routes: CredentialRoutes | null = null,
   ) {
-    // La passerelle est servie sur l'hôte : le conteneur la joint comme le MCP.
-    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => this.urlOfHost(url))
+    // La passerelle est servie sur l'hôte : le conteneur la joint comme le MCP. Scellé, par
+    // le proxy, au MCP tel que le serveur le joint, quelle que soit l'adresse des agents.
+    const sealed = spec.sealed
+    this.masked = new RoutedCredentials(spec.masked ?? [], routes, (url) => (sealed ? atMcp(url, sealed.mcp) : this.urlOfHost(url)))
+    if (sealed) {
+      this.seal = () => this.sealContainer()
+      // Les CLI que son runner lance : le runner tourne dans l'hôte, démarré avant la coupure.
+      this.runnerEnv = () => this.forced ?? {}
+    }
+  }
+
+  get environment(): ExecutionEnvironment {
+    return this.spec.sealed ? { toolchain: 'devcontainer', profile: 'sealed' } : DEVCONTAINER_WORKSPACE_ENVIRONMENT
   }
 
   open(onLog: StartupLog = silentLog): Promise<void> {
@@ -102,6 +156,40 @@ export class EphemeralContainer implements EnvironmentProvider {
     }
   }
 
+  /**
+   * Ferme le réseau du conteneur : son proxy à la passerelle de son réseau interne, la CA
+   * de la session dans son tmp, le débranchement de tout autre réseau, la vérification
+   * qu'il ne joint plus le serveur en direct, puis le proxy dans l'environnement de tout
+   * ce qui s'y lance ensuite.
+   */
+  private async sealContainer(): Promise<void> {
+    const inner = this.ready()
+    const started = this.started!
+    const sealed = this.spec.sealed!
+    if (!started.sealed || !inner.force) throw new Error('This sealed container was started without its internal network.')
+    this.proxy = await startSealedProxy({ policy: sealed.policy, ca: sealed.ca, listen: { host: started.sealed.gateway } })
+    // Un proxy qui s'arrête seul laisserait la session sans réseau, en silence : le conteneur part avec lui.
+    void this.proxy.closed.then(() => {
+      if (!this.closed) void this.close()
+    })
+    await inner.exec({ command: '/bin/sh', args: ['-c', `mkdir -p ${SEALED_TRUST_DIR}`], timeoutMs: 30_000 })
+    const trust = { ca: `${SEALED_TRUST_DIR}/ca.crt`, bundle: `${SEALED_TRUST_DIR}/ca-bundle.crt` }
+    await inner.copyIn(sealed.trust.ca, trust.ca)
+    await inner.copyIn(sealed.trust.bundle, trust.bundle)
+    await this.launcher.seal(started, this.proxy.port)
+    await untilCutOff(inner, started.sealed.probe, {
+      unverifiable: 'The image of this project has none of curl, wget, bash with timeout, python3 or node: Solera cannot check that its sealed container lost its direct network.',
+      notEnforced: 'The sealed container still reaches the Solera server directly after leaving its other networks: Docker did not cut it off.',
+    })
+    this.forced = clientEnv(`http://${this.proxy.host}:${String(this.proxy.port)}`, trust)
+    inner.force(this.forced)
+  }
+
+  /** Le conteneur a-t-il fermé son réseau ? */
+  get isSealed(): boolean {
+    return this.forced !== null
+  }
+
   resolveBinary(binary: string, managedDir = ''): string | null {
     return this.inner?.resolveBinary(binary, managedDir) ?? null
   }
@@ -120,8 +208,14 @@ export class EphemeralContainer implements EnvironmentProvider {
     return insidePath
   }
 
+  /**
+   * Scellé, la boucle locale de Solera reste la boucle locale : le CLI l'envoie au proxy
+   * (`NO_PROXY` vide), qui tourne dans le serveur et joint le MCP à son adresse.
+   */
   urlOfHost(url: string): string {
-    return this.ready().urlOfHost(url)
+    const sealed = this.spec.sealed
+    if (!sealed) return this.ready().urlOfHost(url)
+    return LOOPBACK_HOSTS.includes(new URL(url).hostname) ? atMcp(url, sealed.mcp).replace(/\/$/, '') : url
   }
 
   urlFromHost(url: string): Promise<{ url: string; close(): void }> {
@@ -163,7 +257,11 @@ export class EphemeralContainer implements EnvironmentProvider {
     this.started = null
     this.inner = null
     this.masked.close()
-    if (started) await this.launcher.remove(started)
+    try {
+      if (started) await this.launcher.remove(started)
+    } finally {
+      await this.proxy?.close()
+    }
     await releasePlaceholders(this.spec.plan.placeholders)
   }
 
@@ -190,6 +288,17 @@ export class EphemeralContainer implements EnvironmentProvider {
     if (!this.inner) throw new Error('This confined container has not been started.')
     return this.inner
   }
+}
+
+/** Où un conteneur `sealed` lit la CA de sa session : son tmp, à lui seul. */
+const SEALED_TRUST_DIR = '/tmp/solera-sealed'
+
+/** `url`, à l'adresse du MCP tel que le proxy le joint. */
+function atMcp(url: string, mcp: Endpoint): string {
+  const parsed = new URL(url)
+  parsed.hostname = mcp.host.includes(':') ? `[${mcp.host}]` : mcp.host
+  parsed.port = String(mcp.port)
+  return parsed.toString()
 }
 
 /** Ce que le conteneur voit de l'hôte : la portée, dite en chemins réels, sans chaîne d'outils. */
