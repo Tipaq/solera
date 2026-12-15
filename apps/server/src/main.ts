@@ -189,7 +189,7 @@ async function main(): Promise<void> {
   }
   const recovered = sessions.recoverInterrupted()
   await sessions.prepareReclaimed()
-  const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
+  const webhooks = new WebhookService(db, log, config.server.publicUrl)
   // Une demande sans réponse dans une session seule est refusée au bout du délai, et le
   // run s'arrête (D15, #687) ; les tâches de l'API y gardent l'échéance de leur appelant.
   const replyTimeouts = new ReplyTimeouts(db, log, sessions)
