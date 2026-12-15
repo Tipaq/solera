@@ -230,7 +230,8 @@ const configSchema = z.object({
     .object({
       /**
        * Fait tourner les sessions de l'hôte non confinées dans un hôte de runner, hors du
-       * process du serveur (ADR 0006) : elles survivent alors à ses redémarrages.
+       * process du serveur (ADR 0006) : elles survivent alors à ses redémarrages. Une
+       * session confinée `workspace` sur la machine a alors le sien, sous srt (#732).
        *
        * Faux par défaut le temps de l'essayer sur de vraies sessions : un hôte de runner
        * coûte environ 80 Mo et change la façon dont les agents meurent. Sous systemd,

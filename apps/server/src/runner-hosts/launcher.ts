@@ -37,9 +37,10 @@ export interface RunnerHostBoot {
 
 /**
  * Lance un hôte de runner et rend son pid s'il tourne sur cette machine ; un test en
- * passe un qui tourne dans le process.
+ * passe un qui tourne dans le process. Une promesse quand la commande se compose d'abord
+ * (celle d'un bac à sable, #732) : le registre n'attend pas, il note le pid à son arrivée.
  */
-export type RunnerHostLauncher = (key: string, boot: RunnerHostBoot) => number | undefined
+export type RunnerHostLauncher = (key: string, boot: RunnerHostBoot) => number | undefined | Promise<number | undefined>
 
 /**
  * Le point d'entrée de l'hôte : à côté de ce fichier en développement, dans
@@ -53,6 +54,7 @@ export function runnerHostEntry(): string {
 /** Ce qui décide de la commande qui lance l'hôte, lu sur la machine par défaut. */
 export interface HostCommandInput {
   key: string
+  /** Ce qui lance l'hôte : son Node, ou le shell qui tient le bac à sable d'une session confinée. */
   node: string
   args: string[]
   /** `/proc/self/cgroup`, vide hors de Linux. */
@@ -89,35 +91,55 @@ export function hostCommand(input: HostCommandInput): { command: string; args: s
  * process du même compte lisent.
  */
 export function detachedLauncher(logDir: string): RunnerHostLauncher {
-  return (key, boot) => {
-    mkdirSync(logDir, { recursive: true })
-    const log = openSync(join(logDir, `${key}.log`), 'a')
-    try {
+  return (key, boot) =>
+    spawnDetached(logDir, key, boot, {
       // En développement, le serveur tourne sous tsx : ses options de chargement
       // servent aussi à l'hôte. Construit, elles sont vides.
-      const { command, args } = hostCommand({
-        key,
-        node: process.execPath,
-        args: [...process.execArgv.filter((arg) => !arg.startsWith('--inspect')), runnerHostEntry()],
-        cgroup: readCgroup(),
-        invocationId: process.env.INVOCATION_ID,
-        now: Date.now(),
-      })
-      const child = spawn(command, args, {
-        detached: true,
-        stdio: ['pipe', log, log],
-        env: process.env,
-      })
-      // Introuvable (`systemd-run` absent) : sans écouteur, l'erreur abattrait le serveur.
-      // L'hôte ne se connectera pas, et l'envoi le dira par `runner_host_unavailable`.
-      child.on('error', (err) => console.warn(`[runner-hosts] lancement de l'hôte ${key} impossible : ${err.message}`))
-      child.stdin?.on('error', () => undefined)
-      child.stdin?.end(JSON.stringify(boot))
-      child.unref()
-      return child.pid
-    } finally {
-      closeSync(log)
-    }
+      command: process.execPath,
+      args: [...process.execArgv.filter((arg) => !arg.startsWith('--inspect')), runnerHostEntry()],
+      env: process.env,
+    })
+}
+
+/** Ce que `spawnDetached` lance : l'hôte, ou ce qui le lance. */
+export interface DetachedProgram {
+  command: string
+  args: string[]
+  env: NodeJS.ProcessEnv
+  cwd?: string
+}
+
+/**
+ * Lance `program` détaché, sa sortie dans `<logDir>/<clé>.log`, sous son propre scope
+ * systemd s'il le faut, et lui donne `boot` sur stdin. Rend son pid.
+ */
+export function spawnDetached(logDir: string, key: string, boot: RunnerHostBoot, program: DetachedProgram): number | undefined {
+  mkdirSync(logDir, { recursive: true })
+  const log = openSync(join(logDir, `${key}.log`), 'a')
+  try {
+    const { command, args } = hostCommand({
+      key,
+      node: program.command,
+      args: program.args,
+      cgroup: readCgroup(),
+      invocationId: process.env.INVOCATION_ID,
+      now: Date.now(),
+    })
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: ['pipe', log, log],
+      env: program.env,
+      ...(program.cwd ? { cwd: program.cwd } : {}),
+    })
+    // Introuvable (`systemd-run` absent) : sans écouteur, l'erreur abattrait le serveur.
+    // L'hôte ne se connectera pas, et l'envoi le dira par `runner_host_unavailable`.
+    child.on('error', (err) => console.warn(`[runner-hosts] lancement de l'hôte ${key} impossible : ${err.message}`))
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(JSON.stringify(boot))
+    child.unref()
+    return child.pid
+  } finally {
+    closeSync(log)
   }
 }
 
@@ -142,6 +164,16 @@ export interface ContainerHostRouting {
   alive(key: string): Promise<boolean>
 }
 
+/**
+ * Les hôtes dédiés des sessions confinées sur la machine (#732), vus du partage :
+ * `ConfinedRunnerHosts`. Ils joignent le port principal, comme celui de la machine : leur
+ * bac à sable partage le réseau de l'hôte.
+ */
+export interface ConfinedHostRouting {
+  handles(key: string): boolean
+  launch: RunnerHostLauncher
+}
+
 /** Le préfixe des clés des hôtes de pod : `pod:<nom du pod>`. */
 export const POD_HOST_PREFIX = 'pod:'
 
@@ -149,7 +181,8 @@ export const POD_HOST_PREFIX = 'pod:'
  * Le partage des hôtes par clé : `machine`, lancé détaché à côté du serveur, qu'il joint
  * sur son port principal ; `pod:<nom>` (#652), que le conteneur du pod lance lui-même avec
  * le boot de son Secret, et qui joint le Service de Solera au port des hôtes (#416) ;
- * `container:…` (#653), lancé par `docker exec`, que le serveur sait encore vivant.
+ * `container:…` (#653), lancé par `docker exec`, que le serveur sait encore vivant ;
+ * `confined:<conversation>` (#732), lancé détaché sous srt, qui joint le port principal.
  */
 export function runnerHostRouting(options: {
   /** L'adresse de connexion de l'hôte de la machine. */
@@ -159,13 +192,17 @@ export function runnerHostRouting(options: {
   podUrl: string | null
   /** Les hôtes des dev containers ; null sans Docker. */
   containers?: ContainerHostRouting | null
+  /** Les hôtes des sessions confinées ; null quand elles gardent leur runner dans le serveur. */
+  confined?: ConfinedHostRouting | null
 }): RunnerHostRouting {
   const pod = (key: string) => options.podUrl !== null && key.startsWith(POD_HOST_PREFIX)
   const container = (key: string) => !!options.containers?.handles(key)
+  const confined = (key: string) => !!options.confined?.handles(key)
   return {
     connectUrl: (key) => (pod(key) ? runnerConnectUrl(options.podUrl!) : container(key) ? options.containers!.connectUrl(key) : options.machineUrl),
     launch: (key, boot) => {
       if (pod(key)) throw new Error(`The runner host ${key} is launched by its pod, not by the server.`)
+      if (confined(key)) return options.confined!.launch(key, boot)
       return container(key) ? options.containers!.launch(key, boot) : options.launchMachine(key, boot)
     },
     external: pod,

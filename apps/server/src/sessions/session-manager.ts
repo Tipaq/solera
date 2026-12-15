@@ -908,8 +908,9 @@ export class SessionManager {
 
   /**
    * Le runner d'une conversation, dans un hôte de runner quand elle peut y tourner : celui
-   * qui porte déjà les processus de son environnement (un conteneur, un pod), sinon celui
-   * de la machine pour une session non confinée, si la configuration le demande.
+   * qui porte déjà les processus de son environnement (un conteneur, un pod), celui d'une
+   * session confinée sur la machine (#732), sinon celui de la machine pour une session non
+   * confinée, si la configuration le demande.
    */
   private async createRunner(conversation: ConversationRow, context: RunnerContext): Promise<AgentRunner> {
     const adapter = this.registry.adapter(conversation.agent)
@@ -1459,7 +1460,8 @@ export class SessionManager {
    * sait pas lancer cet environnement : la session refuse de démarrer plutôt que de
    * retomber en silence sur l'hôte.
    */
-  private sessionCli(conversation: ConversationRow, scope?: ConfinementScope): CliLauncher & { binary: string } {
+  /** `runner` : ce fournisseur portera le runner de la conversation, et non un geste ponctuel (#732). */
+  private sessionCli(conversation: ConversationRow, scope?: ConfinementScope, runner = false): CliLauncher & { binary: string } {
     const adapter = this.registry.adapter(conversation.agent)
     // Le CLI qu'apporte le pod d'une session confinée dans le cluster (#312), noté par
     // `prepareEnvironment` pour cette conversation seulement.
@@ -1468,6 +1470,7 @@ export class SessionManager {
       scope,
       conversation.projectId,
       this.preparedAgents.get(conversation.id),
+      runner ? conversation.id : undefined,
     )
     // Le moteur qui la lance, gardé sur la conversation (D3) : il peut changer d'un
     // démarrage à l'autre, le profil qu'elle a demandé reste tenu.
@@ -1589,6 +1592,7 @@ export class SessionManager {
         skillRoots: skillRoots(config),
         prototypesDir,
       }),
+      true,
     )
 
     return {

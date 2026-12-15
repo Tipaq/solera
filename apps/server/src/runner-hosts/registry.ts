@@ -437,6 +437,27 @@ export class RunnerHosts {
     this.options.db.delete(runnerHosts).where(eq(runnerHosts.key, key)).run()
   }
 
+  /** Le pid de l'hôte `key` lancé sur cette machine, d'après la base. */
+  pid(key: string): number | null {
+    return this.options.db.select({ pid: runnerHosts.pid }).from(runnerHosts).where(eq(runnerHosts.key, key)).get()?.pid ?? null
+  }
+
+  /**
+   * Arrête l'hôte `key` lancé sur cette machine : `retire` coupe sa connexion, ce qui le
+   * fait sortir de lui-même ; s'il vit encore après `graceMs`, son groupe reçoit SIGTERM,
+   * puis SIGKILL. L'hôte dédié d'une session confinée (#732), à la fin de la session.
+   */
+  async dismiss(key: string, graceMs = 3_000): Promise<void> {
+    const pid = this.pid(key)
+    this.retire(key)
+    this.hosts.delete(key)
+    if (pid === null || !groupAlive(pid) || !isRunnerHost(pid)) return
+    let left = await waitForGroups([pid], graceMs)
+    for (const living of left) signalGroup(living, 'SIGTERM')
+    left = await waitForGroups(left, graceMs)
+    for (const living of left) signalGroup(living, 'SIGKILL')
+  }
+
   /** L'hôte externe d'une clé, d'après la base : un serveur redémarré ne l'a pas en mémoire. */
   private provisioned(key: string): HostRecord {
     const row = this.options.db.select().from(runnerHosts).where(eq(runnerHosts.key, key)).get()
@@ -563,7 +584,7 @@ export class RunnerHosts {
       tx.delete(runnerHosts).where(eq(runnerHosts.key, key)).run()
       tx.insert(runnerHosts).values({ key, tokenHash: host.tokenHash, ackedSeq: 0, createdAt: Date.now() }).run()
     })
-    const pid = this.options.launch(key, {
+    const launched = this.options.launch(key, {
       url: this.options.connectUrl(key),
       token,
       spoolDir: this.options.spoolDir,
@@ -571,7 +592,17 @@ export class RunnerHosts {
       // Le serveur tient l'hôte pour perdu au bout de ce délai : ses processus avec lui.
       processGraceMs: this.lostAfterMs,
     })
-    if (pid !== undefined) db.update(runnerHosts).set({ pid }).where(eq(runnerHosts.key, key)).run()
+    const remember = (pid: number | undefined) => {
+      // Un hôte remplacé entre-temps garde son propre pid.
+      if (pid !== undefined && this.hosts.get(key) === host) db.update(runnerHosts).set({ pid }).where(eq(runnerHosts.key, key)).run()
+    }
+    // Une commande à composer d'abord (un bac à sable, #732) : on ne l'attend pas, pour
+    // qu'un second appel trouve l'hôte déjà là. Un échec se lit dans le délai de connexion.
+    if (launched instanceof Promise) {
+      launched.then(remember, (err: unknown) => this.options.log?.(`hôte de runner ${key} non lancé : ${errorMessage(err)}`))
+    } else {
+      remember(launched)
+    }
     return host
   }
 
