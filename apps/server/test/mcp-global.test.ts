@@ -35,7 +35,7 @@ import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import { AgentRequests } from '../src/sessions/agent-requests.js'
 import type { SessionManager } from '../src/sessions/session-manager.js'
 import type { WebhookService } from '../src/webhooks/service.js'
-import { directCall, harness as sideBySide, sameCall } from './mcp-legacy-responses.js'
+import { directCall, harness as sideBySide, sameCall, sameMerged } from './mcp-legacy-responses.js'
 import { mcpApp, mcpClient } from './session-mcp-support.js'
 
 /**
@@ -291,6 +291,16 @@ test('list_sessions sans projet couvre tous les projets du compte et ses fils li
   assert.doesNotMatch((await client('owner', ['gamma', 'alpha']).call('list_sessions', {})).text, /session libre/)
 })
 
+test('list_sessions : un regard par appel, et file et worktrees veulent un projet', async (t) => {
+  const { call } = await harness(t)
+  assert.match((await call('list_sessions', { file: 'a.ts', count: true })).text, /ne se combinent pas/)
+  assert.match((await call('list_sessions', { file: 'a.ts' })).text, /`project` est requis avec `file`/)
+  assert.match((await call('list_sessions', { worktrees: true })).text, /`project` est requis avec `worktrees`/)
+  assert.match((await call('list_sessions', { count: true })).text, /session/)
+  assert.match((await call('send_session_message', { to: 'all', body: 'x' })).text, /Une annonce n'existe qu'entre sessions/)
+  assert.match((await call('send_session_message', { to: 'a', body: 'x'.repeat(4001) })).text, /Aucune session|trop long/)
+})
+
 test('read_conversation pose l’état en tête, sollicitation comprise, et se lit dans un projet partagé', async (t) => {
   const { db, log, conversation, call } = await harness(t)
   conversation('s', { status: 'awaiting_input' })
@@ -434,13 +444,13 @@ test('mode global : les mêmes réponses que l’ancien serveur, outil par outil
   assert.match((await sameCall(h.global, 'list_projects', {})).text, /Projet \(id project\).*1 session\(s\) en train de travailler/)
   for (const project of [undefined, '', 'projet', 'PROJ', 'inconnu']) {
     await sameCall(h.global, 'list_cards', { project })
-    await sameCall(h.global, 'list_sessions', { project })
+    await sameMerged(h.global, 'list_sessions', { project }, 'list_sessions', { project, within_minutes: 15 })
     await sameCall(h.global, 'read_instructions', { project })
   }
   await sameCall(h.global, 'read_card', { project: 'projet', number: 1 })
   await sameCall(h.global, 'read_card', { project: 'projet', number: 7 })
   await sameCall(h.global, 'search_history', { project: 'projet', query: 'jetons' })
-  await sameCall(h.global, 'count_active_sessions', {})
+  await sameMerged(h.global, 'count_active_sessions', {}, 'list_sessions', { count: true })
   assert.match((await sameCall(h.global, 'read_conversation', { id: 'idle' })).text, /\[q\] Argon2 \? Options : « Oui : Plus sûr »/)
   await sameCall(h.global, 'read_conversation', { id: 'fantome' })
   await sameCall(h.global, 'add_card_note', { project: 'projet', card: 7, body: 'Carte absente.' })

@@ -17,7 +17,7 @@ import { ago } from '../text.js'
  * requête et ne peut pas mentir. Les consignes durables ont leur place à part, dans
  * SOLERA.md (`instructions/store.ts`), que l'utilisateur relit et taille lui-même.
  *
- * Le projet entier et non le seul worktree, contrairement à `find_file_edits` : ici on
+ * Le projet entier et non le seul worktree, contrairement à `list_sessions` avec `file` : ici on
  * cherche à savoir quels chantiers sont ouverts, et un chantier sur une autre branche
  * en est un. Le worktree est dit ligne par ligne, pour que l'agent fasse la part des
  * choses lui-même.
@@ -426,7 +426,7 @@ export function projectOverview(db: Db, input: OverviewInput): string | null {
 
   if (input.soleraMcp) {
     parts.push(
-      'Les outils du serveur `solera` donnent la suite : `search_history` et `read_conversation` pour ce qui a été décidé avant, `list_sessions` et `find_file_edits` pour ce que les autres font en ce moment, `send_session_message` pour prévenir l\'une d\'elles ou lui poser une question quand ça ne peut pas attendre l\'utilisateur, et avec `to: "all"` toutes celles qui travaillent avant un geste qui les touche, `notify_when_done` pour être relancé quand elle aura fini plutôt que de la surveiller, `list_cards` et `read_card` pour le travail que ce projet s\'est donné, `write_cards` pour y noter ce qui sort de ton sujet, `start_session` pour confier un travail à une nouvelle session quand l\'utilisateur le demande ou qu\'une étape de ta carte le mérite, `list_worktrees` et `create_worktree` pour travailler dans un arbre à l\'écart des autres plutôt que par `git worktree add`, que Solera ne verrait pas, `manage_actions` pour les boutons du projet qui lancent d\'un clic un serveur, des tests ou un script, et pour planifier un travail récurrent ou différé qui survit à cette session (`run_action` lance un bouton).',
+      'Les outils du serveur `solera` donnent la suite : `search_history` et `read_conversation` pour ce qui a été décidé avant, `list_sessions` pour ce que les autres font en ce moment (avec `file`, qui a modifié un fichier ; avec `worktrees`, les arbres du projet), `send_session_message` pour prévenir l\'une d\'elles ou lui poser une question quand ça ne peut pas attendre l\'utilisateur, et avec `to: "all"` toutes celles qui travaillent avant un geste qui les touche, `notify_when_done` pour être relancé quand elle aura fini plutôt que de la surveiller, `list_cards` et `read_card` pour le travail que ce projet s\'est donné, `write_cards` pour y noter ce qui sort de ton sujet, `start_session` pour confier un travail à une nouvelle session quand l\'utilisateur le demande ou qu\'une étape de ta carte le mérite, `create_worktree` pour travailler dans un arbre à l\'écart des autres plutôt que par `git worktree add`, que Solera ne verrait pas, `manage_actions` pour les boutons du projet qui lancent d\'un clic un serveur, des tests ou un script, et pour planifier un travail récurrent ou différé qui survit à cette session (`run_action` lance un bouton).',
     )
     parts.push(
       "Pour citer une de ces sessions, dans ta réponse comme dans un message, écris `session:<id>` : l'interface en fait un lien qui porte son titre, et `read_conversation` accepte cette forme. La citer ne prévient pas son agent.",

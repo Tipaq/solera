@@ -1055,18 +1055,34 @@ export class AgentRequests {
     const name = value.trim()
     if (name === '@root') return null
 
+    const { row } = await this.ensureWorktree(requester, project, name, null, cardId)
+    return row.id
+  }
+
+  /**
+   * Le worktree de ce nom, créé s'il n'existe pas : le geste commun de `start_session`
+   * (`worktree`) et de `create_worktree`. Une branche neuve part de `base`, sinon de la
+   * branche de la carte mère, sinon de la branche par défaut du projet : le demandeur est
+   * souvent dans l'arbre principal, resté sur une autre branche que celle qu'on croit.
+   */
+  private async ensureWorktree(
+    requester: Pick<Requester, 'userId'>,
+    project: ProjectRow,
+    name: string,
+    base: string | null,
+    cardId: string | null,
+  ) {
     const existing = this.ctx.db
-      .select({ id: worktrees.id })
+      .select()
       .from(worktrees)
       .where(and(eq(worktrees.projectId, project.id), eq(worktrees.name, name), isNull(worktrees.removedAt)))
       .get()
-    if (existing) return existing.id
-
+    if (existing) return { row: existing, created: false, base: existing.baseRef }
     assertWorktreeName(name)
-    const base = (await parentBranchFor(this.ctx.db, project, cardId)) ?? 'HEAD'
-    const row = await createWorktree(this.ctx, project, requester.userId, name, base, cardId)
+    const from = base ?? (await parentBranchFor(this.ctx.db, project, cardId)) ?? (await defaultBase(project.workspacePath)) ?? 'HEAD'
+    const row = await createWorktree(this.ctx, project, requester.userId, name, from, cardId)
     this.worktreeStatus?.forget(project.id)
-    return row.id
+    return { row, created: true, base: from }
   }
 
   // --- create_worktree, list_worktrees ---------------------------------------------
@@ -1088,35 +1104,17 @@ export class AgentRequests {
   private async createWorktreeFor(requester: ConversationRow, project: ProjectRow, payload: Record<string, unknown>): Promise<string> {
     const branch = typeof payload.branch === 'string' ? payload.branch.trim() : ''
     if (!branch) throw new Refusal('Le paramètre `branch` est requis : le nom de la branche, par exemple `fix/titre-tronque`.')
-    assertWorktreeName(branch)
-
-    const existing = this.ctx.db
-      .select()
-      .from(worktrees)
-      .where(and(eq(worktrees.projectId, project.id), eq(worktrees.name, branch), isNull(worktrees.removedAt)))
-      .get()
-
-    let row = existing
-    let origin: string
-    if (row) {
-      origin = 'Il existait déjà : Solera te le rend tel quel.'
-    } else {
-      const requested = typeof payload.base === 'string' ? payload.base.trim() : ''
-      // Passée telle quelle à `git worktree add` : un tiret en tête serait lu comme une option.
-      if (requested && (!/^[A-Za-z0-9._/@{}^~-]+$/.test(requested) || requested.startsWith('-'))) {
-        throw new Refusal(`Base invalide « ${requested} » : un nom de branche, de tag ou de commit.`)
-      }
-      // La carte d'une parente travaille sur la branche de celle-ci, où elle sera fusionnée.
-      const base =
-        requested ||
-        (await parentBranchFor(this.ctx.db, project, requester.cardId)) ||
-        (await defaultBase(project.workspacePath)) ||
-        'HEAD'
-      row = await createWorktree(this.ctx, project, requester.userId, branch, base, requester.cardId)
-      origin = row.baseRef === branch
+    const requested = typeof payload.base === 'string' ? payload.base.trim() : ''
+    // Passée telle quelle à `git worktree add` : un tiret en tête serait lu comme une option.
+    if (requested && (!/^[A-Za-z0-9._/@{}^~-]+$/.test(requested) || requested.startsWith('-'))) {
+      throw new Refusal(`Base invalide « ${requested} » : un nom de branche, de tag ou de commit.`)
+    }
+    const { row, created, base } = await this.ensureWorktree(requester, project, branch, requested || null, requester.cardId)
+    const origin = !created
+      ? 'Il existait déjà : Solera te le rend tel quel.'
+      : row.baseRef === branch
         ? `La branche « ${branch} » existait : elle est reprise telle quelle.`
         : `Branche neuve, partie de ${base}.`
-    }
 
     const now = Date.now()
     this.ctx.db

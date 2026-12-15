@@ -7,7 +7,7 @@ import { createAction } from '../src/actions/actions.js'
 import type { Config } from '../src/config.js'
 import { MCP_TOOLS } from '../src/mcp/catalog.js'
 import type { AgentRequests } from '../src/sessions/agent-requests.js'
-import { directCall, harness, reviewer, sameCall, sameCatalog } from './mcp-legacy-responses.js'
+import { directCall, harness, reviewer, sameCall, sameCatalog, sameMerged } from './mcp-legacy-responses.js'
 import { sessionScope } from './session-mcp-support.js'
 
 /**
@@ -17,11 +17,11 @@ import { sessionScope } from './session-mcp-support.js'
 
 /** Ce que toute session d'un projet voit, hors revue. */
 const PROJECT_TOOLS = [
-  'create_worktree', 'list_models', 'list_worktrees', 'notify_when_done', 'read_session_messages',
+  'create_worktree', 'list_models', 'notify_when_done', 'read_session_messages',
   'manage_actions', 'rename_session', 'run_action', 'send_session_message', 'set_project_image',
   'share_artifact', 'start_session', 'update_instructions',
   // Les lectures (#363).
-  'count_active_sessions', 'find_file_edits', 'list_cards', 'list_sessions', 'read_card', 'read_conversation',
+  'list_cards', 'list_sessions', 'read_card', 'read_conversation',
   'read_instructions', 'search_history',
 ]
 
@@ -48,8 +48,8 @@ test('outils de session portés : le même catalogue que l ancien serveur, port�
   // Tout le catalogue global est porté (#364), `create_card` comparé à part, la mémoire coupée ici.
   const global = await sameCatalog(h.global, 'global')
   assert.deepEqual([...global].sort(), [
-    'count_active_sessions', 'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
-    'list_worktrees', 'read_card', 'read_conversation', 'read_instructions', 'reply_session', 'schedule_task', 'search_history',
+    'interrupt_session', 'list_cards', 'list_models', 'list_projects', 'list_sessions',
+    'read_card', 'read_conversation', 'read_instructions', 'reply_session', 'schedule_task', 'search_history',
     'send_session_message', 'start_session', 'update_instructions', 'add_card_note',
   ].sort())
 })
@@ -188,12 +188,12 @@ test('worktrees, actions et tâches planifiées : les mêmes réponses que par a
   }
 
   // create_worktree : une branche neuve, puis un arbre qui existe déjà.
-  assert.match((await sameCall(author, 'list_worktrees', {})).text, /Aucun worktree/)
+  assert.match((await sameMerged(author, 'list_worktrees', {}, 'list_sessions', { worktrees: true })).text, /Aucun worktree/)
   assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /Branche neuve, partie de main/)
   assert.match((await sameCall(author, 'create_worktree', { branch: 'feat/mcp' })).text, /existait déjà/)
   await sameCall(author, 'create_worktree', { branch: ' ' })
   await sameCall(author, 'create_worktree', { branch: 'feat/autre', base: '--orphan' })
-  assert.match((await sameCall(author, 'list_worktrees', {})).text, /`feat\/mcp`/)
+  assert.match((await sameMerged(author, 'list_worktrees', {}, 'list_sessions', { worktrees: true })).text, /`feat\/mcp`/)
 
   // register_action : une création, une modification, les refus du service.
   const created = await sameCall(author, 'register_action', { label: 'Tests', kind: 'task', command: 'pnpm test' })

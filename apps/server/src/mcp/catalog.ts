@@ -18,12 +18,11 @@ import {
   listModelsGlobalTool,
   replySessionTool,
   SESSION_TOOLS,
-  sendSessionMessageGlobalTool,
   startSessionGlobalTool,
 } from '../sessions/mcp-tools.js'
-import { PEER_TOOLS } from '../sessions/peer-mcp-tools.js'
-import { countActiveSessionsGlobalTool, listSessionsGlobalTool, SESSION_READ_TOOLS } from '../sessions/read-mcp-tools.js'
-import { listWorktreesGlobalTool, WORKTREE_TOOLS } from '../worktrees/mcp-tools.js'
+import { PEER_TOOLS, sendSessionMessageGlobalTool } from '../sessions/peer-mcp-tools.js'
+import { listSessionsGlobalTool, SESSION_READ_TOOLS } from '../sessions/read-mcp-tools.js'
+import { WORKTREE_TOOLS } from '../worktrees/mcp-tools.js'
 import type { McpTool } from './tools.js'
 
 /**
@@ -40,13 +39,11 @@ export const GLOBAL_TOOLS: readonly McpTool[] = [
   addCardNoteGlobalTool,
   createCardGlobalTool,
   startSessionGlobalTool,
-  listWorktreesGlobalTool,
   scheduleTaskGlobalTool,
   listModelsGlobalTool,
   sendSessionMessageGlobalTool,
   ...INSTRUCTIONS_GLOBAL_TOOLS,
   ...MEMORY_GLOBAL_TOOLS,
-  countActiveSessionsGlobalTool,
   interruptSessionTool,
   replySessionTool,
 ]
