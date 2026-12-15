@@ -229,3 +229,6 @@ function plainJsonSchema({ zodSchema, jsonSchema }: { zodSchema: z.core.$ZodType
     Object.assign(jsonSchema, listed)
   }
 }
+
+/** Le paramètre qui désigne une session, partagé par les outils des deux modes. */
+export const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.'

@@ -4,7 +4,7 @@ import type { TaskPendingDto } from '@solera/protocol'
 import { presentOf } from '../http/v1/task-view.js'
 import { allowedProjectIds } from '../http/v1/access.js'
 import { globalCaller, globalVariant, visibleProjects } from '../mcp/global.js'
-import { listedAs, toolText, type McpToolContext } from '../mcp/tools.js'
+import { listedAs, SESSION_ID_DESCRIPTION, toolText, type McpToolContext } from '../mcp/tools.js'
 import { describeActivity, isWorking } from '../sessions/activity-text.js'
 import { ago } from '../text.js'
 import { clipped, readConversationTool, renderThread, sessionId, type ThreadConversation } from './read-mcp-tools.js'
@@ -23,8 +23,6 @@ export const MAX_WAIT_SECONDS = 100
  * court délai, et rendre tout de suite « au repos » ferait rater le tour entier.
  */
 const GRACE_MS = 3000
-
-const SESSION_ID_DESCRIPTION = 'Identifiant de la session, tel que list_sessions, search_history ou start_session le rendent.'
 
 interface SessionRow extends ThreadConversation {
   projectId: string | null
