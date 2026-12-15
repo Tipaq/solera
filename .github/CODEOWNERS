@@ -1,0 +1,6 @@
+# Toute modification des workflows et des actions demande l'approbation de Tim.
+# Effective avec la règle « Require review from Code Owners » du ruleset de main
+# (voir docs/protections-github.md).
+/.github/workflows/ @Tipaq
+/.github/actions/ @Tipaq
+/.github/CODEOWNERS @Tipaq
