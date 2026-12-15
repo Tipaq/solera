@@ -977,7 +977,7 @@
   },
   "submit_review": {
    "name": "submit_review",
-   "description": "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : la carte passe « à vérifier » et l'auteure est prévenue. `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
+   "description": "Rend le verdict de ta revue sur la PR que Solera t'a confiée. `approve` s'il ne reste rien de bloquant : l'auteure est prévenue (et Solera fusionne la PR d'une sous-carte dans la branche de sa carte mère). `changes` sinon : ton résumé lui est remis, elle corrige et son nouveau commit te revient en message. Ne sert qu'à une session de revue.",
    "inputSchema": {
     "type": "object",
     "properties": {
