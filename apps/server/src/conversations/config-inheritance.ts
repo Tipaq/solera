@@ -163,11 +163,12 @@ export function readOverrides(row: Pick<ConversationRow, 'agent' | 'config' | 'c
  * Une session seule y repasse par la garde de D15 (#425) à chaque calcul, pas seulement à
  * sa création : un champ égal à l'héritage n'est pas retenu, et un projet ou un compte
  * passé ensuite en bypass la remettrait sinon en bypass au lancement suivant. Un tir de
- * tâche se reconnaît à sa tâche ; le reste est délégué (pilotage, `start_session`, relecture).
+ * tâche se reconnaît à sa tâche, une tâche de l'API à son jeton ; le reste est délégué
+ * (pilotage, `start_session`, relecture).
  */
 export function resolveConversationConfig(
   db: Db,
-  row: Pick<ConversationRow, 'userId' | 'projectId' | 'agent' | 'config' | 'configOverrides' | 'autonomous' | 'scheduleId' | 'toolchain' | 'profile'>,
+  row: Pick<ConversationRow, 'userId' | 'projectId' | 'agent' | 'config' | 'configOverrides' | 'autonomous' | 'scheduleId' | 'createdByTokenId' | 'toolchain' | 'profile'>,
 ): AgentConfig {
   const config = resolveAgentConfig(
     row.agent,
@@ -176,7 +177,9 @@ export function resolveConversationConfig(
   )
   // Sauter les demandes exige `sealed` (#633), seule ou non.
   if (!row.autonomous) return permissionsForProfile(config, row.profile)
-  const autonomous = autonomousConfig(config, isConfined({ toolchain: row.toolchain, profile: row.profile }), row.scheduleId === null ? 'delegated' : 'task')
+  // Un tir planifié ou une tâche de l'API est une tâche ; le reste est délégué.
+  const launch = row.scheduleId === null && row.createdByTokenId === null ? 'delegated' : 'task'
+  const autonomous = autonomousConfig(config, isConfined({ toolchain: row.toolchain, profile: row.profile }), launch)
   return permissionsForProfile(autonomous, row.profile)
 }
 

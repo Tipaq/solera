@@ -541,10 +541,15 @@ export interface HandoffDto {
   createdAt: number
 }
 
-/** Deux portées seulement, voir `permissionScopeSchema` dans `events.ts`. */
+/**
+ * Deux portées pour le CLI, voir `permissionScopeSchema` dans `events.ts`. `task` est
+ * celle d'un tir de tâche planifiée (#689) : `session` pour le CLI, plus un accord gardé
+ * sur la tâche et rejoué aux tirs suivants (`task-grants.ts`). Seule une personne la
+ * donne, par cette route : ni l'API v1, ni un agent, ni une échéance.
+ */
 export const permissionDecisionBodySchema = z.object({
   decision: z.enum(['allowed', 'denied']),
-  scope: z.enum(['once', 'session']).default('once'),
+  scope: z.enum(['once', 'session', 'task']).default('once'),
 })
 
 /**

@@ -3,6 +3,7 @@ import {
   CHECK_SKIP_EXIT_CODE,
   DEFAULT_CHECK_TIMEOUT_SECONDS,
   DEFAULT_SCHEDULE_DURATION_MINUTES,
+  DEFAULT_REPLY_TIMEOUT_MINUTES,
   MAX_CHECK_SCRIPT_CHARS,
   MAX_SCHEDULE_PROMPT_CHARS,
 } from '@solera/protocol'
@@ -60,6 +61,11 @@ export const scheduleTaskTool = defineTool({
       .number()
       .int()
       .describe(`Durée au-delà de laquelle un tir est interrompu. ${DEFAULT_SCHEDULE_DURATION_MINUTES} par défaut.`)
+      .optional(),
+    reply_timeout_minutes: z
+      .number()
+      .int()
+      .describe(`Délai au-delà duquel une demande de permission ou une question restée sans réponse est refusée, et le tir arrêté. ${DEFAULT_REPLY_TIMEOUT_MINUTES} par défaut, jamais plus que max_duration_minutes.`)
       .optional(),
     overlap: z
       .enum(['skip', 'wait'])

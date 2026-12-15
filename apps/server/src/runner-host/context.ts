@@ -62,6 +62,7 @@ export class HostedContext {
       processEnv: spec.processEnv,
       resumeSessionId: spec.resumeSessionId,
       autonomous: spec.autonomous ?? false,
+      taskGrants: () => spec.taskGrants ?? [],
       resolveMcpServers: (config) => this.snapshotFor(config).mcp,
       projectOverview: (config) => this.snapshotFor(config).projectOverview,
       memoryDir: (config) => this.snapshotFor(config).memoryDir,

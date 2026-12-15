@@ -8,13 +8,14 @@ import {
   type ConversationRow,
   type Db,
 } from '@solera/db'
-import type { JournalEntry, TaskReplyBody, WebhookFailureReason, WebhookPayload } from '@solera/protocol'
+import type { JournalEntry, WebhookFailureReason, WebhookPayload } from '@solera/protocol'
 import type { EventLog, PromptKind } from '../events/event-log.js'
-import type { SessionManager } from '../sessions/session-manager.js'
+import { REPLY_TIMEOUT_CODE, isBlockingRequest, replyTimeoutMs } from '../sessions/reply-timeouts.js'
 import { errorMessage } from '../text.js'
 
 /**
- * Livraison des webhooks de tâches, et surveillance des échéances de réponse.
+ * Livraison des webhooks de tâches. L'échéance de réponse est tenue par `ReplyTimeouts`,
+ * commun aux sessions autonomes ; ce service ne fait que le dire à l'appelant.
  *
  * Le service écoute le journal entier et ne retient que ce qui concerne une tâche
  * d'API dont le jeton (ou la tâche) déclare une URL. Chaque livraison est écrite en
@@ -52,20 +53,6 @@ const REQUESTED_TYPES: Record<string, PromptKind | undefined> = {
   'elicitation.requested': 'elicitation',
 }
 
-const RESOLVED_TYPES = new Set([
-  'permission.resolved',
-  'question.resolved',
-  'plan.review_resolved',
-  'elicitation.resolved',
-])
-
-/** Le refus de chaque genre de sollicitation, quand l'échéance est passée. */
-const REFUSALS: TaskReplyBody[] = [
-  { kind: 'permission', decision: 'denied', scope: 'once' },
-  { kind: 'question', status: 'cancelled', answers: {} },
-  { kind: 'elicitation', action: 'cancel', content: {} },
-  { kind: 'plan', decision: 'rejected', followUpMode: null },
-]
 
 interface TaskTarget {
   conversation: ConversationRow
@@ -79,19 +66,22 @@ export class WebhookService {
   private unsubscribe: (() => void) | null = null
   private timer: NodeJS.Timeout | null = null
   private scanning = false
-  /** Échéances armées, par requestId. Perdues au redémarrage, comme les sollicitations. */
-  private readonly deadlines = new Map<string, NodeJS.Timeout>()
   /**
    * Dernier message envoyé par l'API par conversation, pour corréler le
    * `task.completed` qui en résultera. En mémoire : après un redémarrage la
    * corrélation vaut null, ce que le contrat du payload annonce.
    */
   private readonly lastClientMessage = new Map<string, string>()
+  /**
+   * Tâches arrêtées par le délai de refus, en attente du `turn.completed` du tour
+   * interrompu : l'appelant a reçu `task.failed`, un `task.completed` derrière le
+   * contredirait. Levé par ce tour-là, ou par le prochain message de l'appelant.
+   */
+  private readonly timedOut = new Set<string>()
 
   constructor(
     private readonly db: Db,
     private readonly log: EventLog,
-    private readonly sessions: SessionManager,
     /** `server.publicUrl` de la configuration ; vide, le lien du payload reste relatif. */
     private readonly publicUrl: string,
   ) {}
@@ -106,12 +96,11 @@ export class WebhookService {
   stop(): void {
     this.unsubscribe?.()
     if (this.timer) clearInterval(this.timer)
-    for (const timer of this.deadlines.values()) clearTimeout(timer)
-    this.deadlines.clear()
   }
 
   /** Appelé par les routes v1 à chaque envoi, pour corréler le tour qui suivra. */
   trackMessage(conversationId: string, clientMessageId: string): void {
+    this.timedOut.delete(conversationId)
     this.lastClientMessage.set(conversationId, clientMessageId)
   }
 
@@ -171,20 +160,16 @@ export class WebhookService {
 
   private onEvent(entry: JournalEntry): void {
     const type = entry.event.type
-    const interesting =
-      type === 'turn.completed' || type === 'error' || type in REQUESTED_TYPES || RESOLVED_TYPES.has(type)
+    const interesting = type === 'turn.completed' || type === 'error' || type in REQUESTED_TYPES
     if (!interesting) return
 
     const target = this.targetFor(entry.conversationId)
 
     if (type in REQUESTED_TYPES) {
       const requested = entry.event as { requestId: string }
-      // L'échéance s'arme même sans URL de webhook : elle protège les places de
-      // session, pas la notification.
-      const blocking = !(entry.event.type === 'question.requested' && entry.event.blocking === false)
-      if (blocking) this.armDeadline(entry.conversationId, requested.requestId)
+      const blocking = isBlockingRequest(entry.event)
       if (target) {
-        const deadline = this.deadlineFor(entry.conversationId)
+        const deadline = replyTimeoutMs(this.db, entry.conversationId)
         this.enqueue(target, {
           type: 'task.awaiting_input',
           seq: entry.seq,
@@ -193,21 +178,16 @@ export class WebhookService {
             requestId: requested.requestId,
             event: entry.event,
           },
-          ...(blocking && deadline > 0 ? { replyDeadlineAt: entry.ts + deadline * 1000 } : {}),
+          ...(blocking && deadline > 0 ? { replyDeadlineAt: entry.ts + deadline } : {}),
         })
       }
-      return
-    }
-
-    if (RESOLVED_TYPES.has(type)) {
-      const resolved = entry.event as { requestId: string }
-      this.disarmDeadline(resolved.requestId)
       return
     }
 
     if (!target) return
 
     if (type === 'turn.completed') {
+      if (this.timedOut.delete(entry.conversationId)) return
       // Un tour refermé en laissant des travaux de fond n'est pas une fin : le CLI
       // sera re-réveillé à leur aboutissement et un autre tour suivra. Livrer ici
       // ferait conclure l'appelant trop tôt (constaté au premier essai réel), et une
@@ -233,6 +213,16 @@ export class WebhookService {
     // `error` : seuls les cas qui tuent la tâche valent une livraison. Une erreur
     // récupérable se lira dans le journal, comme dans l'interface.
     const error = entry.event as { code?: string; message?: string; recoverable?: boolean }
+    if (error.code === REPLY_TIMEOUT_CODE) {
+      this.timedOut.add(entry.conversationId)
+      this.enqueue(target, {
+        type: 'task.failed',
+        seq: entry.seq,
+        reason: 'reply_deadline_exceeded' satisfies WebhookFailureReason,
+        message: 'No reply to a request before the deadline; the request was refused and the task stopped.',
+      })
+      return
+    }
     if (error.recoverable === false || error.code === 'runner_failed') {
       this.enqueue(target, {
         type: 'task.failed',
@@ -241,70 +231,6 @@ export class WebhookService {
         message: error.message,
       })
     }
-  }
-
-  // Échéances
-
-  private armDeadline(conversationId: string, requestId: string): void {
-    const seconds = this.deadlineFor(conversationId)
-    if (seconds <= 0) return
-
-    this.disarmDeadline(requestId)
-    const timer = setTimeout(() => {
-      this.deadlines.delete(requestId)
-      void this.expireReply(conversationId, requestId)
-    }, seconds * 1000)
-    timer.unref()
-    this.deadlines.set(requestId, timer)
-  }
-
-  private disarmDeadline(requestId: string): void {
-    const timer = this.deadlines.get(requestId)
-    if (!timer) return
-    clearTimeout(timer)
-    this.deadlines.delete(requestId)
-  }
-
-  /** Échéance d'une conversation, en secondes. 0 pour une conversation hors API. */
-  private deadlineFor(conversationId: string): number {
-    const options = this.db
-      .select({ replyDeadlineSec: apiTaskOptions.replyDeadlineSec })
-      .from(apiTaskOptions)
-      .where(eq(apiTaskOptions.conversationId, conversationId))
-      .get()
-    return options?.replyDeadlineSec ?? 0
-  }
-
-  /**
-   * Personne n'a répondu à temps : on refuse la sollicitation, on interrompt pour
-   * libérer la place de session, et on le dit. « Aussi longtemps qu'il le faut » a été
-   * écrit pour un humain qui revient devant son écran ; un appelant machine peut ne
-   * jamais revenir.
-   */
-  private async expireReply(conversationId: string, requestId: string): Promise<void> {
-    // Null, comme `expireAll` : personne n'a décidé, et `permission_requests.decided_by`
-    // référence `users.id`, donc toute autre valeur casserait la contrainte.
-    const decidedBy = null
-    let refused = false
-    for (const refusal of REFUSALS) {
-      // L'une après l'autre : la sollicitation n'est que d'un genre, et seul le runner
-      // sait lequel.
-      if (await this.sessions.reply(conversationId, requestId, refusal, decidedBy)) {
-        refused = true
-        break
-      }
-    }
-
-    if (!refused) return
-    await this.sessions.interrupt(conversationId)
-
-    const target = this.targetFor(conversationId)
-    if (!target) return
-    this.enqueue(target, {
-      type: 'task.failed',
-      reason: 'reply_deadline_exceeded' satisfies WebhookFailureReason,
-      message: `No reply to request ${requestId} before the deadline; the request was refused and the task interrupted.`,
-    })
   }
 
   // Livraison

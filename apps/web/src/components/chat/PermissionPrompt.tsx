@@ -1,7 +1,10 @@
 import { ShieldQuestion } from 'lucide-react'
 import { memo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { taskGrantFor } from '@solera/protocol'
 import type { PermissionItem } from '../../lib/chat-fold'
-import { decidePermission } from '../../lib/conversations'
+import { decidePermission, useConversation } from '../../lib/conversations'
+import { queryKeys } from '../../lib/query-keys'
 import { useTranslate } from '../../lib/i18n'
 import { permissionTarget } from '../../lib/session-request-summary'
 import { Badge, Button, cx } from '@solera/ui'
@@ -19,6 +22,11 @@ export const PermissionPrompt = memo(function PermissionPrompt({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const t = useTranslate()
+  const queryClient = useQueryClient()
+  // Un tir de tâche planifiée peut garder l'accord pour ses tirs suivants (#689), quand
+  // l'appel a une cible exacte : jamais tout le shell ni toutes les éditions.
+  const scheduleId = useConversation(conversationId).data?.scheduleId ?? null
+  const durable = scheduleId !== null && taskGrantFor(permission.toolName, permission.input) !== null
 
   const STATUS_LABEL: Record<Exclude<PermissionItem['status'], 'pending'>, string> = {
     allowed: t('permission.status.allowed'),
@@ -26,11 +34,12 @@ export const PermissionPrompt = memo(function PermissionPrompt({
     expired: t('permission.status.expired'),
   }
 
-  const decide = async (decision: 'allowed' | 'denied', scope: 'once' | 'session') => {
+  const decide = async (decision: 'allowed' | 'denied', scope: 'once' | 'session' | 'task') => {
     setBusy(true)
     setError(null)
     try {
       await decidePermission(conversationId, permission.id, decision, scope)
+      if (scope === 'task') void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
     } catch (err) {
       // L'événement `permission.resolved` viendra du serveur : on n'anticipe pas
       // l'état ici, sinon l'affichage cesserait d'être un pur fold du journal.
@@ -93,6 +102,17 @@ export const PermissionPrompt = memo(function PermissionPrompt({
           >
             {t('permission.allowSession')}
           </Button>
+          {durable ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              title={t('permission.allowTaskHint')}
+              onClick={() => void decide('allowed', 'task')}
+            >
+              {t('permission.allowTask')}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="danger"

@@ -24,6 +24,8 @@ import {
   MAX_SCHEDULE_PROMPT_CHARS,
   MIN_CHECK_TIMEOUT_SECONDS,
   MIN_SCHEDULE_DURATION_MINUTES,
+  MAX_REPLY_TIMEOUT_MINUTES,
+  MIN_REPLY_TIMEOUT_MINUTES,
   isConfined,
   resolveActionUrl,
   type ActionSuggestion,
@@ -126,6 +128,7 @@ const NARROW_PX = 360
 function problemText(key: MessageKey, state: EditorState, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
   if (key === 'actionEditor.error.labelMax') return t(key, { max: labelMax(state) })
   if (key === 'actionEditor.error.duration') return t(key, { min: MIN_SCHEDULE_DURATION_MINUTES, max: MAX_SCHEDULE_DURATION_MINUTES })
+  if (key === 'actionEditor.error.replyTimeout') return t(key, { min: MIN_REPLY_TIMEOUT_MINUTES, max: MAX_REPLY_TIMEOUT_MINUTES })
   if (key === 'actionEditor.error.checkTimeout') return t(key, { min: MIN_CHECK_TIMEOUT_SECONDS, max: MAX_CHECK_TIMEOUT_SECONDS })
   if (key === 'actionEditor.error.url' || key === 'actionEditor.error.urlNeedsPort') return t(key, PORT_TOKEN)
   return t(key)
@@ -402,8 +405,10 @@ export function ActionEditor({
                   )}
                   confined={confinedTask}
                   durationError={shown('duration')}
+                  replyTimeoutError={shown('replyTimeout')}
                   onChange={set}
                   onBlurDuration={() => touch('duration')}
+                  onBlurReplyTimeout={() => touch('replyTimeout')}
                 />
                 <CheckSection
                   projectId={here ?? ''}
@@ -967,8 +972,10 @@ function AgentOptions({
   groups,
   confined,
   durationError,
+  replyTimeoutError,
   onChange,
   onBlurDuration,
+  onBlurReplyTimeout,
 }: {
   open: boolean
   onOpen: (open: boolean) => void
@@ -976,22 +983,24 @@ function AgentOptions({
   groups: ReturnType<typeof useAgentSettings>['groups']
   confined: boolean
   durationError?: string
+  replyTimeoutError?: string
   onChange: (patch: Partial<EditorState>) => void
   onBlurDuration: () => void
+  onBlurReplyTimeout: () => void
 }) {
   const t = useTranslate()
   return (
     <div className="flex flex-col gap-3">
       <button
         type="button"
-        aria-expanded={open || Boolean(durationError)}
+        aria-expanded={open || Boolean(durationError || replyTimeoutError)}
         onClick={() => onOpen(!open)}
         className="inline-flex w-fit items-center gap-1 text-sm text-ink-soft hover:text-ink"
       >
-        {open || durationError ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+        {open || durationError || replyTimeoutError ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
         {t('actionEditor.options.toggle')} <span className="text-xs text-ink-faint">{t('actionEditor.options.hint')}</span>
       </button>
-      {open || durationError ? (
+      {open || durationError || replyTimeoutError ? (
         <div className="flex flex-col gap-4 border-l border-line pl-3.5" data-agent-options>
           <div className="grid gap-4 @min-[30rem]/action:grid-cols-2">
             {groups.map((group) => (
@@ -1010,6 +1019,17 @@ function AgentOptions({
               value={state.maxDuration}
               onChange={(event) => onChange({ maxDuration: event.target.value })}
               onBlur={onBlurDuration}
+            />
+            <Field
+              label={t('schedule.form.replyTimeout')}
+              hint={t('schedule.form.replyTimeoutHint')}
+              error={replyTimeoutError}
+              type="number"
+              min={MIN_REPLY_TIMEOUT_MINUTES}
+              max={MAX_REPLY_TIMEOUT_MINUTES}
+              value={state.replyTimeout}
+              onChange={(event) => onChange({ replyTimeout: event.target.value })}
+              onBlur={onBlurReplyTimeout}
             />
             <Select
               label={t('schedule.form.overlap')}

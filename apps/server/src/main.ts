@@ -7,6 +7,7 @@ import { createAgentRegistry } from './agents/registry.js'
 import { purgeIdempotencyKeys } from './auth/api-tokens.js'
 import { bindServerLog } from './logger.js'
 import { WebhookService } from './webhooks/service.js'
+import { ReplyTimeouts } from './sessions/reply-timeouts.js'
 import { purgeExpiredSessions } from './auth/sessions.js'
 import { loadConfig } from './config.js'
 import { AttachmentStore } from './attachments/store.js'
@@ -188,7 +189,10 @@ async function main(): Promise<void> {
   }
   const recovered = sessions.recoverInterrupted()
   await sessions.prepareReclaimed()
-  const webhooks = new WebhookService(db, log, sessions, config.server.publicUrl)
+  const webhooks = new WebhookService(db, log, config.server.publicUrl)
+  // Une demande sans réponse dans une session seule est refusée au bout du délai, et le
+  // run s'arrête (D15, #687) ; les tâches de l'API y gardent l'échéance de leur appelant.
+  const replyTimeouts = new ReplyTimeouts(db, log, sessions)
   // Construit avant l'application, dont les routes remettent ou écartent un message
   // retenu, mais démarré après elle, faute de logger avant.
   const relay = new SessionRelay(db, sessions, log)
@@ -318,6 +322,7 @@ async function main(): Promise<void> {
   // chaque tâche d'API tuée par le redémarrage doit le dire à son appelant.
   webhooks.start()
   webhooks.sessionEnded(recovered)
+  replyTimeouts.start()
 
   registerMaintenanceJobs(scheduler, { db, attachments, log: app.log, config })
   scheduler.start(app.log)
@@ -420,6 +425,7 @@ async function main(): Promise<void> {
     // était en vol, et les livraisons persistées partiront au prochain démarrage.
     webhooks.shutdownFlush()
     webhooks.stop()
+    replyTimeouts.stop()
     scheduler.stop()
     relay.stop()
     agentRequests.stop()

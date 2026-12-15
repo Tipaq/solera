@@ -4,6 +4,7 @@ import type {
   ElicitationAction,
   ElicitationValue,
   SoleraEvent,
+  TaskGrantRule,
 } from '@solera/protocol'
 import type { EnvironmentProvider } from '../environments/provider.js'
 import type { TranscriptHome } from './claude/transcript.js'
@@ -151,6 +152,12 @@ export interface RunnerContext {
    * pas y arrête la session, au lieu de la laisser attendre une réponse. Absent : non.
    */
   autonomous?: boolean
+  /**
+   * Les accords durables de la tâche dont la session est un tir (#689), relus à chaque
+   * demande de permission : une demande qu'ils couvrent est accordée sans être posée.
+   * Absent ou vide hors d'un tir.
+   */
+  taskGrants?(): TaskGrantRule[]
   /** Écrit dans le journal puis diffuse. `raw` conserve le message natif du CLI. */
   emit(event: SoleraEvent, raw?: unknown): void
   setStatus(status: ConversationStatus): void

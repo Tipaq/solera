@@ -46,6 +46,8 @@ export interface ScheduleInput {
   /** Tirs confinés ou non (#146) ; null : le réglage du projet. */
   confined: boolean | null
   maxDurationMinutes: number
+  /** Délai de refus d'une demande sans réponse ; absent : 15 min à la création, inchangé ensuite. */
+  replyTimeoutMinutes?: number
   /** Null retire la vérification. */
   checkScript?: string | null
   checkTimeoutSeconds?: number
@@ -120,6 +122,16 @@ export function useRunSchedule() {
   return useMutation({
     mutationFn: ({ id, skipCheck = false }: { id: string; skipCheck?: boolean }) =>
       api.post<ScheduledRunDto>(`/api/schedules/${id}/run`, { skipCheck }),
+    onSuccess: invalidate,
+  })
+}
+
+/** Révoque un accord durable de la tâche (#689) : la demande suivante est de nouveau posée. */
+export function useRevokeTaskGrant() {
+  const invalidate = useInvalidate()
+  return useMutation({
+    mutationFn: ({ taskId, grantId }: { taskId: string; grantId: string }) =>
+      api.delete<void>(`/api/schedules/${taskId}/grants/${grantId}`),
     onSuccess: invalidate,
   })
 }

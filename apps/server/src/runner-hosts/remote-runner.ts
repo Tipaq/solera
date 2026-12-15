@@ -59,6 +59,7 @@ export class RemoteRunner implements AgentRunner {
 
   private spec(): RunnerSpec {
     const ctx = this.ctx
+    const taskGrants = ctx.taskGrants?.() ?? []
     return {
       conversationId: ctx.conversationId,
       cwd: ctx.cwd,
@@ -71,6 +72,7 @@ export class RemoteRunner implements AgentRunner {
         ? { transcripts: { ...ctx.transcripts, configDir: ctx.environment.pathInside(ctx.transcripts.configDir) } }
         : {}),
       ...(ctx.autonomous ? { autonomous: true } : {}),
+      ...(taskGrants.length > 0 ? { taskGrants } : {}),
     }
   }
 

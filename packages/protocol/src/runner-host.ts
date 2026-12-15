@@ -4,6 +4,7 @@ import { conversationStatusSchema } from './api.js'
 import { elicitationActionSchema, elicitationContentSchema } from './elicitation.js'
 import { soleraEventSchema } from './events.js'
 import { mcpServerSchema } from './mcp.js'
+import { taskGrantRuleSchema } from './task-grants.js'
 
 /**
  * Le protocole entre le serveur et un hôte de runner (ADR 0006).
@@ -92,6 +93,11 @@ export const runnerSpecSchema = z.object({
   transcripts: z.object({ configDir: z.string(), searchById: z.boolean().optional() }).optional(),
   /** Une session sans personne devant l'écran (D15) ; absent : non. */
   autonomous: z.boolean().optional(),
+  /**
+   * Les accords durables de la tâche (#689), lus au lancement : sur un hôte, un accord
+   * révoqué pendant le tir vaut encore jusqu'au suivant. Absent : aucun.
+   */
+  taskGrants: z.array(taskGrantRuleSchema).optional(),
 })
 export type RunnerSpec = z.infer<typeof runnerSpecSchema>
 

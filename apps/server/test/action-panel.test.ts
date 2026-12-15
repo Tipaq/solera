@@ -83,6 +83,7 @@ const task = (over: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
   updatedAt: NOW,
   runs: [],
   check: null,
+  grants: [],
   ...over,
 })
 

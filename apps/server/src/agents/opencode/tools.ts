@@ -90,7 +90,12 @@ export function describePermission(
       return { toolName: 'Bash', input: { command: text(meta.command) ?? patterns.join(' && ') } }
     case 'edit': {
       const path = text(meta.filepath) ?? patterns[0] ?? ''
-      return { toolName: 'Edit', input: { file_path: toWorkspacePath(cwd, outside(path)), diff: meta.diff } }
+      // `edit` couvre aussi `apply_patch`, qui peut toucher plusieurs fichiers : la liste
+      // suit, pour qu'un accord durable sur le premier ne couvre pas les autres (#689).
+      return {
+        toolName: 'Edit',
+        input: { file_path: toWorkspacePath(cwd, outside(path)), diff: meta.diff, ...(patterns.length > 1 ? { patterns } : {}) },
+      }
     }
     case 'webfetch':
       return { toolName: 'WebFetch', input: { url: text(meta.url) ?? patterns[0] ?? '' } }

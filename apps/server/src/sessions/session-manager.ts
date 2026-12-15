@@ -66,6 +66,7 @@ import { ServerBus } from '../events/server-bus.js'
 import { conversationMetrics } from '../conversations/metrics.js'
 import { SkillLibraryLayout } from '../skill-library/layout.js'
 import { rebaseInProgress } from '../git-rebase.js'
+import { grantsForConversation } from '../scheduler/task-grants.js'
 import { gitIdentityEnv } from '../git/exec.js'
 import { clip, errorMessage } from '../text.js'
 import { agentCwd, resolveMention } from '../workspace.js'
@@ -1814,6 +1815,9 @@ export class SessionManager {
           .where(eq(conversations.id, conversationId))
           .run()
       },
+
+      // Relus à chaque demande : un accord révoqué pendant le tir ne vaut plus dès la suivante.
+      taskGrants: () => grantsForConversation(this.db, conversationId),
 
       openPermissionRequest: (toolName, input, requestId) => {
         const id = requestId ?? randomUUID()

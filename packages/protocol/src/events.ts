@@ -127,10 +127,11 @@ export type CardCloseOutcome = z.infer<typeof cardCloseOutcomeSchema>
  * Portée d'une décision de permission : deux valeurs, et pas trois.
  *
  * `once` ne vaut que pour cet appel ; `session` vaut jusqu'à la fin de l'instance de
- * CLI. Il n'y a pas de troisième portée parce qu'une autorisation permanente voudrait
- * dire une liste d'autorisations par outil avec son écran de révocation, qui n'existe
- * pas : le besoin « trop de clics » se traite par le mode de permission de la
- * conversation (`agent-config.ts`), pas par une portée de plus sur le clic.
+ * CLI. Il n'y a pas de portée permanente chez le CLI : le besoin « trop de clics » se
+ * traite par le mode de permission de la conversation (`agent-config.ts`). Le seul
+ * accord qui dure, celui d'une tâche planifiée (#689), est tenu par Solera, avec sa
+ * liste et sa révocation sur la page de la tâche (`task-grants.ts`) : pour le CLI, il
+ * reste un `session`.
  *
  * `always` est accepté en entrée et replié sur `session` : le journal est rejoué
  * indéfiniment (I2), et les lignes écrites quand l'enum avait trois valeurs doivent
