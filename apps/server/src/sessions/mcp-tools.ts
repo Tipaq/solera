@@ -3,7 +3,7 @@ import { MAX_SESSION_TITLE_CHARS } from '@solera/protocol'
 import { loadTaskForToken } from '../http/v1/access.js'
 import { globalVariant } from '../mcp/global.js'
 import { originOf, performRequest } from '../mcp/requests.js'
-import { defineTool, listedAs, projectSession, SESSION_ID_DESCRIPTION, toolText, type McpToolContext } from '../mcp/tools.js'
+import { defineTool, listedAs, projectSession, SESSION_ID_DESCRIPTION, toolText, type McpMode, type McpToolContext } from '../mcp/tools.js'
 
 /**
  * Les outils MCP qui lancent, nomment et pilotent des sessions, servis par le serveur
@@ -12,10 +12,33 @@ import { defineTool, listedAs, projectSession, SESSION_ID_DESCRIPTION, toolText,
 
 const AGENTS = ['claude', 'codex', 'opencode', 'grok'] as const
 
+/**
+ * La description de `start_session` : ce que la nouvelle session est et ce qu'elle démarre
+ * avec se dit pareil des deux côtés ; la session sait quand lancer, et comment reprendre
+ * (`notify_when_done`), le client extérieur lit la réponse (`read_conversation`).
+ */
+function describeStartSession(mode: McpMode): string {
+  const global = mode === 'global'
+  return [
+    `Lance une nouvelle session Solera dans ${global ? 'un projet' : 'ce projet'}, que l'utilisateur suit et reprend comme les autres.`,
+    global
+      ? ''
+      : "Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça.",
+    global
+      ? 'La session ne connaît rien de ce qui précède : `prompt` doit se suffire.'
+      : 'La nouvelle session ne connaît rien de celle-ci : `prompt` doit se suffire.',
+    'Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes.',
+    global
+      ? 'Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.'
+      : 'Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export const startSessionTool = defineTool({
   name: 'start_session',
-  description:
-    "Lance une nouvelle session Solera dans ce projet, que l'utilisateur suit et reprend comme les autres. Sert quand l'utilisateur te demande de confier un travail à une autre session (« lance ça dans une autre session », « lance une session Codex en effort max pour… ») ou de traiter une carte du projet à part, et pour donner sa session à une étape de ta carte (une carte enfant) qui la mérite, avec `card`. Pas pour ce que tu découvres seul sans qu'on te l'ait demandé : crée plutôt une carte avec create_card. Pas non plus pour un travail qui sert ta propre tâche : tes sous-agents sont faits pour ça. La nouvelle session ne connaît rien de celle-ci : `prompt` doit se suffire. Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec notify_when_done si tu dois reprendre quand elle aura fini.",
+  description: describeStartSession('session'),
   family: 'soleraMcp',
   offered: projectSession,
   schema: z.object({
@@ -170,8 +193,7 @@ export const SESSION_TOOLS = [startSessionTool, listModelsTool, renameSessionToo
  */
 export const startSessionGlobalTool = globalVariant(startSessionTool, {
   project: 'required',
-  description:
-    "Lance une nouvelle session Solera dans un projet, que l'utilisateur suit et reprend comme les autres. La session ne connaît rien de ce qui précède : `prompt` doit se suffire. Elle démarre avec les paramètres par défaut du projet pour ce CLI (permissions comprises), modèle et effort en plus si tu les donnes. Rend son identifiant : enchaîne avec read_conversation et `wait_seconds` pour lire sa réponse.",
+  description: describeStartSession('global'),
 })
 
 export const listModelsGlobalTool = globalVariant(listModelsTool, { project: 'required' })

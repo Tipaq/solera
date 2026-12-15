@@ -64,7 +64,7 @@ export interface McpServices {
   /** Où un outil annonce ce qu'il a changé, comme le fait une route : `lists` pour les listes du web. */
   bus?: SessionManager['statusBus']
   artifacts?: ArtifactStore
-  /** L'état présent d'une session, que `read_conversation` pose en tête en mode global. */
+  /** L'état présent d'une session, que `read_conversation` pose en tête. */
   log?: EventLog
 }
 

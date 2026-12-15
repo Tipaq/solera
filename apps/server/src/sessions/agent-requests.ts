@@ -1526,6 +1526,7 @@ export class AgentRequests {
       )
     }
     // Un identifiant, sinon un nom exact parmi les projets que le propriétaire du fil voit.
+    let ambiguous: string[] = []
     const destination =
       this.ctx.db.select().from(projects).where(eq(projects.id, destinationId)).get() ??
       (() => {
@@ -1539,8 +1540,12 @@ export class AgentRequests {
               row.name.toLowerCase() === destinationId.toLowerCase() &&
               canSeeProject(row, target.userId),
           )
+        ambiguous = named.length > 1 ? named.map((row) => row.id) : []
         return named.length === 1 ? named[0] : undefined
       })()
+    if (ambiguous.length > 0) {
+      throw new Refusal(`Plusieurs projets s'appellent « ${destinationId} » (${ambiguous.join(', ')}) : donne l'identifiant de celui que tu vises.`)
+    }
     // Visible pour qui accordera, c'est-à-dire le propriétaire du fil déplacé : lui
     // demander de ranger dans un projet qu'il ne voit pas n'aurait aucun sens.
     if (

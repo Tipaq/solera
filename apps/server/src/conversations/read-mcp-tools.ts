@@ -207,32 +207,6 @@ export function renderThread(db: Db, conversation: ThreadConversation, before: n
   return `${header}\n\n${parts.join('\n\n')}`
 }
 
-export const readConversationTool = defineTool({
-  name: 'read_conversation',
-  description:
-    "Lit une session passée de ce projet, identifiée par le `id` rendu par search_history. Rend les messages de l'utilisateur et de l'agent, sans les appels d'outils. D'une session trop longue pour tenir d'un coup, rend la demande initiale et la fin, en annonçant combien de messages ont été élidés et comment les lire.",
-  family: 'soleraMcp',
-  offered: projectSession,
-  schema: z.object({
-    id: z.string().describe('Identifiant rendu par search_history ou list_sessions, nu ou sous sa forme session:<id>.'),
-    before: integer(
-      "Remonte dans la session : rend la tranche qui précède ce numéro de message, tel qu'annoncé par un appel précédent. Omettre pour lire la demande et la fin.",
-    ),
-  }),
-  handler: (args, ctx) => {
-    const { projectId } = projectScope(ctx)
-    const id = sessionId(args.id)
-    // Le projet est vérifié ici et pas seulement à la recherche : rien n'empêche l'agent de fabriquer un identifiant.
-    const conversation = id
-      ? ctx.app.db.get<ThreadConversation>(sql`
-          SELECT id, title, agent, created_at AS createdAt FROM conversations
-          WHERE id = ${id} AND project_id IS ${projectId}`)
-      : undefined
-    if (!conversation) return toolText(`Aucune session « ${id} » dans ce projet.`, true)
-    return toolText(renderThread(ctx.app.db, conversation, Number.isInteger(args.before) ? args.before! : null))
-  },
-})
-
-export const CONVERSATION_READ_TOOLS = [searchHistoryTool, readConversationTool]
+export const CONVERSATION_READ_TOOLS = [searchHistoryTool]
 
 export const searchHistoryGlobalTool = globalVariant(searchHistoryTool, { project: 'required' })
